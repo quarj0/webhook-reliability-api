@@ -335,7 +335,9 @@ def _validated(project, action, payload, *, user=None):
             destination_id = uuid.UUID(str(payload["destination_id"]))
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid destination.") from None
-        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        endpoint = get_object_or_404(
+            Endpoint, pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
+        )
         _check_expected_destination(endpoint, payload)
         serializer = EndpointSerializer(
             endpoint, data={
@@ -359,7 +361,9 @@ def _validated(project, action, payload, *, user=None):
             destination_id = uuid.UUID(str(payload["destination_id"]))
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid destination.") from None
-        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        endpoint = get_object_or_404(
+            Endpoint, pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
+        )
         _check_expected_destination(endpoint, payload)
         if (endpoint.events.exists() or endpoint.incoming_routes.exists()
                 or endpoint.reference_bindings.exists()
@@ -542,7 +546,7 @@ def _perform(project, action, payload, *, request=None):
         lock_destination_capacity(project)
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
-            pk=payload["destination_id"], project=project,
+            pk=payload["destination_id"], project=project, transport=Endpoint.Transport.HTTP,
         )
         _check_expected_destination(endpoint, payload)
         ser = EndpointSerializer(
@@ -558,7 +562,7 @@ def _perform(project, action, payload, *, request=None):
     if action == "destination.delete":
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
-            pk=payload["destination_id"], project=project,
+            pk=payload["destination_id"], project=project, transport=Endpoint.Transport.HTTP,
         )
         _check_expected_destination(endpoint, payload)
         if (endpoint.events.exists() or endpoint.incoming_routes.exists()
@@ -729,7 +733,8 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                 {"id": str(d.pk), "name": d.name, "url": d.url,
                  "is_active": d.is_active,
                  "signing_configured": any(bool(d.__dict__.get(field)) for field in (
-                     "signing_secret_ciphertext", "signing_secret_legacy", "signing_secret",
+                     "signing_secret_ciphertext", "standard_signing_secret_ciphertext",
+                     "signing_secret_legacy", "signing_secret",
                  ))}
                 for d in Endpoint.objects.filter(project=project)[:100]
             ],

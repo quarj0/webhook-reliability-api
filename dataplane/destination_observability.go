@@ -85,7 +85,7 @@ func (s postgresStore) destinationObservability(ctx context.Context, digest [32]
 	           q.n,q.oldest,c.failures,c.open_until,c.probe_until,l.concurrency
 	    FROM authorized p
 	    CROSS JOIN unnest($2::text[]) AS req(id)
-	    LEFT JOIN hookstride_data.destinations d ON d.project_id=p.id AND d.id=req.id::uuid
+	    LEFT JOIN hookstride_data.destinations d ON d.project_id=p.id AND d.id=req.id::uuid AND d.transport='http'
 	    CROSS JOIN LATERAL (
 	        SELECT count(*) AS total,count(*) FILTER (WHERE e.status='delivered') AS delivered,
 	               count(*) FILTER (WHERE e.status='failed') AS failed,

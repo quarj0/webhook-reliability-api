@@ -16,7 +16,7 @@ from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView, User
 from apps.controlplane.models import ControlToken
-from apps.security.session_metadata import device_hint, normalized_ip
+from apps.security.session_metadata import device_hint, normalized_ip, public_visitor_ip
 
 MAX_BODY_BYTES = 2048
 MAX_AGE_SECONDS = 120
@@ -50,7 +50,9 @@ class LoginMetadataInput(serializers.Serializer):
             value = normalized_ip(value)
             if value is None:
                 raise serializers.ValidationError("Invalid IP address.")
-        return value
+        # The signed frontend may only know an intermediary (or no address).
+        # Store a public visitor IP only; preserve device-only attestations.
+        return public_visitor_ip(value)
 
     def validate_user_agent(self, value):
         if value is not None and any(not 32 <= ord(char) <= 126 for char in value):
@@ -96,7 +98,7 @@ class LoginMetadataView(ControlPlaneAuthenticatedView):
             raise PermissionDenied("Sign in again to record session metadata.")
         if session.login_metadata_source != "frontend_edge":
             session.login_ip = data["ip"]
-            session.login_device = device_hint(data["user_agent"])
+            session.login_device = device_hint(data["user_agent"]) or session.login_device
             session.login_metadata_source = "frontend_edge"
             session.save(update_fields=["login_ip", "login_device", "login_metadata_source"])
         result = Response(status=status.HTTP_204_NO_CONTENT)

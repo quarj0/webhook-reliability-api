@@ -1,0 +1,55 @@
+name: Testing isolated simulation PostgreSQL
+on:
+  push:
+    paths:
+      - 'apps/ingress/models.py'
+      - 'apps/ingress/migrations/**'
+      - 'apps/ingress/testing_*.py'
+      - 'tests/test_testing_source_inventory.py'
+      - 'tests/test_testing_workspace_api.py'
+      - 'tests/test_testing_workspace_resources.py'
+      - 'tests/test_testing_workspace_deployment.py'
+      - 'config/testing_workspace_*.py'
+      - 'docker-compose.coolify.staging*.yml'
+      - '.github/workflows/testing-simulation-postgres.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-django:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: synthetic-testing-only
+          POSTGRES_DB: hookstride_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      HOOKSTRIDE_VERIFY_TESTING_COMPOSE: '1'
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:synthetic-testing-only@127.0.0.1:5432/hookstride_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - run: uv run python manage.py makemigrations --check --dry-run
+      - name: Verify no skipped real PostgreSQL Testing scope regressions
+        run: |
+          uv run pytest -q -rs tests/test_testing_source_inventory.py \
+            tests/test_testing_workspace_api.py tests/test_testing_workspace_resources.py tests/test_testing_workspace_deployment.py --junitxml="$RUNNER_TEMP/testing.xml"
+          python3 - "$RUNNER_TEMP/testing.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          report = ElementTree.parse(sys.argv[1])
+          assert len(report.findall(".//testcase")) == 18
+          assert not report.findall(".//skipped")
+          PY

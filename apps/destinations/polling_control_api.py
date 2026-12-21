@@ -1,9 +1,4 @@
-"""Dormant scoped consumer management views; not publicly registered yet.
-
-The activation PR must provision the restricted management role, complete
-transport-aware project publication, disclose actual capability, and audit
-SAML route scope. The existing HTTP-only destination DB constraint remains.
-"""
+"""Scoped v2 consumer management; uncommissioned projects fail closed."""
 
 import unicodedata
 
@@ -11,41 +6,21 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 
 from apps.billing.plan_policy import polling_consumer_group_limit
-from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
-from apps.controlplane.access import get_project_membership, require_role
+from apps.billing.workspace_entitlements import effective_resource_plan
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership
 from apps.destinations.polling_control_store import PollingControlStore
-from apps.webhooks.models import Endpoint, Project
+from apps.destinations.polling_scope import polling_scope
+from apps.webhooks.models import Endpoint
 
 store = PollingControlStore()
 
 
 def _scope(request, project_id, destination_id, *, write=False):
-    project, member = get_project_membership(request.user, project_id)
-    if (
-        getattr(request.auth, "saml_account_id", None) is not None
-        and request.auth.saml_account_id != project.account_id
-    ):
-        raise PermissionDenied("This project is outside the workspace session.")
-    if write:
-        require_role(member, AccountMembership.Role.DEVELOPER)
-        # Serialize resource admissions with canonical workspace billing changes.
-        # Membership/role must still hold after acquiring that lock.
-        lock_workspace(project.account_id, require_active=True)
-        project, member = get_project_membership(request.user, project_id)
-        require_role(member, AccountMembership.Role.DEVELOPER)
-        if (
-            getattr(request.auth, "saml_account_id", None) is not None
-            and request.auth.saml_account_id != project.account_id
-        ):
-            raise PermissionDenied("This project is outside the workspace session.")
-    if project.environment != Project.Environment.PRODUCTION or not project.django_admission_epoch:
-        raise NotFound("Polling destination unavailable.")
+    project = polling_scope(request, project_id, write=write)
     destination = get_object_or_404(
         Endpoint, pk=destination_id, project_id=project.pk, transport=Endpoint.Transport.POLLING,
     )
@@ -87,8 +62,11 @@ class CredentialInput(StrictInput):
     expires_days = serializers.IntegerField(min_value=1, max_value=365, default=90)
 
     def validate(self, attrs):
-        if not attrs["allow_read"] and not attrs["allow_ack"]:
-            raise serializers.ValidationError("Select read or acknowledge permission.")
+        if not attrs["allow_read"]:
+            raise serializers.ValidationError(
+                "A consumer credential must read events to own a lease; "
+                "acknowledgement is an optional additional permission."
+            )
         return attrs
 
 

@@ -2,6 +2,7 @@
 
 import base64
 from datetime import timedelta
+from uuid import uuid4
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -214,6 +215,26 @@ class DestinationMTLSPreparationTests(TestCase):
             self.client.put(self.url(), sample, format="json", secure=True).status_code, 401
         )
         self.assertEqual(EndpointMTLSCredential.objects.count(), 0)
+
+    def test_commissioned_polling_cannot_prepare_read_or_revoke_http_client_identity(self):
+        self.grant()
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        polling = Endpoint.objects.create(
+            project=self.project, name="Polling", url="", transport=Endpoint.Transport.POLLING,
+            auto_replay_epoch=None, auto_replay_preference=False,
+        )
+        path = self.url(self.project, polling)
+        self.assertEqual(self.client.get(path, secure=True).status_code, 404)
+        self.assertEqual(
+            self.client.put(path, identity(), format="json", secure=True).status_code, 404,
+        )
+        self.assertEqual(self.client.delete(path, secure=True).status_code, 404)
+        self.assertFalse(EndpointMTLSCredential.objects.filter(endpoint=polling).exists())
+        polling.refresh_from_db()
+        self.assertEqual(polling.transport, Endpoint.Transport.POLLING)
+        self.assertEqual(polling.signing_secret_ciphertext, "")
+        self.assertEqual(polling.standard_signing_secret_ciphertext, "")
 
     def test_stale_session_and_insecure_transport_deny_credential_changes(self):
         self.grant()

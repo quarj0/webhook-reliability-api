@@ -71,6 +71,11 @@ from apps.ingress.forwarding_api import (
     LocalSessionPollView,
     LocalSessionRevokeView,
 )
+from apps.ingress.route_lifecycle import (
+    IncomingRouteLifecycleCollectionView,
+    IncomingRouteLifecycleDetailView,
+)
+from apps.ingress.routing_preview import IncomingRoutingPreviewView
 from apps.ingress.source_lifecycle import IncomingSourceLifecycleView
 from apps.security.account_erasure_api import (
     AccountErasureStartView,
@@ -98,6 +103,16 @@ from apps.security.mfa_api import (
     MFAEnrollmentStartView,
     MFASettingsDisableView,
     MFASettingsStartView,
+)
+from apps.security.passkey_recovery import (
+    RecoveryAssertionCompleteView,
+    RecoveryAssertionStartView,
+    RecoveryAvailabilityView,
+    RecoveryPasskeyRevokeView,
+    RecoveryPasskeysView,
+    RecoveryReenrollCompleteView,
+    RecoveryRegistrationCompleteView,
+    RecoveryRegistrationStartView,
 )
 from apps.security.saml_configuration import WorkspaceSAMLConfigurationView
 from apps.security.saml_identity import WorkspaceSAMLBindingView
@@ -275,6 +290,14 @@ urlpatterns = [
     ),
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("auth/mfa/defer/", MFAEnrollmentDeferView.as_view(), name="control-mfa-defer"),
+    path("auth/mfa/recovery/passkey/status/", RecoveryAvailabilityView.as_view(),
+         name="control-mfa-recovery-passkey-status"),
+    path("auth/mfa/recovery/passkey/start/", RecoveryAssertionStartView.as_view(),
+         name="control-mfa-recovery-passkey-start"),
+    path("auth/mfa/recovery/passkey/verify/", RecoveryAssertionCompleteView.as_view(),
+         name="control-mfa-recovery-passkey-verify"),
+    path("auth/mfa/recovery/reenroll/", RecoveryReenrollCompleteView.as_view(),
+         name="control-mfa-recovery-reenroll"),
     path("me/", MeView.as_view(), name="control-me"),
     path(
         "security/sessions/",
@@ -363,6 +386,14 @@ urlpatterns = [
         ManagementTokenRevokeView.as_view(),
         name="control-management-token-revoke",
     ),
+    path("security/authenticator/backup-passkeys/", RecoveryPasskeysView.as_view(),
+         name="control-backup-passkeys"),
+    path("security/authenticator/backup-passkeys/start/", RecoveryRegistrationStartView.as_view(),
+         name="control-backup-passkey-start"),
+    path("security/authenticator/backup-passkeys/complete/",
+         RecoveryRegistrationCompleteView.as_view(), name="control-backup-passkey-complete"),
+    path("security/authenticator/backup-passkeys/<uuid:passkey_id>/revoke/",
+         RecoveryPasskeyRevokeView.as_view(), name="control-backup-passkey-revoke"),
     path(
         "security/authenticator/recovery-codes/rotate/",
         RecoveryCodeRotationView.as_view(),
@@ -393,6 +424,21 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
         IncomingSourceSecretView.as_view(),
         name="control-incoming-source-secret",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/routing-preview/",
+        IncomingRoutingPreviewView.as_view(),
+        name="control-incoming-routing-preview",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/route-lifecycle/",
+        IncomingRouteLifecycleCollectionView.as_view(),
+        name="control-incoming-route-lifecycle",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/route-lifecycle/<uuid:route_id>/",
+        IncomingRouteLifecycleDetailView.as_view(),
+        name="control-incoming-route-lifecycle-detail",
     ),
     path(
         "projects/<uuid:project_id>/incoming/condition-routes/",

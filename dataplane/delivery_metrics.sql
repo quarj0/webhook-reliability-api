@@ -7,6 +7,8 @@ WITH bounds AS (
            date_bin(b.step, e.created_at AT TIME ZONE 'UTC', timestamp '2000-01-01') AS bucket
     FROM bounds b
     JOIN hookstride_data.events e ON e.project_id = b.id
+    JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
+        AND d.transport='http'
     WHERE e.created_at BETWEEN b.window_start AND b.window_end
 ), bucket_counts AS (
     SELECT bucket, count(*) AS total,
@@ -55,6 +57,8 @@ WITH bounds AS (
            o.lease_token IS NULL OR o.available_at <= b.window_end AS expired
     FROM bounds b
     JOIN hookstride_data.events e ON e.project_id = b.id
+    JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
+        AND d.transport='http'
     LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
     WHERE e.status IN ('pending', 'delivering')
 ), queue AS (

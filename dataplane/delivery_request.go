@@ -5,20 +5,24 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
 type deliveryTarget struct {
-	scope           destinationScope
-	url             string
-	secret          []byte
-	payloadContract *deliveryPayloadContract
-	authMode        string
-	credential      string
+	scope            destinationScope
+	url              string
+	secret           []byte
+	signingProtocol  string
+	payloadContract  *deliveryPayloadContract
+	authMode         string
+	credential       string
 	autoReplayPolicy []byte
 }
 
@@ -44,16 +48,32 @@ func signedDeliveryRequest(ctx context.Context, target deliveryTarget, job deliv
 		return nil, err
 	}
 	stamp := strconv.FormatInt(now.Unix(), 10)
-	mac := hmac.New(sha256.New, target.secret)
-	mac.Write([]byte(stamp + "."))
-	mac.Write(body)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "Hookstride-Go-Prototype")
 	req.Header.Set("X-Webhook-Id", job.id)
 	req.Header.Set("X-Webhook-Destination", target.scope.destination)
 	req.Header.Set("X-Webhook-Event", job.eventType)
-	req.Header.Set("X-Webhook-Timestamp", stamp)
-	req.Header.Set("X-Webhook-Signature", "v1="+hex.EncodeToString(mac.Sum(nil)))
+	switch target.signingProtocol {
+	case "", "hookstride_hmac":
+		mac := hmac.New(sha256.New, target.secret)
+		mac.Write([]byte(stamp + "."))
+		mac.Write(body)
+		req.Header.Set("X-Webhook-Timestamp", stamp)
+		req.Header.Set("X-Webhook-Signature", "v1="+hex.EncodeToString(mac.Sum(nil)))
+	case "standard_webhooks":
+		key, err := decodeStandardDeliverySecret(string(target.secret))
+		if err != nil || job.id == "" || strings.ContainsAny(job.id, ". ,\r\n\t") {
+			return nil, errors.New("invalid Standard Webhooks signing configuration")
+		}
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte(job.id + "." + stamp + "."))
+		mac.Write(body)
+		req.Header.Set("Webhook-Id", job.id)
+		req.Header.Set("Webhook-Timestamp", stamp)
+		req.Header.Set("Webhook-Signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	default:
+		return nil, errors.New("invalid signing protocol")
+	}
 	switch target.authMode {
 	case "bearer":
 		req.Header.Set("Authorization", "Bearer "+target.credential)
@@ -61,4 +81,13 @@ func signedDeliveryRequest(ctx context.Context, target deliveryTarget, job deliv
 		req.Header.Set("X-Api-Key", target.credential)
 	}
 	return req, nil
+}
+
+func decodeStandardDeliverySecret(secret string) ([]byte, error) {
+	encoded, present := strings.CutPrefix(secret, "whsec_")
+	key, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if !present || err != nil || len(key) < 24 || len(key) > 64 || base64.StdEncoding.EncodeToString(key) != encoded {
+		return nil, errors.New("invalid Standard Webhooks signing secret")
+	}
+	return key, nil
 }

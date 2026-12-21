@@ -89,23 +89,23 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		}
 	}
 
-	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
+	extendedRecovery := os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
 	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
 	}
 	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
 	worker := deliveryWorker{
-		store: postgresStore{pool},
+		store:  postgresStore{pool},
 		client: client, notify: deliveryNotificationsEnabled(),
-		circuit: circuitBreakerEnabled(),
-		commissioned: epoch != "",
-		commissionedReplay: goReplay,
-		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
+		circuit:             circuitBreakerEnabled(),
+		commissioned:        epoch != "",
+		commissionedReplay:  goReplay,
+		limitDestination:    os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
-		extendedRecovery: extendedRecovery,
-		terminalNotices: true,
-		observeHTTP: configuredDeliveryHTTPObserver(),
+		extendedRecovery:    extendedRecovery,
+		terminalNotices:     true,
+		observeHTTP:         configuredDeliveryHTTPObserver(),
 	}
 	if fleet {
 		log.Print("Go commissioned fleet worker started")
@@ -172,25 +172,43 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 		nonce, ciphertext := job.config[:aead.NonceSize()], job.config[aead.NonceSize():]
 		aad := []byte("hookstride:go-destination:v1:" + project + ":" + job.destination)
 		raw, err := aead.Open(nil, nonce, ciphertext, aad)
-		v2 := err != nil
-		if v2 {
-			// v1 workers fail closed on v2 instead of signing a legacy envelope.
+		version := 1
+		if err != nil {
+			// A distinct AAD version makes older workers fail closed.
+			version = 2
 			aad = []byte("hookstride:go-destination:v2:" + project + ":" + job.destination)
 			raw, err = aead.Open(nil, nonce, ciphertext, aad)
-			if err != nil { return deliveryTarget{}, unavailable }
+		}
+		if err != nil {
+			version = 3
+			aad = []byte("hookstride:go-destination:v3:" + project + ":" + job.destination)
+			raw, err = aead.Open(nil, nonce, ciphertext, aad)
+			if err != nil {
+				return deliveryTarget{}, unavailable
+			}
 		}
 		var config struct {
-			URL    string `json:"url"`
-			Secret string `json:"secret"`
-			Contract *deliveryPayloadContract `json:"payload_contract"`
-			AuthMode string `json:"auth_mode"`
-			Credential string `json:"credential"`
-			AutoReplayPolicy string `json:"auto_replay_policy"`
+			URL              string                   `json:"url"`
+			Secret           string                   `json:"secret"`
+			SigningProtocol  string                   `json:"signing_protocol"`
+			Contract         *deliveryPayloadContract `json:"payload_contract"`
+			AuthMode         string                   `json:"auth_mode"`
+			Credential       string                   `json:"credential"`
+			AutoReplayPolicy string                   `json:"auto_replay_policy"`
 		}
 		if err := json.Unmarshal(raw, &config); err != nil || !validReceiverURL(config.URL) || config.Secret == "" ||
-			(v2 && (config.Contract == nil || !config.Contract.valid() || !validDeliveryAuth(config.AuthMode, config.Credential))) ||
-			(!v2 && (config.Contract != nil || config.AuthMode != "" || config.Credential != "")) {
+			(version == 2 && config.Contract == nil) ||
+			(version == 1 && config.Contract != nil) ||
+			(config.Contract != nil && (!config.Contract.valid() || !validDeliveryAuth(config.AuthMode, config.Credential))) ||
+			(config.Contract == nil && (config.AuthMode != "" || config.Credential != "")) ||
+			(version != 3 && config.SigningProtocol != "") ||
+			(version == 3 && config.SigningProtocol != "standard_webhooks") {
 			return deliveryTarget{}, unavailable
+		}
+		if version == 3 {
+			if _, err := decodeStandardDeliverySecret(config.Secret); err != nil {
+				return deliveryTarget{}, unavailable
+			}
 		}
 		policy, err := hex.DecodeString(config.AutoReplayPolicy)
 		if err != nil || (len(policy) != 0 && len(policy) != 32) {
@@ -198,7 +216,7 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 		}
 		return deliveryTarget{
 			scope: destinationScope{project: project, destination: job.destination},
-			url: config.URL, secret: []byte(config.Secret), payloadContract: config.Contract,
+			url:   config.URL, secret: []byte(config.Secret), signingProtocol: config.SigningProtocol, payloadContract: config.Contract,
 			authMode: config.AuthMode, credential: config.Credential, autoReplayPolicy: policy,
 		}, nil
 	}, nil

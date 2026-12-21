@@ -20,6 +20,7 @@ dependencies = [
     "black>=26.10.1",
     "pysaml2==7.5.5",
     "defusedxml==0.7.1",
+    "webauthn==3.0.0",
 ]
 
 [dependency-groups]

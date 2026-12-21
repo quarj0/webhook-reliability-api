@@ -7,7 +7,8 @@
 -- verified control-plane publisher must commission this epoch before accepting
 -- polling traffic; the default remains uncommissioned after any schema upgrade.
 ALTER TABLE hookstride_data.projects
-    ADD COLUMN IF NOT EXISTS polling_admission_epoch uuid;
+    ADD COLUMN IF NOT EXISTS polling_admission_epoch uuid,
+    ADD COLUMN IF NOT EXISTS polling_lease_epoch uuid;
 
 CREATE OR REPLACE FUNCTION hookstride_data.guard_destination_transport_identity()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$

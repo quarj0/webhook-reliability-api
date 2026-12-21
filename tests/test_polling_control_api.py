@@ -1,4 +1,4 @@
-"""Isolated cross-stack rehearsal; production URL configuration stays unchanged."""
+"""Isolated cross-stack rehearsal through actual mounted v2 control URLs."""
 
 import hashlib
 import os
@@ -10,39 +10,18 @@ import psycopg
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.urls import path
 from django.utils import timezone
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken
-from apps.destinations.polling_control_api import (
-    PollingConsumerDetailView,
-    PollingConsumerListView,
-    PollingCredentialListView,
-    PollingCredentialRevokeView,
-    PollingCredentialRotateView,
-)
 from apps.webhooks.models import Account, Endpoint, Project
 from tests.project_fixtures import grant_test_team
 
-ROOT = "control/v2/projects/<uuid:project_id>/destinations/<uuid:destination_id>/polling/"
-urlpatterns = [
-    path(ROOT + "consumers/", PollingConsumerListView.as_view()),
-    path(ROOT + "consumers/<uuid:consumer_id>/", PollingConsumerDetailView.as_view()),
-    path(ROOT + "consumers/<uuid:consumer_id>/credentials/", PollingCredentialListView.as_view()),
-    path(
-        ROOT + "consumers/<uuid:consumer_id>/credentials/<uuid:credential_id>/rotate/",
-        PollingCredentialRotateView.as_view(),
-    ),
-    path(
-        ROOT + "consumers/<uuid:consumer_id>/credentials/<uuid:credential_id>/revoke/",
-        PollingCredentialRevokeView.as_view(),
-    ),
-]
-
 FUNCTIONS = (
+    "polling_control_ready(uuid)",
+    "polling_project_capability(uuid,uuid,uuid,uuid)",
     "polling_control_inventory(uuid,uuid)",
     "polling_control_create_group(uuid,uuid,text,integer)",
     "polling_control_delete_group(uuid,uuid,uuid,text)",
@@ -61,16 +40,10 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
     params = conninfo_to_dict(dsn)
     assert params["host"] == "127.0.0.1"
     assert params["dbname"] == "hookstride_data_plane_test"
-    settings.ROOT_URLCONF = __name__
     role = "polling_fixture_" + uuid4().hex[:16]
     password = "polling-fixture-only"
     with transaction.atomic():
-        # This is *only* the disposable Django database's reversible fixture.
-        # The application migration retains its existing HTTP-only constraint.
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "ALTER TABLE webhooks_endpoint DROP CONSTRAINT wh_endpoint_http_transport_only"
-            )
+        # Valid polling rows in the isolated Django transaction.
         suffix = uuid4().hex
         account = Account.objects.create(name="Fixture", slug=suffix)
         project = Project.objects.create(
@@ -85,9 +58,11 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
         AccountMembership.objects.create(account=account, user=viewer, role="viewer")
         dest = Endpoint.objects.create(
             project=project, name="Polling", url="", transport=Endpoint.Transport.POLLING,
+            auto_replay_epoch=None, auto_replay_preference=False,
         )
         other_dest = Endpoint.objects.create(
             project=other, name="Other polling", url="", transport=Endpoint.Transport.POLLING,
+            auto_replay_epoch=None, auto_replay_preference=False,
         )
 
         def authenticated(member):
@@ -102,11 +77,18 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
         viewer_client = authenticated(viewer)
         with psycopg.connect(dsn, autocommit=True) as go:
             # Setup only in the verified disposable Go DB; never a real account.
-            go.execute(
-                (Path(__file__).resolve().parents[1] / "dataplane"
-                 / "polling_control_authority.sql").read_text(),
-                prepare=False,
-            )
+            for filename in (
+                "polling_control_authority.sql", "polling_runtime_authority.sql",
+                "polling_role_readiness.sql", "polling_projection.sql",
+            ):
+                go.execute(
+                    (Path(__file__).resolve().parents[1] / "dataplane" / filename).read_text(),
+                    prepare=False,
+                )
+            target = go.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
+            ).fetchone()[0]
+            settings.GO_POLLING_TARGET_ID = str(target)
             go.execute(
                 "ALTER TABLE hookstride_data.destinations "
                 "DROP CONSTRAINT go_destination_http_transport_only"
@@ -152,6 +134,10 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
                     "polling/consumers/"
                 )
                 assert client.get(cross).status_code == 404
+                assert client.get(root.replace("/control/v2/", "/control/v1/")).status_code == 404
+                settings.GO_POLLING_TARGET_ID = str(uuid4())
+                assert client.get(root).status_code == 503
+                settings.GO_POLLING_TARGET_ID = str(target)
                 assert viewer_client.post(
                     root, {"name": "viewer"}, format="json",
                 ).status_code == 403
@@ -177,6 +163,9 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
 
                 credentials = root + group + "/credentials/"
                 assert viewer_client.post(credentials, {}, format="json").status_code == 403
+                assert client.post(
+                    credentials, {"allow_read": False, "allow_ack": True}, format="json",
+                ).status_code == 400
                 issued = client.post(
                     credentials, {"allow_read": True, "allow_ack": False}, format="json",
                 )
@@ -213,6 +202,19 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
                     go.execute("SELECT hookstride_data.ack_with_credential(%s,%s,%s,%s,0)",
                                (new_digest, project.pk, dest.pk, group))
                 assert denied.value.sqlstate == "HSP03"
+                # Pausing the last stream removes admission, not the ability
+                # to inspect metadata or revoke a previously issued token.
+                Endpoint.objects.filter(pk=dest.pk).update(is_active=False)
+                go.execute(
+                    "UPDATE hookstride_data.destinations SET active=false "
+                    "WHERE project_id=%s AND id=%s",
+                    (project.pk, dest.pk),
+                )
+                go.execute(
+                    "UPDATE hookstride_data.projects SET polling_admission_epoch=NULL WHERE id=%s",
+                    (project.pk,),
+                )
+                assert client.post(root, {"name": "paused"}, format="json").status_code == 404
                 assert client.post(
                     credentials + replacement["id"] + "/revoke/", {}, format="json",
                 ).status_code == 204

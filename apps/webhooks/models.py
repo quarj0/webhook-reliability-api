@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import secrets
@@ -9,7 +10,11 @@ from django.db import models, transaction
 from django.utils import timezone
 
 
-def generate_signing_secret() -> str:
+def generate_signing_secret(protocol="hookstride_hmac") -> str:
+    if protocol == "standard_webhooks":
+        return "whsec_" + base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+    if protocol != "hookstride_hmac":
+        raise ValueError("Unknown destination signing protocol.")
     return secrets.token_urlsafe(48)
 
 
@@ -205,7 +210,12 @@ class EndpointQuerySet(models.QuerySet):
         return result
 
     def update(self, **kwargs):
-        if {"signing_secret", "signing_secret_legacy", "signing_secret_ciphertext"} & kwargs.keys():
+        if {"signing_protocol", "transport"} & kwargs.keys():
+            raise ValueError("Destination signing protocol and transport are immutable.")
+        if {
+            "signing_secret", "signing_secret_legacy", "signing_secret_ciphertext",
+            "standard_signing_secret_ciphertext",
+        } & kwargs.keys():
             raise ValueError("Rotate destination secrets through save(), not a bulk update.")
         return super().update(**kwargs)
 
@@ -215,6 +225,10 @@ class Endpoint(models.Model):
         HTTP = "http", "HTTP"
         POLLING = "polling", "Polling"
 
+    class SigningProtocol(models.TextChoices):
+        HOOKSTRIDE_HMAC = "hookstride_hmac", "Hookstride HMAC SHA-256"
+        STANDARD_WEBHOOKS = "standard_webhooks", "Standard Webhooks"
+
     class AutoReplayTrigger(models.TextChoices):
         SUCCESSFUL_DELIVERY = "successful_delivery", "Successful delivery"
         SCHEDULED_SWEEPS = "scheduled_sweeps", "Scheduled sweeps"
@@ -223,8 +237,7 @@ class Endpoint(models.Model):
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
     name = models.CharField(max_length=120)
     url = models.URLField(max_length=500)
-    # The HTTP-only constraint prevents mixed-version workers from
-    # treating a pull destination as an HTTP receiver during rollout.
+    # Transport is immutable; polling has no HTTP receiver or signing key.
     transport = models.CharField(
         max_length=7, choices=Transport.choices, default=Transport.HTTP,
         db_default=Transport.HTTP, editable=False,
@@ -238,6 +251,14 @@ class Endpoint(models.Model):
         editable=False,
     )
     signing_secret_ciphertext = models.TextField(default="", blank=True, editable=False)
+    standard_signing_secret_ciphertext = models.TextField(
+        default="", db_default="", blank=True, editable=False,
+    )
+    # Immutable through the destination API; retries use the same signing protocol.
+    signing_protocol = models.CharField(
+        max_length=20, choices=SigningProtocol.choices, default=SigningProtocol.HOOKSTRIDE_HMAC,
+        db_default=SigningProtocol.HOOKSTRIDE_HMAC, editable=False,
+    )
     objects = EndpointQuerySet.as_manager()
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -258,6 +279,8 @@ class Endpoint(models.Model):
 
     @property
     def auto_replay_enabled(self) -> bool:
+        if self.transport == self.Transport.POLLING:
+            return False
         return self.auto_replay_preference is not False and self.auto_replay_epoch is not None
 
     @auto_replay_enabled.setter
@@ -281,14 +304,26 @@ class Endpoint(models.Model):
     def signing_secret(self) -> str:
         from .signing_secrets import decrypt_signing_secret
 
+        if self.transport == self.Transport.POLLING:
+            raise ValueError("Polling destinations do not use HTTP signing keys.")
         if hasattr(self, "_pending_signing_secret"):
             return self._pending_signing_secret
-        if self.signing_secret_ciphertext:
+        if self.signing_protocol == self.SigningProtocol.STANDARD_WEBHOOKS:
+            if self.standard_signing_secret_ciphertext:
+                return decrypt_signing_secret(
+                    self.standard_signing_secret_ciphertext, self.pk, self.project_id,
+                )
+            if not self._state.adding:
+                raise ValueError("Standard Webhooks signing key is unavailable.")
+        elif self.signing_secret_ciphertext:
             return decrypt_signing_secret(self.signing_secret_ciphertext, self.pk, self.project_id)
-        if self.signing_secret_legacy and settings.WEBHOOK_SIGNING_ALLOW_PLAINTEXT:
+        if (
+            self.signing_protocol != self.SigningProtocol.STANDARD_WEBHOOKS
+            and self.signing_secret_legacy and settings.WEBHOOK_SIGNING_ALLOW_PLAINTEXT
+        ):
             return self.signing_secret_legacy
         if self._state.adding:
-            self._pending_signing_secret = generate_signing_secret()
+            self._pending_signing_secret = generate_signing_secret(self.signing_protocol)
             return self._pending_signing_secret
         raise ValueError(
             "Destination signing key is unavailable; complete the encryption backfill."
@@ -302,16 +337,31 @@ class Endpoint(models.Model):
         from .signing_secrets import encrypt_signing_secret
 
         pending = getattr(self, "_pending_signing_secret", None)
+        if self.transport == self.Transport.POLLING:
+            if (
+                pending is not None or self.signing_secret_legacy or self.signing_secret_ciphertext
+                or self.standard_signing_secret_ciphertext
+                or self.signing_protocol != self.SigningProtocol.HOOKSTRIDE_HMAC
+            ):
+                raise ValueError("Polling destinations do not use HTTP signing keys.")
+            return False
         if self._state.adding and pending is None:
-            pending = generate_signing_secret()
+            pending = generate_signing_secret(self.signing_protocol)
         if pending is None:
             return False
         if not isinstance(pending, str) or not pending:
             raise ValueError("A destination signing secret is required.")
+        if self.signing_protocol == self.SigningProtocol.STANDARD_WEBHOOKS:
+            from .standard_webhooks import decode_secret
+
+            decode_secret(pending)
+            if settings.WEBHOOK_SIGNING_WRITE_MODE != "encrypted":
+                raise ImproperlyConfigured("Standard Webhooks requires encrypted signing keys.")
         if settings.WEBHOOK_SIGNING_WRITE_MODE == "encrypted":
-            self.signing_secret_ciphertext = encrypt_signing_secret(
-                pending, self.pk, self.project_id
-            )
+            ciphertext = encrypt_signing_secret(pending, self.pk, self.project_id)
+            standard = self.signing_protocol == self.SigningProtocol.STANDARD_WEBHOOKS
+            self.standard_signing_secret_ciphertext = ciphertext if standard else ""
+            self.signing_secret_ciphertext = "" if standard else ciphertext
             self.signing_secret_legacy = ""
         elif (
             settings.WEBHOOK_SIGNING_WRITE_MODE == "legacy"
@@ -336,6 +386,7 @@ class Endpoint(models.Model):
             kwargs["update_fields"] = (set(fields) - {"signing_secret"}) | {
                 "signing_secret_legacy",
                 "signing_secret_ciphertext",
+                "standard_signing_secret_ciphertext",
             }
         super().save(*args, **kwargs)
         if prepared:
@@ -348,8 +399,37 @@ class Endpoint(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(transport="http"),
-                name="wh_endpoint_http_transport_only",
+                condition=(
+                    models.Q(transport="http")
+                    | models.Q(
+                        transport="polling", url="", signing_protocol="hookstride_hmac",
+                        signing_secret_legacy="", signing_secret_ciphertext="",
+                        standard_signing_secret_ciphertext="", auto_replay_epoch__isnull=True,
+                        auto_replay_preference=False, auto_replay_preference__isnull=False,
+                    )
+                ),
+                name="wh_endpoint_transport_fields_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(signing_protocol__in=["hookstride_hmac", "standard_webhooks"]),
+                name="wh_endpoint_signing_protocol_valid",
+            ),
+            # An older Django control plane cannot re-seal or rotate a Standard
+            # Webhooks key into the legacy format, even after a rollback.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        signing_protocol="hookstride_hmac", standard_signing_secret_ciphertext="",
+                    )
+                    | (
+                        models.Q(
+                            signing_protocol="standard_webhooks", signing_secret_ciphertext="",
+                            signing_secret_legacy="",
+                        )
+                        & ~models.Q(standard_signing_secret_ciphertext="")
+                    )
+                ),
+                name="wh_endpoint_signing_key_protocol",
             ),
             models.CheckConstraint(
                 condition=models.Q(auto_replay_trigger__in=[

@@ -18,14 +18,23 @@ import (
 )
 
 func TestPollingRuntimeExecuteOnly(t *testing.T) {
+	t.Run("distinct_role_readiness", TestPollingRoleReadinessDistinctGrants)
+	t.Run("trusted_projection_authority", TestPollingTrustedProjectionAuthority)
+	t.Run("leased_concurrent_workers", TestPollingLeasedConcurrentWorkers)
 	ctx, pool := deliveryTestDatabase(t)
 	tenant := seedTenant(t, ctx, pool, 5)
 	foreign := seedTenant(t, ctx, pool, 5)
-	sql, err := os.ReadFile("polling_runtime_authority.sql")
-	if err != nil {
-		t.Fatal(err)
+	for _, file := range []string{"polling_runtime_authority.sql", "polling_role_readiness.sql"} {
+		sql, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, string(sql), pgx.QueryExecModeSimpleProtocol); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := pool.Exec(ctx, string(sql), pgx.QueryExecModeSimpleProtocol); err != nil {
+	var fleetTarget string
+	if err := pool.QueryRow(ctx, "SELECT id::text FROM hookstride_data.workspace_escrow_authority WHERE singleton").Scan(&fleetTarget); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, "ALTER TABLE hookstride_data.destinations DROP CONSTRAINT go_destination_http_transport_only"); err != nil {
@@ -106,7 +115,7 @@ func TestPollingRuntimeExecuteOnly(t *testing.T) {
 	if _, err := pool.Exec(ctx, "GRANT USAGE ON SCHEMA hookstride_data TO "+roleSQL); err != nil {
 		t.Fatal(err)
 	}
-	for _, sig := range []string{"poll_runtime_batch(bytea,uuid,uuid,uuid,integer,integer)", "poll_runtime_ack(bytea,uuid,uuid,uuid,bigint)"} {
+	for _, sig := range []string{"polling_runtime_ready(uuid)", "poll_runtime_batch(bytea,uuid,uuid,uuid,integer,integer)", "poll_runtime_ack(bytea,uuid,uuid,uuid,bigint)"} {
 		if _, err := pool.Exec(ctx, "GRANT EXECUTE ON FUNCTION hookstride_data."+sig+" TO "+roleSQL); err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +138,14 @@ func TestPollingRuntimeExecuteOnly(t *testing.T) {
 			t.Fatalf("unexpected authority: %s: %v", query, err)
 		}
 	}
-	handler := pollingRoutes(pollingRuntimeStore{restricted})
+	endpoint := &pollingEndpoint{store: pollingRuntimeStore{restricted}, check: func(ctx context.Context) bool { return pollingRuntimeReady(ctx, restricted, fleetTarget) }}
+	handler := (api{publicV2API: true, polling: endpoint}).routes()
+	health := httptest.NewRecorder()
+	handler.ServeHTTP(health, httptest.NewRequest(http.MethodGet, "/api/v2/health/", nil))
+	if health.Code != http.StatusOK || health.Header().Get("X-Hookstride-Polling-Stream") != "whpc-v1" {
+		t.Fatal("authorized polling capability missing")
+	}
+
 	request := func(project, destination, group, op, token, body string, want int) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/api/v2/polling/"+project+"/"+destination+"/"+group+"/"+op+"/", strings.NewReader(body))

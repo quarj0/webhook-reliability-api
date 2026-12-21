@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -96,6 +97,31 @@ def test_source_scope_and_eligibility(staging_project):
     usage.delete()
     ProjectSubscription.objects.create(project=project, plan_code="flex", provider="direct")
     assert read_configuration(project.id).disabled_reason
+
+
+@pytest.mark.django_db(transaction=True)
+def test_polling_configuration_keeps_http_sealing_disjoint(staging_project):
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires a transactional disposable PostgreSQL schema.")
+    project, foreign = staging_project(), staging_project()
+    Project.objects.filter(pk__in=[project.pk, foreign.pk]).update(django_admission_epoch=uuid4())
+    project.refresh_from_db()
+    foreign.refresh_from_db()
+    http = Endpoint.objects.create(project=project, url="https://example.com", name="push")
+    polling = Endpoint.objects.create(
+        project=project, url="", name="pull", transport=Endpoint.Transport.POLLING,
+        auto_replay_epoch=None, auto_replay_preference=False,
+    )
+    Endpoint.objects.create(
+        project=foreign, url="", name="foreign", transport=Endpoint.Transport.POLLING,
+        auto_replay_epoch=None, auto_replay_preference=False,
+    )
+    config = read_locked_configuration(project.pk, b"x" * 32, None, fleet=True)
+    assert config.disabled_reason is None
+    assert config.destinations == ((http.pk, http.name),)
+    assert config.polling_destinations == ((polling.pk, polling.name),)
+    assert [key for key, _ in config.delivery] == [http.pk]
+    assert read_locked_configuration(project.pk, None, None).disabled_reason
 
 
 @pytest.mark.parametrize("fleet", [False, True])
@@ -457,7 +483,10 @@ def test_auto_replay_policy_is_stable_across_reseals_but_bound_to_receiver(stagi
 
     def seal():
         return seal_destinations(
-            project.id, destinations.values_list("id", "url", "signing_secret_ciphertext"), key,
+            project.id, destinations.values_list(
+                "id", "url", "signing_secret_ciphertext", "signing_protocol",
+                "standard_signing_secret_ciphertext",
+            ), key,
             auto_replay=replay_epochs(destinations, available=True),
         )
 
@@ -1400,6 +1429,47 @@ def test_native_source_rollout_does_not_expand_legacy_create_serializer():
         "checkout", "sumsub", "gitbucket", "medusa_cloud", "standard_webhooks",
     }
     assert "gitbucket" not in legacy and "medusa_cloud" not in legacy
+
+
+@pytest.mark.django_db(transaction=True)
+def test_standard_destination_configuration_is_project_bound_and_versioned(staging_project):
+    project = staging_project()
+    endpoint = Endpoint.objects.create(
+        project=project, name="Standard Webhook", url="https://example.com/webhook",
+        signing_protocol=Endpoint.SigningProtocol.STANDARD_WEBHOOKS,
+    )
+    key = bytes(range(32))
+    destination_data = Endpoint.objects.filter(pk=endpoint.pk).values_list(
+        "id", "url", "signing_secret_ciphertext", "signing_protocol",
+        "standard_signing_secret_ciphertext",
+    )
+    configs, _ = seal_destinations(project.pk, destination_data, key)
+    blob = dict(configs)[endpoint.pk]
+    assert endpoint.signing_secret_ciphertext == ""
+    assert endpoint.signing_secret_legacy == ""
+    assert endpoint.standard_signing_secret_ciphertext != ""
+    # Simulate an old control-plane binary trying to rotate a legacy field:
+    # the database must reject this downgrade, even without model validation.
+    from django.db import IntegrityError, transaction
+    with pytest.raises(IntegrityError), transaction.atomic():
+        endpoint.signing_secret_ciphertext = endpoint.standard_signing_secret_ciphertext
+        endpoint.save(update_fields=["signing_secret_ciphertext"])
+    aad = f"hookstride:go-destination:v3:{project.pk}:{endpoint.pk}".encode()
+    cfg = json.loads(AESGCM(key).decrypt(blob[:12], blob[12:], aad))
+    assert cfg == {
+        "url": endpoint.url, "secret": endpoint.signing_secret,
+        "signing_protocol": "standard_webhooks",
+    }
+    for version in ("v1", "v2"):
+        with pytest.raises(InvalidTag):
+            AESGCM(key).decrypt(
+                blob[:12], blob[12:],
+                f"hookstride:go-destination:{version}:{project.pk}:{endpoint.pk}".encode(),
+            )
+    with pytest.raises(InvalidTag):
+        AESGCM(key).decrypt(
+            blob[:12], blob[12:], aad.replace(str(project.pk).encode(), str(uuid4()).encode()),
+        )
 
 
 @pytest.mark.django_db(transaction=True)
