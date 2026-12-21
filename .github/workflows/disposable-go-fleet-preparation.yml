@@ -27,6 +27,11 @@ on:
       - apps/security/migrations/**
       - tests/test_backup_passkey_recovery.py
       - apps/security/saml_domains.py
+      - apps/security/saml_entitlement.py
+      - apps/billing/enterprise_contracts.py
+      - apps/billing/migrations/**
+      - tests/test_enterprise_contract_policy.py
+      - tests/test_saml_workspace_login.py
       - tests/test_saml_domain_discovery.py
       - apps/controlplane/management/commands/prepare_go_fleet.py
       - tests/test_go_fleet_preparation.py
@@ -249,11 +254,14 @@ jobs:
             tests/test_saml_domain_discovery.py::test_foreign_entitled_domain_is_not_readable_or_mutable \
             tests/test_saml_domain_discovery.py::test_same_domain_renewal_keeps_original_expiry_and_consumes_new_proof \
             tests/test_destination_mtls_saml_scope.py::test_real_saml_binding_revocation_after_authentication_denies_mtls_delete \
-            tests/test_mtls_fleet_projection.py::test_mtls_scoped_fleet_projection_and_revoke
+            tests/test_mtls_fleet_projection.py::test_mtls_scoped_fleet_projection_and_revoke \
+            tests/test_enterprise_contract_policy.py::test_all_approved_active_enterprise_workspaces_receive_same_features \
+            tests/test_enterprise_contract_policy.py::test_commercial_reference_unique_and_revocation_exact_workspace \
+            tests/test_saml_workspace_login.py::test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 10 and all(len(case) == 0 for case in cases), "sync, passkey, SAML domain and mTLS fixtures did not pass"
+          assert len(cases) == 13 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML domain and mTLS fixtures did not pass"
           PY

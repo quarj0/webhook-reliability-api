@@ -9,16 +9,19 @@ from apps.webhooks.models import Account
 
 
 class WorkspaceSAMLConfiguration(models.Model):
-    """A single, operator-entitled SAML configuration draft per workspace."""
+    """A single owner-managed IdP configuration bound to a canonical Enterprise contract."""
 
     account = models.OneToOneField(
         Account,
         on_delete=models.CASCADE,
         related_name="saml_configuration",
     )
-    # No customer request may set or extend this entitlement; until a canonical
-    # custom contract model exists, only a reviewed operator grant can do so.
+    # Old pilot grants are never accepted as commercial entitlement. Retain a
+    # null legacy column for mixed-version compatibility and old audit context.
     contract_expires_at = models.DateTimeField(null=True, blank=True)
+    enterprise_contract = models.ForeignKey(
+        "billing.WorkspaceEnterpriseContract", on_delete=models.SET_NULL, null=True, blank=True,
+    )
     idp_entity_id = models.CharField(max_length=1024, blank=True)
     idp_sso_url = models.URLField(max_length=2048, blank=True)
     # Pinned PUBLIC X.509 signing certificate, not an IdP private key. Kept
@@ -30,6 +33,14 @@ class WorkspaceSAMLConfiguration(models.Model):
     # member bindings and tokens even if the old values are restored.
     revision = models.UUIDField(default=uuid.uuid4, db_default=uuid.UUID(int=0), editable=False)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(contract_expires_at__isnull=True),
+                name="saml_legacy_pilot_entitlement_retired",
+            ),
+        ]
 
 
 class WorkspaceSAMLBinding(models.Model):

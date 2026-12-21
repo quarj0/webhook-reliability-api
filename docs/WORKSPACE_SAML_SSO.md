@@ -14,7 +14,10 @@ from one pinned public X.509 certificate; no remote metadata retrieval,
 unsolicited or encrypted assertions, email linking, automatic provisioning,
 role promotion or IdP-initiated login is supported.
 
-The operator grants an expiring custom contract to a specific workspace.
+All workspaces with a current approved canonical Enterprise commercial
+agreement receive SAML and mTLS plan features; the separate per-feature pilot
+grant is retired and never converted into paid entitlement. Commercial
+agreement validity is independent of IdP/domain setup and deployment readiness.
 Workspace configuration and subject mapping require its active owner with a
 fresh existing local MFA session. Certificate changes invalidate prior bindings
 and tokens; entitlement expiry/revocation and inactive members deny access.
@@ -62,8 +65,8 @@ The following fixture is explicitly restricted to the canonical Hookstride
 **development** API. It generates one short-lived public signing certificate
 and a random opaque test subject/passcode, and authenticates only a single
 specified workspace. Do not use a customer's real account or any production
-workspace. A designated operator must grant a short-lived contract after
-confirming the dedicated test workspace UUID.
+workspace. A designated operator must explicitly authorize an isolated development
+commercial-contract test fixture after confirming the dedicated test workspace UUID.
 
 1. After the reviewed runtime and frontend commits have deployed to dev,
    create a disposable dev workspace and owner, enroll local MFA, then locate
@@ -79,14 +82,19 @@ confirming the dedicated test workspace UUID.
      'from django.conf import settings; assert settings.HOOKSTRIDE_SAML_SP_ORIGIN == "https://api-dev.hookstride.com"; assert settings.HOOKSTRIDE_FRONTEND_ORIGIN == "https://hookstride-dev.quarjoba.workers.dev"; print("Verified development origins")'
    ```
 
-2. Grant only this workspace a two-hour test entitlement (UTC timestamp,
-   not a purchase and not production). Run only after the assertion above
-   succeeds.
+2. Record an explicitly approved two-hour **synthetic dev commercial
+   agreement fixture** (UTC timestamps, not a purchase and never production).
+   This exercises the same canonical Enterprise policy as any actual approved
+   agreement. Run only after the assertion above succeeds and the operator
+   has approved this disposable commercial-contract fixture.
 
    ```bash
+   STARTS_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
    EXPIRES_AT=$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)
-   docker exec "$DEV_API_CONTAINER" python manage.py stage_workspace_saml \
-     "$TEST_WORKSPACE_ID" --contract-expires-at "$EXPIRES_AT"
+   CONTRACT_REF="dev-saml-fixture-$(date -u +%Y%m%d%H%M%S)"
+   docker exec "$DEV_API_CONTAINER" python manage.py record_enterprise_contract \
+     "$TEST_WORKSPACE_ID" --approve-reference "$CONTRACT_REF" \
+     --valid-from "$STARTS_AT" --valid-until "$EXPIRES_AT"
    ```
 
 3. On an isolated development fixture host, create an empty private directory
@@ -142,8 +150,8 @@ confirming the dedicated test workspace UUID.
    any unrelated workspace.
 
    ```bash
-   docker exec "$DEV_API_CONTAINER" python manage.py stage_workspace_saml \
-     "$TEST_WORKSPACE_ID" --revoke
+   docker exec "$DEV_API_CONTAINER" python manage.py record_enterprise_contract \
+     "$TEST_WORKSPACE_ID" --revoke-reference "$CONTRACT_REF"
    ```
 
 ## Local validation

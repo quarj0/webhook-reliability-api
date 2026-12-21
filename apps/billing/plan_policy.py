@@ -107,3 +107,8 @@ def active_project_limits():
         **plan_resource_limits("active_projects", "ACTIVE_PROJECT_LIMIT"),
         "free": RESOURCE_LIMITS["free"]["active_projects"],
     }
+
+
+# Canonical custom-contract product entitlements. Negotiated event/project
+# quotas are not defined by this feature package and are never inferred.
+ENTERPRISE_CONTRACT_FEATURES = frozenset({"saml_sso", "mtls"})

@@ -21,6 +21,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import WorkspaceAuditEvent
 from apps.security.models import WorkspaceSAMLConfiguration, WorkspaceSAMLDomain
 from apps.security.saml_configuration import _authorize
+from apps.security.saml_entitlement import saml_contract
 from apps.security.saml_login import (
     SAMLPublicView,
     _redirect,
@@ -238,8 +239,11 @@ class WorkspaceSAMLDomainView(ControlPlaneAuthenticatedView):
         try:
             with transaction.atomic():
                 claim.verified_at = now
+                contract = saml_contract(config, now=now)
+                if not contract:
+                    raise ValidationError("Domain proof is no longer current.")
                 claim.verified_until = min(
-                    now + VERIFIED_TTL, config.contract_expires_at, config.certificate_expires_at
+                    now + VERIFIED_TTL, contract.valid_until, config.certificate_expires_at
                 )
                 # Consume this exact challenge; it cannot be replayed to extend the lease.
                 claim.proof = ""

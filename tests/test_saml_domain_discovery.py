@@ -16,6 +16,7 @@ from apps.security.models import (
 )
 from apps.security.saml_domains import _proof_present, normalized_domain
 from apps.security.saml_login import COOKIE
+from tests.enterprise_fixtures import enterprise_contract
 from tests.test_saml_workspace_login import configured  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -179,7 +180,9 @@ def test_two_concurrent_verified_claims_only_one_wins(settings, monkeypatch):
         UserMFA.objects.create(user=u, encrypted_secret="fixture", confirmed_at=now)
         WorkspaceSAMLConfiguration.objects.create(
             account=account,
-            contract_expires_at=now + timedelta(hours=2),
+            enterprise_contract=enterprise_contract(
+                account, now=now, expires_at=now + timedelta(hours=2)
+            ),
             idp_entity_id="urn:example:idp",
             idp_sso_url="https://idp.example.invalid/sso",
             idp_signing_certificate="fixture",
@@ -234,7 +237,7 @@ def test_foreign_entitled_domain_is_not_readable_or_mutable(configured, monkeypa
     source = WorkspaceSAMLConfiguration.objects.get(account=workspace)
     other = WorkspaceSAMLConfiguration.objects.create(
         account=foreign,
-        contract_expires_at=source.contract_expires_at,
+        enterprise_contract=enterprise_contract(foreign),
         idp_entity_id=source.idp_entity_id,
         idp_sso_url=source.idp_sso_url,
         idp_signing_certificate=source.idp_signing_certificate,

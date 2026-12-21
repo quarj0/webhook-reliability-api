@@ -18,6 +18,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
 from apps.security.models import WorkspaceSAMLBinding
 from apps.security.saml_configuration import _authorize
+from apps.security.saml_entitlement import saml_contract
 
 
 def subject_digest(value):
@@ -39,8 +40,7 @@ def binding_is_current(binding, now=None):
         and config.updated_at == binding.trust_updated_at
         and member.updated_at == binding.membership_updated_at
         and binding.invalidated_at is None
-        and config.contract_expires_at
-        and now < config.contract_expires_at
+        and saml_contract(config, now=now) is not None
         and config.certificate_expires_at
         and now < config.certificate_expires_at
     )

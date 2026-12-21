@@ -17,6 +17,7 @@ from apps.security.models import WorkspaceSAMLConfiguration, WorkspaceSAMLTransa
 from apps.security.saml_assertions import SAML
 from apps.security.saml_login import COOKIE, sp_values
 from apps.webhooks.models import Account, Project
+from tests.enterprise_fixtures import enterprise_contract
 from tests.test_saml_assertions import IDP, _certificate, _document, _sign
 
 SECRET = "ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP"
@@ -46,7 +47,7 @@ def configured(settings, tmp_path):
     )
     WorkspaceSAMLConfiguration.objects.create(
         account=workspace,
-        contract_expires_at=timezone.now() + timedelta(days=1),
+        enterprise_contract=enterprise_contract(workspace),
     )
     key, cert, _ = _certificate(tmp_path, "idp")
     management = APIClient()
@@ -192,23 +193,40 @@ def test_signed_saml_login_and_scope(configured, tmp_path, settings, monkeypatch
         WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
     ):
         source = IncomingSource.objects.create(
-            project=own, name="Preview", provider="custom", routing="rules",
+            project=own,
+            name="Preview",
+            provider="custom",
+            routing="rules",
             signing_secret="fixture-routing-preview-key",
         )
         other_source = IncomingSource.objects.create(
-            project=other, name="Other", provider="custom", routing="rules",
+            project=other,
+            name="Other",
+            provider="custom",
+            routing="rules",
             signing_secret="other-fixture-routing-key",
         )
         path = f"/control/v2/projects/{own.id}/incoming/sources/{source.id}/routing-preview/"
         sample = {"event_type": "order.created", "payload": {}}
         assert client.post(path, sample, format="json").status_code == 200
-        assert client.post(
-            path.replace(str(source.id), str(other_source.id)), sample, format="json",
-        ).status_code == 404
-        assert client.post(
-            path.replace(str(own.id), str(other.id)).replace(str(source.id), str(other_source.id)),
-            sample, format="json",
-        ).status_code == 403
+        assert (
+            client.post(
+                path.replace(str(source.id), str(other_source.id)),
+                sample,
+                format="json",
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                path.replace(str(own.id), str(other.id)).replace(
+                    str(source.id), str(other_source.id)
+                ),
+                sample,
+                format="json",
+            ).status_code
+            == 403
+        )
     # Lifecycle belongs to the authenticated SAML workspace and exact source.
     from apps.ingress.models import IncomingSource
 
@@ -400,3 +418,40 @@ def test_parallel_signed_acs_can_consume_browser_transaction_only_once(configure
     assert results == [302, 400]
     assert WorkspaceSAMLHandoff.objects.count() == 1
     assert WorkspaceSAMLReplayReceipt.objects.count() == 2
+
+
+def test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session(
+    configured, tmp_path
+):
+    from apps.billing.models import WorkspaceEnterpriseContract
+
+    workspace, _, _, _, _, _, _, manager, _ = configured
+    config = WorkspaceSAMLConfiguration.objects.get(account=workspace)
+    contract = config.enterprise_contract
+    client, acs, payload = _start_and_sign(configured, tmp_path)
+    accepted = client.post(
+        acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True
+    )
+    assert accepted.status_code == 302, accepted.content
+    challenge = parse_qs(urlsplit(accepted["Location"]).fragment)["challenge"][0]
+    completed = _complete(client, challenge)
+    assert completed.status_code == 200, completed.content
+    raw = completed.data["token"]
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+    assert client.get("/control/v2/me/", secure=True).status_code == 200
+    WorkspaceEnterpriseContract.objects.filter(pk=contract.pk).update(status="revoked")
+    assert client.get("/control/v2/me/", secure=True).status_code == 401
+    assert (
+        APIClient().get(f"/control/v2/auth/saml/{workspace.id}/start/", secure=True).status_code
+        == 400
+    )
+    replacement = enterprise_contract(workspace)
+    # The exact old commercial contract is no longer current even though the
+    # same workspace is legitimately enrolled in a new Enterprise agreement.
+    assert client.get("/control/v2/me/", secure=True).status_code == 401
+    owner_path = f"/control/v2/workspaces/{workspace.id}/saml/"
+    owner_view = manager.get(owner_path, secure=True)
+    assert owner_view.status_code == 200 and owner_view.data["status"] == "unconfigured"
+    config.refresh_from_db()
+    assert config.enterprise_contract_id == replacement.pk
+    assert client.get("/control/v2/me/", secure=True).status_code == 401

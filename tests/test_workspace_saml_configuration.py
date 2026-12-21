@@ -18,6 +18,7 @@ from apps.controlplane.base import _issue_control_token
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
 from apps.security.models import WorkspaceSAMLConfiguration
 from apps.webhooks.models import Account
+from tests.enterprise_fixtures import enterprise_contract
 
 pytestmark = pytest.mark.django_db
 
@@ -69,7 +70,7 @@ def route(account):
 def grant(account, *, expired=False):
     return WorkspaceSAMLConfiguration.objects.create(
         account=account,
-        contract_expires_at=timezone.now() + timedelta(days=-1 if expired else 1),
+        enterprise_contract=enterprise_contract(account, expired=expired),
     )
 
 
@@ -198,19 +199,32 @@ def test_rejects_multiple_certificates(owner, certificate):
 
 def test_operator_contract_entitlement_is_expiring_and_revocable(owner):
     _, account, client, _ = owner
+    now = timezone.now()
     with pytest.raises(CommandError):
-        call_command("stage_workspace_saml", account.id, contract_expires_at="bad")
+        call_command(
+            "stage_workspace_saml",
+            account.id,
+            contract_expires_at=(now + timedelta(days=1)).isoformat(),
+        )
+    assert client.get(route(account), secure=True).status_code == 403
     call_command(
-        "stage_workspace_saml",
+        "record_enterprise_contract",
         account.id,
-        contract_expires_at=(timezone.now() + timedelta(days=1)).isoformat(),
+        approve_reference="fixture-approved-commercial-reference",
+        valid_from=(now - timedelta(minutes=1)).isoformat(),
+        valid_until=(now + timedelta(days=1)).isoformat(),
         stdout=io.StringIO(),
     )
     assert client.get(route(account), secure=True).status_code == 200
-    call_command("stage_workspace_saml", account.id, revoke=True, stdout=io.StringIO())
+    call_command(
+        "record_enterprise_contract",
+        account.id,
+        revoke_reference="fixture-approved-commercial-reference",
+        stdout=io.StringIO(),
+    )
     assert client.get(route(account), secure=True).status_code == 403
     assert WorkspaceAuditEvent.objects.filter(
-        account=account, action="saml.entitlement.revoked"
+        account=account, action="billing.enterprise_contract.revoked"
     ).exists()
 
 
@@ -278,3 +292,54 @@ def test_inactive_membership_and_workspace_are_denied(owner, certificate):
     account.is_active = False
     account.save(update_fields=["is_active"])
     assert client.get(route(account), secure=True).status_code == 404
+
+
+def test_canonical_entitlement_automatically_opens_setup_for_every_paid_owner(owner, certificate):
+    user, first, client, _ = owner
+    second = Account.objects.create(name="Second enterprise", slug="second-enterprise")
+    AccountMembership.objects.create(account=second, user=user, role=AccountMembership.Role.OWNER)
+    for account in [first, second]:
+        enterprise_contract(account)
+        assert not WorkspaceSAMLConfiguration.objects.filter(account=account).exists()
+        assert client.get(route(account), secure=True).status_code == 200
+        assert (
+            client.put(route(account), payload(certificate), format="json", secure=True).status_code
+            == 200
+        )
+    assert WorkspaceSAMLConfiguration.objects.filter(account__in=[first, second]).count() == 2
+
+
+def test_old_pilot_entitlement_never_grants_enterprise_and_replacement_clears_trust(
+    owner, certificate
+):
+    from django.db import IntegrityError, transaction
+
+    from apps.billing.models import WorkspaceEnterpriseContract
+
+    _, account, client, _ = owner
+    # The retired column cannot be written by an older rolling binary.
+    with pytest.raises(IntegrityError), transaction.atomic():
+        WorkspaceSAMLConfiguration.objects.create(
+            account=account,
+            contract_expires_at=timezone.now() + timedelta(days=2),
+        )
+    legacy = WorkspaceSAMLConfiguration.objects.create(account=account)
+    assert client.get(route(account), secure=True).status_code == 403
+    first = enterprise_contract(account)
+    assert (
+        client.put(route(account), payload(certificate), format="json", secure=True).status_code
+        == 200
+    )
+    legacy.refresh_from_db()
+    assert legacy.enterprise_contract_id == first.pk
+    assert legacy.contract_expires_at is None
+    old_revision = legacy.revision
+    WorkspaceEnterpriseContract.objects.filter(pk=first.pk).update(status="revoked")
+    assert client.get(route(account), secure=True).status_code == 403
+    replacement = enterprise_contract(account)
+    result = client.get(route(account), secure=True)
+    assert result.status_code == 200 and result.data["status"] == "unconfigured"
+    legacy.refresh_from_db()
+    assert legacy.enterprise_contract_id == replacement.pk
+    assert legacy.revision != old_revision
+    assert not legacy.idp_signing_certificate
