@@ -151,7 +151,10 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
     try:
         delivery, replay_policies = seal_destinations(
             project_id,
-            destinations.values_list("id", "url", "signing_secret_ciphertext"),
+            destinations.values_list(
+                "id", "url", "signing_secret_ciphertext", "signing_protocol",
+                "standard_signing_secret_ciphertext",
+            ),
             delivery_key,
             contracts=contracts,
             auto_replay=selected,
