@@ -1,3 +1,4 @@
+import { Search, ChevronDown } from "lucide-react";
 import { DocsCopyGlyph } from "@/components/docs-copy-glyph";
 import Link from "next/link";
 import catalog from "@/data/api-catalog.json";
@@ -38,16 +39,16 @@ export async function ReferenceContent({
   const baseUrl = await docsApiBaseUrl();
   return (
     <>
-      <section className="doc-section reference" id="reference">
-        <div className="section-heading">
-          <div>
-            <span className="section-overline">
+      <section className="reference space-y-6" id="reference">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="space-y-2">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
               API REFERENCE · {catalog.version}
             </span>
             {embedded ? (
-              <h2>The API reference</h2>
+              <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">Complete API Reference</h2>
             ) : (
-              <h1 className="hs-ref-title">Endpoints and request formats</h1>
+              <h1 className="text-3xl font-bold tracking-tight text-zinc-50 sm:text-4xl">Endpoints and request formats</h1>
             )}
             <p>
               {embedded
@@ -65,29 +66,37 @@ export async function ReferenceContent({
             </Link>
           </p>
         )}
-        <div className="reference-toolbar">
-          <label className="search-box">
-            <span aria-hidden="true">⌕</span>
-            <input
-              id="endpoint-search"
-              type="search"
-              placeholder="Find an endpoint..."
-              autoComplete="off"
-              aria-label="Search API endpoints"
-            />
-            <kbd>/</kbd>
-          </label>
-          <span
-            className="endpoint-count"
-            id="endpoint-count"
-            aria-live="polite"
-          >
-            {catalog.endpoints.length} endpoints
-          </span>
+        <div className="space-y-3 rounded-xl border border-zinc-800/90 bg-[#111113] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative min-w-0 flex-1 max-w-md">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" aria-hidden="true" />
+              <input id="endpoint-search" type="search" placeholder="Find an endpoint... (press /)" autoComplete="off" aria-label="Search API endpoints"
+                className="w-full rounded-lg border border-zinc-800 bg-[#09090b] py-2 pl-9 pr-9 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-orange-500/70" />
+              <kbd className="pointer-events-none absolute right-2.5 top-2 rounded border border-zinc-800 bg-[#111113] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">/</kbd>
+            </div>
+            <div className="flex items-center gap-3 font-mono text-xs text-zinc-400">
+              <span id="endpoint-count" aria-live="polite">{catalog.endpoints.length} endpoints</span>
+              <button type="button" data-doc-reset="" className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-800">Reset</button>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800/70 pt-3 text-[11px]">
+            <div role="group" aria-label="HTTP method" className="flex flex-wrap items-center gap-1">
+              <span className="mx-1 font-mono text-[10px] uppercase text-zinc-500">Method</span>
+              {["all", ...new Set(catalog.endpoints.map((entry) => entry.method))].map((value) =>
+                <button key={value} type="button" data-doc-facet="method" value={value} aria-pressed={value === "all"}
+                  className="rounded-md border border-zinc-800 bg-[#09090b] px-2 py-0.5 font-mono text-zinc-400 hover:text-zinc-100 aria-pressed:border-orange-500/50 aria-pressed:bg-orange-500/15 aria-pressed:text-orange-300">{value === "all" ? "All" : value}</button>)}
+            </div>
+            <div role="group" aria-label="Credential type" className="flex flex-wrap items-center gap-1">
+              <span className="mx-1 font-mono text-[10px] uppercase text-zinc-500">Auth</span>
+              {["all", ...new Set(catalog.endpoints.map((entry) => entry.auth))].map((value) =>
+                <button key={value} type="button" data-doc-facet="auth" value={value} aria-pressed={value === "all"}
+                  className="rounded-md border border-zinc-800 bg-[#09090b] px-2 py-0.5 font-mono text-zinc-400 hover:text-zinc-100 aria-pressed:border-emerald-500/50 aria-pressed:bg-emerald-500/15 aria-pressed:text-emerald-300">{value === "all" ? "All" : value === "none" ? "Public" : value === "project" ? "Project key" : value === "registration" ? "Registration key" : "Control token"}</button>)}
+            </div>
+          </div>
         </div>
         {groups.map((group) => (
           <div
-            className="endpoint-group"
+            className="endpoint-group space-y-3 scroll-mt-24"
             id={group.id}
             data-endpoint-group
             key={group.id}
@@ -103,7 +112,9 @@ export async function ReferenceContent({
               .filter((endpoint) => endpoint.group === group.id)
               .map((endpoint) => (
                 <details
-                  className="endpoint-card"
+                  className="endpoint-card group overflow-hidden rounded-xl border border-zinc-800/90 bg-[#111113] scroll-mt-24"
+                  data-method={endpoint.method}
+                  data-auth={endpoint.auth}
                   data-endpoint-card
                   data-search={[
                     endpoint.method,
@@ -116,7 +127,7 @@ export async function ReferenceContent({
                   id={endpointId(endpoint.method, endpoint.path)}
                   key={endpoint.method + endpoint.path}
                 >
-                  <summary>
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 hover:bg-zinc-900/50">
                     <span
                       className={
                         "method method-" + endpoint.method.toLowerCase()
@@ -128,11 +139,9 @@ export async function ReferenceContent({
                       <strong>{endpoint.path}</strong>
                       <small>{endpoint.title}</small>
                     </span>
-                    <span className="endpoint-chevron" aria-hidden="true">
-                      ⌄
-                    </span>
+                    <ChevronDown className="h-4 w-4 shrink-0 text-zinc-500 transition-transform group-open:rotate-180" aria-hidden="true" />
                   </summary>
-                  <div className="endpoint-detail">
+                  <div className="endpoint-detail space-y-4 border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
                     <div className="endpoint-overview">
                       <div>
                         <span className="tag">{endpoint.status} response</span>

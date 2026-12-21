@@ -1,0 +1,134 @@
+import { expect, test } from "@playwright/test";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+
+if (process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE) {
+  test.use({ launchOptions: { executablePath: process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE } });
+}
+
+test("public widget uses the redesigned drawer and preserves the support exchange", async ({ page }) => {
+  const requests: unknown[] = [];
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (url.pathname === "/api/support/human") return route.fulfill({ status: 401, json: { detail: "Unauthorized" } });
+    if (url.pathname === "/api/support/ai") {
+      if (route.request().method() === "POST") {
+        requests.push(route.request().postDataJSON());
+        return route.fulfill({
+          contentType: "text/event-stream",
+          body: 'event: start\ndata: {"conversation":"fixture-token"}\n\nevent: delta\ndata: {"text":"Fixture diagnostics."}\n\nevent: done\ndata: {"id":"fixture-message"}\n\n',
+        });
+      }
+      if (url.searchParams.has("history")) return route.fulfill({ json: { conversations: [] } });
+      return route.fulfill({ status: 404, json: {} });
+    }
+    if (url.pathname.startsWith("/api/support")) return route.abort();
+    return route.continue();
+  });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Open Hookstride Support" });
+  await expect(trigger).toBeVisible();
+  await expect(trigger).toHaveCSS("border-radius", "12px");
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveCSS("background-color", "rgb(17, 17, 20)");
+  await expect(dialog).toHaveCSS("width", "420px");
+  await expect(dialog.getByText("Never paste API keys, signing secrets, or OTP codes.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Diagnose 402 credit exhaustion" }).click();
+  await expect(dialog.getByText("Fixture diagnostics.")).toBeVisible();
+  expect(requests).toEqual([{ message: "Diagnose 402 credit exhaustion" }]);
+  await dialog.getByRole("button", { name: "Conversation history" }).click();
+  await expect(dialog.getByText("No previous conversations for this project.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close support" }).click();
+  await expect(trigger).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await trigger.click();
+  await expect(dialog).toHaveCSS("width", "350px");
+  await expect(dialog).toBeVisible();
+});
+
+test("guest ticket keeps email verification and replies on the existing endpoint", async ({ page }) => {
+  const ticket = "12345678-1234-1234-1234-123456789012";
+  const path = "/api/support/guest/" + ticket;
+  let verified = false;
+  const submissions: unknown[] = [];
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (url.pathname === path) {
+      if (route.request().method() === "POST") {
+        const data = route.request().postDataJSON();
+        submissions.push(data);
+        if (data.action === "verify") verified = true;
+        return route.fulfill({ json: {} });
+      }
+      if (!verified) return route.fulfill({ status: 401, json: {} });
+      return route.fulfill({ json: {
+        reference: "FIXTURE-1", subject: "Guest issue", status: "open",
+        updated_at: "2026-12-21T00:00:00Z", description: "Fixture support request",
+        can_reply: true, assigned: false, next_page: null, messages: [],
+      } });
+    }
+    if (url.pathname.startsWith("/api/support")) return route.abort();
+    return route.continue();
+  });
+  await page.goto("/support/ticket?guest_ticket=" + ticket);
+  await page.getByLabel("Email address").fill("fixture@example.invalid");
+  await page.getByRole("button", { name: "Send verification code" }).click();
+  await page.getByLabel("Verification code").fill("12345678");
+  await page.getByRole("button", { name: "Open conversation" }).click();
+  await expect(page.getByRole("heading", { name: "Guest issue" })).toBeVisible();
+  await expect(page.locator(".hs-support-card").first()).toHaveCSS("background-color", "rgb(17, 17, 20)");
+  await page.getByLabel("Reply to support").fill("Fixture reply");
+  await page.getByRole("button", { name: "Send reply" }).click();
+  await expect.poll(() => submissions).toEqual([
+    { action: "start", email: "fixture@example.invalid" },
+    { action: "verify", code: "12345678" },
+    { action: "reply", message: "Fixture reply", version: "2026-12-21T00:00:00Z" },
+  ]);
+});
+
+test("signed-in public support opens the authorized account ticket and transcript", async ({ context, page, request }) => {
+  const path = "/api/support/human?unread=1";
+  const anonymous = await request.get(path);
+  expect(anonymous.status()).toBe(401);
+  expect(anonymous.headers()["cache-control"]).toContain("no-store");
+
+  // Use the test server's sealed, synthetic session. Inbox data comes from the
+  // loopback authenticated upstream through the real Next support route.
+  const secret = process.env.HOOKSTRIDE_SESSION_SECRET || "replacement-dashboard-test-only-session-secret-123456789";
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", createHash("sha256").update(secret).digest(), iv);
+  const body = Buffer.concat([cipher.update(JSON.stringify({
+    version: 1, token: "whrctl_fixture_not_a_real_token", expiresAt: Date.now() + 600_000,
+  })), cipher.final()]);
+  await context.addCookies([{
+    name: "hookstride_web_session", value: Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url"),
+    url: "http://127.0.0.1:3213", httpOnly: true,
+  }]);
+  const supportRequests: string[] = [];
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (url.pathname.startsWith("/api/support")) {
+      if (url.pathname !== "/api/support/human" || route.request().method() !== "GET") return route.abort();
+      supportRequests.push(url.search);
+    }
+    return route.continue();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  await dialog.getByRole("button", { name: "My support tickets" }).click();
+  await dialog.getByRole("button", { name: /Account delivery request/ }).click();
+  await expect(dialog.getByRole("heading", { name: "Account delivery request" })).toBeVisible();
+  await expect(dialog.getByText("Fixture account-owned ticket.")).toBeVisible();
+  await expect(dialog.getByText("Fixture support follow-up.")).toBeVisible();
+  await dialog.getByText("Original support conversation", { exact: true }).click();
+  await expect(dialog.getByText("Fixture account transcript.")).toBeVisible();
+  expect(supportRequests).toContain("?unread=1");
+  expect(supportRequests).toContain("?page=1");
+  expect(supportRequests).toContain("?ticket=c01a0000-0000-4000-8000-000000000001");
+});

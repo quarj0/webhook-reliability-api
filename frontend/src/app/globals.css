@@ -3628,12 +3628,16 @@ button.hs-copy-icon:focus-visible{outline:2px solid var(--console-focus,#168777)
 button.hs-copy-icon[data-copied="true"]{color:var(--console-accent,#168777)}
 .hs-copy-row{display:flex;align-items:center;gap:8px;min-width:0}
 .hs-copy-row code,.hs-copy-value{min-width:0;overflow-wrap:anywhere;word-break:break-word;user-select:all}
+
 /* Public pages use dark utility surfaces; translate them for system light mode. */
-html[data-theme="dark"] .public-shell {
+@media (prefers-color-scheme: dark) {
+.public-shell {
   background-color: #09090b !important;
   color: #f4f4f5;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) {
+}
+@media (prefers-color-scheme: light) {
+:is(.public-shell, .docs-app) {
   background-color: #f7f6f4;
   background-image:
     radial-gradient(ellipse at 8% 0%, rgba(255, 139, 101, 0.11), transparent 34rem),
@@ -3642,81 +3646,83 @@ html:not([data-theme="dark"]) :is(.public-shell, .docs-app) {
   color: #172532;
   color-scheme: light;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) :is(header, footer) {
+:is(.public-shell, .docs-app) :is(header, footer) {
   background-color: rgba(247, 246, 244, 0.96);
   border-color: #dedbd6;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="bg-[#09090b]"],
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="bg-[#0c0c"],
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="bg-[#0d0d"],
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="bg-zinc-900"] {
+:is(.public-shell, .docs-app) [class*="bg-[#09090b]"],
+:is(.public-shell, .docs-app) [class*="bg-[#0c0c"],
+:is(.public-shell, .docs-app) [class*="bg-[#0d0d"],
+:is(.public-shell, .docs-app) [class*="bg-zinc-900"] {
   background-color: #f0eeeb !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="bg-[#11111"],
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="bg-[#1414"],
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="bg-zinc-800"] {
+:is(.public-shell, .docs-app) [class*="bg-[#11111"],
+:is(.public-shell, .docs-app) [class*="bg-[#1414"],
+:is(.public-shell, .docs-app) [class*="bg-zinc-800"] {
   background-color: #fff !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="text-zinc-50"],
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="text-zinc-100"] {
+:is(.public-shell, .docs-app) [class*="text-zinc-50"],
+:is(.public-shell, .docs-app) [class*="text-zinc-100"] {
   color: #172532 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="text-zinc-200"],
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="text-zinc-300"] {
+:is(.public-shell, .docs-app) [class*="text-zinc-200"],
+:is(.public-shell, .docs-app) [class*="text-zinc-300"] {
   color: #34434b !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="text-zinc-400"] {
+:is(.public-shell, .docs-app) [class*="text-zinc-400"] {
   color: #52616a !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="text-zinc-500"] {
+:is(.public-shell, .docs-app) [class*="text-zinc-500"] {
   color: #68757c !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="border-zinc-800"],
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="border-zinc-700"] {
+:is(.public-shell, .docs-app) [class*="border-zinc-800"],
+:is(.public-shell, .docs-app) [class*="border-zinc-700"] {
   border-color: #dedbd6 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="hover:bg-zinc-900"]:hover {
+:is(.public-shell, .docs-app) [class*="hover:bg-zinc-900"]:hover {
   background-color: #e8e5e1 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="opacity-40"] {
+:is(.public-shell, .docs-app) [class~="opacity-40"] {
   opacity: 0.85 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="opacity-60"] {
+:is(.public-shell, .docs-app) [class~="opacity-60"] {
   opacity: 0.9 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) :is(
+
+:is(.public-shell, .docs-app) :is(
   [class~="text-orange-300"], [class~="text-orange-400"], [class~="text-orange-500"]
 ) {
   color: #a94e35 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) :is(
+:is(.public-shell, .docs-app) :is(
   [class~="text-indigo-300"], [class~="text-indigo-400"]
 ) {
   color: #4840a5 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) :is(
+:is(.public-shell, .docs-app) :is(
   [class~="text-emerald-300"], [class~="text-emerald-400"], [class~="text-green-300"], [class~="text-green-400"]
 ) {
   color: #176548 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) :is(
+:is(.public-shell, .docs-app) :is(
   [class~="text-sky-300"], [class~="text-sky-400"], [class~="text-blue-300"], [class~="text-blue-400"]
 ) {
   color: #155b8a !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) :is(
+:is(.public-shell, .docs-app) :is(
   [class~="text-amber-300"], [class~="text-amber-400"], [class~="text-yellow-300"], [class~="text-yellow-400"]
 ) {
   color: #80520d !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell) :is(
+:is(.public-shell) :is(
   [class~="text-rose-300"], [class~="text-rose-400"], [class~="text-red-300"], [class~="text-red-400"]
 ) {
   color: #a52f37 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="bg-orange-500"] {
+:is(.public-shell, .docs-app) [class~="bg-orange-500"] {
   background-color: #a94e35 !important;
 }
-html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="bg-orange-500"]:hover {
+:is(.public-shell, .docs-app) [class~="bg-orange-500"]:hover {
   background-color: #873b27 !important;
+}
 }

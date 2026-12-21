@@ -14,6 +14,25 @@ export const metadata: Metadata = publicMetadata(
   "/terms",
 );
 
+const SECTIONS = [
+  { id: "s1", num: "01", title: "Operator & notices" },
+  { id: "s2", num: "02", title: "Eligibility" },
+  { id: "s3", num: "03", title: "Service scope" },
+  { id: "s4", num: "04", title: "Endpoints & payloads" },
+  { id: "s5", num: "05", title: "Accounts & keys" },
+  { id: "s6", num: "06", title: "Acceptable use" },
+  { id: "s7", num: "07", title: "Plans & billing" },
+  { id: "s8", num: "08", title: "Customer data" },
+  { id: "s9", num: "09", title: "Security & retention" },
+  { id: "s10", num: "10", title: "Third parties" },
+  { id: "s11", num: "11", title: "Availability" },
+  { id: "s12", num: "12", title: "Suspension & exit" },
+  { id: "s13", num: "13", title: "IP & feedback" },
+  { id: "s14", num: "14", title: "Liability caps" },
+  { id: "s15", num: "15", title: "Governing law" },
+  { id: "s16", num: "16", title: "Amendments" },
+] as const;
+
 export default function TermsPage() {
   return (
     <LegalShell
@@ -21,7 +40,35 @@ export default function TermsPage() {
       lastUpdated="3 December 2026"
       intro="The agreement for using Hookstride's developer platform and event-delivery infrastructure."
     >
-      <p>
+      <div className="lg:grid lg:grid-cols-[210px_minmax(0,1fr)] lg:gap-8">
+        <aside className="mb-8 lg:sticky lg:top-24 lg:self-start lg:mb-0">
+          <nav
+            aria-label="Terms sections"
+            className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3"
+          >
+            <div className="mb-2 px-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+              Sections
+            </div>
+            <ul className="space-y-0.5 text-xs">
+              {SECTIONS.map((s) => (
+                <li key={s.id}>
+                  <a
+                    href={`#${s.id}`}
+                    className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-zinc-400 transition-colors hover:bg-zinc-900 hover:text-zinc-100"
+                  >
+                    <span className="font-mono text-[10px] text-orange-400">
+                      {s.num}
+                    </span>
+                    <span className="truncate">{s.title}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </aside>
+
+        <div className="space-y-8 [&_h2]:scroll-mt-24">
+      <p className="rounded-xl border border-zinc-800/80 bg-[#111114]/70 p-4 text-sm leading-relaxed text-zinc-300">
         These Terms of Service ("Terms") govern access to Hookstride's website,
         dashboard, APIs, incoming webhook gateway (where enabled), and related
         services ("Services"). They apply to the individual or organization
@@ -29,7 +76,7 @@ export default function TermsPage() {
         invitation, purchasing a plan, or using the Services, you agree to these
         Terms and the policies linked below.
       </p>
-      <LegalSection title="1. Operator, notices and contact">
+      <LegalSection id="s1" title="1. Operator, notices and contact">
         <LegalOperatorDetails />
         <p>
           Hookstride is the service brand referenced in these Terms. Formal
@@ -42,7 +89,7 @@ export default function TermsPage() {
           verified email address registered with your workspace.
         </p>
       </LegalSection>
-      <LegalSection title="2. Eligibility and authority">
+      <LegalSection id="s2" title="2. Eligibility and authority">
         <p>
           You must be at least 18 years old and legally able to enter a binding
           agreement. When acting for an organization, you confirm that you are
@@ -52,7 +99,7 @@ export default function TermsPage() {
           communications or emergency communications.
         </p>
       </LegalSection>
-      <LegalSection title="3. What Hookstride provides">
+      <LegalSection id="s3" title="3. What Hookstride provides">
         <p>
           Hookstride accepts authenticated event submissions, stores eligible
           events, schedules outbound signed HTTP webhook delivery, records
@@ -79,7 +126,7 @@ export default function TermsPage() {
           describes supported interfaces and limitations.
         </p>
       </LegalSection>
-      <LegalSection title="4. Your applications and receiving endpoints">
+      <LegalSection id="s4" title="4. Your applications and receiving endpoints">
         <p>
           You determine when an event occurs, which data is included, and which
           endpoint receives it. You must control or have permission to use every
@@ -97,7 +144,7 @@ export default function TermsPage() {
           firewalls, and receiver availability responsibly.
         </p>
       </LegalSection>
-      <LegalSection title="5. Accounts, projects and credentials">
+      <LegalSection id="s5" title="5. Accounts, projects and credentials">
         <p>
           Workspaces can have separate projects, destinations, API keys,
           incoming connections, members, quotas, and billing. You are
@@ -120,7 +167,7 @@ export default function TermsPage() {
           restore a lost second factor.
         </p>
       </LegalSection>
-      <LegalSection title="6. Lawful and acceptable use">
+      <LegalSection id="s6" title="6. Lawful and acceptable use">
         <p>
           You may use the Services only for lawful, authorized business or
           development purposes. The{" "}
@@ -141,7 +188,7 @@ export default function TermsPage() {
           other customers.
         </p>
       </LegalSection>
-      <LegalSection title="7. Plans, payment and usage measurement">
+      <LegalSection id="s7" title="7. Plans, payment and usage measurement">
         <p>
           Free, Team, and Flex offerings are subject to the prices, quotas, and
           features shown at checkout. Team is a prepaid 30-day access period
@@ -176,7 +223,7 @@ export default function TermsPage() {
           changes do not retroactively increase a confirmed prepaid purchase.
         </p>
       </LegalSection>
-      <LegalSection title="8. Customer data and permissions">
+      <LegalSection id="s8" title="8. Customer data and permissions">
         <p>
           You retain ownership or lawful control of your events, payloads, and
           configuration. You grant Hookstride a limited permission to receive,
@@ -200,7 +247,7 @@ export default function TermsPage() {
           payloads where applicable.
         </p>
       </LegalSection>
-      <LegalSection title="9. Security, retention and backups">
+      <LegalSection id="s9" title="9. Security, retention and backups">
         <p>
           We use technical and organizational safeguards appropriate to the
           service, including access controls and restricted network paths where
@@ -217,7 +264,7 @@ export default function TermsPage() {
           and Data Processing Addendum.
         </p>
       </LegalSection>
-      <LegalSection title="10. Third-party services">
+      <LegalSection id="s10" title="10. Third-party services">
         <p>
           Integrating Paystack, GitHub, Stripe, Google sign-in, or another
           provider may require a separate agreement with that provider. You are
@@ -228,7 +275,7 @@ export default function TermsPage() {
           sources.
         </p>
       </LegalSection>
-      <LegalSection title="11. Availability, maintenance and changes">
+      <LegalSection id="s11" title="11. Availability, maintenance and changes">
         <p>
           We may maintain, update, limit, or discontinue features, including for
           security, legal compliance, technical compatibility, or service
@@ -240,7 +287,7 @@ export default function TermsPage() {
           writing.
         </p>
       </LegalSection>
-      <LegalSection title="12. Suspension and termination">
+      <LegalSection id="s12" title="12. Suspension and termination">
         <p>
           You may stop using the Services and request account closure through
           <Link
@@ -265,7 +312,7 @@ export default function TermsPage() {
           termination.
         </p>
       </LegalSection>
-      <LegalSection title="13. Intellectual property and feedback">
+      <LegalSection id="s13" title="13. Intellectual property and feedback">
         <p>
           Hookstride retains its platform, software, brand, documentation, and
           related intellectual property, subject to any applicable open-source
@@ -276,7 +323,7 @@ export default function TermsPage() {
           your confidential information.
         </p>
       </LegalSection>
-      <LegalSection title="14. Disclaimers and liability">
+      <LegalSection id="s14" title="14. Disclaimers and liability">
         <p>
           To the extent permitted by applicable law, the Services are provided
           on an "as available" basis without a warranty of uninterrupted,
@@ -311,7 +358,7 @@ export default function TermsPage() {
           negligence or unlawful conduct and subject to applicable law.
         </p>
       </LegalSection>
-      <LegalSection title="15. Governing law and disputes">
+      <LegalSection id="s15" title="15. Governing law and disputes">
         <p>
           These Terms are interpreted under the laws of the Republic of Ghana,
           except where mandatory consumer or data-protection rules in another
@@ -326,7 +373,7 @@ export default function TermsPage() {
           applicable court.
         </p>
       </LegalSection>
-      <LegalSection title="16. Updates and the complete agreement">
+      <LegalSection id="s16" title="16. Updates and the complete agreement">
         <p>
           We may revise these Terms as the product changes or law requires. We
           will update the publication date and give appropriate advance notice
@@ -343,6 +390,8 @@ export default function TermsPage() {
           extent legally permitted.
         </p>
       </LegalSection>
+        </div>
+      </div>
     </LegalShell>
   );
 }

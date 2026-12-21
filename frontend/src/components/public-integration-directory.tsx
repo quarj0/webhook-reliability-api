@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { parsePublicSourceCatalog } from "@/lib/public-source-catalog";
 import Link from "next/link";
 import {
   Search,
+  Check,
+  Code2,
+  Copy,
   ShieldCheck,
   Webhook,
   Layers,
@@ -47,7 +50,7 @@ const FEATURED_SOURCES: CatalogSource[] = [
     header: "Provider signing header",
     algorithm: "Timestamped-HMAC",
     featured: true,
-    summary: "Prefer the endpoint signing secret for timestamped webhook verification. Legacy X-Paystack-Signature uses SHA-512 and may require a full-access API key.",
+    summary: "Prefer the endpoint’s whsec_ signing secret for timestamped webhook verification. Legacy X-Paystack-Signature uses HMAC-SHA512 and requires a full-access sk_ API key.",
     sampleEvents: ["charge.success", "transfer.success", "refund.processed"],
   },
   {
@@ -71,6 +74,16 @@ const FEATURED_SOURCES: CatalogSource[] = [
     featured: true,
     summary: "Base64 HMAC digest validation where Shopify setup is enabled.",
     sampleEvents: ["orders/paid", "fulfillments/create", "refunds/create"],
+  },
+  {
+    id: "resend",
+    name: "Resend",
+    slug: "resend",
+    category: "Messaging & Email",
+    header: "Svix-Signature",
+    algorithm: "Standard Webhooks",
+    summary: "Catalog metadata for delivery, bounce, and complaint notifications.",
+    sampleEvents: ["email.delivered", "email.bounced", "email.complained"],
   },
   {
     id: "custom-hmac",
@@ -109,11 +122,16 @@ const CATEGORIES = [
 
 const PAGE_SIZE = 15;
 
-export function PublicIntegrationDirectory({children}: {children?: ReactNode}) {
+export function PublicIntegrationDirectory({paystackGuidance}: {paystackGuidance: string}) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]>("All");
   const [authFilter, setAuthFilter] = useState<string>("All");
   const [page, setPage] = useState(1);
+  const [guidance, setGuidance] = useState("stripe");
+  const [copied, setCopied] = useState(false);
+  const featuredSources = useMemo(() => FEATURED_SOURCES.map(row => row.id === "paystack" ? {...row, summary: paystackGuidance} : row), [paystackGuidance]);
+  const examples = featuredSources.filter(row => ["stripe", "paystack", "github", "shopify"].includes(row.id));
+  const example = examples.find(row => row.id === guidance) ?? examples[0];
   const [directory, setDirectory] = useState<CatalogSource[] | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -138,7 +156,7 @@ export function PublicIntegrationDirectory({children}: {children?: ReactNode}) {
     })();
     return () => controller.abort();
   }, []);
-  const fullCatalog = directory ?? FEATURED_SOURCES;
+  const fullCatalog = directory ?? featuredSources;
   const availableSchemes = useMemo(() => [...new Set(fullCatalog.map(row => row.algorithm))].sort(), [fullCatalog]);
 
   const filteredDirectory = useMemo(() => {
@@ -166,7 +184,7 @@ export function PublicIntegrationDirectory({children}: {children?: ReactNode}) {
   return (
     <PublicShell>
 
-      <main id="main" className="mx-auto max-w-6xl space-y-12 px-4 py-14 sm:px-6"><p className="mx-auto max-w-6xl px-4 pt-4 text-xs text-zinc-400">Configure supported incoming connections for Stripe, Paystack, GitHub and other providers where enabled in your project. The outgoing signature covers delivery bytes, not the original request bytes after transformations or envelope formatting.</p>
+      <main id="main" className="mx-auto max-w-6xl space-y-12 px-4 py-14 sm:px-6">
         <section className="flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-2xl space-y-3">
             <span className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-emerald-400">
@@ -174,10 +192,10 @@ export function PublicIntegrationDirectory({children}: {children?: ReactNode}) {
               {directory ? `${directory.length} catalog entries · availability varies` : "Source catalog · availability varies"}
             </span>
             <h1 className="text-3xl font-bold tracking-tight text-zinc-50 sm:text-4xl">
-              Connect the systems you use.
+              Webhook sources and signature verification.
             </h1>
             <p className="text-sm leading-relaxed text-zinc-400">
-              Search catalog metadata by category or verification scheme. Sign in to your project’s Connections page to see which providers are enabled.
+              Explore incoming connections for Stripe, Paystack, GitHub and other providers. Search the catalog by category or verification scheme, and check project availability in Connections.
             </p>
           </div>
           <Link
@@ -190,7 +208,7 @@ export function PublicIntegrationDirectory({children}: {children?: ReactNode}) {
 
         {/* Featured Anchor Cards (6 max) */}
         <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          {FEATURED_SOURCES.map((src) => (
+          {featuredSources.map((src) => (
             <div key={src.id} className="rounded-xl border border-zinc-800/90 bg-[#111113] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -291,7 +309,7 @@ export function PublicIntegrationDirectory({children}: {children?: ReactNode}) {
                     <td className="px-4 py-2.5 font-mono text-zinc-400">{row.algorithm}</td>
                     <td className="px-4 py-2.5 text-right">
                       <Link
-                        href="/docs#provider-credentials"
+                        href={`/integrations/${row.slug}`}
                         className="font-mono text-orange-400 hover:text-orange-300"
                       >
                         Docs →
@@ -328,12 +346,25 @@ export function PublicIntegrationDirectory({children}: {children?: ReactNode}) {
           </div>
         </section>
 
-        <section className="rounded-2xl border border-zinc-800 bg-[#111113] p-5 text-xs text-zinc-400">
-          <h2 className="text-base font-semibold text-zinc-100">Connect your own application</h2>
-          <p className="mt-2">Verify the original sender signature using the required provider credential. Dedicated signing secrets are preferred. Check project availability, register the assigned source URL and route to an active destination. Other providers can still publish through the outgoing API after verification in their own application.</p>
-          <Link className="mt-3 inline-flex items-center gap-2 text-orange-400" href="/docs#provider-credentials"><ShieldCheck className="h-4 w-4" /> Provider credential guidance →</Link>
+        <section id="payload-formats" aria-label="Routing and delivery formats" className="scroll-mt-36 overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#111113]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/90 bg-[#0c0c0e] px-4 py-3">
+            <div className="flex flex-wrap items-center gap-1.5" aria-label="Provider verification reference">
+              <Code2 className="mr-1 h-4 w-4 text-orange-400" />
+              {examples.map(row => <button key={row.id} type="button" aria-pressed={row.id === guidance}
+                onClick={() => { setGuidance(row.id); setCopied(false); }}
+                className={`rounded-md px-2.5 py-1 font-mono text-[11px] ${row.id === guidance ? "border border-orange-500/30 bg-orange-500/20 text-orange-200" : "text-zinc-400 hover:text-zinc-100"}`}>{row.id}</button>)}
+            </div>
+            <button type="button" onClick={() => { void navigator.clipboard.writeText(example.summary).then(() => setCopied(true)).catch(() => setCopied(false)); }}
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-300">
+              {copied ? <><Check className="h-3 w-3" /> Copied</> : <><Copy className="h-3 w-3" /> Copy</>}
+            </button>
+          </div>
+          <pre className="overflow-x-auto whitespace-pre-wrap p-4 font-mono text-xs text-emerald-300"><code>{example.summary}</code></pre>
+          <div className="flex items-center gap-2 border-t border-zinc-800/90 bg-[#0c0c0e] px-4 py-2.5 text-xs text-zinc-400">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            <span>The outgoing signature covers the delivered bytes, not the original request bytes after formatting. <Link href="/docs#provider-credentials">Provider credential guidance →</Link> · <Link href="/docs#payload-transformation">Delivery formats →</Link> · <Link href="https://status.hookstride.com/">Service status →</Link></span>
+          </div>
         </section>
-        {children}
       </main>
     </PublicShell>
   );

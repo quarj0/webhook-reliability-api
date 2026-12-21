@@ -156,7 +156,7 @@ function StreamDots({
 
 export function DeliveryFlowDiagram() {
   const [tick, setTick] = useState(0);
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState(true);
 
   useEffect(() => {
     const prefersReduced =
