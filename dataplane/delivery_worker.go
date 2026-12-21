@@ -23,22 +23,23 @@ const (
 
 type deliveryWorker struct {
 	// Test fixtures may install trust for their synthetic receiver; production uses nil.
-	mtlsClientFactory   func(destinationScope, string, *url.URL, []byte, []byte, time.Time, func(context.Context) error) (*destinationMTLSClient, error)
-	mtlsProxy           *url.URL
-	store               postgresStore
-	target              deliveryTarget
-	client              *http.Client
-	resolveTarget       func(deliveryJob) (deliveryTarget, error)
-	notify              bool
-	circuit             bool
-	limitDestination    bool
-	adaptiveDestination bool
-	commissioned        bool
-	commissionedReplay  bool
-	extendedRecovery    bool
-	terminalNotices     bool
-	observe             func(deliveryObservation)
-	observeHTTP         func(deliveryHTTPObservation)
+	mtlsClientFactory       func(destinationScope, string, *url.URL, []byte, []byte, time.Time, func(context.Context) error) (*destinationMTLSClient, error)
+	mtlsProxy               *url.URL
+	store                   postgresStore
+	target                  deliveryTarget
+	client                  *http.Client
+	resolveTarget           func(deliveryJob) (deliveryTarget, error)
+	notify                  bool
+	circuit                 bool
+	limitDestination        bool
+	adaptiveDestination     bool
+	commissioned            bool
+	networkIsolationChecked bool
+	commissionedReplay      bool
+	extendedRecovery        bool
+	terminalNotices         bool
+	observe                 func(deliveryObservation)
+	observeHTTP             func(deliveryHTTPObservation)
 }
 
 func (w deliveryWorker) run(ctx context.Context, concurrency int) {
@@ -258,6 +259,12 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		}
 	} else {
 		response, err = w.client.Do(req)
+		// Advisory observation only after the actual ordinary HTTP dispatch.
+		// Neither a deferred job nor a failed preparation is evidence, and
+		// mTLS readiness is never inferred from this transport observation.
+		if w.commissioned && w.networkIsolationChecked {
+			result.securityPolicyVersion = 1
+		}
 	}
 	headersAt := time.Now()
 	if trace != nil {

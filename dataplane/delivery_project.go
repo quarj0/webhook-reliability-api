@@ -14,7 +14,8 @@ import (
 )
 
 func runProjectWorker(ctx, startup context.Context, dsn string) {
-	if os.Getenv("HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER") == "1" {
+	isolated := os.Getenv("HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER") == "1"
+	if isolated {
 		if err := checkWorkerNetwork(); err != nil {
 			log.Fatal(err)
 		}
@@ -99,14 +100,15 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	worker := deliveryWorker{
 		store:  postgresStore{pool},
 		client: client, mtlsProxy: proxy, notify: deliveryNotificationsEnabled(),
-		circuit:             circuitBreakerEnabled(),
-		commissioned:        epoch != "",
-		commissionedReplay:  goReplay,
-		limitDestination:    os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
-		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
-		extendedRecovery:    extendedRecovery,
-		terminalNotices:     true,
-		observeHTTP:         configuredDeliveryHTTPObserver(),
+		circuit:                 circuitBreakerEnabled(),
+		commissioned:            epoch != "",
+		networkIsolationChecked: fleet && isolated,
+		commissionedReplay:      goReplay,
+		limitDestination:        os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
+		adaptiveDestination:     os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
+		extendedRecovery:        extendedRecovery,
+		terminalNotices:         true,
+		observeHTTP:             configuredDeliveryHTTPObserver(),
 	}
 	if fleet {
 		log.Print("Go commissioned fleet worker started")

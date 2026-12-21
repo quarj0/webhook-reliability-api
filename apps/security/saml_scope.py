@@ -22,6 +22,7 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-billing-usd-quote",
         "control-billing-verify",
         "control-delivery-payload-preview",
+        "control-delivery-security",
         "control-destination-delivery",
         "control-destination-detail",
         "control-destination-go-test",
