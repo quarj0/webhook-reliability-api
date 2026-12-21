@@ -95,6 +95,7 @@ from apps.security.mfa_api import (
     MFASettingsDisableView,
     MFASettingsStartView,
 )
+from apps.security.saml_configuration import WorkspaceSAMLConfigurationView
 from apps.security.support_api import SupportContactView
 from apps.support.announcements import CustomerAnnouncementsView
 from apps.support.api import (
@@ -156,6 +157,11 @@ urlpatterns = [
         name="control-workspace-settings",
     ),
     path("workspaces/", WorkspaceCreateView.as_view(), name="control-workspace-create"),
+    path(
+        "workspaces/<uuid:account_id>/saml/",
+        WorkspaceSAMLConfigurationView.as_view(),
+        name="control-workspace-saml-configuration",
+    ),
     path(
         "account/email-change/",
         AccountEmailChangeStartView.as_view(),
