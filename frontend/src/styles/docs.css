@@ -1562,6 +1562,42 @@
   --code: #09090b;
   --shadow: none;
 }
+/* The current source layout owns the visible cards. Legacy class hooks survive
+ * only inside optional guides or for the established copy/deep-link handlers. */
+.docs-app.docs-redesign .endpoint-overview {
+  margin-bottom: 0;
+}
+.docs-app.docs-redesign .endpoint-overview p {
+  font-size: .75rem;
+  line-height: 1.625;
+}
+.docs-app.docs-redesign .endpoint-detail {
+  padding: 1rem;
+}
+.docs-app.docs-redesign :is(#cli-console, #language-sdks, [data-doc-guide]) .guide-code {
+  background: var(--code);
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  padding: .75rem;
+  font-size: .75rem;
+  line-height: 1.625;
+}
+.docs-app.docs-redesign :is(#cli-console, #language-sdks, [data-doc-guide]) .guide-subheading {
+  font: inherit;
+  font-size: .75rem;
+  font-weight: 600;
+}
+.docs-app.docs-redesign [data-doc-guide] summary {
+  scroll-margin-top: 6rem;
+}
+.docs-app.docs-redesign [data-doc-guide] > .docs-guide-content :is(.info-card, .step) {
+  padding: 1rem;
+}
+.docs-app.docs-redesign [data-doc-guide] > .docs-guide-content .section-heading h2 {
+  font: inherit;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
 .docs-app.docs-redesign .docs-guide-content {
   display: grid;
   min-width: 0;

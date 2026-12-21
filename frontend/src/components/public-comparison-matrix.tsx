@@ -20,42 +20,44 @@ interface ComparisonRow {
   hookdeck: ComparisonCell;
 }
 
+// Vendor allowances are published for the named product, not directly comparable
+// units. The linked official pricing pages describe metering and current terms.
 const MATRIX: ComparisonRow[] = [
   {
     capability: "Inbound + Outbound in one layer",
-    hookstride: { kind: "supported", note: "100+ source catalog; enabled sources vary" },
-    svix: { kind: "verify", note: "Confirm current product and plan" },
-    hookdeck: { kind: "verify", note: "Confirm current product and plan" },
+    hookstride: { kind: "supported", note: "100+ source catalog + fan-out; enabled sources vary" },
+    svix: { kind: "neutral", note: "Dispatch for sending; Ingest for receiving" },
+    hookdeck: { kind: "neutral", note: "Event Gateway inbound; Outpost outbound" },
   },
   {
     capability: "Free monthly allowance",
-    hookstride: { kind: "supported", note: "See current Hookstride pricing" },
-    svix: { kind: "verify", note: "Confirm current product and plan" },
-    hookdeck: { kind: "verify", note: "Confirm current product and plan" },
+    hookstride: { kind: "supported", note: "50,000 events / mo (published list allowance)" },
+    svix: { kind: "supported", note: "Up to 50,000 messages / mo" },
+    hookdeck: { kind: "supported", note: "Up to 10,000 Event Gateway events / mo" },
   },
   {
     capability: "Prepaid / zero-overage billing",
-    hookstride: { kind: "supported", note: "Prepaid Flex or Team; see pricing" },
-    svix: { kind: "verify", note: "Confirm current product and plan" },
-    hookdeck: { kind: "verify", note: "Confirm current product and plan" },
+    hookstride: { kind: "supported", note: "Flex USD 2.99 / 25k; Team USD 16.99 / 30 days (list prices)" },
+    svix: { kind: "neutral", note: "Paid plans meter usage above included messages" },
+    hookdeck: { kind: "neutral", note: "Event Gateway paid plans meter usage" },
   },
   {
     capability: "CLI & local forwarding",
-    hookstride: { kind: "supported", note: "Included with JSON output" },
-    svix: { kind: "verify", note: "Confirm current product and plan" },
-    hookdeck: { kind: "verify", note: "Confirm current product and plan" },
+    hookstride: { kind: "supported", note: "CLI with JSON output and local forwarding" },
+    svix: { kind: "neutral", note: "Svix CLI for sending; Play for testing" },
+    hookdeck: { kind: "supported", note: "CLI forwards events to localhost" },
   },
   {
     capability: "DLQ & replay ergonomics",
-    hookstride: { kind: "supported", note: "Manual replay; auto-replay where enabled" },
-    svix: { kind: "verify", note: "Confirm current product and plan" },
-    hookdeck: { kind: "verify", note: "Confirm current product and plan" },
+    hookstride: { kind: "supported", note: "Manual replay; per-destination Auto-Replay where enabled" },
+    svix: { kind: "supported", note: "Retries and replay on Svix Ingest" },
+    hookdeck: { kind: "supported", note: "Event retries, issues and bookmarks" },
   },
   {
-    capability: "Enterprise requirements",
-    hookstride: { kind: "verify", note: "Contact support for SAML SSO, mTLS and hosting requirements" },
-    svix: { kind: "verify", note: "Check tier & enterprise docs" },
-    hookdeck: { kind: "verify", note: "Check tier & enterprise docs" },
+    capability: "Self-host / SAML SSO / mTLS",
+    hookstride: { kind: "verify", note: "Ask support about enterprise SAML SSO, mTLS and hosting" },
+    svix: { kind: "verify", note: "Check enterprise and deployment options" },
+    hookdeck: { kind: "verify", note: "Check Event Gateway SAML plan and Outpost hosting" },
   },
 ];
 
@@ -122,7 +124,7 @@ export function PublicComparisonMatrix() {
             HookStride vs. Svix vs. Hookdeck
           </h1>
           <p className="text-sm leading-relaxed text-zinc-400">
-            Compare important requirements and confirm current capabilities directly with each vendor before choosing a platform.
+            Compare capabilities, allowances, and pricing models before choosing a webhook platform.
           </p>
         </section>
 
@@ -150,14 +152,14 @@ export function PublicComparisonMatrix() {
           ))}
         </div>
 
-        <section className="overflow-x-auto rounded-2xl border border-zinc-800/90 bg-[#111113]">
+        <section aria-label="Capability comparison" tabIndex={0} className="min-w-0 overflow-x-auto rounded-2xl border border-zinc-800/90 bg-[#111113]">
           <table className="min-w-full divide-y divide-zinc-800/80 text-left text-xs">
             <thead className="bg-[#0c0c0e] font-mono text-[10px] uppercase text-zinc-400">
               <tr>
                 <th className="px-4 py-3">Capability</th>
                 <th className="px-4 py-3 text-orange-300">HookStride</th>
-                <th className="px-4 py-3">Svix</th>
-                <th className="px-4 py-3">Hookdeck</th>
+                <th className="px-4 py-3"><Link href="/compare/svix" aria-label="Hookstride vs Svix">Svix</Link></th>
+                <th className="px-4 py-3"><Link href="/compare/hookdeck" aria-label="Hookstride vs Hookdeck">Hookdeck</Link></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/60">
@@ -185,20 +187,12 @@ export function PublicComparisonMatrix() {
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
             <span>
-              Confirm third-party pricing, quotas, and enterprise requirements directly with each vendor.
+              Usage units and pricing tiers differ. Check the official <a className="underline" href="https://www.svix.com/pricing/">Svix pricing</a> and <a className="underline" href="https://hookdeck.com/pricing">Hookdeck pricing</a> for current terms, and confirm enterprise requirements directly. See also <Link className="underline" href="/compare/build-vs-buy">build vs. buy</Link> and <Link className="underline" href="/compare/hook0">Hookstride vs Hook0</Link>.
             </span>
           </div>
           <Link href="/pricing" className="font-mono text-orange-400 hover:text-orange-300">
             Estimate your workload →
           </Link>
-        </section>
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Link className="rounded-xl border border-zinc-800 bg-[#111113] p-4 text-orange-400" href="/compare/build-vs-buy">Build vs. buy webhook infrastructure →</Link>
-          <Link className="rounded-xl border border-zinc-800 bg-[#111113] p-4 text-orange-400" href="/compare/svix">Hookstride vs Svix →</Link>
-          <Link className="rounded-xl border border-zinc-800 bg-[#111113] p-4 text-orange-400" href="/compare/hookdeck">Hookstride vs Hookdeck →</Link>
-          <Link className="rounded-xl border border-zinc-800 bg-[#111113] p-4 text-orange-400" href="/compare/hook0">Hookstride vs Hook0 →</Link>
-          <a className="text-orange-400" href="https://www.svix.com/pricing/">Svix official pricing →</a>
-          <a className="text-orange-400" href="https://hookdeck.com/pricing">Hookdeck official pricing →</a>
         </section>
       </main>
     </PublicShell>

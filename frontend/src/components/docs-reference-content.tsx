@@ -1,4 +1,4 @@
-import { Search, ChevronDown } from "lucide-react";
+import { Search, ChevronDown, Link2 } from "lucide-react";
 import { DocsCopyGlyph } from "@/components/docs-copy-glyph";
 import Link from "next/link";
 import catalog from "@/data/api-catalog.json";
@@ -22,6 +22,19 @@ const groups = [
       "Workspace and project administration with a separate control token.",
   },
 ];
+const METHOD_STYLE: Record<string, string> = {
+  get: "border-sky-500/30 bg-sky-500/10 text-sky-400",
+  post: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400",
+  put: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+  patch: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+  delete: "border-rose-500/30 bg-rose-500/10 text-rose-400",
+};
+function authLabel(auth: string) {
+  if (auth === "none") return "Public";
+  if (auth === "project") return "Project key";
+  if (auth === "registration") return "Registration key";
+  return "Control token";
+}
 const endpointId = (method: string, path: string) =>
   "endpoint-" +
   method.toLowerCase() +
@@ -57,6 +70,7 @@ export async function ReferenceContent({
             </p>
             <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes. For migration from legacy configuration, use a control token and explicit project ID, not a project delivery key. Older deployments may still expose compatibility routes; validate v2 health before changing clients.</p>
           </div>
+          <span className="inline-flex rounded-lg border border-zinc-800 bg-[#111113] px-2.5 py-1 font-mono text-[11px] text-zinc-300">Raw JSON</span>
         </div>
         {!embedded && (
           <p>
@@ -94,6 +108,7 @@ export async function ReferenceContent({
             </div>
           </div>
         </div>
+        <div className="space-y-10">
         {groups.map((group) => (
           <div
             className="endpoint-group space-y-3 scroll-mt-24"
@@ -101,12 +116,12 @@ export async function ReferenceContent({
             data-endpoint-group
             key={group.id}
           >
-            <div className="group-header">
+            <div className="flex items-baseline justify-between gap-4 border-b border-zinc-800/80 pb-2">
               <div>
-                <h2>{group.title}</h2>
-                <p>{group.description}</p>
+                <h2 className="text-base font-semibold text-zinc-100">{group.title}</h2>
+                <p className="text-xs text-zinc-400">{group.description}</p>
               </div>
-              <span className="group-rule" />
+              <span data-endpoint-group-count="" className="shrink-0 rounded border border-zinc-800 bg-[#0c0c0e] px-2 py-0.5 font-mono text-[10px] text-zinc-400">{catalog.endpoints.filter((item) => item.group === group.id).length} routes</span>
             </div>
             {catalog.endpoints
               .filter((endpoint) => endpoint.group === group.id)
@@ -128,37 +143,31 @@ export async function ReferenceContent({
                   key={endpoint.method + endpoint.path}
                 >
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 hover:bg-zinc-900/50">
-                    <span
-                      className={
-                        "method method-" + endpoint.method.toLowerCase()
-                      }
-                    >
-                      {endpoint.method}
-                    </span>
-                    <span className="endpoint-summary">
-                      <strong>{endpoint.path}</strong>
-                      <small>{endpoint.title}</small>
-                    </span>
-                    <ChevronDown className="h-4 w-4 shrink-0 text-zinc-500 transition-transform group-open:rotate-180" aria-hidden="true" />
-                  </summary>
-                  <div className="endpoint-detail space-y-4 border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
-                    <div className="endpoint-overview">
-                      <div>
-                        <span className="tag">{endpoint.status} response</span>
-                        <h3>{endpoint.title}</h3>
-                        <p>{endpoint.description}</p>
-                      </div>
-                      <div className="auth-badge">
-                        {endpoint.auth === "none"
-                          ? "Public"
-                          : endpoint.auth === "project"
-                            ? "Project key"
-                            : endpoint.auth === "registration"
-                              ? "Registration key"
-                              : "Control token"}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${METHOD_STYLE[endpoint.method.toLowerCase()] ?? "border-zinc-700 bg-zinc-900 text-zinc-300"}`}>{endpoint.method}</span>
+                      <div className="min-w-0">
+                        <div className="truncate font-mono text-xs font-medium text-zinc-100">{endpoint.path}</div>
+                        <div className="truncate text-[11px] text-zinc-400">{endpoint.title}</div>
                       </div>
                     </div>
-                    <div className="endpoint-columns">
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="hidden rounded-full border border-zinc-800 bg-[#09090b] px-2 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline">{authLabel(endpoint.auth)}</span>
+                      <ChevronDown className="h-4 w-4 text-zinc-500 transition-transform group-open:rotate-180" aria-hidden="true" />
+                    </div>
+                  </summary>
+                  <div className="endpoint-detail space-y-4 border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
+                    <div className="endpoint-overview flex flex-wrap items-start justify-between gap-2">
+                      <p className="max-w-2xl text-xs leading-relaxed text-zinc-400">{endpoint.description}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" data-copy-endpoint-link={endpointId(endpoint.method, endpoint.path)}
+                          className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-[#111113] px-2 py-0.5 font-mono text-[10px] text-zinc-400 hover:text-zinc-100">
+                          <Link2 className="h-3 w-3" aria-hidden="true" /> Permalink
+                        </button>
+                        <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">HTTP {endpoint.status}</span>
+                        <span className="auth-badge">{authLabel(endpoint.auth)}</span>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:min-w-0">
                       <div>
                         <div className="code-header">
                           <span>Request body</span>
@@ -354,6 +363,7 @@ export async function ReferenceContent({
               ))}
           </div>
         ))}
+        </div>
         <p id="no-results" className="no-results" hidden>
           No matching endpoints. Try a different method, path or keyword.
         </p>

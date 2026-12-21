@@ -60,7 +60,10 @@ function applyEndpointFilter(term: string) {
   for (const group of document.querySelectorAll<HTMLElement>(
     ".docs-app [data-endpoint-group]",
   )) {
-    group.hidden = !group.querySelector("[data-endpoint-card]:not([hidden])");
+    const count = group.querySelectorAll("[data-endpoint-card]:not([hidden])").length;
+    group.hidden = count === 0;
+    const badge = group.querySelector("[data-endpoint-group-count]");
+    if (badge) badge.textContent = `${count} ${count === 1 ? "route" : "routes"}`;
   }
   const count = document.getElementById("endpoint-count");
   if (count)
@@ -71,6 +74,15 @@ function applyEndpointFilter(term: string) {
 }
 
 function revealEndpoint(target: HTMLElement | null) {
+  if (!target) return;
+  let revealed = false;
+  for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement && parent.hasAttribute("data-doc-guide") && !parent.open) {
+      parent.open = true;
+      revealed = true;
+    }
+  }
+  if (revealed) requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
   if (!(target instanceof HTMLDetailsElement)) return;
   if (target.matches("[data-endpoint-card]") && (target.hidden || target.closest("[data-endpoint-group]")?.hasAttribute("hidden"))) {
     const search = document.getElementById("endpoint-search") as HTMLInputElement | null;
@@ -196,6 +208,19 @@ export function DocsShell({
         .forEach((snippet) => {
           snippet.hidden = snippet.dataset.snippet !== language;
         });
+      return;
+    }
+    const permalink = target.closest<HTMLButtonElement>("[data-copy-endpoint-link]");
+    if (permalink?.dataset.copyEndpointLink) {
+      const url = new URL(window.location.href);
+      url.hash = permalink.dataset.copyEndpointLink;
+      try {
+        await navigator.clipboard.writeText(url.toString());
+        permalink.title = "Link copied";
+      } catch {
+        permalink.title = "Copy failed";
+      }
+      window.setTimeout(() => permalink.removeAttribute("title"), 1500);
       return;
     }
     const button = target.closest<HTMLButtonElement>(
