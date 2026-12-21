@@ -38,6 +38,9 @@ const TIERS = [
     features: [
       "HMAC-SHA256 signing, secret rotation & project API keys; scoped access where available",
       "Idempotent intake, automatic retries & manual DLQ replay",
+      "Incoming signature verification and event routing where supported",
+      "Delivery logs and retained attempt history",
+      "Destination authentication and fan-out where supported",
       "Email alerts for permanent failures (verified owners, where configured)",
       "Basic JSON field mapping where supported",
     ],
@@ -61,7 +64,7 @@ const TIERS = [
       "30-day terminal delivery history",
     ],
     features: [
-      "Everything in Free, plus teammate invites & workspace roles",
+      "Everything in Free, plus teammate invites & workspace roles where available",
       "Advanced routing conditions on supported incoming connections",
       "Payload transformation preview on supported destinations",
       "Slack alerts & optional prepaid notification credits where supported",
@@ -146,9 +149,9 @@ export default function HookstridePricingPage() {
           <p>See our <Link className="underline" href="/billing-policy">billing policy</Link> for terms.</p>
         </div>
         {/* 3-Tier Matrix */}
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <section id="plan-comparison" aria-label="Plan benefits and limits" className="grid scroll-mt-36 grid-cols-1 gap-5 lg:grid-cols-3">
           {tiers.map((tier) => (
-            <div
+            <article
               key={tier.id}
               className={`flex flex-col justify-between rounded-2xl border p-6 ${
                 tier.highlighted
@@ -174,11 +177,11 @@ export default function HookstridePricingPage() {
                 </div>
 
                 <div>
-                  <div className="flex items-baseline gap-1.5">
+                  <div className="pricing-price flex flex-wrap items-baseline gap-1.5">
                     <span className="font-mono text-3xl font-bold text-zinc-50">
                       <DisplayPrice amount={tier.priceCents / 100} usdList={offer.usdList} />
                     </span>
-                    <span className="text-xs text-zinc-500">{tier.cadence}</span>
+                    <small className="text-xs text-zinc-500">{tier.cadence}</small>
                   </div>
                   <p className="mt-1 font-mono text-xs text-emerald-400">
                     {tier.allowance}
@@ -186,7 +189,7 @@ export default function HookstridePricingPage() {
                   <p className="mt-0.5 text-xs text-zinc-500">{tier.carryover}</p>
                 </div>
 
-                <ul className="space-y-2 border-t border-zinc-800/80 pt-4 text-xs text-zinc-300">
+                <ul aria-label="Included features" className="space-y-2 border-t border-zinc-800/80 pt-4 text-xs text-zinc-300">
                   {tier.features.map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
                       <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-400" />
@@ -218,7 +221,7 @@ export default function HookstridePricingPage() {
                 {tier.cta}
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
-            </div>
+            </article>
           ))}
         </section>
 

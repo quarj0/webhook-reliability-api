@@ -9,4 +9,13 @@ export const metadata: Metadata = publicMetadata(
   "/integrations",
 );
 
-export default function IntegrationsPage() { return <PublicIntegrationDirectory />; }
+export default function IntegrationsPage() { return <PublicIntegrationDirectory>
+  <section id="payload-formats" aria-label="Routing and delivery formats" className="scroll-mt-36 rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-3">
+    <h2 className="text-lg font-semibold text-zinc-100">Routing and delivery formats</h2>
+    <p className="text-sm text-zinc-400">Use the destination's standard envelope, supported raw JSON passthrough, or supported field mapping. Field maps use JSON fields and fixed values rather than scripts. The outgoing signature is separate from the upstream provider's signature; it covers the delivered bytes.</p>
+    <p className="text-sm text-zinc-400">Multiple matching rules can route verified notifications to eligible destinations. Check source availability and the plan in your project.</p>
+    <a className="text-sm text-orange-400 underline" href="/docs#payload-transformation">See the supported formats and setup.</a>
+    <p><a className="text-sm text-orange-400 underline" href="https://status.hookstride.com/">Check service status</a></p>
+    <p className="text-sm text-zinc-400">Paystack: prefer the endpoint's whsec_ signing secret for timestamped webhook verification. Legacy X-Paystack-Signature uses a full-access sk_ API key; assess the credential risk before using that compatibility mode.</p>
+  </section>
+</PublicIntegrationDirectory>; }

@@ -676,6 +676,7 @@ export default function HowPage() {
             </Link>
           </div>
         </section>
+        <div className="mx-auto max-w-6xl px-6 pb-10"><Link className="text-sm text-orange-400 underline" href="/docs#payload-transformation">See how payload formats work</Link></div>
       </main>
     </PublicShell>
   );

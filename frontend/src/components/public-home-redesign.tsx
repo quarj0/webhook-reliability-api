@@ -15,7 +15,7 @@ import {
 
 import { PublicShell } from "@/components/public-shell";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
-import { DisplayCurrencyProvider, DisplayPrice, CurrencySettlementNote } from "@/components/display-currency";
+import { CurrencyControls, DisplayCurrencyProvider, DisplayPrice, CurrencySettlementNote } from "@/components/display-currency";
 import { usePublicPricingOffer, pricingBasisNote } from "@/components/use-public-pricing-offer";
 
 const CODE_SNIPPETS = {
@@ -311,6 +311,7 @@ export default function HookstrideHomePage() {
           <h2 id="native-sources-heading" className="text-2xl font-semibold text-zinc-100">Explore the 100+ provider catalog</h2>
           <p className="text-sm text-zinc-400">Provider availability depends on the project's runtime and plan. Browse setup and verification guidance for your source.</p>
           <Link className="font-mono text-orange-400 underline" href="/integrations">Browse integrations →</Link>
+          <p><Link className="text-xs text-orange-400 underline" href="/integrations#payload-formats">See the destination payload format</Link></p>
         </section>
         <section id="compare" className="space-y-4 border-t border-zinc-800/80 py-16">
           <h2 className="text-2xl font-semibold text-zinc-100">Compare webhook platforms.</h2>
@@ -318,7 +319,7 @@ export default function HookstrideHomePage() {
           <p id="build-vs-buy" className="text-sm text-zinc-400"><Link className="underline" href="/compare/build-vs-buy">Compare build vs. buy</Link></p>
         </section>
         {/* Compact Pricing Preview */}
-        <section id="pricing" className="space-y-6 border-t border-zinc-800/80 py-16">
+        <section id="pricing" className="scroll-mt-36 space-y-6 border-t border-zinc-800/80 py-16">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
@@ -337,7 +338,7 @@ export default function HookstrideHomePage() {
             </Link>
           </div>
 
-          <DisplayCurrencyProvider usdList={offer.usdList}><div id="plan-comparison" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <DisplayCurrencyProvider usdList={offer.usdList}><CurrencyControls usdList={offer.usdList} /><div id="plan-comparison" role="region" aria-label="Plan benefits and limits" className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {[
               {
                 name: "Free",
@@ -368,9 +369,9 @@ export default function HookstrideHomePage() {
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-zinc-100">
+                  <h3 className="text-sm font-semibold text-zinc-100">
                     {tier.name}
-                  </span>
+                  </h3>
                   {tier.highlight && (
                     <span className="rounded bg-orange-500/15 px-2 py-0.5 font-mono text-[10px] text-orange-300">
                       Pay as you go

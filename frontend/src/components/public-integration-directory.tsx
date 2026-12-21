@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { parsePublicSourceCatalog } from "@/lib/public-source-catalog";
 import Link from "next/link";
 import {
@@ -109,7 +109,7 @@ const CATEGORIES = [
 
 const PAGE_SIZE = 15;
 
-export function PublicIntegrationDirectory() {
+export function PublicIntegrationDirectory({children}: {children?: ReactNode}) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]>("All");
   const [authFilter, setAuthFilter] = useState<string>("All");
@@ -333,6 +333,7 @@ export function PublicIntegrationDirectory() {
           <p className="mt-2">Verify the original sender signature using the required provider credential. Dedicated signing secrets are preferred. Check project availability, register the assigned source URL and route to an active destination. Other providers can still publish through the outgoing API after verification in their own application.</p>
           <Link className="mt-3 inline-flex items-center gap-2 text-orange-400" href="/docs#provider-credentials"><ShieldCheck className="h-4 w-4" /> Provider credential guidance →</Link>
         </section>
+        {children}
       </main>
     </PublicShell>
   );

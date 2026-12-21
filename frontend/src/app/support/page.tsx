@@ -37,6 +37,7 @@ const CHANNELS = [
 ] as const;
 
 const RESOURCES = [
+  { href: "/docs#payload-transformation", label: "Understand payload formats" },
   { href: "/how-it-works", label: "How Hookstride routes events" },
   { href: "/tools", label: "HMAC verifier & backoff calculator" },
   { href: "/docs#receive-webhooks", label: "Build a webhook receiver" },

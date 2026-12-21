@@ -64,7 +64,12 @@ export function PublicShell({ children }: { children: ReactNode }) {
 
       <footer className="border-t border-zinc-800/80 bg-[#09090b]">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-6 py-6 text-xs text-zinc-500 sm:flex-row sm:items-center">
+          <div>
           <p>Hookstride — Bidirectional webhook delivery &amp; replay.</p>
+          <div style={{backgroundColor:"#09090b",borderRadius:8,padding:4,marginTop:8,maxWidth:"100%"}}>
+            <iframe src="https://status.hookstride.com/badge?theme=dark" title="Hookstride production status" width={250} height={30} loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" style={{display:"block",border:0,colorScheme:"normal",maxWidth:"100%",flexShrink:0}} />
+          </div>
+          </div>
           <nav
             aria-label="Footer navigation"
             className="flex flex-wrap items-center gap-5"
@@ -91,7 +96,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
               href="https://status.hookstride.com/"
               className="hover:text-zinc-200 transition-colors"
             >
-              Status
+              Service status
             </a>
             <Link href="/terms" className="hover:text-zinc-200 transition-colors">
               Terms
