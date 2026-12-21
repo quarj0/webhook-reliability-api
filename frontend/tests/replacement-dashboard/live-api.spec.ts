@@ -686,6 +686,48 @@ test('Production source setup uses only authenticated project capabilities', asy
   await expect(add).toBeDisabled();
 });
 
+test('Custom HMAC requires the live Go capability and exposes a generated secret only once', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const destination = '33333333-3333-3333-3333-333333333333';
+  const source = '44444444-4444-4444-4444-444444444444';
+  const secret = 'fixture-custom-secret-only-once';
+  const url = 'https://ingress.example.test/ingest/v2/'+source+'/';
+  const writes: unknown[] = [];
+  let enabled = false;
+  await page.route('**/api/dashboard/live**', async route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      writes.push(req.postDataJSON());
+      return route.fulfill({status:201,json:{source:{id:source,runtime:'go',provider:'custom',ingest_url:url},signing_secret:secret}});
+    }
+    switch (new URL(req.url()).searchParams.get('section')) {
+      case 'sources': return route.fulfill({json:{sources:writes.length ? [{id:source,name:'Custom fixture',provider:'custom',is_active:true,ingest_url:url}]:[],routes:[],capabilities:{createSource:true},nativeSetupProviders:[],customSetupAvailable:enabled}});
+      case 'destinations': return route.fulfill({json:{results:[{id:destination,name:'Fixture active receiver',is_active:true}]}});
+      case null: return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[],capabilities:{},projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'developer',is_active:true}]}});
+      default: return route.fulfill({json:{results:[]}});
+    }
+  });
+  await page.goto('/dashboard?mode=production&section=sources');
+  const add = page.getByRole('button',{name:'New Source',exact:true});
+  await expect(add).toBeDisabled();
+  enabled = true;
+  await page.reload();
+  await add.click();
+  const dialog = page.getByRole('dialog',{name:'Create Inbound Webhook Source'});
+  await expect(dialog.getByRole('option',{name:'Custom HMAC',exact:true})).toHaveCount(1);
+  await expect(dialog.getByLabel('Provider Signing Secret')).toHaveCount(0);
+  await dialog.getByLabel('Source Display Name').fill('Custom fixture');
+  await dialog.getByLabel('Destination').selectOption(destination);
+  await dialog.getByRole('button',{name:'Provision Source URL'}).click();
+  const receipt = page.getByRole('dialog',{name:'Custom HMAC signing secret'});
+  await expect(receipt.getByText(secret,{exact:true})).toBeVisible();
+  await receipt.getByRole('button',{name:'Done'}).click();
+  await expect(page.getByText('Custom fixture',{exact:true}).first()).toBeVisible();
+  expect(writes).toEqual([{ingress_action:'create_source',project_id:projectId,name:'Custom fixture',provider:'custom',default_destination:destination}]);
+  expect(await page.evaluate(secret=>JSON.stringify({...localStorage,...sessionStorage}).includes(secret),secret)).toBe(false);
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+});
+
 test('signed-in account confirms email with backend and refreshes the account', async ({page,context}) => {
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   let user = {id: 12, email:'old-fixture@example.invalid', first_name:'Fixture',last_name:'User'};

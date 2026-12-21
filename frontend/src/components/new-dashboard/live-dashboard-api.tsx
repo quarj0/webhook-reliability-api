@@ -569,6 +569,7 @@ const noResources = Object.freeze({
   destinationCapabilities: {},
   sourceCapabilities: {},
   nativeSetupProviders: [],
+  customSetupAvailable: false,
   loading: false,
 });
 export function useLiveResources(enabled, projectId) {
@@ -681,6 +682,7 @@ export function useLiveResources(enabled, projectId) {
         overview,
         destinationCapabilities: d?.capabilities ?? {},
         sourceCapabilities: ingress?.capabilities ?? {},
+        customSetupAvailable: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) && ingress.customSetupAvailable === true,
         nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],
         failed: results.some((x) => x.status === "rejected"),
       });

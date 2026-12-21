@@ -20,6 +20,7 @@ export function SourcesSection({
   sourcePage, totalSourcePages, endpoints, connections, setConnections, scope,
 }) {
   const availableManaged = live && !liveResources?.loading ? liveResources?.nativeSetupProviders ?? [] : [];
+  const customSetupAvailable = live && !liveResources?.loading && liveResources?.customSetupAvailable === true;
   return (
           <div className="space-y-4">
             <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
@@ -33,7 +34,7 @@ export function SourcesSection({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {!isSandboxEnv && <SourceCatalogDialog groups={sourceCatalog.groups} usingFallback={sourceCatalog.usingFallback} availableManaged={availableManaged} />}
+                  {!isSandboxEnv && <SourceCatalogDialog groups={sourceCatalog.groups} usingFallback={sourceCatalog.usingFallback} availableManaged={customSetupAvailable ? [...availableManaged, "custom"] : availableManaged} />}
                   <button
                     type="button"
                     onClick={handlePopulateScaleSources}
@@ -43,7 +44,7 @@ export function SourcesSection({
                     {sources.some(src => src.generatedPreview === true) ? 'Remove Sample Sources' : 'Add 104 Sample Sources'}
                   </button>
                   {live ? <NativeSourceForm key={scope} projectId={activeProjectId}
-                    advertised={availableManaged} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
+                    advertised={availableManaged} customSetupAvailable={customSetupAvailable} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
                     type="button"
                     disabled={!isSandboxEnv}
                     onClick={() => setShowAddSourceModal(true)}

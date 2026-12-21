@@ -16,6 +16,7 @@ const secret = 'test-only-signing-secret';
 const edgeOrigin = 'https://ingest.example.test';
 let capability = ['checkout', 'sumsub', 'braintree', 'future_provider'];
 let role = 'developer';
+let customEnabled = false;
 let writes = [];
 let brokenResponse = false;
 const projectEndpoint = '/control/v2/projects/' + project + '/';
@@ -33,7 +34,7 @@ const fixture = createServer(async (req, res) => {
   }
   if (req.method === 'OPTIONS') return send(200, {}, {Allow:'GET, POST, OPTIONS'});
   if (url.pathname === projectEndpoint + 'incoming/sources/') {
-    if (req.method !== 'POST') return send(200, {sources:[],ingest_path:'/ingest/v2/<source_id>/',native_setup_providers:capability});
+    if (req.method !== 'POST') return send(200, {sources:[],ingest_path:'/ingest/v2/<source_id>/',native_setup_providers:capability,go_custom_enabled:customEnabled});
     let raw = ''; for await (const chunk of req) raw += chunk;
     const data = JSON.parse(raw); writes.push(data);
     return send(201, {id:source,name:data.name,provider:data.provider,routing:'rules',is_active:true,
@@ -76,6 +77,9 @@ try {
     ingress_action:'create_source',project_id:project,provider,name:'Native fixture',signing_secret:secret,default_destination:destination,...extra,
   })});
   assert.deepEqual((await read()).nativeSetupProviders,['checkout','sumsub']);
+  assert.equal((await read()).customSetupAvailable,false);
+  assert.equal((await create('custom',{signing_secret:undefined})).status,409);
+  assert.equal((await create('custom',{signing_secret:undefined,default_destination:undefined})).status,400);
   assert.equal((await create('braintree')).status,400);
   assert.equal((await create('gitbucket')).status,409);
   assert.equal((await create('checkout',{ingest_origin:edgeOrigin})).status,400);
@@ -90,6 +94,18 @@ try {
     assert.equal(JSON.stringify(await read()).includes(secret),false);
     assert.deepEqual(writes.at(-1),{name:'Native fixture',provider:slug,routing:'rules',signing_secret:secret,default_destination:destination});
   }
+  customEnabled = true;
+  assert.equal((await read()).customSetupAvailable,true);
+  assert.equal((await create('custom')).status,400);
+  assert.equal((await create('custom',{signing_secret:undefined,default_destination:account})).status,404);
+  const custom = await create('custom',{signing_secret:undefined});
+  assert.equal(custom.status,201);
+  assert.equal((await custom.json()).signing_secret,secret);
+  assert.deepEqual(writes.at(-1),{name:'Native fixture',provider:'custom',routing:'rules',default_destination:destination});
+  assert.doesNotMatch(JSON.stringify(await read()),/test-only-signing-secret|signing_secret/);
+  brokenResponse = true;
+  assert.equal((await create('custom',{signing_secret:undefined})).status,503);
+  brokenResponse = false;
   const redacted = await create('checkout');
   assert.doesNotMatch(await redacted.text(),/test-only-signing-secret|signing_secret/);
   capability = ['checkout', {bad:'field'}];
@@ -105,6 +121,8 @@ try {
   assert.equal((await create('medusa_cloud')).status,201);
   role = 'viewer';
   assert.deepEqual((await read()).nativeSetupProviders,[]);
+  assert.equal((await read()).customSetupAvailable,false);
+  assert.equal((await create('custom',{signing_secret:undefined})).status,403);
   assert.equal((await create('medusa_cloud')).status,403);
   role = 'owner';
   brokenResponse = true;
