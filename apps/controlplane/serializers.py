@@ -1,9 +1,13 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.text import slugify
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.api_keys.scopes import SCOPE_DESCRIPTIONS, issuable_event_scopes
 from apps.webhooks.models import APIKey, Project
 from apps.webhooks.serializers import UsageMonthlySerializer
 
@@ -83,6 +87,7 @@ class AccountMembershipSerializer(serializers.ModelSerializer):
     account_name = serializers.CharField(source="account.name", read_only=True)
     account_slug = serializers.CharField(source="account.slug", read_only=True)
     can_create_project = serializers.SerializerMethodField()
+    project_allowance = serializers.SerializerMethodField()
 
     class Meta:
         model = AccountMembership
@@ -93,15 +98,26 @@ class AccountMembershipSerializer(serializers.ModelSerializer):
             "account_slug",
             "role",
             "can_create_project",
+            "project_allowance",
             "created_at",
         ]
 
-    def get_can_create_project(self, obj: AccountMembership) -> bool:
-        from apps.projects.creation import can_add_project
+    def _project_allowance(self, obj):
+        from apps.billing.workspace_entitlements import workspace_project_allowance
 
+        if not hasattr(self, "_project_allowances"):
+            self._project_allowances = {}
+        if obj.account_id not in self._project_allowances:
+            self._project_allowances[obj.account_id] = workspace_project_allowance(obj.account_id)
+        return self._project_allowances[obj.account_id]
+
+    def get_can_create_project(self, obj: AccountMembership) -> bool:
         return obj.role in {AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN} and (
-            can_add_project(obj.account_id)
+            self._project_allowance(obj).can_create
         )
+
+    def get_project_allowance(self, obj: AccountMembership) -> dict:
+        return self._project_allowance(obj).as_dict()
 
 
 class ControlTokenSerializer(serializers.ModelSerializer):
@@ -142,6 +158,12 @@ class ControlProjectSerializer(serializers.ModelSerializer):
     account_name = serializers.CharField(source="account.name", read_only=True)
     role = serializers.SerializerMethodField()
     subscription = ProjectSubscriptionSerializer(read_only=True)
+    destination_reachability = serializers.SerializerMethodField()
+    destination_live_url_check = serializers.SerializerMethodField()
+    destination_reachability_required = serializers.SerializerMethodField()
+    event_api_origin = serializers.SerializerMethodField()
+    atomic_destination_contract = serializers.SerializerMethodField()
+    workspace_plan_features = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -149,12 +171,19 @@ class ControlProjectSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "slug",
+            "environment",
             "is_active",
             "monthly_event_quota",
             "account_id",
             "account_name",
             "role",
             "subscription",
+            "destination_reachability",
+            "destination_live_url_check",
+            "destination_reachability_required",
+            "event_api_origin",
+            "atomic_destination_contract",
+            "workspace_plan_features",
             "created_at",
         ]
 
@@ -162,8 +191,49 @@ class ControlProjectSerializer(serializers.ModelSerializer):
         role_map = self.context.get("role_map", {})
         return role_map.get(str(obj.account_id))
 
+    def get_destination_reachability(self, obj: Project) -> bool:
+        from apps.destinations.reachability import legacy_probe_enabled
 
-class ProjectCreateSerializer(serializers.Serializer):
+        return legacy_probe_enabled(obj)
+
+    def get_destination_live_url_check(self, obj: Project) -> bool:
+        from apps.destinations.reachability import probe_enabled
+
+        return probe_enabled(obj)
+
+    def get_destination_reachability_required(self, obj: Project) -> bool:
+        from apps.destinations.reachability import probe_required
+
+        return probe_required(obj)
+
+    def get_atomic_destination_contract(self, obj: Project) -> bool:
+        from apps.destinations.capabilities import atomic_destination_contract_available
+
+        return atomic_destination_contract_available(obj)
+
+    @extend_schema_field(OpenApiTypes.OBJECT)
+    def get_workspace_plan_features(self, obj):
+        from apps.billing.workspace_entitlements import workspace_plan_features
+
+        by_workspace = self.context.setdefault("plan_features_by_workspace", {})
+        if obj.account_id not in by_workspace:
+            by_workspace[obj.account_id] = workspace_plan_features(obj.account_id)
+        return by_workspace[obj.account_id]
+
+    def get_event_api_origin(self, obj: Project) -> str:
+        from apps.events.go_history import uses_go_history
+
+        return settings.GO_EVENT_API_ORIGIN if uses_go_history(obj) else ""
+
+
+class ProjectEnvironmentFilterSerializer(serializers.Serializer):
+    environment = serializers.ChoiceField(
+        choices=Project.Environment.choices,
+        default=Project.Environment.PRODUCTION,
+    )
+
+
+class ProjectCreateSerializer(ProjectEnvironmentFilterSerializer):
     account_id = serializers.UUIDField()
     name = serializers.CharField(max_length=120)
     slug = serializers.SlugField(max_length=80, required=False, allow_blank=True)
@@ -202,6 +272,7 @@ class ProjectUpdateSerializer(serializers.Serializer):
 
 class ControlAPIKeySerializer(serializers.ModelSerializer):
     masked_key = serializers.CharField(read_only=True)
+    scopes = serializers.JSONField(read_only=True)
 
     class Meta:
         model = APIKey
@@ -209,6 +280,7 @@ class ControlAPIKeySerializer(serializers.ModelSerializer):
             "id",
             "name",
             "masked_key",
+            "scopes",
             "is_active",
             "expires_at",
             "last_used_at",
@@ -220,6 +292,34 @@ class ControlAPIKeySerializer(serializers.ModelSerializer):
 class APIKeyIssueSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=120)
     expires_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
+    scopes = serializers.ListField(
+        child=serializers.ChoiceField(choices=tuple(SCOPE_DESCRIPTIONS)),
+        required=False, allow_empty=False,
+    )
+
+    def validate_scopes(self, value):
+        from apps.api_keys.capabilities import scoped_event_keys_available
+
+        if not issuable_event_scopes(value):
+            raise serializers.ValidationError(
+                "Only a unique nonempty set of event read/write scopes is issuable.",
+            )
+        if not scoped_event_keys_available(self.context.get("project")):
+            raise serializers.ValidationError(
+                "Scoped API keys are unavailable until cross-stack authorization is complete.",
+                code="scoped_keys_unavailable",
+            )
+        return sorted(value)
+
+    def validate(self, attrs):
+        if (
+            not isinstance(self.initial_data, dict)
+            or set(self.initial_data) - {"name", "expires_days", "scopes"}
+        ):
+            raise serializers.ValidationError(
+                "Only name, expiration and exact scopes are accepted.",
+            )
+        return attrs
 
     def validate_name(self, value: str) -> str:
         value = value.strip()
@@ -236,5 +336,6 @@ class APIKeyIssuedResponseSerializer(serializers.Serializer):
 class ProjectUsageResponseSerializer(serializers.Serializer):
     allowance = serializers.DictField(read_only=True)
     current = UsageMonthlySerializer()
+    allowance = serializers.DictField()
     history = UsageMonthlySerializer(many=True)
     subscription = ProjectSubscriptionSerializer(allow_null=True)

@@ -1,6 +1,7 @@
 """Tenant-isolated management endpoints and public signed webhook receiver."""
 
 import uuid
+from collections.abc import Mapping
 
 from django.conf import settings
 from django.core.exceptions import RequestDataTooBig
@@ -11,7 +12,7 @@ from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.generics import (
     ListAPIView,
     ListCreateAPIView,
@@ -24,6 +25,9 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
+from apps.billing.reference_capacity import get_or_create_binding
+from apps.billing.workspace_entitlements import lock_workspace
+from apps.events.delivery_plane import require_django_delivery
 from apps.webhooks.intake_transaction import bounded_intake_transaction
 from apps.webhooks.models import Endpoint, Event
 from apps.webhooks.tasks import deliver_event
@@ -201,7 +205,7 @@ class BindingListCreateView(IngressEnabledMixin, ListCreateAPIView):
         serializer.is_valid(raise_exception=True)
         attrs = serializer.validated_data
         with transaction.atomic():
-            binding, created = ReferenceBinding.objects.get_or_create(
+            binding, created = get_or_create_binding(
                 source=attrs["source"],
                 reference=attrs["reference"],
                 defaults={"endpoint": attrs["endpoint"]},
@@ -311,6 +315,9 @@ class MessageRedispatchView(IngressEnabledMixin, APIView):
                 source__project=request.auth.project,
             )
             source = message.source
+            require_django_delivery(source.project_id)
+            if source.uses_go:
+                raise Http404
             if not source.is_active:
                 return Response({"detail": "Source is disabled."}, status=409)
             candidates = resolve_destinations(
@@ -372,6 +379,8 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
             project__is_active=True,
             project__account__is_active=True,
         )
+        if source.uses_go:
+            raise Http404
         if (request.content_type or "").split(";", 1)[
             0
         ].strip().lower() != "application/json":
@@ -399,6 +408,20 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
             raise ValidationError({"payload": str(exc)}) from exc
 
         with bounded_intake_transaction():
+            require_django_delivery(source.project_id)
+            # Acquire the workspace before the source, matching lifecycle and
+            # quota admission lock order. A pause or secret rotation which won
+            # the lock must invalidate the previously verified request.
+            lock_workspace(source.project.account_id, require_active=True)
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(of=("self",))
+                .select_related("project__account"),
+                pk=source.pk, project_id=source.project_id, is_active=True,
+                project__is_active=True, project__account__is_active=True,
+                updated_at=source.updated_at,
+            )
+            if source.uses_go:
+                raise Http404
             # Unique (source, provider event id) guarantees that duplicates
             # cannot create another fan-out, even with concurrent requests.
             # Payload-free tombstones prevent duplicate fan-out after old
@@ -503,6 +526,15 @@ class EndpointDeliveryContractView(IngressEnabledMixin, APIView):
         responses={200: EndpointDeliveryContractSerializer},
     )
     def put(self, request, id):
+        if request.auth.scopes is not None and (
+            not isinstance(request.data, Mapping)
+            or not request.data
+            or request.data.keys() - {"payload_format", "field_map"}
+        ):
+            raise PermissionDenied({
+                "detail": "Transformation keys can change the payload format and field map only.",
+                "code": "API_KEY_SCOPE_REQUIRED",
+            })
         with transaction.atomic():
             endpoint = get_object_or_404(
                 Endpoint.objects.select_for_update(),

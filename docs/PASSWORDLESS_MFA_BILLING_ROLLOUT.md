@@ -62,7 +62,6 @@ rotation; old encrypted MFA seeds otherwise cannot be decrypted.
   update. **This first version grants prepaid 30-day periods; it is not
   automatic subscription renewal.** A daily Celery job downgrades expired
   direct periods to default quota.
-- RapidAPI: existing validated proxy-secret and per-plan quota mapping.
 - JoJ API: local provider/ledger field is reserved, but **the JoJ consumer
   key/usage headers must NOT be treated as a trusted provider-to-origin
   subscription assertion**. No JoJ adapter is enabled until the official

@@ -1,0 +1,134 @@
+"""Managed typed predicate eligibility must not commission a new provider."""
+
+import base64
+import json
+from datetime import timedelta
+from uuid import uuid4
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.controlplane.go_inbound_sync import seal_managed_source_projection
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
+from apps.ingress.models import IncomingSource
+from apps.ingress.route_conditions import advanced_route_available
+from apps.webhooks.models import Account, Endpoint, Project
+
+
+@override_settings(
+    WEBHOOK_INGRESS_ENABLED=True,
+    WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED=True,
+    WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(b"n" * 32).decode(),
+    GO_INBOUND_ORIGIN="https://api-dev.hookstride.com",
+    GO_NATIVE_SOURCE_PREVIEW_PROVIDER="",
+    GO_NATIVE_SOURCE_PREVIEW_PROJECT="",
+)
+class ManagedNativeAdvancedRoutingTests(TestCase):
+    def setUp(self):
+        self.account = Account.objects.create(name="Native routing", slug="native-routing")
+        self.project = Project.objects.create(
+            account=self.account, name="Native", slug="native",
+            django_admission_epoch=uuid4(),
+        )
+        self.foreign = Project.objects.create(
+            account=self.account, name="Other", slug="other",
+            django_admission_epoch=uuid4(),
+        )
+        self.paid = ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team", status="active",
+        )
+        self.user = get_user_model().objects.create_user("native-advanced-fixture")
+        AccountMembership.objects.create(account=self.account, user=self.user, role="developer")
+        _, token = ControlToken.issue(
+            user=self.user, name="Native routing fixture",
+            expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        self.api = APIClient()
+        self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.destination = Endpoint.objects.create(
+            project=self.project, name="Native receiver", url="https://example.test/native",
+        )
+        self.foreign_destination = Endpoint.objects.create(
+            project=self.foreign, name="Other receiver", url="https://example.test/other",
+        )
+        self.key = b"n" * 32
+        self.conditions = {"mode": "all", "rules": [
+            {"path": "data.approved", "op": "eq", "value": True},
+        ]}
+
+    def source(self, provider, *, project=None, managed=True):
+        secret = "fixture-only-" + provider
+        if provider == "standard_webhooks":
+            secret = "whsec_" + base64.b64encode(b"s" * 32).decode()
+        return IncomingSource.objects.create(
+            project=project or self.project, name=provider, provider=provider,
+            routing="rules", go_managed=managed, signing_secret=secret,
+        )
+
+    def test_verified_native_projections_keep_scoped_paid_conditions(self):
+        path = f"/control/v2/projects/{self.project.pk}/incoming/routes/"
+        for provider in ("checkout", "sumsub", "standard_webhooks"):
+            with self.subTest(provider=provider):
+                source = self.source(provider)
+                request = {
+                    "source": str(source.pk), "endpoint": str(self.destination.pk),
+                    "event_pattern": "*", "conditions": self.conditions,
+                }
+                self.assertTrue(advanced_route_available(source))
+                self.assertEqual(self.api.post(path, {
+                    **request, "endpoint": str(self.foreign_destination.pk),
+                }, format="json").status_code, 404)
+                created = self.api.post(path, request, format="json")
+                self.assertEqual(created.status_code, 201, created.data)
+                configs = dict(seal_managed_source_projection(
+                    self.project.pk, self.key, fleet=True,
+                )[0])
+                blob = configs[source.pk]
+                aad = f"hookstride:go-inbound:v1:{self.project.pk}:{source.pk}".encode()
+                payload = json.loads(AESGCM(self.key).decrypt(blob[:12], blob[12:], aad))
+                self.assertEqual(payload["routes"], [{
+                    "event_pattern": "*", "destination": str(self.destination.pk),
+                    "conditions": self.conditions,
+                }])
+        self.paid.status = "canceled"
+        self.paid.save(update_fields=["status"])
+        self.assertFalse(any(advanced_route_available(source) for source in
+                             self.project.incoming_sources.all()))
+        self.assertEqual(seal_managed_source_projection(
+            self.project.pk, self.key, fleet=True,
+        )[0], ())
+
+    def test_pilot_never_expands_to_another_project_or_catalog_only_provider(self):
+        source = self.source("gitbucket")
+        other = self.source("gitbucket", project=self.foreign)
+        medusa = self.source("medusa_cloud")
+        self.assertFalse(advanced_route_available(source))
+        with self.settings(
+            GO_NATIVE_SOURCE_PREVIEW_PROVIDER="gitbucket",
+            GO_NATIVE_SOURCE_PREVIEW_PROJECT=str(self.project.pk),
+        ):
+            self.assertTrue(advanced_route_available(source))
+            self.assertFalse(advanced_route_available(other))
+            self.assertFalse(advanced_route_available(medusa))
+            response = self.api.post(
+                f"/control/v2/projects/{self.project.pk}/incoming/routes/",
+                {
+                    "source": str(source.pk), "endpoint": str(self.destination.pk),
+                    "event_pattern": "gitbucket.event", "conditions": self.conditions,
+                }, format="json",
+            )
+            self.assertEqual(response.status_code, 201, response.data)
+            sealed, _ = seal_managed_source_projection(self.project.pk, self.key, fleet=True)
+            self.assertIn(source.pk, dict(sealed))
+            self.assertEqual(
+                seal_managed_source_projection(self.foreign.pk, self.key, fleet=True)[0], (),
+            )
+        project = Project.objects.create(account=self.account, name="Uncommissioned", slug="not-go")
+        native = self.source("checkout", project=project)
+        with self.settings(GO_DASHBOARD_PROJECT_ID=str(project.pk)):
+            self.assertFalse(advanced_route_available(native))
+        with self.settings(WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED=False):
+            self.assertFalse(advanced_route_available(self.source("sumsub")))

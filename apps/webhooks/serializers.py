@@ -1,11 +1,18 @@
+from django.conf import settings
+from django.db import transaction
+from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
+
+from .allowances import usage_snapshot
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
 from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .payloads import validate_event_payload, validate_event_type
 from .security import validate_public_webhook_url
+from .usage import workspace_monthly_used
 
 
 class AccountSummarySerializer(serializers.ModelSerializer):
@@ -31,10 +38,14 @@ class ProjectSerializer(serializers.ModelSerializer):
 
 
 class UsageMonthlySerializer(serializers.ModelSerializer):
-    event_quota = serializers.IntegerField(
-        source="project.monthly_event_quota", allow_null=True
-    )
+    events_ingested = serializers.SerializerMethodField()
+    event_quota = serializers.SerializerMethodField()
     events_remaining = serializers.SerializerMethodField()
+    workspace_plan = serializers.SerializerMethodField()
+    workspace_monthly_events = serializers.SerializerMethodField()
+    allowance_window = serializers.SerializerMethodField()
+    plan_events_remaining = serializers.SerializerMethodField()
+    flex_credits_remaining = serializers.SerializerMethodField()
 
     class Meta:
         model = UsageMonthly
@@ -46,17 +57,71 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
             "events_failed",
             "event_quota",
             "events_remaining",
+            "workspace_plan",
+            "workspace_monthly_events",
+            "allowance_window",
+            "plan_events_remaining",
+            "flex_credits_remaining",
             "updated_at",
         ]
 
+    def _allowance(self, obj):
+        # Allowance fields describe the live entitlement, not a historical
+        # subscription snapshot. Calendar-month activity fields remain historical.
+        supplied = self.context.get("allowance")
+        if supplied is not None:
+            return supplied
+        if not hasattr(self, "_allowances"):
+            self._allowances = {}
+        account = obj.project.account_id
+        if account not in self._allowances:
+            self._allowances[account] = usage_snapshot(obj.project)
+        return self._allowances[account]
+
+    def get_events_ingested(self, obj: UsageMonthly) -> int:
+        return obj.events_ingested + obj.go_events_ingested
+
+    def get_event_quota(self, obj: UsageMonthly) -> int | None:
+        return self._allowance(obj)["event_quota"]
+
+    def get_workspace_plan(self, obj: UsageMonthly) -> str:
+        return self._allowance(obj)["effective_plan"]
+
+    def get_workspace_monthly_events(self, obj: UsageMonthly) -> int:
+        allowance = self._allowance(obj)
+        if obj.period_start.isoformat() == allowance["period_start"]:
+            return allowance["workspace_monthly_events"]
+        if not hasattr(self, "_monthly_usage"):
+            self._monthly_usage = {}
+        key = (obj.project.account_id, obj.period_start)
+        if key not in self._monthly_usage:
+            self._monthly_usage[key] = workspace_monthly_used(*key)
+        return self._monthly_usage[key]
+
+    def get_allowance_window(self, obj: UsageMonthly) -> str:
+        return self._allowance(obj)["allowance_window"]
+
+    def get_plan_events_remaining(self, obj: UsageMonthly) -> int | None:
+        return self._allowance(obj)["events_remaining"]
+
+    def get_flex_credits_remaining(self, obj: UsageMonthly) -> int | None:
+        return self._allowance(obj)["flex_credits_remaining"]
+
     def get_events_remaining(self, obj: UsageMonthly) -> int | None:
-        quota = obj.project.monthly_event_quota
-        if quota is None:
-            return None
-        return max(quota - obj.events_ingested, 0)
+        # Preserve the legacy total (plan units plus eligible Flex credits).
+        # The split fields above expose the two components without ambiguity.
+        allowance = self._allowance(obj)
+        credits = allowance["flex_credits_remaining"] or 0
+        if allowance["allowance_type"] == "credits":
+            return credits
+        remaining = allowance["events_remaining"]
+        return None if remaining is None else remaining + credits
 
 
 class EndpointSerializer(serializers.ModelSerializer):
+    auto_replay_enabled = serializers.BooleanField(required=False)
+    auto_replay_available = serializers.SerializerMethodField()
+
     class Meta:
         model = Endpoint
         fields = [
@@ -64,17 +129,93 @@ class EndpointSerializer(serializers.ModelSerializer):
             "name",
             "url",
             "is_active",
+            "signing_protocol",
+            "auto_replay_enabled",
+            "auto_replay_available",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "signing_protocol", "created_at", "updated_at"]
+
+    def get_auto_replay_available(self, obj: Endpoint) -> bool:
+        return self._auto_replay_available(obj.project)
+
+    @staticmethod
+    def _auto_replay_available(project):
+        from apps.destinations.auto_replay import eligible_for_auto_replay
+
+        return eligible_for_auto_replay(project)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["auto_replay_enabled"] = data["auto_replay_available"] and data["auto_replay_enabled"]
+        return data
+
+    def _validate_auto_replay(self, project, validated_data):
+        if validated_data.get("auto_replay_enabled") and not self._auto_replay_available(project):
+            raise serializers.ValidationError({
+                "auto_replay_enabled": (
+                    "Automatic replay requires Flex or Team with commissioned Go delivery."
+                ),
+            })
+
+    def validate(self, attrs):
+        if (
+            self.instance is not None and "signing_protocol" in self.initial_data
+            and self.initial_data["signing_protocol"] != self.instance.signing_protocol
+        ):
+            raise serializers.ValidationError({
+                "signing_protocol": "Create a new destination to change its signing protocol.",
+            })
+        return attrs
 
     def validate_url(self, value: str) -> str:
         validate_public_webhook_url(value)
         return value
 
+    @transaction.atomic
+    def create(self, validated_data):
+        project = validated_data["project"]
+        self._validate_auto_replay(project, validated_data)
+        if lock_destination_capacity(project) and validated_data.get("is_active", True):
+            require_destination_slot(project)
+        if validated_data.get("signing_protocol") == Endpoint.SigningProtocol.STANDARD_WEBHOOKS:
+            # The existing workspace-capacity lock precedes the project lock.
+            # Only commissioned Go projects opt in; old Go workers reject
+            # the versioned config and never deliver an incorrect signature.
+            current = Project.objects.select_for_update().get(
+                pk=project.pk, account_id=project.account_id,
+            )
+            if not (
+                current.django_admission_epoch
+                and settings.WEBHOOK_SIGNING_WRITE_MODE == "encrypted"
+            ):
+                raise serializers.ValidationError({
+                    "signing_protocol": "Standard Webhooks requires commissioned Go delivery.",
+                })
+        return super().create(validated_data)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        capacity_enabled = lock_destination_capacity(instance.project)
+        # Always reload under the endpoint lock, even with all limits disabled.
+        # Otherwise a stale status update can restore an old signing secret or URL.
+        current = get_object_or_404(
+            Endpoint.objects.select_for_update(), pk=instance.pk, project_id=instance.project_id
+        )
+        self._validate_auto_replay(current.project, validated_data)
+        if current.auto_replay_enabled and validated_data.get("url", current.url) != current.url:
+            current.rotate_auto_replay_epoch()
+        if capacity_enabled and not current.is_active and validated_data.get("is_active", False):
+            require_destination_slot(current.project)
+        return super().update(current, validated_data)
+
 
 class EndpointCreateSerializer(EndpointSerializer):
+    signing_protocol = serializers.ChoiceField(
+        choices=Endpoint.SigningProtocol.choices, required=False,
+    )
+
     class Meta(EndpointSerializer.Meta):
         fields = [*EndpointSerializer.Meta.fields, "signing_secret"]
         read_only_fields = [*EndpointSerializer.Meta.read_only_fields, "signing_secret"]

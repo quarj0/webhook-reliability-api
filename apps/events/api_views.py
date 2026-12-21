@@ -16,9 +16,11 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
+from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
+from apps.events import go_dashboard_replay, go_history
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from apps.webhooks.models import Event
 from apps.webhooks.serializers import (
@@ -84,18 +86,28 @@ def _filtered_events(request, project):
                 {"http_status": "Use an HTTP status between 100 and 599."}
             )
         query = query.filter(attempts__status_code=int(code)).distinct()
+    idempotency_key = request.query_params.get("idempotency_key", "")
+    if idempotency_key:
+        if len(idempotency_key) > 255 or "\x00" in idempotency_key:
+            raise ValidationError({"idempotency_key": "Invalid idempotency key."})
+        query = query.filter(idempotency_key=idempotency_key)
     q = request.query_params.get("q", "").strip()
     if q:
-        if len(q) > 120:
-            raise ValidationError({"q": "Search is too long."})
+        if len(q) > 120 or "\x00" in q:
+            raise ValidationError({"q": "Invalid event search."})
         try:
             event_id = uuid.UUID(q)
         except ValueError:
             query = query.filter(
-                Q(event_type__icontains=q) | Q(endpoint__name__icontains=q)
+                Q(event_type__icontains=q)
+                | Q(endpoint__name__icontains=q)
+                | Q(idempotency_key=q)
             )
         else:
-            query = query.filter(id=event_id)
+            query = query.filter(
+                Q(id=event_id) | Q(idempotency_key=q)
+                | Q(endpoint_id=event_id) | Q(inbound_delivery__message__source_id=event_id)
+            )
     for key, lookup in (("from_date", "gte"), ("to_date", "lt")):
         raw = request.query_params.get(key, "")
         if raw:
@@ -120,6 +132,7 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
                 "origin",
                 "source_id",
                 "http_status",
+                "idempotency_key",
                 "q",
                 "from_date",
                 "to_date",
@@ -131,8 +144,11 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
     )
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
-        queryset = _filtered_events(request, project)
         paginator = EventPagination()
+        if go_history.uses_go_history(project):
+            page_size = paginator.get_page_size(request)
+            return Response(go_history.event_page(request, project, page_size))
+        queryset = _filtered_events(request, project)
         page = paginator.paginate_queryset(queryset, request, view=self)
         return paginator.get_paginated_response(
             SafeEventListSerializer(page, many=True).data
@@ -143,6 +159,8 @@ class ProjectEventDetailView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=SafeEventDetailSerializer)
     def get(self, request, project_id, event_id):
         project, _ = get_project_membership(request.user, project_id)
+        if go_history.uses_go_history(project):
+            return Response(go_history.event_detail(project, event_id))
         event = get_object_or_404(
             Event.objects.select_related(
                 "endpoint",
@@ -170,12 +188,19 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
         if fmt not in {"csv", "json"}:
             raise ValidationError({"export_type": "Choose csv or json."})
         limit = 200 if fmt == "json" else 2000
-        queryset = _filtered_events(request, project)
-        if fmt == "json":
-            queryset = queryset.select_related(
-                "inbound_delivery__message__source",
-            ).prefetch_related("attempts")
-        records = list(queryset[: limit + 1])
+        if go_history.uses_go_history(project):
+            records, truncated = go_history.event_export(request, project, fmt, limit)
+        else:
+            queryset = _filtered_events(request, project)
+            serializer = SafeEventListSerializer
+            if fmt == "json":
+                queryset = queryset.select_related(
+                    "inbound_delivery__message__source",
+                ).prefetch_related("attempts")
+                serializer = SafeEventDetailSerializer
+            events = list(queryset[: limit + 1])
+            truncated = len(events) > limit
+            records = serializer(events[:limit], many=True).data
         if not records:
             response = Response(
                 {
@@ -186,12 +211,10 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
             )
             response["Cache-Control"] = "private, no-store"
             return response
-        truncated = len(records) > limit
-        records = records[:limit]
         if fmt == "json":
             response = JsonResponse(
                 {
-                    "results": SafeEventDetailSerializer(records, many=True).data,
+                    "results": records,
                     "truncated": truncated,
                     "limit": limit,
                 }
@@ -212,7 +235,7 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
                     "last_error",
                 ]
             )
-            for event in SafeEventListSerializer(records, many=True).data:
+            for event in records:
                 writer.writerow(
                     [
                         _csv_safe(event["id"]),
@@ -236,10 +259,29 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
 
 
 class ProjectEventReplayView(ControlPlaneAuthenticatedView):
-    @extend_schema(request=None, responses={201: EventSerializer})
+    @extend_schema(request=go_dashboard_replay.ManualReplayInput, responses={200: dict, 201: dict})
     def post(self, request, project_id, event_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
+        if go_history.uses_go_history(project):
+            form = go_dashboard_replay.ManualReplayInput(data=request.data)
+            form.is_valid(raise_exception=True)
+            request_id = form.validated_data["request_id"]
+            with transaction.atomic():
+                project = go_dashboard_replay.locked_replay_project(request, project_id)
+                go_dashboard_replay.reserve_selection(
+                    project, request.user, request_id, [event_id], bulk=False,
+                )
+                try:
+                    code, receipt = go_dashboard_replay.replay(project, event_id, request_id)
+                except go_dashboard_replay.GoReplayUnavailable as exc:
+                    # Commit the pinned request selection even if Go accepted
+                    # the replay before the receipt was lost in transit.
+                    return Response({"detail": str(exc.detail)}, status=503,
+                                    headers={"Cache-Control": "private, no-store"})
+                return Response(
+                    receipt, status=code, headers={"Cache-Control": "private, no-store"},
+                )
         source = get_object_or_404(
             Event.objects.select_related("endpoint"),
             pk=event_id,
@@ -271,6 +313,8 @@ class ProjectDeliveryStatsView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
+        if go_history.uses_go_history(project):
+            return Response(go_history.delivery_stats(project))
         events = Event.objects.filter(endpoint__project=project)
         total = events.count()
         delivered = events.filter(status=Event.Status.DELIVERED).count()
@@ -312,4 +356,8 @@ class ProjectDeliveryWindowMetricsView(ControlPlaneAuthenticatedView):
                 {"days": ["Choose a window of 1, 7, or 30 days."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if raw_days == "30":
+            require_plan_feature(project, "advanced_analytics")
+        if go_history.uses_go_history(project):
+            return Response(go_history.delivery_metrics(project, raw_days))
         return Response(delivery_window_snapshot(project=project, days=int(raw_days)))

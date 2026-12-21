@@ -18,17 +18,26 @@ from rest_framework.throttling import ScopedRateThrottle
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, WorkspaceAuditEvent
 from apps.security.mfa import has_mfa, rotate_recovery_codes
+from apps.security.mfa_policy import authenticator_optional
 
 
 class AuthenticatorStatusView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
-        return Response(
-            {
-                "enabled": has_mfa(request.user),
-                "email": request.user.email,
-            }
-        )
+        enabled = has_mfa(request.user)
+        dashboard = request.auth.name == "Dashboard session"
+        verified = request.auth.mfa_verified_at is not None
+        response = Response({
+            "enabled": enabled,
+            "email": request.user.email,
+            "can_enable": dashboard and not enabled,
+            "can_disable": (
+                dashboard and enabled and verified and authenticator_optional(request.user)
+            ),
+            "can_rotate": dashboard and enabled and verified,
+        })
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 MANAGEMENT_PREFIX = "Management API access"

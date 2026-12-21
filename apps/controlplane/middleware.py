@@ -2,6 +2,8 @@
 
 from django.shortcuts import redirect
 
+from apps.security.recovery_generation import invalidate_stale_browser_session
+
 from .mfa import has_mfa, session_mfa_verified, start_session_mfa_challenge
 from .models import AccountMembership
 
@@ -14,6 +16,8 @@ class PrivilegedMFAMiddleware:
 
     def __call__(self, request):
         path = request.path
+        if path.startswith("/app/"):
+            invalidate_stale_browser_session(request)
         exempt = (
             "/app/login/",
             "/app/register/",

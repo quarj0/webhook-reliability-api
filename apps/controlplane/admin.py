@@ -3,7 +3,6 @@ from django.contrib import admin
 from .models import (
     AccountMembership,
     ControlToken,
-    ExternalConsumerIdentity,
     ProjectSubscription,
     SubscriptionEvent,
 )
@@ -74,28 +73,6 @@ class SubscriptionEventAdmin(admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-
-@admin.register(ExternalConsumerIdentity)
-class ExternalConsumerIdentityAdmin(admin.ModelAdmin):
-    list_display = ("provider", "external_id", "project", "last_seen_at", "created_at")
-    list_filter = ("provider",)
-    search_fields = ("external_id", "project__name", "project__account__name")
-    readonly_fields = (
-        "id",
-        "provider",
-        "external_id",
-        "project",
-        "metadata",
-        "last_seen_at",
-        "created_at",
-    )
-
-    def has_add_permission(self, request):
         return False
 
     def has_delete_permission(self, request, obj=None):

@@ -1,0 +1,351 @@
+"""Real disposable PostgreSQL/HTTP Testing resources; never Production mutations."""
+
+import base64
+import hashlib
+import hmac
+import json
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+from django.db import IntegrityError, connection, transaction
+from rest_framework.test import APIClient
+
+from apps.controlplane.models import AccountMembership
+from apps.ingress.models import (
+    IncomingSource,
+    TestingWorkspaceAPIKey,
+    TestingWorkspaceDestination,
+    TestingWorkspaceProject,
+    TestingWorkspaceRoute,
+    TestingWorkspaceSimulation,
+    TestingWorkspaceSimulationDelivery,
+    TestingWorkspaceSource,
+)
+from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
+from tests.test_testing_workspace_api import client, project_url, workspace  # noqa: F401
+
+pytestmark = pytest.mark.django_db
+
+
+def setup_workspace(account, settings):
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"t" * 32).decode()
+    owner, _, _ = client(account, AccountMembership.Role.OWNER)
+    created = owner.post(project_url(account), {"name": "Testing"}, format="json")
+    assert created.status_code == 201
+    testing_id = created.json()["id"]
+    return owner, testing_id, project_url(account) + testing_id + "/"
+
+
+def create(owner, root, kind, data):
+    response = owner.post(root + "resources/" + kind + "/", data, format="json")
+    assert response.status_code == 201, response.data
+    return response.json()
+
+
+def test_testing_persisted_routing_transforms_signing_and_metadata_only(workspace, settings):  # noqa: F811
+    owner, testing_id, root = setup_workspace(workspace, settings)
+    production = Project.objects.create(account=workspace, name="Production", slug="production")
+    before = (Event.objects.count(), Endpoint.objects.count(), IncomingSource.objects.count())
+    source = create(owner, root, "sources", {"name": "Sandbox source", "provider": "stripe"})[
+        "resource"
+    ]
+    destination = create(
+        owner,
+        root,
+        "destinations",
+        {
+            "name": "Simulated receiver",
+            "url": "https://receiver.invalid/test",
+            "signing_protocol": "standard",
+        },
+    )
+    secret = destination["secret"]
+    target = destination["resource"]
+    route = create(
+        owner,
+        root,
+        "routes",
+        {
+            "source_id": source["id"],
+            "destination_id": target["id"],
+            "event_pattern": "order.*",
+            "conditions": {"mode": "all", "rules": [{"path": "paid", "op": "eq", "value": True}]},
+            "payload_format": "mapped",
+            "field_map": {"order": "payload.order_id"},
+        },
+    )["resource"]
+    inventory = owner.get(root + "resources/").json()
+    assert inventory["project_id"] == testing_id and inventory["environment"] == "testing"
+    assert inventory["sources"] == [source] and inventory["destinations"] == [target]
+    assert inventory["routes"] == [route] and secret not in json.dumps(inventory)
+    assert owner.get(f"/control/v2/projects/{testing_id}/destinations/").status_code == 404
+    data = {
+        "request_id": str(uuid4()),
+        "source_id": source["id"],
+        "event_type": "order.paid",
+        "payload": {"paid": True, "order_id": "fixture-1", "secret": "never-persist"},
+        "http_status": 200,
+    }
+    simulated = owner.post(root + "events/", data, format="json")
+    assert simulated.status_code == 201, simulated.data
+    result = simulated.json()
+    assert result["receipt"]["project_id"] == testing_id
+    output = result["preview"][0]
+    assert not output["network_sent"] and json.loads(output["body"]) == {"order": "fixture-1"}
+    headers = output["headers"]
+    signed = (
+        f"{headers['webhook-id']}.{headers['webhook-timestamp']}.".encode()
+        + output["body"].encode()
+    )
+    expected = base64.b64encode(
+        hmac.digest(base64.b64decode(secret[6:]), signed, "sha256")
+    ).decode()
+    assert headers["webhook-signature"] == "v1," + expected
+    assert result["receipt"]["deliveries"][0]["status"] == "simulated_delivered"
+    assert (
+        result["receipt"]["deliveries"][0]["body_digest"]
+        == hashlib.sha256(output["body"].encode()).hexdigest()
+    )
+    retry = owner.post(root + "events/", data, format="json")
+    assert retry.status_code == 200 and retry.json()["preview"] == []
+    assert (
+        owner.post(
+            root + "events/", {**data, "event_type": "order.other"}, format="json"
+        ).status_code
+        == 409
+    )
+    no_match = owner.post(
+        root + "events/",
+        {**data, "request_id": str(uuid4()), "payload": {"paid": False}},
+        format="json",
+    )
+    assert no_match.status_code == 201 and no_match.json()["receipt"]["deliveries"] == []
+    history = owner.get(root + "events/").json()["results"]
+    assert len(history) == 2 and "never-persist" not in json.dumps(history)
+    row = TestingWorkspaceSimulation.objects.get(pk=result["receipt"]["id"])
+    assert row.expires_at - row.submitted_at == timedelta(hours=48)
+    assert not hasattr(row, "payload")
+    assert (
+        Event.objects.count(),
+        Endpoint.objects.count(),
+        IncomingSource.objects.count(),
+    ) == before
+    assert Project.objects.filter(pk=production.pk).exists()
+    assert TestingWorkspaceSimulationDelivery.objects.filter(simulation=row).count() == 1
+
+
+def test_testing_key_audience_scope_rotation_revoke_and_cross_workspace(workspace, settings):  # noqa: F811
+    owner, testing_id, root = setup_workspace(workspace, settings)
+    foreign_workspace = Account.objects.create(name="Foreign", slug="foreign-testing")
+    settings.TESTING_WORKSPACE_ALLOWED_IDS = {workspace.pk, foreign_workspace.pk}
+    foreign, foreign_id, foreign_root = setup_workspace(foreign_workspace, settings)
+    destination = create(
+        owner, root, "destinations", {"name": "One", "url": "https://receiver.invalid"}
+    )["resource"]
+    issued = create(
+        owner, root, "keys", {"name": "Send", "scopes": ["events:write"], "expires_days": 30}
+    )
+    key_id, raw = issued["resource"]["id"], issued["secret"]
+    assert raw.startswith("whtest_") and raw not in json.dumps(
+        owner.get(root + "resources/").json()
+    )
+    assert (
+        TestingWorkspaceAPIKey.objects.get(pk=key_id).key_hash
+        == hashlib.sha256(raw.encode()).hexdigest()
+    )
+    key_client = APIClient()
+    key_client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
+    event = {
+        "request_id": str(uuid4()),
+        "destination_id": destination["id"],
+        "event_type": "test.event",
+        "payload": {},
+    }
+    assert key_client.post(root + "key-events/", event, format="json").status_code == 201
+    assert key_client.get(root + "key-events/").status_code == 403
+    assert key_client.post(foreign_root + "key-events/", event, format="json").status_code == 401
+    assert key_client.get(root + "resources/").status_code == 401
+    assert key_client.get("/control/v2/me/").status_code == 401
+    prod = Project.objects.create(account=workspace, name="Production", slug="prod")
+    _, production_key = APIKey.issue(project=prod, name="ordinary")
+    ordinary = APIClient()
+    ordinary.credentials(HTTP_AUTHORIZATION="Bearer " + production_key)
+    assert ordinary.post(root + "key-events/", event, format="json").status_code == 401
+    assert foreign.get(root + "resources/").status_code == 404
+    assert (
+        foreign.post(
+            root + "resources/keys/",
+            {"name": "Foreign", "scopes": ["events:write"], "expires_days": 30},
+            format="json",
+        ).status_code
+        == 404
+    )
+    rotated = owner.post(
+        root + "resources/keys/" + key_id + "/rotate/", {"confirm_id": key_id}, format="json"
+    )
+    assert rotated.status_code == 201
+    assert key_client.post(root + "key-events/", event, format="json").status_code == 401
+    new_key = rotated.json()
+    key_client.credentials(HTTP_AUTHORIZATION="Bearer " + new_key["secret"])
+    assert (
+        key_client.post(
+            root + "key-events/", {**event, "request_id": str(uuid4())}, format="json"
+        ).status_code
+        == 201
+    )
+    new_id = new_key["resource"]["id"]
+    assert (
+        owner.delete(
+            root + "resources/keys/" + new_id + "/", {"confirm_id": new_id}, format="json"
+        ).status_code
+        == 200
+    )
+    assert (
+        key_client.post(
+            root + "key-events/", {**event, "request_id": str(uuid4())}, format="json"
+        ).status_code
+        == 401
+    )
+    assert Event.objects.filter(endpoint__project=prod).count() == 0
+    assert TestingWorkspaceProject.objects.filter(pk=foreign_id).exists()
+
+
+def test_testing_route_scope_is_enforced_in_postgresql_and_api(workspace, settings):  # noqa: F811
+    owner, testing_id, root = setup_workspace(workspace, settings)
+    second = owner.post(project_url(workspace), {"name": "Second"}, format="json").json()["id"]
+    second_root = project_url(workspace) + second + "/"
+    source = create(owner, root, "sources", {"name": "Source", "provider": "custom"})["resource"]
+    foreign = create(
+        owner, second_root, "destinations", {"name": "Foreign", "url": "https://receiver.invalid"}
+    )["resource"]
+    assert (
+        owner.post(
+            root + "resources/routes/",
+            {"source_id": source["id"], "destination_id": foreign["id"]},
+            format="json",
+        ).status_code
+        == 404
+    )
+    assert (
+        owner.patch(
+            root + "resources/destinations/" + foreign["id"] + "/",
+            {"name": "Foreign", "url": "https://receiver.invalid"},
+            format="json",
+        ).status_code
+        == 404
+    )
+    if connection.vendor == "postgresql":
+        with pytest.raises(IntegrityError), transaction.atomic():
+            TestingWorkspaceRoute.objects.create(
+                project_id=testing_id,
+                source_id=source["id"],
+                destination_id=foreign["id"],
+            )
+    assert TestingWorkspaceSource.objects.filter(pk=source["id"]).exists()
+    assert TestingWorkspaceDestination.objects.filter(pk=foreign["id"]).exists()
+    assert not TestingWorkspaceRoute.objects.exists()
+
+
+def test_testing_key_read_only_and_48hour_detailed_retention(workspace, settings, monkeypatch):  # noqa: F811
+    from django.utils import timezone
+
+    from apps.ingress.testing_retention import prune_testing_simulation_metadata
+
+    owner, testing_id, root = setup_workspace(workspace, settings)
+    destination = create(
+        owner, root, "destinations", {"name": "One", "url": "http://sandbox.invalid"}
+    )["resource"]
+    payload = {
+        "request_id": str(uuid4()),
+        "destination_id": destination["id"],
+        "event_type": "simulate.failure",
+        "payload": {"value": "ephemeral"},
+        "http_status": 503,
+    }
+    event = owner.post(root + "events/", payload, format="json")
+    assert event.status_code == 201
+    assert event.json()["receipt"]["deliveries"][0]["status"] == "simulated_retrying"
+    receipt = TestingWorkspaceSimulation.objects.get(pk=event.json()["receipt"]["id"])
+    read_key = create(
+        owner, root, "keys", {"name": "Read", "scopes": ["events:read"], "expires_days": 30}
+    )
+    reader = APIClient()
+    reader.credentials(HTTP_AUTHORIZATION="Bearer " + read_key["secret"])
+    assert reader.get(root + "key-events/").status_code == 200
+    assert (
+        reader.post(
+            root + "key-events/", {**payload, "request_id": str(uuid4())}, format="json"
+        ).status_code
+        == 403
+    )
+    cutoff = receipt.expires_at
+    monkeypatch.setattr(timezone, "now", lambda: cutoff)
+    assert reader.get(root + "key-events/").json()["results"] == []
+    assert reader.get(root + "key-events/", {"after": str(receipt.pk)}).status_code == 404
+    assert prune_testing_simulation_metadata() >= 1
+    assert not TestingWorkspaceSimulationDelivery.objects.filter(simulation_id=receipt.pk).exists()
+    assert TestingWorkspaceProject.objects.filter(pk=testing_id).exists()
+
+
+def test_testing_resource_lifecycle_keeps_historical_metadata_and_sticky_scope(workspace, settings):  # noqa: F811
+    owner, _, root = setup_workspace(workspace, settings)
+    source = create(owner, root, "sources", {"name": "Source", "provider": "custom"})["resource"]
+    destination = create(
+        owner, root, "destinations", {"name": "Receiver", "url": "https://receiver.invalid"}
+    )
+    target = destination["resource"]
+    route = create(
+        owner, root, "routes", {"source_id": source["id"], "destination_id": target["id"]}
+    )["resource"]
+    data = {
+        "request_id": str(uuid4()),
+        "source_id": source["id"],
+        "event_type": "test.event",
+        "payload": {},
+    }
+    assert owner.post(root + "events/", data, format="json").status_code == 201
+    edit_source = root + "resources/sources/" + source["id"] + "/"
+    paused = owner.patch(
+        edit_source, {"name": "Renamed", "provider": "custom", "is_active": False}, format="json"
+    )
+    assert paused.status_code == 200 and paused.json()["resource"]["is_active"] is False
+    assert (
+        owner.post(
+            root + "events/", {**data, "request_id": str(uuid4())}, format="json"
+        ).status_code
+        == 404
+    )
+    assert (
+        owner.patch(
+            edit_source, {"name": "Renamed", "provider": "custom", "is_active": True}, format="json"
+        ).status_code
+        == 200
+    )
+    rotated = owner.post(
+        root + "resources/destinations/" + target["id"] + "/rotate/",
+        {"confirm_id": target["id"], "signing_protocol": "standard"},
+        format="json",
+    )
+    assert rotated.status_code == 200 and rotated.json()["secret"] != destination["secret"]
+    assert rotated.json()["resource"]["signing_protocol"] == "standard"
+    assert (
+        owner.delete(
+            root + "resources/destinations/" + target["id"] + "/",
+            {"confirm_id": str(uuid4())},
+            format="json",
+        ).status_code
+        == 400
+    )
+    assert (
+        owner.delete(
+            root + "resources/destinations/" + target["id"] + "/",
+            {"confirm_id": target["id"]},
+            format="json",
+        ).status_code
+        == 204
+    )
+    assert not TestingWorkspaceRoute.objects.filter(pk=route["id"]).exists()
+    logs = owner.get(root + "events/").json()["results"]
+    assert len(logs) == 1 and logs[0]["deliveries"][0]["destination_id"] == target["id"]
+    assert owner.delete(edit_source, {"confirm_id": source["id"]}, format="json").status_code == 204

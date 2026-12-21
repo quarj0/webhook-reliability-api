@@ -54,6 +54,12 @@ class AccountMembership(models.Model):
 
 
 class ControlToken(models.Model):
+    class LoginMethod(models.TextChoices):
+        EMAIL_CODE = "email_code", "Email code"
+        GOOGLE = "google", "Google"
+        PASSWORD = "password", "Password"
+        SAML = "saml", "SAML SSO"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -69,6 +75,13 @@ class ControlToken(models.Model):
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
     mfa_verified_at = models.DateTimeField(null=True, blank=True)
+    dashboard_without_mfa = models.BooleanField(default=False)
+    login_ip = models.GenericIPAddressField(null=True, blank=True, editable=False)
+    login_method = models.CharField(
+        choices=LoginMethod.choices, max_length=12, null=True, editable=False,
+    )
+    login_device = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    login_metadata_source = models.CharField(max_length=20, null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -77,11 +90,16 @@ class ControlToken(models.Model):
             models.Index(
                 fields=["user", "created_at"], name="ctl_token_user_created_idx"
             ),
+            models.Index(
+                fields=["expires_at"], name="ctl_session_metadata_exp_idx",
+                condition=models.Q(login_metadata_source__isnull=False),
+            ),
         ]
 
     @classmethod
     def issue(
-        cls, *, user, name: str, expires_at, mfa_verified=False
+        cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False,
+        login_ip=None, login_device=None, login_metadata_source=None, login_method=None,
     ) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
@@ -92,6 +110,15 @@ class ControlToken(models.Model):
             last_four=raw_token[-4:],
             expires_at=expires_at,
             mfa_verified_at=timezone.now() if mfa_verified else None,
+            dashboard_without_mfa=dashboard_without_mfa,
+            login_method=(
+                login_method
+                if name == "Dashboard session" and login_method in cls.LoginMethod.values
+                else None
+            ),
+            login_ip=login_ip if name == "Dashboard session" else None,
+            login_device=login_device if name == "Dashboard session" else None,
+            login_metadata_source=login_metadata_source if name == "Dashboard session" else None,
         )
         return token, raw_token
 
@@ -108,12 +135,16 @@ class ControlToken(models.Model):
 
     @property
     def masked_token(self) -> str:
-        return f"whrctl_{self.prefix}_...{self.last_four}"
+        family = "whrsam" if self.login_method == self.LoginMethod.SAML else "whrctl"
+        return f"{family}_{self.prefix}_...{self.last_four}"
 
     def revoke(self) -> None:
         self.is_active = False
         self.revoked_at = timezone.now()
-        self.save(update_fields=["is_active", "revoked_at"])
+        self.login_ip = self.login_device = self.login_metadata_source = None
+        self.save(update_fields=[
+            "is_active", "revoked_at", "login_ip", "login_device", "login_metadata_source",
+        ])
 
     def __str__(self) -> str:
         return f"{self.user} / {self.name} ({self.masked_token})"
@@ -303,13 +334,14 @@ class UserMFA(models.Model):
     )
     encrypted_secret = models.TextField()
     confirmed_at = models.DateTimeField(null=True, blank=True)
+    enrollment_deferred = models.BooleanField(default=False)
     last_counter = models.BigIntegerField(default=-1)
     recovery_digests = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
 
 
 class BillingRecord(models.Model):
-    """Local source of truth for charges from direct and marketplace channels."""
+    """Local source of truth for direct and historical marketplace charges."""
 
     class Provider(models.TextChoices):
         DIRECT = "direct", "Direct"
@@ -317,7 +349,8 @@ class BillingRecord(models.Model):
         JOJAPI = "jojapi", "JoJ API"
 
     class Status(models.TextChoices):
-        PENDING = "pending", "Pending"
+        UNVERIFIED = "unverified", "Awaiting provider verification"
+        PENDING = "pending", "Paystack pending"
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
         ABANDONED = "abandoned", "Abandoned"
@@ -332,13 +365,35 @@ class BillingRecord(models.Model):
     plan_code = models.CharField(max_length=80, blank=True)
     amount_minor = models.PositiveBigIntegerField()
     currency = models.CharField(max_length=3)
+    # Unmarked historical checkout records retain their original calendar-month terms.
+    team_allowance_window = models.CharField(max_length=20, default="calendar_month")
+    provider_status = models.CharField(max_length=20, blank=True, default="")
+    next_verification_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Internal keyed integration identity; never exposed to customers.
+    unissued_checkout_identity = models.CharField(max_length=64, blank=True, default="")
+    checkout_absent_at = models.DateTimeField(null=True, blank=True)
     # Snapshot of the actual Flex credits granted at verified settlement.
     # Historical charges without a snapshot must be reviewed before refunds.
     credits_granted = models.PositiveIntegerField(null=True, blank=True)
+    # Immutable trusted plan terms for newly reserved purchases; legacy rows are null.
+    reserved_plan = models.JSONField(null=True, blank=True)
     purchase_terms = models.JSONField(null=True, blank=True, editable=False)
     status = models.CharField(max_length=20, choices=Status.choices)
     occurred_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def customer_status(self):
+        # Historical abandoned records were set only from verified Paystack responses.
+        if self.status in (self.Status.SUCCEEDED, self.Status.REFUNDED, self.Status.ABANDONED):
+            return self.status
+        if self.provider_status in ("failed", "abandoned"):
+            return self.provider_status
+        if self.provider_status in ("pending", "ongoing", "processing", "queued"):
+            return "pending"
+        if self.provider_status == "success":
+            return "review_required"
+        return "unverified"
 
     class Meta:
         constraints = [
@@ -408,3 +463,41 @@ class WorkspaceAuditEvent(models.Model):
                 name="ctl_workspace_audit_recent",
             ),
         ]
+
+
+class AccountErasure(models.Model):
+    """Browser approval followed by a resumable account purge."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="erasure",
+    )
+    session = models.ForeignKey(ControlToken, null=True, on_delete=models.SET_NULL)
+    token_digest = models.CharField(max_length=64, blank=True)
+    browser_digest = models.CharField(max_length=64, blank=True)
+    expires_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True)
+    purge_after = models.DateTimeField(null=True)
+    workspace_ids = models.JSONField(default=list)
+    project_ids = models.JSONField(default=list)
+
+
+class RetainedFinancialRecord(models.Model):
+    """Restricted, expiring financial facts detached from deleted identities."""
+
+    payment_id = models.UUIDField(unique=True)
+    details = models.JSONField()
+    expires_at = models.DateTimeField(db_index=True)
+
+
+class AccountEmailChange(models.Model):
+    """Pending email change bound to the initiating dashboard session."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="email_change"
+    )
+    session = models.ForeignKey(ControlToken, null=True, on_delete=models.SET_NULL)
+    new_email = models.EmailField(max_length=254)
+    code_digest = models.CharField(max_length=64)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)

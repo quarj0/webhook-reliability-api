@@ -136,6 +136,31 @@ def columns(connection):
     ).fetchall()
 
 
+# pg_dump can expand a varchar-array-to-text-array cast into per-element casts.
+# Recognize only the two observed built-in alert checks and their exact members.
+# Do not normalize arbitrary expressions, identifiers, types, operators or flags.
+_ALERT_KIND_CHECKS = {
+    ("alerts_projectalertchannel", "alert_channel_kind_valid"): (
+        "email", "webhook", "slack", "discord", "teams", "pagerduty",
+    ),
+    ("alerts_recoveryalertoutbox", "alert_recovery_kind_valid"): (
+        "circuit_opened", "delivery_recovered",
+    ),
+}
+
+
+def canonical_constraint(table, name, definition):
+    values = _ALERT_KIND_CHECKS.get((table, name))
+    if values is not None:
+        literals = ", ".join(f"'{value}'::character varying" for value in values)
+        expanded = ", ".join(f"('{value}'::character varying)::text" for value in values)
+        array_cast = f"CHECK (((kind)::text = ANY ((ARRAY[{literals}])::text[])))"
+        element_cast = f"CHECK (((kind)::text = ANY (ARRAY[{expanded}])))"
+        if definition == element_cast:
+            definition = array_cast
+    return table, name, definition
+
+
 def integrity_definitions(connection):
     # PostgreSQL 18 represents NOT NULL as catalog constraints, unlike 17.
     # Column nullability is already compared in columns(). Reject unvalidated
@@ -164,7 +189,7 @@ def integrity_definitions(connection):
         "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' "
         "AND c.relkind IN ('v','m') ORDER BY 1"
     ).fetchall()
-    return constraints, indexes, views
+    return [canonical_constraint(*row) for row in constraints], indexes, views
 
 
 def signing_keys(connection):
@@ -176,17 +201,28 @@ def signing_keys(connection):
             WEBHOOK_SIGNING_ACTIVE_KEY_ID=os.environ.get("WEBHOOK_SIGNING_ACTIVE_KEY_ID", "k1"),
         )
     from apps.webhooks.signing_secrets import decrypt_signing_secret, keyring
+    from apps.webhooks.standard_webhooks import decode_secret
 
     keyring()
     results = {}
     rows = connection.execute(
-        "SELECT id,project_id,signing_secret,signing_secret_ciphertext "
-        "FROM public.webhooks_endpoint ORDER BY id"
+        "SELECT id,project_id,signing_secret,signing_secret_ciphertext, "
+        "COALESCE(to_jsonb(e)->>'signing_protocol','hookstride_hmac'), "
+        "COALESCE(to_jsonb(e)->>'standard_signing_secret_ciphertext','') "
+        "FROM public.webhooks_endpoint e ORDER BY id"
     )
-    for identity, project, legacy, ciphertext in rows:
-        if legacy or not ciphertext:
-            raise CheckFailed("Signing rows must be encrypted with no legacy plaintext.")
-        secret = decrypt_signing_secret(ciphertext, identity, project)
+    for identity, project, legacy, ciphertext, protocol, standard_ciphertext in rows:
+        if legacy or (
+            protocol == "hookstride_hmac" and (not ciphertext or standard_ciphertext)
+        ) or (
+            protocol == "standard_webhooks" and (ciphertext or not standard_ciphertext)
+        ) or protocol not in {"hookstride_hmac", "standard_webhooks"}:
+            raise CheckFailed("Signing rows must be encrypted with no conflicting credentials.")
+        if protocol == "standard_webhooks":
+            secret = decrypt_signing_secret(standard_ciphertext, identity, project)
+            decode_secret(secret)
+        else:
+            secret = decrypt_signing_secret(ciphertext, identity, project)
         results[(str(identity), str(project))] = hmac.digest(
             secret.encode(), b"hookstride:private-migration-key-check:v1", "sha256"
         )

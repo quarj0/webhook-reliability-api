@@ -23,7 +23,7 @@ class LocalForwardingSchemaTests(SimpleTestCase):
         )
         cls.schema = json.loads(output.getvalue())
         cls.diagnostics = errors.getvalue()
-        cls.base = "/control/v1/projects/{project_id}/local-sessions/"
+        cls.base = "/control/v2/projects/{project_id}/local-sessions/"
 
     def operation(self, suffix="", method="post"):
         return self.schema["paths"][self.base + suffix][method]

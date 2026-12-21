@@ -91,6 +91,14 @@ class SupportTicket(models.Model):
     satisfaction = models.PositiveSmallIntegerField(null=True, blank=True)
     resolution_at = models.DateTimeField(null=True, blank=True)
     recovery_state = models.CharField(max_length=20, blank=True, default="")
+    # Triage-only metadata. Neither a hold nor an operator note proves identity.
+    recovery_evidence_requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    recovery_hold_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    recovery_hold_until = models.DateTimeField(null=True)
     notification_sent_at = models.DateTimeField(null=True, blank=True)
     confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -102,6 +110,22 @@ class SupportTicket(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class SupportGuestAccess(models.Model):
+    """Opted-in guest ticket; access is never inferred by matching an email."""
+
+    ticket = models.OneToOneField(
+        SupportTicket, on_delete=models.CASCADE, primary_key=True, related_name="guest_access"
+    )
+    email_digest = models.CharField(max_length=64)
+    challenge_nonce = models.UUIDField(null=True)
+    challenge_requested_at = models.DateTimeField(null=True)
+    challenge_expires_at = models.DateTimeField(null=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    verified_at = models.DateTimeField(null=True)
+    session_digest = models.CharField(max_length=64, blank=True)
+    session_expires_at = models.DateTimeField(null=True)
 
 
 class SupportEmailOutbox(models.Model):
@@ -127,7 +151,8 @@ class SupportTicketNote(models.Model):
     ticket = models.ForeignKey(
         SupportTicket, on_delete=models.CASCADE, related_name="notes"
     )
-    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    guest_author = models.BooleanField(default=False, db_default=False)
     content = models.TextField()
     is_public = models.BooleanField(default=False)
     is_customer = models.BooleanField(default=False)
@@ -135,6 +160,15 @@ class SupportTicketNote(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(author__isnull=False, guest_author=False)
+                | models.Q(
+                    author__isnull=True, guest_author=True, is_customer=True, is_public=True,
+                ),
+                name="support_note_verified_actor",
+            ),
+        ]
 
 
 class SupportActionApproval(models.Model):

@@ -6,18 +6,35 @@ import uuid
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db import connections, transaction
+from django.db import transaction
+from django.db.models import Q
 
 from apps.webhooks.models import Endpoint
 from apps.webhooks.signing_secrets import (
     decrypt_signing_secret,
-    encrypt_signing_secret,
     encrypted_key_id,
     keyring,
 )
+from apps.webhooks.standard_webhooks import decode_secret
+
+
+def ciphertext(endpoint):
+    if endpoint.signing_protocol == Endpoint.SigningProtocol.STANDARD_WEBHOOKS:
+        return endpoint.standard_signing_secret_ciphertext
+    return endpoint.signing_secret_ciphertext
 
 
 def plaintext(endpoint):
+    if endpoint.signing_protocol == Endpoint.SigningProtocol.STANDARD_WEBHOOKS:
+        if endpoint.signing_secret_legacy or endpoint.signing_secret_ciphertext:
+            raise ValueError("Conflicting destination credentials.")
+        secret = decrypt_signing_secret(ciphertext(endpoint), endpoint.pk, endpoint.project_id)
+        decode_secret(secret)
+        return secret
+    if endpoint.signing_protocol != Endpoint.SigningProtocol.HOOKSTRIDE_HMAC:
+        raise ValueError("Unknown destination signing protocol.")
+    if endpoint.standard_signing_secret_ciphertext:
+        raise ValueError("Conflicting destination credentials.")
     if endpoint.signing_secret_ciphertext:
         secret = decrypt_signing_secret(
             endpoint.signing_secret_ciphertext, endpoint.pk, endpoint.project_id
@@ -66,7 +83,7 @@ class Command(BaseCommand):
         for endpoint in query.iterator(chunk_size=500):
             counts["destinations"] += 1
             counts["legacy_rows"] += bool(endpoint.signing_secret_legacy)
-            counts["encrypted_rows"] += bool(endpoint.signing_secret_ciphertext)
+            counts["encrypted_rows"] += bool(ciphertext(endpoint))
             try:
                 plaintext(endpoint)
             except ValueError:
@@ -79,32 +96,27 @@ class Command(BaseCommand):
                 "no changes were made."
             )
         if options["execute"]:
-            connection = connections[alias]
-            id_field = Endpoint._meta.get_field("id")
             for offset in range(0, len(ids), 500):
                 with transaction.atomic(using=alias):
                     batch = query.filter(pk__in=ids[offset : offset + 500]).select_for_update()
                     for endpoint in batch:
                         secret = plaintext(endpoint)
                         if (
-                            endpoint.signing_secret_ciphertext
+                            ciphertext(endpoint)
                             and not endpoint.signing_secret_legacy
-                            and encrypted_key_id(endpoint.signing_secret_ciphertext)
+                            and encrypted_key_id(ciphertext(endpoint))
                             == settings.WEBHOOK_SIGNING_ACTIVE_KEY_ID
                         ):
                             continue
-                        encrypted = encrypt_signing_secret(secret, endpoint.pk, endpoint.project_id)
-                        # Raw SQL writes the exact two storage columns together;
-                        # public/model bulk updates of credentials are forbidden.
-                        with connection.cursor() as cursor:
-                            cursor.execute(
-                                "UPDATE webhooks_endpoint SET signing_secret = '', "
-                                "signing_secret_ciphertext = %s WHERE id = %s",
-                                [encrypted, id_field.get_db_prep_value(endpoint.pk, connection)],
-                            )
+                        # The model writes both encrypted columns atomically and
+                        # keeps the receiver key and credential protocol unchanged.
+                        endpoint.signing_secret = secret
+                        endpoint.save(using=alias, update_fields=["signing_secret"])
                         counts["rewrapped"] += 1
             counts["legacy_rows"] = query.exclude(signing_secret_legacy="").count()
-            counts["encrypted_rows"] = query.exclude(signing_secret_ciphertext="").count()
+            counts["encrypted_rows"] = query.exclude(
+                Q(signing_secret_ciphertext="") & Q(standard_signing_secret_ciphertext="")
+            ).count()
         counts["ready_for_strict_reads"] = (
             counts["legacy_rows"] == 0 and counts["invalid_rows"] == 0
         )

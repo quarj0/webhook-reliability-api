@@ -1,6 +1,9 @@
 """Keep platform-added external networks from silently bypassing staging isolation."""
 
 import json
+import os
+import subprocess
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -121,3 +124,102 @@ class StagingHostRepairTests(TestCase):
             self.assertEqual(
                 enforce_worker_isolation.main(["--compose-project", "staging", "--repair"]), 0
             )
+
+
+def fake_go_docker(tmp_path):
+    docker = tmp_path / "docker"
+    docker.write_text("""#!/bin/sh
+set -eu
+case "$1" in
+    ps)
+        test "$4" = label=com.docker.compose.project=fixture
+        case "$6" in
+            label=com.docker.compose.service=go-worker) echo go-worker-id;;
+            label=com.docker.compose.service=go-destination-probe) echo probe-id;;
+            *) exit 89;;
+        esac;;
+    inspect)
+        id="$4"
+        case "$3" in
+            *com.docker.compose.project*) echo fixture;;
+            *com.docker.compose.service*)
+                if [ "$id" = probe-id ]; then echo go-destination-probe; else echo go-worker; fi;;
+            *HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER=1*) echo staging;;
+            *HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://hookstride-go-delivery-egress:3128*)
+                echo staging;;
+            *Config.Cmd*) echo '["serve-probes"]';;
+            *Aliases*)
+                if [ "${BAD_ALIAS:-}" = 1 ]; then
+                    echo wrong
+                else
+                    echo hookstride-go-destination-probe
+                fi;;
+            *NetworkSettings.Networks*)
+                if [ "$id" = probe-id ]; then
+                    printf '%s\\n' staging-dashboard fixture_delivery-egress
+                    if [ "${BAD_NET:-}" = 1 ]; then echo unexpected; fi
+                else
+                    printf '%s\\n' fixture_worker-db fixture_delivery-egress
+                fi
+                if [ ! -f "$TRACE.$id" ]; then echo fixture; fi;;
+            *) exit 90;;
+        esac;;
+    network)
+        case "$2" in
+            inspect)
+                if [ "$5" = fixture ] || [ "$5" = unexpected ]; then
+                    echo false
+                else
+                    echo true
+                fi;;
+            disconnect)
+                test "$3" = --force
+                test "$4" = fixture
+                test -f "$TRACE.$5.stop"
+                touch "$TRACE.$5";;
+            *) exit 91;;
+        esac;;
+    stop) touch "$TRACE.$2.stop";;
+    start) test -f "$TRACE.$2"; touch "$TRACE.$2.start";;
+    exec)
+        test -f "$TRACE.$2.start"
+        test "$3" = /hookstride-data-plane
+        case "$2:$4" in
+            go-worker-id:check-worker-network|probe-id:check-worker-network) ;;
+            probe-id:check-probe-health) touch "$TRACE.probe-health";;
+            *) exit 93;;
+        esac;;
+    *) exit 92;;
+esac
+""")
+    docker.chmod(0o700)
+    trace = tmp_path / "trace"
+    return trace, {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "TRACE": str(trace)}
+
+
+def test_go_coolify_isolation_command_repairs_worker_and_probe(tmp_path):
+    trace, env = fake_go_docker(tmp_path)
+    script = Path(__file__).resolve().parents[1] / "deploy/egress/enforce_worker_isolation.sh"
+    result = subprocess.run(
+        ["sh", str(script), "fixture", "--repair", "go"],
+        env=env, capture_output=True, text=True, check=False, timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    for suffix in (".go-worker-id", ".probe-id", ".probe-health"):
+        assert Path(str(trace) + suffix).exists()
+
+
+def test_probe_repair_rejects_unrecognized_topology_and_inspect_never_disconnects(tmp_path):
+    trace, env = fake_go_docker(tmp_path)
+    script = Path(__file__).resolve().parents[1] / "deploy/egress/enforce_go_probe_isolation.sh"
+    for mode, extra in (
+        ("--inspect", {}),
+        ("--repair", {"BAD_ALIAS": "1"}),
+        ("--repair", {"BAD_NET": "1"}),
+    ):
+        result = subprocess.run(
+            ["sh", str(script), "fixture", mode],
+            env={**env, **extra}, capture_output=True, text=True, check=False, timeout=5,
+        )
+        assert result.returncode != 0, result.stdout + result.stderr
+        assert not Path(str(trace) + ".probe-id.stop").exists()

@@ -1,0 +1,56 @@
+name: Go reliability checks
+on:
+  push:
+    branches: [backend-dev, release/backend-dev-reconciliation, 'integration/auto-replay-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: hookstride-go-reliability-${{ github.event_name }}-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: true
+jobs:
+  reliability:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Build and race checks
+        working-directory: dataplane
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...
+      - name: Disposable PostgreSQL reliability integration
+        run: |
+          bash -n scripts/ci/go-hosted-fixture.sh
+          bash scripts/ci/go-hosted-fixture.sh go-ci-reliability
+
+  open-loop-capacity:
+    # Each hosted job has a separate VM and disposable network namespace.
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Run unchanged open-loop isolation and capacity gates
+        run: |
+          bash -n scripts/ci/go-hosted-fixture.sh
+          bash scripts/ci/go-hosted-fixture.sh go-ci-open-loop

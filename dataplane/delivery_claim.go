@@ -1,0 +1,120 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type destinationScope struct {
+	project     string
+	destination string
+}
+
+type deliveryJob struct {
+	id                      string
+	destination             string
+	config                  []byte
+	autoReplayPolicy        []byte
+	autoReplayExpired       bool
+	payloadContractSnapshot json.RawMessage
+	eventType               string
+	payload                 json.RawMessage
+	createdAt               time.Time
+	lease                   string
+	attempt                 int
+	eventAgeMS              int64
+	dueWaitMS               int64
+	reclaimed               bool
+}
+
+// Once leased, available_at is the expiry and the job is invisible to other
+// claimants until then. There is no database connection held during HTTP.
+func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope, leaseDuration time.Duration) (*deliveryJob, error) {
+	return s.claimDeliveryWithCircuit(ctx, scope, leaseDuration, false)
+}
+
+func (s postgresStore) claimDeliveryWithCircuit(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit bool) (*deliveryJob, error) {
+	return s.claimDeliveryWithLimits(ctx, scope, leaseDuration, circuit, false)
+}
+
+func (s postgresStore) claimDeliveryWithLimits(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited bool) (*deliveryJob, error) {
+	return s.claimDeliveryWithAdaptiveLimits(ctx, scope, leaseDuration, circuit, limited, false)
+}
+
+func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited, adaptive bool) (*deliveryJob, error) {
+	var job deliveryJob
+	scopeFilter := `AND o.scope_destination = $2::uuid AND m.project_id IS NULL`
+	var destination *string
+	if scope.destination == "" {
+		scopeFilter = `AND $2::uuid IS NULL AND p.config_expires_at IS NOT NULL
+		      AND m.expires_at > statement_timestamp()`
+	} else {
+		destination = &scope.destination
+	}
+	circuitFilter := ""
+	if circuit {
+		circuitFilter = `AND NOT EXISTS (
+		    SELECT 1 FROM hookstride_data.destination_circuits c
+		    WHERE c.project_id=o.scope_project AND c.destination_id=o.scope_destination
+		      AND (c.open_until > statement_timestamp() OR c.probe_until > statement_timestamp())
+		)`
+	}
+	if adaptive {
+		circuitFilter += ` AND NOT EXISTS (SELECT 1 FROM hookstride_data.destination_dispatch_limits l
+			WHERE l.project_id=o.scope_project AND l.destination_id=o.scope_destination AND l.blocked_until>statement_timestamp())
+			AND (SELECT count(*) FROM hookstride_data.destination_permits dp
+			WHERE dp.project_id=o.scope_project AND dp.destination_id=o.scope_destination AND dp.expires_at>statement_timestamp())
+			< COALESCE((SELECT l.concurrency FROM hookstride_data.destination_dispatch_limits l
+			WHERE l.project_id=o.scope_project AND l.destination_id=o.scope_destination),2)`
+	} else if limited {
+		circuitFilter += ` AND (SELECT count(*) FROM hookstride_data.destination_permits dp
+			WHERE dp.project_id=o.scope_project AND dp.destination_id=o.scope_destination
+			AND dp.expires_at>statement_timestamp()) < ` + strconv.Itoa(destinationConcurrency)
+	}
+	err := s.db.QueryRow(ctx, `
+		WITH candidate AS (
+		    SELECT o.event_id, o.available_at AS due_at, o.lease_token IS NOT NULL AS reclaimed,
+		           m.config, m.auto_replay_activated_at
+		    FROM hookstride_data.delivery_outbox o
+		    JOIN hookstride_data.destinations d
+		        ON (d.project_id, d.id) = (o.scope_project, o.scope_destination)
+		    JOIN hookstride_data.projects p ON p.id = o.scope_project
+		    LEFT JOIN hookstride_data.destination_delivery m
+		        ON (m.project_id, m.destination_id) = (d.project_id, d.id)
+		    WHERE o.scope_project = $1::uuid
+		      AND o.available_at <= statement_timestamp() AND d.active AND d.transport='http' AND p.active
+		      AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
+		      `+scopeFilter+` `+circuitFilter+`
+		    ORDER BY o.available_at, o.event_id
+		    LIMIT 1 FOR UPDATE OF o SKIP LOCKED
+		), claimed AS (
+		    UPDATE hookstride_data.delivery_outbox o
+		    SET lease_token = gen_random_uuid(), available_at = statement_timestamp() + $3::interval
+		    FROM candidate c WHERE o.event_id = c.event_id
+		    RETURNING o.event_id, o.lease_token, o.completed_attempts, c.due_at, c.reclaimed, c.config, c.auto_replay_activated_at, o.payload_contract_snapshot, o.auto_replay_policy
+		)
+		UPDATE hookstride_data.events e SET status = 'delivering'
+		FROM claimed c WHERE e.id = c.event_id
+		RETURNING e.id::text, e.destination_id::text, c.config, e.event_type, e.payload, e.created_at, c.lease_token::text,
+		          c.completed_attempts + 1,
+		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - e.created_at)) * 1000))::bigint,
+		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - c.due_at)) * 1000))::bigint,
+		          c.reclaimed, c.payload_contract_snapshot, c.auto_replay_policy,
+		          COALESCE(e.recovery_failed_at + $4::interval <= statement_timestamp(), false)
+		          OR (c.auto_replay_policy IS NOT NULL AND (c.auto_replay_activated_at IS NULL
+		              OR e.created_at < c.auto_replay_activated_at))`,
+		scope.project, destination, leaseDuration, autoReplayWindow,
+	).Scan(&job.id, &job.destination, &job.config, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed, &job.payloadContractSnapshot, &job.autoReplayPolicy, &job.autoReplayExpired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
+}

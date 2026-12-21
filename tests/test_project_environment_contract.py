@@ -1,0 +1,82 @@
+"""Control API environment identity without activating unisolated execution."""
+
+from datetime import timedelta
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.webhooks.models import Account, Project
+
+
+class ProjectEnvironmentContractTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(username="env-owner@example.com")
+        self.account = Account.objects.create(name="Owner", slug="env-owner")
+        foreign = Account.objects.create(name="Foreign", slug="env-foreign")
+        AccountMembership.objects.create(account=self.account, user=user, role="owner")
+        UserMFA.objects.create(
+            user=user, encrypted_secret="test-only", confirmed_at=timezone.now(),
+        )
+        self.project = Project.objects.create(
+            account=self.account, name="Existing", slug="existing",
+        )
+        self.foreign = Project.objects.create(
+            account=foreign, name="Foreign", slug="foreign",
+        )
+        _, token = ControlToken.issue(
+            user=user, name="Environment contract test",
+            expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=True,
+        )
+        self.client = APIClient()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.url = "/control/v2/projects/"
+
+    def test_default_and_explicit_production_list_are_tenant_scoped(self):
+        for params in ({}, {"environment": "production"}):
+            with self.subTest(params=params):
+                response = self.client.get(self.url, params)
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(
+                    [(str(row["id"]), row["environment"]) for row in response.data],
+                    [(str(self.project.pk), "production")],
+                )
+
+    def test_testing_list_never_falls_back_to_production(self):
+        response = self.client.get(self.url, {"environment": "testing"})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data, [])
+
+    def test_unknown_environment_fails_validation(self):
+        response = self.client.get(self.url, {"environment": "invalid"})
+        self.assertEqual(response.status_code, 400, response.data)
+        response = self.client.post(
+            self.url,
+            {"account_id": str(self.account.pk), "name": "New", "environment": "invalid"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+
+    def test_testing_creation_does_not_create_production_project(self):
+        response = self.client.post(
+            self.url,
+            {"account_id": str(self.account.pk), "name": "Testing", "environment": "testing"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 403, response.data)
+        self.assertEqual(response.data["code"], "PROJECT_ENVIRONMENT_UNAVAILABLE")
+        self.assertEqual(Project.objects.filter(account=self.account).count(), 1)
+
+    def test_detail_reports_persisted_environment_and_rejects_changes(self):
+        url = f"{self.url}{self.project.pk}/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["environment"], "production")
+        response = self.client.patch(url, {"environment": "testing"}, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.environment, Project.Environment.PRODUCTION)
+        self.assertEqual(self.client.get(f"{self.url}{self.foreign.pk}/").status_code, 404)

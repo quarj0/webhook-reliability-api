@@ -318,11 +318,11 @@ export function IncomingManager({
 
   async function createRoute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || routeUnconfirmed || !canManage || !ruleFields || !selectedDestination?.is_active) return;
+    if (busy || routeUnconfirmed || !canManage || !ruleFields || !selectedDestination?.is_active || (advanced && (!advancedAvailable || !conditions))) return;
     setBusy(true);
 
     try {
-      const result = await act(advanced ? "condition-routes" : "routes", {
+      const result = await act(advanced && selected?.runtime !== "go" ? "condition-routes" : "routes", {
         source: sourceId,
         endpoint: destinationId,
         ...(advanced ? { event_pattern: ruleFields.event_pattern, conditions } : ruleFields),
@@ -338,6 +338,7 @@ export function IncomingManager({
           source: sourceId,
           endpoint: destinationId,
           ...ruleFields,
+          ...(advanced && conditions ? { conditions } : {}),
           is_active: true,
         },
       ]);

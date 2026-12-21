@@ -1,0 +1,159 @@
+# Enterprise workspace SAML SSO
+
+## Supported protocol and access model
+
+The Django control plane supports SP-initiated SAML with PySAML2 7.5.5,
+XMLSec (distro OpenSSL CLI), locked Python dependencies and defusedxml DTD/entity
+protection. The supported interoperability profile requires HTTP Redirect
+AuthnRequest, HTTP POST Response, persistent NameID, exactly one assertion,
+**both response and assertion signed**, exclusive canonicalization and
+SHA-256 or stronger signature/digest algorithms. The SP validates exact issuer,
+audience, recipient, destination, InResponseTo, bounded validity windows,
+unique XML IDs and approved signature transforms. It builds trust exclusively
+from one pinned public X.509 certificate; no remote metadata retrieval,
+unsolicited or encrypted assertions, email linking, automatic provisioning,
+role promotion or IdP-initiated login is supported.
+
+The operator grants an expiring custom contract to a specific workspace.
+Workspace configuration and subject mapping require its active owner with a
+fresh existing local MFA session. Certificate changes invalidate prior bindings
+and tokens; entitlement expiry/revocation and inactive members deny access.
+Database-enforced membership changes invalidate earlier subject bindings even
+when a removed or demoted member is later restored, including bulk writes or
+older rolling-deployment binaries. The public login endpoints use the existing
+anonymous authentication throttle and a bounded per-workspace pending request
+limit. A local disposable PostgreSQL suite validates concurrent ACS replay
+consumption and the durable membership revocation fence.
+Changing trust or updating the entitlement generation (including renewal)
+requires confirming member bindings again. Existing passwordless email and
+Google login remain independent fallback routes. Local enrolled MFA is always
+required for SAML; the IdP proof cannot enroll or skip the authenticator.
+SAML-issued `whrsam_` sessions are confined to an explicit workspace and
+approved project routes, never global account security, management token,
+staff/support administration or another workspace. Older deployments only
+recognize the `whrctl_` family, so they cannot mistake a SAML proof for a
+global credential. The short-lived browser transaction, response/assertion IDs
+and MFA handoff are durably consumed once, with scheduled retention cleanup.
+Only certificate fingerprints and membership UUIDs, not raw assertions,
+subjects, certificates, credentials or MFA codes, go into audit events.
+
+Production deployment is not part of this dev release. The feature is usable
+only when the deployment has an explicitly pinned HTTPS
+`HOOKSTRIDE_SAML_SP_ORIGIN`, canonical HTTPS frontend origin, and an entitled,
+configured workspace. Dev Compose pins
+`https://api-dev.hookstride.com`; no production origin is introduced.
+
+## Dashboard configuration
+
+The owner signs in normally with its confirmed authenticator, then opens
+**Workspace & Team → Enterprise SAML SSO**. The settings disclose the SP entity
+ID/metadata URL and ACS URL for the exact workspace. Supply the IdP entity URI,
+exact HTTPS SSO redirect and one public signing certificate (PEM only).
+Configure the IdP to emit persistent NameIDs and sign the response and its
+assertion. Assign each persistent NameID to an existing workspace membership.
+Never copy an email address as the subject unless the IdP independently issues
+that exact, immutable persistent identifier. Members must already have a
+Hookstride MFA authenticator to complete SAML. Keep an independent owner
+email/Google authentication recovery path.
+
+## Disposable deployed-dev acceptance (operator approval required)
+
+The following fixture is explicitly restricted to the canonical Hookstride
+**development** API. It generates one short-lived public signing certificate
+and a random opaque test subject/passcode, and authenticates only a single
+specified workspace. Do not use a customer's real account or any production
+workspace. A designated operator must grant a short-lived contract after
+confirming the dedicated test workspace UUID.
+
+1. After the reviewed runtime and frontend commits have deployed to dev,
+   create a disposable dev workspace and owner, enroll local MFA, then locate
+   the exact UUID on the **dev** dashboard. Identify the running dev Django
+   API container in Coolify (not the production container). Confirm its public
+   origins before mutating it. Commands below use placeholders; they do not
+   contain private credentials.
+
+   ```bash
+   DEV_API_CONTAINER=<verified-dev-django-api-container>
+   TEST_WORKSPACE_ID=<disposable-dev-workspace-uuid>
+   docker exec "$DEV_API_CONTAINER" python manage.py shell -c \
+     'from django.conf import settings; assert settings.HOOKSTRIDE_SAML_SP_ORIGIN == "https://api-dev.hookstride.com"; assert settings.HOOKSTRIDE_FRONTEND_ORIGIN == "https://hookstride-dev.quarjoba.workers.dev"; print("Verified development origins")'
+   ```
+
+2. Grant only this workspace a two-hour test entitlement (UTC timestamp,
+   not a purchase and not production). Run only after the assertion above
+   succeeds.
+
+   ```bash
+   EXPIRES_AT=$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)
+   docker exec "$DEV_API_CONTAINER" python manage.py stage_workspace_saml \
+     "$TEST_WORKSPACE_ID" --contract-expires-at "$EXPIRES_AT"
+   ```
+
+3. On an isolated development fixture host, create an empty private directory
+   **parent** and install XMLSec from the OS package manager. From the reviewed
+   source checkout, use the following command with an HTTPS URL under your
+   existing authorized dev reverse proxy. The fixture listens exclusively on
+   loopback; the temporary HTTPS proxy must route only `/sso` to
+   `127.0.0.1:9213`. Do not expose the fixture directory, weaken TLS, or
+   retain the reverse proxy after testing.
+
+   ```bash
+   uv sync --frozen --all-groups
+   export DJANGO_SETTINGS_MODULE=config.settings
+   FIXTURE_DIR="$HOME/hookstride-saml-dev-$(date -u +%Y%m%d%H%M%S)"
+   IDP_SSO_URL=https://<authorized-disposable-dev-idp-host>/sso
+   uv run python -m scripts.saml_dev_fixture \
+     --workspace "$TEST_WORKSPACE_ID" --public-sso "$IDP_SSO_URL" \
+     --directory "$FIXTURE_DIR" --port 9213
+   ```
+
+   The fixture prints the IdP entity ID, URL and certificate path (public
+   settings only). Its `test-passcode.txt` and private signing key are mode
+   0600; never pass them in a command-line argument, Git, issue, or dashboard.
+   On the dev workspace SAML screen, paste the printed issuer/URL and the
+   public `dev-idp.pem` only. Bind the test owner's membership to
+   the exact opaque value in `test-subject.txt`. The fixture passcode is
+   entered only in the HTTPS test IdP browser form.
+
+4. Sign out of the ordinary Hookstride session, open the dev login screen,
+   choose Enterprise SSO, enter the test workspace UUID, authenticate with the
+   disposable fixture passcode, click Return to Hookstride dev, then enter the
+   owner's existing authenticator code. Verify the dashboard lists only this
+   workspace and its projects; attempt a distinct authorized test workspace
+   ID, global management-token route and old SSO handoff and verify denial.
+   Confirm sign-out, owner normal-email login and subject unbind/revocation.
+   The tests in `tests/test_saml_workspace_login.py` cover the underlying
+   signed API path locally, including no unbound subjects, replay denial,
+   cross-tenant isolation, MFA and distinct session family. A local test is
+   not a deployed browser acceptance receipt.
+
+5. Clean up first by using the same explicitly verified dev container and
+   workspace UUID to revoke the entitlement; then stop the fixture and
+   remove only its temporary HTTPS route. Dispose of the generated fixture
+   private directory and disposable workspace after testing. Do not revoke
+   any unrelated workspace.
+
+   ```bash
+   docker exec "$DEV_API_CONTAINER" python manage.py stage_workspace_saml \
+     "$TEST_WORKSPACE_ID" --revoke
+   ```
+
+## Local validation
+
+Install the `xmlsec1` CLI (required, not an optional skipped test), then run:
+
+```bash
+uv run pytest -q tests/test_saml_assertions.py tests/test_workspace_saml_configuration.py \
+  tests/test_saml_workspace_login.py tests/test_next_mfa.py tests/test_next_google_login.py
+```
+
+For the PostgreSQL-only race test, set a **disposable** PostgreSQL
+`DATABASE_URL` (never dev/production or a shared database) and run the same
+suite. SQLite skips this one row-lock test; the PostgreSQL path verifies that
+two simultaneous ACS submissions create exactly one handoff.
+
+The isolated Django API tests use genuinely signed SAML responses and verify
+the login flow up to workspace-confined token admission. Hosted CI and the
+Django runtime image install distro-maintained XMLSec. A deployed test IdP,
+an approved custom contract and live dev browser verification remain explicit
+acceptance prerequisites before claiming deployed SSO readiness.
