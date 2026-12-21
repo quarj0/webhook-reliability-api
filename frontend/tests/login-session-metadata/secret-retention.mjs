@@ -19,7 +19,8 @@ const secretName='HOOKSTRIDE_LOGIN_METADATA_SECRET';
 const sessionName='HOOKSTRIDE_SESSION_SECRET';
 const workerName='optional-secret-fixture';
 const versionId='11111111-1111-4111-8111-111111111111';
-const priorEnv={...process.env};
+const configKeys=['HOOKSTRIDE_CF_ENV','HOOKSTRIDE_CF_WORKER_NAME','HOOKSTRIDE_LOGIN_METADATA_ENABLED'];
+const priorEnv=Object.fromEntries(configKeys.map(key=>[key,process.env[key]]));
 for(const variant of [false,true]){
   process.env.HOOKSTRIDE_CF_ENV='dev';process.env.HOOKSTRIDE_CF_WORKER_NAME='hookstride-dev';
   // A stale build variable must no longer affect the deployment descriptor.
@@ -30,7 +31,7 @@ for(const variant of [false,true]){
   assert.deepEqual(cfg.worker.env[sessionName],{type:'secret'});
   assert.equal(cfg.worker.env.HOOKSTRIDE_LOGIN_METADATA_EDGE.value,'cloudflare');
 }
-for(const name of ['HOOKSTRIDE_CF_ENV','HOOKSTRIDE_CF_WORKER_NAME','HOOKSTRIDE_LOGIN_METADATA_ENABLED']){
+for(const name of configKeys){
   if(priorEnv[name]===undefined)delete process.env[name];else process.env[name]=priorEnv[name];
 }
 const root=await mkdtemp(join(tmpdir(),'hookstride-cf-secret-fixture-'));
@@ -67,7 +68,7 @@ const server=createServer(async(req,res)=>{
     else if(path.endsWith('/workers/subdomain'))result={subdomain:'fixture'};
     else throw new Error(`Unexpected loopback endpoint ${req.method} ${path}`);
     res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({success:true,errors:[],messages:[],result}));
-  }catch(error){res.writeHead(500,{'content-type':'application/json'});res.end(JSON.stringify({success:false,errors:[{code:999,message:String(error)}],messages:[]}));}
+  }catch{res.writeHead(500,{'content-type':'application/json'});res.end(JSON.stringify({success:false,errors:[{code:999,message:'Synthetic fixture request rejected'}],messages:[]}));}
 });
 server.listen(0,'127.0.0.1');await once(server,'listening');
 try {
