@@ -132,7 +132,7 @@ def _receipt_json(receipt):
 
 
 class TestingProjectListView(TestingWorkspaceView):
-    @extend_schema(responses={200: dict})
+    @extend_schema(operation_id="testing_workspace_project_list", responses={200: dict})
     @transaction.atomic
     def get(self, request, workspace_id):
         workspace, role = _workspace(request, workspace_id)
@@ -157,7 +157,7 @@ class TestingProjectListView(TestingWorkspaceView):
 
 
 class TestingProjectDetailView(TestingWorkspaceView):
-    @extend_schema(responses={200: dict})
+    @extend_schema(operation_id="testing_workspace_project_detail", responses={200: dict})
     @transaction.atomic
     def get(self, request, workspace_id, project_id):
         workspace, role = _workspace(request, workspace_id)
