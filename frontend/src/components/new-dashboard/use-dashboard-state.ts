@@ -10,10 +10,11 @@ import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDP
 } from './dashboard-preview-data';
 import { usePersistentState, useScopedList, useScopedValue } from './use-preview-state';
 import { useLiveAccount, sessionDisplay } from './use-live-account';
+import { accountProfileDisplay } from '@/lib/account-profile';
 
 export function useDashboardState({ activeEnvironment, authenticated, live, activeNav }) {
   const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
-  const liveInventory = useLiveInventory(authenticated);
+  const liveInventory = useLiveInventory(authenticated, authenticated && activeEnvironment === "Testing");
   const liveAccount = useLiveAccount(authenticated && activeNav === 'account');
   const [projectSaving, setProjectSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -27,12 +28,15 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   }, []);
 
   const isSandboxEnv = activeEnvironment === "Testing";
+  // Mock seeds exist solely for unauthenticated preview tours. The signed-in
+  // Testing workspace must not even initialize demo datasets in memory.
+  const previewSandbox = !authenticated && isSandboxEnv;
 
   // User Account Management State
   const [previewUserAccount, setUserAccount] = usePersistentState(
     activeEnvironment,
     "account",
-    isSandboxEnv
+    previewSandbox
       ? INITIAL_USER_ACCOUNT
       : {
           id: "preview_account",
@@ -53,8 +57,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
         } : {}),
         activeSessions: (liveAccount.sessions ?? []).map(sessionDisplay),
         pendingEmail: "",
-        authProvider: "—",
-        createdAt: "—",
+        ...accountProfileDisplay(liveAccount.user),
       }
     : previewUserAccount;
   const [profileNameInput, setProfileNameInput] = useState(
@@ -76,7 +79,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [workspace, setWorkspace] = usePersistentState(
     activeEnvironment,
     "workspace",
-    isSandboxEnv
+    previewSandbox
       ? INITIAL_WORKSPACE
       : {
           id: "preview_workspace",
@@ -90,7 +93,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [previewProjects, setProjects] = usePersistentState(
     activeEnvironment,
     "projects",
-    isSandboxEnv
+    previewSandbox
       ? INITIAL_PROJECTS.map((p) => ({ ...p, environment: "Testing" }))
       : [],
   );
@@ -103,7 +106,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [storedProjectId, setActiveProjectId] = usePersistentState(
     activeEnvironment,
     "selected-project",
-    isSandboxEnv ? INITIAL_PROJECTS[0].id : "",
+    previewSandbox ? INITIAL_PROJECTS[0].id : "",
   );
   const activeProjectId = projects.some((p) => p.id === storedProjectId)
     ? storedProjectId
@@ -120,18 +123,18 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     useScopedList(
       scope,
       "sources",
-      isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_SOURCES } : {},
+      previewSandbox ? { [INITIAL_SCOPE]: INITIAL_SOURCES } : {},
     );
   const [previewEndpoints, setEndpoints, clearEndpoints, destinationRecords] =
     useScopedList(
       scope,
       "destinations",
-      isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ENDPOINTS } : {},
+      previewSandbox ? { [INITIAL_SCOPE]: INITIAL_ENDPOINTS } : {},
     );
   const [previewConnections, setConnections, clearConnections] = useScopedList(
     scope,
     "connections",
-    isSandboxEnv
+    previewSandbox
       ? {
           [INITIAL_SCOPE]: INITIAL_CONNECTIONS.map((c) => ({
             ...c,
@@ -169,7 +172,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   );
   const sources = useMemo(
     () =>
-      rawSources.map((src) => ({
+      live ? rawSources : rawSources.map((src) => ({
         ...src,
         connectedDestinations: new Set(
           connections
@@ -177,17 +180,17 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
             .map((c) => c.destinationId),
         ).size,
       })),
-    [rawSources, connections],
+    [live, rawSources, connections],
   );
   const [issues, setIssues, clearIssues] = useScopedList(
     scope,
     "issues",
-    isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ISSUES } : {},
+    previewSandbox ? { [INITIAL_SCOPE]: INITIAL_ISSUES } : {},
   );
   const [alertChannels, setAlertChannels, clearAlertChannels] = useScopedList(
     scope,
     "alert-channels",
-    isSandboxEnv
+    previewSandbox
       ? {
           [INITIAL_SCOPE]: [
             {
@@ -226,7 +229,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [previewEvents, setEvents, clearEvents] = useScopedList(
     scope,
     "events",
-    isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {},
+    previewSandbox ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {},
   );
 
   const events = live ? liveResources.events : previewEvents;
@@ -442,7 +445,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [teamMembers, setTeamMembers] = usePersistentState(
     activeEnvironment,
     "team",
-    isSandboxEnv ? INITIAL_TEAM : [],
+    previewSandbox ? INITIAL_TEAM : [],
   );
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("Developer");
@@ -450,7 +453,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [apiKeys, setApiKeys, clearApiKeys, keyRecords] = useScopedList(
     scope,
     "api-keys",
-    isSandboxEnv
+    previewSandbox
       ? {
           [INITIAL_SCOPE]: [
             {
@@ -512,18 +515,18 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [previewPlanId, setCurrentPlanId] = usePersistentState(
     activeEnvironment,
     "plan",
-    isSandboxEnv ? "team" : "free",
+    previewSandbox ? "team" : "free",
   );
   const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
   const [previewFlexBalance, setFlexPurchasedBalance] = usePersistentState(
     activeEnvironment,
     "flex-balance",
-    isSandboxEnv ? 50000 : 0,
+    previewSandbox ? 50000 : 0,
   );
   const [billingRecords, setBillingRecords] = usePersistentState(
     activeEnvironment,
     "billing",
-    isSandboxEnv ? INITIAL_BILLING_RECORDS : [],
+    previewSandbox ? INITIAL_BILLING_RECORDS : [],
   );
   // Toast Feedback Banner
   const [toast, setToast] = useState(null);

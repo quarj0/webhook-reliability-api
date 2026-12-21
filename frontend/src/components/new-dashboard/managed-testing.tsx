@@ -4,9 +4,18 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { liveRequest } from "./live-dashboard-api";
 
 type Workspace = {account_id: string; account_name: string; role: string};
-type Project = {id: string; name: string; account_id: string; role: string};
+type Project = {id: string; name: string; account_id: string; role: string; environment: "testing"; is_active: true};
 type Receipt = {id: string; submitted_at: string; expires_at: string};
 const endpoint = "/api/dashboard/testing";
+const requireReauth = (error: unknown) => {
+  if (error && typeof error === "object" && "status" in error && error.status === 401) {
+    // Clear scoped client state completely before reauthentication.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.assign("/login");
+    return true;
+  }
+  return false;
+};
 const card = "rounded-xl bg-[#111113] border border-zinc-800/90 p-4 sm:p-5 space-y-3";
 const input = "rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs";
 const primary = "rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium disabled:opacity-50";
@@ -16,22 +25,41 @@ export function useManagedTesting(enabled: boolean, memberships: Workspace[]) {
   const workspace = enabled && (memberships.find(row => row.account_id === workspaceId) ?? memberships[0]) || null;
   const key = workspace?.account_id;
   const [snapshot, setSnapshot] = useState<{ scope: string; projects: Project[]; status: "ready" | "error" }>();
-  const [selected, select] = useState("");
+  const [selected, setSelected] = useState<{scope:string; id:string} | null>(null);
+  // Only persist the ID of a verified Testing project, not resource data,
+  // credentials, or a preview inventory. Always revalidate after reload.
+  const selectionKey = key ? "hookstride.dashboard.testing.selected." + key : null;
+  function select(id: string) {
+    if (!key) return;
+    setSelected({scope:key,id});
+    try { if (selectionKey) sessionStorage.setItem(selectionKey,id); } catch {}
+  }
   const [version, setVersion] = useState(0);
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
     liveRequest(endpoint + "?workspace=" + encodeURIComponent(key), { signal: controller.signal })
       .then((data: { projects: Project[] }) => {
-        if (!controller.signal.aborted) setSnapshot({ scope: key, projects: data.projects, status: "ready" });
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data.projects) || data.projects.some(project =>
+          project.account_id !== key || project.environment !== "testing" || project.is_active !== true))
+          throw new Error("Invalid Testing inventory");
+        setSnapshot({ scope: key, projects: data.projects, status: "ready" });
+        if (selectionKey) {
+          try {
+            const remembered = sessionStorage.getItem(selectionKey);
+            if (remembered && data.projects.some(project => project.id === remembered))
+              setSelected(previous => previous?.scope === key ? previous : {scope:key,id:remembered});
+          } catch {}
+        }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setSnapshot({ scope: key, projects: [], status: "error" });
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted && !requireReauth(error)) setSnapshot({ scope: key, projects: [], status: "error" });
       });
     return () => controller.abort();
-  }, [key, version]);
+  }, [key, selectionKey, version]);
   const projects = snapshot?.scope === key ? snapshot?.projects ?? [] : [];
-  const project = projects.find(row => row.id === selected) ?? projects[0] ?? null;
+  const project = projects.find(row => selected && selected.scope === key && row.id === selected.id) ?? projects[0] ?? null;
   return {
     workspace, memberships, setWorkspace, projects, project, select,
     status: !key ? "empty" : snapshot && snapshot.scope === key ? snapshot.status : "loading",
@@ -73,8 +101,8 @@ function ProjectEditor({ state }: {state: State}) {
       setName("");
       setEdit(undefined);
       state.refresh();
-    } catch {
-      setNotice("The change could not be confirmed. Refresh projects before retrying.");
+    } catch (error) {
+      if (!requireReauth(error)) setNotice("The change could not be confirmed. Refresh projects before retrying.");
     } finally {
       pending.current = false;
       setBusy(false);
@@ -132,6 +160,7 @@ function Simulations({ workspace, project, studio }: {workspace: string; project
   const [sending, setSending] = useState(false);
   const request = useRef("");
   const pending = useRef(false);
+  const requestKey = "hookstride.dashboard.testing.pending-simulation." + workspace + "." + project.id;
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ workspace, project: project.id, section: "simulations",
@@ -144,8 +173,8 @@ function Simulations({ workspace, project, studio }: {workspace: string; project
         setHistoryFailed(false);
         setLoading(false);
       })
-      .catch(() => {
-        if (controller.signal.aborted) return;
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || requireReauth(error)) return;
         setRows([]);
         setCursor(null);
         setLoading(false);
@@ -166,19 +195,27 @@ function Simulations({ workspace, project, studio }: {workspace: string; project
     pending.current = true;
     setSending(true);
     setNotice("");
-    request.current ||= crypto.randomUUID();
+    if (!request.current) {
+      try {
+        const prior = sessionStorage.getItem(requestKey);
+        if (prior && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(prior)) request.current = prior;
+      } catch {}
+      request.current ||= crypto.randomUUID();
+      try { sessionStorage.setItem(requestKey,request.current); } catch {}
+    }
     try {
       const result = await mutate(workspace, {
         action: "simulate", project_id: project.id, request_id: request.current,
       });
       if (result?.status !== "simulated") throw new Error("Unconfirmed");
       request.current = "";
+      try { sessionStorage.removeItem(requestKey); } catch {}
       setNotice("Simulation recorded. No webhook was sent.");
       setAfter("");
       setLoading(true);
       setVersion(value => value + 1);
-    } catch {
-      setNotice("The simulation could not be confirmed. No live delivery was attempted.");
+    } catch (error) {
+      if (!requireReauth(error)) setNotice("The simulation could not be confirmed. No live delivery was attempted.");
     } finally {
       pending.current = false;
       setSending(false);

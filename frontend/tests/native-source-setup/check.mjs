@@ -16,6 +16,11 @@ const secret = 'test-only-signing-secret';
 const edgeOrigin = 'https://ingest.example.test';
 let capability = ['checkout', 'sumsub', 'braintree', 'future_provider'];
 let role = 'developer';
+let customEnabled = false;
+let standardDestinationEnabled = false;
+let destinationWrites = [];
+let standardSecret = 'whsec_' + Buffer.alloc(32,5).toString('base64');
+let returnedDestinationProtocol = 'standard_webhooks';
 let writes = [];
 let brokenResponse = false;
 const projectEndpoint = '/control/v2/projects/' + project + '/';
@@ -33,7 +38,7 @@ const fixture = createServer(async (req, res) => {
   }
   if (req.method === 'OPTIONS') return send(200, {}, {Allow:'GET, POST, OPTIONS'});
   if (url.pathname === projectEndpoint + 'incoming/sources/') {
-    if (req.method !== 'POST') return send(200, {sources:[],ingest_path:'/ingest/v2/<source_id>/',native_setup_providers:capability});
+    if (req.method !== 'POST') return send(200, {sources:[],ingest_path:'/ingest/v2/<source_id>/',native_setup_providers:capability,go_custom_enabled:customEnabled});
     let raw = ''; for await (const chunk of req) raw += chunk;
     const data = JSON.parse(raw); writes.push(data);
     return send(201, {id:source,name:data.name,provider:data.provider,routing:'rules',is_active:true,
@@ -41,7 +46,14 @@ const fixture = createServer(async (req, res) => {
       default_route:{id:route,source,endpoint:brokenResponse ? project : destination,event_pattern:'*',is_active:true}});
   }
   if (url.pathname === projectEndpoint + 'incoming/routes/') return send(200, {routes:[]});
-  if (url.pathname === projectEndpoint + 'destinations/') return send(200, {results:[endpoint],next:null,previous:null});
+  if (url.pathname === projectEndpoint + 'destinations/') {
+    if (req.method === 'POST') {
+      let raw = ''; for await (const chunk of req) raw += chunk;
+      const data = JSON.parse(raw); destinationWrites.push(data);
+      return send(201,{destination:{...endpoint,signing_protocol:returnedDestinationProtocol},signing_secret:standardSecret});
+    }
+    return send(200, {results:[endpoint],count:1,next:null,previous:null}, standardDestinationEnabled ? {'X-Hookstride-Standard-Webhooks':'1'} : {});
+  }
   if (url.pathname === projectEndpoint + 'destinations/' + destination + '/') return send(200, endpoint);
   return send(404, {});
 });
@@ -76,6 +88,9 @@ try {
     ingress_action:'create_source',project_id:project,provider,name:'Native fixture',signing_secret:secret,default_destination:destination,...extra,
   })});
   assert.deepEqual((await read()).nativeSetupProviders,['checkout','sumsub']);
+  assert.equal((await read()).customSetupAvailable,false);
+  assert.equal((await create('custom',{signing_secret:undefined})).status,409);
+  assert.equal((await create('custom',{signing_secret:undefined,default_destination:undefined})).status,400);
   assert.equal((await create('braintree')).status,400);
   assert.equal((await create('gitbucket')).status,409);
   assert.equal((await create('checkout',{ingest_origin:edgeOrigin})).status,400);
@@ -90,6 +105,18 @@ try {
     assert.equal(JSON.stringify(await read()).includes(secret),false);
     assert.deepEqual(writes.at(-1),{name:'Native fixture',provider:slug,routing:'rules',signing_secret:secret,default_destination:destination});
   }
+  customEnabled = true;
+  assert.equal((await read()).customSetupAvailable,true);
+  assert.equal((await create('custom')).status,400);
+  assert.equal((await create('custom',{signing_secret:undefined,default_destination:account})).status,404);
+  const custom = await create('custom',{signing_secret:undefined});
+  assert.equal(custom.status,201);
+  assert.equal((await custom.json()).signing_secret,secret);
+  assert.deepEqual(writes.at(-1),{name:'Native fixture',provider:'custom',routing:'rules',default_destination:destination});
+  assert.doesNotMatch(JSON.stringify(await read()),/test-only-signing-secret|signing_secret/);
+  brokenResponse = true;
+  assert.equal((await create('custom',{signing_secret:undefined})).status,503);
+  brokenResponse = false;
   const redacted = await create('checkout');
   assert.doesNotMatch(await redacted.text(),/test-only-signing-secret|signing_secret/);
   capability = ['checkout', {bad:'field'}];
@@ -103,10 +130,49 @@ try {
   capability = ['gitbucket','medusa_cloud'];
   assert.deepEqual((await read()).nativeSetupProviders,['gitbucket','medusa_cloud']);
   assert.equal((await create('medusa_cloud')).status,201);
+  assert.equal((await create('standard_webhooks',{signing_secret:standardSecret})).status,409);
+  capability = ['standard_webhooks','future_provider'];
+  assert.deepEqual((await read()).nativeSetupProviders,['standard_webhooks']);
+  assert.equal((await create('standard_webhooks')).status,400);
+  const inbound = await create('standard_webhooks',{signing_secret:standardSecret});
+  assert.equal(inbound.status,201);
+  assert.equal((await inbound.json()).source.provider,'standard_webhooks');
+  assert.equal(writes.at(-1).signing_secret,standardSecret);
+  assert.equal(JSON.stringify(await read()).includes(standardSecret),false);
+  const getDestinations = async () => {
+    const r = await fetch(url+'?section=destinations&project='+project,{headers});
+    assert.equal(r.status,200); return await r.json();
+  };
+  const createDestination = (patch = {}) => fetch(url,{headers,method:'POST',body:JSON.stringify({
+    destination_action:'create',project_id:project,name:'Standard receiver',url:'https://receiver.example.test',
+    signing_protocol:'standard_webhooks',...patch,
+  })});
+  assert.equal((await getDestinations()).capabilities.standardWebhooks,false);
+  assert.equal((await createDestination()).status,409);
+  assert.equal(destinationWrites.length,0);
+  standardDestinationEnabled = true;
+  assert.equal((await getDestinations()).capabilities.standardWebhooks,true);
+  assert.equal((await createDestination({signing_protocol:'unknown'})).status,400);
+  assert.equal((await createDestination({project_id:account})).status,404);
+  const outbound = await createDestination();
+  assert.equal(outbound.status,201);
+  const creation = await outbound.json();
+  assert.equal(creation.destination.signing_protocol,'standard_webhooks');
+  assert.equal(creation.signing_secret,standardSecret);
+  assert.equal(destinationWrites.at(-1).signing_protocol,'standard_webhooks');
+  assert.equal(JSON.stringify(await getDestinations()).includes(standardSecret),false);
+  returnedDestinationProtocol = 'hookstride_hmac';
+  assert.equal((await createDestination()).status,503);
+  returnedDestinationProtocol = 'standard_webhooks';
   role = 'viewer';
+  assert.equal((await getDestinations()).capabilities.standardWebhooks,false);
+  assert.equal((await createDestination()).status,403);
   assert.deepEqual((await read()).nativeSetupProviders,[]);
+  assert.equal((await read()).customSetupAvailable,false);
+  assert.equal((await create('custom',{signing_secret:undefined})).status,403);
   assert.equal((await create('medusa_cloud')).status,403);
   role = 'owner';
+  capability = ['gitbucket'];
   brokenResponse = true;
   assert.equal((await create('gitbucket')).status,503);
   console.log('Native source inventory and mutation: exact providers, project scope, required route, callback integrity, permissions and redaction passed.');

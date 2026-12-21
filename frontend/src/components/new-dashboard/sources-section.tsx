@@ -20,6 +20,7 @@ export function SourcesSection({
   sourcePage, totalSourcePages, endpoints, connections, setConnections, scope,
 }) {
   const availableManaged = live && !liveResources?.loading ? liveResources?.nativeSetupProviders ?? [] : [];
+  const customSetupAvailable = live && !liveResources?.loading && liveResources?.customSetupAvailable === true;
   return (
           <div className="space-y-4">
             <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
@@ -33,7 +34,7 @@ export function SourcesSection({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {!isSandboxEnv && <SourceCatalogDialog groups={sourceCatalog.groups} usingFallback={sourceCatalog.usingFallback} availableManaged={availableManaged} />}
+                  {!isSandboxEnv && <SourceCatalogDialog groups={sourceCatalog.groups} usingFallback={sourceCatalog.usingFallback} availableManaged={customSetupAvailable ? [...availableManaged, "custom"] : availableManaged} />}
                   <button
                     type="button"
                     onClick={handlePopulateScaleSources}
@@ -43,7 +44,7 @@ export function SourcesSection({
                     {sources.some(src => src.generatedPreview === true) ? 'Remove Sample Sources' : 'Add 104 Sample Sources'}
                   </button>
                   {live ? <NativeSourceForm key={scope} projectId={activeProjectId}
-                    advertised={availableManaged} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
+                    advertised={availableManaged} customSetupAvailable={customSetupAvailable} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
                     type="button"
                     disabled={!isSandboxEnv}
                     onClick={() => setShowAddSourceModal(true)}
@@ -122,7 +123,7 @@ export function SourcesSection({
                   className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-zinc-300 cursor-pointer"
                 >
                   <option value="volume">Sort: 24h Volume (High → Low)</option>
-                  <option value="routes">Sort: Connected Routes</option>
+                  <option value="routes">Sort: Connected {live ? 'Destinations' : 'Routes'}</option>
                   <option value="name">Sort: Name (A → Z)</option>
                 </select>
 
@@ -179,7 +180,7 @@ export function SourcesSection({
                             </div>
                             <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
                               <HighlightText text={src.id} query={sourceQuery} /> •{' '}
-                              {src.connectedDestinations} routes
+                              {src.connectedDestinations} {live ? 'destinations' : 'routes'}
                             </div>
                           </td>
                           <td className="py-2.5 px-4 font-mono text-[11px] text-zinc-300 max-w-65">

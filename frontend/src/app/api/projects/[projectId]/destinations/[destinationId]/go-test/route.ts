@@ -4,7 +4,7 @@ import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const deliveryKey = /^whrk_[a-f0-9]{16}_[A-Za-z0-9_-]{43}$/;
+const deliveryKey = /^whrks?_[a-f0-9]{16}_[A-Za-z0-9_-]{43}$/;
 
 export async function POST(
   request: Request,

@@ -8,6 +8,23 @@ const id = (value: unknown): value is string => typeof value === "string" && uui
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const headers = { "Cache-Control": "private, no-store" };
+async function boundedInput(request: NextRequest): Promise<unknown> {
+  if (!request.body || !/^application\/json(?:;|$)/i.test(request.headers.get("content-type") ?? "")) return null;
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 16 * 1024) { await reader.cancel(); return null; }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size); let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch { return null; }
+}
 const response = (value: unknown, status = 200) => NextResponse.json(value, { status, headers });
 const fail = (status: number) => response({
   detail: status === 404 ? "Testing workspace or project is unavailable." : "Testing request failed.",
@@ -45,6 +62,29 @@ export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams;
   if ([...q.keys()].some(k => !["workspace", "project", "section", "after"].includes(k) ||
       q.getAll(k).length !== 1)) return fail(400);
+  // Resolve canonical account membership independently from Production
+  // project inventory; Testing remains usable even if Production is down.
+  if (q.size === 1 && q.get("section") === "workspaces") {
+    try {
+      const result = await djangoFetch("/control/v2/me/", { signal: AbortSignal.timeout(5000) }, token);
+      if (result.status !== 200) return fail(result.status);
+      const body: unknown = await result.json();
+      if (!record(body) || !record(body.user) ||
+          !(typeof body.user.id === "number" || id(body.user.id)) ||
+          typeof body.user.email !== "string" ||
+          !Array.isArray(body.memberships) || !body.memberships.every(m =>
+            record(m) && id(m.account_id) && typeof m.account_name === "string" &&
+            typeof m.role === "string" && roles.has(m.role)) ||
+          new Set(body.memberships.map(m => m.account_id)).size !== body.memberships.length) return fail(502);
+      const user = {id:body.user.id,email:body.user.email,
+        first_name:typeof body.user.first_name === "string" ? body.user.first_name : "",
+        last_name:typeof body.user.last_name === "string" ? body.user.last_name : ""};
+      const memberships = body.memberships.map(m => ({
+        account_id:m.account_id,account_name:m.account_name,role:m.role,
+      }));
+      return response({ user, memberships, projects: [], capabilities: {} });
+    } catch { return fail(503); }
+  }
   const workspace = q.get("workspace");
   const projectId = q.get("project");
   const section = q.get("section");
@@ -63,7 +103,7 @@ export async function GET(request: NextRequest) {
       if (!record(body) || !Array.isArray(body.results) || body.results.length > 50 ||
           (body.next_after !== null && !id(body.next_after))) return fail(502);
       const rows = body.results.map(receipt);
-      if (rows.some(row => row === null) ||
+      if (rows.some(row => row === null) || new Set(rows.map(row => row?.id)).size !== rows.length ||
           (body.next_after !== null && rows.at(-1)?.id !== body.next_after)) return fail(502);
       return response({ results: rows, next_after: body.next_after });
     }
@@ -74,7 +114,7 @@ export async function GET(request: NextRequest) {
     if (!record(body) || !Array.isArray(body.projects) || body.projects.length > 5 ||
         body.limit !== 5) return fail(502);
     const rows = body.projects.map(value => project(value, workspace));
-    if (rows.some(row => row === null)) return fail(502);
+    if (rows.some(row => row === null) || new Set(rows.map(row => row?.id)).size !== rows.length) return fail(502);
     return response({ projects: rows, limit: body.limit });
   } catch {
     return fail(503);
@@ -86,7 +126,7 @@ export async function POST(request: NextRequest) {
   const token = await sessionToken();
   if (!token) return fail(401);
   if (request.nextUrl.searchParams.size) return fail(400);
-  const data: unknown = await request.json().catch(() => null);
+  const data: unknown = await boundedInput(request);
   if (!record(data) || !id(data.workspace_id)) return fail(400);
   const workspace = data.workspace_id;
   const projectId = data.project_id;

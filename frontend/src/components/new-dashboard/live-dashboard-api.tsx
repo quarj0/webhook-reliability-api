@@ -2,12 +2,17 @@
 // @ts-nocheck
 "use client";
 
+import { availableEventScopes } from "@/lib/scoped-event-keys";
+
 import { managedSourceSetup, MANAGED_SOURCE_OPTIONS } from "@/lib/native-source-setup";
 import { useState, useEffect, useCallback } from "react";
+import { destinationObservationDisplay } from "@/lib/destination-observability";
 import { ApiKeysSection } from "./api-keys-section";
+import { dashboardRecoveryDisplay, parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
 import { LiveInspector } from "./live-inspector";
+import { displaySourceMetric } from "@/lib/source-inventory-metrics";
 
 const root = "/api/dashboard/live";
 const blankAccount = Object.freeze({ fullName: "Account", email: "", id: "" });
@@ -52,7 +57,7 @@ export async function liveRequest(path, options = {}) {
   return data;
 }
 
-export function useLiveInventory(enabled) {
+export function useLiveInventory(enabled, testing = false) {
   const [state, setState] = useState({
     status: "loading",
     account: blankAccount,
@@ -68,12 +73,13 @@ export function useLiveInventory(enabled) {
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    liveRequest(root, { signal: controller.signal })
+    liveRequest(testing ? "/api/dashboard/testing?section=workspaces" : root, { signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted) return;
         if (
           !data.user ||
           !Array.isArray(data.projects) ||
+          (testing && data.projects.length !== 0) ||
           !Array.isArray(data.memberships)
         )
           throw new Error("Invalid dashboard response.");
@@ -113,7 +119,7 @@ export function useLiveInventory(enabled) {
           });
       });
     return () => controller.abort();
-  }, [enabled, version]);
+  }, [enabled, version, testing]);
   const applyWorkspaceName = useCallback((id, name) => {
     setState((previous) => ({
       ...previous,
@@ -428,6 +434,7 @@ export function LiveKeys({ projectId, initial }) {
         status: k.is_active === true && !k.revoked_at ? "active" : "revoked",
       }))
     : [];
+  const availableScopes = availableEventScopes(snapshot?.catalog);
   const scopeOptions = (
     Array.isArray(snapshot?.catalog?.scopes) ? snapshot.catalog.scopes : []
   )
@@ -437,6 +444,7 @@ export function LiveKeys({ projectId, initial }) {
       title: typeof scope.title === "string" ? scope.title : undefined,
       group: typeof scope.group === "string" ? scope.group : undefined,
       desc: typeof scope.description === "string" ? scope.description : "",
+      available: availableScopes.includes(scope.id),
     }));
   async function mutate(action, payload) {
     const result = await liveRequest(root, {
@@ -569,6 +577,7 @@ const noResources = Object.freeze({
   destinationCapabilities: {},
   sourceCapabilities: {},
   nativeSetupProviders: [],
+  customSetupAvailable: false,
   loading: false,
 });
 export function useLiveResources(enabled, projectId) {
@@ -609,9 +618,10 @@ export function useLiveResources(enabled, projectId) {
       get("sources"),
       get("logs"),
       get("overview"),
+      get("recovery-settings"),
     ]).then((results) => {
       if (controller.signal.aborted) return;
-      const [d, ingress, logs, overview] = results.map((x) =>
+      const [d, ingress, logs, overview, recovery] = results.map((x) =>
         x.status === "fulfilled" ? x.value : null,
       );
       const sources = (
@@ -624,32 +634,24 @@ export function useLiveResources(enabled, projectId) {
         status: src.is_active ? "Active" : "Paused",
         verification: "—",
         deduplication: null,
-        accepted24h: "—",
+        accepted24h: displaySourceMetric(src.accepted_24h),
+        connectedDestinations: displaySourceMetric(src.connected_destinations),
         routing: src.routing,
       }));
+      const recoveryPolicy = recovery?.project === projectId ? parseDashboardRecoverySettings(recovery.policy) : null;
       const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
         id: ep.id,
         name: ep.name,
         url: ep.url,
         status: ep.is_active ? "Active" : "Paused",
-        successRate: "—",
-        avgLatency: "—",
-        rateLimit: "—",
-        concurrency: "—",
-        circuitState: "—",
-        queueDepth: "—",
-        oldestPending: "—",
+        ...destinationObservationDisplay(ep.observation, ep.id),
         secret: "",
-        events24h: "—",
+        signingProtocol: ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
         lastDelivery: "—",
         subscribedTypes: [],
         autoReplayAvailable: ep.auto_replay_available === true,
-        autoReplay: {
-          enabled: ep.auto_replay_enabled === true,
-          mode: "",
-          maxAttempts: "",
-          windowHours: null,
-        },
+        autoReplay: dashboardRecoveryDisplay(recoveryPolicy, ep.id, ep.is_active === true,
+          ep.auto_replay_available === true, ep.auto_replay_enabled === true),
       }));
       const connections = (
         Array.isArray(ingress?.routes) ? ingress.routes : []
@@ -681,6 +683,7 @@ export function useLiveResources(enabled, projectId) {
         overview,
         destinationCapabilities: d?.capabilities ?? {},
         sourceCapabilities: ingress?.capabilities ?? {},
+        customSetupAvailable: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) && ingress.customSetupAvailable === true,
         nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],
         failed: results.some((x) => x.status === "rejected"),
       });

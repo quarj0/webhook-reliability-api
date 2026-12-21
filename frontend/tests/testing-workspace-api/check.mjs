@@ -32,7 +32,12 @@ const fixture = createServer(async (request, response) => {
     response.writeHead(status, { "Content-Type": "application/json" });
     response.end(data ? JSON.stringify(data) : undefined);
   };
-  if (disabled || !url.startsWith(upstream)) return send(404);
+  if (disabled) return send(404);
+  if (method === "GET" && url === "/control/v2/me/") return send(200,{
+    user:{id:12,email:"fixture@example.invalid",first_name:"Fixture",last_name:"User",secret:"never relay"},
+    memberships:[{account_id:ws,account_name:"Actual workspace",role:"owner",secret:"never relay"}],
+  });
+  if (!url.startsWith(upstream)) return send(404);
   const subroute = url.slice(upstream.length);
   if (method === "GET" && subroute === "") return send(200, {
     projects: [{ ...project, ...(inconsistent ? { environment: "production" } : {}) }], limit: 5,
@@ -89,7 +94,15 @@ try {
   assert.equal((await mutate({ action: "create_project", name: "Fixture" }, "https://wrong.test")).status, 403);
   assert.equal((await fetch(list + "&workspace=" + projectId, { headers })).status, 400);
   assert.equal((await mutate({ action: "create_project", environment: "production", name: "Fixture" })).status, 400);
+  assert.equal((await mutate({ action: "create_project", name: "x".repeat(17*1024) })).status, 400);
   assert.equal(seen.length, 0);
+  const profile = await fetch(url+"?section=workspaces",{headers});
+  assert.equal(profile.status,200);
+  assert.deepEqual(await profile.json(),{
+    user:{id:12,email:"fixture@example.invalid",first_name:"Fixture",last_name:"User"},
+    memberships:[{account_id:ws,account_name:"Actual workspace",role:"owner"}],
+    projects:[],capabilities:{},
+  });
   const first = await fetch(list, { headers });
   assert.equal(first.status, 200);
   assert.equal(first.headers.get("Cache-Control"), "private, no-store");
@@ -107,8 +120,8 @@ try {
   assert.equal((await fetch(list, { headers })).status, 503);
   disabled = true;
   assert.equal((await fetch(list, { headers })).status, 404);
-  assert.equal(seen.length, 8);
-  assert(seen.every(([, path]) => path.startsWith(upstream)));
+  assert.equal(seen.length, 9);
+  assert(seen.every(([, path]) => path === "/control/v2/me/" || path.startsWith(upstream)));
   console.log("Testing BFF workspace, session, origin, projected metadata and unavailable backend behavior passed.");
 } finally {
   server.kill();

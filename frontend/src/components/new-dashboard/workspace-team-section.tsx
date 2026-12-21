@@ -4,6 +4,7 @@
 
 import { StatusPill } from './ui-primitives';
 import { useLiveWorkspaceTeam } from './use-live-workspace-team';
+import { WorkspaceSAMLSettings } from './workspace-saml-settings';
 
 export function WorkspaceTeamSection({
   workspaceNameInput, setWorkspaceNameInput, triggerToast, onSaveWorkspace,
@@ -134,6 +135,7 @@ export function WorkspaceTeamSection({
                 </div>
               </div>
 
+              {live && roster.team?.role === 'owner' && <WorkspaceSAMLSettings key={roster.team.id} team={roster.team} />}
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
                 <fieldset disabled={live} className="contents">
                 <table className="w-full text-left border-collapse">
