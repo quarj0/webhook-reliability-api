@@ -11,13 +11,22 @@ refresh() {
     # A bound installation commissions automatically and must never fall back
     # to the legacy publisher after a failed preflight or partial handoff.
     if [ -n "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ]; then
+        status=0
         python manage.py commission_go_fleet --check \
-            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || return 1
-        python manage.py prepare_go_fleet --apply \
-            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || return 1
-        python manage.py commission_go_fleet --apply \
-            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID"
-        return $?
+            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || status=$?
+        if [ "$status" -eq 0 ]; then
+            python manage.py prepare_go_fleet --apply \
+                --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || status=$?
+        fi
+        if [ "$status" -eq 0 ]; then
+            python manage.py commission_go_fleet --apply \
+                --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || status=$?
+        fi
+        # This is separate from individual workspace commissioning and has
+        # its own pinned-target and compatible-schema checks.
+        python manage.py sweep_go_credit_holds \
+            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || echo "Credit hold admission unavailable; existing funded delivery is unaffected." >&2
+        return "$status"
     fi
     echo "Go fleet is not commissioned; checking idle databases without granting delivery authority." >&2
     # A configured fleet history secret is not a grant in an unbound installation.

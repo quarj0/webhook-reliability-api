@@ -10,6 +10,7 @@ WITH bounds AS (
     JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
         AND d.transport='http'
     WHERE e.created_at BETWEEN b.window_start AND b.window_end
+      AND e.status NOT IN ('held_for_credits','expired_for_credits')
 ), bucket_counts AS (
     SELECT bucket, count(*) AS total,
            count(*) FILTER (WHERE status = 'delivered') AS delivered,

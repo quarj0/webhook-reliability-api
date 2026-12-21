@@ -245,7 +245,11 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"detail": errNotReplayable.Error(), "code": "EVENT_NOT_REPLAYABLE",
 		})
+	case errors.Is(err, errCreditHoldFull):
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "CREDIT_HOLD_BUFFER_FULL", "detail": "No event was accepted; credit hold capacity is full. Retry after replenishing credits or capacity becomes available."})
 	case errors.Is(err, errQuota):
+		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{
 			"detail": errQuota.Error(), "code": "EVENT_QUOTA_EXCEEDED",
 		})

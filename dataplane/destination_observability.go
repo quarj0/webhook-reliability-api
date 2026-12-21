@@ -98,6 +98,7 @@ func (s postgresStore) destinationObservability(ctx context.Context, digest [32]
 	        ) a
 	        WHERE e.project_id=d.project_id AND e.destination_id=d.id
 	          AND e.created_at>=p.now_at-interval '24 hours' AND e.created_at<p.now_at
+          AND e.status NOT IN ('held_for_credits','expired_for_credits')
 	    ) m
 	    LEFT JOIN hookstride_data.destination_circuits c ON $3 AND (c.project_id,c.destination_id)=(d.project_id,d.id)
 	    LEFT JOIN hookstride_data.destination_dispatch_limits l ON $3 AND (l.project_id,l.destination_id)=(d.project_id,d.id)

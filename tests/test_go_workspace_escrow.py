@@ -343,6 +343,106 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
         with self.assertRaises(GoEscrowConflict):
             extend_flex_allowance(self.target, **args)
 
+    def test_current_flex_topup_drains_held_event_through_existing_escrow(self):
+        from apps.billing.credit_hold_sweep import _process_one
+
+        with self.target.transaction():
+            if not self.target.execute(
+                "SELECT to_regclass('hookstride_data.credit_holds') IS NOT NULL"
+            ).fetchone()[0]:
+                self.skipTest("Requires the current additive Go hold schema")
+            identity = self.target.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+            ).fetchone()[0]
+        grant = reserve_remaining_paid(workspace_id=self.owner.pk, target_id=identity)
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        provision(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active=true WHERE id=ANY(%s)",
+                ([self.project.pk, self.sibling.pk],),
+            )
+            self.target.execute(
+                """UPDATE hookstride_data.credit_hold_runtime
+                   SET admission_contract_version=1,
+                       worker_until=clock_timestamp()+interval '3 minutes' WHERE singleton"""
+            )
+        self.charge_go(self.project, 10)
+        endpoint = self.routes[self.sibling.pk][1]
+        event_id = uuid4()
+        with self.target.transaction():
+            held, deadline = self.target.execute(
+                """SELECT hold_id,deadline FROM hookstride_data.reserve_credit_hold(
+                    %s,1,1,1,512,NULL)""", (self.sibling.pk,),
+            ).fetchone()
+            self.target.execute(
+                """INSERT INTO hookstride_data.events
+                   (id,project_id,destination_id,event_type,payload,status,credit_hold_id,
+                    credit_hold_expires_at)
+                   VALUES(%s,%s,%s,'fixture.hold','{}','held_for_credits',%s,%s)""",
+                (event_id, self.sibling.pk, endpoint, held, deadline),
+            )
+        try:
+            # A real Django Flex purchase extension, not a second ledger.
+            self.subscription.metadata = {"flex_credits": 15}
+            self.subscription.save(update_fields=["metadata"])
+            self.assertEqual(extend_flex_allowance(self.target, **args).units, 15)
+            _process_one(self.target, held)
+            _process_one(self.target, held)  # durable duplicate is a no-op.
+            with self.target.transaction():
+                self.assertEqual(self.target.execute(
+                    """SELECT allocated,consumed FROM hookstride_data.workspace_intake_grants
+                       WHERE allocation_id=%s""", (grant.pk,),
+                ).fetchone(), (15, 11))
+                self.assertEqual(self.target.execute(
+                    """SELECT status,(SELECT count(*) FROM hookstride_data.delivery_outbox
+                       WHERE event_id=%s) FROM hookstride_data.events WHERE id=%s""",
+                    (event_id, event_id),
+                ).fetchone(), ("pending", 1))
+        finally:
+            with self.target.transaction():
+                self.target.execute("DELETE FROM hookstride_data.credit_holds WHERE id=%s", (held,))
+                self.target.execute(
+                    "UPDATE hookstride_data.credit_hold_runtime "
+                    "SET worker_until=NULL,admission_contract_version=0 WHERE singleton"
+                )
+
+    def test_expiry_notice_transfers_to_billing_outbox_once(self):
+        from apps.billing.credit_hold_sweep import _transfer_notices
+        from apps.billing.models import CreditHoldExpiryNotice
+
+        with self.target.transaction():
+            if not self.target.execute(
+                "SELECT to_regclass('hookstride_data.credit_hold_expiry_notices') IS NOT NULL"
+            ).fetchone()[0]:
+                self.skipTest("Requires the current additive Go hold schema")
+            identity = self.target.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+            ).fetchone()[0]
+            bucket = self.target.execute("""
+                INSERT INTO hookstride_data.credit_hold_expiry_notices
+                  (workspace_id,bucket,expired_units,expired_routed_items)
+                VALUES(%s,clock_timestamp()-interval '20 minutes',3,5)
+                RETURNING bucket
+            """, (self.owner.pk,)).fetchone()[0]
+        # Production sync connections are autocommit and use independently
+        # committed source/target writes with a stable uniqueness fence.
+        self.target.autocommit = True
+        try:
+            _transfer_notices(self.target, identity)
+            _transfer_notices(self.target, identity)
+            notice = CreditHoldExpiryNotice.objects.get(
+                workspace=self.owner, bucket=bucket, target_id=identity,
+            )
+            self.assertEqual((notice.expired_units, notice.expired_routed_items), (3, 5))
+            self.assertIsNone(notice.sent_at)
+        finally:
+            self.target.execute(
+                "DELETE FROM hookstride_data.credit_hold_expiry_notices WHERE workspace_id=%s",
+                (self.owner.pk,),
+            )
+            self.target.autocommit = False
+
     def test_monthly_paid_renewal_settles_before_reserving_again(self):
         if connection.vendor != "postgresql":
             self.skipTest("Requires two disposable PostgreSQL databases")

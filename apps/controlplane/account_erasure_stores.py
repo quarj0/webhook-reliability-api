@@ -166,6 +166,18 @@ def go_project_erasure(projects, *, workspaces, purge):
         if not purge:
             return
         _purge_workspace_escrow(connection, workspaces, projects)
+        if connection.execute(
+            "SELECT to_regclass('hookstride_data.credit_holds') IS NOT NULL"
+        ).fetchone()[0]:
+            connection.execute(
+                """DELETE FROM hookstride_data.credit_hold_expiry_notices
+                   WHERE workspace_id = ANY(%s::uuid[])""", (workspaces,),
+            )
+            connection.execute(
+                """DELETE FROM hookstride_data.credit_holds
+                   WHERE project_id = ANY(%s::uuid[]) AND workspace_id = ANY(%s::uuid[])""",
+                (projects, workspaces),
+            )
         connection.execute(
             "DELETE FROM hookstride_data.delivery_outbox WHERE scope_project = ANY(%s::uuid[])",
             (projects,),

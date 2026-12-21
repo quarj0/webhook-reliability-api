@@ -25,14 +25,15 @@ type delivery struct {
 }
 
 type event struct {
-	ID           string  `json:"id"`
-	Endpoint     string  `json:"endpoint"`
-	Type         string  `json:"event_type"`
-	Status       string  `json:"status"`
-	ReplayedFrom *string `json:"replayed_from,omitempty"`
-	createdAt    time.Time
-	payload      json.RawMessage
-	detail       json.RawMessage
+	ID                  string     `json:"id"`
+	Endpoint            string     `json:"endpoint"`
+	Type                string     `json:"event_type"`
+	Status              string     `json:"status"`
+	ReplayedFrom        *string    `json:"replayed_from,omitempty"`
+	CreditHoldExpiresAt *time.Time `json:"credit_hold_expires_at,omitempty"`
+	createdAt           time.Time
+	payload             json.RawMessage
+	detail              json.RawMessage
 }
 
 type acceptance struct {
@@ -45,6 +46,8 @@ type acceptance struct {
 	BulkReplay      bool
 	DestinationTest bool
 	WithDetail      bool
+	// True only when this outbound client explicitly understands HTTP 202.
+	AllowCreditHold bool
 	// Non-nil only for the distinct private dashboard route; never decoded
 	// from an ordinary public event acceptance request.
 	DashboardReplay *dashboardReplayScope
@@ -66,6 +69,11 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 	if !boundMTLS && input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
 		return s.acceptOne(ctx, key, input)
 	}
+	return s.acceptTransaction(ctx, key, input)
+}
+
+func (s postgresStore) acceptTransaction(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
+	_, boundMTLS := boundMTLSFromContext(ctx)
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, false, err
@@ -161,17 +169,35 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 	if input.ReplayedFrom != "" && !canRead {
 		input.WithDetail = false
 	}
-	accepted, err := writeOutbox(ctx, tx, project, items, input)
+	// Preserve the existing all-or-nothing funded transaction. A nested
+	// transaction makes only quota exhaustion eligible for a durable hold;
+	// no event, receipt result, polling item or outbox from the failed funded
+	// attempt survives the rollback.
+	funded, err := tx.Begin(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	if input.Key != "" {
-		if err := saveReceipt(ctx, tx, project, input, accepted); err != nil {
+	accepted, err := writeOutbox(ctx, funded, project, items, input)
+	if err == nil && input.Key != "" {
+		err = saveReceipt(ctx, funded, project, input, accepted)
+	}
+	if err == nil {
+		err = chargeQuota(ctx, funded, project, limit, int64(len(items)))
+	}
+	if err == nil {
+		if err = funded.Commit(ctx); err != nil {
 			return nil, false, err
 		}
+		return accepted, false, tx.Commit(ctx)
 	}
-	// Keep the hot metering lock for the final write and durable commit.
-	if err := chargeQuota(ctx, tx, project, limit, int64(len(items))); err != nil {
+	if rollbackErr := funded.Rollback(ctx); rollbackErr != nil {
+		return nil, false, rollbackErr
+	}
+	if !errors.Is(err, errQuota) || !input.AllowCreditHold || input.ReplayedFrom != "" || input.DestinationTest || input.DashboardReplay != nil {
+		return nil, false, err
+	}
+	accepted, err = holdOutbound(ctx, tx, project, items, input)
+	if err != nil {
 		return nil, false, err
 	}
 	return accepted, false, tx.Commit(ctx)
