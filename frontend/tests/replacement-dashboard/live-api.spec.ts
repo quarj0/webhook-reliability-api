@@ -12,14 +12,70 @@ test('live adapter rejects unauthenticated inventory and project reads', async (
 
 const workspaceId = '22222222-2222-2222-2222-222222222222';
 const projectId = '11111111-1111-1111-1111-111111111111';
-function fixtureCookie() {
+function fixtureCookie(token = 'whrctl_fixture_not_a_real_token', expiresAt = Date.now()+60_000*30) {
   const secret = process.env.HOOKSTRIDE_SESSION_SECRET || 'replacement-dashboard-test-only-session-secret-123456789';
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', createHash('sha256').update(secret).digest(), iv);
-  const payload = JSON.stringify({version:1,token:'whrctl_fixture_not_a_real_token',expiresAt:Date.now()+60_000*30});
+  const payload = JSON.stringify({version:1,token,expiresAt});
   const encrypted = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
   return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64url');
 }
+
+test('both actual dashboard entrypoints require current backend-authenticated cookie', async ({ request, page }) => {
+  const paths = ['/dashboard', '/dashboard?mode=testing', '/dashboard?mode=production', '/dashboard-test'];
+  const cookie = (value: string) => ({ Cookie: 'hookstride_web_session=' + value });
+  for (const path of paths) {
+    for (const headers of [
+      {},
+      cookie('invalid-sealed-cookie'),
+      cookie(fixtureCookie('whrctl_fixture_not_a_real_token', Date.now()-1)),
+      cookie(fixtureCookie('whrctl_fixture_revoked')),
+    ]) {
+      const result = await request.get(path, {headers, maxRedirects:0});
+      expect([302,303,307,308]).toContain(result.status());
+      expect(result.headers()['location']).toMatch(/\/login$/);
+      expect(await result.text()).not.toContain('Scoped Project API Keys');
+    }
+    const authenticated = await request.get(path, {headers:cookie(fixtureCookie()), maxRedirects:0});
+    expect(authenticated.status()).toBe(200);
+  }
+  await page.goto('/dashboard?mode=production');
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole('heading', {name:'Scoped API Keys, MFA & Platform Security'})).toHaveCount(0);
+});
+
+test('account TOTP is authoritative and visually consistent in Production and Testing', async ({page, context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const user = {id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'};
+  let enabled = false, reads = 0;
+  await page.route('**/api/dashboard/live**', route => {
+    const section = new URL(route.request().url()).searchParams.get('section');
+    if (section === 'security') return route.fulfill({json:{keys:[],scope_options:[]}});
+    return route.fulfill({json:{user,memberships:[{account_id:workspaceId,account_name:'Fixture',role:'owner'}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture',name:'Fixture Project',slug:'fixture',environment:'production',role:'owner',is_active:true}],capabilities:{}}});
+  });
+  await page.route('**/api/dashboard/account**', route => route.fulfill({json:{user,capabilities:{},
+    session_page:{sessions:[],has_more:false,next_page:null}}}));
+  await page.route('**/api/account/authenticator', route => {
+    reads++;
+    return route.fulfill({json:{enabled,can_enable:!enabled,can_disable:false,can_rotate:enabled}});
+  });
+  await page.goto('/dashboard?mode=production&section=security');
+  await expect(page.getByTestId('totp-status')).toHaveText('Disabled');
+  const enable = page.getByRole('button',{name:'Turn on two-step verification'});
+  await expect(enable).toBeVisible();
+  await expect(enable).toHaveClass(/bg-indigo-600/);
+  await expect(enable).toHaveClass(/text-white/);
+  enabled = true;
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  await expect(page.getByRole('button',{name:'Turn on two-step verification'})).toHaveCount(0);
+  await page.locator('nav').getByRole('button',{name:/^Account Settings/}).click();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  await page.locator('aside').getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  expect(reads).toBeGreaterThanOrEqual(4);
+});
 
 test('signed-in Testing signs out the real browser session from the toolbar', async ({ page, context }) => {
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
@@ -163,7 +219,7 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
   await expect(page.getByRole('heading',{name:'Authentication & MFA'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Delivery Network Hardening'})).toBeVisible();
-  await expect(page.getByText('TOTP Authenticator App: Enabled')).toBeVisible();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
   await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
   const hardeningControls = page.getByRole('button',{name:'—',exact:true});
   await expect(hardeningControls).toHaveCount(2);
@@ -855,7 +911,7 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
   await expect(page.getByText('Authenticator settings are unavailable.')).toBeVisible();
   statusAvailable = true;
   await page.getByText('Authenticator settings are unavailable.').getByRole('button',{name:'Retry'}).click();
-  await expect(page.getByText('TOTP Authenticator App:')).toBeVisible();
+  await expect(page.getByText('TOTP Authenticator App',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
   canDisable = true;
   await page.reload();

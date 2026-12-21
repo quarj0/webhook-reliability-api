@@ -71,9 +71,14 @@ export function LiveAccountMfa({ onSessionChanged }: { onSessionChanged?: () => 
 
   return (
     <div className="space-y-3">
-      <p className="text-zinc-300">TOTP Authenticator App: <strong>{status.enabled ? "Enabled" : "Disabled"}</strong></p>
+      <div className="flex items-center justify-between gap-2 py-2 border-b border-zinc-800/70">
+        <span className="text-zinc-300">TOTP Authenticator App</span>
+        <span data-testid="totp-status" role="status" className={`px-2.5 py-1 rounded font-mono ${status.enabled ? "bg-emerald-500/15 text-emerald-300" : "bg-zinc-800 text-zinc-300"}`}>
+          {status.enabled ? "Enabled" : "Disabled"}
+        </span>
+      </div>
       {!rotating && (status.enabled ? status.can_disable === true : status.can_enable === true) &&
-        <AuthenticatorSettings enabled={status.enabled} canDisable={status.can_disable === true}
+        <AuthenticatorSettings dashboard enabled={status.enabled} canDisable={status.can_disable === true}
           onUpdated={() => {setNotice("Two-step verification is off."); refresh(); onSessionChanged?.();}} />}
       {!status.enabled && status.can_enable !== true &&
         <p className="text-zinc-400">Authenticator setup is unavailable on this server.</p>}
