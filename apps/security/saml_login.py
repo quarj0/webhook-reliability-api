@@ -136,52 +136,56 @@ class SAMLStartView(SAMLPublicView):
         now = timezone.now()
         if not _valid_config(config, now):
             raise ValidationError(DENIAL)
-        entity_id, acs = sp_values(account_id)
-        relay = secrets.token_urlsafe(32)
-        browser = secrets.token_urlsafe(32)
-        try:
-            request_id, location = prepare_authentication(
-                config=config,
-                entity_id=entity_id,
-                acs_url=acs,
-                relay_state=relay,
-            )
-        except SAMLRejected:
-            raise ValidationError(DENIAL) from None
-        # Keep only bounded, unexpired transactions; a new start is explicit.
+        return start_saml(config, now)
+
+
+def start_saml(config, now):
+    entity_id, acs = sp_values(config.account_id)
+    relay = secrets.token_urlsafe(32)
+    browser = secrets.token_urlsafe(32)
+    try:
+        request_id, location = prepare_authentication(
+            config=config,
+            entity_id=entity_id,
+            acs_url=acs,
+            relay_state=relay,
+        )
+    except SAMLRejected:
+        raise ValidationError(DENIAL) from None
+    # Keep only bounded, unexpired transactions; a new start is explicit.
+    WorkspaceSAMLTransaction.objects.filter(
+        configuration=config,
+        expires_at__lte=now,
+    ).delete()
+    if (
         WorkspaceSAMLTransaction.objects.filter(
             configuration=config,
-            expires_at__lte=now,
-        ).delete()
-        if (
-            WorkspaceSAMLTransaction.objects.filter(
-                configuration=config,
-                expires_at__gt=now,
-                consumed_at__isnull=True,
-            ).count()
-            >= 100
-        ):
-            raise Throttled(detail="Too many pending workspace authentication requests.")
-        WorkspaceSAMLTransaction.objects.create(
-            configuration=config,
-            configuration_revision=config.revision,
-            trust_updated_at=config.updated_at,
-            relay_digest=_digest("relay", relay),
-            browser_digest=_digest("browser", browser),
-            request_id=request_id,
-            expires_at=now + TX_TTL,
-        )
-        result = _redirect(location)
-        result.set_cookie(
-            COOKIE,
-            browser,
-            max_age=int(TX_TTL.total_seconds()),
-            secure=True,
-            httponly=True,
-            samesite="None",
-            path="/",
-        )
-        return result
+            expires_at__gt=now,
+            consumed_at__isnull=True,
+        ).count()
+        >= 100
+    ):
+        raise Throttled(detail="Too many pending workspace authentication requests.")
+    WorkspaceSAMLTransaction.objects.create(
+        configuration=config,
+        configuration_revision=config.revision,
+        trust_updated_at=config.updated_at,
+        relay_digest=_digest("relay", relay),
+        browser_digest=_digest("browser", browser),
+        request_id=request_id,
+        expires_at=now + TX_TTL,
+    )
+    result = _redirect(location)
+    result.set_cookie(
+        COOKIE,
+        browser,
+        max_age=int(TX_TTL.total_seconds()),
+        secure=True,
+        httponly=True,
+        samesite="None",
+        path="/",
+    )
+    return result
 
 
 class SAMLResponseInput(serializers.Serializer):

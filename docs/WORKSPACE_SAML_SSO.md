@@ -157,3 +157,39 @@ the login flow up to workspace-confined token admission. Hosted CI and the
 Django runtime image install distro-maintained XMLSec. A deployed test IdP,
 an approved custom contract and live dev browser verification remain explicit
 acceptance prerequisites before claiming deployed SSO readiness.
+
+### Company email domain discovery
+
+A workspace owner with a recent locally verified MFA dashboard session and an
+active SAML custom contract can configure one exact company email domain after
+the IdP settings and signing certificate are valid. In Workspace & Team →
+Enterprise SAML SSO, enter the domain (for example, `company.com`) and request a
+DNS proof. Add the **exact** displayed TXT value at
+`_hookstride-sso.company.com`, then select Verify DNS record within 24 hours.
+
+The verifier queries the deployment's recursive DNS resolver for that absolute
+TXT name only; it does not follow an HTTP URL or accept CNAME-delegated proof.
+A bundled Public Suffix List (including private suffixes) blocks claims of public
+suffixes. Wildcards, unknown suffixes, addresses and URLs are rejected. DNS proof
+is not identity verification, account creation, or account linking. Only one
+currently verified association can own an exact domain; pending proof reserves
+nothing. Associations are bounded to 30 days, contract expiry or certificate
+expiry, whichever comes first; request and verify a new proof to renew.
+Requesting renewal proof for the same exact domain leaves the still-current
+association available until its original expiry; only successful new DNS proof
+can extend that expiry. Changing domains removes the old association until the
+new domain is verified.
+Removing discovery, changing the IdP or its certificate, or revoking the SAML
+contract removes the association. Current account and trust state are always
+checked again before starting SAML.
+
+The public SSO form accepts a work email but submits only the normalized company
+domain, never its local part. Discovery does not consult user records, return
+memberships, or reveal whether any employee is registered. Unavailable domains
+receive the same generic response. A verified domain only selects the already
+configured pinned IdP and creates the same one-time browser-correlated SAML
+transaction used by the existing workspace-based endpoint. Existing persistent
+NameID binding, signed SAML response, and local MFA remain mandatory; there is
+no automatic membership or change to session scope. Remove a TXT record after
+successful verification if desired; renewal requires a newly generated proof.
+No external DNS record is provisioned by Hookstride.
