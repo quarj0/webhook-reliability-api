@@ -130,15 +130,17 @@ class EndpointSerializer(serializers.ModelSerializer):
             "url",
             "is_active",
             "signing_protocol",
+            "transport",
             "auto_replay_enabled",
             "auto_replay_available",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "signing_protocol", "created_at", "updated_at"]
+        read_only_fields = ["id", "signing_protocol", "transport", "created_at", "updated_at"]
 
     def get_auto_replay_available(self, obj: Endpoint) -> bool:
-        return self._auto_replay_available(obj.project)
+        return (obj.transport == Endpoint.Transport.HTTP
+                and self._auto_replay_available(obj.project))
 
     @staticmethod
     def _auto_replay_available(project):
@@ -149,6 +151,8 @@ class EndpointSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["auto_replay_enabled"] = data["auto_replay_available"] and data["auto_replay_enabled"]
+        if instance.transport == Endpoint.Transport.POLLING:
+            data["signing_protocol"] = None
         return data
 
     def _validate_auto_replay(self, project, validated_data):
@@ -160,6 +164,12 @@ class EndpointSerializer(serializers.ModelSerializer):
             })
 
     def validate(self, attrs):
+        if "transport" in self.initial_data and self.initial_data["transport"] != (
+            self.instance.transport if self.instance is not None else Endpoint.Transport.HTTP
+        ):
+            raise serializers.ValidationError({"transport": "Use the polling destination API."})
+        if self.instance is not None and self.instance.transport == Endpoint.Transport.POLLING:
+            raise serializers.ValidationError({"transport": "Use the polling destination API."})
         if (
             self.instance is not None and "signing_protocol" in self.initial_data
             and self.initial_data["signing_protocol"] != self.instance.signing_protocol

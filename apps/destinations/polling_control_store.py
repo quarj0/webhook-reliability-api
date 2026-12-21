@@ -87,6 +87,20 @@ def _credential_material():
 
 class PollingControlStore:
     @staticmethod
+    def project_capability(project, workspace, handoff):
+        try:
+            target = UUID(settings.GO_POLLING_TARGET_ID)
+        except (ValueError, AttributeError, TypeError):
+            raise PollingControlUnavailable from None
+        result = _one(
+            "SELECT hookstride_data.polling_project_capability(%s,%s,%s,%s)",
+            (target, workspace, project, handoff),
+        )
+        if type(result) is not int or result not in {0, 1, 3, 10}:
+            raise PollingControlUnavailable
+        return result
+
+    @staticmethod
     def inventory(project_id, destination_id):
         return _one(
             "SELECT hookstride_data.polling_control_inventory(%s,%s)",

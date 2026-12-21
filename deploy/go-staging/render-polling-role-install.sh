@@ -21,6 +21,8 @@ BEGIN
         OR (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
             IS DISTINCT FROM current_setting('hookstride.polling_install_target')::uuid
         OR to_regprocedure('hookstride_data.poll_with_credential_bounded(bytea,uuid,uuid,uuid,integer,integer)') IS NULL
+        OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='hookstride_go_fleet_publisher' AND rolcanlogin
+          AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication))
     THEN
         RAISE EXCEPTION 'Refusing to install polling in an unverified staging target';
     END IF;
@@ -44,12 +46,13 @@ BEGIN
 END;
 $preflight$;
 SQL
-for file in polling_control_authority polling_runtime_authority polling_role_readiness; do
+for file in polling_control_authority polling_runtime_authority polling_role_readiness polling_lease_schema polling_leases polling_projection; do
   cat "$root/dataplane/$file.sql"
 done
 cat <<'SQL'
 GRANT USAGE ON SCHEMA hookstride_data TO hookstride_go_polling_control,hookstride_go_polling_runtime;
 GRANT EXECUTE ON FUNCTION hookstride_data.polling_control_ready(uuid),
+    hookstride_data.polling_project_capability(uuid,uuid,uuid,uuid),
     hookstride_data.polling_control_inventory(uuid,uuid),
     hookstride_data.polling_control_create_group(uuid,uuid,text,integer),
     hookstride_data.polling_control_delete_group(uuid,uuid,uuid,text),
@@ -58,10 +61,16 @@ GRANT EXECUTE ON FUNCTION hookstride_data.polling_control_ready(uuid),
     hookstride_data.polling_control_rotate(uuid,uuid,uuid,uuid,bytea,text,timestamptz),
     hookstride_data.polling_control_revoke(uuid,uuid,uuid,uuid)
 TO hookstride_go_polling_control;
-GRANT EXECUTE ON FUNCTION hookstride_data.polling_runtime_ready(uuid),
+REVOKE EXECUTE ON FUNCTION hookstride_data.polling_runtime_ready(uuid),
     hookstride_data.poll_runtime_batch(bytea,uuid,uuid,uuid,integer,integer),
-    hookstride_data.poll_runtime_ack(bytea,uuid,uuid,uuid,bigint)
+    hookstride_data.poll_runtime_ack(bytea,uuid,uuid,uuid,bigint) FROM hookstride_go_polling_runtime;
+GRANT EXECUTE ON FUNCTION hookstride_data.polling_lease_runtime_ready(uuid),
+    hookstride_data.poll_runtime_lease_batch(bytea,uuid,uuid,uuid,integer,integer),
+    hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint)
 TO hookstride_go_polling_runtime;
+GRANT EXECUTE ON FUNCTION hookstride_data.polling_publisher_ready(uuid),
+    hookstride_data.publish_polling_projection(uuid,uuid,uuid,uuid,uuid,bigint,bigint,integer,jsonb)
+TO hookstride_go_fleet_publisher;
 -- Refuse existing over-grants without changing unrelated authorities.
 DO $postflight$
 BEGIN
@@ -73,6 +82,7 @@ BEGIN
                 has_function_privilege('hookstride_go_polling_control',p.oid,'EXECUTE')
                 AND NOT(p.oid=ANY(ARRAY[
                     'hookstride_data.polling_control_ready(uuid)'::regprocedure::oid,
+                    'hookstride_data.polling_project_capability(uuid,uuid,uuid,uuid)'::regprocedure::oid,
                     'hookstride_data.polling_control_inventory(uuid,uuid)'::regprocedure::oid,
                     'hookstride_data.polling_control_create_group(uuid,uuid,text,integer)'::regprocedure::oid,
                     'hookstride_data.polling_control_delete_group(uuid,uuid,uuid,text)'::regprocedure::oid,
@@ -84,9 +94,9 @@ BEGIN
             ) OR (
                 has_function_privilege('hookstride_go_polling_runtime',p.oid,'EXECUTE')
                 AND NOT(p.oid=ANY(ARRAY[
-                    'hookstride_data.polling_runtime_ready(uuid)'::regprocedure::oid,
-                    'hookstride_data.poll_runtime_batch(bytea,uuid,uuid,uuid,integer,integer)'::regprocedure::oid,
-                    'hookstride_data.poll_runtime_ack(bytea,uuid,uuid,uuid,bigint)'::regprocedure::oid
+                    'hookstride_data.polling_lease_runtime_ready(uuid)'::regprocedure::oid,
+                    'hookstride_data.poll_runtime_lease_batch(bytea,uuid,uuid,uuid,integer,integer)'::regprocedure::oid,
+                    'hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint)'::regprocedure::oid
                 ]))
             )
         )

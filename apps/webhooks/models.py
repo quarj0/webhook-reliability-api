@@ -210,8 +210,8 @@ class EndpointQuerySet(models.QuerySet):
         return result
 
     def update(self, **kwargs):
-        if "signing_protocol" in kwargs:
-            raise ValueError("The signing protocol is immutable.")
+        if {"signing_protocol", "transport"} & kwargs.keys():
+            raise ValueError("Destination signing protocol and transport are immutable.")
         if {
             "signing_secret", "signing_secret_legacy", "signing_secret_ciphertext",
             "standard_signing_secret_ciphertext",
@@ -237,8 +237,7 @@ class Endpoint(models.Model):
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
     name = models.CharField(max_length=120)
     url = models.URLField(max_length=500)
-    # The HTTP-only constraint prevents mixed-version workers from
-    # treating a pull destination as an HTTP receiver during rollout.
+    # Transport is immutable; polling has no HTTP receiver or signing key.
     transport = models.CharField(
         max_length=7, choices=Transport.choices, default=Transport.HTTP,
         db_default=Transport.HTTP, editable=False,
@@ -280,6 +279,8 @@ class Endpoint(models.Model):
 
     @property
     def auto_replay_enabled(self) -> bool:
+        if self.transport == self.Transport.POLLING:
+            return False
         return self.auto_replay_preference is not False and self.auto_replay_epoch is not None
 
     @auto_replay_enabled.setter
@@ -303,6 +304,8 @@ class Endpoint(models.Model):
     def signing_secret(self) -> str:
         from .signing_secrets import decrypt_signing_secret
 
+        if self.transport == self.Transport.POLLING:
+            raise ValueError("Polling destinations do not use HTTP signing keys.")
         if hasattr(self, "_pending_signing_secret"):
             return self._pending_signing_secret
         if self.signing_protocol == self.SigningProtocol.STANDARD_WEBHOOKS:
@@ -334,6 +337,14 @@ class Endpoint(models.Model):
         from .signing_secrets import encrypt_signing_secret
 
         pending = getattr(self, "_pending_signing_secret", None)
+        if self.transport == self.Transport.POLLING:
+            if (
+                pending is not None or self.signing_secret_legacy or self.signing_secret_ciphertext
+                or self.standard_signing_secret_ciphertext
+                or self.signing_protocol != self.SigningProtocol.HOOKSTRIDE_HMAC
+            ):
+                raise ValueError("Polling destinations do not use HTTP signing keys.")
+            return False
         if self._state.adding and pending is None:
             pending = generate_signing_secret(self.signing_protocol)
         if pending is None:
@@ -388,8 +399,16 @@ class Endpoint(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(transport="http"),
-                name="wh_endpoint_http_transport_only",
+                condition=(
+                    models.Q(transport="http")
+                    | models.Q(
+                        transport="polling", url="", signing_protocol="hookstride_hmac",
+                        signing_secret_legacy="", signing_secret_ciphertext="",
+                        standard_signing_secret_ciphertext="", auto_replay_epoch__isnull=True,
+                        auto_replay_preference=False, auto_replay_preference__isnull=False,
+                    )
+                ),
+                name="wh_endpoint_transport_fields_valid",
             ),
             models.CheckConstraint(
                 condition=models.Q(signing_protocol__in=["hookstride_hmac", "standard_webhooks"]),

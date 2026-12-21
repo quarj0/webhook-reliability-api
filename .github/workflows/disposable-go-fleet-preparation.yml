@@ -17,6 +17,11 @@ on:
       - tests/test_backup_passkey_recovery.py
       - apps/controlplane/management/commands/prepare_go_fleet.py
       - tests/test_go_fleet_preparation.py
+      - apps/destinations/polling*.py
+      - apps/destinations/api_views.py
+      - apps/destinations/observability.py
+      - tests/test_polling_*.py
+      - deploy/go-staging/render-polling-*.sh
       - dataplane/**
 permissions:
   contents: read
@@ -152,13 +157,14 @@ jobs:
           set -euo pipefail
           export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/polling-control.xml" tests/test_polling_control_api.py
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/polling-control.xml" \
+            tests/test_polling_control_api.py tests/test_polling_commissioned_lifecycle.py
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "polling-control.xml").findall(".//testcase")
-          assert len(cases) == 1 and all(len(case) == 0 for case in cases), "polling control fixture did not pass"
+          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "polling control fixture did not pass"
           PY
       - name: Rehearse legacy credential and project synchronization
         env:

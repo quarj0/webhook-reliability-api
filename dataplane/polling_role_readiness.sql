@@ -42,6 +42,18 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.assert_polling_role_functions(text[]) FROM PUBLIC;
 
+-- Stable fresh receipt is written only by the actual validated runtime login.
+CREATE TABLE IF NOT EXISTS hookstride_data.polling_runtime_receipts(
+    target_id uuid NOT NULL,
+    login_oid oid NOT NULL,
+    expires_at timestamptz NOT NULL CHECK(isfinite(expires_at)),
+    protocol text NOT NULL DEFAULT 'cursor_v1' CHECK(protocol IN ('cursor_v1','lease_v1')),
+    PRIMARY KEY(target_id,login_oid)
+);
+ALTER TABLE hookstride_data.polling_runtime_receipts ADD COLUMN IF NOT EXISTS
+    protocol text NOT NULL DEFAULT 'cursor_v1' CHECK(protocol IN ('cursor_v1','lease_v1'));
+REVOKE ALL ON TABLE hookstride_data.polling_runtime_receipts FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION hookstride_data.polling_runtime_ready(expected_target uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
 BEGIN
@@ -50,10 +62,15 @@ BEGIN
         'hookstride_data.poll_runtime_batch(bytea,uuid,uuid,uuid,integer,integer)',
         'hookstride_data.poll_runtime_ack(bytea,uuid,uuid,uuid,bigint)'
     ]);
-    RETURN expected_target IS NOT NULL AND EXISTS (
-        SELECT 1 FROM hookstride_data.workspace_escrow_authority
-        WHERE singleton AND id=expected_target
-    );
+    IF expected_target IS NULL OR NOT EXISTS (
+        SELECT FROM hookstride_data.workspace_escrow_authority WHERE singleton AND id=expected_target
+    ) THEN
+        RETURN false;
+    END IF;
+    INSERT INTO hookstride_data.polling_runtime_receipts(target_id,login_oid,expires_at,protocol)
+    VALUES(expected_target,session_user::regrole::oid,clock_timestamp()+interval '90 seconds','cursor_v1')
+    ON CONFLICT(target_id,login_oid) DO UPDATE SET expires_at=EXCLUDED.expires_at,protocol=EXCLUDED.protocol;
+    RETURN true;
 END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.polling_runtime_ready(uuid) FROM PUBLIC;
@@ -63,6 +80,7 @@ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog 
 BEGIN
     PERFORM hookstride_data.assert_polling_role_functions(ARRAY[
         'hookstride_data.polling_control_ready(uuid)',
+        'hookstride_data.polling_project_capability(uuid,uuid,uuid,uuid)',
         'hookstride_data.polling_control_inventory(uuid,uuid)',
         'hookstride_data.polling_control_create_group(uuid,uuid,text,integer)',
         'hookstride_data.polling_control_delete_group(uuid,uuid,uuid,text)',

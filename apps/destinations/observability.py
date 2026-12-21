@@ -169,7 +169,9 @@ class DestinationObservabilityView(ControlPlaneAuthenticatedView):
             raise ValidationError({"destination": "Use valid destination UUIDs."}) from None
         if len(set(ids)) != len(ids):
             raise ValidationError({"destination": "Use unique destination UUIDs."})
-        if Endpoint.objects.filter(project=project, pk__in=ids).count() != len(ids):
+        if Endpoint.objects.filter(
+            project=project, pk__in=ids, transport=Endpoint.Transport.HTTP,
+        ).count() != len(ids):
             raise Http404
         recovery = plan_feature_available(project.account_id, "advanced_recovery")
         if go_history.uses_go_history(project):

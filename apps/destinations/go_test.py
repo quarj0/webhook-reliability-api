@@ -51,7 +51,10 @@ class GoDestinationTestView(ControlPlaneAuthenticatedView):
         require_role(member, AccountMembership.Role.DEVELOPER)
         if not go_destination_test_available(project):
             raise Http404
-        get_object_or_404(Endpoint, pk=destination_id, project=project, is_active=True)
+        get_object_or_404(
+            Endpoint, pk=destination_id, project=project, is_active=True,
+            transport=Endpoint.Transport.HTTP,
+        )
         data = GoTestInput(data=request.data)
         data.is_valid(raise_exception=True)
         key = request.headers.get("X-Hookstride-Delivery-Key", "")

@@ -14,7 +14,7 @@ import (
 
 func TestPollingRoleReadinessDistinctGrants(t *testing.T) {
 	ctx, pool := deliveryTestDatabase(t)
-	for _, file := range []string{"polling_control_authority.sql", "polling_runtime_authority.sql", "polling_role_readiness.sql"} {
+	for _, file := range []string{"polling_control_authority.sql", "polling_runtime_authority.sql", "polling_role_readiness.sql", "polling_projection.sql"} {
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -69,7 +69,7 @@ func TestPollingRoleReadinessDistinctGrants(t *testing.T) {
 		"poll_runtime_ack(bytea,uuid,uuid,uuid,bigint)",
 	})
 	control, controlRole := create("control", []string{
-		"polling_control_ready(uuid)", "polling_control_inventory(uuid,uuid)",
+		"polling_control_ready(uuid)", "polling_project_capability(uuid,uuid,uuid,uuid)", "polling_control_inventory(uuid,uuid)",
 		"polling_control_create_group(uuid,uuid,text,integer)",
 		"polling_control_delete_group(uuid,uuid,uuid,text)",
 		"polling_control_list_credentials(uuid,uuid,uuid,uuid,integer)",

@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from psycopg.types.json import Jsonb
 
 from apps.billing.go_escrow import (
     GoEscrowConflict,
@@ -20,7 +21,7 @@ from apps.billing.go_escrow import (
     renew_workspace_allowance,
 )
 from apps.billing.models import WorkspaceGoAllocation
-from apps.billing.plan_policy import FEATURE_PLANS
+from apps.billing.plan_policy import FEATURE_PLANS, polling_consumer_group_limit
 from apps.controlplane.go_dashboard_replay_key import publish_dashboard_replay_key
 from apps.controlplane.go_delivery_sync import sync_destination_delivery
 from apps.controlplane.go_history_key import (
@@ -157,7 +158,7 @@ def _active_scope(workspace_id):
 
 def commission_workspace(
     target, *, workspace_id, expected_target_id, worker_login, legacy_login, publisher_login,
-    delivery_key, inbound_key,
+    delivery_key, inbound_key, polling_publisher=None,
 ):
     """Retry the existing prepare, freeze, drain, receipt and activation steps.
 
@@ -203,7 +204,7 @@ def commission_workspace(
                 target, workspace_id=workspace_id, allocation_id=allocation.pk,
             )
         _publish(target, allocation, scope, epoch, worker_login, publisher_login,
-                 delivery_key, inbound_key, initial=False)
+                 delivery_key, inbound_key, initial=False, polling_publisher=polling_publisher)
         return "refreshed"
 
     # Validate configurations before reserving balances or freezing a workspace.
@@ -253,12 +254,50 @@ def commission_workspace(
         expected_target_id=expected,
     )
     _publish(target, allocation, scope, epoch, worker_login, publisher_login,
-             delivery_key, inbound_key, initial=True)
+             delivery_key, inbound_key, initial=True, polling_publisher=polling_publisher)
     return "activated"
 
 
+
+def _polling_snapshot_unchanged(cursor, allocation, project_id, epoch, destinations):
+    """Preserve existing admission only for a byte-equivalent, current snapshot.
+
+    A separate publisher cannot share the privileged owner transaction. Avoid
+    interrupting already commissioned pull traffic on ordinary HTTP/key/config
+    refreshes when the previous exact polling projection is still current.
+    New, paused, renamed, downgraded, stale or unverified snapshots fence first.
+    """
+    if not destinations:
+        return False
+    cursor.execute(
+        """SELECT true FROM hookstride_data.projects p
+           JOIN hookstride_data.polling_project_projection_receipts r ON r.project_id=p.id
+           WHERE p.id=%s AND p.active AND p.environment='production'
+             AND p.polling_admission_epoch=%s AND p.polling_lease_epoch IS NOT NULL
+             AND r.handoff_epoch=%s
+             AND r.workspace_id=%s AND r.target_id=%s
+             AND r.allocation_id=%s AND r.grant_epoch=%s
+             AND r.config_generation=p.config_generation AND r.group_limit=%s
+             AND EXISTS (SELECT FROM hookstride_data.polling_runtime_receipts
+                         WHERE target_id=r.target_id
+                           AND login_oid=to_regrole('hookstride_go_polling_runtime')::oid
+                           AND expires_at>clock_timestamp() AND protocol='lease_v1')
+             AND (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',d.id::text,'name',d.name)
+                  ORDER BY d.id),'[]'::jsonb) FROM hookstride_data.destinations d
+                  WHERE d.project_id=p.id AND d.transport='polling' AND d.active)=%s
+           FOR SHARE OF p""",
+        (
+            project_id, epoch, epoch, allocation.workspace_id, allocation.target_id,
+            allocation.pk, allocation.epoch, polling_consumer_group_limit(allocation.source),
+            Jsonb([{"id": str(key), "name": name} for key, name in destinations]),
+        ),
+    )
+    return cursor.fetchone() is not None
+
+
 def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
-             delivery_key, inbound_key, *, initial):
+             delivery_key, inbound_key, *, initial, polling_publisher=None):
+    polling_projections = []
     workspace_id = allocation.workspace_id
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
@@ -287,10 +326,17 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
             }[allocation.source]
             for project_id in scope:
                 config = _configuration(project_id, delivery_key, inbound_key, initial=initial)
+                preserve_polling = polling_publisher is not None and _polling_snapshot_unchanged(
+                    cursor, allocation, project_id, epoch, config.polling_destinations,
+                )
                 cursor.execute(
                     """UPDATE hookstride_data.projects p
                        SET active = true, monthly_limit = NULL,
                            config_generation = config_generation + 1,
+                           polling_admission_epoch = CASE WHEN %s THEN polling_admission_epoch
+                                                          ELSE NULL END,
+                           polling_lease_epoch = CASE WHEN %s THEN polling_lease_epoch
+                                                      ELSE NULL END,
                            config_expires_at = statement_timestamp() + interval '5 minutes',
                            log_retention_days = %s, paid_pending_allocation_id = NULL,
                            paid_pending_allocation_epoch = NULL,
@@ -307,12 +353,25 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                                ON gp.project_id = b.project_id
                              WHERE b.project_id=p.id AND b.workspace_id=%s
                                AND gp.allocation_id=%s
-                         )""",
-                    (retention, allocation.pk, allocation.epoch, project_id, not initial,
-                     epoch, worker_login, publisher_login, workspace_id, allocation.pk),
+                         ) RETURNING config_generation""",
+                    (
+                        preserve_polling, preserve_polling, retention, allocation.pk,
+                        allocation.epoch,
+                        project_id, not initial, epoch, worker_login, publisher_login,
+                        workspace_id, allocation.pk,
+                    ),
                 )
-                if cursor.rowcount != 1:
+                generation = cursor.fetchone()
+                if generation is None:
                     raise GoEscrowConflict("Project worker or grant authority changed.")
+                if polling_publisher is not None:
+                    polling_projections.append((
+                        allocation.target_id, project_id, workspace_id, epoch,
+                        allocation.pk, allocation.epoch, generation[0],
+                        polling_consumer_group_limit(allocation.source),
+                        Jsonb([{"id": str(key), "name": name}
+                               for key, name in config.polling_destinations]),
+                    ))
                 cursor.execute(
                     """UPDATE hookstride_data.managed_inbound_authority
                        SET prepared_allocation_id=NULL, expires_at=%s
@@ -342,3 +401,20 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 ):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
                 mark_scoped_event_key_projection(cursor, project_id)
+
+    # The privileged fleet commit is complete before the restricted publisher
+    # connects. Its exact generation gate rejects superseded snapshots. The
+    # owner has fenced every changed or unverified polling snapshot. Exact
+    # unchanged snapshots keep their existing authority during refresh; a
+    # failure never opens new polling admission or falls back to HTTP.
+    if polling_publisher is not None:
+        with polling_publisher.transaction(), polling_publisher.cursor() as cursor:
+            cursor.execute("SET LOCAL statement_timeout = '3s'")
+            cursor.execute("SET LOCAL lock_timeout = '2s'")
+            for projection in polling_projections:
+                cursor.execute(
+                    """SELECT hookstride_data.publish_polling_projection(
+                        %s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    projection,
+                )
+                cursor.fetchone()

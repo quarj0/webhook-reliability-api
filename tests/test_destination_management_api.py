@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -52,6 +53,51 @@ class DestinationManagementAPITests(TestCase):
         )
         self.client = APIClient()
         self.authenticate(self.owner)
+
+    def test_polling_destination_requires_real_capability_and_preserves_http_boundaries(self):
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        path = f"/control/v2/projects/{self.project.pk}/destinations/"
+        body = {"name": "Internal ERP", "transport": "polling"}
+        self.assertEqual(self.client.post(path, body, format="json").status_code, 503)
+        with patch(
+            "apps.destinations.polling_destinations.PollingControlStore.project_capability",
+            return_value=1,
+        ):
+            self.assertEqual(
+                self.client.get(path).headers["X-Hookstride-Polling-Consumer-Group-Limit"], "1",
+            )
+            for invalid in ({"url": "https://example.com"}, {"signing_protocol": "hookstride_hmac"},
+                            {"auto_replay_enabled": True}, {"delivery_contract": {}}):
+                self.assertEqual(
+                    self.client.post(path, {**body, **invalid}, format="json").status_code, 400,
+                )
+            response = self.client.post(path, body, format="json")
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertNotIn("signing_secret", response.data)
+            endpoint = response.data["destination"]
+            self.assertEqual(endpoint["transport"], "polling")
+            self.assertEqual(endpoint["url"], "")
+            self.assertIsNone(endpoint["signing_protocol"])
+            self.assertFalse(endpoint["auto_replay_available"])
+            detail = f"{path}{endpoint['id']}/"
+            self.assertEqual(self.client.post(detail + "rotate-secret/", {}).status_code, 404)
+            for update, expected in (
+                ({"transport": "http"}, 400), ({"url": "https://example.com"}, 400),
+                ({"is_active": False}, 200), ({"is_active": True}, 200),
+            ):
+                self.assertEqual(self.client.patch(detail, update, format="json").status_code,
+                                 expected)
+            self.assertEqual(self.client.delete(detail).status_code, 409)
+            legacy = path.replace("/control/v2/", "/control/v1/")
+            self.assertEqual(self.client.post(legacy, body, format="json").status_code, 404)
+            self.authenticate(self.viewer)
+            self.assertEqual(self.client.post(path, body, format="json").status_code, 403)
+            self.assertNotIn("X-Hookstride-Polling-Consumer-Group-Limit",
+                             self.client.get(path).headers)
+            self.authenticate(self.owner)
+            foreign = f"/control/v2/projects/{self.foreign.pk}/destinations/"
+            self.assertEqual(self.client.post(foreign, body, format="json").status_code, 404)
 
     @override_settings(
         WEBHOOK_INGRESS_ENABLED=True, GO_DELIVERY_PROJECT_ID="", GO_DASHBOARD_PROJECT_ID="",
