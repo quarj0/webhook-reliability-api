@@ -4,6 +4,7 @@
 
 import { RotateCcw } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
+import { PlanUpgradeNotice } from './plan-upgrade';
 export function DeadLetterQueueSection({
   dlqEvents, autoReplayEnabledCount, endpoints, setActiveNav, handleBulkReplay,
   replayAccess, isSandboxEnv, setSelectedEventId, live, handleReplayEvent, liveResources,
@@ -49,7 +50,8 @@ export function DeadLetterQueueSection({
               </div>
             </div>
 
-            <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+            <PlanUpgradeNotice feature="bulk_replay" runtimeNote={live && liveResources.replayCapabilities?.manual_available !== true ? "Live bulk replay activation is not currently confirmed." : undefined} />
+                        <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">

@@ -108,6 +108,7 @@ export function useLiveInventory(enabled, testing = false) {
             role: p.role,
             accountId: p.account_id,
             accountName: p.account_name,
+            planFeatures: p.workspace_plan_features,
           })),
         });
       })

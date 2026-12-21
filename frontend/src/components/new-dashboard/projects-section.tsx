@@ -3,12 +3,24 @@
 'use client';
 
 import { Check, Copy, FolderKanban, Plus, Trash2 } from 'lucide-react';
+import { PlanUpgradeNotice } from './plan-upgrade';
 
 export function ProjectsSection({
   projects, live, currentPlan, canCreateLive, setShowCreateProjectModal,
   projectInventory, activeProjectId, setActiveProjectId, setProjectToDelete,
   setDeleteConfirmSlug, liveInventory, copyToClipboard, copiedId,
 }) {
+  const accountId = liveInventory.projects.find(p => p.id === activeProjectId)?.accountId;
+  const membership = liveInventory.memberships.find(m => accountId && m.account_id === accountId)
+    ?? (liveInventory.memberships.length === 1 ? liveInventory.memberships[0] : null);
+  const slots = membership?.project_allowance;
+  const full = live
+    ? !canCreateLive && membership?.can_create_project === false && ["owner","admin"].includes(membership?.role)
+      && slots?.remaining_project_slots === 0 && Number.isSafeInteger(slots?.active_projects)
+      && Number.isSafeInteger(slots?.active_project_limit) && slots.active_projects >= slots.active_project_limit
+      && ((slots.plan === "free" && slots.active_project_limit === 1) || (slots.plan === "flex" && slots.active_project_limit === 3))
+    : ["free","flex"].includes(currentPlan.id) && projects.length >= currentPlan.projectLimit;
+  const capacityFeature = (live ? slots?.plan : currentPlan.id) === "flex" ? "team_project_capacity" : "project_capacity";
   return (
     <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -21,7 +33,7 @@ export function ProjectsSection({
                   </p>
                 </div>
                 <button
-                  disabled={live && !canCreateLive}
+                  disabled={live && !canCreateLive || !live && full}
                   onClick={() => setShowCreateProjectModal(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                 >
@@ -29,6 +41,8 @@ export function ProjectsSection({
                   New Project
                 </button>
               </div>
+
+              {full && <PlanUpgradeNotice feature={capacityFeature} included={false} />}
 
               {projects.length === 0 ? (
                 <div className="rounded-xl bg-[#111113] border border-dashed border-zinc-800 p-10 text-center space-y-3">
@@ -41,7 +55,7 @@ export function ProjectsSection({
                   </p>
                   <button
                     type="button"
-                    disabled={live && !canCreateLive}
+                    disabled={live && !canCreateLive || !live && full}
                   onClick={() => setShowCreateProjectModal(true)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                   >

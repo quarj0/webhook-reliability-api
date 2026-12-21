@@ -103,9 +103,14 @@ export function WorkspaceSAMLSettings({ team }: { team: WorkspaceTeam }) {
     <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs">
       <div className="flex flex-wrap justify-between gap-2">
         <h2 className="text-sm font-semibold text-zinc-100">Enterprise SAML SSO</h2>
-        <span className="font-mono text-zinc-400">{config?.runtime_available ? "Configured" : "Custom plan"}</span>
+        <span className="font-mono text-zinc-400">{config?.runtime_available ? "Configured" : config ? "Provisioning pending" : "Access not confirmed"}</span>
       </div>
-      {status && <p role="status" className="text-zinc-400">{status}</p>}
+      {status && (status.startsWith("Enterprise SSO needs an approved custom contract") ?
+        <div role="status" className="rounded-lg border border-indigo-500/30 bg-indigo-500/[0.07] p-3 space-y-2">
+          <p className="text-xs font-semibold text-zinc-100">Enterprise SSO requires contract and security verification</p>
+          <p className="leading-relaxed text-zinc-400">An approved custom contract, workspace ownership and fresh authenticator sign-in are required. This response does not identify which requirement is missing.</p>
+          <a className="inline-flex min-h-10 items-center rounded-lg border border-indigo-400/40 bg-indigo-500/15 px-3 text-indigo-100 focus-visible:outline-2 focus-visible:outline-indigo-400" href="/dashboard?section=support">View SSO support</a>
+        </div> : <p role="status" className="text-zinc-400">{status}</p>)}
       {config && <>
         <p className="text-zinc-400">Workspace ID: <code className="break-all">{id}</code>. Only persistent IdP subjects assigned to existing members can use SSO; Hookstride MFA remains required.</p>
         {config.sp_metadata_url && <div className="space-y-1 text-zinc-300 break-all">
