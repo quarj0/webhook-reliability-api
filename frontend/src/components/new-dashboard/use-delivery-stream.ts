@@ -44,7 +44,7 @@ export function useDeliveryStream(enabled: boolean, projectId: string,
       const current=new EventSource("/api/dashboard/delivery-stream?"+new URLSearchParams({project:projectId}));
       source=current;
       const valid=()=>active()&&source===current;
-      current.addEventListener("ready",()=>{if(valid())void refreshSnapshot();});
+      current.addEventListener("ready",()=>{if(valid()){failures=0;void refreshSnapshot();}});
       current.addEventListener("invalidate",()=>{if(valid())void refreshSnapshot();});
       current.addEventListener("rotate",()=>{if(valid())reconnect(true);});
       current.addEventListener("unavailable",()=>{if(valid())reconnect();});

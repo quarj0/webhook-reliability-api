@@ -63,10 +63,21 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   version=3;await emit(1,'invalidate');
   await expect(page.getByText('invoice.paid.v3',{exact:true})).toBeVisible();
   await expect(page.getByText('invoice.paid.v2',{exact:true})).toHaveCount(0);
+  // A proxy may drop a healthy connection before the normal rotate frame.
+  // Seven such recovered connections must not exhaust consecutive retries.
+  let activeIndex=1;
+  for(let drop=0;drop<7;drop++){
+    await page.evaluate(index=>{(window as any).__deliveryStreams[index].onerror?.(new Event('error'));},activeIndex);
+    await expect.poll(async()=>(await streams())[activeIndex].closed).toBe(true);
+    activeIndex++;
+    await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
+    await emit(activeIndex,'ready');
+    await expect(page.getByText('Live updates active',{exact:true})).toBeVisible();
+  }
   await page.getByRole('button',{name:'Pause',exact:true}).click();
-  await expect.poll(async()=>(await streams())[1].closed).toBe(true);
-  const frozen=logs;version=4;await emit(1,'invalidate');await page.waitForTimeout(350);expect(logs).toBe(frozen);
+  await expect.poll(async()=>(await streams())[activeIndex].closed).toBe(true);
+  const frozen=logs;version=4;await emit(activeIndex,'invalidate');await page.waitForTimeout(350);expect(logs).toBe(frozen);
   await expect(page.getByText('invoice.paid.v3',{exact:true})).toBeVisible();
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
-  await expect.poll(async()=>(await streams()).length).toBe(2);
+  await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
 });
