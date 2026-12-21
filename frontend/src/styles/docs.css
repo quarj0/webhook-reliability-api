@@ -1614,3 +1614,8 @@
   --blue: #176548;
   --code: #f0eeeb;
 }
+
+/* Keep retained canonical snippets legible against the source light palette. */
+.docs-app.docs-redesign[data-theme="light"] :is(.guide-code, .snippet-preview, .inline-code) {
+  color: #172532;
+}

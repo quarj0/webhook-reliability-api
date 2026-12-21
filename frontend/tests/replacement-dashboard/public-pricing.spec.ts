@@ -50,6 +50,8 @@ test("source tier matrix and estimator use the same published USD list amounts",
   await page.route("**/api/public-billing-catalog",route=>{catalogRequests++;return route.fulfill({status:503,json:{detail:"Unavailable"}});});
   await page.goto("/pricing");
   const main=page.getByRole("main");
+  await expect(main.getByText(/Published estimates: 50,000 free events/)).toContainText("Your workspace confirms current prices and allowances.");
+  await expect(main.getByText(/published USD list rates/)).toBeVisible();
   await expect(main.getByText("$0.00",{exact:true})).toBeVisible();
   await expect(main.getByText("$2.99",{exact:true})).toBeVisible();
   await expect(main.getByText("$16.99",{exact:true})).toBeVisible();

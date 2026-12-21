@@ -21,7 +21,7 @@ test("source workbench never verifies a missing or stale digest", async ({ page 
   await page.getByLabel("Unix timestamp (seconds)").fill(timestamp);
   await page.getByLabel("Raw JSON body").fill(body);
   await page.getByRole("button", { name: "Compute & compare digest" }).click();
-  await expect(page.getByRole("alert")).toContainText("received digest");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("received digest");
   await expect(page.getByText(/MATCH ·/)).toHaveCount(0);
   const digest = createHmac("sha256", secret).update(timestamp + "." + body).digest("hex");
   await page.getByLabel(/Received signature/).fill("v1=" + digest);

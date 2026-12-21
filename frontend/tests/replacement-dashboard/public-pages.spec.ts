@@ -43,7 +43,7 @@ test("source homepage direct navigation and docs remain reachable", async ({ pag
   const flow=page.locator("#lifecycle");
   await expect(flow.getByRole("button",{name:/Accepted/})).toBeVisible();
   await flow.getByRole("button",{name:/Retrying/}).click();
-  await expect(flow.getByText("Smart Backoff & Retry-After",{exact:true})).toBeVisible();
+  await expect(flow.getByRole("heading",{name:"Smart Backoff & Retry-After",exact:true})).toBeVisible();
   await expect(page.locator("#pricing")).toBeVisible();
   const nav=page.getByRole("navigation",{name:"Main navigation"});
   for(const [name,href] of [["How it works","/how-it-works"],["Integrations","/integrations"],["Pricing","/#pricing"],["Docs","/docs"],["Compare","/compare"]]) {

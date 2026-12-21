@@ -98,3 +98,15 @@ test("source docs navigation and reference facets preserve endpoint deep links",
   await expect(open).toHaveAttribute("aria-expanded", "false");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
 });
+
+
+test("light theme canonical code examples retain readable dark foreground", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/docs");
+  await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator(".guide-code").first()).toHaveCSS("color", "rgb(23, 37, 50)");
+  await expect(page.locator(".guide-code").first()).toHaveCSS("background-color", "rgb(240, 238, 235)");
+  await page.goto("/docs/reference");
+  await page.locator(".endpoint-card").first().locator("summary").click();
+  await expect(page.locator(".snippet-preview").first()).toHaveCSS("color", "rgb(23, 37, 50)");
+});

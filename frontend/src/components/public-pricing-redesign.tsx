@@ -127,8 +127,8 @@ export default function HookstridePricingPage() {
             Predictable webhook pricing with zero surprise overages.
           </h1>
           <p className="text-sm leading-relaxed text-zinc-400">
-            Start with 50,000 free events every month, top up non-expiring Flex
-            credits when spikes hit, or commit to a 30-day Team allowance.
+            Published estimates: 50,000 free events every month, non-expiring Flex
+            credits or a 30-day Team allowance. Your workspace confirms current prices and allowances.
           </p>
         </section>
 
@@ -221,8 +221,8 @@ export default function HookstridePricingPage() {
                   Monthly Event &amp; Fan-Out Estimator
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Estimate usage against Flex bundles or a Team period. Billing
-                  is based on billable events and destination fan-out.
+                  Estimate usage at published USD list rates for Flex bundles or a Team
+                  period, based on billable events and destination fan-out.
                 </p>
                 <p className="mt-1 text-xs text-zinc-500">
                   Automatic retries and idempotent duplicate submissions do not
