@@ -2,6 +2,7 @@ import { sourceMetric } from "@/lib/source-inventory-metrics";
 import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
+import { parseDestinationMTLS } from "@/lib/destination-mtls";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
@@ -173,12 +174,14 @@ export async function GET(request: NextRequest) {
       ? read(token, root + "destinations/observability/?" +
         new URLSearchParams(ids.map(id => ["destination", id])))
       : Promise.resolve(null);
-    const [create, edit, remove, rotate, observed] = await Promise.all([
+    const canAdmin = projects.some(p => p.id === projectId && ["owner","admin"].includes(String(p.role)));
+    const [create, edit, remove, rotate, observed, mtls] = await Promise.all([
       canManage && supportsMethod(token, root + "destinations/", "POST"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "PATCH"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "DELETE"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/rotate-secret/", "POST"),
       observationRequest,
+      canAdmin && first ? read(token, root + "destinations/" + first.id + "/mtls/") : null,
     ]);
     if (observed?.status === 401) return failure(401);
     const observations = observed?.status === 200
@@ -188,7 +191,7 @@ export async function GET(request: NextRequest) {
       ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
     })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true} });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)} });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
