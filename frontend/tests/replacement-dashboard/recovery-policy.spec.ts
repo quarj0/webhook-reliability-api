@@ -18,7 +18,9 @@ const policy={
 
 test('current recovery contract distinguishes saved and effective policy',()=>{
   const parsed=parseDashboardRecoverySettings({...policy,extra:'not forwarded'});
-  expect(parsed).toEqual({...policy,configurable:false,plan_max_replays_per_event:0,available_triggers:[]});
+  expect(parsed).toEqual({...policy,configurable:false,plan_max_replays_per_event:1,available_triggers:[],
+    destinations:policy.destinations.map(row=>({...row,trigger:"successful_delivery",max_replays_per_event:1}))});
+  expect(parseDashboardRecoverySettings(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
   expect(dashboardRecoveryDisplay(parsed,receiver,true,true,true)).toMatchObject({
     enabled:true,effective:true,mode:'on-recovery',maxAttempts:1,windowHours:24,status:'Auto-Replay ON',
   });
@@ -34,6 +36,7 @@ test('current recovery contract distinguishes saved and effective policy',()=>{
   const free=parseDashboardRecoverySettings({...policy,included:false,available:false,default_enabled:false,
     destinations:[{...policy.destinations[0],effective:false}]});
   expect(dashboardRecoveryDisplay(free,receiver,true,false,false)).toMatchObject({enabled:false,effective:false,status:'Manual Only',maxAttempts:''});
+  expect(parseDashboardRecoverySettings(JSON.parse(JSON.stringify(free)))).toEqual(free);
 });
 
 test('verified runtime limits and exact destination projections control editable policies',()=>{
@@ -79,7 +82,7 @@ test('Production displays server recovery settings without enabling preview swee
     const section=q.get('section');
     if(section==='recovery-settings'){
       requests.push(q.get('project')||'');
-      return route.fulfill({json:{project:projectId,policy}});
+      return route.fulfill({json:{project:projectId,policy:parseDashboardRecoverySettings(policy)}});
     }
     if(section==='destinations')return route.fulfill({json:{results:[
       {id:receiver,name:'Live recovery receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_available:true,auto_replay_enabled:true},

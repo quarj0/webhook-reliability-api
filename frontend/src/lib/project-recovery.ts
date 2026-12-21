@@ -62,13 +62,15 @@ export function parseDashboardRecoverySettings(value: unknown): DashboardRecover
       (item.effective && (!settings.available || !item.active || !item.enabled)))) return null;
   const metadata = value as Record<string, unknown>;
   const extended = ["configurable","plan_max_replays_per_event","available_triggers"].some(k => k in metadata);
-  let configurable = false, planCap = 0;
+  // Legacy paid responses expose the one-shot cap, not the expanded plan.
+  // Normalize that exact cap so parse/serialize/parse remains idempotent.
+  let configurable = false, planCap = settings.included ? 1 : 0;
   let triggers: RecoveryTrigger[] = [];
   if (extended) {
     const advertised = metadata.available_triggers;
     if (typeof metadata.configurable !== "boolean" ||
         typeof metadata.plan_max_replays_per_event !== "number" ||
-        ![0,3,10].includes(metadata.plan_max_replays_per_event) ||
+        ![0,1,3,10].includes(metadata.plan_max_replays_per_event) ||
         !Array.isArray(advertised) || !advertised.every(validTrigger) ||
         new Set(advertised).size !== advertised.length) return null;
     configurable = metadata.configurable;
@@ -76,7 +78,7 @@ export function parseDashboardRecoverySettings(value: unknown): DashboardRecover
     triggers = advertised;
     if ((settings.included !== (planCap > 0)) ||
         (!configurable && triggers.length !== 0) ||
-        (configurable && (!settings.included || !settings.available ||
+        (configurable && (!settings.included || !settings.available || planCap === 1 ||
           !triggers.includes("successful_delivery") || triggers.includes("scheduled_sweeps") !== (planCap === 10)))) return null;
   }
   const destinations: DashboardRecoveryDestination[] = [];
@@ -89,7 +91,9 @@ export function parseDashboardRecoverySettings(value: unknown): DashboardRecover
         (!triggers.includes(supplied.trigger) || supplied.max_replays_per_event > planCap) :
         (supplied.trigger !== "successful_delivery" || supplied.max_replays_per_event !== 1))) return null;
       destinations.push({id,name,active,enabled,effective,trigger:supplied.trigger,max_replays_per_event:supplied.max_replays_per_event});
-    } else destinations.push({id,name,active,enabled,effective});
+    } else destinations.push({
+      id,name,active,enabled,effective,trigger:"successful_delivery",max_replays_per_event:settings.max_replays_per_event,
+    });
   }
   return {
     included: settings.included, available: settings.available,
