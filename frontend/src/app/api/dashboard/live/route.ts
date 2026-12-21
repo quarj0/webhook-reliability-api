@@ -1,7 +1,14 @@
+import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalogMetadata } from "@/lib/scoped-event-keys";
+import { sourceMetric } from "@/lib/source-inventory-metrics";
+import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
+import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
+import { parseDestinationMTLS } from "@/lib/destination-mtls";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
+import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { validateDestinationObservations } from "@/lib/destination-observability";
 
 const headers = { "Cache-Control": "private, no-store" };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -13,7 +20,9 @@ const failure = (status: number) => reply({ detail: status === 401 ? "Session ex
 async function read(token: string, path: string) {
   try {
     const response = await djangoFetch(path, { signal: AbortSignal.timeout(5000) }, token);
-    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1" };
+    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
+      pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
+        ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
   } catch { return { status: 503, data: null }; }
 }
 function productionProjects(value: unknown): Row[] | null {
@@ -49,6 +58,22 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
+  if (section === "throughput") {
+    const window = query.get("window");
+    if (!projectId || !uuid.test(projectId) || !isThroughputWindow(window) || query.size !== 3 ||
+      ["section", "project", "window"].some(k => query.getAll(k).length !== 1)) return failure(400);
+    const inventory = await read(token, "/control/v2/projects/?environment=production");
+    if (inventory.status !== 200) return failure(inventory.status);
+    const projects = productionProjects(inventory.data);
+    if (!projects) return failure(502);
+    if (!projects.some(p => p.id === projectId)) return failure(404);
+    const result = await read(token, "/control/v2/projects/" + projectId + "/delivery-throughput/?window=" + window);
+    if (result.status === 403 && record(result.data) && result.data.code === "PLAN_FEATURE_REQUIRED")
+      return reply({ detail: "This time range is unavailable on your current plan." }, 403);
+    if (result.status !== 200) return failure(result.status);
+    const snapshot = validateThroughput(result.data, projectId, window);
+    return snapshot ? reply(snapshot) : failure(502);
+  }
   if (section === "reference-routing") {
     const page=query.get("page")??"1";
     if(!projectId||!uuid.test(projectId)||!/^[1-9]\d{0,3}$/.test(page)||[...query.keys()].some(k=>!["section","project","page"].includes(k)||query.getAll(k).length!==1))return failure(400);
@@ -89,7 +114,7 @@ export async function GET(request: NextRequest) {
   const page = query.get("page");
   if ((page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
       !projectId || !uuid.test(projectId) || !section ||
-      !["overview", "billing", "logs", "destinations", "security", "sources", "routing"].includes(section) ||
+      !["overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings"].includes(section) ||
       query.getAll("section").length !== 1 || query.getAll("project").length !== 1 || query.size !== (page === null ? 2 : 3))
     return failure(400);
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
@@ -99,6 +124,12 @@ export async function GET(request: NextRequest) {
   if (!projects) return failure(502);
   if (!projects.some(p => p.id === projectId)) return failure(404);
   const root = "/control/v2/projects/" + projectId + "/";
+  if (section === "recovery-settings") {
+    const response = await read(token, root + "recovery-settings/");
+    if (response.status !== 200) return failure(response.status);
+    const policy = parseDashboardRecoverySettings(response.data);
+    return policy ? reply({project: projectId, policy}) : failure(502);
+  }
   if (section === "overview") {
     const [usage, response] = await Promise.all([
       read(token, root + "usage/"),
@@ -131,7 +162,7 @@ export async function GET(request: NextRequest) {
       canManage && keys.keyEdit === true && !!activeKey && supportsMethod(token, root + "api-keys/" + activeKey.id + "/", "PATCH"),
       canManage && !!anyKey && supportsMethod(token, root + "api-keys/" + anyKey.id + "/delete/", "POST"),
     ]);
-    return reply({ keys: list, catalog: catalog.status === 200 ? catalog.data : null, canManage, create, edit: !!edit, remove: !!remove });
+    return reply({ keys: list, catalog: catalog.status === 200 ? scopeCatalogMetadata(catalog.data) : null, canManage, create, edit: !!edit, remove: !!remove });
   }
   if (section === "sources" || section === "routing") {
     return ingressInventory(token, root, projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role))), page ?? "1");
@@ -146,15 +177,34 @@ export async function GET(request: NextRequest) {
         !(payload.previous === null || typeof payload.previous === "string")) return failure(502);
     const canManage = projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role)));
     const first = payload.results[0];
-    const [create, edit, remove, rotate] = await Promise.all([
+    const firstHTTP = payload.results.find(destination => destination.transport === "http");
+    // Polling has its own leased progress, not HTTP observations. Legacy unknown
+    // transport retains existing observability but never enables mTLS.
+    const ids = payload.results.filter(destination => destination.transport !== "polling").map(destination => destination.id);
+    // Destination inventory pages contain at most 50 rows. Do not accept
+    // arbitrary caller-chosen IDs for the observability fan-out.
+    const observationRequest = ids.length > 0 && ids.length <= 50 && new Set(ids).size === ids.length
+      ? read(token, root + "destinations/observability/?" +
+        new URLSearchParams(ids.map(id => ["destination", id])))
+      : Promise.resolve(null);
+    const canAdmin = projects.some(p => p.id === projectId && ["owner","admin"].includes(String(p.role)));
+    const [create, edit, remove, rotate, observed, mtls] = await Promise.all([
       canManage && supportsMethod(token, root + "destinations/", "POST"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "PATCH"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "DELETE"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/rotate-secret/", "POST"),
+      observationRequest,
+      canAdmin && firstHTTP ? read(token, root + "destinations/" + firstHTTP.id + "/mtls/") : null,
     ]);
-    return reply({ results: payload.results.map(destinationMetadata), count: payload.count,
+    if (observed?.status === 401 || mtls?.status === 401) return failure(401);
+    const observations = observed?.status === 200
+      ? validateDestinationObservations(observed.data, projectId, ids)
+      : null;
+    return reply({ results: payload.results.map(destination => ({
+      ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
+    })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate} });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
@@ -167,6 +217,7 @@ export async function POST(request: NextRequest) {
   if (!token) return failure(401);
   const body: unknown = await request.json().catch(() => null);
   if (record(body) && typeof body.key_action === "string") return keyMutation(token, body);
+  if (record(body) && body.recovery_action === "configure") return configureRecovery(token, body);
   if (record(body) && typeof body.destination_action === "string") return destinationMutation(token, body);
   if (record(body) && typeof body.ingress_action === "string") return ingressMutation(token, body);
   if (record(body) && typeof body.reference_action === "string") return referenceMutation(token,body);
@@ -227,7 +278,7 @@ async function keyMutation(token: string, body: Row) {
   const projectId = body.project_id;
   if (typeof projectId !== "string" || !uuid.test(projectId) ||
       !["create", "rotate", "revoke", "edit", "delete"].includes(String(action))) return failure(400);
-  const allowed = action === "create" ? ["key_action", "project_id", "name", "expires_days"] :
+  const allowed = action === "create" ? ["key_action", "project_id", "name", "expires_days", "scopes"] :
     ["key_action", "project_id", "key_id", ...(action === "edit" ? ["name", "expires_days"] : action === "delete" ? ["confirmation_name"] : [])];
   if (Object.keys(body).some(k => !allowed.includes(k))) return failure(400);
   const keyId = body.key_id;
@@ -250,6 +301,11 @@ async function keyMutation(token: string, body: Row) {
   if (!project) return failure(404);
   if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
   const root = "/control/v2/projects/" + projectId + "/api-keys/";
+  let expectedScopes: string[] | null = null;
+  if (action === "create" && "scopes" in body) {
+    expectedScopes = requestedEventScopes(body.scopes);
+    if (!expectedScopes) return failure(400);
+  }
   if (action !== "create") {
     const keys = await read(token, root);
     if (keys.status !== 200) return failure(keys.status);
@@ -258,7 +314,16 @@ async function keyMutation(token: string, body: Row) {
     if (!record(key)) return failure(404);
     if (action === "edit" && (keys.keyEdit !== true || key.is_active !== true || key.revoked_at || (typeof key.expires_at === "string" && Date.parse(key.expires_at) <= Date.now()))) return failure(409);
     if (action === "delete" && key.name !== body.confirmation_name) return failure(400);
-    if (action === "rotate" && key.scopes !== null) return reply({detail:"Only explicitly standard project keys can be rotated by this integration."}, 409);
+    if (action === "rotate" && key.scopes !== null) {
+      expectedScopes = requestedEventScopes(key.scopes);
+      if (!expectedScopes) return reply({detail:"These key scopes cannot be rotated."}, 409);
+    }
+  }
+  if (expectedScopes) {
+    const catalog = await read(token, root + "scopes/");
+    if (catalog.status !== 200) return failure(catalog.status);
+    if (!allowedEventScopes(expectedScopes, catalog.data))
+      return reply({detail:"The selected event permissions are not available for this project."}, 409);
   }
   const path = action === "create" ? root : root + keyId + (action === "rotate" ? "/rotate/" : action === "delete" ? "/delete/" : "/");
   const method = action === "revoke" ? "DELETE" : action === "edit" ? "PATCH" : "POST";
@@ -266,7 +331,8 @@ async function keyMutation(token: string, body: Row) {
   try {
     const response = await djangoFetch(path, {
       method, signal: AbortSignal.timeout(10000),
-      ...(action === "create" ? {body: JSON.stringify({name: (body.name as string).trim(), expires_days: body.expires_days})} :
+      ...(action === "create" ? {body: JSON.stringify({name: (body.name as string).trim(), expires_days: body.expires_days,
+        ...(expectedScopes ? {scopes: expectedScopes} : {})})} :
         action === "edit" ? {body: JSON.stringify({...(typeof body.name === "string" ? {name:body.name.trim()} : {}), ...(body.expires_days !== undefined ? {expires_days:body.expires_days} : {})})} :
         action === "rotate" || action === "delete" ? {body: "{}"} : {}),
     }, token);
@@ -280,7 +346,8 @@ async function keyMutation(token: string, body: Row) {
     const issued: unknown = await response.json();
     if (!record(issued) || typeof issued.key !== "string" || !issued.key ||
         !record(issued.api_key) || typeof issued.api_key.id !== "string" ||
-        !uuid.test(issued.api_key.id)) return failure(502);
+        !uuid.test(issued.api_key.id) || !issuedKeyMatches(expectedScopes, issued.api_key.scopes, issued.key))
+      return failure(502);
     // One-time response only; never forward arbitrary upstream fields.
     return reply({ key: issued.key, id: issued.api_key.id }, 201);
   } catch { return failure(503); }
@@ -288,10 +355,18 @@ async function keyMutation(token: string, body: Row) {
 
 function validDestination(value: unknown): value is Row & {id: string; name: string; url: string; is_active: boolean} {
   return record(value) && typeof value.id === "string" && uuid.test(value.id) &&
-    typeof value.name === "string" && typeof value.url === "string" && typeof value.is_active === "boolean";
+    typeof value.name === "string" && typeof value.url === "string" && typeof value.is_active === "boolean" &&
+    (value.transport === "polling"
+      ? value.url === "" && value.signing_protocol === null &&
+        value.auto_replay_available === false && value.auto_replay_enabled === false
+      : (value.transport === undefined || value.transport === "http") &&
+        (value.signing_protocol === undefined || value.signing_protocol === "hookstride_hmac" ||
+          value.signing_protocol === "standard_webhooks"));
 }
 function destinationMetadata(value: Row) {
   return { id: value.id, name: value.name, url: value.url, is_active: value.is_active,
+    transport: value.transport === "http" || value.transport === "polling" ? value.transport : null,
+    signing_protocol: value.transport === "polling" ? null : value.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
     auto_replay_available: value.auto_replay_available, auto_replay_enabled: value.auto_replay_enabled,
     created_at: value.created_at, updated_at: value.updated_at };
 }
@@ -302,13 +377,49 @@ function destinationUrl(value: unknown): value is string {
     return parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.hash;
   } catch { return false; }
 }
+async function configureRecovery(token: string, body: Row) {
+  const {project_id: projectId, destination_id: destinationId, trigger, max_replays_per_event: cap} = body;
+  if (Object.keys(body).some(k => !["recovery_action","project_id","destination_id","trigger","max_replays_per_event"].includes(k)) ||
+      typeof projectId !== "string" || !uuid.test(projectId) || typeof destinationId !== "string" ||
+      !uuid.test(destinationId) || (trigger !== "successful_delivery" && trigger !== "scheduled_sweeps") ||
+      typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1 || cap > 10) return failure(400);
+  const gate = await environmentGate(token);
+  if (gate) return gate;
+  const inventory = await read(token, "/control/v2/projects/?environment=production");
+  if (inventory.status !== 200) return failure(inventory.status);
+  const projects = productionProjects(inventory.data);
+  if (!projects) return failure(502);
+  const project = projects.find(p => p.id === projectId);
+  if (!project) return failure(404);
+  if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
+  const path = "/control/v2/projects/" + projectId + "/recovery-settings/";
+  const current = await read(token, path);
+  if (current.status !== 200) return failure(current.status);
+  const policy = parseDashboardRecoverySettings(current.data);
+  if (!policy) return failure(502);
+  const row = policy.destinations.find(d => d.id === destinationId);
+  if (!row) return failure(404);
+  if (!row.active || !row.enabled || !policy.configurable || !policy.available ||
+      !policy.available_triggers.includes(trigger) || cap > policy.plan_max_replays_per_event) return failure(403);
+  if (!await supportsMethod(token, path, "PATCH")) return failure(405);
+  try {
+    const response = await djangoFetch(path, {method:"PATCH", signal:AbortSignal.timeout(15000),
+      body:JSON.stringify({enabled:true,destination_id:destinationId,trigger,max_replays_per_event:cap})}, token);
+    if (response.status !== 200) return failure(response.status);
+    const updated = parseDashboardRecoverySettings(await response.json());
+    const saved = updated?.destinations.find(d => d.id === destinationId);
+    if (!saved || saved.trigger !== trigger || saved.max_replays_per_event !== cap || !saved.enabled) return failure(502);
+    return reply({project:projectId, policy:updated});
+  } catch { return failure(503); }
+}
+
 async function destinationMutation(token: string, body: Row) {
   const action = body.destination_action;
   const projectId = body.project_id;
   if (typeof projectId !== "string" || !uuid.test(projectId) ||
       !["create", "edit", "status", "auto_replay", "delete", "rotate"].includes(String(action))) return failure(400);
   const common = ["destination_action", "project_id"];
-  const allowed = action === "create" ? [...common, "name", "url"] :
+  const allowed = action === "create" ? [...common, "name", "url", "signing_protocol", "transport"] :
     [...common, "destination_id", ...(action === "edit" ? ["name", "url"] :
       action === "status" ? ["is_active"] : action === "auto_replay" ? ["auto_replay_enabled"] :
       action === "delete" ? ["confirmation_name"] : [])];
@@ -316,8 +427,16 @@ async function destinationMutation(token: string, body: Row) {
   const id = body.destination_id;
   if (action !== "create" && (typeof id !== "string" || !uuid.test(id))) return failure(400);
   if ((action === "create" || action === "edit") &&
-      (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120 || !destinationUrl(body.url)))
-    return reply({detail:"A name and valid HTTPS receiver URL are required."}, 400);
+      (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120))
+    return reply({detail:"A destination name is required."}, 400);
+  if (action === "create" && body.transport !== undefined && body.transport !== "http" && body.transport !== "polling")
+    return failure(400);
+  let polling = action === "create" && body.transport === "polling";
+  if (polling && ("url" in body || "signing_protocol" in body)) return failure(400);
+  if (action === "create" && !polling && !destinationUrl(body.url))
+    return reply({detail:"A valid HTTPS receiver URL is required."}, 400);
+  if (action === "create" && body.signing_protocol !== undefined &&
+      (body.signing_protocol !== "hookstride_hmac" && body.signing_protocol !== "standard_webhooks")) return failure(400);
   if (action === "status" && typeof body.is_active !== "boolean") return failure(400);
   if (action === "auto_replay" && typeof body.auto_replay_enabled !== "boolean") return failure(400);
   if (action === "delete" && typeof body.confirmation_name !== "string") return failure(400);
@@ -332,17 +451,33 @@ async function destinationMutation(token: string, body: Row) {
   if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
   const root = "/control/v2/projects/" + projectId + "/destinations/";
   const detail = root + id + "/";
+  let standard = body.signing_protocol === "standard_webhooks";
+  if (action === "create" && (standard || polling)) {
+    const available = await read(token, root);
+    if (available.status !== 200) return failure(available.status);
+    if (standard && available.standardWebhooks !== true) return reply({detail:"Standard Webhooks is unavailable for this project."}, 409);
+    if (polling && !available.pollingGroupLimit) return reply({detail:"Polling Streams are unavailable for this project."}, 409);
+  }
   if (action !== "create") {
     const existing = await read(token, detail);
     if (existing.status !== 200) return failure(existing.status);
     if (!validDestination(existing.data) || existing.data.id !== id) return failure(502);
+    standard = existing.data.signing_protocol === "standard_webhooks";
+    polling = existing.data.transport === "polling";
+    if (polling && ["rotate","auto_replay","delete"].includes(String(action)))
+      return reply({detail:"Use polling consumer management or pause this stream to preserve history."}, 409);
+    if (action === "edit" && (polling ? "url" in body : !destinationUrl(body.url))) return failure(400);
     if (action === "delete" && body.confirmation_name !== existing.data.name) return failure(400);
     if (action === "auto_replay" && existing.data.auto_replay_available !== true) return reply({detail:"Automatic replay is unavailable for this destination."}, 409);
   }
   const path = action === "create" ? root : action === "rotate" ? detail + "rotate-secret/" : detail;
   const method = action === "create" || action === "rotate" ? "POST" : action === "delete" ? "DELETE" : "PATCH";
   if (!await supportsMethod(token, path, method)) return failure(405);
-  const payload = action === "create" || action === "edit" ? {name: (body.name as string).trim(), url: body.url} :
+  const payload = action === "create" || action === "edit" ? {
+    name: (body.name as string).trim(),
+    ...(polling ? (action === "create" ? {transport:"polling"} : {}) : {url:body.url}),
+    ...(action === "create" && standard ? {signing_protocol:"standard_webhooks"} : {}),
+  } :
     action === "status" ? {is_active: body.is_active} : action === "auto_replay" ? {auto_replay_enabled: body.auto_replay_enabled} : {};
   try {
     const response = await djangoFetch(path, {method, signal: AbortSignal.timeout(15000),
@@ -354,12 +489,19 @@ async function destinationMutation(token: string, body: Row) {
     if (response.status !== (action === "create" ? 201 : 200)) return failure(response.status);
     const data: unknown = await response.json();
     if (action === "create") {
-      if (!record(data) || !validDestination(data.destination) ||
-          typeof data.signing_secret !== "string" || !data.signing_secret) return failure(502);
+      if (polling) {
+        if (!record(data) || !validDestination(data.destination) || data.destination.transport !== "polling" ||
+            "signing_secret" in data) return failure(502);
+        return reply({destination:destinationMetadata(data.destination)},201);
+      }
+      if (!record(data) || !validDestination(data.destination) || data.destination.transport === "polling" ||
+          typeof data.signing_secret !== "string" || !data.signing_secret ||
+          (standard && (data.destination.signing_protocol !== "standard_webhooks" || !data.signing_secret.startsWith("whsec_"))) ||
+          (!standard && data.destination.signing_protocol === "standard_webhooks")) return failure(502);
       return reply({destination: destinationMetadata(data.destination), signing_secret: data.signing_secret}, 201);
     }
     if (action === "rotate") {
-      if (!record(data) || data.endpoint !== id || typeof data.signing_secret !== "string" || !data.signing_secret) return failure(502);
+      if (!record(data) || data.endpoint !== id || typeof data.signing_secret !== "string" || !data.signing_secret || (standard && !data.signing_secret.startsWith("whsec_"))) return failure(502);
       return reply({id, signing_secret: data.signing_secret});
     }
     if (!validDestination(data) || data.id !== id) return failure(502);
@@ -368,6 +510,10 @@ async function destinationMutation(token: string, body: Row) {
 }
 
 const providers = ["custom", "paystack", "github", "stripe", "shopify"];
+const managedIngestPath = "/ingest/v2/<source_id>/";
+function advertisedManagedProviders(inventory: Row) {
+  return inventory.ingest_path === managedIngestPath ? managedSourceSetup(inventory.native_setup_providers) : [];
+}
 function validSource(v: unknown): v is Row & {id:string; name:string; provider:string; routing:string; is_active:boolean} {
   return record(v) && typeof v.id === "string" && uuid.test(v.id) && typeof v.name === "string" &&
     typeof v.provider === "string" && typeof v.routing === "string" && typeof v.is_active === "boolean";
@@ -384,11 +530,13 @@ function sourceMetadata(source: Row, path: unknown) {
   const origin = source.runtime === "go" ? secureOrigin(source.ingest_origin) :
     secureOrigin(process.env.HOOKSTRIDE_BACKEND_ORIGIN);
   // Never invent a public endpoint from preview data or from an unrecognized path.
-  const ingestUrl = origin && path === "/ingest/v2/<source_id>/" && typeof source.id === "string" && uuid.test(source.id)
+  const ingestUrl = origin && path === managedIngestPath && typeof source.id === "string" && uuid.test(source.id)
     ? origin + "/ingest/v2/" + source.id + "/" : null;
   return {id:source.id,name:source.name,provider:source.provider,routing:source.routing,is_active:source.is_active,
     advanced_conditions:source.advanced_conditions === true,reference_path:source.reference_path,created_at:source.created_at,
-    runtime:source.runtime,ingest_url:ingestUrl};
+    runtime:source.runtime,ingest_url:ingestUrl,
+    accepted_24h:sourceMetric(source.accepted_24h),
+    connected_destinations:sourceMetric(source.connected_destinations)};
 }
 function validRoute(v: unknown): v is Row {
   return record(v) && [v.id,v.source,v.endpoint].every(id=>typeof id === "string" && uuid.test(id)) &&
@@ -421,6 +569,8 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
   return reply({sources:sourceList,routes:routeList,destinations:d.results.map(destinationMetadata),
     destinationPage:Number(page),hasNext:d.next!==null,hasPrevious:d.previous!==null,
     shopifyAvailable:!!secureOrigin(a.shopify_ingest_origin),
+    nativeSetupProviders:createSource ? advertisedManagedProviders(a) : [],
+    customSetupAvailable:createSource && a.go_custom_enabled === true && a.ingest_path === managedIngestPath,
     capabilities:{createSource,createRoute,createConditions,renameSource,updateSecret:canManage}});
 }
 function shortString(v:unknown, max:number): v is string {
@@ -451,14 +601,16 @@ async function ingressMutation(token:string, body:Row) {
     action==="rename_source"?[...common,"source_id","name"]:
     [...common,"source_id","destination_id","event_pattern",...(action==="create_condition_route"?["conditions"]:[])];
   if(Object.keys(body).some(k=>!allowed.includes(k)))return failure(400);
+  const managedCreate=action==="create_source" && isManagedSourceProvider(body.provider);
+  const customCreate=action==="create_source" && body.provider==="custom";
   if(action==="create_source"){
-    if(!shortString(body.name,120)||typeof body.provider!=="string"||!providers.includes(body.provider))return failure(400);
+    if(!shortString(body.name,120)||typeof body.provider!=="string"||(!providers.includes(body.provider)&&!managedCreate))return failure(400);
     if(body.provider==="custom" && body.signing_secret!==undefined)return failure(400);
     if(body.provider!=="custom" && body.provider!=="stripe" && !shortString(body.signing_secret,255))return failure(400);
     if(body.signing_secret!==undefined && !shortString(body.signing_secret,255))return failure(400);
-    if(body.provider==="stripe" && body.signing_secret!==undefined && !String(body.signing_secret).startsWith("whsec_"))return failure(400);
+    if(["stripe","standard_webhooks"].includes(String(body.provider)) && body.signing_secret!==undefined && !String(body.signing_secret).startsWith("whsec_"))return failure(400);
     if(body.default_destination!==undefined && (typeof body.default_destination!=="string"||!uuid.test(body.default_destination)))return failure(400);
-    if(body.provider==="shopify" && !body.default_destination)return failure(400);
+    if((body.provider==="shopify" || managedCreate || customCreate) && !body.default_destination)return failure(400);
   } else {
     if(typeof body.source_id!=="string"||!uuid.test(body.source_id))return failure(400);
     if(action==="provider_secret" && !shortString(body.signing_secret,255))return failure(400);
@@ -482,8 +634,10 @@ async function ingressMutation(token:string, body:Row) {
   if(!record(result.data)||!Array.isArray(result.data.sources)||!result.data.sources.every(validSource))return failure(502);
   const source=result.data.sources.find(v=>v.id===body.source_id);
   if(action!=="create_source"&&!source)return failure(404);
+  if(managedCreate && !advertisedManagedProviders(result.data).includes(String(body.provider)))return failure(409);
+  if(customCreate && (result.data.go_custom_enabled !== true || result.data.ingest_path !== managedIngestPath))return failure(409);
   if(action==="create_source"&&body.provider==="shopify"&&!secureOrigin(result.data.shopify_ingest_origin))return failure(409);
-  if(action==="provider_secret"&&(!source||source.provider==="custom"||(source.provider==="stripe"&&!String(body.signing_secret).startsWith("whsec_"))))return failure(400);
+  if(action==="provider_secret"&&(!source||source.provider==="custom"||(["stripe","standard_webhooks"].includes(String(source.provider))&&!String(body.signing_secret).startsWith("whsec_"))))return failure(400);
   if((action==="create_route"||action==="create_condition_route")&&
     (!source||source.routing!=="rules"||source.is_active!==true||
       (source.provider==="shopify"&&!["*","shopify.event"].includes(String(body.event_pattern)))||
@@ -517,7 +671,11 @@ async function ingressMutation(token:string, body:Row) {
     if(action==="create_source"){
       if(!validSource(data)||data.provider!==body.provider)return failure(502);
       if(data.provider==="custom"&&(typeof data.signing_secret!=="string"||!data.signing_secret))return failure(502);
-      return reply({source:sourceMetadata(data,result.data.ingest_path),...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
+      const metadata=sourceMetadata(data,result.data.ingest_path);
+      if((managedCreate || customCreate) && (metadata.runtime!=="go" || metadata.routing!=="rules" || metadata.is_active!==true || !metadata.ingest_url ||
+        !validRoute(data.default_route) || data.default_route.source!==data.id || data.default_route.endpoint!==body.default_destination ||
+        data.default_route.event_pattern!=="*" || data.default_route.is_active!==true))return failure(502);
+      return reply({source:metadata,...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
     }
     if(action==="create_condition_route" && !validConditions(data.conditions)) return failure(502);
     return reply({id:data.id},201);

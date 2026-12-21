@@ -1,4 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
+import { NATIVE_SOURCE_GROUPS } from "../../src/components/new-dashboard/native-source-catalog";
+
+test.use({ baseURL: 'http://127.0.0.1:3214' });
+
+const sourceCatalogPath = '/api/public-source-catalog';
+const isCatalogRead = (request: import('@playwright/test').Request) =>
+  request.method() === 'GET' && new URL(request.url()).pathname === sourceCatalogPath;
+
 import { INITIAL_ENDPOINTS, INITIAL_PROJECTS } from "../../src/components/new-dashboard/dashboard-preview-data";
 
 const screens = [
@@ -98,7 +106,7 @@ for (const [name, viewport, mobile] of responsiveViewports) {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/api/**', async route => {
-      legacyRequests.push(route.request().url());
+      if (!isCatalogRead(route.request())) legacyRequests.push(route.request().url());
       await route.abort();
     });
     await page.goto('/dashboard');
@@ -120,7 +128,7 @@ for (const [name, viewport, mobile] of responsiveViewports) {
 test('testing resources remain isolated by project and environment', async ({ page }) => {
   await page.setViewportSize({width:1366,height:768});
   const requests: string[] = [];
-  await page.route('**/api/**', async route => { requests.push(route.request().url()); await route.abort(); });
+  await page.route('**/api/**', async route => { if (!isCatalogRead(route.request())) requests.push(route.request().url()); await route.abort(); });
   await page.goto('/dashboard');
   await navigate(page, 'Inbound Sources');
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (4)', exact:true})).toBeVisible();
@@ -141,7 +149,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
 });
 
 test('project IDs and masked preview signing secrets can be copied without revealing or rotating',async({page,context})=>{
-  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3214'});
   await page.setViewportSize({width:390,height:844});
   await page.goto('/dashboard');
   await navigate(page,'Projects',true);
@@ -168,7 +176,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await dialog.getByLabel('Key Name').fill('Preview worker');
   await dialog.getByRole('button',{name:/Permissions \(Scopes\)/}).click();
   await dialog.getByRole('textbox',{name:'Search permissions'}).fill('replay');
-  await dialog.getByRole('checkbox',{name:/replay:execute/}).check();
+  await dialog.getByRole('checkbox',{name:/events:replay/}).check();
   await dialog.getByRole('button',{name:'Done',exact:true}).click();
   await dialog.getByLabel('Expiration',{exact:true}).selectOption('never');
   await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
@@ -178,7 +186,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await page.getByRole('button',{name:'Dismiss secret banner'}).click();
   await expect(secret).toHaveCount(0);
   const row=page.getByRole('row').filter({hasText:'Preview worker'});
-  await expect(row).toContainText('replay:execute');
+  await expect(row).toContainText('Replay failed or historical events');
   await expect(row).toContainText('No expiration');
   await row.getByRole('button',{name:'Rotate'}).click();
   await page.getByRole('button',{name:'Confirm Rotation'}).click();
@@ -528,12 +536,12 @@ test('quota usage is shared across projects but not environments', async ({page}
 });
 
 for (const [name, viewport, mobile] of responsiveViewports) {
-  test('production '+name+': all screens render independently without network requests', async ({page}) => {
+  test('production '+name+': all screens render independently without live resource requests', async ({page}) => {
     await page.setViewportSize(viewport);
     const errors:string[]=[];
     const requests:string[]=[];
     page.on('pageerror',error=>errors.push(error.message));
-    await page.route('**/api/**',async route=>{requests.push(route.request().url());await route.abort();});
+    await page.route('**/api/**',async route=>{if (!isCatalogRead(route.request())) requests.push(route.request().url());await route.abort();});
     await page.goto('/dashboard');
     if(mobile)await page.getByRole('button',{name:'Open navigation menu',exact:true}).click();
     await page.getByRole('button',{name:'Production',exact:true}).click();
@@ -658,36 +666,39 @@ test('the sign-out icon replaces the email and exits preview without a logout re
   expect(signOuts).toEqual([]);
 });
 
-test('Testing catalog includes every planned native provider without live requests', async ({page}) => {
-  const providers = [
-    'Stripe', 'Paystack', 'PayPal', 'Paddle', 'Flutterwave', 'Adyen',
-    'Shopify', 'WooCommerce', 'BigCommerce', 'Medusa',
-    'GitHub', 'GitLab', 'Linear', 'Vercel', 'Sentry', 'GitBucket',
-    'Twilio', 'Slack', 'Resend', 'Postmark',
-    'HubSpot', 'Salesforce', 'Intercom', 'Clerk', 'Auth0', 'Custom HMAC',
-  ];
-  const groups = ['Payments', 'E-commerce', 'DevOps', 'Messaging', 'CRM', 'Auth', 'Custom'];
+test('Testing falls back to the bundled 102-source catalog without live writes', async ({page}) => {
+  const native = NATIVE_SOURCE_GROUPS.flatMap(group => group.providers.map(([slug,name]) => ({slug,name})));
+  expect(new Set(native.map(({slug}) => slug)).size).toBe(102);
+  const providers = [...native.map(({name}) => name), 'Medusa Store (demo)'];
+  const groups = [...NATIVE_SOURCE_GROUPS.map(group => group.label), 'Additional simulations'];
   const requests: string[] = [];
-  await page.route('**/api/**', async route => { requests.push(route.request().url()); await route.abort(); });
+  await page.route('**/api/**', async route => { if (!isCatalogRead(route.request())) requests.push(route.request().url()); await route.abort(); });
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');
   await navigate(page, 'Inbound Sources');
   await page.getByRole('button',{name:'New Source', exact:true}).click();
-  await page.getByRole('button',{name:'Provider / Verification Scheme'}).click();
-  const sourceProviders = page.getByRole('listbox',{name:'Provider / Verification Scheme'});
+  await page.getByRole('button',{name:'Provider'}).click();
+  const sourceProviders = page.getByRole('listbox',{name:'Provider'});
   expect(await sourceProviders.getByRole('option').evaluateAll(options =>
     options.map(option => (option as HTMLButtonElement).value))).toEqual(providers);
   expect(await sourceProviders.getByRole('group').evaluateAll(items =>
     items.map(item => item.getAttribute('aria-label')))).toEqual(groups);
-  await sourceProviders.getByRole('option',{name:/^Flutterwave /}).click();
+  await expect(sourceProviders.getByRole('option',{name:'Flutterwave',exact:true})).toHaveCount(1);
+  await expect(sourceProviders.getByRole('option',{name:'Razorpay',exact:true})).toHaveCount(1);
+  for (const name of ['Checkout.com', 'Sumsub', 'GitBucket', 'Medusa Cloud', 'Medusa Store', 'Meta', 'WhatsApp Business']) {
+    await expect(sourceProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
+  }
+  await sourceProviders.getByRole('option',{name:'Flutterwave',exact:true}).click();
+  await expect(page.getByText('Simulated in Testing. See the Source Catalog for verification details.')).toBeVisible();
   await page.getByLabel('Source Display Name').fill('Flutterwave sandbox source');
   await page.getByRole('button',{name:'Provision Source URL'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
-  await expect(page.getByText('Simulated verification',{exact:true})).toBeVisible();
+  await expect(page.getByRole('row').filter({hasText:'Flutterwave sandbox source'})).toContainText('Verif-Hash');
   await page.getByRole('button',{name:'Add 104 Sample Sources'}).click();
-  for (const provider of providers) {
-    await expect(page.getByRole('button',{name:new RegExp('^' + provider + ' \\([0-9]+\\)$')})).toHaveCount(1);
-  }
+  const providerFilterLabels = await page.getByRole('button').evaluateAll(buttons => buttons.map(button => button.textContent?.trim() ?? ''));
+  const providerFilters = new Set(providerFilterLabels.map(label => label.replace(/ \([0-9]+\)$/, '')));
+  const display = { 'Medusa Store (demo)': 'Medusa Store', 'Meta (Facebook / Instagram / Messenger)': 'Meta', 'WhatsApp Business (Meta)': 'WhatsApp Business' };
+  expect(providers.filter(provider => !providerFilters.has(display[provider as keyof typeof display] ?? provider))).toEqual([]);
   await page.getByRole('button',{name:'Remove Sample Sources'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
 
@@ -697,11 +708,107 @@ test('Testing catalog includes every planned native provider without live reques
   const studioProviders = page.getByRole('listbox',{name:'Originating Source'});
   expect(await studioProviders.getByRole('option').evaluateAll(options =>
     options.map(option => (option as HTMLButtonElement).value))).toEqual([...providers, 'Internal']);
-  await studioProviders.getByRole('option',{name:'Auth0',exact:true}).click();
-  await expect(studioProvider).toHaveText('Auth0');
+  for (const name of ['Medusa Store', 'Meta', 'WhatsApp Business']) await expect(studioProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
+  await studioProviders.getByRole('option',{name:'Medusa Cloud',exact:true}).click();
+  await expect(studioProvider).toHaveText('Medusa Cloud');
+  await expect(page.getByText('No network delivery or provider signature verification takes place in this simulation.')).toBeVisible();
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
   expect(requests).toEqual([]);
+});
+
+test('Production preview offers a searchable read-only source catalog', async ({page}) => {
+  await page.setViewportSize({width:390,height:680});
+  const writes:string[] = [];
+  await page.route('**/api/**', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/dashboard?mode=production&section=projects');
+  await page.getByRole('button',{name:'New Project',exact:true}).click();
+  await page.getByPlaceholder('e.g. Checkout Core EU').fill('Catalog Preview');
+  await page.getByRole('button',{name:'Provision Project'}).click();
+  await navigate(page,'Inbound Sources',true);
+  const catalogButton = page.getByRole('button',{name:'Source Catalog'});
+  await catalogButton.click();
+  const catalog = page.getByRole('dialog',{name:'Incoming Source Catalog'});
+  await expect(catalog.getByRole('listitem')).toHaveCount(102);
+  await catalog.getByRole('searchbox').fill('Razorpay');
+  await expect(catalog.getByRole('listitem')).toHaveCount(1);
+  await expect(catalog.getByRole('listitem')).toContainText('Not available');
+  await catalog.getByRole('searchbox').fill('Shopify');
+  await expect(catalog.getByRole('listitem')).toHaveCount(1);
+  await expect(catalog.getByRole('listitem')).toContainText('Project-dependent');
+  await page.keyboard.press('Escape');
+  await expect(catalogButton).toBeFocused();
+  await expect(page.getByRole('button',{name:'New Source',exact:true})).toBeDisabled();
+  expect(writes).toEqual([]);
+});
+
+test('both modes discover providers from the backend catalog without enabling live setup', async ({page}) => {
+  const writes: string[] = [];
+  const catalogMethods: string[] = [];
+  let useMalformedCatalog = false;
+  await page.route('**/api/**', route => {
+    if (isCatalogRead(route.request())) {
+      catalogMethods.push(route.request().method());
+      return route.fulfill({json: useMalformedCatalog ? {sources: [{slug: 'new_provider'}]} : {sources: [{
+        slug: 'new_provider', display_name: 'New Provider', category: 'new_category',
+        scheme: 'shared_secret_header', signature_header: 'X-New-Signature', verified: true,
+      }, {
+        slug: 'medusa_cloud', display_name: 'Medusa', category: 'commerce',
+        scheme: 'shared_secret_header', signature_header: 'X-Fake-Medusa-Header', verified: true,
+      }, {
+        slug: 'gitbucket', display_name: 'GitBucket Server', category: 'developer',
+        scheme: 'shared_secret_header', signature_header: 'X-Fake-GitBucket-Header', verified: true,
+      }]}});
+    }
+    if (route.request().method() !== 'GET') writes.push(route.request().url());
+    return route.abort();
+  });
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard?mode=testing&section=sources');
+  await page.getByRole('button',{name:'New Source',exact:true}).click();
+  await page.getByRole('button',{name:'Provider'}).click();
+  const choices = page.getByRole('listbox',{name:'Provider'});
+  await expect(choices.getByRole('option',{name:'New Provider', exact:true})).toBeVisible();
+  await expect(choices.getByRole('option',{name:'Medusa Cloud', exact:true})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:'Medusa Store', exact:true})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:'GitBucket', exact:true})).toBeVisible();
+  await expect(choices.getByRole('option',{name:/X-New-Signature|X-Fake-/})).toHaveCount(0);
+  await expect(choices.getByRole('option',{name:/Razorpay/})).toHaveCount(0);
+  await choices.getByRole('option',{name:/New Provider/}).click();
+  await page.getByLabel('Source Display Name').fill('Automatically discovered');
+  await page.getByRole('button',{name:'Provision Source URL'}).click();
+  await expect(page.getByRole('row').filter({hasText:'Automatically discovered'})).toContainText('X-New-Signature');
+  await navigate(page,'Test Webhook Studio');
+  await page.getByRole('button',{name:'Originating Source'}).click();
+  await expect(page.getByRole('option',{name:'New Provider',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:'Medusa Cloud',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:'Medusa Store',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
+
+  await page.goto('/dashboard?mode=production&section=projects');
+  await page.getByRole('button',{name:'New Project',exact:true}).click();
+  await page.getByPlaceholder('e.g. Checkout Core EU').fill('Catalog Preview');
+  await page.getByRole('button',{name:'Provision Project'}).click();
+  await navigate(page,'Inbound Sources');
+  await page.getByRole('button',{name:'Source Catalog'}).click();
+  const dialog = page.getByRole('dialog',{name:'Incoming Source Catalog'});
+  await expect(dialog.getByRole('listitem')).toHaveCount(3);
+  await expect(dialog.getByRole('listitem').filter({hasText:'New Provider'})).toContainText('X-New-Signature');
+  await expect(dialog.getByRole('listitem').filter({hasText:'Medusa Cloud'})).toContainText('Not available');
+  await expect(dialog.getByRole('listitem').filter({hasText:'GitBucket'})).toContainText('Not available');
+  await expect(page.getByRole('button',{name:'New Source',exact:true})).toBeDisabled();
+
+  useMalformedCatalog = true;
+  await page.reload();
+  await page.getByRole('button',{name:'Source Catalog'}).click();
+  await expect(dialog.getByRole('listitem')).toHaveCount(102);
+  await expect(dialog.getByText(/Showing the bundled catalog/)).toBeVisible();
+  expect(catalogMethods.length).toBeGreaterThanOrEqual(3);
+  expect(writes).toEqual([]);
 });
 
 for (const viewport of [{width:1366,height:647},{width:390,height:680},{width:320,height:480}]) {
@@ -736,17 +843,17 @@ for (const viewport of [{width:1366,height:647},{width:390,height:680},{width:32
 
     await navigate(page,'Inbound Sources',viewport.width<1024);
     await page.getByRole('button',{name:'New Source',exact:true}).click();
-    const provider=page.getByRole('button',{name:'Provider / Verification Scheme'});
+    const provider=page.getByRole('button',{name:'Provider'});
     await provider.click();
-    await compactMenu('Provider / Verification Scheme');
+    await compactMenu('Provider');
     await page.keyboard.press('Escape');
     await expect(provider).toBeFocused();
     await expect(page.getByRole('listbox')).toHaveCount(0);
     await provider.press('ArrowDown');
     await page.keyboard.type('clerk');
-    await expect(page.getByRole('option',{name:/^Clerk /})).toBeFocused();
+    await expect(page.getByRole('option',{name:"Clerk", exact:true})).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(provider).toHaveText(/^Clerk /);
+    await expect(provider).toHaveText("Clerk");
     await provider.press('ArrowDown');
     await page.keyboard.press('Tab');
     await expect(page.getByLabel('Source Display Name')).toBeFocused();
@@ -892,4 +999,29 @@ test('refresh restores the dashboard section and mode without a soft-switch relo
   await page.goto('/dashboard?mode=unknown&section=__proto__');
   await expect(page.getByRole('button',{name:'Open navigation menu for Testing',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Delivery Overview & Telemetry',exact:true})).toBeVisible();
+});
+
+
+test('preview full project permission is explicit and mutually exclusive with granular selection', async ({page}) => {
+  await page.goto('/dashboard');
+  await navigate(page,'API Keys & Security');
+  await page.getByRole('button',{name:'Create API Key'}).click();
+  const dialog=page.getByRole('dialog',{name:'Create Scoped API Key'});
+  await dialog.getByLabel('Key Name').fill('Full access preview');
+  await expect(dialog.getByRole('button',{name:'Generate Secret Key'})).toBeDisabled();
+  await dialog.getByRole('button',{name:/Permissions \(Scopes\)/}).click();
+  const full=dialog.getByRole('checkbox',{name:/Full project access/});
+  await full.check();
+  await expect(full).toBeChecked();
+  await dialog.getByRole('textbox',{name:'Search permissions'}).fill('send webhook');
+  await dialog.getByRole('checkbox',{name:/events:write/}).check();
+  await dialog.getByRole('textbox',{name:'Search permissions'}).clear();
+  await expect(full).not.toBeChecked();
+  await full.check();
+  await expect(dialog.getByRole('checkbox',{name:/events:write/})).not.toBeChecked();
+  await dialog.getByRole('button',{name:'Done',exact:true}).click();
+  await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
+  const row=page.getByRole('row').filter({hasText:'Full access preview'});
+  await expect(row).toContainText('Full project access');
+  await expect(row).not.toContainText('Send webhook events');
 });

@@ -91,12 +91,34 @@ export function useDestinationActions({
   const handleUpdateEndpointAutoReplay = async (epId, patch) => {
     if (live) {
       const ep = endpoints.find((x) => x.id === epId);
-      if (
-        !canDestination("edit") ||
-        !ep?.autoReplayAvailable ||
-        Object.keys(patch).join(",") !== "enabled"
-      )
+      if (!canDestination("edit") || !ep?.autoReplayAvailable) return;
+      const fields = Object.keys(patch);
+      if (fields.length >= 1 && fields.length <= 2 && fields.every(field => field === "mode" || field === "maxAttempts")) {
+        const policy = ep.autoReplay;
+        if (!policy?.configurable || destinationWriteRef.current || !activeProjectId) return;
+        const mode = patch.mode ?? policy.mode;
+        const cap = patch.maxAttempts ?? policy.maxAttempts;
+        if (!policy.availableModes.includes(mode) || !Number.isSafeInteger(cap) ||
+            cap < 1 || cap > policy.planMaxAttempts) {
+          triggerToast("Invalid recovery policy", "Choose the permitted trigger and replay cap.");
+          return;
+        }
+        destinationWriteRef.current = true;
+        setLiveDestinationBusy(true);
+        try {
+          await liveRequest("/api/dashboard/live", {method:"POST", body:JSON.stringify({
+            recovery_action:"configure",project_id:activeProjectId,destination_id:epId,
+            trigger:mode === "scheduled" ? "scheduled_sweeps" : "successful_delivery",
+            max_replays_per_event:cap,
+          })});
+          if (activeScopeRef.current !== scope) throw Error("Project selection changed. The backend accepted the operation.");
+          liveResources.refresh();
+          triggerToast("Auto-Replay policy saved", "Effective after runtime confirmation.");
+        } catch (e) { triggerToast("Update failed", e.message); }
+        finally { destinationWriteRef.current=false; setLiveDestinationBusy(false); }
         return;
+      }
+      if (fields.join(",") !== "enabled") return;
       try {
         await mutateDestination("auto_replay", {
           destination_id: epId,
@@ -166,6 +188,20 @@ export function useDestinationActions({
 
   const handleCreateDestination = async (e) => {
     e.preventDefault();
+    const method = new FormData(e.currentTarget).get("delivery-method");
+    if (method === "polling") {
+      if (!live || !canDestination("pollingCreate") || !newDestName.trim()) return;
+      try {
+        await mutateDestination("create", {name:newDestName.trim(),transport:"polling"});
+        setNewDestName("");
+        setNewDestUrl("");
+        setShowAddDestModal(false);
+        triggerToast("Polling Stream Registered", "Consumer management becomes available after stream configuration is published.");
+      } catch (error) {
+        triggerToast("Destination creation failed", error.message);
+      }
+      return;
+    }
     if (!newDestName.trim() || !newDestUrl.trim()) return;
     try {
       const url = new URL(newDestUrl.trim());
@@ -180,10 +216,13 @@ export function useDestinationActions({
     }
     if (live) {
       if (!canDestination("create")) return;
+      const standard = new FormData(e.currentTarget).get("signing_protocol") === "standard_webhooks";
+      if (standard && !canDestination("standardWebhooks")) return;
       try {
         const result = await mutateDestination("create", {
           name: newDestName.trim(),
           url: newDestUrl.trim(),
+          ...(standard ? { signing_protocol: "standard_webhooks" } : {}),
         });
         if (
           typeof result?.signing_secret === "string" &&

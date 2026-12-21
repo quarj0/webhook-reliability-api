@@ -8,8 +8,11 @@ const methods = [
   { id: 'polling', label: 'Polling Stream' },
 ] as const;
 
-export function DestinationRegistrationDialog({ children, canCreate, onClose, onCreate }: {
+export function DestinationRegistrationDialog({ children, pollingFields, capacityNotice, pollingAvailable = false, canCreate, onClose, onCreate }: {
   children: ReactNode;
+  pollingFields?: ReactNode;
+  capacityNotice?: ReactNode;
+  pollingAvailable?: boolean;
   canCreate: boolean;
   onClose: () => void;
   onCreate: FormEventHandler<HTMLFormElement>;
@@ -25,7 +28,7 @@ export function DestinationRegistrationDialog({ children, canCreate, onClose, on
         aria-label="Register Outbound Destination"
         className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
         onSubmit={(event) => {
-          if (polling || !canCreate) {
+          if ((polling && !pollingAvailable) || !canCreate) {
             event.preventDefault();
             return;
           }
@@ -49,23 +52,31 @@ export function DestinationRegistrationDialog({ children, canCreate, onClose, on
                   className="size-3.5 shrink-0 accent-indigo-500"
                 />
                 <span>{label}</span>
-                {id === 'polling' && <span id="polling-availability" className="ml-auto text-[10px] text-zinc-400">Unavailable</span>}
+                {id === 'polling' && <span id="polling-availability" className="ml-auto text-[10px] text-zinc-400">{pollingAvailable ? "Available" : "Unavailable"}</span>}
               </label>
             ))}
           </div>
         </fieldset>
-        {polling ? (
+        {polling ? pollingAvailable ? (
+          <div className="space-y-3">
+            {pollingFields}
+            <p className="text-xs text-zinc-400">
+              Your workers claim leased batches over HTTPS using consumer credentials. A default consumer group will be created when the stream is ready.
+            </p>
+          </div>
+        ) : (
           <div role="status" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 text-xs text-zinc-300 space-y-1.5">
             <p className="font-medium text-zinc-100">Polling Streams aren’t available yet.</p>
             <p>Your workers will pull events over HTTPS. No public receiver URL needed.</p>
             <p>Hookstride will create a default consumer group and manage delivery settings.</p>
           </div>
         ) : children}
+        {capacityNotice}
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg bg-zinc-900 text-xs text-zinc-400 cursor-pointer">
             Cancel
           </button>
-          <button type="submit" disabled={polling || !canCreate}
+          <button type="submit" disabled={(polling && !pollingAvailable) || !canCreate}
             className="px-4 py-1.5 rounded-lg bg-indigo-600 enabled:hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           >
             Create Destination

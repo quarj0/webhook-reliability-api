@@ -2,14 +2,16 @@
 // @ts-nocheck
 'use client';
 
+import { PlanUpgradeNotice } from "./plan-upgrade";
+import { sourceProviderDisplayName } from './native-source-catalog';
 import { ShieldAlert, X } from 'lucide-react';
 import { CompactSelect } from './compact-select';
 import { DestinationRegistrationDialog } from './destination-registration-dialog';
 import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
-import { PREVIEW_PROVIDER_GROUPS, previewVerification } from './preview-providers';
 
 export function DashboardOverlays({
+  previewProviders,
   activeEnvironment, canCreateLive, canDestination,
   selectedEvent, copiedId, copyToClipboard, handleReplayEvent, setSelectedEventId, live,
   memberToRemove, setMemberToRemove, setTeamMembers, resourceEdit, scope, liveSourceBusy,
@@ -23,7 +25,7 @@ export function DashboardOverlays({
   handleCreateProject, projectSaving, setShowCreateProjectModal, newProjectName,
   setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount, accountBusy, authenticated,
   setShowDeleteAccountModal, deleteAccountConfirmText, setDeleteAccountConfirmText,
-  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
+  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug, destinationCapacityFeature,
   setDeleteConfirmSlug,
 }) {
   return (
@@ -155,17 +157,18 @@ export function DashboardOverlays({
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-400 block mb-1">
-                  Provider / Verification Scheme
+                  Provider
                 </label>
                 <CompactSelect
-                  label="Provider / Verification Scheme"
+                  label="Provider"
                   value={newSourceProvider}
                   onChange={setNewSourceProvider}
-                  groups={PREVIEW_PROVIDER_GROUPS.map(({ label, providers }) => ({
+                  groups={previewProviders.groups.map(({ label, providers }) => ({
                     label,
-                    options: providers.map(provider => ({ value: provider, label: `${provider} (${previewVerification(provider)})` })),
+                    options: providers.map(provider => ({ value: provider, label: sourceProviderDisplayName(provider) })),
                   }))}
                 />
+                <p className="mt-1.5 text-zinc-400">Simulated in Testing. See the Source Catalog for verification details.</p>
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">
@@ -206,7 +209,16 @@ export function DashboardOverlays({
       {/* ===================================================================== */}
       {showAddDestModal && (
         <DestinationRegistrationDialog
-          canCreate={canDestination("create")}
+          canCreate={canDestination("create") && !destinationCapacityFeature}
+          capacityNotice={destinationCapacityFeature && <PlanUpgradeNotice feature={destinationCapacityFeature} onBeforeBilling={() => setShowAddDestModal(false)} />}
+          pollingAvailable={live && canDestination("pollingCreate")}
+          pollingFields={<label className="block text-xs text-zinc-400 space-y-1">
+            Destination Name
+            <input aria-label="Destination Name" required maxLength={120} value={newDestName}
+              onChange={e => setNewDestName(e.target.value)}
+              placeholder="e.g. Internal ERP"
+              className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100" />
+          </label>}
           onClose={() => setShowAddDestModal(false)}
           onCreate={handleCreateDestination}
         >
@@ -240,6 +252,23 @@ export function DashboardOverlays({
               />
             </div>
 
+            {live && canDestination("standardWebhooks") && (
+              <label className="block text-zinc-400 space-y-1">
+                Signing Protocol
+                <select
+                  name="signing_protocol"
+                  defaultValue="hookstride_hmac"
+                  className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
+                >
+                  <option value="hookstride_hmac">Hookstride HMAC (default)</option>
+                  <option value="standard_webhooks">Standard Webhooks (whsec_)</option>
+                </select>
+                <span className="block text-[11px] text-zinc-500">To change the signing protocol later, register a new destination.</span>
+              </label>
+            )}
+
+            <PlanUpgradeNotice feature="automatic_replay" onBeforeBilling={() => setShowAddDestModal(false)} />
+
             {/* Optional Auto-Replay Policy Opt-In */}
             <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -248,7 +277,7 @@ export function DashboardOverlays({
                     Automatic Outage Replay (Optional)
                   </span>
                   <span className="text-[11px] text-zinc-500">
-                    Drain DLQ automatically when receiver recovers
+                    {live ? "Uses the server's plan default; adjust after registration." : "Drain DLQ automatically when receiver recovers"}
                   </span>
                 </div>
                 <button
@@ -261,7 +290,7 @@ export function DashboardOverlays({
                       : "bg-zinc-900 text-zinc-400 border-zinc-700"
                   }`}
                 >
-                  {!replayAccess.automatic
+                  {live ? "Plan default" : !replayAccess.automatic
                     ? "Flex / Team"
                     : newDestAutoReplayEnabled
                       ? "Enabled"

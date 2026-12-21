@@ -1,0 +1,140 @@
+.marqueeSection {
+  border-block: 1px solid var(--line, #d5e1df);
+  background: var(--surface, #f8fbfa);
+  padding-block: 28px;
+  overflow: hidden;
+}
+
+:global(html[data-theme="dark"]) .marqueeSection {
+  border-block-color: #1f3136;
+  background: #091215;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 20px;
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #167567;
+}
+
+:global(html[data-theme="dark"]) .eyebrow {
+  color: #7fd9c8;
+}
+
+.header p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted, #4f6468);
+}
+
+:global(html[data-theme="dark"]) .header p {
+  color: #93b0b5;
+}
+
+.cta {
+  font-size: 13px;
+  font-weight: 600;
+  color: #167567;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+:global(html[data-theme="dark"]) .cta {
+  color: #7fd9c8;
+}
+
+.viewport {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+}
+
+.track {
+  display: flex;
+  width: max-content;
+  gap: 12px;
+  animation: scrollMarquee 36s linear infinite;
+}
+
+.viewport:hover .track,
+.viewport:focus .track,
+.marqueeSection:focus-within .track {
+  animation-play-state: paused;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border: 1px solid #d5e1df;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #070d0f;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+:global(html[data-theme="dark"]) .pill {
+  border-color: #213439;
+  background: #101c20;
+  color: #e8f4f3;
+}
+
+.pillDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #198579;
+}
+
+:global(html[data-theme="dark"]) .pillDot {
+  background: #7fd9c8;
+}
+
+@keyframes scrollMarquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track {
+    animation: none;
+    flex-wrap: wrap;
+    width: auto;
+    justify-content: center;
+  }
+
+  .track .pill[aria-hidden="true"] {
+    display: none;
+  }
+
+  .viewport {
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+}

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { accountProfile } from "@/lib/account-profile";
 import { djangoFetch } from "@/lib/backend";
+import { publicSessionIp } from "@/lib/login-metadata-values";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -27,13 +29,6 @@ async function read(token: string, path: string, init: RequestInit = {}) {
   } catch { return { status: 503, data: null, allow: "" }; }
 }
 
-function profile(value: unknown) {
-  if (!record(value) || !(typeof value.id === "number" || typeof value.id === "string") ||
-    typeof value.email !== "string" || typeof value.first_name !== "string" ||
-    typeof value.last_name !== "string") return null;
-  return { id: value.id, email: value.email, first_name: value.first_name, last_name: value.last_name };
-}
-
 function sessionPage(value: unknown, page: number) {
   if (!record(value) || !Array.isArray(value.sessions) ||
     typeof value.has_more !== "boolean" ||
@@ -46,7 +41,8 @@ function sessionPage(value: unknown, page: number) {
         field => field === null || typeof field === "string",
       ) || typeof item.created_at !== "string" || typeof item.expires_at !== "string") return null;
     sessions.push({
-      id: item.id, current: item.current, device: item.device, ip: item.ip,
+      id: item.id, current: item.current, device: item.device,
+      ip: publicSessionIp(item.ip, item.metadata_source),
       metadata_source: item.metadata_source, last_active: item.last_active,
       created_at: item.created_at, expires_at: item.expires_at,
     });
@@ -68,18 +64,20 @@ export async function GET(request: NextRequest) {
   if (!/^[1-9]\d{0,3}$/.test(page) ||
     [...query.keys()].some(key => key !== "page" || query.getAll(key).length !== 1))
     return failure(400);
-  const [me, sessions, canEdit, canDelete] = await Promise.all([
+  const [me, sessions, canEdit, canDelete, canChangeEmail, canConfirmEmail] = await Promise.all([
     read(token, "/control/v2/me/"),
     read(token, "/control/v2/security/sessions/?page=" + page + "&page_size=50"),
     supports(token, "/control/v2/me/", "PATCH"),
     supports(token, "/control/v2/account/deletion/", "DELETE"),
+    supports(token, "/control/v2/account/email-change/", "POST"),
+    supports(token, "/control/v2/account/email-change/confirm/", "POST"),
   ]);
   if (me.status !== 200) return failure(me.status);
-  const user = record(me.data) ? profile(me.data.user) : null;
+  const user = record(me.data) ? accountProfile(me.data.user) : null;
   if (!user) return failure(502);
   if (sessions.status === 401) return failure(401);
   const pageData = sessions.status === 200 ? sessionPage(sessions.data, Number(page)) : null;
-  return reply({ user, session_page: pageData, capabilities: { profile: canEdit, deletion: canDelete } });
+  return reply({ user, session_page: pageData, capabilities: { profile: canEdit, deletion: canDelete, emailChange: canChangeEmail && canConfirmEmail } });
 }
 
 export async function PATCH(request: NextRequest) {
@@ -95,7 +93,7 @@ export async function PATCH(request: NextRequest) {
     method: "PATCH", body: JSON.stringify({ full_name: body.full_name.trim() }),
   });
   if (response.status !== 200) return failure(response.status);
-  const user = profile(response.data);
+  const user = accountProfile(response.data);
   return user ? reply({ user }) : failure(502);
 }
 
