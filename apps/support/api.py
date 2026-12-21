@@ -230,7 +230,12 @@ def status_for_project(project, event_id=None):
 
 
 def sse(name, data):
-    return "event: " + name + "\ndata: " + json.dumps(data) + "\n\n"
+    # JSON unicode escapes preserve the decoded value without emitting literal
+    # HTML delimiters; the event stream is data, never a markup response.
+    payload = json.dumps(data).translate({
+        ord("<"): r"\u003c", ord(">"): r"\u003e", ord("&"): r"\u0026",
+    })
+    return "event: " + name + "\ndata: " + payload + "\n\n"
 
 
 class ChatInput(serializers.Serializer):
@@ -618,6 +623,8 @@ class SupportChatView(APIView):
         response = StreamingHttpResponse(generate(), content_type="text/event-stream")
         response["Cache-Control"] = "no-store, no-transform"
         response["X-Accel-Buffering"] = "no"
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
         return response
 
 
