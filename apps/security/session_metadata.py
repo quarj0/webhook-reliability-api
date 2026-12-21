@@ -20,7 +20,7 @@ def public_visitor_ip(value):
         return None
     address = ip_address(normalized)
     if (
-        not address.is_global or address.is_multicast
+        not address.is_global or address.is_multicast or address.is_reserved
         or address == ip_address("2a06:98c0:3600::103")
     ):
         return None

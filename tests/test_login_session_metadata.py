@@ -187,7 +187,8 @@ def test_only_public_unicast_visitor_addresses_are_exposed():
     assert public_visitor_ip("2606:4700:4700::1111") == "2606:4700:4700::1111"
     for address in (None, "127.0.0.1", "10.0.8.7", "192.168.1.1", "100.64.0.1",
                     "203.0.113.8", "224.0.0.1", "::1", "fc00::1", "fe80::1",
-                    "ff02::1", "2a06:98c0:3600::103", "1.1.1.1, 8.8.8.8"):
+                    "ff02::1", "4000::1", "64:ff9b::1", "2a06:98c0:3600::103",
+                    "1.1.1.1, 8.8.8.8"):
         assert public_visitor_ip(address) is None
     assert device_hint("Mozilla/5.0 (Linux; Android 14) Chrome/130 SamsungBrowser/25") == (
         "Samsung Internet on Android"
