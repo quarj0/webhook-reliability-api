@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import { WorkspaceSAMLDomain } from "./workspace-saml-domain";
 import type { WorkspaceTeam } from "@/lib/workspace-team";
 
 type Configuration = {
@@ -126,6 +127,7 @@ export function WorkspaceSAMLSettings({ team }: { team: WorkspaceTeam }) {
           {config.certificate_sha256 && <p className="text-amber-300">Changing IdP settings or certificate revokes existing SSO bindings and sessions.</p>}
           <button className={button} disabled={busy} type="submit">Save IdP settings</button>
         </form>
+        {config.runtime_available && <WorkspaceSAMLDomain key={id + config.certificate_sha256 + config.idp_entity_id + config.idp_sso_url} workspaceId={id} />}
         {config.certificate_sha256 && <form className="grid gap-2 border-t border-zinc-800 pt-3" onSubmit={bind}>
           <h3 className="font-semibold text-zinc-100">Assign persistent IdP subject</h3>
           <label className="text-zinc-400">Existing member<select className={input}

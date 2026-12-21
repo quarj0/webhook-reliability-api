@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("enterprise login preserves passwordless sign-in and starts only a valid workspace", async ({ page, request }) => {
+test("enterprise login preserves passwordless sign-in and starts only an exact company domain without exposing email", async ({ page, request }) => {
   const invalid = await request.get("/api/auth/saml/start?workspace=not-a-workspace");
   expect(invalid.status()).toBe(400);
   expect((await request.get("/api/control/workspaces/11111111-1111-1111-1111-111111111111/saml")).status()).toBe(401);
@@ -8,16 +8,19 @@ test("enterprise login preserves passwordless sign-in and starts only a valid wo
   await expect(page.getByRole("button", { name: "Send sign-in code" })).toBeVisible();
   await page.getByRole("link", { name: "Continue with enterprise SSO" }).click();
   await expect(page.getByRole("heading", { name: "Enterprise SSO" })).toBeVisible();
-  const workspace = "11111111-1111-1111-1111-111111111111";
+  expect((await request.get("/api/auth/saml/start?domain=employee%40example.com")).status()).toBe(400);
+  expect((await request.get("/api/control/workspaces/11111111-1111-1111-1111-111111111111/saml/domain")).status()).toBe(401);
   let started = "";
   await page.route("**/api/auth/saml/start?*", route => {
-    started = new URL(route.request().url()).searchParams.get("workspace") ?? "";
+    started = new URL(route.request().url()).search;
     return route.fulfill({ body: "Redirect fixture", contentType: "text/plain" });
   });
-  await page.getByLabel("Workspace ID").fill(workspace);
+  await page.getByLabel("Work email").fill("employee@EXAMPLE.com");
   await page.getByRole("button", { name: "Continue with SSO" }).click();
   await expect(page.getByText("Redirect fixture")).toBeVisible();
-  expect(started).toBe(workspace);
+  expect(started).toBe("?domain=example.com");
+  await page.goto("/login/saml?unavailable=1");
+  await expect(page.getByRole("alert").filter({ hasText: "Enterprise SSO is unavailable for this domain" })).toBeVisible();
 });
 
 test("SAML handoff removes the fragment and submits only challenge and MFA code", async ({ page }) => {
@@ -83,6 +86,18 @@ test("only live workspace owner sees SAML settings and binds an exact persistent
       sign_in_url: "https://api.example.invalid/start",
     }});
   });
+  let proofStatus = "unconfigured";
+  await page.route("**/api/control/workspaces/" + workspace + "/saml/domain", async route => {
+    if (route.request().method() === "PUT") {
+      expect(route.request().postDataJSON()).toEqual({ domain: "example.com" }); proofStatus = proofStatus === "verified" ? "renewing" : "pending";
+    }
+    if (route.request().method() === "POST") proofStatus = "verified";
+    if (route.request().method() === "DELETE") proofStatus = "unconfigured";
+    return route.fulfill({ json: { status: proofStatus, domain: proofStatus === "unconfigured" ? "" : "example.com",
+      txt_name: ["pending", "renewing"].includes(proofStatus) ? "_hookstride-sso.example.com" : "",
+      txt_value: ["pending", "renewing"].includes(proofStatus) ? "hookstride-sso=fixture" : "",
+      proof_expires_at: "2026-12-22", verified_until: "2027-01-01" } });
+  });
   await page.route("**/api/control/workspaces/" + workspace + "/saml/members/" + member, async route => {
     if (route.request().method() === "PUT") {
       writes = [...writes, route.request().postDataJSON()]; bound = true;
@@ -98,6 +113,18 @@ test("only live workspace owner sees SAML settings and binds an exact persistent
   const openTeam = () => page.locator("nav").getByRole("button", { name: /^Workspace & Team/ }).click();
   await openTeam();
   await expect(page.getByRole("heading", { name: "Enterprise SAML SSO" })).toBeVisible();
+  await page.getByLabel("Exact company email domain").fill("example.com");
+  await page.getByRole("button", { name: "Request DNS proof" }).click();
+  await expect(page.getByText("hookstride-sso=fixture", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Verify DNS record" }).click();
+  await expect(page.getByText("Domain status: verified")).toBeVisible();
+  await page.getByRole("button", { name: "Request DNS proof" }).click();
+  await expect(page.getByText("Domain status: renewing")).toBeVisible();
+  await expect(page.getByText("Verified until:", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Verify DNS record" }).click();
+  await expect(page.getByText("Domain status: verified")).toBeVisible();
+  await page.getByRole("button", { name: "Remove domain discovery" }).click();
+  await expect(page.getByText("Domain status: unconfigured")).toBeVisible();
   await page.getByLabel("Existing member").selectOption(member);
   await expect(page.getByText("Not bound", { exact: true })).toBeVisible();
   await page.getByLabel("Persistent NameID", { exact: false }).fill("stable-idp-subject");
