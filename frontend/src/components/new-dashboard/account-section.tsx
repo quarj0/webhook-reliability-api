@@ -6,6 +6,7 @@ import { Mail, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
 import { LiveEmailChange } from './live-email-change';
 import { LiveAccountMfa } from './live-account-mfa';
+import { BackupPasskeySettings } from '@/components/backup-passkey-settings';
 
 export function AccountSection({
   handleSaveProfileName, authenticated, profileNameInput, setProfileNameInput,
@@ -171,6 +172,7 @@ export function AccountSection({
                 <section className="rounded-xl border border-zinc-800/90 bg-[#111113] p-5 space-y-3 text-xs">
                   <h2 className="text-sm font-semibold text-zinc-100">Authentication &amp; MFA</h2>
                   <LiveAccountMfa onSessionChanged={liveAccount.refresh} />
+                  <BackupPasskeySettings key={liveAccount.status} />
                 </section>
               )}
 

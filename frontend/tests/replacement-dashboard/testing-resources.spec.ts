@@ -11,7 +11,7 @@ function cookie(){
 }
 test("persisted Testing resources and signed simulations remain isolated from Production",async({page,context})=>{
   await context.addCookies([{name:"hookstride_web_session",value:cookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
-  const updated=new Date().toISOString(),expires=new Date(Date.now()+48*3600000).toISOString();
+  const updated=new Date().toISOString(),expires=new Date(Date.parse(updated)+48*3600000).toISOString();
   const base={project_id:project,environment:"testing",is_active:true,updated_at:updated};
   const inv={project_id:project,account_id:workspace,environment:"testing",providers:["custom","stripe"],key_scopes:["events:read","events:write"],can_manage:true,can_manage_keys:true,
     sources:[{...base,id:source,name:"QA source",provider:"stripe"}],destinations:[{...base,id:destination,name:"QA receiver",url:"https://receiver.invalid",signing_protocol:"legacy"}],routes:[] as unknown[],keys:[] as unknown[]};

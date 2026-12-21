@@ -72,6 +72,11 @@ export default function SAMLCompletePage() {
             </form>
           ) : <p>SSO verification has expired. Please start again.</p>}
           <Link className="auth-switch" href="/login/saml">Restart SSO sign-in</Link>
+          <p className="auth-switch">
+            Lost your authenticator and recovery codes?{" "}
+            <Link href="/support?topic=account#send-message">Get account recovery help</Link>.
+            Support requires independent identity review. Email or SSO sign-in alone cannot reset MFA.
+          </p>
         </section>
       </main>
     </div>
