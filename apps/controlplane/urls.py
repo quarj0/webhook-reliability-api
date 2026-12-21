@@ -98,6 +98,16 @@ from apps.security.mfa_api import (
     MFASettingsDisableView,
     MFASettingsStartView,
 )
+from apps.security.passkey_recovery import (
+    RecoveryAssertionCompleteView,
+    RecoveryAssertionStartView,
+    RecoveryAvailabilityView,
+    RecoveryPasskeyRevokeView,
+    RecoveryPasskeysView,
+    RecoveryReenrollCompleteView,
+    RecoveryRegistrationCompleteView,
+    RecoveryRegistrationStartView,
+)
 from apps.security.saml_configuration import WorkspaceSAMLConfigurationView
 from apps.security.saml_identity import WorkspaceSAMLBindingView
 from apps.security.saml_login import SAMLACSView, SAMLCompleteView, SAMLMetadataView, SAMLStartView
@@ -274,6 +284,14 @@ urlpatterns = [
     ),
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("auth/mfa/defer/", MFAEnrollmentDeferView.as_view(), name="control-mfa-defer"),
+    path("auth/mfa/recovery/passkey/status/", RecoveryAvailabilityView.as_view(),
+         name="control-mfa-recovery-passkey-status"),
+    path("auth/mfa/recovery/passkey/start/", RecoveryAssertionStartView.as_view(),
+         name="control-mfa-recovery-passkey-start"),
+    path("auth/mfa/recovery/passkey/verify/", RecoveryAssertionCompleteView.as_view(),
+         name="control-mfa-recovery-passkey-verify"),
+    path("auth/mfa/recovery/reenroll/", RecoveryReenrollCompleteView.as_view(),
+         name="control-mfa-recovery-reenroll"),
     path("me/", MeView.as_view(), name="control-me"),
     path(
         "security/sessions/",
@@ -362,6 +380,14 @@ urlpatterns = [
         ManagementTokenRevokeView.as_view(),
         name="control-management-token-revoke",
     ),
+    path("security/authenticator/backup-passkeys/", RecoveryPasskeysView.as_view(),
+         name="control-backup-passkeys"),
+    path("security/authenticator/backup-passkeys/start/", RecoveryRegistrationStartView.as_view(),
+         name="control-backup-passkey-start"),
+    path("security/authenticator/backup-passkeys/complete/",
+         RecoveryRegistrationCompleteView.as_view(), name="control-backup-passkey-complete"),
+    path("security/authenticator/backup-passkeys/<uuid:passkey_id>/revoke/",
+         RecoveryPasskeyRevokeView.as_view(), name="control-backup-passkey-revoke"),
     path(
         "security/authenticator/recovery-codes/rotate/",
         RecoveryCodeRotationView.as_view(),

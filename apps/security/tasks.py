@@ -37,3 +37,14 @@ def prune_saml_proof_state():
         count, _ = stale.filter(pk__in=ids).delete()
         deleted += count
     return deleted
+
+
+@shared_task(ignore_result=True)
+def prune_backup_passkey_proofs():
+    """Expire temporary challenges and encrypted unconfirmed replacement seeds."""
+    from apps.security.models import RecoveryPasskeyChallenge
+
+    stale = RecoveryPasskeyChallenge.objects.filter(expires_at__lte=timezone.now())
+    ids = list(stale.order_by("expires_at", "pk").values_list("pk", flat=True)[:1000])
+    count, _ = stale.filter(pk__in=ids).delete()
+    return count
