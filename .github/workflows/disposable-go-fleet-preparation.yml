@@ -21,6 +21,10 @@ on:
       - tests/test_routing_preview.py
       - tests/test_native_advanced_routing.py
       - apps/controlplane/go_fleet_commission.py
+      - apps/controlplane/management/commands/commission_go_fleet.py
+      - apps/controlplane/go_paid_pending_publisher.py
+      - apps/billing/go_escrow.py
+      - apps/events/django_admission.py
       - apps/webhooks/migrations/**
       - tests/test_go_project_sync.py
       - tests/test_restricted_project_authentication.py

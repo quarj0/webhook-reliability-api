@@ -16,7 +16,7 @@ from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
 from apps.events.django_admission import AdmissionFreezeConflict
-from apps.webhooks.models import Account
+from apps.webhooks.models import Account, Project
 
 
 class Command(BaseCommand):
@@ -161,6 +161,7 @@ class Command(BaseCommand):
                 return
             ids = Account.objects.filter(
                 is_active=True, projects__is_active=True,
+                projects__environment=Project.Environment.PRODUCTION,
             ).order_by("pk").values_list("pk", flat=True).distinct()
             for workspace in ids.iterator(chunk_size=100):
                 try:

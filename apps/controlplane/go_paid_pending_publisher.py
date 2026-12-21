@@ -34,7 +34,7 @@ def _require_dormant_guard(cursor):
         raise GoEscrowConflict("The dormant project database guard is not installed.")
 
 
-def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id):
+def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id, project_ids=None):
     """Publish only dormant metadata from a durable paid Django reservation.
 
     The standalone PostgreSQL guard must be installed before invoking this primitive.
@@ -63,13 +63,19 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
             active = {
                 str(project_id) for project_id in Project.objects.filter(
                     account_id=workspace_id, account__is_active=True, is_active=True,
+                    environment=Project.Environment.PRODUCTION,
                 ).values_list("pk", flat=True)
             }
             if not 0 < len(active) <= 200 or active != set(allocation.project_ids):
                 raise GoEscrowConflict("The workspace does not match the reserved project scope.")
 
+            # A scope expansion may publish only the new exact subset, while
+            # the full committed reservation still matches the workspace.
+            selected = active if project_ids is None else {str(pk) for pk in project_ids}
+            if not selected or not selected <= active:
+                raise GoEscrowConflict("Invalid pending project publication scope.")
             identity = (allocation.pk, allocation.epoch, allocation.expires_at)
-            for project_id in sorted(active):
+            for project_id in sorted(selected):
                 cursor.execute(
                     """INSERT INTO hookstride_data.projects
                          (id, active, monthly_limit, config_expires_at,
@@ -83,6 +89,7 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
                               config_expires_at
                        FROM hookstride_data.projects
                        WHERE id = %s AND NOT active AND monthly_limit = 0
+                         AND environment='production'
                          AND config_generation = 0 AND config_expires_at > clock_timestamp()
                        FOR UPDATE""",
                     (project_id,),
@@ -95,7 +102,7 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
                 cursor.execute(
                     """SELECT 1 FROM hookstride_data.projects p
                        WHERE p.id = %s AND NOT p.active AND p.monthly_limit = 0
-                         AND p.config_generation = 0
+                         AND p.environment='production' AND p.config_generation = 0
                          AND p.config_expires_at = TIMESTAMPTZ '1970-01-01 00:00:00+00'
                          AND p.paid_pending_allocation_id IS NULL
                          AND p.paid_pending_allocation_epoch IS NULL

@@ -15,17 +15,21 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 from rest_framework.test import APIClient
 
+from apps.billing.go_escrow import GoEscrowConflict
+from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.plan_policy import polling_consumer_group_limit
 from apps.controlplane.go_fleet_commission import commission_workspace
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
-from apps.webhooks.models import Account, APIKey, Project
+from apps.ingress.models import TestingWorkspaceProject as IsolatedTestingProject
+from apps.projects.creation import create_project
+from apps.webhooks.models import Account, APIKey, Project, UsageMonthly
 from apps.webhooks.standard_webhooks import decode_secret
 from tests.test_polling_control_api import FUNCTIONS
 
@@ -72,7 +76,7 @@ def _assert_global_plan_matrix(
         base64.urlsafe_b64encode(b"k" * 32).decode()
     )
     for index, (plan, expected_limit, projects_count) in enumerate((
-        ("free", 1, 1), ("flex", 3, 1), ("team", 10, 2),
+        ("free", 1, 1), ("flex", 3, 2), ("team", 10, 2),
     )):
         assert polling_consumer_group_limit(plan) == expected_limit
         tenant = Account.objects.create(
@@ -83,8 +87,18 @@ def _assert_global_plan_matrix(
                 account=tenant, name=f"Project {n}",
                 slug=f"poll-{suffix}-{index}-{n}", monthly_event_quota=500,
             )
-            for n in range(projects_count)
+            for n in range(1)
         ]
+        # The actual Production Project constraint rejects legacy Testing
+        # rows; the isolated Testing identity can coexist without Go ownership.
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Project.objects.create(
+                account=tenant, name="Invalid legacy Testing", slug=f"testing-{suffix}-{index}",
+                environment=Project.Environment.TESTING,
+            )
+        testing_project = IsolatedTestingProject.objects.create(
+            account=tenant, name="Isolated Testing",
+        )
         if plan != "free":
             now = timezone.now()
             ProjectSubscription.objects.create(
@@ -111,6 +125,13 @@ def _assert_global_plan_matrix(
         tenant_client.credentials(HTTP_AUTHORIZATION=f"Bearer {session}")
         tenant_args = {**args, "workspace_id": tenant.pk}
         assert commission_workspace(go, **tenant_args) == "activated"
+        assert not Project.objects.filter(pk=testing_project.pk).exists()
+        assert go.execute(
+            "SELECT id FROM hookstride_data.projects WHERE id=%s", (testing_project.pk,),
+        ).fetchone() is None
+        assert set(WorkspaceGoAllocation.objects.get(
+            workspace_id=tenant.pk, consumed__isnull=True,
+        ).project_ids) == {str(child.pk) for child in children}
         seen_streams = []
         for child in children:
             child_root = f"/control/v2/projects/{child.pk}/destinations/"
@@ -232,6 +253,91 @@ def _assert_global_plan_matrix(
                 (stream_digest, child.pk, stream_id, group, leased[5]),
             ).fetchone() == (1,)
             seen_streams.append((child.pk, stream_id, group, stream_digest))
+            if projects_count > 1 and len(children) == 1:
+                allocation = WorkspaceGoAllocation.objects.get(
+                    workspace_id=tenant.pk, consumed__isnull=True,
+                )
+                statement = (
+                    "SELECT allocation_id, allocation_epoch, allocated, consumed "
+                    "FROM hookstride_data.workspace_intake_grants WHERE allocation_id=%s"
+                )
+                before = go.execute(statement, (allocation.pk,)).fetchone()
+                sibling = create_project(
+                    account_id=tenant.pk, name="New sibling", slug=f"new-{suffix}-{index}",
+                )
+                key, _ = APIKey.issue(project=sibling, name="Sibling sender")
+                senders[sibling.pk] = bytes.fromhex(key.key_hash)
+                usage = UsageMonthly.objects.create(
+                    project=sibling, period_start=allocation.month, events_ingested=1,
+                )
+                with pytest.raises(GoEscrowConflict, match="Existing project history"):
+                    commission_workspace(go, **tenant_args)
+                sibling.refresh_from_db()
+                assert sibling.django_admission_epoch is None
+                allocation.refresh_from_db()
+                assert allocation.project_ids == [str(child.pk)]
+                usage.delete()
+                go.execute(
+                    "INSERT INTO hookstride_data.projects "
+                    "(id, active, monthly_limit, config_expires_at) "
+                    "VALUES (%s, false, 0, clock_timestamp()+interval '1 hour')",
+                    (sibling.pk,),
+                )
+                with pytest.raises(GoEscrowConflict, match="different target ownership"):
+                    commission_workspace(go, **tenant_args)
+                sibling.refresh_from_db()
+                assert sibling.django_admission_epoch is None
+                go.execute("DELETE FROM hookstride_data.projects WHERE id=%s", (sibling.pk,))
+                sibling_subscription = ProjectSubscription.objects.get(project=sibling)
+                for external in (
+                    ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI,
+                ):
+                    sibling_subscription.provider = external
+                    sibling_subscription.save(update_fields=["provider"])
+                    with pytest.raises(GoEscrowConflict, match="External billing"):
+                        commission_workspace(go, **tenant_args)
+                    sibling.refresh_from_db()
+                    allocation.refresh_from_db()
+                    assert sibling.django_admission_epoch is None
+                    assert allocation.project_ids == [str(child.pk)]
+                    assert go.execute(statement, (allocation.pk,)).fetchone() == before
+                    assert go.execute(
+                        "SELECT id FROM hookstride_data.projects WHERE id=%s", (sibling.pk,),
+                    ).fetchone() is None
+                sibling_subscription.provider = ProjectSubscription.Provider.DIRECT
+                sibling_subscription.save(update_fields=["provider"])
+                paid = ProjectSubscription.objects.get(project=child)
+                paid.status = ProjectSubscription.Status.CANCELLED
+                paid.save(update_fields=["status"])
+                with pytest.raises(GoEscrowConflict, match="same open paid fleet reservation"):
+                    commission_workspace(go, **tenant_args)
+                sibling.refresh_from_db()
+                allocation.refresh_from_db()
+                assert sibling.django_admission_epoch is None
+                assert allocation.project_ids == [str(child.pk)]
+                assert go.execute(statement, (allocation.pk,)).fetchone() == before
+                paid.status = ProjectSubscription.Status.ACTIVE
+                paid.save(update_fields=["status"])
+                # Failure between source freeze and target membership must not
+                # open a second grant or disturb the existing stream.
+                with patch(
+                    "apps.controlplane.go_fleet_commission.publish_inactive_paid_project_shells",
+                    side_effect=GoEscrowConflict("Interrupted publication"),
+                ), pytest.raises(GoEscrowConflict, match="Interrupted publication"):
+                    commission_workspace(go, **tenant_args)
+                sibling.refresh_from_db()
+                assert sibling.django_admission_epoch == allocation.pk
+                assert go.execute(
+                    "SELECT id FROM hookstride_data.projects WHERE id=%s", (sibling.pk,),
+                ).fetchone() is None
+                assert commission_workspace(go, **tenant_args) == "activated"
+                allocation.refresh_from_db()
+                assert set(allocation.project_ids) == {str(child.pk), str(sibling.pk)}
+                assert go.execute(statement, (allocation.pk,)).fetchone() == before
+                assert commission_workspace(go, **tenant_args) == "refreshed"
+                assert go.execute(statement, (allocation.pk,)).fetchone() == before
+                children.append(sibling)
+
             # Scope cannot be exchanged across unrelated workspaces.
             assert tenant_client.get(
                 consumer_url.replace(str(child.pk), str(initial_project_id))
