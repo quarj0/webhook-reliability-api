@@ -672,10 +672,18 @@ LOG_LEVEL = env_optional_text("LOG_LEVEL", "INFO")
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "handlers": {
+        "console": {"class": "logging.StreamHandler"},
+        "null": {"class": "logging.NullHandler"},
+    },
     "root": {"handlers": ["console"], "level": LOG_LEVEL},
     # Webhook URLs may carry credentials in path segments.
-    "loggers": {"httpx": {"level": "WARNING"}, "httpcore": {"level": "WARNING"}},
+    "loggers": {
+        "httpx": {"level": "WARNING"},
+        "httpcore": {"level": "WARNING"},
+        # PySAML2 diagnostics may contain full untrusted assertions and NameIDs.
+        "saml2": {"handlers": ["null"], "propagate": False},
+    },
 }
 
 # Exact externally configured origin used for Paystack's Next.js callback.

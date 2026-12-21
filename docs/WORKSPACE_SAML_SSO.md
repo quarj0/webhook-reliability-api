@@ -54,3 +54,25 @@ raw certificate in the response or workspace audit events.
    exact production/staging separation with a real isolated IdP before
    activating. No production runtime claims or feature flag are introduced
    by this checkpoint.
+
+### Supported signed protocol profile (offline verifier)
+
+The standalone SAML protocol verifier uses PySAML2 7.5.5 with XMLSec
+(the distro-maintained OpenSSL CLI), a dependency lock, and defusedxml
+DTD/entity protection. It builds metadata exclusively from the pinned
+workspace certificate; it performs no remote retrieval. Current supported
+profile is SP-initiated Redirect AuthnRequest and POST Response with **both**
+the response and sole assertion signed using SHA-256 or stronger and exclusive
+canonicalization. It requires a persistent NameID, matching issuer, exact SP
+entity ID and ACS URL, exact response and bearer InResponseTo, bounded
+assertion lifetime and valid timestamps, and rejects duplicate IDs and
+unsafe transforms. Signature verification and XML schema processing are
+delegated to PySAML2/XMLSec, with an additional narrow-profile preflight and
+post-verification equality checks. The verifier emits only an in-process
+subject proof, **not** a token or browser session.
+
+Signed local IdP-style fixtures exercise XMLSec signatures and the response
+library with inactive endpoints. Durable state consumption, subject binding,
+session scope and deployed IdP/browser testing are still mandatory before
+activation. Install the `xmlsec1` CLI to run these tests locally; hosted CI
+and the Django runtime image install the packaged CLI.
