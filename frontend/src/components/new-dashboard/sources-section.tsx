@@ -374,7 +374,7 @@ export function SourcesSection({
               </div>
             </div>
 
-            {sourceNotice&&<p role="status" className="p-3 text-xs text-zinc-300">{sourceNotice}{sourceMutation?.revision&&<button type="button" className="ml-2 text-indigo-300 underline" onClick={()=>setSourceMutation({...sourceMutation})}>Check publication</button>}</p>}
+            {sourceNotice&&<p role="status" data-testid="source-lifecycle-notice" className="p-3 text-xs text-zinc-300">{sourceNotice}{sourceMutation?.revision&&<button type="button" className="ml-2 text-indigo-300 underline" onClick={()=>setSourceMutation({...sourceMutation})}>Check publication</button>}</p>}
             {sourceError&&!sourceDelete&&<p role="alert" className="p-3 text-xs text-rose-300">{sourceError}</p>}
             {sourceDelete&&<div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label="Delete source" className="w-full max-w-md p-5 space-y-4 rounded-xl bg-[#111113] border border-zinc-800">
               <h3 className="text-sm font-semibold">Delete source?</h3><p className="text-xs text-zinc-400">{sourceDelete.name} and its future routing configuration will be removed only after the delivery runtime acknowledges its pause and confirms that no retained history or dependencies remain.</p>
