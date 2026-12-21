@@ -139,8 +139,11 @@ def test_actual_polling_destination_lifecycle_across_django_and_go(settings):
                     name="Fixture",
                     slug="polling-" + suffix,
                 )
-                _, api_key = APIKey.issue(project=project, name="Sender")
-                digest = hashlib.sha256(api_key.encode()).digest()
+                sender, raw_sender = APIKey.issue(project=project, name="Sender")
+                assert sender.matches(raw_sender)
+                # The production key issuer persists the canonical digest that
+                # fleet publication consumes; do not reimplement credential hashing.
+                digest = bytes.fromhex(sender.key_hash)
                 user = get_user_model().objects.create_user(username="polling-" + suffix)
                 AccountMembership.objects.create(account=account, user=user, role="developer")
                 _, token = ControlToken.issue(
