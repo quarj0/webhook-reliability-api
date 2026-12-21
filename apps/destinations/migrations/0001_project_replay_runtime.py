@@ -4,7 +4,7 @@ from django.db.models.deletion import CASCADE
 
 class Migration(migrations.Migration):
     initial = True
-    dependencies = [("webhooks", "0021_endpoint_auto_replay_policy_foundation")]
+    dependencies = [("webhooks", "0022_endpoint_auto_replay_policy_foundation")]
     operations = [
         migrations.CreateModel(
             name="ProjectReplayRuntime",

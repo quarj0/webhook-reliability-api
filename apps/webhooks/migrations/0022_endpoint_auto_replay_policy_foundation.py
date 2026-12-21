@@ -4,7 +4,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("webhooks", "0020_endpoint_transport_foundation")]
+    dependencies = [("webhooks", "0021_scoped_event_key_issuance")]
 
     operations = [
         migrations.AddField(

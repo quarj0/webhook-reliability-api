@@ -32,6 +32,7 @@ from apps.controlplane.go_paid_pending_publisher import (
     prepare_paid_workspace,
 )
 from apps.controlplane.go_project_sync import (
+    mark_scoped_event_key_projection,
     read_locked_configuration,
     sync_api_keys,
     sync_destinations,
@@ -334,3 +335,4 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     cursor, project_id, config.inbound, revisions=config.inbound_revisions,
                 ):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
+                mark_scoped_event_key_projection(cursor, project_id)
