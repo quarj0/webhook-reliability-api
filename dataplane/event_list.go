@@ -76,7 +76,7 @@ func parseEventList(query url.Values) (eventListOptions, map[string]string) {
 		return options, map[string]string{"source_id": "Invalid source UUID."}
 	}
 	switch options.status {
-	case "", "pending", "delivering", "delivered", "failed":
+	case "", "pending", "delivering", "delivered", "failed", "held_for_credits", "expired_for_credits":
 	default:
 		return options, map[string]string{"status": "Invalid event status."}
 	}

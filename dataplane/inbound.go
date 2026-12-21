@@ -28,10 +28,12 @@ type inboundMessage struct {
 	Transformed  map[string][]byte
 }
 type inboundResult struct {
-	ID        string `json:"id"`
-	Type      string `json:"event_type"`
-	Routed    int    `json:"routed"`
-	Duplicate bool   `json:"duplicate"`
+	ID                  string     `json:"id"`
+	Type                string     `json:"event_type"`
+	Routed              int        `json:"routed"`
+	Duplicate           bool       `json:"duplicate"`
+	Status              string     `json:"status,omitempty"`
+	CreditHoldExpiresAt *time.Time `json:"credit_hold_expires_at,omitempty"`
 }
 type inboundAcceptor interface {
 	acceptInbound(context.Context, inboundSource, inboundMessage) (inboundResult, error)
@@ -119,7 +121,14 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"events": results})
+		status := http.StatusOK
+		for _, result := range results {
+			if result.Status == heldCreditStatus && !result.Duplicate {
+				status = http.StatusAccepted
+				break
+			}
+		}
+		writeJSON(w, status, map[string]any{"events": results})
 		return
 	}
 	msg, err := parseInboundContent(src, body, media)
@@ -137,13 +146,24 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if dropboxForm {
+		if result.Status != "" {
+			w.Header().Set("X-Hookstride-Status", result.Status)
+			w.Header().Set("X-Hookstride-Receipt", result.ID)
+			if result.CreditHoldExpiresAt != nil {
+				w.Header().Set("X-Hookstride-Hold-Expires-At", result.CreditHoldExpiresAt.UTC().Format(time.RFC3339))
+			}
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "Hello API Event Received")
 		return
 	}
-	writeJSON(w, 200, result)
+	status := http.StatusOK
+	if result.Status == heldCreditStatus && !result.Duplicate {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, result)
 }
 
 func dropboxCallbackJSON(body []byte, boundary string) ([]byte, error) {

@@ -40,7 +40,10 @@ func (s postgresStore) acceptOne(ctx context.Context, key [32]byte, input accept
 	var r intakeRow
 	err := r.scan(s.db.QueryRow(ctx, singleStatement, singleArgs(key, input)...))
 	if quotaFailure(err) {
-		return nil, false, errQuota
+		if !input.AllowCreditHold {
+			return nil, false, errQuota
+		}
+		return s.acceptTransaction(ctx, key, input)
 	}
 	if err != nil {
 		return nil, false, err

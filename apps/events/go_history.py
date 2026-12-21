@@ -141,6 +141,10 @@ def _transport_summary(event, endpoint):
         if progress is not None:
             raise GoHistoryUnavailable
         return {"transport": "http"} if "transport" in event else {}
+    if event.get("status") in {"held_for_credits", "expired_for_credits"}:
+        if progress is not None or event.get("attempt_count") != 0:
+            raise GoHistoryUnavailable
+        return {"transport": "polling"}
     if not isinstance(progress, dict) or set(progress) != {
         "position", "consumer_groups", "polled_groups", "acknowledged_groups", "state",
     }:
@@ -178,6 +182,8 @@ def _event_summary(event, endpoint):
             if event.get("auto_replayed_at")
             else {}
         ),
+        **({"credit_hold_expires_at": event["credit_hold_expires_at"]}
+           if event.get("credit_hold_expires_at") else {}),
         "event_type": safe_text(event["event_type"], limit=160),
         "destination_name": safe_text(endpoint.name, limit=120) if endpoint else "",
         "origin": (
@@ -302,7 +308,8 @@ def support_delivery_evidence(project, event_id=None):
     count = event.get("attempt_count")
     attempts = event.get("attempts")
     if (
-        status not in ("pending", "delivering", "delivered", "failed")
+        status not in ("pending", "delivering", "delivered", "failed",
+                       "held_for_credits", "expired_for_credits")
         or type(count) is not int or not 0 <= count <= 100000
         or not isinstance(attempts, list)
         or any(

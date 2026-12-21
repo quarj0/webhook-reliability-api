@@ -119,3 +119,39 @@ class WorkspaceEnterpriseContract(models.Model):
                 name="enterprise_contract_reference_status",
             ),
         ]
+
+
+class CreditHoldNotificationHealth(models.Model):
+    """Global notification-worker lease, not a customer feature flag."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    ready_at = models.DateTimeField()
+
+
+class CreditHoldExpiryNotice(models.Model):
+    """Durable, idempotent billing email outbox; never stores event payloads."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    target_id = models.UUIDField()
+    bucket = models.DateTimeField()
+    expired_units = models.PositiveBigIntegerField()
+    expired_routed_items = models.PositiveBigIntegerField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    claim_token = models.UUIDField(null=True)
+    sent_at = models.DateTimeField(null=True)
+    abandoned_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("target_id", "workspace", "bucket"), name="unique_credit_hold_notice",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["next_attempt_at", "id"], name="credit_hold_notice_due_idx",
+                condition=models.Q(sent_at__isnull=True, abandoned_at__isnull=True),
+            ),
+        ]

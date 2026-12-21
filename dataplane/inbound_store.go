@@ -95,16 +95,49 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 	}
 	sort.SliceStable(order, func(i, j int) bool { return messages[order[i]].Key < messages[order[j]].Key })
 
+	// The funded path is still atomic. Roll back all new receipt, event,
+	// stream and outbox mutations before considering bounded hold storage.
+	funded, err := tx.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	results, err := writeInboundItems(ctx, funded, source, messages, order, limit)
+	if err == nil {
+		if err = funded.Commit(ctx); err != nil {
+			return nil, err
+		}
+		return results, tx.Commit(ctx)
+	}
+	if rollbackErr := funded.Rollback(ctx); rollbackErr != nil {
+		return nil, rollbackErr
+	}
+	if !errors.Is(err, errQuota) {
+		return nil, err
+	}
+	results, err = holdInboundItems(ctx, tx, source, messages, order)
+	if err != nil {
+		return nil, err
+	}
+	return results, tx.Commit(ctx)
+}
+
+func writeInboundItems(ctx context.Context, tx pgx.Tx, source inboundSource, messages []inboundMessage, order []int, limit *int64) ([]inboundResult, error) {
 	results := make([]inboundResult, len(messages))
 	var charged int64
 	for _, i := range order {
-		result, err := acceptInboundItem(ctx, tx, source, messages[i])
+		result, items, err := reserveInboundItem(ctx, tx, source, messages[i])
 		if err != nil {
 			return nil, err
 		}
 		results[i] = result
 		if !result.Duplicate {
 			charged++
+			if len(items) > 0 {
+				_, err = writeOutbox(ctx, tx, source.Project, items, acceptance{Key: "inbound:" + result.ID, SourceID: source.ID})
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	if charged != 0 {
@@ -112,13 +145,61 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 			return nil, err
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
+	return results, nil
+}
+
+func holdInboundItems(ctx context.Context, tx pgx.Tx, source inboundSource, messages []inboundMessage, order []int) ([]inboundResult, error) {
+	if source.activation == "" {
+		return nil, errQuota
+	}
+	results := make([]inboundResult, len(messages))
+	itemGroups := make([][]delivery, len(messages))
+	var allItems []delivery
+	units, extraBytes := 0, 0
+	for _, i := range order {
+		result, items, err := reserveInboundItem(ctx, tx, source, messages[i])
+		if err != nil {
+			return nil, err
+		}
+		results[i] = result
+		if result.Duplicate {
+			continue
+		}
+		units++
+		extraBytes += len(messages[i].Key) + len(messages[i].Type)
+		itemGroups[i] = items
+		allItems = append(allItems, items...)
+	}
+	if units == 0 {
+		return results, nil
+	}
+	hold, err := reserveCreditHold(ctx, tx, source.Project, units, allItems, extraBytes, source.activation)
+	if err != nil {
 		return nil, err
+	}
+	for _, i := range order {
+		result := &results[i]
+		if result.Duplicate {
+			continue
+		}
+		_, err = writeCreditHoldEvents(ctx, tx, source.Project, itemGroups[i], acceptance{Key: "inbound:" + result.ID, SourceID: source.ID}, hold)
+		if err != nil {
+			return nil, err
+		}
+		_, err = tx.Exec(ctx, `UPDATE hookstride_data.inbound_receipts SET credit_hold_id=$4::uuid,
+			credit_hold_status='held_for_credits',credit_hold_expires_at=$5
+			WHERE project_id=$1::uuid AND source_id=$2::uuid AND id=$3::uuid`,
+			source.Project, source.ID, result.ID, hold.id, hold.expires)
+		if err != nil {
+			return nil, err
+		}
+		result.Status = heldCreditStatus
+		result.CreditHoldExpiresAt = &hold.expires
 	}
 	return results, nil
 }
 
-func acceptInboundItem(ctx context.Context, tx pgx.Tx, source inboundSource, msg inboundMessage) (inboundResult, error) {
+func reserveInboundItem(ctx context.Context, tx pgx.Tx, source inboundSource, msg inboundMessage) (inboundResult, []delivery, error) {
 	var result inboundResult
 	result.Type = msg.Type
 	result.Routed = len(msg.Destinations)
@@ -126,39 +207,36 @@ func acceptInboundItem(ctx context.Context, tx pgx.Tx, source inboundSource, msg
  VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id::text`, source.Project, source.ID, msg.Key, msg.Fingerprint[:], result.Routed).Scan(&result.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var digest []byte
-		err = tx.QueryRow(ctx, `SELECT id::text,fingerprint,routed FROM hookstride_data.inbound_receipts WHERE project_id=$1 AND source_id=$2 AND external_id=$3`, source.Project, source.ID, msg.Key).Scan(&result.ID, &digest, &result.Routed)
+		err = tx.QueryRow(ctx, `SELECT id::text,fingerprint,routed,COALESCE(CASE WHEN credit_hold_status='held_for_credits' AND credit_hold_expires_at<=clock_timestamp() THEN 'expired_for_credits' ELSE credit_hold_status END,''),credit_hold_expires_at FROM hookstride_data.inbound_receipts WHERE project_id=$1 AND source_id=$2 AND external_id=$3`, source.Project, source.ID, msg.Key).Scan(&result.ID, &digest, &result.Routed, &result.Status, &result.CreditHoldExpiresAt)
 		if err != nil {
-			return result, err
+			return result, nil, err
 		}
 		if !bytes.Equal(digest, msg.Fingerprint[:]) {
-			return result, errConflict
+			return result, nil, errConflict
 		}
 		result.Duplicate = true
-		return result, nil
+		return result, nil, nil
 	}
 	if err != nil {
-		return result, err
+		return result, nil, err
 	}
 	if result.Routed > 0 {
 		rows, err := tx.Query(ctx, `SELECT id::text FROM hookstride_data.destinations WHERE project_id=$1 AND id=ANY($2::text[]::uuid[]) AND active ORDER BY id FOR SHARE`, source.Project, msg.Destinations)
 		if err != nil {
-			return result, err
+			return result, nil, err
 		}
 		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		if err != nil {
-			return result, err
+			return result, nil, err
 		}
 		if len(ids) != result.Routed {
-			return result, errDestination
+			return result, nil, errDestination
 		}
 		items := make([]delivery, 0, len(ids))
 		for _, id := range ids {
 			items = append(items, delivery{Endpoint: id, Type: msg.Type, Payload: msg.payloadFor(id)})
 		}
-		_, err = writeOutbox(ctx, tx, source.Project, items, acceptance{Key: "inbound:" + result.ID, SourceID: source.ID})
-		if err != nil {
-			return result, err
-		}
+		return result, items, nil
 	}
-	return result, nil
+	return result, nil, nil
 }

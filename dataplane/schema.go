@@ -38,7 +38,10 @@ var deliveryHistoryRevisionSchema string
 //go:embed delivery_security_posture.sql
 var deliverySecurityPostureSchema string
 
+//go:embed credit_hold.sql
+var creditHoldSchema string
+
 func initializeSchema(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema+"\n"+pollingSchema+"\n"+pollingTransportSchema+"\n"+pollingLeaseSchema+"\n"+testingBudgetSchema+"\n"+testingReceiptSchema+"\n"+inboundMTLSBoundSchema+"\n"+inboundMTLSPublishSchema+"\n"+deliveryMTLSAuthoritySchema+"\n"+deliveryHistoryRevisionSchema+"\n"+deliverySecurityPostureSchema, pgx.QueryExecModeSimpleProtocol)
+	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema+"\n"+pollingSchema+"\n"+pollingTransportSchema+"\n"+pollingLeaseSchema+"\n"+testingBudgetSchema+"\n"+testingReceiptSchema+"\n"+inboundMTLSBoundSchema+"\n"+inboundMTLSPublishSchema+"\n"+deliveryMTLSAuthoritySchema+"\n"+deliveryHistoryRevisionSchema+"\n"+deliverySecurityPostureSchema+"\n"+creditHoldSchema, pgx.QueryExecModeSimpleProtocol)
 	return err
 }

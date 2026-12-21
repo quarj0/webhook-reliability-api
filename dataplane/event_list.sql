@@ -17,10 +17,14 @@ WITH authorized AS MATERIALIZED (
       AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
       AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
 ), matching AS NOT MATERIALIZED (
-    SELECT e.id,e.project_id,e.source_id, e.destination_id, e.replayed_from, e.event_type, e.idempotency_key, e.status, e.created_at
+    SELECT e.id,e.project_id,e.source_id, e.destination_id, e.replayed_from, e.event_type, e.idempotency_key,
+        CASE WHEN e.status='held_for_credits' AND e.credit_hold_expires_at<=statement_timestamp() THEN 'expired_for_credits' ELSE e.status END AS status,
+        e.created_at, e.credit_hold_expires_at
     FROM authorized p
     JOIN hookstride_data.events e ON e.project_id = p.id
-    WHERE ($2::text = '' OR e.status = $2)
+    WHERE ($2::text = '' OR ($2 NOT IN ('held_for_credits','expired_for_credits') AND e.status=$2)
+          OR ($2='held_for_credits' AND e.status=$2 AND e.credit_hold_expires_at>statement_timestamp())
+          OR ($2='expired_for_credits' AND (e.status=$2 OR (e.status='held_for_credits' AND e.credit_hold_expires_at<=statement_timestamp()))))
       AND ($3::text = '' OR e.event_type = $3)
       AND ($4::text = '' OR e.destination_id = NULLIF($4, '')::uuid)
       AND ($5::text = '' OR $5 = CASE WHEN e.source_id IS NOT NULL THEN 'incoming' WHEN e.replayed_from IS NOT NULL THEN 'replay' ELSE 'api' END)
@@ -60,6 +64,7 @@ WITH authorized AS MATERIALIZED (
             'event_type', e.event_type,
             'idempotency_key', e.idempotency_key,
             'status', e.status,
+            'credit_hold_expires_at',e.credit_hold_expires_at,
             'transport', d.transport,
             'polling', polling.progress,
             'attempt_count', COALESCE(last_attempt.attempt_number, 0),

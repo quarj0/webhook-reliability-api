@@ -627,6 +627,9 @@ if WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS not in {1800, 3600, 7200, 21600, 4320
 _database_maintenance_schedule = crontab(minute="*/30")
 
 CELERY_BEAT_SCHEDULE = {
+    "deliver-credit-hold-expiry-notices": {
+        "task": "apps.billing.tasks.deliver_credit_hold_expiry_notices", "schedule": 60.0,
+    },
     "reconcile-webhook-delivery-queue": {
         "task": "apps.webhooks.tasks.reconcile_delivery_queue",
         "schedule": (
