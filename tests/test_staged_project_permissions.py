@@ -31,6 +31,10 @@ class StagedProjectPermissionTests(TestCase):
         )
 
     def _with_scopes(self, scope, method, url, body=None):
+        self.client.credentials(HTTP_AUTHORIZATION=(
+            "Bearer whrks_" + "a" * 16 + "_" + "b" * 43
+            if scope else "Bearer whrk_fixture_only"
+        ))
         key = Mock(
             scopes=[scope] if scope else None,
             project_id=self.project.pk,

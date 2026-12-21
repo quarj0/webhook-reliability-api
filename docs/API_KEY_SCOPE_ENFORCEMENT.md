@@ -31,11 +31,37 @@ an explicit project/account binding must match the authenticated key's
 project/account, in addition to checking the operation scope. Project-relative
 legacy routes continue to derive scope from the key.
 
-Scoped issuance remains deliberately unavailable in the catalog, API and
-database constraints. Do not remove these fences solely to expose the scopes
-in the UI. Issuance requires a separately verified cross-stack rollout, with
-scope-safe key creation/rotation, propagation, rollback, environment isolation,
-and functional/disposable database coverage for each operation supported.
+The reviewed development activation supports only `events:read` and
+`events:write` (independently or both). The catalog advertises those two
+permissions only after current public dev edge protocol advertisement and
+an exact project-scoped private Go dashboard capability receipt confirm the
+commissioned Production-mode development publisher generation. All other
+explicit scopes remain fenced, including the five separately staged
+operations below. Actual production and Testing issuance remain disabled.
+
+The new scoped credential family is `whrks_`, distinct from existing
+`whrk_` keys and private control/history/consumer credentials. Its Go
+projection uses a domain-separated digest of the stored raw-key SHA-256;
+old binaries reject the new family, and an old publisher copying the
+untransformed digest cannot accidentally give a new token legacy access.
+Django and Go enforce immutable project and exact grants in their databases;
+rotation preserves both, never accepts scope changes, and revocation flows
+through the existing authoritative publisher. The scoped projection lease
+expires after no more than two minutes without refresh, even when the
+Django expiration is later. The event-key capability is denied if the
+publisher generation is stale, ownership is unavailable, or public edge
+has an incompatible revision. Do not confuse API key creation acceptance
+with completion of the next configuration sync.
+
+Rollback is fail closed rather than silent downgrade: revoke affected scoped
+keys first and wait for publication and lease expiry before rolling back a
+publisher or database migration; old publishers deliberately refuse projects
+containing explicit grants. Never bypass either scope constraint, project
+identity or exact runtime capability to force issuance. Direct SQL grants
+outside disposable fixtures and production activation require separate
+verified deployment approval. Existing legacy keys and unrelated plan
+permissions are unchanged.
+
 The listed alert grants are not project-key capabilities until endpoints
 explicitly adopt that audience.
 
@@ -43,7 +69,7 @@ explicitly adopt that audience.
 
 The five staged grants below can be tested with fenced, disposable fixtures.
 They are not added to the 13 public scopes or returned by the catalog. The
-remaining polling operation is not recognized as a project-key grant. Both Django and Go issuance fences remain in force.
+remaining polling operation is not recognized as a project-key grant. Both Django and Go reject issuance of these staged independent grants.
 
 | Permission | Existing handler and authorization |
 | --- | --- |

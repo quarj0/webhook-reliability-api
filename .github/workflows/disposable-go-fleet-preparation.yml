@@ -85,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DestinationObservabilityBatchScopeAndRecovery|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -99,8 +99,17 @@ jobs:
               "TestRestrictedKeyHTTPBoundaries",
               "TestDestinationTransportFoundation",
               "TestPollingStreamFoundation",
+              "TestPollingManagementStoreEndToEnd",
+              "TestPollingBatchByteBudget",
               "TestTestingBudgetIsolation",
               "TestInboundReceiptAcceptanceTimestamp",
+              "TestInboundSourceVolume",
+              "TestManagedSourceStateRequiresScopedRevisionAndPreservesHistory",
+              "TestDashboardDeliveryThroughputWindowsAndScope",
+              "TestDestinationObservabilityBatchScopeAndRecovery",
+              "TestInboundMTLSBoundTransactionRechecksGrant",
+              "TestInboundMTLSRealTLSDatabaseBoundary",
+              "TestScopedEventKeyProductionFence",
           }
           passed = {event.get("Test") for event in events if event["Action"] == "pass"}
           assert expected <= passed, "A required PostgreSQL test did not pass"
@@ -119,11 +128,12 @@ jobs:
           export HOOKSTRIDE_DATA_PLANE_TEST_BINARY="$RUNNER_TEMP/hookstride-go-fleet"
           uv run pytest -q -rA --junitxml="$RUNNER_TEMP/dashboard-sync.xml" \
             tests/test_go_project_sync.py::test_django_configuration_controls_go_intake \
-            tests/test_go_project_sync.py::test_source_scope_and_eligibility
+            tests/test_go_project_sync.py::test_source_scope_and_eligibility \
+            tests/test_go_project_sync.py::test_scoped_event_key_control_to_go_projection
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "sync fixture did not pass"
+          assert len(cases) == 3 and all(len(case) == 0 for case in cases), "sync fixture did not pass"
           PY

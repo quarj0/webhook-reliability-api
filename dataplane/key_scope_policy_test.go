@@ -120,7 +120,7 @@ func TestDatabaseKeyScopePolicy(t *testing.T) {
 	`, tenant.project)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" ||
-		pgErr.ConstraintName != "go_api_key_legacy_scope_only" {
-		t.Fatalf("restricted grants must stay fenced during rollout: %v", err)
+		pgErr.ConstraintName != "immutable_project_key_grants" {
+		t.Fatalf("legacy key grants must remain immutable: %v", err)
 	}
 }

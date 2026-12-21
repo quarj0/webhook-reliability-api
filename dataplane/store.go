@@ -36,15 +36,15 @@ type event struct {
 }
 
 type acceptance struct {
-	SourceID     string
-	Scope        string
-	Key          string
-	Fingerprint  [32]byte
-	Deliveries   []delivery
-	ReplayedFrom string
+	SourceID        string
+	Scope           string
+	Key             string
+	Fingerprint     [32]byte
+	Deliveries      []delivery
+	ReplayedFrom    string
 	BulkReplay      bool
 	DestinationTest bool
-	WithDetail   bool
+	WithDetail      bool
 }
 
 type postgresStore struct {
@@ -56,7 +56,8 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		input.BulkReplay || len(input.Deliveries) != 1) {
 		return nil, false, errAuthorization
 	}
-	if input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
+	_, boundMTLS := boundMTLSFromContext(ctx)
+	if !boundMTLS && input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
 		return s.acceptOne(ctx, key, input)
 	}
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -64,6 +65,9 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		return nil, false, err
 	}
 	defer tx.Rollback(ctx)
+	if err := verifyBoundMTLSMutation(ctx, tx, key); err != nil {
+		return nil, false, err
+	}
 
 	var project string
 	var limit *int64
@@ -94,6 +98,10 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		return nil, false, err
 	}
 
+	if boundMTLS {
+		// A dedicated mTLS credential authorizes event creation only.
+		canRead = false
+	}
 	if input.Key != "" {
 		prior, err := reserveReceipt(ctx, tx, project, input)
 		if err != nil {

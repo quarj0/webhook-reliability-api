@@ -38,6 +38,7 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
+from apps.destinations.observability import DestinationObservabilityView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
 from apps.destinations.recovery_health import DestinationRecoveryHealthView
@@ -51,6 +52,7 @@ from apps.events.api_views import (
     ProjectEventsView,
 )
 from apps.events.bulk_replay import ProjectBulkReplayView
+from apps.events.throughput import ProjectDeliveryThroughputView
 from apps.ingress.control_api import (
     IncomingBindingsView,
     IncomingConditionRoutesView,
@@ -68,6 +70,7 @@ from apps.ingress.forwarding_api import (
     LocalSessionPollView,
     LocalSessionRevokeView,
 )
+from apps.ingress.source_lifecycle import IncomingSourceLifecycleView
 from apps.security.account_erasure_api import (
     AccountErasureStartView,
 )
@@ -95,6 +98,9 @@ from apps.security.mfa_api import (
     MFASettingsDisableView,
     MFASettingsStartView,
 )
+from apps.security.saml_configuration import WorkspaceSAMLConfigurationView
+from apps.security.saml_identity import WorkspaceSAMLBindingView
+from apps.security.saml_login import SAMLACSView, SAMLCompleteView, SAMLMetadataView, SAMLStartView
 from apps.security.support_api import SupportContactView
 from apps.support.announcements import CustomerAnnouncementsView
 from apps.support.api import (
@@ -156,6 +162,16 @@ urlpatterns = [
         name="control-workspace-settings",
     ),
     path("workspaces/", WorkspaceCreateView.as_view(), name="control-workspace-create"),
+    path(
+        "workspaces/<uuid:account_id>/saml/members/<uuid:member_id>/",
+        WorkspaceSAMLBindingView.as_view(),
+        name="control-workspace-saml-binding",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/saml/",
+        WorkspaceSAMLConfigurationView.as_view(),
+        name="control-workspace-saml-configuration",
+    ),
     path(
         "account/email-change/",
         AccountEmailChangeStartView.as_view(),
@@ -249,6 +265,10 @@ urlpatterns = [
         "auth/google/verify/", GoogleTokenView.as_view(), name="control-google-verify"
     ),
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
+    path("auth/saml/<uuid:account_id>/start/", SAMLStartView.as_view(), name="saml-start"),
+    path("auth/saml/<uuid:account_id>/metadata/", SAMLMetadataView.as_view(), name="saml-metadata"),
+    path("auth/saml/<uuid:account_id>/acs/", SAMLACSView.as_view(), name="saml-acs"),
+    path("auth/saml/complete/", SAMLCompleteView.as_view(), name="saml-complete"),
     path(
         "auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"
     ),
@@ -362,6 +382,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/",
         IncomingSourceDetailView.as_view(),
         name="control-incoming-source-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/lifecycle/",
+        IncomingSourceLifecycleView.as_view(),
+        name="control-incoming-source-lifecycle",
     ),
     path(
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
@@ -479,6 +504,11 @@ urlpatterns = [
         name="control-destination-reachability",
     ),
     path(
+        "projects/<uuid:project_id>/destinations/observability/",
+        DestinationObservabilityView.as_view(),
+        name="control-destination-observability",
+    ),
+    path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
         DestinationDetailView.as_view(),
         name="control-destination-detail",
@@ -537,6 +567,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/delivery-stats/",
         ProjectDeliveryStatsView.as_view(),
         name="control-project-delivery-stats",
+    ),
+    path(
+        "projects/<uuid:project_id>/delivery-throughput/",
+        ProjectDeliveryThroughputView.as_view(),
+        name="control-project-delivery-throughput",
     ),
     path(
         "projects/<uuid:project_id>/delivery-metrics/",

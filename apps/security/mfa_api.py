@@ -45,26 +45,33 @@ def _cache_key(challenge):
     return "control:mfa-api:" + digest("control-mfa:" + challenge)
 
 
-def issue_api_challenge(user):
+def issue_api_challenge(user, *, login_method=None):
     """Return bearer proof usable only for the MFA endpoints, never as an API token."""
     challenge = secrets.token_urlsafe(32)
-    cache.set(_cache_key(challenge), str(user.pk), timeout=CHALLENGE_SECONDS)
+    key = _cache_key(challenge)
+    cache.set(key, str(user.pk), timeout=CHALLENGE_SECONDS)
+    # Preserve old challenge records during rolling deploys. Metadata cannot
+    # grant admission and is only read after the existing challenge checks.
+    if login_method in ControlToken.LoginMethod.values:
+        cache.set(key + ":login_method", login_method, timeout=CHALLENGE_SECONDS)
     return challenge
 
 
-def challenge_payload(user):
+def challenge_payload(user, *, login_method=None):
     enrolling = not has_mfa(user)
     return {
         "requires_mfa": True,
         "enrollment_required": enrolling,
         "can_skip_enrollment": enrolling and authenticator_optional(user),
-        "challenge": issue_api_challenge(user),
+        "challenge": issue_api_challenge(user, login_method=login_method),
         "expires_in": CHALLENGE_SECONDS,
     }
 
 
-def _issue_deferred_session(user, *, request=None):
-    token, raw = _issue_control_token(user, dashboard_without_mfa=True, request=request)
+def _issue_deferred_session(user, *, request=None, login_method=None):
+    token, raw = _issue_control_token(
+        user, dashboard_without_mfa=True, request=request, login_method=login_method,
+    )
     return _auth_payload(user, token, raw)
 
 
@@ -153,9 +160,10 @@ class MFACompleteView(APIView):
                 user=user, is_active=True, mfa_verified_at__isnull=True,
             ).update(is_active=False, revoked_at=timezone.now())
         # The second factor has been verified; issue a privileged, MFA-bound token.
-        token, raw = _issue_control_token(user, mfa_verified=True, request=request)
-        cache.delete(key)
-        cache.delete(attempts_key)
+        token, raw = _issue_control_token(
+            user, mfa_verified=True, request=request, login_method=cache.get(key + ":login_method"),
+        )
+        cache.delete_many([key, attempts_key, key + ":enrollments", key + ":login_method"])
         response = _auth_payload(user, token, raw)
         if enrolling:
             response["recovery_codes"] = recovery_codes
@@ -181,8 +189,10 @@ class MFAEnrollmentDeferView(APIView):
         ):
             raise ValidationError("Authenticator setup cannot be skipped for this account.")
         _store_preference(user)
-        response = _issue_deferred_session(user, request=request)
-        cache.delete_many([key, attempts_key, key + ":enrollments"])
+        response = _issue_deferred_session(
+            user, request=request, login_method=cache.get(key + ":login_method"),
+        )
+        cache.delete_many([key, attempts_key, key + ":enrollments", key + ":login_method"])
         return Response(response)
 
 
@@ -194,7 +204,7 @@ class MFASettingsStartView(ControlPlaneAuthenticatedView):
         require_secure_transport(request._request)
         if request.auth.name != "Dashboard session" or has_mfa(request.user):
             raise ValidationError("Sign into the dashboard to start authenticator enrollment.")
-        return Response(challenge_payload(request.user))
+        return Response(challenge_payload(request.user, login_method=request.auth.login_method))
 
 
 class MFADisableInput(serializers.Serializer):
@@ -223,4 +233,6 @@ class MFASettingsDisableView(ControlPlaneAuthenticatedView):
         ControlToken.objects.filter(user=user, is_active=True).update(
             is_active=False, revoked_at=timezone.now(),
         )
-        return Response(_issue_deferred_session(user, request=request))
+        return Response(_issue_deferred_session(
+            user, request=request, login_method=request.auth.login_method,
+        ))

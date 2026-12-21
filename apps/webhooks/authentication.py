@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 from django.utils import timezone
@@ -87,7 +88,11 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
 
         raw_key = raw_key.strip()
         parts = raw_key.split("_", 2)
-        if len(parts) != 3 or parts[0] != "whrk" or not parts[1]:
+        if len(parts) != 3 or parts[0] not in {"whrk", "whrks"} or not parts[1]:
+            raise AuthenticationFailed("Invalid API key.")
+        if parts[0] == "whrks" and not re.fullmatch(
+            r"whrks_[a-f0-9]{16}_[A-Za-z0-9_-]{43}", raw_key,
+        ):
             raise AuthenticationFailed("Invalid API key.")
 
         try:
@@ -97,7 +102,10 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
         except APIKey.DoesNotExist as exc:
             raise AuthenticationFailed("Invalid API key.") from exc
 
-        if not api_key.is_usable() or not api_key.matches(raw_key):
+        if (
+            (parts[0] == "whrks") != (api_key.scopes is not None)
+            or not api_key.is_usable() or not api_key.matches(raw_key)
+        ):
             raise AuthenticationFailed("Invalid or inactive API key.")
 
         match = getattr(request, "resolver_match", None)

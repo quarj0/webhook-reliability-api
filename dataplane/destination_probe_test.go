@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -57,6 +59,13 @@ func TestDestinationProbeOnlyChecksHTTPS(t *testing.T) {
 		`{"url":"https://example.com:8443/"}`,
 		`{"url":"https://name:secret@example.com/"}`,
 		`{"url":"https://example.com/#target"}`,
+		`{"url":"https://127.0.0.1/"}`,
+		`{"url":"https://169.254.169.254/"}`,
+		`{"url":"https://100.64.0.1/"}`,
+		`{"url":"https://[::ffff:10.0.0.1]/"}`,
+		`{"url":"https://[fc00::1]/"}`,
+		`{"url":"https://localhost./"}`,
+		`{"url":"https://service.internal/"}`,
 		`{"url":"https://example.com"}{}`,
 	} {
 		result := httptest.NewRecorder()
@@ -135,3 +144,77 @@ func TestDelegatedDestinationProbeCredentialAndTransportBoundary(t *testing.T) {
 		t.Fatalf("expected two HEADs without redirects, got %d", requests)
 	}
 }
+
+func TestDestinationProbeHonorsFilteringProxyDenial(t *testing.T) {
+	requests := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.Host
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := destinationProbeClient(proxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	result := httptest.NewRecorder()
+	probeDestination(result, httptest.NewRequest(http.MethodPost, "/",
+		strings.NewReader(`{"url":"https://example.com/receiver"}`)), client)
+	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), `"reachable":false`) {
+		t.Fatalf("proxy denial must fail closed: %d %s", result.Code, result.Body.String())
+	}
+	select {
+	case request := <-requests:
+		if request != "CONNECT example.com:443" {
+			t.Fatalf("unexpected proxy request: %s", request)
+		}
+	default:
+		t.Fatal("destination probe bypassed filtering proxy")
+	}
+}
+
+
+func TestDelegatedProbeHealthRequiresConfiguredAuthorizationAndNeverDelivers(t *testing.T) {
+	outbound := &http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
+		t.Fatal("health check attempted outbound delivery")
+		return nil, nil
+	})}
+	for _, token := range []string{"", "invalid", "whprobe_" + strings.Repeat("a", 64)} {
+		server := httptest.NewServer(destinationProbeRoutes("", "", token, outbound))
+		err := checkDelegatedProbeRoute(server.Client(), server.URL)
+		server.Close()
+		if (err == nil) != validDestinationProbeServiceToken(token) {
+			t.Fatalf("incorrect readiness for configured service token: %v", err)
+		}
+	}
+}
+
+func TestDestinationProbeTransportCannotDialDestinationDirectly(t *testing.T) {
+	if _, err := destinationProbeClient(nil); !errors.Is(err, errProxyUnavailable) {
+		t.Fatalf("missing proxy must fail closed: %v", err)
+	}
+	proxy, err := url.Parse("http://proxy.example.test:3128")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := destinationProbeClient(proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	transport := client.Transport.(*http.Transport)
+	for _, target := range []string{"example.com:443", "127.0.0.1:443", "169.254.169.254:443", "proxy.example.test:443"} {
+		conn, err := transport.DialContext(context.Background(), "tcp", target)
+		if conn != nil {
+			conn.Close()
+		}
+		if !errors.Is(err, errProxyPolicy) {
+			t.Fatalf("direct dial to %s was not rejected by policy: %v", target, err)
+		}
+	}
+}
+

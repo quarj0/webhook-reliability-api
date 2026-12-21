@@ -87,7 +87,7 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 		    LEFT JOIN hookstride_data.destination_delivery m
 		        ON (m.project_id, m.destination_id) = (d.project_id, d.id)
 		    WHERE o.scope_project = $1::uuid
-		      AND o.available_at <= statement_timestamp() AND d.active AND p.active
+		      AND o.available_at <= statement_timestamp() AND d.active AND d.transport='http' AND p.active
 		      AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
 		      `+scopeFilter+` `+circuitFilter+`
 		    ORDER BY o.available_at, o.event_id

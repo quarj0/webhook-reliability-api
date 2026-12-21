@@ -111,13 +111,20 @@ def require_django_key_scope(scopes, *, route_name, method):
         })
 
 
-def scope_catalog():
+ISSUABLE_EVENT_SCOPES = frozenset({"events:read", "events:write"})
+
+
+def issuable_event_scopes(scopes):
+    return valid_explicit_scopes(scopes) and set(scopes) <= ISSUABLE_EVENT_SCOPES
+
+
+def scope_catalog(*, scoped_events_available=False):
     django_supported = {
         scope for methods in DJANGO_ROUTE_SCOPES.values() for scope in methods.values()
     }
     return {
         "version": SCOPE_CATALOG_VERSION,
-        "scoped_issuance_available": False,
+        "scoped_issuance_available": scoped_events_available,
         "full_project_access": {
             "label": "Full project access",
             "description": (
@@ -133,7 +140,7 @@ def scope_catalog():
                 "title": SCOPE_LABELS[scope][0],
                 "group": SCOPE_LABELS[scope][1],
                 "django_route_mapped": scope in django_supported,
-                "available": False,
+                "available": scoped_events_available and scope in ISSUABLE_EVENT_SCOPES,
             }
             for scope, description in SCOPE_DESCRIPTIONS.items()
         ],

@@ -1,0 +1,147 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestScopedEventKeyProductionFence(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	owner := seedTenant(t, ctx, pool, 20)
+	foreign := seedTenant(t, ctx, pool, 20)
+	store := postgresStore{pool}
+	handler := (api{publicV2API: true, writes: store, reads: store,
+		admission:           newRuntimeAdmission(store, false),
+		scopedKeyCapability: store.scopedEventKeyCapability,
+	}).routes()
+	send := func(method, path, token, project, idem, body string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", idem)
+		req.Header.Set("X-Hookstride-Project", project)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d want %d: %s", method, path, rec.Code, want, rec.Body)
+		}
+		return rec.Body.Bytes()
+	}
+	write := "whrks_" + strings.ReplaceAll(owner.project, "-", "")[:16] + "_" + strings.Repeat("b", 43)
+	read := "whrks_" + strings.ReplaceAll(foreign.project, "-", "")[:16] + "_" + strings.Repeat("d", 43)
+	rawWrite := sha256.Sum256([]byte(write))
+	// Simulate an old publisher that projected the raw digest as legacy NULL.
+	// This must not authorize the distinct family even on the new reader.
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.api_keys(digest,project_id)
+        VALUES($1,$2::uuid)`, rawWrite[:], owner.project); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"endpoint":%q,"event_type":"scoped.fixture","payload":{}}`, owner.endpoints[0])
+	const path = "/api/v2/events/"
+	send("POST", path, write, "", "raw-digest", body, 401)
+
+	insert := func(token string, scopes []string) [32]byte {
+		t.Helper()
+		raw := sha256.Sum256([]byte(token))
+		projected := sha256.Sum256(append([]byte("hookstride:scoped-event-key:v1\x00"), raw[:]...))
+		if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.api_keys (digest,project_id,scopes)
+            VALUES($1,$2::uuid,$3)`, projected[:], owner.project, scopes); err != nil {
+			t.Fatal(err)
+		}
+		return projected
+	}
+	writerDigest := insert(write, []string{"events:write"})
+	readerDigest := insert(read, []string{"events:read"})
+	legacyAlias := strings.Replace(write, "whrks_", "whrk_", 1)
+	send("POST", path, legacyAlias, "", "legacy-alias", body, 401)
+	send("POST", path, "whrks_malformed", "", "malformed", body, 401)
+	aliasDigest := sha256.Sum256([]byte(legacyAlias))
+	// Even if the HTTP/authentication tier is bypassed, transaction-level
+	// authorization must reject the alias or a real reader doing a write.
+	for _, digest := range [][32]byte{aliasDigest, readerDigest} {
+		for _, detail := range []bool{true, false} {
+			_, _, err := store.accept(ctx, digest, acceptance{
+				WithDetail: detail, Key: "transaction-denied",
+				Deliveries: []delivery{{owner.endpoints[0], "scope.denied", json.RawMessage(`{}`)}},
+			})
+			if !errors.Is(err, errAuthorization) {
+				t.Fatalf("transaction authorization: %v", err)
+			}
+		}
+	}
+	var result struct{ ID string }
+	if err := json.Unmarshal(send("POST", path, write, "", "own", body, 201), &result); err != nil || result.ID == "" {
+		t.Fatalf("invalid acceptance: %v", err)
+	}
+	send("POST", path, write, "", "own", body, 200)
+	send("GET", path+result.ID+"/", read, "", "", "", 200)
+	send("GET", path+result.ID+"/", write, "", "", "", 404)
+	send("POST", path, read, "", "denied", body, 401)
+	send("POST", path+result.ID+"/replay/", write, "", "replay-denied", "", 401)
+	send("GET", "/api/v2/stats/", read, "", "", "", 401)
+	send("GET", "/api/v2/events/export/?export_type=json", read, "", "", "", 401)
+	send("POST", path, write, "", "foreign", fmt.Sprintf(`{"endpoint":%q,"event_type":"fixture","payload":{}}`, foreign.endpoints[0]), 400)
+	send("GET", path+result.ID+"/", foreign.key, "", "", "", 404)
+	// Explicit grants cannot change or broaden, including via bulk SQL.
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.api_keys SET scopes=NULL WHERE digest=$1", writerDigest[:]); err == nil {
+		t.Fatal("scoped credential silently downgraded to legacy")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.api_keys(digest,project_id,scopes)
+        VALUES($1,$2::uuid,ARRAY['events:replay'])`, make([]byte, 32), owner.project); err == nil {
+		t.Fatal("independent staged grant unexpectedly issuable")
+	}
+
+	// Scoped issuance capability is private and only for the exact fresh
+	// commissioned publisher generation. No real workspace or user data.
+	dashboardToken := "whdr_" + strings.Repeat("f", 64)
+	dashboardDigest := sha256.Sum256([]byte(dashboardToken + "\x00" + owner.project))
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest)
+        VALUES($1::uuid,$2)`, owner.project, dashboardDigest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at)
+        VALUES($1::uuid,now()+interval '1 hour')`, owner.project); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET config_generation=1,
+        config_expires_at=now()+interval '5 minutes' WHERE id=$1::uuid`, owner.project); err != nil {
+		t.Fatal(err)
+	}
+	const cap = "/api/v1/scoped-event-key-capability/"
+	send("GET", cap, dashboardToken, owner.project, "", "", 401)
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET scoped_event_key_generation=config_generation
+        WHERE id=$1::uuid`, owner.project); err != nil {
+		t.Fatal(err)
+	}
+	var available struct{ Available bool }
+	if err := json.Unmarshal(send("GET", cap, dashboardToken, owner.project, "", "", 200), &available); err != nil || !available.Available {
+		t.Fatalf("exact capability unavailable: %v", err)
+	}
+	send("GET", cap, dashboardToken, foreign.project, "", "", 401)
+	send("GET", cap, read, owner.project, "", "", 401)
+	send("GET", "/api/v2/scoped-event-key-capability/", dashboardToken, owner.project, "", "", 404)
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET config_generation=2 WHERE id=$1::uuid`, owner.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(send("GET", cap, dashboardToken, owner.project, "", "", 200), &available); err != nil || available.Available {
+		t.Fatalf("stale publisher generation incorrectly available: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.api_keys SET revoked_at=now()
+        WHERE digest=$1`, writerDigest[:]); err != nil {
+		t.Fatal(err)
+	}
+	send("POST", path, write, "", "revoked", body, 401)
+	var accepted, foreignEvents int
+	if err := pool.QueryRow(ctx, `SELECT
+      (SELECT count(*) FROM hookstride_data.events WHERE project_id=$1::uuid),
+      (SELECT count(*) FROM hookstride_data.events WHERE project_id=$2::uuid)`,
+		owner.project, foreign.project).Scan(&accepted, &foreignEvents); err != nil || accepted != 1 || foreignEvents != 0 {
+		t.Fatalf("scope denial affected durable events: %d/%d err=%v", accepted, foreignEvents, err)
+	}
+}
