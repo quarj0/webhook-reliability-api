@@ -229,10 +229,9 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await expect(page.getByRole('heading',{name:'Delivery Network Hardening'})).toBeVisible();
   await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
   await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
-  const hardeningControls = page.getByRole('button',{name:'—',exact:true});
-  await expect(hardeningControls).toHaveCount(2);
-  await expect(hardeningControls.nth(0)).toBeDisabled();
-  await expect(hardeningControls.nth(1)).toBeDisabled();
+  const hardeningPanel = page.getByTestId('delivery-security-posture');
+  await expect(hardeningPanel.getByRole('button')).toHaveCount(0);
+  await expect(hardeningPanel.getByText('Unavailable',{exact:true})).toHaveCount(2);
   await page.getByRole('button',{name:'Create API Key',exact:true}).click();
   await page.getByLabel('Key Name').fill('Fixture key');
   await expect(page.getByRole('dialog',{name:'Create Scoped API Key'})).toBeVisible();
@@ -1259,4 +1258,63 @@ test('Testing security uses the real account MFA even when Testing project APIs 
   await expect(page.getByText('TOTP Authenticator App',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
   expect(accountReads).toBe(1);expect(productionReads).toBe(0);
+});
+
+test('delivery security BFF strictly binds Production project and returns only approved posture metadata', async ({request}) => {
+  const headers = {Cookie:'hookstride_web_session='+fixtureCookie('whrctl_fixture_delivery_security')};
+  const root = '/api/dashboard/live?section=security-posture&project=';
+  const valid = await request.get(root+projectId,{headers});
+  expect(valid.status()).toBe(200);
+  expect(valid.headers()['cache-control']).toContain('no-store');
+  const result = await valid.json();
+  expect(result).toMatchObject({project_id:projectId,environment:'production',public_destination_policy:'required',
+    diagnostic_redaction_policy:'required',runtime_verification:'recent_worker_observation'});
+  expect(result).not.toHaveProperty('internal_network');
+  for (const [suffix,status] of [[workspaceId,404],[projectId+'&environment=testing',400],[projectId+'&project='+workspaceId,400]] as const) {
+    expect((await request.get(root+suffix,{headers})).status()).toBe(status);
+  }
+  expect((await request.get(root+projectId)).status()).toBe(401);
+});
+
+test('mounted security panel distinguishes real worker observation from Testing without toggles', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const user={id:12,email:'fixture@example.invalid'};
+  let reads=0;
+  await page.route('**/api/dashboard/live**', route => {
+    const section=new URL(route.request().url()).searchParams.get('section');
+    if (section==='security-posture') {
+      reads++;
+      return route.fulfill({json:{project_id:projectId,environment:'production',policy_version:1,
+        public_destination_policy:'required',diagnostic_redaction_policy:'required',runtime_verification:'recent_worker_observation',
+        observed_at:new Date().toISOString()}});
+    }
+    if(section==='security') return route.fulfill({json:{keys:[],canManage:false,create:false}});
+    return route.fulfill({json:{user,memberships:[{account_id:workspaceId,account_name:'Fixture',role:'owner'}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture',name:'Fixture Project',slug:'fixture',environment:'production',role:'owner',is_active:true}],capabilities:{}}});
+  });
+  const testingProjectId='55555555-5555-5555-5555-555555555555';
+  await page.route('**/api/dashboard/testing**',route=>{
+    const url=new URL(route.request().url());
+    const updated_at=new Date().toISOString();
+    if (url.pathname.endsWith('/resources')) return route.fulfill({json:{
+      project_id:testingProjectId,account_id:workspaceId,environment:'testing',providers:['custom'],
+      key_scopes:['events:read','events:write'],can_manage:true,can_manage_keys:true,sources:[],destinations:[],routes:[],keys:[],
+    }});
+    if(url.searchParams.get('section')==='workspaces')return route.fulfill({json:{user,memberships:[
+      {account_id:workspaceId,account_name:'Fixture',role:'owner'}],projects:[],capabilities:{}}});
+    return route.fulfill({json:{projects:[{id:testingProjectId,account_id:workspaceId,name:'Testing Fixture',
+      environment:'testing',role:'owner',is_active:true,updated_at}],limit:5}});
+  });
+  await page.route('**/api/account/authenticator',route=>route.fulfill({json:{enabled:true}}));
+  await page.goto('/dashboard?mode=production&section=security');
+  const panel=page.getByTestId('delivery-security-posture');
+  await expect(panel).toContainText('Recent ordinary HTTP worker observation');
+  await expect(panel).toContainText('not a fleet-wide audit');
+  await expect(panel.getByRole('button')).toHaveCount(0);
+  await expect(panel.getByText('Required policy',{exact:true})).toHaveCount(2);
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(panel).toContainText('Simulation only');
+  await expect(panel).not.toContainText('Recent ordinary HTTP worker observation');
+  expect(reads).toBe(1);
 });
