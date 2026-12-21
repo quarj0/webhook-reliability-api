@@ -57,24 +57,24 @@ export function BackupPasskeyRecovery() {
     title="Save your replacement recovery codes" description="Your previous authenticator, recovery codes and sessions have been revoked. Save these one-time codes, then sign in using your replacement authenticator."
     onDone={()=>{setCodes([]);router.replace("/login");router.refresh();}}/>;
   if (!available) return null;
-  return <section className="mt-6 space-y-3 border-t pt-4">
+  return <section className="mt-6 space-y-3 rounded-xl border border-zinc-800 bg-[#09090b] px-4 py-3">
     {!replacement ? <>
-      <p className="muted text-sm">Lost your authenticator? A previously registered backup passkey can recover access after you verify a new authenticator.</p>
-      <button className="btn w-full" type="button" disabled={busy} onClick={()=>void start()}>Use backup passkey to recover</button>
+      <p className="text-xs leading-relaxed text-zinc-400">Lost your authenticator? A previously registered backup passkey can recover access after you verify a new authenticator.</p>
+      <button className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-orange-500/50 px-4 text-sm font-semibold text-orange-300 hover:bg-orange-500/10 disabled:opacity-50" type="button" disabled={busy} onClick={()=>void start()}>Use backup passkey to recover</button>
     </> : <form className="space-y-4" onSubmit={finish}>
       <h2 className="text-lg font-semibold">Verify a replacement authenticator</h2>
-      <p className="muted text-sm">Your existing authenticator stays active until the new one is verified. Completing recovery signs out all old sessions and requires a new sign-in.</p>
+      <p className="text-xs leading-relaxed text-zinc-400">Your existing authenticator stays active until the new one is verified. Completing recovery signs out all old sessions and requires a new sign-in.</p>
       {/* QR generated locally; never persisted. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={replacement.qr} alt="Replacement authenticator QR code" width={220} height={220} className="rounded bg-white p-2"/>
       <code className="block break-all text-sm">{replacement.secret}</code>
       <label className="block">New authenticator code
-        <input className="field" required pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" maxLength={6}
+        <input className="mt-2 h-12 w-full rounded-xl border border-zinc-800 bg-[#09090b] px-4 font-mono text-base text-zinc-100 focus:border-orange-500 focus:outline-none disabled:opacity-50" required pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" maxLength={6}
           value={code} onChange={e=>setCode(e.target.value)} disabled={busy}/>
       </label>
-      <button className="btn w-full" disabled={busy}>Verify replacement authenticator</button>
-      <button className="muted underline" type="button" disabled={busy} onClick={()=>{setReplacement(null);setCode("");setError("");}}>Cancel recovery</button>
+      <button className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-orange-500/50 px-4 text-sm font-semibold text-orange-300 hover:bg-orange-500/10 disabled:opacity-50" disabled={busy}>Verify replacement authenticator</button>
+      <button className="text-xs text-zinc-400 underline underline-offset-4 hover:text-orange-300" type="button" disabled={busy} onClick={()=>{setReplacement(null);setCode("");setError("");}}>Cancel recovery</button>
     </form>}
-    {error && <p role="alert" className="muted text-sm">{error}</p>}
+    {error && <p role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">{error}</p>}
   </section>;
 }
