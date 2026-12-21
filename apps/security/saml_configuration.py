@@ -1,10 +1,7 @@
-"""Owner-only draft SAML configuration.
-
-No assertion parser, SSO endpoint, auto-linking or session-issuance path exists.
-All inputs are stored without outbound metadata fetching.
-"""
+"""Owner-only SAML configuration; all trust is pinned without external metadata retrieval."""
 
 import re
+import uuid
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -127,8 +124,11 @@ class WorkspaceSAMLInput(serializers.Serializer):
 
 class WorkspaceSAMLSummary(serializers.Serializer):
     workspace_id = serializers.UUIDField()
-    status = serializers.ChoiceField(choices=["unconfigured", "draft"])
+    status = serializers.ChoiceField(choices=["unconfigured", "draft", "configured"])
     runtime_available = serializers.BooleanField()
+    sp_metadata_url = serializers.CharField(allow_blank=True)
+    sp_acs_url = serializers.CharField(allow_blank=True)
+    sign_in_url = serializers.CharField(allow_blank=True)
     idp_entity_id = serializers.CharField()
     idp_sso_url = serializers.CharField()
     certificate_sha256 = serializers.CharField()
@@ -182,10 +182,28 @@ def _authorize(request, account_id, *, lock=False):
 
 
 def _summary(config):
+    from rest_framework.exceptions import ValidationError
+
+    from apps.security.saml_login import _valid_config, saml_origins, sp_values
+
+    try:
+        api, _ = saml_origins()
+        metadata, acs = sp_values(config.account_id)
+        login = api + f"/control/v2/auth/saml/{config.account_id}/start/"
+    except ValidationError:
+        metadata = acs = login = ""
+    ready = bool(login and _valid_config(config, timezone.now()))
     return {
         "workspace_id": config.account_id,
-        "status": "draft" if config.certificate_sha256 else "unconfigured",
-        "runtime_available": False,
+        "status": "configured"
+        if ready
+        else "draft"
+        if config.certificate_sha256
+        else "unconfigured",
+        "runtime_available": ready,
+        "sp_metadata_url": metadata,
+        "sp_acs_url": acs,
+        "sign_in_url": login if ready else "",
         "idp_entity_id": config.idp_entity_id,
         "idp_sso_url": config.idp_sso_url,
         "certificate_sha256": config.certificate_sha256,
@@ -213,6 +231,13 @@ class WorkspaceSAMLConfigurationView(ControlPlaneAuthenticatedView):
         form.is_valid(raise_exception=True)
         data = form.validated_data
         cert = data["idp_signing_certificate"]
+        changed = (
+            config.idp_entity_id != data["idp_entity_id"]
+            or config.idp_sso_url != data["idp_sso_url"]
+            or config.certificate_sha256 != cert.fingerprint(hashes.SHA256()).hex()
+        )
+        if not changed:
+            return _response(config)
         config.idp_entity_id = data["idp_entity_id"]
         config.idp_sso_url = data["idp_sso_url"]
         config.idp_signing_certificate = cert.public_bytes(serialization.Encoding.PEM).decode(
@@ -220,6 +245,9 @@ class WorkspaceSAMLConfigurationView(ControlPlaneAuthenticatedView):
         )
         config.certificate_sha256 = cert.fingerprint(hashes.SHA256()).hex()
         config.certificate_expires_at = cert.not_valid_after_utc
+        if changed:
+            config.revision = uuid.uuid4()
+            config.bindings.all().delete()
         config.save(
             update_fields=[
                 "idp_entity_id",
@@ -228,6 +256,7 @@ class WorkspaceSAMLConfigurationView(ControlPlaneAuthenticatedView):
                 "certificate_sha256",
                 "certificate_expires_at",
                 "updated_at",
+                "revision",
             ]
         )
         WorkspaceAuditEvent.objects.create(

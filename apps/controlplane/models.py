@@ -58,6 +58,7 @@ class ControlToken(models.Model):
         EMAIL_CODE = "email_code", "Email code"
         GOOGLE = "google", "Google"
         PASSWORD = "password", "Password"
+        SAML = "saml", "SAML SSO"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
@@ -134,7 +135,8 @@ class ControlToken(models.Model):
 
     @property
     def masked_token(self) -> str:
-        return f"whrctl_{self.prefix}_...{self.last_four}"
+        family = "whrsam" if self.login_method == self.LoginMethod.SAML else "whrctl"
+        return f"{family}_{self.prefix}_...{self.last_four}"
 
     def revoke(self) -> None:
         self.is_active = False

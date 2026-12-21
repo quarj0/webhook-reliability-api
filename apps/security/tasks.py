@@ -14,5 +14,26 @@ def prune_login_metadata():
     )
     ids = list(stale.order_by("expires_at", "pk").values_list("pk", flat=True)[:1000])
     return stale.filter(pk__in=ids).update(
-        login_ip=None, login_device=None, login_metadata_source=None,
+        login_ip=None,
+        login_device=None,
+        login_metadata_source=None,
     )
+
+
+@shared_task(ignore_result=True)
+def prune_saml_proof_state():
+    """Bound transient SAML proof retention across inactive workspaces."""
+    from apps.security.models import (
+        WorkspaceSAMLHandoff,
+        WorkspaceSAMLReplayReceipt,
+        WorkspaceSAMLTransaction,
+    )
+
+    now = timezone.now()
+    deleted = 0
+    for model in (WorkspaceSAMLHandoff, WorkspaceSAMLReplayReceipt, WorkspaceSAMLTransaction):
+        stale = model.objects.filter(expires_at__lte=now)
+        ids = list(stale.order_by("expires_at", "pk").values_list("pk", flat=True)[:1000])
+        count, _ = stale.filter(pk__in=ids).delete()
+        deleted += count
+    return deleted

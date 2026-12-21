@@ -428,6 +428,8 @@ WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS"
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+# Pinned HTTPS origin (never derive an ACS from an untrusted Host header).
+HOOKSTRIDE_SAML_SP_ORIGIN = os.getenv("HOOKSTRIDE_SAML_SP_ORIGIN", "").rstrip("/")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG = env_optional_bool(
     "HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG", False,
@@ -632,6 +634,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.security.tasks.prune_login_metadata",
         "schedule": 900.0,
     },
+    "prune-saml-proof-state": {
+        "task": "apps.security.tasks.prune_saml_proof_state",
+        "schedule": 900.0,
+    },
     "prune-support-conversations": {
         "task": "apps.support.tasks.prune_support_conversations",
         "schedule": 86400.0,
@@ -683,6 +689,7 @@ LOGGING = {
         "httpcore": {"level": "WARNING"},
         # PySAML2 diagnostics may contain full untrusted assertions and NameIDs.
         "saml2": {"handlers": ["null"], "propagate": False},
+        "xmlschema": {"handlers": ["null"], "propagate": False},
     },
 }
 

@@ -41,13 +41,17 @@ class Command(BaseCommand):
         config, _ = WorkspaceSAMLConfiguration.objects.select_for_update().get_or_create(
             account=account,
         )
+        old_expiry = config.contract_expires_at
         config.contract_expires_at = expires
-        config.save(update_fields=["contract_expires_at", "updated_at"])
+        if expires is None or old_expiry is None or old_expiry <= timezone.now():
+            config.revision = uuid.uuid4()
+            config.bindings.all().delete()
+        config.save(update_fields=["contract_expires_at", "revision", "updated_at"])
         WorkspaceAuditEvent.objects.create(
             account=account,
             action="saml.entitlement.revoked" if options["revoke"] else "saml.entitlement.granted",
             metadata={"expires_at": expires.isoformat() if expires else None},
         )
         self.stdout.write(
-            "SAML draft configuration entitlement updated; login remains unavailable."
+            "SAML configuration entitlement updated."
         )
