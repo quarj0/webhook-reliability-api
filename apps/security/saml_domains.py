@@ -24,6 +24,7 @@ from apps.security.saml_configuration import _authorize
 from apps.security.saml_entitlement import saml_contract
 from apps.security.saml_login import (
     SAMLPublicView,
+    _locked_first,
     _redirect,
     _valid_config,
     saml_origins,
@@ -275,7 +276,8 @@ class SAMLDomainDiscoveryView(SAMLPublicView):
             domain = normalized_domain(query["domain"])
         except ValueError:
             return _redirect(denied)
-        # Lock the selected configuration first, matching administrative lock order.
+        # Resolve the exact verified claim; fail closed if the joined trust
+        # rows are being changed rather than waiting in reverse lock order.
         candidate = (
             WorkspaceSAMLDomain.objects.filter(
                 domain=domain,
@@ -286,14 +288,14 @@ class SAMLDomainDiscoveryView(SAMLPublicView):
         )
         if not candidate:
             return _redirect(denied)
-        config = (
-            WorkspaceSAMLConfiguration.objects.select_related("account")
-            .select_for_update()
-            .filter(
-                pk=candidate,
+        try:
+            config = _locked_first(
+                WorkspaceSAMLConfiguration.objects.select_related("account").filter(
+                    pk=candidate,
+                )
             )
-            .first()
-        )
+        except ValidationError:
+            return _redirect(denied)
         if not config:
             return _redirect(denied)
         claim = WorkspaceSAMLDomain.objects.filter(

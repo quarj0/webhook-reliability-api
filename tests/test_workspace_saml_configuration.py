@@ -343,3 +343,104 @@ def test_old_pilot_entitlement_never_grants_enterprise_and_replacement_clears_tr
     assert legacy.enterprise_contract_id == replacement.pk
     assert legacy.revision != old_revision
     assert not legacy.idp_signing_certificate
+
+
+@pytest.mark.django_db(transaction=True)
+def test_saml_configuration_waits_for_owner_before_workspace(owner):
+    """Team mutations already holding the actor user must still lock the workspace."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from django.db import close_old_connections, connection, connections, transaction
+
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL row locks required")
+    user, account, client, _ = owner
+    grant(account)
+    attempted_user_lock = Event()
+    user_table = connection.ops.quote_name(get_user_model()._meta.db_table)
+
+    def mark_user_lock(execute, sql, params, many, context):
+        if "FOR UPDATE" in sql.upper() and user_table in sql:
+            attempted_user_lock.set()
+        return execute(sql, params, many, context)
+
+    def configure():
+        close_old_connections()
+        try:
+            with connection.execute_wrapper(mark_user_lock):
+                return client.get(route(account), secure=True).status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            get_user_model().objects.select_for_update().get(pk=user.pk)
+            pending = pool.submit(configure)
+            assert attempted_user_lock.wait(5), "SAML configuration did not attempt owner lock"
+            # A joined workspace-first lock would make this NOWAIT fail, exactly
+            # the inverse acquisition that previously deadlocked team mutations.
+            Account.objects.select_for_update(nowait=True).get(pk=account.pk)
+        assert pending.result(timeout=8) == 200
+
+
+@pytest.mark.django_db(transaction=True)
+def test_saml_binding_fails_closed_on_busy_member(owner, certificate):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import close_old_connections, connection, connections, transaction
+
+    from apps.security.models import WorkspaceSAMLBinding
+
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL row locks required")
+    _, account, client, _ = owner
+    grant(account)
+    result = client.put(route(account), payload(certificate), format="json", secure=True)
+    assert result.status_code == 200
+    member_user = get_user_model().objects.create_user("busy-member@example.invalid")
+    member = AccountMembership.objects.create(
+        account=account, user=member_user, role=AccountMembership.Role.DEVELOPER,
+    )
+
+    def bind():
+        close_old_connections()
+        try:
+            return client.put(
+                route(account) + f"members/{member.pk}/",
+                {"subject": "busy-immutable-subject"}, format="json", secure=True,
+            ).status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+        get_user_model().objects.select_for_update().get(pk=member_user.pk)
+        assert pool.submit(bind).result(timeout=5) == 400
+    assert not WorkspaceSAMLBinding.objects.filter(membership=member).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_public_saml_start_fails_closed_on_busy_workspace(owner, settings):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import close_old_connections, connection, connections, transaction
+
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL row locks required")
+    _, account, _, _ = owner
+    grant(account)
+    settings.HOOKSTRIDE_SAML_SP_ORIGIN = "https://api.example.invalid"
+    settings.HOOKSTRIDE_FRONTEND_ORIGIN = "https://frontend.example.invalid"
+
+    def start():
+        close_old_connections()
+        try:
+            return APIClient().get(
+                f"/control/v2/auth/saml/{account.pk}/start/", secure=True,
+            ).status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+        Account.objects.select_for_update().get(pk=account.pk)
+        assert pool.submit(start).result(timeout=5) == 400
