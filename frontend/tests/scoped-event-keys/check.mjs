@@ -1,0 +1,117 @@
+// Hermetic actual Next route, real cookies, no external network.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { setTimeout as wait } from 'node:timers/promises';
+
+const project = '11111111-1111-1111-1111-111111111111';
+const account = '22222222-2222-2222-2222-222222222222';
+const id = '33333333-3333-3333-3333-333333333333';
+const rotatedId = '44444444-4444-4444-4444-444444444444';
+const token = 'whrctl_fixture_test_only_session_token';
+const scopedKey = 'whrks_' + 'a'.repeat(16) + '_' + 'b'.repeat(43);
+const legacyKey = 'whrk_' + 'c'.repeat(16) + '_' + 'd'.repeat(43);
+const root = '/control/v2/projects/' + project + '/api-keys/';
+let enabled = false, role = 'developer', mismatch = false, writes = [], keys = [];
+const fixture = createServer(async (req, res) => {
+  assert.equal(req.headers.authorization, 'Bearer ' + token);
+  const url = new URL(req.url, 'http://127.0.0.1');
+  const send = (status, data, headers = {}) => {
+    res.writeHead(status, { 'Content-Type':'application/json', ...headers });
+    res.end(JSON.stringify(data));
+  };
+  if (url.pathname === '/control/v2/projects/') {
+    return url.searchParams.get('environment') === 'production'
+      ? send(200, [{id:project,account_id:account,name:'Fixture',slug:'fixture',role,environment:'production',is_active:true}])
+      : send(400, {environment:['Invalid']});
+  }
+  if (req.method === 'OPTIONS') return send(200, {}, { Allow:'GET, POST, DELETE, OPTIONS' });
+  if (url.pathname === root + 'scopes/') return send(200,{
+    version:1, scoped_issuance_available:enabled, secret: scopedKey,
+    scopes: [
+      {id:'events:read',description:'read',available:enabled},
+      {id:'events:write',description:'write',available:enabled},
+      {id:'events:replay',description:'replay',available:true}, // never allow unsupported
+    ],
+  });
+  if (url.pathname === root && req.method === 'GET') return send(200, keys,{'X-Hookstride-API-Key-Edit':'1'});
+  if (url.pathname === root && req.method === 'POST') {
+    let raw=''; for await(const chunk of req) raw+=chunk;
+    const body=JSON.parse(raw); writes.push(body);
+    const expected = body.scopes ?? null;
+    const api_key={id,name:body.name,scopes:expected,is_active:true,masked_key:'fixture…1234'};
+    keys=[api_key];
+    return send(201, {api_key:mismatch ? {...api_key,scopes:null} : api_key,
+      key:mismatch ? legacyKey : expected ? scopedKey : legacyKey, ignored_secret:'not-for-user'});
+  }
+  if (url.pathname === root+id+'/rotate/' && req.method==='POST') {
+    let raw=''; for await(const chunk of req) raw+=chunk;
+    const body=JSON.parse(raw); writes.push(body);
+    const key={...keys[0],id:rotatedId}; keys=[key];
+    return send(201,{api_key:mismatch ? {...key,scopes:null} : key,key:mismatch ? legacyKey : scopedKey});
+  }
+  return send(404,{});
+});
+const reserve = createServer().listen(0,'127.0.0.1');
+fixture.listen(0,'127.0.0.1');
+await Promise.all([once(reserve,'listening'),once(fixture,'listening')]);
+const port = reserve.address().port; reserve.close();
+const origin='http://127.0.0.1:'+port;
+const sessionKey=randomBytes(32).toString('hex'), iv=randomBytes(12);
+const cipher=createCipheriv('aes-256-gcm',createHash('sha256').update(sessionKey).digest(),iv);
+const session=Buffer.concat([cipher.update(JSON.stringify({version:1,token,expiresAt:Date.now()+3600000})),cipher.final()]);
+const headers={Origin:origin,Cookie:'hookstride_web_session='+Buffer.concat([iv,cipher.getAuthTag(),session]).toString('base64url'),'Content-Type':'application/json'};
+const server=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port',String(port)],{
+  env:{...process.env,NEXT_TELEMETRY_DISABLED:'1',HOOKSTRIDE_SESSION_SECRET:sessionKey,HOOKSTRIDE_BACKEND_ORIGIN:'http://127.0.0.1:'+fixture.address().port},
+  stdio:'inherit',
+});
+try {
+  for(let i=0;;i++){
+    if(i===120||server.exitCode!==null)throw Error('Next fixture did not start');
+    if(await fetch(origin+'/login').then(r=>r.ok,()=>false))break;
+    await wait(250);
+  }
+  const url=origin+'/api/dashboard/live';
+  const post=(body)=>fetch(url,{headers,method:'POST',body:JSON.stringify(body)});
+  const create=(extra={})=>post({key_action:'create',project_id:project,name:'Scoped fixture',expires_days:30,...extra});
+  const scopeInventory=async()=>{
+    let response=await fetch(url+'?section=security&project='+project,{headers});
+    assert.equal(response.status,200);
+    return await response.json();
+  };
+  let snapshot=await scopeInventory();
+  assert.equal(snapshot.catalog.scoped_issuance_available,false);
+  assert.doesNotMatch(JSON.stringify(snapshot),new RegExp(scopedKey));
+  assert.equal((await create({scopes:['events:read']})).status,409);
+  assert.equal(writes.length,0);
+  enabled=true;
+  snapshot=await scopeInventory();
+  assert.deepEqual(snapshot.catalog.scopes.filter(s=>s.available).map(s=>s.id),['events:read','events:write']);
+  for(const scopes of [[],['events:replay'],['events:read','events:read'],null,['unknown']])
+    assert.equal((await create({scopes})).status,400);
+  assert.equal((await create({project_id:account,scopes:['events:read']})).status,404);
+  role='viewer';
+  assert.equal((await create({scopes:['events:read']})).status,403);
+  role='owner';
+  assert.equal(writes.length,0);
+  let response=await create({scopes:['events:write','events:read']});
+  assert.equal(response.status,201);
+  assert.deepEqual(await response.json(),{id,key:scopedKey});
+  assert.deepEqual(writes.at(-1),{name:'Scoped fixture',expires_days:30,scopes:['events:read','events:write']});
+  assert.equal((await scopeInventory()).keys[0].scopes.join(','),'events:read,events:write');
+  response=await post({key_action:'rotate',project_id:project,key_id:id});
+  assert.equal(response.status,201);
+  assert.deepEqual(await response.json(),{id:rotatedId,key:scopedKey});
+  mismatch=true;
+  response=await create({scopes:['events:read']});
+  assert.equal(response.status,503);
+  assert.doesNotMatch(await response.text(),new RegExp(legacyKey));
+  mismatch=false;
+  response=await create();
+  assert.equal(response.status,201);
+  assert.deepEqual(await response.json(),{id,key:legacyKey});
+  assert.equal('scopes' in writes.at(-1),false);
+  console.log('Scoped key adapter: exact catalog/role/project/receipt and rotate, no fallback, legacy preserved.');
+} finally { server.kill(); fixture.close(); }
