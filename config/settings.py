@@ -713,6 +713,7 @@ GO_NATIVE_SOURCE_PREVIEW_PROVIDER = env_optional_text(
     "HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER", "",
 )
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
+GO_DASHBOARD_REPLAY_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN", "")
 # Dedicated execute-only polling control credential; dormant until commissioned.
 GO_POLLING_CONTROL_DATABASE_URL = env_optional_text(
     "HOOKSTRIDE_GO_POLLING_CONTROL_DATABASE_URL", "",

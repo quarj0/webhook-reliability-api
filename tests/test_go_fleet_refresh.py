@@ -26,6 +26,7 @@ def refresh(tmp_path):
         'if [ "$2" = sync_go_project ]; then\n'
         '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}" || exit 1\n'
         '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS:-}" || exit 1\n'
+        '  test -z "${HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN:-}" || exit 1\n'
         'fi\n'
     )
     python.chmod(0o700)
@@ -98,6 +99,7 @@ def test_unbound_refresh_does_not_publish_history_credentials(refresh):
     result, calls = refresh(
         HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN="whdr_" + "ab" * 32,
         HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS="{}",
+        HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN="whrr_" + "cd" * 32,
     )
     assert result.returncode == 0, result.stderr
     assert calls == ["manage.py sync_go_project --enable-delivery --allow-idle"]

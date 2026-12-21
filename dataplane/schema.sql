@@ -133,6 +133,20 @@ CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_read_keys (
     digest bytea NOT NULL UNIQUE CHECK (octet_length(digest) = 32)
 );
 
+-- Separate delegated dashboard writes from both public API credentials and
+-- dashboard history reads. A row binds the commissioned workspace, project,
+-- ownership handoff and exact current configuration generation.
+CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_replay_keys (
+    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
+    workspace_id uuid NOT NULL,
+    handoff_epoch uuid NOT NULL,
+    generation bigint NOT NULL CHECK (generation >= 0),
+    digest bytea NOT NULL UNIQUE CHECK (octet_length(digest) = 32),
+    bulk_allowed boolean NOT NULL,
+    expires_at timestamptz NOT NULL CHECK (isfinite(expires_at))
+);
+REVOKE ALL ON TABLE hookstride_data.dashboard_replay_keys FROM PUBLIC;
+
 -- Keep the four-column contract for old init-schema binaries during rollback.
 CREATE OR REPLACE VIEW hookstride_data.history_keys AS
     SELECT digest, project_id, expires_at, revoked_at FROM hookstride_data.api_keys
