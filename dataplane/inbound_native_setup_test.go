@@ -43,6 +43,9 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := addManagedNativePreview(managed, "gitbucket", "staging-serve-public-ingress"); err != nil {
+		t.Fatal(err)
+	}
 	handler := (api{
 		managedSources: managed, publicManagedIngress: true, publicV2API: true,
 		inbound: newGroupedIntake(postgresStore{pool}),
@@ -61,6 +64,7 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 		{"sumsub", "X-Payload-Digest", "HMAC_SHA256_HEX", "applicantReviewed", `{"type":"applicantReviewed","reviewStatus":"completed"}`, "reviewStatus", `"completed"`, `"pending"`},
 		{"standard_webhooks", "Webhook-Signature", "", "standard.event", `{"type":"standard.event","id":42}`, "id", "42", `"42"`},
 		{"gitbucket", "X-Hub-Signature-256", "", "gitbucket.event", `{"ref":"refs/heads/main","repository":{"name":"fixture"}}`, "ref", `"refs/heads/main"`, `"refs/heads/other"`},
+		{"gitbucket", "X-Hub-Signature-256", "", "gitbucket.event", `{"ref":"refs/heads/main","repository":{"name":"other-tenant"}}`, "ref", `"refs/heads/main"`, `"refs/heads/other"`},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			tenant := seedTenant(t, ctx, pool, 8)
@@ -74,11 +78,6 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 						Mode: "all", Rules: []typedRouteRule{{Path: tc.conditionPath, Op: "eq", Value: json.RawMessage(tc.wrongValue)}},
 					}},
 				},
-			}
-			if tc.provider == "gitbucket" {
-				if err := addManagedNativePreview(managed, tenant.project, "gitbucket", "staging-serve-public-ingress"); err != nil {
-					t.Fatal(err)
-				}
 			}
 			if tc.provider == "standard_webhooks" {
 				source.Secret = "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{15}, 32))
@@ -185,40 +184,37 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 	}
 }
 
-func TestManagedNewProviderSetupIsStagingAndProjectBound(t *testing.T) {
+func TestManagedNewProviderSetupIsDeploymentWideAndSourceBound(t *testing.T) {
 	const allowed = "00000000-0000-0000-0000-000000000033"
 	const other = "00000000-0000-0000-0000-000000000044"
 	receiver := &managedInboundSources{commissioned: true}
 	src := inboundSource{Provider: "gitbucket", Project: allowed, Routes: []inboundRoute{{Pattern: "*"}}}
-	if err := addManagedNativePreview(receiver, allowed, "", "staging-serve-public-ingress"); err != nil {
+	if err := addManagedNativePreview(receiver, "", "staging-serve-public-ingress"); err != nil {
 		t.Fatal(err)
 	}
 	if receiver.acceptsProvider(src, allowed) || receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
 		t.Fatal("managed provider preview unexpectedly enabled by default")
 	}
-	if addManagedNativePreview(receiver, allowed, "gitbucket", "serve-public-ingress") == nil {
+	if addManagedNativePreview(receiver, "gitbucket", "serve-public-ingress") == nil {
 		t.Fatal("a non-staging receiver accepted preview settings")
 	}
-	if addManagedNativePreview(&managedInboundSources{}, allowed, "gitbucket", "staging-serve-public-ingress") == nil {
+	if addManagedNativePreview(&managedInboundSources{}, "gitbucket", "staging-serve-public-ingress") == nil {
 		t.Fatal("an uncommissioned receiver accepted preview settings")
 	}
 	for _, provider := range []string{"medusa_cloud", "gitbucket,medusa_cloud"} {
-		if addManagedNativePreview(receiver, allowed, provider, "staging-serve-public-ingress") == nil {
+		if addManagedNativePreview(receiver, provider, "staging-serve-public-ingress") == nil {
 			t.Fatal("unqualified provider selection was accepted")
 		}
-	}
-	if addManagedNativePreview(receiver, "", "gitbucket", "staging-serve-public-ingress") == nil {
-		t.Fatal("preview was accepted without a project")
 	}
 	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
 		t.Fatal("invalid selectors changed the default provider advertisement")
 	}
-	if err := addManagedNativePreview(receiver, allowed, "gitbucket", "staging-serve-public-ingress"); err != nil {
+	if err := addManagedNativePreview(receiver, "gitbucket", "staging-serve-public-ingress"); err != nil {
 		t.Fatal(err)
 	}
 	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks,gitbucket" ||
 		!receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
-		t.Fatal("preview setup crossed project boundaries")
+		t.Fatal("deployment readiness or exact source boundary failed")
 	}
 	src.Provider = "medusa_cloud"
 	if receiver.acceptsProvider(src, allowed) {
@@ -226,6 +222,9 @@ func TestManagedNewProviderSetupIsStagingAndProjectBound(t *testing.T) {
 	}
 	src.Provider = "gitbucket"
 	src.Project = other
+	if !receiver.acceptsProvider(src, other) {
+		t.Fatal("independent commissioned sources must share deployment capability")
+	}
 	if receiver.acceptsProvider(src, allowed) {
 		t.Fatal("foreign sealed project scope accepted")
 	}

@@ -14,35 +14,34 @@ import (
 )
 
 type managedInboundSources struct {
-	db             *pgxpool.Pool
-	project        string
-	cipher         cipher.AEAD
-	commissioned   bool
-	previewProject string
+	db               *pgxpool.Pool
+	project          string
+	cipher           cipher.AEAD
+	commissioned     bool
+	gitbucketPreview bool
 }
 
 // Keep the rollout set narrower than the public verifier registry.
 var managedNativeSetupProviders = []string{"checkout", "sumsub", "standard_webhooks"}
 
 func (s *managedInboundSources) nativeSetupHeader() string {
-	if s.previewProject != "" {
+	if s.gitbucketPreview {
 		return strings.Join(managedNativeSetupProviders, ",") + ",gitbucket"
 	}
 	return strings.Join(managedNativeSetupProviders, ",")
 }
 
-func addManagedNativePreview(s *managedInboundSources, rawProject, provider, command string) error {
-	// The legacy project-only setting cannot enable an additional provider.
+func addManagedNativePreview(s *managedInboundSources, provider, command string) error {
 	if provider == "" {
 		return nil
 	}
-	project := strings.ToLower(rawProject)
+	// The provider capability is global for the commissioned dev ingress.
+	// Source lookup and intake still enforce its own exact project authority.
 	if provider != "gitbucket" || command != "staging-serve-public-ingress" ||
-		s == nil || !s.commissioned ||
-		!uuidPattern.MatchString(project) || project == "00000000-0000-0000-0000-000000000000" {
-		return errors.New("GitBucket preview requires an explicit provider and one commissioned staging project")
+		s == nil || !s.commissioned {
+		return errors.New("GitBucket preview requires commissioned staging ingress")
 	}
-	s.previewProject = project
+	s.gitbucketPreview = true
 	return nil
 }
 
@@ -51,7 +50,7 @@ func (s *managedInboundSources) acceptsProvider(source inboundSource, project st
 		return validManagedProvider(source, s.commissioned)
 	}
 	spec, registered := defaultSourceReg.Get(source.Provider)
-	return s.commissioned && s.previewProject != "" && s.previewProject == project &&
+	return s.commissioned && s.gitbucketPreview &&
 		source.Project == project && len(source.Routes) > 0 && registered && spec.Verified
 }
 

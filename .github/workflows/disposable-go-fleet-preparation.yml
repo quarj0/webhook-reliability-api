@@ -175,7 +175,7 @@ jobs:
               "test_verified_native_projections_keep_scoped_paid_conditions",
               "test_last_native_route_respects_actual_publishability_after_plan_downgrade",
               "test_paused_native_source_cannot_resume_with_only_unpublishable_routes",
-              "test_pilot_never_expands_to_another_project_or_catalog_only_provider",
+              "test_native_global_capability_preserves_plan_and_project_scope",
               "test_scope_revalidation_and_opaque_receipt",
               "test_bad_receipts_and_uncommissioned_projects_fail_closed",
               "test_persisted_testing_scope_never_reads_go",
@@ -200,7 +200,7 @@ jobs:
           import os
           from pathlib import Path
           events = [json.loads(line) for line in (Path(os.environ["RUNNER_TEMP"]) / "native-routing.jsonl").read_text().splitlines()]
-          expected = {"TestManagedNativeSourcesAcceptSignedEvents/" + p for p in ("checkout", "sumsub", "standard_webhooks", "gitbucket")}
+          expected = {"TestManagedNativeSourcesAcceptSignedEvents/" + p for p in ("checkout", "sumsub", "standard_webhooks", "gitbucket", "gitbucket#01")}
           passed = {event.get("Test") for event in events if event["Action"] == "pass"}
           assert expected <= passed and not any(event["Action"] == "skip" for event in events)
           PYTEST

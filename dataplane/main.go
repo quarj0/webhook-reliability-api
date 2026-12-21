@@ -155,7 +155,6 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := addManagedNativePreview(managedSources,
-		os.Getenv("HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT"),
 		os.Getenv("HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER"), originalCommand); err != nil {
 		log.Fatal(err)
 	}

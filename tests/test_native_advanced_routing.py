@@ -25,7 +25,6 @@ from apps.webhooks.models import Account, Endpoint, Project
     WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(b"n" * 32).decode(),
     GO_INBOUND_ORIGIN="https://api-dev.hookstride.com",
     GO_NATIVE_SOURCE_PREVIEW_PROVIDER="",
-    GO_NATIVE_SOURCE_PREVIEW_PROJECT="",
 )
 class ManagedNativeAdvancedRoutingTests(TestCase):
     def setUp(self):
@@ -214,31 +213,76 @@ class ManagedNativeAdvancedRoutingTests(TestCase):
             self.assertIn(source.pk, dict(rows))
             self.assertEqual(revisions[source.pk], source.updated_at)
 
-    def test_pilot_never_expands_to_another_project_or_catalog_only_provider(self):
+    def test_native_global_capability_preserves_plan_and_project_scope(self):
         source = self.source("gitbucket")
-        other = self.source("gitbucket", project=self.foreign)
+        sibling = self.source("gitbucket", project=self.foreign)
         medusa = self.source("medusa_cloud")
         self.assertFalse(advanced_route_available(source))
-        with self.settings(
-            GO_NATIVE_SOURCE_PREVIEW_PROVIDER="gitbucket",
-            GO_NATIVE_SOURCE_PREVIEW_PROJECT=str(self.project.pk),
-        ):
+        independent = Account.objects.create(name="Independent Flex", slug="independent-flex")
+        other_project = Project.objects.create(
+            account=independent, name="Independent", slug="independent",
+            django_admission_epoch=uuid4(),
+        )
+        ProjectSubscription.objects.create(
+            project=other_project, provider="direct", plan_code="flex", status="active",
+        )
+        other = self.source("gitbucket", project=other_project)
+        other_endpoint = Endpoint.objects.create(
+            project=other_project, name="Independent receiver", url="https://example.test/independent",
+        )
+        peer = Account.objects.create(name="Independent Team", slug="independent-team")
+        peer_project = Project.objects.create(
+            account=peer, name="Peer", slug="peer", django_admission_epoch=uuid4(),
+        )
+        ProjectSubscription.objects.create(
+            project=peer_project, provider="direct", plan_code="team", status="active",
+        )
+        peer_source = self.source("gitbucket", project=peer_project)
+        peer_endpoint = Endpoint.objects.create(
+            project=peer_project, name="Peer receiver", url="https://example.test/peer",
+        )
+        free = Account.objects.create(name="Free workspace", slug="free-workspace")
+        free_project = Project.objects.create(
+            account=free, name="Free", slug="free", django_admission_epoch=uuid4(),
+        )
+        free_source = self.source("gitbucket", project=free_project)
+        free_endpoint = Endpoint.objects.create(
+            project=free_project, name="Free receiver", url="https://example.test/free",
+        )
+        def create_route(source, endpoint, conditions):
+            return self.api.post(f"/control/v2/projects/{source.project_id}/incoming/routes/", {
+                "source": str(source.pk), "endpoint": str(endpoint.pk),
+                "event_pattern": "gitbucket.event", "conditions": conditions,
+            }, format="json")
+        with self.settings(GO_NATIVE_SOURCE_PREVIEW_PROVIDER="gitbucket"):
             self.assertTrue(advanced_route_available(source))
-            self.assertFalse(advanced_route_available(other))
+            self.assertTrue(advanced_route_available(sibling))
+            self.assertTrue(advanced_route_available(other))
+            self.assertTrue(advanced_route_available(peer_source))
+            self.assertFalse(advanced_route_available(free_source))
             self.assertFalse(advanced_route_available(medusa))
-            response = self.api.post(
-                f"/control/v2/projects/{self.project.pk}/incoming/routes/",
-                {
-                    "source": str(source.pk), "endpoint": str(self.destination.pk),
-                    "event_pattern": "gitbucket.event", "conditions": self.conditions,
-                }, format="json",
-            )
-            self.assertEqual(response.status_code, 201, response.data)
-            sealed, _ = seal_managed_source_projection(self.project.pk, self.key, fleet=True)
-            self.assertIn(source.pk, dict(sealed))
-            self.assertEqual(
-                seal_managed_source_projection(self.foreign.pk, self.key, fleet=True)[0], (),
-            )
+            self.assertEqual(create_route(other, other_endpoint, self.conditions).status_code, 404)
+            AccountMembership.objects.create(account=independent, user=self.user, role="developer")
+            AccountMembership.objects.create(account=free, user=self.user, role="developer")
+            AccountMembership.objects.create(account=peer, user=self.user, role="developer")
+            self.assertEqual(create_route(source, other_endpoint, self.conditions).status_code, 404)
+            for item, endpoint, conditions in (
+                (source, self.destination, self.conditions),
+                (sibling, self.foreign_destination, self.conditions),
+                (other, other_endpoint, self.conditions),
+                (peer_source, peer_endpoint, self.conditions),
+                (free_source, free_endpoint, {}),
+            ):
+                response = create_route(item, endpoint, conditions)
+                self.assertEqual(response.status_code, 201, response.data)
+                sealed, _ = seal_managed_source_projection(item.project_id, self.key, fleet=True)
+                self.assertEqual(set(dict(sealed)), {item.pk})
+            denied = create_route(free_source, free_endpoint, self.conditions)
+            self.assertEqual(denied.status_code, 403, denied.data)
+            first_project = dict(seal_managed_source_projection(
+                self.project.pk, self.key, fleet=True,
+            )[0])
+            self.assertNotIn(medusa.pk, first_project)
         project = Project.objects.create(account=self.account, name="Uncommissioned", slug="not-go")
         native = self.source("checkout", project=project)
         with self.settings(GO_DASHBOARD_PROJECT_ID=str(project.pk)):

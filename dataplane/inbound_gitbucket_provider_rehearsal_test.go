@@ -45,7 +45,7 @@ func TestRealGitBucketPushPrivateRehearsal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = addManagedNativePreview(managed, tenant.project, "gitbucket", "staging-serve-public-ingress"); err != nil {
+	if err = addManagedNativePreview(managed, "gitbucket", "staging-serve-public-ingress"); err != nil {
 		t.Fatal(err)
 	}
 	source := inboundSource{ID: tenant.endpoints[1], Project: tenant.project, Provider: "gitbucket", Secret: request.Secret,
