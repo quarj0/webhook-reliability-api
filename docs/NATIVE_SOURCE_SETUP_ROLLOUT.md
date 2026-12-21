@@ -82,27 +82,28 @@ actual callback from the named provider in a commissioned dev project and
 confirm delivery and replay behavior. Do not claim real provider support in
 the picker while setup is unavailable.
 
-### Single-project GitBucket development pilot
+### Deployment-wide GitBucket development capability
 
-The staging Compose files forward two optional selectors to the Django API,
-config-sync, and Go ingress: `HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER`
-and `HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT`. Both default to empty.
-A project-only setting leaves Checkout.com/Sumsub unchanged. Medusa Cloud
-remains catalog-only; the GitBucket pilot cannot advertise, project, or accept it.
+The staging Compose files forward the optional global provider selector
+`HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER` to Django API, config-sync,
+and Go ingress. The default remains empty until the deployment's native
+GitBucket receiver capability is commissioned. No project or workspace
+selector can limit provider access. Use `gitbucket` to commission the
+verified GitBucket provider for every eligible project in dev at once.
+Medusa Cloud remains catalog-only and is not advertised or projected.
 
-After separately approved commissioning, the eligible selector pair is
-`gitbucket` and one disposable commissioned project UUID. Django and
-config-sync require the canonical HTTPS development ingress origin
-(`https://api-dev.hookstride.com`), and Go requires
-`staging-serve-public-ingress`. Same-project destination and current Go
-authority rules still apply. An edge advertisement alone grants no access.
+Django/config-sync require the canonical HTTPS development ingress origin
+(`https://api-dev.hookstride.com`), and Go requires commissioned
+`staging-serve-public-ingress`. Existing exact project/environment membership,
+source signature, route/destination, and Go authority rules still apply.
+Typed predicates additionally require an entitled workspace plan; basic
+routing on an enabled provider does not. An edge advertisement alone grants
+no access. Testing remains a separately isolated simulation environment.
 
-Do not use a production host or customer workspace. Verify effective
-environment on all three services, exact serving SHA, distinct disposable
-Django and Go databases, approved first-party TLS route, and owned receiver.
-Check Testing, uncommissioned/unrelated projects, and Medusa remain ineligible
-even if the cache contains an older broader advertisement. Use one actual
-GitBucket push and a byte-identical retry to prove a single receipt, debit,
-and signed delivery. Remove the test webhook and source then verify the
-sealed configuration is pruned. Local interoperability is not evidence of
-hosted commissioning or availability.
+Verify the effective global selector on all three dev services, exact
+serving SHA, distinct disposable databases, approved TLS route and owned
+receiver. Verify two independent commissioned projects share the capability
+while foreign source/destination and uncommissioned projects remain denied.
+Use a real GitBucket push and byte-identical retry to prove a single receipt,
+debit and signed delivery. Remove only disposable fixtures after verification.
+Local interoperability does not establish actual hosted commissioning.

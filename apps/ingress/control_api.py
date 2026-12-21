@@ -44,7 +44,7 @@ from apps.ingress.models import (
 from apps.ingress.native_setup import (
     NATIVE_SETUP_HEADER,
     NATIVE_SETUP_PROVIDERS,
-    setup_providers_for_project,
+    setup_providers_for_origin,
 )
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.source_volume import source_volume_24h
@@ -291,7 +291,7 @@ def _native_setup(project, origin):
         except (httpx.HTTPError, httpx.InvalidURL):
             pass
         cache.set(cache_key, providers, timeout=45 if providers else 15)
-    candidates = setup_providers_for_project(getattr(project, "pk", None), base)
+    candidates = setup_providers_for_origin(base)
     return base, tuple(provider for provider in providers if provider in candidates)
 
 

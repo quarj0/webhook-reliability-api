@@ -124,7 +124,7 @@ class SourceLifecycleTests(TestCase):
         )
         source.refresh_from_db()
         with patch(
-            "apps.controlplane.go_inbound_sync.setup_providers_for_project", return_value={},
+            "apps.controlplane.go_inbound_sync.setup_providers_for_origin", return_value={},
         ):
             sealed, revisions = seal_managed_source_projection(
                 self.project.pk, b"k" * 32, fleet=True,

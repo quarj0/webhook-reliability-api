@@ -11,7 +11,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from apps.ingress.models import EventRoute, IncomingSource
-from apps.ingress.native_setup import setup_providers_for_project
+from apps.ingress.native_setup import setup_providers_for_origin
 from apps.ingress.route_conditions import (
     advanced_route_available,
     condition_signature,
@@ -91,10 +91,10 @@ def seal_managed_source_projection(project_id, key, *, fleet=False):
         provider=IncomingSource.Provider.CUSTOM, go_managed=True,
     )
     if fleet:
-        # Active native sources must pass the current project/provider rollout
+        # Active native sources must pass the current deployment/provider readiness
         # fence. Paused managed sources may always publish an inert tombstone.
         managed_filter |= Q(
-            Q(provider__in=setup_providers_for_project(project_id, settings.GO_INBOUND_ORIGIN))
+            Q(provider__in=setup_providers_for_origin(settings.GO_INBOUND_ORIGIN))
             | Q(is_active=False),
             go_managed=True,
             project__environment=Project.Environment.PRODUCTION,
