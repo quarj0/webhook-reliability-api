@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.controlplane.models import WorkspaceAuditEvent
-from apps.security.models import WorkspaceSAMLConfiguration
+from apps.security.models import WorkspaceSAMLConfiguration, WorkspaceSAMLDomain
 from apps.webhooks.models import Account
 
 
@@ -46,6 +46,7 @@ class Command(BaseCommand):
         if expires is None or old_expiry is None or old_expiry <= timezone.now():
             config.revision = uuid.uuid4()
             config.bindings.all().delete()
+            WorkspaceSAMLDomain.objects.filter(configuration=config).delete()
         config.save(update_fields=["contract_expires_at", "revision", "updated_at"])
         WorkspaceAuditEvent.objects.create(
             account=account,

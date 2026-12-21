@@ -24,6 +24,8 @@ on:
       - apps/security/mfa_api.py
       - apps/security/migrations/**
       - tests/test_backup_passkey_recovery.py
+      - apps/security/saml_domains.py
+      - tests/test_saml_domain_discovery.py
       - apps/controlplane/management/commands/prepare_go_fleet.py
       - tests/test_go_fleet_preparation.py
       - apps/destinations/polling*.py
@@ -164,6 +166,7 @@ jobs:
               "test_persisted_testing_project_is_denied_before_any_preview_runtime",
               "test_verified_native_projections_keep_scoped_paid_conditions",
               "test_last_native_route_respects_actual_publishability_after_plan_downgrade",
+              "test_paused_native_source_cannot_resume_with_only_unpublishable_routes",
               "test_pilot_never_expands_to_another_project_or_catalog_only_provider",
           }
           passed = {case.get("name") for case in cases if not any(
@@ -209,6 +212,11 @@ jobs:
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "polling-control.xml").findall(".//testcase")
           assert len(cases) == 2 and all(len(case) == 0 for case in cases), "polling control fixture did not pass"
           PY
+      - name: Install XMLSec for SAML verification
+        run: |
+          # Match the signed Ubuntu source-only dependency installation used by backend CI.
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
       - name: Rehearse legacy credential and project synchronization
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}
@@ -226,11 +234,14 @@ jobs:
             tests/test_go_project_sync.py::test_scoped_event_key_control_to_go_projection \
             tests/test_restricted_project_authentication.py::RestrictedProjectAuthenticationTests::test_route_scope_permissions_and_tenant_boundary \
             tests/test_backup_passkey_recovery.py::test_concurrent_passkey_assertion_is_single_use \
+            tests/test_saml_domain_discovery.py::test_two_concurrent_verified_claims_only_one_wins \
+            tests/test_saml_domain_discovery.py::test_foreign_entitled_domain_is_not_readable_or_mutable \
+            tests/test_saml_domain_discovery.py::test_same_domain_renewal_keeps_original_expiry_and_consumes_new_proof \
             tests/test_destination_mtls_saml_scope.py::test_real_saml_binding_revocation_after_authentication_denies_mtls_delete
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 6 and all(len(case) == 0 for case in cases), "sync, passkey, and mTLS revocation fixtures did not pass"
+          assert len(cases) == 9 and all(len(case) == 0 for case in cases), "sync, passkey, SAML domain and mTLS fixtures did not pass"
           PY

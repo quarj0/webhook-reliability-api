@@ -1,5 +1,7 @@
 """Scope-safe desired source state and data-plane acknowledgement."""
 
+from copy import copy
+
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
@@ -15,6 +17,11 @@ from apps.billing.ingress_capacity import require_ingress_slot
 from apps.controlplane.access import require_role
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.go_inbound_sync import (
+    MANAGED_ROUTE_FIELDS,
+    managed_route_payload,
+    managed_route_rows,
+)
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.events import go_history
 from apps.ingress.control_api import (
@@ -87,13 +94,20 @@ def _validate_resume(project, source):
         _require_native_credential(
             project, source.provider, secret, origin=shopify_ingest_origin(project),
         )
-    if (
-        source.uses_go and source.provider != IncomingSource.Provider.CUSTOM
-        and not source.routes.filter(
-            is_active=True, endpoint__project=project, endpoint__is_active=True,
-        ).exists()
-    ):
-        raise ValidationError({"is_active": "Configure an active destination first."})
+    if source.uses_go and source.provider != IncomingSource.Provider.CUSTOM:
+        # Evaluate exactly the proposed active state without mutating the locked
+        # persisted source. Typed conditions may no longer be publishable.
+        candidate = copy(source)
+        candidate.is_active = True
+        routes = managed_route_rows(project.pk, [source])
+        if (
+            candidate.routing != IncomingSource.Routing.RULES or candidate.reference_path
+            or not any(
+                managed_route_payload(candidate, *fields) is not None
+                for fields in routes.values_list(*MANAGED_ROUTE_FIELDS).iterator()
+            )
+        ):
+            raise ValidationError({"is_active": "Configure an active destination first."})
 
 
 def _locked_source(project, source_id):

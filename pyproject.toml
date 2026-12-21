@@ -21,6 +21,8 @@ dependencies = [
     "pysaml2==7.5.5",
     "defusedxml==0.7.1",
     "webauthn==3.0.0",
+    "dnspython==2.9.2",
+    "tldextract==5.4.0",
 ]
 
 [dependency-groups]
