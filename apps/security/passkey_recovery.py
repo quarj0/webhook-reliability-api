@@ -508,7 +508,7 @@ class RecoveryReenrollCompleteView(RecoveryLoginView):
         )
         transaction.on_commit(lambda: cache.delete_many([
             key, key + ":attempts", key + ":enrollments", key + ":login_method",
-            key + ":recovery_epoch",
+            key + ":recovery_epoch", key + ":identity_stamp",
         ]))
         _audit(user, "mfa.backup_passkey_recovered")
         # No login/control credential issues from a recovery endpoint. User

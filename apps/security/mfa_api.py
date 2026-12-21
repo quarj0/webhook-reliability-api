@@ -169,7 +169,8 @@ class MFACompleteView(APIView):
             user, mfa_verified=True, request=request, login_method=cache.get(key + ":login_method"),
         )
         cache.delete_many([
-            key, attempts_key, key + ":enrollments", key + ":login_method", key + ":recovery_epoch",
+            key, attempts_key, key + ":enrollments", key + ":login_method",
+            key + ":recovery_epoch", key + ":identity_stamp",
         ])
         response = _auth_payload(user, token, raw)
         if enrolling:
@@ -201,7 +202,8 @@ class MFAEnrollmentDeferView(APIView):
             user, request=request, login_method=cache.get(key + ":login_method"),
         )
         cache.delete_many([
-            key, attempts_key, key + ":enrollments", key + ":login_method", key + ":recovery_epoch",
+            key, attempts_key, key + ":enrollments", key + ":login_method",
+            key + ":recovery_epoch", key + ":identity_stamp",
         ])
         return Response(response)
 
@@ -210,11 +212,19 @@ class MFASettingsStartView(ControlPlaneAuthenticatedView):
     throttle_scope = "control_auth"
 
     @extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
+    @transaction.atomic
     def post(self, request):
         require_secure_transport(request._request)
-        if request.auth.name != "Dashboard session" or has_mfa(request.user):
+        user = get_user_model().objects.select_for_update().filter(
+            pk=request.user.pk, is_active=True,
+        ).first()
+        session = ControlToken.objects.select_for_update().filter(
+            pk=request.auth.pk, user=user, name="Dashboard session", is_active=True,
+            revoked_at__isnull=True, expires_at__gt=timezone.now(),
+        ).first() if user is not None else None
+        if session is None or has_mfa(user):
             raise ValidationError("Sign into the dashboard to start authenticator enrollment.")
-        return Response(challenge_payload(request.user, login_method=request.auth.login_method))
+        return Response(challenge_payload(user, login_method=session.login_method))
 
 
 class MFADisableInput(serializers.Serializer):
