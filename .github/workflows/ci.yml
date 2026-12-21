@@ -181,6 +181,12 @@ jobs:
           HOOKSTRIDE_BACKUP_S3_SECRET_ACCESS_KEY: "synthetic-validation-only"
         run: docker compose -f deploy/database/coolify-backup.compose.yml config --quiet
 
+      - name: Install XMLSec for SAML verification
+        if: steps.scope.outputs.backend_required == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y xmlsec1
+
       - name: Test
         if: steps.scope.outputs.backend_required == 'true'
         run: uv run pytest

@@ -183,6 +183,11 @@ jobs:
         run: uv run python scripts/hookstride_app_pilot.py
       - name: Lint backend
         run: uv run ruff check .
+      - name: Install XMLSec for SAML verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y xmlsec1
+
       - name: Unit tests
         run: uv run pytest -q
       - name: Offline static compilation
