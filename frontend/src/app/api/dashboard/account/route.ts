@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { accountProfile } from "@/lib/account-profile";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
@@ -25,13 +26,6 @@ async function read(token: string, path: string, init: RequestInit = {}) {
     return { status: response.status, data: await response.json().catch(() => null) as unknown,
       allow: response.headers.get("allow") ?? "" };
   } catch { return { status: 503, data: null, allow: "" }; }
-}
-
-function profile(value: unknown) {
-  if (!record(value) || !(typeof value.id === "number" || typeof value.id === "string") ||
-    typeof value.email !== "string" || typeof value.first_name !== "string" ||
-    typeof value.last_name !== "string") return null;
-  return { id: value.id, email: value.email, first_name: value.first_name, last_name: value.last_name };
 }
 
 function sessionPage(value: unknown, page: number) {
@@ -77,7 +71,7 @@ export async function GET(request: NextRequest) {
     supports(token, "/control/v2/account/email-change/confirm/", "POST"),
   ]);
   if (me.status !== 200) return failure(me.status);
-  const user = record(me.data) ? profile(me.data.user) : null;
+  const user = record(me.data) ? accountProfile(me.data.user) : null;
   if (!user) return failure(502);
   if (sessions.status === 401) return failure(401);
   const pageData = sessions.status === 200 ? sessionPage(sessions.data, Number(page)) : null;
@@ -97,7 +91,7 @@ export async function PATCH(request: NextRequest) {
     method: "PATCH", body: JSON.stringify({ full_name: body.full_name.trim() }),
   });
   if (response.status !== 200) return failure(response.status);
-  const user = profile(response.data);
+  const user = accountProfile(response.data);
   return user ? reply({ user }) : failure(502);
 }
 

@@ -421,7 +421,8 @@ test('authenticated account controls use scoped backend data in both environment
   const current = '55555555-5555-5555-5555-555555555555';
   const other = '66666666-6666-6666-6666-666666666666';
   const extra = '77777777-7777-7777-7777-777777777777';
-  let user = { id:12, email:'fixture@example.invalid', first_name:'Fixture', last_name:'User' };
+  let user = { id:12, email:'fixture@example.invalid', first_name:'Fixture', last_name:'User',
+    date_joined:'2026-08-14T12:15:00Z', authentication_method:'google' };
   let revoked = false;
   let failRevoke = true;
   let failDeletion = true;
@@ -466,6 +467,8 @@ test('authenticated account controls use scoped backend data in both environment
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/^Account Settings/}).click();
   await expect(page.getByRole('heading',{name:'Active Login Sessions (2+)'})).toBeVisible();
+  await expect(page.getByText('Google OAuth',{exact:true})).toBeVisible();
+  await expect(page.getByText('2026-08-14',{exact:true})).toBeVisible();
   await expect(page.getByText('Current browser')).toBeVisible();
   await expect(page.getByText('Other browser')).toBeVisible();
   await expect(page.getByRole('button',{name:'Revoke Session'})).toHaveCount(1);
@@ -488,6 +491,8 @@ test('authenticated account controls use scoped backend data in both environment
   await expect(page.getByText('Current browser')).toBeVisible();
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(name).toHaveValue('Updated Name');
+  await expect(page.getByText('Google OAuth',{exact:true})).toBeVisible();
+  await expect(page.getByText('2026-08-14',{exact:true})).toBeVisible();
   await expect(page.getByText('Current browser')).toBeVisible();
   await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
   await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
