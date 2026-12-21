@@ -100,7 +100,7 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
                   inbound intake.
                 </li>
                 <li className="rounded-lg border border-zinc-800/80 bg-[#09090b] px-3 py-2">
-                  Never include API keys, signing secrets, OTP codes, or raw
+                  Leave out passwords, API keys, signing secrets, OTP codes, or raw
                   customer PII.
                 </li>
               </ul>

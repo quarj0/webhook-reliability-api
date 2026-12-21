@@ -166,7 +166,7 @@ export function PublicIntegrationDirectory({children}: {children?: ReactNode}) {
   return (
     <PublicShell>
 
-      <main id="main" className="mx-auto max-w-6xl space-y-12 px-4 py-14 sm:px-6">
+      <main id="main" className="mx-auto max-w-6xl space-y-12 px-4 py-14 sm:px-6"><p className="mx-auto max-w-6xl px-4 pt-4 text-xs text-zinc-400">Configure supported incoming connections for Stripe, Paystack, GitHub and other providers where enabled in your project. The outgoing signature covers delivery bytes, not the original request bytes after transformations or envelope formatting.</p>
         <section className="flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-2xl space-y-3">
             <span className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-emerald-400">

@@ -54,7 +54,7 @@ const LIFECYCLE_STAGES = [
     color: "text-sky-400 border-sky-500/40 bg-sky-500/10",
     title: "Isolated Multi-Tenant Routing",
     detail:
-      "Accepted events are routed to their configured destination or destinations, and delivery is handled asynchronously.",
+      "Accepted events are routed to their configured destination or destinations, and asynchronous delivery happens separately from your application request.",
     meta: "Fan-out ready • JSON envelope or passthrough",
   },
   {

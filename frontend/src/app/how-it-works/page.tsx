@@ -195,7 +195,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Do I need to build an entire webhook system?",
-    a: "No. You own event emission and receiver verification/processing; Hookstride provides queueing, signing, backoff retries, attempt logs, and replay.",
+    a: "No. You own event emission and receiver verification/processing; Hookstride provides queueing, signing, backoff retries, attempt logs, and replay. Receivers must handle delivery at least once, not exactly once, within retry and retention limits.",
   },
   {
     q: "Can I put my website's homepage as the destination?",
