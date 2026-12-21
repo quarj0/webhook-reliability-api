@@ -72,7 +72,7 @@ def test_native_provider_preview_is_only_for_the_pinned_dev_project(settings):
     pinned = uuid4()
     dev = "https://api-dev.hookstride.com"
     prod = "https://api.hookstride.com"
-    base = {"checkout", "sumsub"}
+    base = {"checkout", "sumsub", "standard_webhooks"}
 
     settings.GO_INBOUND_ORIGIN = dev
     settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(pinned)

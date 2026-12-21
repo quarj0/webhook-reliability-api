@@ -1,5 +1,7 @@
 """Scoped incoming-provider configuration for authenticated Hookstride workspaces."""
 
+from base64 import b64decode, b64encode
+from binascii import Error as Base64Error
 from datetime import timedelta
 from hashlib import sha256
 from secrets import compare_digest
@@ -279,6 +281,14 @@ def _require_native_credential(project, provider, secret, *, origin):
         raise ValidationError({"provider": "This source cannot be set up for this project."})
     if len(secret.strip()) < 16:
         raise ValidationError({"signing_secret": "Enter the provider webhook secret."})
+    if provider == "standard_webhooks":
+        try:
+            encoded = secret.removeprefix("whsec_")
+            decoded = b64decode(encoded, validate=True)
+            if not secret.startswith("whsec_") or not 24 <= len(decoded) <= 64 or b64encode(decoded).decode() != encoded:
+                raise ValueError
+        except (ValueError, Base64Error):
+            raise ValidationError({"signing_secret": "Enter a valid whsec_ Standard Webhooks signing secret."}) from None
     return base
 
 
