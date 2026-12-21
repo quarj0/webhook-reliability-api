@@ -164,6 +164,7 @@ jobs:
               "test_persisted_testing_project_is_denied_before_any_preview_runtime",
               "test_verified_native_projections_keep_scoped_paid_conditions",
               "test_last_native_route_respects_actual_publishability_after_plan_downgrade",
+              "test_paused_native_source_cannot_resume_with_only_unpublishable_routes",
               "test_pilot_never_expands_to_another_project_or_catalog_only_provider",
           }
           passed = {case.get("name") for case in cases if not any(
