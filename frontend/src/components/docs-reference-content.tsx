@@ -7,12 +7,12 @@ const groups = [
   {
     id: "webhook",
     title: "Webhook delivery API",
-    description: "Project API key authentication.",
+    description: "Go v2 event intake, replay and delivery history. Project API key authentication.",
   },
   {
     id: "ingress",
     title: "Incoming webhook gateway",
-    description: "Optional signature verification and routing.",
+    description: "Signed provider callbacks use /ingest/v2/{source_id}/. Configure connections and routing with the control API.",
   },
   {
     id: "control",
@@ -54,13 +54,13 @@ export async function ReferenceContent({
                 ? "Everything you need to integrate, manage, and troubleshoot."
                 : "Documented integration and management operations. Availability depends on your project and environment. Project API keys and short-lived control tokens are different credentials."}
             </p>
-            <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes.</p>
+            <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes. For migration from legacy configuration, use a control token and explicit project ID, not a project delivery key. Production may still serve existing v1 routes pending cutover. Validate live v2 health and endpoint availability before migrating; this is the v2 reference, not a production deployment receipt.</p>
           </div>
         </div>
         {!embedded && (
           <p>
             Destination payload formats are project-dependent.{" "}
-            <Link href="/docs#destination-payload-format">
+            <Link href="/docs#payload-transformation">
               Compare the standard envelope, original JSON and field mapping.
             </Link>
           </p>
@@ -214,7 +214,7 @@ export async function ReferenceContent({
                             type="button"
                             data-copy-snippet="true"
                             className="mini-copy docs-copy-icon"
-                          ><DocsCopyGlyph /></button>
+                           aria-label="Copy code"><DocsCopyGlyph /></button>
                         </div>
                         <pre className="snippet-preview" data-snippet="curl">
                           <code
@@ -401,7 +401,7 @@ export async function ReferenceContent({
                 [
                   "429",
                   "Quota or rate limit exceeded",
-                  "Distinguish exhausted allowance from a temporary throttle.",
+                  "Check the active allowance or retry after the rate limit.",
                 ],
               ].map(([status, meaning, action]) => (
                 <tr key={status}>
@@ -412,46 +412,6 @@ export async function ReferenceContent({
               ))}
             </tbody>
           </table>
-        </div>
-        <div className="guide-grid">
-          <article className="info-card">
-            <h3>Request rate limits</h3>
-            <p>
-              The standard project-key delivery API has a default limit of
-              600 requests per minute per project. This is a request limit,
-              not an event allowance or a guaranteed delivery throughput.
-              Other endpoints and intake paths may have separate limits.
-            </p>
-            <p>
-              On a temporary HTTP 429, honor the Retry-After header when
-              supplied. Otherwise, use capped exponential backoff with jitter
-              and reduce concurrent requests.
-            </p>
-          </article>
-          <article className="info-card">
-            <h3>Event allowances and safe retries</h3>
-            <p>
-              An HTTP 429 with code EVENT_QUOTA_EXCEEDED means the event
-              allowance is exhausted, not that a short retry delay will help.
-              Check the active allowance before sending new events. For HTTP
-              402, review the available Flex credits in Billing.
-            </p>
-            <p>
-              When retrying an uncertain event submission, reuse its original
-              idempotency key and unchanged request body. A manual replay is
-              a new billable event, not an idempotent submission retry.
-            </p>
-          </article>
-          <article className="info-card">
-            <h3>Delivery history and export</h3>
-            <p>
-              Export available event records before they expire. Delivery
-              history is not a permanent archive; maintain your own records
-              when your application needs long-term audit evidence.
-              See the <Link href="/privacy">Privacy Policy</Link> for
-              retention and deletion information.
-            </p>
-          </article>
         </div>
         <p className="muted-caption">
           Examples are illustrative and never contain real API keys.

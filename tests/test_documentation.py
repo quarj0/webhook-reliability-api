@@ -47,7 +47,8 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "/app/register/")
         self.assertContains(response, "Account API (advanced)")
         self.assertContains(response, "Webhook API")
-        self.assertContains(response, 'id="post-api-v1-events"')
+        self.assertContains(response, 'id="post-api-v2-events"')
+        self.assertContains(response, 'Production may still serve existing v1 routes pending cutover')
         self.assertContains(response, "Idempotency-Key")
         self.assertContains(response, "JavaScript")
         self.assertContains(response, "Python")
@@ -146,6 +147,8 @@ class DocumentationTests(SimpleTestCase):
         catalog = get_catalog()
         groups = {entry["group"] for entry in catalog["endpoints"]}
         self.assertEqual(groups, {"control", "webhook", "ingress"})
+        self.assertEqual(catalog["version"], "v2")
+        self.assertTrue(all("/v1/" not in entry["path"] for entry in catalog["endpoints"]))
         endpoints = {(entry["method"], entry["path"]) for entry in catalog["endpoints"]}
         self.assertEqual(len(endpoints), len(catalog["endpoints"]))
         self.assertIn(("POST", "/control/v2/auth/google/verify/"), endpoints)

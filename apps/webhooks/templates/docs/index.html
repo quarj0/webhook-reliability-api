@@ -827,7 +827,7 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
                 to the destination bound to that reference—not to every application.</p>
               <p class="muted-caption">Use a project API key or a limited registration key (REGISTRATION_KEY) for the
                 trusted registration request. An untrusted application ID in a webhook payload cannot select the
-                destination.</p><a href="#post-ingest-v1-register-reference">Register an application reference <span
+                destination.</p><a href="#post-control-v2-projects-project-id-incoming-bindings">Register an application reference <span
                   aria-hidden="true">→</span></a>
             </div>
           </section>
@@ -864,7 +864,7 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
             <div class="section-heading">
               <div><span class="section-overline">API REFERENCE</span>
                 <h2>The API reference</h2>
-                <p>Everything you need to integrate, manage, and troubleshoot.</p>
+                <p>This reference describes the v2 contract. Production may still serve existing v1 routes pending cutover; confirm live API health and endpoint availability before migrating integrations.</p>
               </div>
             </div>
             <div class="reference-toolbar">
@@ -920,7 +920,7 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
                         hidden><code>{{ endpoint.snippets.javascript }}</code></pre>
                       <pre class="snippet-preview" data-snippet="python"
                         hidden><code>{{ endpoint.snippets.python }}</code></pre>
-                      {% if endpoint.path == "/api/v1/events/" and endpoint.method == "POST" %}<p class="snippet-tip">
+                      {% if endpoint.path == "/api/v2/events/" and endpoint.method == "POST" %}<p class="snippet-tip">
                         Tip: identical idempotency keys and payloads return the original event with HTTP 200;
                         conflicting data returns HTTP 409.</p>{% endif %}
                     </div>

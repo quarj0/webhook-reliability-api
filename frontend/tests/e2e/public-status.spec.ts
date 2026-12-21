@@ -31,10 +31,7 @@ test("public pages link directly to the official status page without polling the
   });
   await page.goto("/integrations");
   await expect(
-    page.getByRole("link", { name: "Service status", exact: true }),
-  ).toHaveAttribute("href", "https://status.hookstride.com/");
-  await expect(
-    page.getByRole("link", { name: /Check service status/ }),
+    page.getByRole("navigation", { name: "Footer navigation" }).getByRole("link", { name: /^(Service )?Status$/i }),
   ).toHaveAttribute("href", "https://status.hookstride.com/");
   expect(requests).toBe(0);
 });

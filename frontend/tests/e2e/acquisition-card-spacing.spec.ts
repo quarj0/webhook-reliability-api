@@ -6,8 +6,8 @@ for (const path of ["/use-cases", "/compare"] as const) {
     await page.goto(path, { waitUntil: "domcontentloaded" });
 
     const isComparison = path === "/compare";
-    const hero = page.locator(isComparison ? ".comparison-page .comparison-intro" : ".acq-page .page-hero");
-    const cards = page.locator(isComparison ? ".comparison-index > article" : ".acq-body > .intro-cards > article");
+    const hero = page.locator(isComparison ? "#main > section:first-child" : ".acq-page .page-hero");
+    const cards = page.locator(isComparison ? '#main a[href^="/compare/"]' : ".acq-body > .intro-cards > article");
     await expect(hero).toBeVisible();
     await expect(cards.first()).toBeVisible();
     await expect(cards.nth(1)).toBeVisible();

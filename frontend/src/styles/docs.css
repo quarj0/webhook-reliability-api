@@ -680,7 +680,6 @@
     gap: 15px;
   }
   /* Keep the steps and the full-width routing cards visually separate. */
-  #provider-credentials > .error-table-wrap + .info-card,
   #inbound-routing > :is(.steps, .info-card) + .info-card {
     margin-block-start: clamp(12px, 2vw, 20px);
   }
