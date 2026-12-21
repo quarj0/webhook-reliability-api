@@ -9,7 +9,8 @@ from django.db import connection
 from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership
-from apps.ingress.models import IncomingSource
+from apps.ingress import testing_simulation
+from apps.ingress.models import IncomingSource, TestingSimulationReceipt
 from apps.ingress.models import TestingCommissioningBinding as CommissioningBinding
 from apps.ingress.testing_commissioning import TestingCommissioningDenied as Denied
 from apps.ingress.testing_source_inventory import (
@@ -19,7 +20,7 @@ from apps.ingress.testing_source_inventory import (
     read_testing_source_inventory,
     rename_testing_source,
 )
-from apps.webhooks.models import Account, Project
+from apps.webhooks.models import Account, Event, Project
 
 pytestmark = pytest.mark.django_db
 
@@ -103,3 +104,75 @@ def test_production_fence_stays_installed_outside_fixture():
             "SELECT 1 FROM pg_constraint WHERE conname='wh_project_environment_production_only'"
         )
         assert cursor.fetchone() == (1,)
+
+
+
+def test_testing_simulation_is_persisted_scoped_and_no_production_event(
+    future_testing_identity,
+):
+    project, actor, membership, binding = future_testing_identity
+    production = Project.objects.create(account_id=project.account_id, name="Live", slug="live")
+    foreign_account = Account.objects.create(name="Foreign", slug="sim-foreign")
+    foreign = Project.objects.create(
+        account=foreign_account, name="Other", slug="other",
+        environment=Project.Environment.TESTING,
+    )
+    CommissioningBinding.objects.create(
+        project=foreign, deployment_id=binding.deployment_id, version=1, policy_version=1,
+        expires_at=binding.expires_at,
+    )
+    opts = dict(project_id=project.pk, expected_deployment_id=binding.deployment_id)
+    request_id = uuid4()
+    before_events = Event.objects.count()
+    receipt = testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts)
+    assert receipt.status == "simulated"
+    assert receipt.expires_at - receipt.submitted_at == timedelta(hours=48)
+    duplicate = testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts)
+    assert duplicate == receipt
+    assert testing_simulation.read_testing_simulations(actor, **opts) == ((receipt,), None)
+    assert TestingSimulationReceipt.objects.count() == 1
+    assert Event.objects.count() == before_events
+    for denied in [
+        {**opts, "expected_deployment_id": uuid4()},
+        {**opts, "project_id": production.pk},
+        {**opts, "project_id": foreign.pk},
+    ]:
+        with pytest.raises(Denied):
+            testing_simulation.submit_testing_simulation(actor, request_id=request_id, **denied)
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+    with pytest.raises(Denied):
+        testing_simulation.read_testing_simulations(actor, **opts)
+
+
+def test_testing_simulation_expiry_is_exact_and_finite(future_testing_identity, monkeypatch):
+    project, actor, _, binding = future_testing_identity
+    opts = dict(project_id=project.pk, expected_deployment_id=binding.deployment_id)
+    binding.expires_at += timedelta(days=3)
+    binding.save(update_fields=["expires_at"])
+    clock = timezone.now()
+    monkeypatch.setattr(timezone, "now", lambda: clock)
+    monkeypatch.setattr(testing_simulation, "MAX_RETAINED_PER_PROJECT", 2)
+    monkeypatch.setattr(testing_simulation, "MAX_READ_PAGE", 1)
+    request_id = uuid4()
+    first = testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts)
+    second = testing_simulation.submit_testing_simulation(actor, request_id=uuid4(), **opts)
+    page, after = testing_simulation.read_testing_simulations(actor, **opts)
+    tail, no_more = testing_simulation.read_testing_simulations(actor, **opts, after=after)
+    assert set(page + tail) == {first, second}
+    assert no_more is None
+    with pytest.raises(testing_simulation.TestingSimulationLimitReached):
+        testing_simulation.submit_testing_simulation(actor, request_id=uuid4(), **opts)
+    clock = first.expires_at - timedelta(microseconds=1)
+    duplicate = testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts)
+    assert duplicate == first
+    clock += timedelta(microseconds=1)
+    assert testing_simulation.read_testing_simulations(actor, **opts) == ((), None)
+    with pytest.raises(Denied):
+        testing_simulation.read_testing_simulations(actor, **opts, after=first.id)
+    renewed = testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts)
+    assert renewed.id != first.id and renewed.submitted_at == clock
+    binding.revoked_at = clock
+    binding.save(update_fields=["revoked_at"])
+    with pytest.raises(Denied):
+        testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts)

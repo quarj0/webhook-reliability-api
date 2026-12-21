@@ -532,3 +532,68 @@ class TestingCommissioningOutbox(models.Model):
         TestingCommissioningIntent, primary_key=True, on_delete=models.CASCADE
     )
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TestingSimulationReceipt(models.Model):
+    """Synthetic local history, never read by the Production delivery runtime."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    binding = models.ForeignKey(TestingCommissioningBinding, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    submitted_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("binding", "request_id"), name="testing_sim_binding_request_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("submitted_at")),
+                name="testing_sim_expiry_after_submit",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("binding", "expires_at", "id"), name="testing_sim_visible_idx"),
+        ]
+
+
+class TestingWorkspaceProject(models.Model):
+    """Isolated dashboard Testing identity under the canonical existing Account."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("account", "name"), name="testing_workspace_project_name_uniq",
+            ),
+        ]
+
+
+class TestingWorkspaceSimulation(models.Model):
+    """Testing project metadata with no link to Production delivery objects."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    submitted_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project", "request_id"), name="testing_workspace_sim_request_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("submitted_at")),
+                name="testing_workspace_sim_valid_expiry",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("project", "expires_at", "id"), name="testing_ws_sim_visible_idx"),
+        ]

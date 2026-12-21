@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from .billing_catalog import catalog_defaults, verify_revised_staging_catalog
 from .db_url import parse_postgres_url
+from .testing_workspace_settings import workspace_configuration
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -114,6 +115,16 @@ if not DEBUG and "*" in ALLOWED_HOSTS:
     raise ImproperlyConfigured(
         "DJANGO_ALLOWED_HOSTS must not contain '*' in production."
     )
+
+TESTING_WORKSPACE_SIMULATION_ENABLED = env_optional_bool(
+    "HOOKSTRIDE_TESTING_WORKSPACE_SIMULATION_ENABLED", False,
+)
+TESTING_WORKSPACE_STAGING, TESTING_WORKSPACE_ALLOWED_IDS = workspace_configuration(
+    marker=os.getenv("HOOKSTRIDE_TESTING_WORKSPACE_STAGE", "").strip(),
+    enabled=TESTING_WORKSPACE_SIMULATION_ENABLED,
+    hosts=ALLOWED_HOSTS,
+    workspaces=os.getenv("HOOKSTRIDE_TESTING_WORKSPACE_ALLOWED_IDS", ""),
+)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -794,4 +805,11 @@ if ACCOUNT_ERASURE_ENABLED:
     CELERY_BEAT_SCHEDULE["process-account-erasure"] = {
         "task": "apps.controlplane.account_erasure_tasks.process_confirmed_account_erasure",
         "schedule": 60.0,
+    }
+
+# Prune Testing metadata even after its API is disabled; never on the production URLconf.
+if TESTING_WORKSPACE_STAGING:
+    CELERY_BEAT_SCHEDULE["prune-testing-simulations"] = {
+        "task": "apps.ingress.tasks.prune_testing_simulations",
+        "schedule": crontab(minute="*/5"),
     }
