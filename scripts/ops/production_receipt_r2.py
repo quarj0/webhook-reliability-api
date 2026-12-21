@@ -9,11 +9,13 @@ import tempfile
 from pathlib import Path
 
 from production_candidate_admission import (
+    GO_HASH_MARKER,
     MAX_RECEIPT_BYTES,
     RECEIPT_HASH_MARKER,
     REPOSITORY,
     _unique_fields,
     _validate_receipt,
+    validate_go_receipt,
 )
 
 BUCKET = "hookstride-production-receipts"
@@ -22,14 +24,17 @@ REVISION = re.compile(r"[0-9a-f]{40}")
 RUN_NUMBER = re.compile(r"[1-9][0-9]{0,19}")
 
 
-def object_key(revision, run_id, attempt):
+def object_key(revision, run_id, attempt, *, kind="django"):
     if (
         not isinstance(revision, str)
         or not REVISION.fullmatch(revision)
         or any(type(i) is not int or not RUN_NUMBER.fullmatch(str(i)) for i in (run_id, attempt))
     ):
         raise ValueError("Invalid R2 receipt identity.")
-    return f"production-receipts/v1/{REPOSITORY}/{revision}/{run_id}/{attempt}/candidate.json"
+    filenames = {"django": "candidate.json", "go": "go-images.json"}
+    if kind not in filenames:
+        raise ValueError("Invalid R2 receipt kind.")
+    return f"production-receipts/v1/{REPOSITORY}/{revision}/{run_id}/{attempt}/{filenames[kind]}"
 
 
 class ReleaseBucket:
@@ -80,7 +85,7 @@ class ReleaseBucket:
         except (OSError, subprocess.SubprocessError):
             raise ValueError(f"Private R2 receipt {operation} failed.") from None
 
-    def publish(self, revision, run_id, attempt, data):
+    def publish(self, revision, run_id, attempt, data, *, kind="django"):
         if self.role != "WRITE":
             raise ValueError("R2 writer credentials required.")
         if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_RECEIPT_BYTES:
@@ -89,17 +94,17 @@ class ReleaseBucket:
             path = Path(directory) / "receipt.json"
             path.write_bytes(data)
             self._aws(
-                "put-object", object_key(revision, run_id, attempt),
+                "put-object", object_key(revision, run_id, attempt, kind=kind),
                 ["--if-none-match", "*", "--content-type", "application/json", "--body", str(path)],
             )
 
-    def read(self, revision, run_id, attempt):
+    def read(self, revision, run_id, attempt, *, kind="django"):
         if self.role != "READ":
             raise ValueError("R2 reader credentials required.")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "receipt.json"
             self._aws(
-                "get-object", object_key(revision, run_id, attempt),
+                "get-object", object_key(revision, run_id, attempt, kind=kind),
                 ["--range", f"bytes=0-{MAX_RECEIPT_BYTES}", str(path)],
             )
             with path.open("rb") as stream:
@@ -110,6 +115,11 @@ class ReleaseBucket:
 
 
 def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kind", choices=("django", "go"), default="django")
+    kind = parser.parse_args().kind
     revision = os.environ.get("GITHUB_SHA", "")
     run = os.environ.get("GITHUB_RUN_ID", "")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
@@ -123,15 +133,25 @@ def main():
         raise SystemExit("R2 release writes require an exact main CI push.")
     run_id, attempt_id = int(run), int(attempt)
     object_key(revision, run_id, attempt_id)
-    path = Path(os.environ["RUNNER_TEMP"]) / "hookstride-production-candidate.json"
+    filename = (
+        "hookstride-production-go-images.json" if kind == "go"
+        else "hookstride-production-candidate.json"
+    )
+    path = Path(os.environ["RUNNER_TEMP"]) / filename
     with path.open("rb") as stream:
         data = stream.read(MAX_RECEIPT_BYTES + 1)
     if not 1 <= len(data) <= MAX_RECEIPT_BYTES:
         raise SystemExit("Empty or oversized release receipt.")
     receipt = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
-    _validate_receipt(receipt, revision, {"id": run_id, "run_attempt": attempt_id})
-    ReleaseBucket.from_env("WRITE").publish(revision, run_id, attempt_id, data)
-    print(RECEIPT_HASH_MARKER.decode("ascii") + hashlib.sha256(data).hexdigest())
+    identity = {"id": run_id, "run_attempt": attempt_id}
+    if kind == "go":
+        validate_go_receipt(receipt, revision, identity)
+        marker = GO_HASH_MARKER
+    else:
+        _validate_receipt(receipt, revision, identity)
+        marker = RECEIPT_HASH_MARKER
+    ReleaseBucket.from_env("WRITE").publish(revision, run_id, attempt_id, data, kind=kind)
+    print(marker.decode("ascii") + hashlib.sha256(data).hexdigest())
 
 
 if __name__ == "__main__":

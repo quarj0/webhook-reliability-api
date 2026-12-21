@@ -2,6 +2,8 @@
 
 from django.db import migrations, models
 
+from ._typed_route_reconciliation import ReconcileTypedRoutes
+
 
 def prevent_loss(apps, schema_editor):
     if schema_editor.connection.vendor == "postgresql":
@@ -15,7 +17,7 @@ def prevent_loss(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [("ingress", "0005_localforwardingsession_localforwardingdelivery")]
-    operations = [
+    shared_operations = [
         migrations.AddField(
             model_name="eventroute", name="conditions",
             field=models.JSONField(blank=True, default=dict, db_default={}),
@@ -58,3 +60,7 @@ class Migration(migrations.Migration):
         ),
         migrations.RunPython(migrations.RunPython.noop, prevent_loss),
     ]
+
+    operations = [ReconcileTypedRoutes(
+        database_operations=shared_operations, state_operations=shared_operations,
+    )]

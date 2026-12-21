@@ -4,7 +4,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from production_route_transaction import cutover, encode, identify, reconcile, writer_lease
+from production_route_transaction import (
+    cutover,
+    encode,
+    encode_runtime,
+    identify,
+    identify_runtime,
+    reconcile,
+    writer_lease,
+)
 
 OLD = "hookstride-prod-private-candidate-cb0eb42"
 NEW = "hookstride-prod-private-candidate-123abcd"
@@ -125,3 +133,61 @@ class RouteTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "disagrees"):
             self.recover(Mock(return_value=True))
         self.assertEqual(identify(self.route.read_bytes()), THIRD)
+
+
+class RuntimeRouteTests(unittest.TestCase):
+    def setUp(self):
+        RouteTests.setUp(self)
+        self.original = encode_runtime(OLD).replace(b"\n", b"\r\n")
+        self.route.write_bytes(self.original)
+
+    def switch(self, probe):
+        with writer_lease(self.route, self.lock) as lease:
+            return cutover(self.route, self.journal, OLD, NEW, probe, lease=lease, runtime=True)
+
+    def recover(self, probe):
+        with writer_lease(self.route, self.lock) as lease:
+            return reconcile(self.route, self.journal, probe, lease=lease, runtime=True)
+
+    def test_matching_generations_switch_together(self):
+        def probe(slot):
+            self.assertEqual(identify_runtime(self.route.read_bytes()), slot)
+            return True
+        self.switch(probe)
+        model = json.loads(self.route.read_bytes())["http"]
+        self.assertEqual(
+            model["services"]["hsprod-go-cutover"]["loadBalancer"]["servers"],
+            [{"url": "http://hookstride-prod-managed-go-api-123abcd:8088"}],
+        )
+        self.assertEqual(self.recover(Mock(return_value=True)), "committed")
+
+    def test_runtime_route_is_not_accepted_by_legacy_controller(self):
+        with self.assertRaises(ValueError):
+            identify(self.original)
+        with writer_lease(self.route, self.lock) as lease, self.assertRaises(ValueError):
+            cutover(self.route, self.journal, OLD, NEW, Mock(), lease=lease)
+        self.assertEqual(self.route.read_bytes(), self.original)
+
+    def test_mixed_generation_and_shared_alias_refused(self):
+        for invalid in ("hookstride-prod-managed-go-api-123abcd", "hookstride-production-go-api"):
+            model = json.loads(self.original)
+            model["http"]["services"]["hsprod-go-cutover"]["loadBalancer"]["servers"] = [
+                {"url": f"http://{invalid}:8088"},
+            ]
+            self.route.write_text(json.dumps(model))
+            probe = Mock(return_value=True)
+            with self.assertRaises(ValueError):
+                self.switch(probe)
+            probe.assert_not_called()
+
+    def test_runtime_failed_switch_restores_both_generations(self):
+        with self.assertRaises(RuntimeError):
+            self.switch(Mock(side_effect=[True, False, True]))
+        self.assertEqual(self.route.read_bytes(), self.original)
+
+    def test_runtime_interruption_recovers_both_generations(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.switch(Mock(side_effect=[True, KeyboardInterrupt]))
+        self.assertEqual(identify_runtime(self.route.read_bytes()), NEW)
+        self.assertEqual(self.recover(Mock(return_value=True)), "rolled-back")
+        self.assertEqual(self.route.read_bytes(), self.original)

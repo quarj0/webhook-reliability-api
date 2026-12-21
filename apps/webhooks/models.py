@@ -5,7 +5,7 @@ import uuid
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 
@@ -37,12 +37,28 @@ class Account(models.Model):
 
 
 class Project(models.Model):
+    class Environment(models.TextChoices):
+        PRODUCTION = "production", "Production"
+        TESTING = "testing", "Testing"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="projects")
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=80)
     is_active = models.BooleanField(default=True)
+    # Testing remains unavailable until both execution and accounting paths
+    # enforce environment isolation. The database default also preserves
+    # inserts from older application binaries during additive rollout.
+    environment = models.CharField(
+        max_length=10,
+        choices=Environment.choices,
+        default=Environment.PRODUCTION,
+        db_default=Environment.PRODUCTION,
+        editable=False,
+    )
     monthly_event_quota = models.PositiveBigIntegerField(null=True, blank=True)
+    # A persisted prerequisite for a future per-project delivery handoff.
+    django_admission_epoch = models.UUIDField(null=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -52,7 +68,13 @@ class Project(models.Model):
             models.UniqueConstraint(
                 fields=["account", "slug"],
                 name="uniq_project_account_slug",
-            )
+            ),
+            # Replace with the complete environment constraint only in the
+            # coordinated cross-stack activation migration.
+            models.CheckConstraint(
+                condition=models.Q(environment="production"),
+                name="wh_project_environment_production_only",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -66,6 +88,9 @@ class APIKey(models.Model):
     prefix = models.CharField(max_length=16, unique=True, editable=False)
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
     last_four = models.CharField(max_length=4, editable=False)
+    # NULL means the existing legacy credential, not an unrestricted new grant.
+    # Explicit grants stay fenced until every Go authorization path is upgraded.
+    scopes = models.JSONField(null=True, editable=False)
     is_active = models.BooleanField(default=True)
     expires_at = models.DateTimeField(null=True, blank=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
@@ -74,9 +99,46 @@ class APIKey(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(scopes__isnull=True),
+                name="wh_api_key_legacy_scope_only",
+            ),
+        ]
 
     @classmethod
-    def issue(cls, *, project: Project, name: str) -> tuple[APIKey, str]:
+    @transaction.atomic
+    def issue(
+        cls, *, project: Project, name: str, expires_at=None, replacing=None, scopes=None,
+    ) -> tuple[APIKey, str]:
+        from rest_framework.exceptions import PermissionDenied
+
+        from apps.billing.resource_limits import lock_api_key_capacity, require_api_key_slot
+
+        if scopes is not None:
+            raise PermissionDenied({
+                "detail": "Scoped API key issuance requires cross-stack authorization.",
+                "code": "SCOPED_API_KEYS_UNAVAILABLE",
+            })
+        lock_api_key_capacity(project)
+        if replacing is None:
+            require_api_key_slot(project)
+        else:
+            # Capacity-neutral replacement; independently verify the locked key.
+            old = cls.objects.select_for_update().filter(
+                pk=replacing.pk, project_id=project.pk,
+            ).first()
+            if old is None or not old.is_usable():
+                raise PermissionDenied({
+                    "detail": "Cannot replace an expired, revoked or foreign API key.",
+                    "code": "API_KEY_REPLACEMENT_INVALID",
+                })
+            if old.scopes is not None:
+                raise PermissionDenied({
+                    "detail": "Cannot replace a scoped credential with an unrestricted key.",
+                    "code": "API_KEY_SCOPE_REPLACEMENT_INVALID",
+                })
+            old.revoke()
         raw_key, prefix, digest = generate_api_key_material()
         api_key = cls.objects.create(
             project=project,
@@ -84,6 +146,7 @@ class APIKey(models.Model):
             prefix=prefix,
             key_hash=digest,
             last_four=raw_key[-4:],
+            expires_at=expires_at,
         )
         return api_key, raw_key
 
@@ -128,10 +191,20 @@ class EndpointQuerySet(models.QuerySet):
 
 
 class Endpoint(models.Model):
+    class Transport(models.TextChoices):
+        HTTP = "http", "HTTP"
+        POLLING = "polling", "Polling"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
     name = models.CharField(max_length=120)
     url = models.URLField(max_length=500)
+    # The HTTP-only constraint prevents mixed-version workers from
+    # treating a pull destination as an HTTP receiver during rollout.
+    transport = models.CharField(
+        max_length=7, choices=Transport.choices, default=Transport.HTTP,
+        db_default=Transport.HTTP, editable=False,
+    )
     # Keep the existing SQL column for an explicit, temporary fleet upgrade.
     signing_secret_legacy = models.CharField(
         db_column="signing_secret",
@@ -145,6 +218,24 @@ class Endpoint(models.Model):
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    auto_replay_epoch = models.UUIDField(null=True, default=uuid.uuid4, editable=False)
+    auto_replay_preference = models.BooleanField(null=True, default=None, editable=False)
+
+    @property
+    def auto_replay_enabled(self) -> bool:
+        return self.auto_replay_preference is not False and self.auto_replay_epoch is not None
+
+    @auto_replay_enabled.setter
+    def auto_replay_enabled(self, enabled: bool) -> None:
+        self.auto_replay_preference = enabled
+        if enabled and self.auto_replay_epoch is None:
+            self.rotate_auto_replay_epoch()
+        elif not enabled:
+            self.auto_replay_epoch = None
+
+    def rotate_auto_replay_epoch(self) -> None:
+        self.auto_replay_epoch = uuid.uuid4()
 
     def __init__(self, *args, **kwargs):
         pending = kwargs.pop("signing_secret", None)
@@ -221,6 +312,12 @@ class Endpoint(models.Model):
         indexes = [
             models.Index(fields=["project", "created_at"], name="wh_ep_proj_created_idx"),
         ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(transport="http"),
+                name="wh_endpoint_http_transport_only",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.name} ({self.url})"
@@ -255,6 +352,7 @@ class Event(models.Model):
         db_index=True,
     )
     attempt_count = models.PositiveIntegerField(default=0)
+    terminal_http_failure_status = models.PositiveSmallIntegerField(null=True, blank=True)
     last_error = models.TextField(blank=True)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     delivery_lease_id = models.UUIDField(null=True, blank=True, editable=False)
@@ -326,6 +424,8 @@ class UsageMonthly(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="usage_months")
     period_start = models.DateField()
     events_ingested = models.PositiveBigIntegerField(default=0)
+    monthly_plan_events = models.PositiveBigIntegerField(null=True, editable=False)
+    go_events_ingested = models.PositiveBigIntegerField(default=0, editable=False)
     delivery_attempts = models.PositiveBigIntegerField(default=0)
     events_delivered = models.PositiveBigIntegerField(default=0)
     events_failed = models.PositiveBigIntegerField(default=0)
@@ -345,3 +445,24 @@ class UsageMonthly(models.Model):
 
     def __str__(self) -> str:
         return f"{self.project} / {self.period_start:%Y-%m}"
+
+
+class AcceptanceReceipt(models.Model):
+    """Compact outbound deduplication record after terminal delivery logs expire."""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    destination_id = models.UUIDField()
+    key_digest = models.CharField(max_length=64)
+    payload_digest = models.CharField(max_length=64)
+    event_id = models.UUIDField()
+    event_type = models.CharField(max_length=160)
+    status = models.CharField(max_length=20)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "key_digest", "destination_id"],
+                name="wh_acceptance_receipt_scope",
+            ),
+        ]

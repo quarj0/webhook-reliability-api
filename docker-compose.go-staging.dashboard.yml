@@ -1,0 +1,5 @@
+# Optional override for installations that already have a private history network.
+networks:
+  dashboard:
+    name: ${HOOKSTRIDE_GO_DASHBOARD_NETWORK:?Select the private Django staging network}
+    external: true

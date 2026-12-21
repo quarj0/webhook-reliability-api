@@ -1,10 +1,11 @@
-"""Managed Django full-stack rollout; schema-neutral releases only.
+"""Managed Django full-stack rollout with guarded additive schema expansion.
 
 The root-owned controller, credentials and systemd recovery entrypoint must
 be installed and reviewed separately from the application image. This module
-never activates Go ownership, migrates data, or replaces Redis/PostgreSQL.
+never activates Go ownership, reverses migrations, or replaces Redis/PostgreSQL.
 """
 import argparse
+import copy
 import os
 import re
 import stat
@@ -12,15 +13,58 @@ import subprocess
 import sys
 import time
 
-from discover_production_candidate import main_revision
+from discover_production_candidate import discover_runtime_release, main_revision
 from production_deploy_host import ProductionHost, discover_release
-from production_deploy_orchestration import HOST_CONTROL, changed_paths, run_once
-from production_deploy_private import _docker
-from production_deploy_shadow import HOST_HOME
-from production_full_stack_docker import DockerEngine, verify_peer
-from production_full_stack_preflight import PROJECT, build_plan
-from production_full_stack_transaction import ROLES, Journal, apply, recover
-from production_route_transaction import _atomic_route, _dirsync, _read_route, cutover, identify
+from production_deploy_orchestration import (
+    HOST_CONTROL,
+    NON_RUNTIME,
+    _revision_tree,
+    changed_paths,
+    run_once,
+)
+from production_deploy_private import (
+    MANAGED_LABEL,
+    _docker,
+    _profile,
+    compatible,
+    expand_candidate_schema,
+    stage_private,
+)
+from production_deploy_shadow import HOST_HOME, RuntimeShadowHost
+from production_full_stack_docker import MANAGED, DockerEngine, verify_peer
+from production_full_stack_drain import (
+    GO_PROJECT,
+    graceful_stop_verified,
+    require_cleanly_stopped,
+    require_stopped_peer,
+)
+from production_full_stack_go import (
+    DB_BRIDGE,
+    GoIngressLifecycle,
+    GoRetainedInfrastructure,
+    GoWorkerLifecycle,
+    ingress_profile,
+    private_bridge,
+    worker_profile,
+)
+from production_full_stack_preflight import PROJECT, build_plan, runtime_background_bridge
+from production_full_stack_transaction import (
+    INGRESS_ROLES,
+    ROLES,
+    RUNTIME_ROLES,
+    Journal,
+    apply,
+    recover,
+    validate,
+)
+from production_route_transaction import (
+    _atomic_route,
+    _dirsync,
+    _read_route,
+    cutover,
+    identify,
+    identify_runtime,
+)
 from verify_production_candidate import GitHub
 
 PENDING = HOST_HOME / "pending-full-stack-rollout.json"
@@ -61,11 +105,13 @@ BEAT_PROBE = (
 HOST_FILES = frozenset({
     "scripts/ops/production_full_stack_host.py",
     "scripts/ops/production_full_stack_docker.py",
+    "scripts/ops/production_full_stack_go.py",
     "scripts/ops/production_full_stack_preflight.py",
     "scripts/ops/production_full_stack_transaction.py",
     "scripts/ops/production_full_stack_drain.py",
     "scripts/ops/test_production_full_stack_host.py",
     "scripts/ops/test_production_full_stack_docker.py",
+    "scripts/ops/test_production_full_stack_go.py",
     "scripts/ops/test_production_full_stack_preflight.py",
     "scripts/ops/test_production_full_stack_transaction.py",
     "scripts/ops/test_production_full_stack_drain.py",
@@ -77,10 +123,15 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def supported_paths(paths):
-    """Block new migrations, infrastructure, Go authority and settings changes."""
+MIGRATION_PATH = re.compile(r"apps/([A-Za-z0-9_]+)/migrations/([0-9][A-Za-z0-9_]*)\.py")
+
+
+def supported_paths(paths, *, allow_expansion=False):
+    """Allow guarded expansions, but not infrastructure or ownership changes."""
     for path in paths:
-        if path in HOST_CONTROL or path in HOST_FILES:
+        if allow_expansion and MIGRATION_PATH.fullmatch(path):
+            continue
+        if path in HOST_CONTROL or path in HOST_FILES or path in NON_RUNTIME:
             continue
         if path.startswith(("frontend/", ".github/", "scripts/ci/", "tests/", "docs/")):
             continue
@@ -94,6 +145,23 @@ def supported_paths(paths):
             continue
         return False
     return bool(paths)
+
+
+def new_migration_files(github, before, after, paths):
+    """Reject changes to historical migrations, including renames and deletions."""
+    migrations = {path for path in paths if "/migrations/" in path}
+    if not migrations:
+        return set()
+    old_tree = _revision_tree(github, before)
+    new_tree = _revision_tree(github, after)
+    result = set()
+    for path in migrations:
+        match = MIGRATION_PATH.fullmatch(path)
+        entry = new_tree.get(path)
+        require(match and path not in old_tree and entry and entry[:2] == ("blob", "100644"),
+                "Only new regular migration files are eligible for automatic expansion")
+        result.add(match.groups())
+    return result
 
 
 def _private_dir(path):
@@ -191,20 +259,26 @@ class FullStackHost:
             require(all(obj["Config"]["Labels"].get("com.docker.compose.project") == PROJECT
                         and obj["Config"]["Labels"].get("com.docker.compose.service") == role
                         for obj in (old, new)), "Service labels changed")
-            verify_peer(old, new, image["Id"], self.revision)
+            self._verify_background_peer(plan, old, new, image["Id"])
             allowed = {old["Id"], new["Id"]}
             require(all(item["Id"] in allowed for item in self.engine.containers(role)),
                     "Unexpected third consumer")
 
-    def _preflight(self, candidate, slot):
+    def _verify_background_peer(self, plan, old, new, image_id):
+        verify_peer(old, new, image_id, self.revision)
+
+    def _preflight(self, candidate, slot, *, private_network=None, old_revision=None):
         services = {role: self.engine.inspect(_exact_service(role))
                     for role in (*ROLES, GATEWAY)}
         names = {name for obj in services.values()
                  for name in obj["NetworkSettings"]["Networks"]}
+        if private_network is not None:
+            names.add(private_network)
         networks = {name: self.engine.network(name) for name in names}
         api = self.engine.inspect(slot)
         image = self.engine.image(candidate["image"])
-        build_plan(candidate, api, image, services, networks)
+        build_plan(candidate, api, image, services, networks,
+                   private_network=private_network, old_revision=old_revision)
         worker = services["worker"]
         endpoint = worker["NetworkSettings"]["Networks"][PROJECT + "_egress"]
         require((endpoint.get("IPAMConfig") or {}).get("IPv4Address") == "10.240.242.2",
@@ -215,7 +289,7 @@ class FullStackHost:
                 "Gateway compatibility requires separate review")
         return services, image
 
-    def prepare(self, active, candidate):
+    def prepare(self, active, candidate, *, migrations=None):
         """Prepare stopped peers under the existing writer lock."""
         require(self.require_recovery_fence(), "Install and verify the recovery unit first")
         require(not os.path.lexists(PENDING) and not os.path.lexists(self.route_journal),
@@ -223,7 +297,20 @@ class FullStackHost:
         require(not any(HOST_HOME.glob("full-stack-" + self.revision + "-*.json")),
                 "This release already has a terminal receipt")
         slot = "hookstride-prod-private-candidate-" + self.revision[:7]
-        self.host.stage_private(active, candidate, slot)
+        if migrations:
+            def before_ready():
+                def fresh():
+                    return (
+                        self.host.active() == active
+                        and self.host.public_healthy(active["slot"])
+                        and discover_release(self.host.github, active["revision"])
+                        == {"status": "verified", **candidate}
+                    )
+                expand_candidate_schema(active, candidate, slot, fresh=fresh,
+                                        allowed_migrations=migrations)
+            self.host.stage_private(active, candidate, slot, before_ready=before_ready)
+        else:
+            self.host.stage_private(active, candidate, slot)
         require(self.host.compatible(active, candidate, slot), "Schema parity failed")
         services, image = self._preflight(candidate, slot)
         old = {role: services[role]["Id"] for role in ROLES}
@@ -259,14 +346,18 @@ class FullStackHost:
     def ensure_stopped(self, role, identity):
         self.engine.stop(role, identity)
 
+    def _background_bridge(self, role, obj):
+        return set()
+
     def _healthy(self, role, identity):
         obj = self.engine.inspect(identity)
         if (obj["State"]["Running"] is not True or _exact_service(role) != identity
                 or not self.engine.term_ready(identity)):
             return False
+        extra = self._background_bridge(role, obj)
         if role == "worker":
             networks = obj["NetworkSettings"]["Networks"]
-            expected = {PROJECT + "_backend", PROJECT + "_egress"}
+            expected = {PROJECT + "_backend", PROJECT + "_egress"} | extra
             if (set(networks) != expected or networks[PROJECT + "_egress"]["IPAddress"]
                     != "10.240.242.2" or not all(
                         self.engine.network(name)["Internal"] is True for name in expected)):
@@ -326,10 +417,536 @@ class FullStackHost:
                 and self._services_healthy(plan, "old"))
 
 
+class RuntimeFullStackHost(FullStackHost):
+    """Bind the runtime-v2 journal to exact Go and Django lifecycle adapters.
+
+    The caller must supply a commissioned dual-runtime host and a prepared
+    version-2 plan. No initial ownership transfer or implicit commissioning
+    is performed. Only a commissioned dual-runtime route selects this adapter.
+    """
+
+    supports_runtime_v2 = True
+
+    def __init__(self, host, plan, *, private_network, database_network):
+        validate(plan)
+        require(plan.get("schema_version") == 2, "Runtime-v2 journal required")
+        super().__init__(host, plan["revision"])
+        self.plan = copy.deepcopy(plan)
+        self.private_network = private_network
+        signal_dir = HOST_HOME / ("full-stack-go-signals-" + self.revision)
+        go = DockerEngine(GO_PROJECT, signal_dir=_private_dir(signal_dir))
+        self.ingress = GoIngressLifecycle(go, _docker, host._observe)
+        self.worker = GoWorkerLifecycle(go, _docker)
+        self.retained = GoRetainedInfrastructure(go, _docker, database_network)
+
+    def _bound(self, plan):
+        require(plan == self.plan, "Runtime transaction plan changed")
+
+    def _fresh(self, plan):
+        self._bound(plan)
+        return discover_runtime_release(self.host.github, plan["old_revision"]) == {
+            "status": "verified", **_candidate_record(plan), "images": plan["images"],
+        }
+
+    def _api_identity(self, plan, side):
+        self._bound(plan)
+        require(side in ("old", "new") and "api_ids" in plan, "Unbound private API")
+        identity = plan["api_ids"][side]
+        revision = plan["old_revision"] if side == "old" else plan["revision"]
+        obj = self.engine.inspect(identity)
+        require(obj["Id"] == identity and obj["Name"] == "/" + plan[side + "_slot"]
+                and obj["Config"]["Labels"].get("org.opencontainers.image.revision") == revision
+                and obj["State"].get("Restarting") is False
+                and obj["State"].get("Dead") is False,
+                "Private Django API identity changed")
+        _profile(obj, private_network=self.private_network)
+        return obj
+
+    def _verify_api_pair(self, plan):
+        if "api_ids" in plan:
+            for side in ("old", "new"):
+                self._api_identity(plan, side)
+
+    def _pairs(self, plan):
+        super()._pairs(plan)
+        self._verify_api_pair(plan)
+
+    def _retire_api(self, plan, inactive, active):
+        # Older runtime-v2 receipts did not bind API IDs. Never stop an
+        # unbound container based on its reusable slot name alone.
+        if "api_ids" not in plan:
+            return
+        require(inactive != active and {inactive, active} == {"old", "new"},
+                "Invalid API retirement sides")
+        self._verify_api_pair(plan)
+        serving = self._api_identity(plan, active)
+        require(serving["State"]["Running"] is True
+                and self.host._observe(plan[active + "_slot"]) is True,
+                "Cannot retire Django API without verified serving route")
+        identity = plan["api_ids"][inactive]
+        marker = self.engine.signal_dir / identity
+        if (self._api_identity(plan, inactive)["State"]["Running"] is True
+                and not os.path.lexists(marker)):
+            require(_retry(lambda: self.engine.term_ready(identity), 30),
+                    "Django API graceful shutdown handler unavailable")
+        # Reobserve immediately before fencing the old API. The writer lease
+        # is held by the journal coordinator for the entire operation.
+        require(self.host._observe(plan[active + "_slot"]) is True,
+                "Serving route changed before Django API retirement")
+        graceful_stop_verified(
+            self.engine, identity, lambda: self._api_identity(plan, inactive),
+        )
+        require_cleanly_stopped(self._api_identity(plan, inactive))
+        require(self.host._observe(plan[active + "_slot"]) is True,
+                "Serving route changed after Django API retirement")
+
+    def _verify_background_peer(self, plan, old, new, image_id):
+        self._bound(plan)
+        verify_peer(old, new, image_id, self.revision, previous_revision=plan["old_revision"])
+        for obj in (old, new):
+            self._background_bridge(obj["Config"]["Labels"]["com.docker.compose.service"], obj)
+
+    def _background_bridge(self, role, obj):
+        require(role in ROLES, "Unknown Django background role")
+        identity = obj["Id"]
+        require(identity in (self.plan["old"][role], self.plan["new"][role]),
+                "Unknown Django background generation")
+        revision = (self.plan["old_revision"] if identity == self.plan["old"][role]
+                    else self.plan["revision"])
+        return runtime_background_bridge(
+            role, obj, self.private_network, revision, self.engine.network(self.private_network),
+        )
+
+    def verify_retained(self, plan):
+        self._bound(plan)
+        return self._gateway(plan) and self.retained.verify_retained(plan)
+
+    def verify_previous_ingress(self, plan):
+        self._bound(plan)
+        return self.ingress.verify_previous_ingress(plan)
+
+    def verify_candidate_ingress(self, plan):
+        self._bound(plan)
+        return self.ingress.verify_candidate_ingress(plan)
+
+    def start_candidate_ingress(self, plan):
+        self._bound(plan)
+        self.ingress.start_candidate_ingress(plan)
+
+    def discard_candidate_ingress(self, plan):
+        self._bound(plan)
+        self._retire_api(plan, "new", "old")
+        self.ingress.discard_candidate_ingress(plan)
+
+    def retire_previous_ingress(self, plan):
+        self._bound(plan)
+        self._retire_api(plan, "old", "new")
+        self.ingress.retire_previous_ingress(plan)
+
+    def verify_ingress_retired(self, plan):
+        self._bound(plan)
+        if "api_ids" in plan:
+            require_cleanly_stopped(self._api_identity(plan, "old"))
+        return self.ingress.verify_ingress_retired(plan)
+
+    def ensure_stopped(self, role, identity):
+        require(role in RUNTIME_ROLES and identity in {
+            self.plan["old"][role], self.plan["new"][role],
+        }, "Unknown runtime service identity")
+        if role == "go-worker":
+            self.worker.ensure_stopped(self.plan, identity)
+        else:
+            require(role in ROLES, "Ingress retirement requires route verification")
+            super().ensure_stopped(role, identity)
+
+    def ensure_running(self, role, identity, peer):
+        require(role in RUNTIME_ROLES and (identity, peer) in (
+            (self.plan["old"][role], self.plan["new"][role]),
+            (self.plan["new"][role], self.plan["old"][role]),
+        ), "Unknown runtime generation pair")
+        if role == "go-worker":
+            self.worker.ensure_running(self.plan, identity, peer)
+        else:
+            require(role in ROLES, "Ingress staging requires parallel readiness")
+            super().ensure_running(role, identity, peer)
+
+    def validate_prepared(self, plan):
+        self._bound(plan)
+        if not self._fresh(plan) or self.host.active() != _old_active(plan):
+            return False
+        if not compatible(_old_active(plan), _candidate_record(plan), plan["new_slot"],
+                          private_network=self.private_network):
+            return False
+        services, _ = self._preflight(
+            _candidate_record(plan), plan["new_slot"], private_network=self.private_network,
+            old_revision=plan["old_revision"],
+        )
+        self._pairs(plan)
+        return (
+            all(services[role]["Id"] == plan["old"][role] for role in ROLES)
+            and services[GATEWAY]["Id"] == plan["gateway"]
+            and self.verify_retained(plan)
+            and self.verify_previous_ingress(plan)
+            and self.worker.verify_worker(plan, "old")
+            and self._services_healthy(plan, "old")
+            and all(self.engine.inspect(plan["new"][role])["State"]["Status"] == "created"
+                    for role in ROLES)
+            and self.host.public_healthy(plan["old_slot"])
+        )
+
+    def validate_recovery(self, plan):
+        self._bound(plan)
+        self._pairs(plan)
+        route, _ = _read_route(self.host.route)
+        require(identify_runtime(route) in (plan["old_slot"], plan["new_slot"]),
+                "Unknown runtime route during recovery")
+        require(self.verify_retained(plan), "Retained infrastructure changed")
+
+    def verify_new_services(self, plan):
+        self._bound(plan)
+        self._verify_api_pair(plan)
+        return (self.verify_retained(plan) and self._services_healthy(plan, "new")
+                and self.worker.verify_worker(plan, "new"))
+
+    def switch_route(self, plan):
+        self._bound(plan)
+
+        def verify():
+            require(self._fresh(plan) and main_revision(self.host.github) == self.revision,
+                    "Runtime release changed before route switch")
+            require(self.verify_new_services(plan) and self.verify_candidate_ingress(plan),
+                    "Runtime readiness changed before route switch")
+
+        cutover(self.host.route, self.route_journal, plan["old_slot"], plan["new_slot"],
+                self.host._observe, lease=self.host.lease, before_switch=verify, runtime=True)
+
+    def restore_route(self, plan):
+        self._bound(plan)
+        current, _ = _read_route(self.host.route)
+        if not os.path.lexists(self.route_journal):
+            require(identify_runtime(current) == plan["old_slot"], "Unknown runtime route")
+        else:
+            before, _ = _read_route(self.route_journal / "before.json")
+            after, _ = _read_route(self.route_journal / "candidate.json")
+            require(identify_runtime(before) == plan["old_slot"]
+                    and identify_runtime(after) == plan["new_slot"]
+                    and current in (before, after), "Unknown runtime route journal state")
+            if current == after:
+                _atomic_route(self.host.route, after, before, self.host.lease)
+        require(self.host._observe(plan["old_slot"]), "Previous runtime route unverified")
+
+    def verify_release(self, plan):
+        self._bound(plan)
+        return (self.host.active() == {"slot": plan["new_slot"], "revision": plan["revision"]}
+                and self.host.public_healthy(plan["new_slot"])
+                and self.verify_candidate_ingress(plan) and self.verify_new_services(plan))
+
+    def verify_restored(self, plan):
+        self._bound(plan)
+        self._verify_api_pair(plan)
+        return (self.host.active() == _old_active(plan)
+                and self.host.public_healthy(plan["old_slot"])
+                and self.verify_retained(plan) and self.verify_previous_ingress(plan)
+                and self.worker.verify_worker(plan, "old") and self._services_healthy(plan, "old"))
+
+
+class RuntimeProductionHost(ProductionHost):
+    """Use the existing lock and exact dual-runtime origin/edge observations."""
+
+    active = RuntimeShadowHost.active
+    public_healthy = RuntimeShadowHost.public_healthy
+
+    def _observe(self, slot):
+        consecutive = 0
+
+        def check():
+            nonlocal consecutive
+            try:
+                healthy = self.active()["slot"] == slot and self.public_healthy(slot)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                healthy = False
+            consecutive = consecutive + 1 if healthy else 0
+            return consecutive >= 2
+
+        return _retry(check, 65)
+
+
+def current_host(github=None):
+    host = ProductionHost(github)
+    route, _ = _read_route(host.route)
+    try:
+        identify_runtime(route)
+    except ValueError:
+        identify(route)  # Never adopt an unknown route as a legacy deployment.
+        return host
+    return RuntimeProductionHost(github)
+
+
+def _exact_go_service(engine, role):
+    ids = _docker([
+        "ps", "-q", "--no-trunc", "--filter", "label=com.docker.compose.project=" + GO_PROJECT,
+        "--filter", "label=com.docker.compose.service=" + role,
+    ]).decode().splitlines()
+    require(len(ids) == 1 and re.fullmatch(r"[a-f0-9]{64}", ids[0]),
+            "Expected exactly one running Go service")
+    obj = engine.inspect(ids[0])
+    labels = obj["Config"]["Labels"]
+    require(obj["Id"] == ids[0] and obj["State"]["Running"] is True
+            and labels.get("com.docker.compose.project") == GO_PROJECT
+            and labels.get("com.docker.compose.service") == role,
+            "Go service identity changed")
+    return obj
+
+
+def runtime_networks(engine, old_api, gateway, revision):
+    private = ingress_profile(engine, "go-api", old_api, revision)
+    endpoints = set(gateway["NetworkSettings"]["Networks"])
+    require(DB_BRIDGE in endpoints and len(endpoints) == 2,
+            "Unexpected Go gateway network membership")
+    database = (endpoints - {DB_BRIDGE}).pop()
+    require(database != private, "Gateway and private ingress bridges overlap")
+    private_bridge(engine, database)
+    return private, database
+
+
+def supported_runtime_paths(paths):
+    # Application Go code is eligible; schema, infrastructure, and ownership
+    # protocol changes must still receive dedicated compatibility review.
+    remaining = set()
+    for path in paths:
+        if path.startswith("dataplane/"):
+            if not path.endswith((".go", "/go.mod", "/go.sum")) or any(
+                word in path.lower() for word in ("authority", "handoff", "schema", "migration")
+            ):
+                return False
+        else:
+            remaining.add(path)
+    return bool(paths) and (not remaining or supported_paths(remaining, allow_expansion=True))
+
+
+def prepare_runtime(host, active, candidate, migrations):
+    """Prepare the complete stopped peer set without changing the serving route."""
+    revision = candidate["revision"]
+    base = FullStackHost(host, revision)
+    require(base.require_recovery_fence(), "Install and verify the recovery unit first")
+    require(not os.path.lexists(PENDING) and not os.path.lexists(base.route_journal)
+            and not any(HOST_HOME.glob("full-stack-" + revision + "-*.json")),
+            "Existing runtime transaction or receipt requires reconciliation")
+    require(host.active() == active and host.public_healthy(active["slot"]),
+            "Serving runtime changed before preparation")
+    go = DockerEngine(GO_PROJECT, signal_dir=_private_dir(
+        HOST_HOME / ("full-stack-go-signals-" + revision),
+    ))
+    old_go = {role: _exact_go_service(go, role)
+              for role in (*INGRESS_ROLES, "go-worker")}
+    gateway = _exact_go_service(go, "database-gateway")
+    proxy = _exact_go_service(go, "egress-proxy")
+    private, database = runtime_networks(go, old_go["go-api"], gateway, active["revision"])
+    require(ingress_profile(go, "go-destination-probe",
+                            old_go["go-destination-probe"], active["revision"]) == private,
+            "Go ingress generations do not share the commissioned bridge")
+    worker_profile(go, old_go["go-worker"], active["revision"])
+    images = candidate["images"]
+    for role in ("go", "go_egress"):
+        _docker(["pull", images[role]], 180)
+        image = go.image(images[role])
+        require(images[role] in image["RepoDigests"]
+                and image["Config"]["Labels"]["org.opencontainers.image.revision"] == revision,
+                "Runtime image differs from the verified receipt")
+    go_image = go.image(images["go"])
+    slot = "hookstride-prod-private-candidate-" + revision[:7]
+
+    def fresh():
+        return (host.active() == active and host.public_healthy(active["slot"])
+                and discover_runtime_release(host.github, active["revision"])
+                == {"status": "verified", **candidate})
+
+    require(fresh(), "Runtime receipt changed before staging")
+    before_ready = None
+    if migrations:
+        def before_ready():
+            expand_candidate_schema(active, candidate, slot, fresh=fresh,
+                                    allowed_migrations=migrations, private_network=private)
+    stage_private(active, candidate, slot, private_network=private, before_ready=before_ready)
+    require(compatible(active, candidate, slot, private_network=private),
+            "Runtime schema parity failed")
+    services, django_image = base._preflight(
+        candidate, slot, private_network=private, old_revision=active["revision"],
+    )
+    plan = {
+        **candidate, "schema_version": 2,
+        "old_revision": active["revision"], "old_slot": active["slot"], "new_slot": slot,
+        "old": {role: services[role]["Id"] for role in ROLES},
+        "new": {}, "gateway": services[GATEWAY]["Id"],
+        "api_ids": {"old": base.engine.inspect(active["slot"])["Id"],
+                    "new": base.engine.inspect(slot)["Id"]},
+        "retained": {"go-database-gateway": gateway["Id"], "go-egress-proxy": proxy["Id"]},
+    }
+    plan["old"].update({role: obj["Id"] for role, obj in old_go.items()})
+    retained = GoRetainedInfrastructure(go, _docker, database)
+    require(retained.verify_retained(plan), "Retained Go infrastructure incompatible")
+    require(fresh(), "Runtime receipt changed before peer preparation")
+    for role in INGRESS_ROLES:
+        plan["new"][role] = go.create_ingress_peer(
+            role, old_go[role], images["go"], go_image["Id"], revision,
+        )
+    plan["new"]["go-worker"] = go.create_peer(
+        "go-worker", old_go["go-worker"], images["go"], go_image["Id"], revision,
+    )
+    for role in ROLES:
+        plan["new"][role] = base.engine.create_peer(
+            role, services[role], candidate["image"], django_image["Id"], revision,
+            previous_revision=active["revision"],
+        )
+    validate(plan)
+    adapter = RuntimeFullStackHost(
+        host, plan, private_network=private, database_network=database,
+    )
+    require(adapter.validate_prepared(plan), "Runtime candidate preflight refused")
+    return adapter, plan
+
+
+def runtime_recovery_adapter(host, plan):
+    # The journal identifies both old ingress and the retained gateway even
+    # after routing moves or the previous ingress has been drained.
+    go = DockerEngine(GO_PROJECT)
+    api = go.inspect(plan["old"]["go-api"])
+    gateway = go.inspect(plan["retained"]["go-database-gateway"])
+    require(api["Id"] == plan["old"]["go-api"]
+            and gateway["Id"] == plan["retained"]["go-database-gateway"],
+            "Runtime recovery identity changed")
+    private, database = runtime_networks(go, api, gateway, plan["old_revision"])
+    return RuntimeFullStackHost(host, plan, private_network=private, database_network=database)
+
+
+def superseded_runtime_plan(current, previous):
+    """Only the exact committed predecessor may authorize cleanup."""
+    validate(current)
+    validate(previous)
+    if not all(plan.get("schema_version") == 2 and "api_ids" in plan
+               for plan in (current, previous)):
+        return None
+    require(previous["revision"] == current["old_revision"]
+            and previous["new_slot"] == current["old_slot"]
+            and previous["new"] == current["old"]
+            and previous["api_ids"]["new"] == current["api_ids"]["old"]
+            and previous["retained"] == current["retained"]
+            and previous["gateway"] == current["gateway"],
+            "Runtime cleanup receipts do not form an exact generation chain")
+    protected = {
+        *current["old"].values(), *current["new"].values(), *current["retained"].values(),
+        *current["api_ids"].values(), current["gateway"],
+    }
+    obsolete = {*previous["old"].values(), previous["api_ids"]["old"]}
+    require(not protected & obsolete, "Runtime cleanup overlaps a retained generation")
+    return previous
+
+
+def _obsolete_containers(adapter, previous):
+    """Inventory only clean, managed peers; never delete commissioning artifacts."""
+    old_revision = previous["old_revision"]
+    for role in RUNTIME_ROLES:
+        engine = adapter.ingress.engine if role.startswith("go-") else adapter.engine
+        identity = previous["old"][role]
+        obj = engine.find_exact(identity)
+        if obj is None:
+            continue
+        labels = obj["Config"]["Labels"]
+        if labels.get(MANAGED) != "true":
+            continue
+        require(obj["Id"] == identity
+                and obj["Name"] == "/hookstride-prod-managed-" + role + "-" + old_revision[:7]
+                and labels.get("org.opencontainers.image.revision") == old_revision,
+                "Obsolete managed service identity changed")
+        require_stopped_peer(engine, role, identity)
+        yield engine, identity
+
+    identity = previous["api_ids"]["old"]
+    obj = adapter.engine.find_exact(identity)
+    if obj is not None and obj["Config"]["Labels"].get(MANAGED_LABEL) == "true":
+        require(obj["Id"] == identity and obj["Name"] == "/" + previous["old_slot"]
+                and obj["Config"]["Labels"].get("org.opencontainers.image.revision") == old_revision
+                and obj["State"].get("Restarting") is False and obj["State"].get("Dead") is False,
+                "Obsolete managed Django API identity changed")
+        _profile(obj, private_network=adapter.private_network)
+        require_cleanly_stopped(obj)
+        yield adapter.engine, identity
+
+
+def cleanup_retired_runtime(host, active):
+    """Keep active and previous generations; remove only their exact predecessor.
+
+    Called under the shared writer lease before staging. A crash during removal
+    can be retried from the unchanged private committed receipt chain.
+    """
+    require(not os.path.lexists(PENDING), "Pending rollout prohibits cleanup")
+    current_path = HOST_HOME / ("full-stack-" + active["revision"] + "-committed.json")
+    if not os.path.lexists(current_path):
+        return
+    record = Journal(current_path).read()
+    current = record["plan"]
+    require(record["state"] == "committed" and current["revision"] == active["revision"]
+            and current["new_slot"] == active["slot"], "Current cleanup receipt mismatch")
+    if current.get("schema_version") != 2 or "api_ids" not in current:
+        return
+    previous_path = HOST_HOME / ("full-stack-" + current["old_revision"] + "-committed.json")
+    if not os.path.lexists(previous_path):
+        return
+    record = Journal(previous_path).read()
+    require(record["state"] == "committed", "Predecessor cleanup receipt is not committed")
+    previous = superseded_runtime_plan(current, record["plan"])
+    if previous is None:
+        return
+    adapter = runtime_recovery_adapter(host, current)
+    targets = list(_obsolete_containers(adapter, previous))
+    if not targets:
+        return
+    require(adapter.verify_release(current) and adapter.verify_ingress_retired(current),
+            "Serving or retained generation is not verified")
+    require(host.active() == active and host.public_healthy(active["slot"]),
+            "Serving runtime changed before obsolete generation cleanup")
+    for engine, identity in targets:
+        engine.remove_stopped(identity)
+    require(host.active() == active and host.public_healthy(active["slot"]),
+            "Serving runtime changed during obsolete generation cleanup")
+
+
+def run_runtime(host, github, *, apply_changes=False, explicit=None):
+    with host.lock():
+        host.reconcile(apply=False)
+        active = host.active()
+        require(host.public_healthy(active["slot"]), "Current runtime unhealthy")
+        if apply_changes:
+            cleanup_retired_runtime(host, active)
+        found = discover_runtime_release(github, active["revision"])
+        if found["status"] != "verified":
+            return found["status"]
+        candidate = {key: value for key, value in found.items() if key != "status"}
+        revision = candidate["revision"]
+        if explicit is not None:
+            require(explicit == revision, "Operator approval is not current main")
+        paths = changed_paths(github, active["revision"], revision)
+        require(supported_runtime_paths(paths), "Runtime diff requires compatibility review")
+        migrations = new_migration_files(github, active["revision"], revision, paths)
+        if not apply_changes:
+            return "eligible-for-runtime-staging"
+        adapter, plan = prepare_runtime(host, active, candidate, migrations)
+    result = apply(adapter, Journal(PENDING), plan, approved_revision=revision)
+    require(finish(host) == result, "Terminal runtime reconciliation failed")
+    return result
+
+
 def finish(host):
     journal = Journal(PENDING)
     record = journal.read()
-    adapter = FullStackHost(host, record["plan"]["revision"])
+    plan = record["plan"]
+    if plan.get("schema_version") == 2:
+        require(isinstance(host, RuntimeProductionHost), "Runtime recovery requires dual route")
+        with host.lock():
+            adapter = runtime_recovery_adapter(host, plan)
+    else:
+        require(not isinstance(host, RuntimeProductionHost), "Legacy journal cannot own dual route")
+        adapter = FullStackHost(host, plan["revision"])
     result = recover(adapter, journal)
     with host.lock():
         record = journal.read()
@@ -353,10 +970,12 @@ def run_full_stack(host, github, explicit=None):
         revision = candidate["revision"]
         if explicit is not None:
             require(explicit == revision, "Operator approval is not current main")
-        require(supported_paths(changed_paths(github, active["revision"], revision)),
+        paths = changed_paths(github, active["revision"], revision)
+        require(supported_paths(paths, allow_expansion=True),
                 "Runtime diff requires manual release planning")
+        migrations = new_migration_files(github, active["revision"], revision, paths)
         adapter = FullStackHost(host, revision)
-        plan = adapter.prepare(active, candidate)
+        plan = adapter.prepare(active, candidate, migrations=migrations)
     result = apply(adapter, Journal(PENDING), plan, approved_revision=revision)
     require(finish(host) == result, "Terminal full-stack reconciliation failed")
     return result
@@ -374,15 +993,20 @@ def main():
         if os.path.lexists(PENDING):
             require(args.apply or args.recover or args.full_stack,
                     "Read-only invocation cannot recover a pending transaction")
-            outcome = finish(ProductionHost())
+            outcome = finish(current_host())
         elif args.recover:
-            host = ProductionHost()
+            host = current_host()
             with host.lock():
                 outcome = host.reconcile(apply=True) or "current"
         else:
             github = GitHub(os.environ["HOOKSTRIDE_GITHUB_READ_TOKEN"])
-            host = ProductionHost(github)
-            if args.full_stack:
+            host = current_host(github)
+            if isinstance(host, RuntimeProductionHost):
+                outcome = run_runtime(
+                    host, github, apply_changes=bool(args.apply or args.full_stack),
+                    explicit=args.full_stack,
+                )
+            elif args.full_stack:
                 outcome = run_full_stack(host, github, args.full_stack)
             else:
                 status, revision = run_once(host, github, discover_release, apply=args.apply)
@@ -401,3 +1025,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

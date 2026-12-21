@@ -92,7 +92,7 @@ def mfa_setup(request):
     if has_mfa(request.user):
         from apps.console.views import _select_project
 
-        project, membership, _ = _select_project(request)
+        project, membership, _ = _select_project(request, allow_empty=True)
         return render(
             request,
             "dashboard/mfa_status.html",

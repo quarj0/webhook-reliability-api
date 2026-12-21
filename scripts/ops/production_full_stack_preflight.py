@@ -11,8 +11,11 @@ import os
 import re
 import subprocess
 import sys
+from urllib.parse import parse_qsl, unquote, urlsplit
+from uuid import UUID
 
 from production_candidate_admission import IMAGE
+from production_deploy_private import GO_ORIGINS, PUBLIC_GO_ORIGINS, generation_environment
 
 PROJECT = "d4nqvxmg57abggqkd2ijljnx"
 CA = "/run/hookstride-db/ca.crt"
@@ -97,7 +100,28 @@ def profile(container):
     return environment(container), ca_mount(container)
 
 
-def service_profile(role, container, api_env, api_ca, networks):
+def runtime_background_bridge(role, container, private_network, revision, network_info):
+    """Return the only extra network allowed for commissioned private Go access."""
+    values = environment(container)
+    attached = container["NetworkSettings"]["Networks"]
+    if role == "database-gateway":
+        require(private_network not in attached, "Django gateway must not join Go ingress")
+        return set()
+    require(container["Config"]["Labels"].get("org.opencontainers.image.revision") == revision,
+            "Django background generation differs from serving API")
+    generation_environment(values, revision, revision, background=True)
+    needs_private = any(values.get(key) for key in GO_ORIGINS)
+    require((private_network in attached) == needs_private,
+            "Background Go origin and commissioned bridge do not match")
+    if needs_private:
+        require(network_info["Name"] == private_network and network_info["Driver"] == "bridge"
+                and network_info["Internal"] is True and network_info["EnableIPv6"] is False,
+                "Background Go access requires the isolated IPv4 ingress bridge")
+    return {private_network} if needs_private else set()
+
+
+def service_profile(role, container, api_env, api_ca, networks, *,
+                    private_network=None, old_revision=None, new_revision=None):
     cfg = container["Config"]
     labels = cfg["Labels"]
     require(
@@ -115,9 +139,19 @@ def service_profile(role, container, api_env, api_ca, networks):
     require(set(attached) <= set(networks) and bool(attached), "Unknown service network")
     egress = PROJECT + "_egress"
     backend = PROJECT + "_backend"
+    extra = set()
+    if private_network is not None:
+        extra = runtime_background_bridge(
+            role, container, private_network, old_revision, networks[private_network],
+        )
+        if role != "database-gateway":
+            updated = generation_environment(env, old_revision, new_revision, background=True)
+            require(all(not updated.get(key) or updated[key] == api_env.get(key)
+                        for key in (*GO_ORIGINS, *PUBLIC_GO_ORIGINS)),
+                    "Background Go origins differ from verified candidate API")
     if role == "worker":
         require(
-            set(attached) == {egress, backend}
+            set(attached) == {egress, backend} | extra
             and all(networks[name]["Internal"] is True for name in attached)
             and attached[egress]["IPAddress"] == "10.240.242.2"
             and env.get("HOOKSTRIDE_WORKER_ISOLATION") == "production"
@@ -143,7 +177,93 @@ def service_profile(role, container, api_env, api_ca, networks):
     }
 
 
-def build_plan(candidate, api, image, services, networks):
+
+PUBLISHER_ROLE = "hookstride_prod_go_publisher"
+PUBLISHER_DSN = "HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL"
+PUBLISHER_PASSWORD = "HOOKSTRIDE_GO_PUBLISHER_DATABASE_PASSWORD"
+FLEET_ROLE = "HOOKSTRIDE_GO_FLEET_WORKER_LOGIN"
+FLEET_PIN = "HOOKSTRIDE_GO_FLEET_TARGET_ID"
+
+
+def _postgres_uri(value):
+    """Parse only a single explicit PostgreSQL URI, without exposing secrets."""
+    try:
+        uri = urlsplit(value)
+        parameters = parse_qsl(uri.query, keep_blank_values=True, strict_parsing=True)
+        require(
+            uri.scheme in ("postgresql", "postgres") and uri.hostname
+            and "," not in uri.hostname and uri.username and uri.path.startswith("/")
+            and bool(uri.path[1:]) and "/" not in unquote(uri.path[1:])
+            and not uri.fragment and len({key for key, _ in parameters}) == len(parameters),
+            "Invalid production database URI",
+        )
+        return (
+            unquote(uri.username), uri.hostname, uri.port or 5432,
+            unquote(uri.path[1:]), dict(parameters), bool(uri.password),
+        )
+    except (ValueError, TypeError):
+        raise ValueError("Invalid production database URI") from None
+
+
+def publisher_profile(api_env, services, *, require_production=False):
+    """Validate the production refresh credential and scheduler binding pre-cutover.
+
+    A legacy deployment has no publisher credential. Once the existing
+    production fleet worker marker is configured, both beat and worker must
+    agree on the pin. The private publisher secret belongs only to the
+    isolated worker, not the public API, beat, gateway or recovery service.
+    Actual TLS identity/SQL proofs are checked by the recurring command.
+    """
+    profiles = {role: environment(service) for role, service in services.items()}
+    worker, beat = profiles["worker"], profiles["beat"]
+    require(
+        not any(env.get(key) for env in (
+            api_env, beat, profiles["delivery-recovery"], profiles["database-gateway"],
+        ) for key in (PUBLISHER_DSN, PUBLISHER_PASSWORD)),
+        "Publisher credentials must be isolated to the production worker",
+    )
+    enabled = [
+        env.get(FLEET_ROLE) == "hookstride_prod_go_worker" for env in (worker, beat)
+    ]
+    if not any(enabled):
+        require(not require_production, "Runtime rollout requires the production publisher binding")
+        require(
+            not worker.get(PUBLISHER_DSN) and not worker.get(PUBLISHER_PASSWORD),
+            "Publisher credential configured without the production scheduler binding",
+        )
+        return
+    require(all(enabled), "Production publisher worker and beat roles differ")
+    try:
+        pin = UUID(worker.get(FLEET_PIN, ""))
+        beat_pin = UUID(beat.get(FLEET_PIN, ""))
+    except (ValueError, TypeError):
+        raise ValueError("Invalid production publisher target pin") from None
+    require(pin.int and pin == beat_pin, "Production publisher worker and beat pins differ")
+    require(
+        worker.get("HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN") == PUBLISHER_ROLE
+        and worker.get("HOOKSTRIDE_GO_FLEET_LEGACY_LOGIN") == "hookstride_prod_go_legacy"
+        and worker.get("HOOKSTRIDE_WORKER_ISOLATION") == "production"
+        and worker.get("POSTGRES_CONNECT_HOSTADDR") == "10.240.242.4"
+        and worker.get("POSTGRES_CONNECT_PORT") == "5432",
+        "Production publisher role or isolated gateway configuration differs",
+    )
+    user, host, port, db, query, has_password = _postgres_uri(worker.get(PUBLISHER_DSN, ""))
+    source_user, source_host, source_port, source_db, source_query, _ = _postgres_uri(
+        worker["DATABASE_URL"],
+    )
+    require(
+        user == PUBLISHER_ROLE and source_user != user
+        and (host, port, db) == (source_host, source_port, source_db)
+        and port == 5432
+        and not ({"host", "hostaddr", "port", "dbname", "user", "service"} & source_query.keys())
+        and query.get("sslmode") == "verify-full" and query.get("sslrootcert") == CA
+        and set(query) <= {"sslmode", "sslrootcert", "connect_timeout", "application_name"}
+        and bool(has_password or worker.get(PUBLISHER_PASSWORD)),
+        "Production publisher requires its restricted same-database TLS URI",
+    )
+
+def build_plan(candidate, api, image, services, networks, *,
+               private_network=None, old_revision=None):
     require(
         SHA.fullmatch(candidate["revision"]) and re.fullmatch(IMAGE, candidate["image"])
         and type(candidate["run_id"]) is int and candidate["run_id"] > 0
@@ -166,8 +286,23 @@ def build_plan(candidate, api, image, services, networks):
         "Unexpected production broker aliases",
     )
     require(set(services) == set(ROLES), "Incomplete background service inventory")
-    result = {role: service_profile(role, services[role], api_env, api_ca, networks)
-              for role in ROLES}
+    publisher_profile(api_env, services, require_production=private_network is not None)
+    if private_network is not None:
+        require(private_network not in (PROJECT + "_egress", PROJECT + "_backend", "coolify")
+                and private_network in api["NetworkSettings"]["Networks"],
+                "Invalid runtime ingress network")
+        bridge = networks[private_network]
+        require(bridge["Name"] == private_network and bridge["Driver"] == "bridge"
+                and bridge["Internal"] is True and bridge["EnableIPv6"] is False,
+                "Runtime candidate requires the isolated IPv4 ingress bridge")
+        generation_environment(api_env, candidate["revision"], candidate["revision"])
+    result = {
+        role: service_profile(
+            role, services[role], api_env, api_ca, networks, private_network=private_network,
+            old_revision=old_revision, new_revision=candidate["revision"],
+        )
+        for role in ROLES
+    }
     require(len({value["id"] for value in result.values()}) == len(ROLES),
             "Duplicate service identity")
     return {"candidate": candidate["revision"], "image": candidate["image"],

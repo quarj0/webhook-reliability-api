@@ -2,10 +2,11 @@
 
 from django.contrib.auth import authenticate
 from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework import serializers, status
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -16,7 +17,7 @@ from apps.controlplane.base import (
     _auth_payload,
     _issue_control_token,
 )
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, ControlToken
 from apps.controlplane.serializers import (
     AccountMembershipSerializer,
     AuthTokenResponseSerializer,
@@ -43,7 +44,7 @@ class RegisterView(APIView):
 
         with transaction.atomic():
             user = register_account(data)
-            token, raw_token = _issue_control_token(user)
+            token, raw_token = _issue_control_token(user, request=request)
 
         return Response(
             _auth_payload(user, token, raw_token),
@@ -71,7 +72,7 @@ class LoginView(APIView):
         if user is None or not user.is_active:
             raise AuthenticationFailed("Invalid email or password.")
 
-        token, raw_token = _issue_control_token(user)
+        token, raw_token = _issue_control_token(user, request=request)
         return Response(_auth_payload(user, token, raw_token))
 
 
@@ -80,6 +81,31 @@ class LogoutView(ControlPlaneAuthenticatedView):
     def post(self, request):
         request.auth.revoke()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProfileNameInput(serializers.Serializer):
+    """The dashboard edits one display name, not login or workspace identity."""
+
+    full_name = serializers.CharField(max_length=301)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, dict) or set(data) != {"full_name"}:
+            raise serializers.ValidationError({"full_name": "Provide the full name only."})
+        value = data["full_name"]
+        if not isinstance(value, str) or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise serializers.ValidationError({"full_name": "Enter a printable name."})
+        return super().to_internal_value(data)
+
+    def validate_full_name(self, value):
+        parts = value.split()
+        first_name = parts[0] if parts else ""
+        last_name = " ".join(parts[1:])
+        if not first_name or (
+            len(first_name) > User._meta.get_field("first_name").max_length
+            or len(last_name) > User._meta.get_field("last_name").max_length
+        ):
+            raise serializers.ValidationError("The display name is too long or empty.")
+        return first_name, last_name
 
 
 class MeView(ControlPlaneAuthenticatedView):
@@ -97,3 +123,26 @@ class MeView(ControlPlaneAuthenticatedView):
                 "memberships": AccountMembershipSerializer(memberships, many=True).data,
             }
         )
+
+    @extend_schema(request=ProfileNameInput, responses={200: UserSerializer})
+    @transaction.atomic
+    def patch(self, request):
+        # Account identity is shared by environments. A project key or an
+        # account-wide automation credential cannot change personal details.
+        if request.auth.name != "Dashboard session":
+            raise PermissionDenied("A signed-in dashboard session is required.")
+        form = ProfileNameInput(data=request.data)
+        form.is_valid(raise_exception=True)
+        user = User.objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
+        if user is None or not (
+            ControlToken.objects.select_for_update().filter(
+                pk=request.auth.pk, user=user, name="Dashboard session", is_active=True,
+                revoked_at__isnull=True, expires_at__gt=timezone.now(),
+            ).first()
+        ):
+            raise PermissionDenied("Sign in again before editing your profile.")
+        user.first_name, user.last_name = form.validated_data["full_name"]
+        user.save(update_fields=["first_name", "last_name"])
+        response = Response(UserSerializer(user).data)
+        response["Cache-Control"] = "private, no-store"
+        return response

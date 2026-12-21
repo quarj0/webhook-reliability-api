@@ -14,7 +14,7 @@ class Fixture(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length))
         if (
-            self.path != "/api/v1/events/"
+            self.path != "/api/v2/events/"
             or self.headers.get("Authorization") != "Bearer fixture-key"
             or self.headers.get("Content-Type") != "application/json"
             or payload != {
@@ -45,6 +45,7 @@ class Fixture(BaseHTTPRequestHandler):
 
 with HTTPServer(("127.0.0.1", 0), Fixture) as server:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(sys.argv[1], sys.argv[2])
     server.socket = context.wrap_socket(server.socket, server_side=True)
     Path(sys.argv[3]).write_text(str(server.server_port), encoding="ascii")

@@ -299,9 +299,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const reportingWindow = page.getByRole("navigation", {
     name: "Reporting window",
   });
-  await reportingWindow.getByRole("link", { name: "30 days" }).click();
+  // Free includes basic analytics, while 30-day analytics requires Team.
+  await expect(reportingWindow.getByRole("link", { name: "30 days" })).toHaveCount(0);
+  await expect(page.getByText("Team includes 30-day analytics.")).toBeVisible();
+  await reportingWindow.getByRole("link", { name: "1 day", exact: true }).click();
   await expect(
-    reportingWindow.getByRole("link", { name: "30 days" }),
+    reportingWindow.getByRole("link", { name: "1 day", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await page.goto(deliveryLogs + "?q=history-outage-fixture&page_size=10");
   await expect(
@@ -605,12 +608,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await unavailable.getByRole("button", { name: "Retry settings" }).click();
   const contract = page.getByRole("region", { name: "Delivery format & authentication" });
   await expect(contract.getByLabel("Payload format")).toHaveValue("envelope");
-  // The existing Django backend does not advertise workspace plan features
-  // and supports legacy mapped payloads; do not assume the newer entitlement.
-  await expect(contract.getByLabel("Payload format").locator('option[value="mapped"]')).toBeEnabled();
-  await contract.getByLabel("Payload format").selectOption("mapped");
-  await contract.getByRole("button", { name: "Use example mapping" }).click();
-  await expect(contract.getByLabel(/Field map \(JSON\)/)).toHaveValue(/event\.id/);
+  // Free retains the signed envelope; transformations require Flex or Team.
+  await expect(contract.getByLabel("Payload format").locator('option[value="mapped"]')).toHaveJSProperty("disabled", true);
+  await expect(contract.getByLabel("Payload format").locator('option[value="raw"]')).toHaveJSProperty("disabled", true);
+  await expect(contract.getByText("Flex and Team include original and mapped JSON.")).toBeVisible();
   await contract.getByLabel("Destination authorization").selectOption("bearer");
   await expect(contract.getByLabel("Receiver credential")).toHaveJSProperty("required", true);
   await contract.getByLabel("Destination authorization").selectOption("signed");
@@ -1004,47 +1005,150 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     page.getByRole("heading", { name: "Billing", level: 1, exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Manage plans, allowances and payments for Integration Workspace.", { exact: true })).toBeVisible();
+  const billingTabs = page.getByRole("navigation", { name: "Billing sections" });
+  const plansTab = billingTabs.getByRole("button", { name: "Plans & credits", exact: true });
+  await expect(billingTabs.getByRole("button", { name: "Overview", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await billingTabs.getByRole("button", { name: "Payment history", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
+  await expect(page.getByText("Integration Workspace / " + longProject, { exact: true })).toBeVisible();
+  await plansTab.click();
+  await expect(plansTab).toHaveAttribute("aria-pressed", "true");
   const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.locator(".currency-option", { hasText: "USD" }).click();
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
-  await expect(
-    page.getByText("Estimated · charged GHS 99.00", { exact: true }),
-  ).toBeVisible();
+  const comparison = page.getByRole("region", { name: "Compare plans", exact: true });
+  await expect(comparison.getByRole("heading", { name: "Free", exact: true })).toBeVisible();
+  await expect(comparison.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
+  await expect(comparison.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
+  const offers = page.getByRole("region", { name: "Upgrade", exact: true });
+  const settlementNotice = offers.getByText(
+    "All payments are charged in GHS.",
+    { exact: true },
+  );
+  await expect(offers.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(settlementNotice).toBeVisible();
+  await expect(offers.getByText(/Estimated · charged/)).toHaveCount(0);
   await page.reload();
+  await plansTab.click();
   await expect(currency.getByRole("radio", { name: /^USD/ })).toBeChecked();
-  const renewalOptIn = page.getByRole("checkbox", { name: /Automatically renew every 30 days/ });
-  if (await renewalOptIn.count()) await expect(renewalOptIn).not.toBeChecked();
+  await expect(offers.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
+  await expect(offers.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
+  const flexOffer = offers.getByRole("article").filter({
+    has: page.getByRole("heading", { name: "Flex", exact: true }),
+  });
+  await expect(flexOffer.locator(".billing-offer-price")).toContainText(/\/ [\d,]+ event credits/);
+  const quantity = flexOffer.getByRole("combobox", { name: "Credits to buy" });
+  const oneBundle = Number((await flexOffer.locator(".billing-offer-price").textContent())!
+    .match(/\/ ([\d,]+) event credits/)?.[1]?.replaceAll(",", ""));
+  expect(oneBundle).toBeGreaterThan(0);
+  if (!(await quantity.isVisible())) {
+    await expect(flexOffer.getByText(/one bundle per payment/i)).toBeVisible();
+    await expect(flexOffer.getByText(/Buying more Flex credits/i)).toHaveCount(0);
+  }
+  await expect(flexOffer.getByRole("button", { name: /Buy credits/ })).toHaveCount(1);
+  await expect(offers.getByText("Configured resource allowances")).toHaveCount(0);
+  await expect(offers.getByText(/Only limits reported/i)).toHaveCount(0);
+  await expect(offers.getByText(/Active projects \(workspace\)/)).toHaveCount(0);
+  await expect(offers.getByText(/By continuing, you agree/)).toBeVisible();
+  const renewalOptIn = offers.getByRole("checkbox", { name: /Automatically renew every 30 days/ });
+  if (await renewalOptIn.count()) {
+    await expect(offers.getByText(/Optional\. .* per renewal with an eligible card/)).toBeVisible();
+    await expect(renewalOptIn).not.toBeChecked();
+    await renewalOptIn.check();
+    await expect(renewalOptIn).toBeChecked();
+    await renewalOptIn.uncheck();
+  }
   let checkoutBody: unknown;
-  await page.route("**/billing/checkout", async (route) => {
+  await page.route(/\/billing\/(?:flex-)?checkout$/, async (route) => {
     checkoutBody = route.request().postDataJSON();
     await route.fulfill({
       status: 503,
       json: { detail: "Test checkout unavailable" },
     });
   });
-  page.once("dialog", async (dialog) => {
-    expect(dialog.message().replace(/\s/g, " ")).toContain(
-      "The charge is GHS 99.00",
-    );
-    await dialog.accept();
-  });
-  await page.getByRole("button", { name: "Upgrade to Team" }).click();
-  await expect.poll(() => checkoutBody).toEqual({ plan_code: "team" });
-  await expect(
-    page.getByText("Test checkout unavailable", { exact: true }),
-  ).toBeVisible();
-  for (const width of [320, 390, 768, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth - innerWidth,
-      ),
-      "Actual billing overflow at " + width,
-    ).toBeLessThanOrEqual(3);
+  const checkout = page.getByRole("button", { name: "Upgrade to Team" });
+  const verificationUnavailable = page.getByText(
+    "Plan checkout is unavailable until the current price can be verified.",
+    { exact: false },
+  );
+  // Frontend-only branches can run against an older real Django backend.
+  // A missing capability must block checkout, not silently drop the quote.
+  if (await verificationUnavailable.isVisible()) {
+    await expect(checkout).toBeDisabled();
+    expect(checkoutBody).toBeUndefined();
+  } else {
+    page.once("dialog", async (dialog) => {
+      expect(dialog.message().replace(/\s/g, " ")).toContain(
+        "The charge is GHS 99.00",
+      );
+      await dialog.accept();
+    });
+    await checkout.click();
+    await expect.poll(() => checkoutBody).toEqual({
+      plan_code: "team", auto_renew: false,
+      expected_plan_amount_minor: 9900, expected_plan_currency: "GHS",
+    });
+    await expect(
+      page.getByText("Test checkout unavailable", { exact: true }),
+    ).toBeVisible();
   }
+  if (await quantity.isVisible()) {
+    const tenBundles = quantity.locator('option[value="10"]');
+    const optionCredits = (10 * oneBundle).toLocaleString("en-GB") + " credits";
+    await expect(tenBundles).toHaveText("≈ USD 24.00 · " + optionCredits);
+    await quantity.selectOption("10");
+    await currency.locator(".currency-option", { hasText: "EUR" }).click();
+    await expect(tenBundles).toHaveText("≈ EUR 21.00 · " + optionCredits);
+    await expect(quantity).toHaveValue("10");
+    await expect(flexOffer.locator(".billing-offer-price")).toContainText("≈ EUR 21.00");
+    await currency.locator(".currency-option", { hasText: "GHS" }).click();
+    await expect(tenBundles).toHaveText("GHS 300.00 · " + optionCredits);
+    await currency.locator(".currency-option", { hasText: "USD" }).click();
+    await expect(tenBundles).toHaveText("≈ USD 24.00 · " + optionCredits);
+    await expect(flexOffer.locator(".billing-offer-price")).toContainText(
+      (10 * oneBundle).toLocaleString("en-GB") + " event credits",
+    );
+    checkoutBody = undefined;
+    page.once("dialog", async (dialog) => {
+      const message = dialog.message().replace(/\s/g, " ");
+      expect(message).toContain("The charge is GHS 300.00");
+      expect(message).toContain((10 * oneBundle).toLocaleString("en-GB") + " prepaid event credits");
+      await dialog.dismiss();
+    });
+    const buyFlex = flexOffer.getByRole("button", { name: /Buy credits/ });
+    await buyFlex.click();
+    expect(checkoutBody).toBeUndefined();
+    page.once("dialog", async (dialog) => { await dialog.accept(); });
+    await buyFlex.click();
+    await expect.poll(() => checkoutBody).toEqual({
+      plan_code: "flex", auto_renew: false, expected_plan_currency: "GHS",
+      expected_plan_amount_minor: 30000, flex_bundles: 10,
+      expected_flex_credits: 10 * oneBundle,
+    });
+  }
+  const originalBillingTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [320, 390, 768, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      await expect(settlementNotice).toBeVisible();
+      await expect(offers.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+      await expect(checkout).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        "Actual billing overflow in " + theme + " at " + width,
+      ).toBeLessThanOrEqual(3);
+      expect(await offers.locator(".billing-plan-row").evaluateAll((rows) =>
+        rows.every((row) => row.scrollWidth <= row.clientWidth + 2)
+      ), "Billing offer row overflows its container").toBe(true);
+    }
+  }
+  await page.evaluate((value) => {
+    if (value) document.documentElement.dataset.theme = value;
+    else delete document.documentElement.dataset.theme;
+  }, originalBillingTheme);
   await page.setViewportSize({ width: 1440, height: 1000 });
+
 
   await page.getByRole("link", { name: "Workspace settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Workspace settings", exact: true })).toBeVisible();

@@ -15,6 +15,7 @@ from production_route_transaction import (
     PRODUCTION_ROUTE,
     _read_route,
     identify,
+    identify_runtime,
     writer_lease,
 )
 from verify_production_candidate import GitHub
@@ -37,7 +38,7 @@ def _run(args, limit=30):
     return result.stdout
 
 
-def _probe(origin, path, expected, expected_revision):
+def _probe(origin, path, expected, expected_revision, *, data_plane=None):
     args = ["/usr/bin/curl", "-q", "--noproxy", "*", "--proto", "=https",
             "--silent", "--show-error", "--connect-timeout", "3", "--max-time", "8",
             "-H", "Cache-Control: no-cache", "--output", "/dev/null", "--dump-header", "-"]
@@ -49,7 +50,10 @@ def _probe(origin, path, expected, expected_revision):
     codes = [match[1] for line in lines if (match := pattern.fullmatch(line))]
     headers = [line.partition(":")[2].strip() for line in lines
                if line.partition(":")[0].lower() == "x-hookstride-api-release"]
-    return codes == [str(expected)] and headers == [expected_revision]
+    plane_headers = [line.partition(":")[2].strip() for line in lines
+                     if line.partition(":")[0].lower() == "x-hookstride-data-plane"]
+    return (codes == [str(expected)] and headers == [expected_revision]
+            and (data_plane is None or plane_headers == [data_plane]))
 
 
 def _check_layout(route):
@@ -71,7 +75,7 @@ def _docker_field(slot, template):
                             "inspect", "--type", "container", "--format", template, slot]))
 
 
-def _active_revision(slot):
+def _active_revision(slot, *, private_network=None):
     revision = _docker_field(
         slot, '{{json (index .Config.Labels "org.opencontainers.image.revision")}}',
     )
@@ -83,9 +87,10 @@ def _active_revision(slot):
     ports = _docker_field(slot, "{{json .HostConfig.PortBindings}}")
     traefik = _docker_field(slot, '{{json (index .Config.Labels "traefik.enable")}}')
     networks = _docker_field(slot, "{{json .NetworkSettings.Networks}}")
+    expected_networks = NETWORKS if private_network is None else NETWORKS | {private_network}
     if (running is not True or restart != "unless-stopped" or mode != "coolify"
             or ports not in ({}, None) or traefik != "false"
-            or not isinstance(networks, dict) or set(networks) != NETWORKS):
+            or not isinstance(networks, dict) or set(networks) != expected_networks):
         raise RuntimeError("Active container does not match the private production profile")
     return revision
 
@@ -114,6 +119,47 @@ class ShadowHost:
                    for path, status in (("/ready/", 200), ("/api/v1/events/", 401)))
 
 
+class RuntimeShadowHost(ShadowHost):
+    """Read-only observation of a commissioned, generation-matched runtime route."""
+
+    def active(self):
+        from production_full_stack_docker import DockerEngine
+        from production_full_stack_drain import GO_PROJECT
+        from production_full_stack_go import ingress_profile
+
+        route, _ = _read_route(self.route)
+        slot = identify_runtime(route)
+        short = slot.rsplit("-", 1)[1]
+        go_slot = "hookstride-prod-managed-go-api-" + short
+        engine = DockerEngine(GO_PROJECT)
+        go = engine.inspect(go_slot)
+        revision = go["Config"]["Labels"].get("org.opencontainers.image.revision")
+        if not isinstance(revision, str) or not SHA.fullmatch(revision) or revision[:7] != short:
+            raise RuntimeError("Go ingress does not identify the serving revision")
+        private = ingress_profile(engine, "go-api", go, revision)
+        if (private in NETWORKS or go["State"]["Running"] is not True
+                or go["HostConfig"]["RestartPolicy"]["Name"] != "unless-stopped"
+                or _active_revision(slot, private_network=private) != revision):
+            raise RuntimeError("Serving Go and Django generations differ")
+        return {"slot": slot, "revision": revision}
+
+    def public_healthy(self, slot):
+        revision = slot.rsplit("-", 1)[1]
+        go_slot = "hookstride-prod-managed-go-api-" + revision
+        # Public health is intentionally liveness; independently verify the
+        # exact serving container's private DB readiness and isolation.
+        for command in ("check-worker-network", "check-health"):
+            _run(["/usr/bin/docker", "--host", "unix:///var/run/docker.sock",
+                  "exec", go_slot, "/hookstride-data-plane", command], 10)
+        return all(
+            _probe(origin, "/ready/", 200, revision)
+            and _probe(origin, "/control/v2/me/", 401, revision)
+            and _probe(origin, "/api/v2/health/", 200, revision, data_plane="go")
+            and _probe(origin, "/api/v2/events/", 401, revision, data_plane="go")
+            for origin in (True, False)
+        )
+
+
 def main():
     if os.geteuid() != 0 or len(sys.argv) != 1:
         print("Run the shadow check as root on production, without arguments.", file=sys.stderr)
@@ -130,3 +176,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

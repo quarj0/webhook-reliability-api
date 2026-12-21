@@ -5,7 +5,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from production_full_stack_docker import MANAGED, DockerEngine, clone_request, verify_peer
+from production_full_stack_docker import (
+    MANAGED,
+    DockerEngine,
+    clone_request,
+    ingress_name,
+    ingress_request,
+    verify_ingress_peer,
+    verify_peer,
+)
 
 OLD, NEW = "a" * 64, "b" * 64
 IMAGE = "sha256:" + "c" * 64
@@ -63,10 +71,122 @@ class CloneTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_peer(self.old, self.new, IMAGE, REV)
 
+    def test_runtime_peer_moves_private_origins_only_and_verifies_exact_parity(self):
+        old_revision = "a" * 40
+        self.old["Config"]["Labels"]["org.opencontainers.image.revision"] = old_revision
+        self.old["Config"]["Env"] += [
+            "HOOKSTRIDE_GO_DASHBOARD_ORIGIN=http://hookstride-prod-managed-go-api-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_EVENT_API_ORIGIN=https://api.hookstride.com",
+        ]
+        request = clone_request(self.old, IMAGE, REV, previous_revision=old_revision)
+        self.assertIn(
+            "HOOKSTRIDE_GO_DASHBOARD_ORIGIN=http://hookstride-prod-managed-go-api-ddddddd:8088",
+            request["Env"],
+        )
+        self.assertIn("HOOKSTRIDE_GO_EVENT_API_ORIGIN=https://api.hookstride.com", request["Env"])
+        self.new["Config"]["Env"] = list(request["Env"])
+        self.new["Config"]["Labels"] = request["Labels"]
+        verify_peer(self.old, self.new, IMAGE, REV, previous_revision=old_revision)
+        with self.assertRaises(ValueError):
+            verify_peer(self.old, self.new, IMAGE, REV)
+        self.new["Config"]["Env"] = list(self.old["Config"]["Env"])
+        with self.assertRaises(ValueError):
+            verify_peer(self.old, self.new, IMAGE, REV, previous_revision=old_revision)
+        with self.assertRaises(ValueError):
+            clone_request(self.old, IMAGE, REV, previous_revision="b" * 40)
+
     def test_rejects_unsupported_primary_network(self):
         self.old["HostConfig"]["NetworkMode"] = "host"
         with self.assertRaises(ValueError):
             clone_request(self.old, IMAGE, REV)
+
+
+class RemovalTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = DockerEngine("fixture")
+        self.obj = fixture()
+        self.obj["State"] = {
+            "Running": False, "Restarting": False, "Dead": False, "Status": "exited",
+            "ExitCode": 0, "OOMKilled": False, "Error": "",
+        }
+        self.obj["HostConfig"]["RestartPolicy"]["Name"] = "no"
+
+    def test_removal_uses_immutable_id_and_no_force_or_volume_deletion(self):
+        with (
+            patch.object(self.engine, "find_exact", return_value=self.obj),
+            patch.object(self.engine, "request") as request,
+        ):
+            self.engine.remove_stopped(OLD)
+        request.assert_called_once_with(
+            "DELETE", "/containers/" + OLD + "?force=false&v=false", expected=(204,),
+        )
+
+    def test_running_or_unfenced_container_cannot_be_removed(self):
+        with (
+            patch.object(self.engine, "find_exact", return_value=self.obj),
+            patch.object(self.engine, "request") as request,
+        ):
+            self.obj["State"].update(Running=True, Status="running")
+            with self.assertRaises(ValueError):
+                self.engine.remove_stopped(OLD)
+            self.obj["State"].update(Running=False, Status="exited")
+            self.obj["HostConfig"]["RestartPolicy"]["Name"] = "unless-stopped"
+            with self.assertRaises(ValueError):
+                self.engine.remove_stopped(OLD)
+        request.assert_not_called()
+
+    def test_idempotent_lookup_rejects_partial_or_wrong_identity(self):
+        with (
+            patch.object(self.engine, "request", return_value=[{"Id": NEW}]),
+            self.assertRaises(ValueError),
+        ):
+            self.engine.find_exact(OLD)
+        with patch.object(self.engine, "request", return_value=[]) as request:
+            self.engine.remove_stopped(OLD)
+        self.assertEqual(request.call_count, 1)
+
+
+class IngressPeerTests(unittest.TestCase):
+    def setUp(self):
+        self.old = fixture()
+        self.old["Config"]["Labels"].update({
+            "com.docker.compose.project": "hookstride-go-production",
+            "com.docker.compose.service": "go-api",
+        })
+        self.old["NetworkSettings"]["Networks"]["isolated"]["IPAMConfig"] = None
+        self.payload = ingress_request(self.old, IMAGE, REV, "go-api")
+        self.new = copy.deepcopy(self.old)
+        self.new.update(Id=NEW, Image=IMAGE, Name="/" + ingress_name("go-api", REV))
+        self.new["Config"].update(Image=IMAGE, Labels=self.payload["Labels"])
+        self.new["HostConfig"] = self.payload["HostConfig"]
+        self.new["NetworkSettings"]["Networks"] = (
+            self.payload["NetworkingConfig"]["EndpointsConfig"]
+        )
+
+    def test_ingress_aliases_are_unique_and_not_shared_with_old(self):
+        verify_ingress_peer(self.old, self.new, IMAGE, REV, "go-api")
+        for endpoint in self.new["NetworkSettings"]["Networks"].values():
+            self.assertEqual(endpoint["Aliases"], [ingress_name("go-api", REV)])
+        self.assertEqual(
+            self.old["NetworkSettings"]["Networks"]["isolated"]["Aliases"], ["worker"],
+        )
+
+    def test_fixed_ip_and_shared_alias_refused(self):
+        self.new["NetworkSettings"]["Networks"]["isolated"]["Aliases"].append("worker")
+        with self.assertRaises(ValueError):
+            verify_ingress_peer(self.old, self.new, IMAGE, REV, "go-api")
+        self.old["NetworkSettings"]["Networks"]["isolated"]["IPAMConfig"] = {
+            "IPv4Address": "10.240.242.2",
+        }
+        with self.assertRaises(ValueError):
+            ingress_request(self.old, IMAGE, REV, "go-api")
+
+    def test_wrong_project_and_worker_cannot_use_ingress_staging(self):
+        with self.assertRaises(ValueError):
+            ingress_request(self.old, IMAGE, REV, "go-worker")
+        self.old["Config"]["Labels"]["com.docker.compose.project"] = "fixture"
+        with self.assertRaises(ValueError):
+            ingress_request(self.old, IMAGE, REV, "go-api")
 
 
 class ShutdownReadinessTests(unittest.TestCase):
@@ -87,6 +207,49 @@ class ShutdownReadinessTests(unittest.TestCase):
         with patch("production_full_stack_docker.graceful_stop") as stop:
             engine.stop("worker", OLD)
         stop.assert_called_once_with(engine, "worker", OLD)
+
+
+class GoLifecycleTests(unittest.TestCase):
+    def test_go_signal_probe_runs_binary_not_python(self):
+        engine = DockerEngine("hookstride-go-production")
+        engine.inspect = Mock(return_value={
+            "Id": OLD, "Config": {"Labels": {
+                "com.docker.compose.project": engine.project,
+                "com.docker.compose.service": "go-worker",
+            }},
+        })
+        with patch("production_full_stack_docker.subprocess.run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(engine.term_ready(OLD))
+            self.assertEqual(run.call_args.args[0][-2:],
+                             ["/hookstride-data-plane", "check-signal-ready"])
+
+    def test_go_gateway_uses_python_signal_probe(self):
+        engine = DockerEngine("hookstride-go-production")
+        engine.inspect = Mock(return_value={
+            "Id": OLD, "Config": {"Labels": {
+                "com.docker.compose.project": engine.project,
+                "com.docker.compose.service": "database-gateway",
+            }},
+        })
+        with patch("production_full_stack_docker.subprocess.run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(engine.term_ready(OLD))
+            self.assertEqual(run.call_args.args[0][-4:-1], ["python", "-B", "-c"])
+
+    def test_go_project_cannot_operate_django_roles(self):
+        engine = DockerEngine("hookstride-go-production")
+        engine.request = Mock()
+        with self.assertRaises(ValueError):
+            engine.containers("worker")
+        engine.request.assert_not_called()
+
+    def test_django_project_cannot_operate_go_roles(self):
+        engine = DockerEngine("fixture")
+        engine.request = Mock()
+        with self.assertRaises(ValueError):
+            engine.containers("go-worker")
+        engine.request.assert_not_called()
 
 
 class ResumableStartTests(unittest.TestCase):

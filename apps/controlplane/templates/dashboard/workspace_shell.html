@@ -30,6 +30,7 @@
 <div class="console-content"><header class="console-topbar"><div><span class="topbar-eyebrow">YOUR WORKSPACE</span><strong>{% if project %}{{ project.name }}{% else %}Hookstride{% endif %}</strong></div>
 <div class="topbar-links"><a href="{% url 'docs' %}">API docs ↗</a><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form></div></header>
 <main id="main" class="console-main workspace-main">
+{% include "dashboard/invite_handoff.html" %}
 {% if messages %}<div class="toast-stack" aria-live="polite">{% for message in messages %}<div class="toast" data-auto-toast role="status">{{ message }}<button type="button" class="toast-dismiss" aria-label="Dismiss notification">×</button></div>{% endfor %}</div>{% endif %}
 {% block content %}{% endblock %}</main></div></div>
 {% block scripts %}{% endblock %}</body></html>

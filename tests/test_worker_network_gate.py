@@ -1,6 +1,9 @@
 """Keep platform-added external networks from silently bypassing staging isolation."""
 
 import json
+import os
+import subprocess
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -121,3 +124,51 @@ class StagingHostRepairTests(TestCase):
             self.assertEqual(
                 enforce_worker_isolation.main(["--compose-project", "staging", "--repair"]), 0
             )
+
+
+def test_go_coolify_isolation_command_repairs_only_go_worker(tmp_path):
+    docker = tmp_path / "docker"
+    docker.write_text("""#!/bin/sh
+set -eu
+case "$1" in
+    ps)
+        test "$4" = label=com.docker.compose.project=fixture
+        test "$6" = label=com.docker.compose.service=go-worker
+        echo go-worker-id;;
+    inspect)
+        case "$3" in
+            *com.docker.compose.project*) echo fixture;;
+            *com.docker.compose.service*) echo go-worker;;
+            *HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER=1*) echo staging;;
+            *NetworkSettings.Networks*)
+                printf '%s\\n' fixture_worker-db fixture_delivery-egress
+                if [ ! -f "$TRACE" ]; then echo fixture; fi;;
+            *) exit 90;;
+        esac;;
+    network)
+        case "$2" in
+            inspect) if [ "$5" = fixture ]; then echo false; else echo true; fi;;
+            disconnect)
+                [ "$*" = 'network disconnect --force fixture go-worker-id' ]
+                test -f "$TRACE.stop"
+                touch "$TRACE";;
+            *) exit 91;;
+        esac;;
+    stop) test "$2" = go-worker-id; touch "$TRACE.stop";;
+    start) test "$2" = go-worker-id; test -f "$TRACE"; touch "$TRACE.start";;
+    exec)
+        test -f "$TRACE.start"
+        [ "$*" = 'exec go-worker-id /hookstride-data-plane check-worker-network' ];;
+    *) exit 92;;
+esac
+""")
+    docker.chmod(0o700)
+    trace = tmp_path / "trace"
+    script = Path(__file__).resolve().parents[1] / "deploy/egress/enforce_worker_isolation.sh"
+    result = subprocess.run(
+        ["sh", str(script), "fixture", "--repair", "go"],
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "TRACE": str(trace)},
+        capture_output=True, text=True, check=False, timeout=5,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert trace.exists()

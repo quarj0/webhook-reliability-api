@@ -1,0 +1,305 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func main() {
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-production-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|deliver-production-fleet|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network|check-signal-ready|check-probe-health|check-fleet-worker}"
+	if len(os.Args) != 2 {
+		log.Fatal(usage)
+	}
+	command, err := stagingRuntimeCommand(os.Args[1])
+	if err != nil {
+		log.Fatal("could not clear retired staging project selectors")
+	}
+	os.Args[1] = command
+	switch os.Args[1] {
+	case "serve-probes":
+		runDestinationProbeServer()
+		return
+	case "check-health":
+		if err := checkHealth(); err != nil {
+			log.Fatal("Go data plane health check failed")
+		}
+		return
+	case "check-probe-health":
+		if err := checkDestinationProbeHealth(); err != nil {
+			log.Fatal("Go destination probe health check failed")
+		}
+		return
+	case "check-fleet-worker":
+		if err := checkLocalReady("http://127.0.0.1:8089"); err != nil {
+			log.Fatal("Go production fleet worker readiness check failed")
+		}
+		return
+	case "check-signal-ready":
+		if err := checkRuntimeSignal(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	case "check-worker-network":
+		if err := checkWorkerNetwork(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	case "serve", "serve-public-ingress", "serve-production-ingress", "init-schema",
+		"deliver-synthetic", "deliver-project", "deliver-production-fleet":
+	default:
+		log.Fatal(usage)
+	}
+	dsn := os.Getenv("HOOKSTRIDE_DATA_PLANE_DATABASE_URL")
+	if dsn == "" {
+		log.Fatal("HOOKSTRIDE_DATA_PLANE_DATABASE_URL is required")
+	}
+	if os.Args[1] == "serve-production-ingress" && !productionDSNVerified(dsn, productionAPILogin) {
+		log.Fatal("production Go intake database or network binding is unavailable")
+	}
+	if os.Args[1] == "deliver-production-fleet" && !productionDSNVerified(dsn, productionWorkerLogin) {
+		log.Fatal("production Go worker database binding is unavailable")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	if os.Args[1] == "deliver-synthetic" {
+		runSyntheticWorker(ctx, startup, dsn)
+		return
+	}
+	if os.Args[1] == "deliver-project" || os.Args[1] == "deliver-production-fleet" {
+		runProjectWorker(ctx, startup, dsn, os.Args[1] == "deliver-production-fleet")
+		return
+	}
+
+	writer := openPool(startup, dsn, 12)
+	defer writer.Close()
+	if os.Args[1] == "init-schema" {
+		if err := initializeSchema(startup, writer); err != nil {
+			log.Fatal("could not initialize the data-plane schema")
+		}
+		return
+	}
+
+	var schemaReady bool
+	err = writer.QueryRow(startup, `
+		SELECT to_regclass('hookstride_data.events') IS NOT NULL
+		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
+		AND to_regclass('hookstride_data.history_keys') IS NOT NULL
+		AND to_regprocedure('hookstride_data.api_event_details(bytea,uuid[])') IS NOT NULL
+		AND to_regprocedure('hookstride_data.api_event_list(bytea,text,text,text,text,text,text,integer,timestamptz,timestamptz,bigint,bigint,boolean,text,text)') IS NOT NULL
+		AND to_regprocedure('hookstride_data.api_event_stats(bytea)') IS NOT NULL
+		AND EXISTS (
+			SELECT 1 FROM pg_attribute
+			WHERE attrelid = to_regclass('hookstride_data.recovery_notices')
+				AND attname = 'event_id' AND attnum>0 AND NOT attisdropped
+		)
+		AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
+		AND to_regprocedure('hookstride_data.accept_single_event(bytea,text,text,bytea,text,jsonb)') IS NOT NULL
+		AND EXISTS (
+			SELECT 1 FROM pg_attribute
+			WHERE attrelid = to_regclass('hookstride_data.projects')
+				AND attname = 'config_expires_at' AND attnum>0 AND NOT attisdropped
+		)
+		AND (
+			SELECT count(*) = 2 FROM pg_attribute
+			WHERE attrelid = to_regclass('hookstride_data.events')
+				AND attname IN ('replayed_from', 'idempotency_key') AND attnum>0 AND NOT attisdropped
+		)`).Scan(&schemaReady)
+	if err != nil || !schemaReady {
+		log.Fatal("data-plane schema is unavailable")
+	}
+	admissionEnabled := os.Args[1] == "serve-production-ingress" || os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" ||
+		os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1"
+	historyMax, authMax, err := admissionReaderBudget(os.Getenv("HOOKSTRIDE_GO_AUTH_POOL_MAX_CONNS"), admissionEnabled)
+	if err != nil {
+		log.Fatal(err)
+	}
+	reader := openPool(startup, dsn, historyMax)
+	defer reader.Close()
+	// Keep webhook lookups off history connections whenever the split is enabled.
+	ingressReader := reader
+	if authMax > 0 {
+		ingressReader = openPool(startup, dsn, authMax)
+		defer ingressReader.Close()
+	}
+	metrics := openPool(startup, dsn, 2)
+	defer metrics.Close()
+
+	port := os.Getenv("HOOKSTRIDE_DATA_PLANE_PORT")
+	if port == "" {
+		port = "8088"
+	}
+	listen := os.Getenv("HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR")
+	if listen == "" {
+		listen = "127.0.0.1:" + port
+	}
+	sources, err := inboundConfig(os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_FILE"), os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	pilot := os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID")
+	workerProjects := os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS")
+	fleet, err := fleetDeliveryMode(os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID"), pilot, workerProjects)
+	if err != nil {
+		log.Fatal(err)
+	}
+	productionIngress := os.Args[1] == "serve-production-ingress"
+	publicIngress := os.Args[1] == "serve-public-ingress" || productionIngress
+	targetID := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
+	if productionIngress {
+		if !fleet || checkWorkerNetwork() != nil ||
+			checkProductionFleetBinding(startup, writer, productionAPILogin, targetID) != nil {
+			log.Fatal("production Go intake database or network binding is unavailable")
+		}
+		if err := checkProductionAPIContract(startup, writer); err != nil {
+			log.Fatal("production Go ingress authorization contract unavailable")
+		}
+	}
+	// V2 is the normal public data-plane API. Tenant authorization and
+	// database ownership, not a deployment feature flag, gate execution.
+	const publicV2 = true
+	managedKey := os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY")
+	idleSelection := !fleet && os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1" &&
+		pilot == "" && workerProjects == ""
+	if idleSelection {
+		managedKey = ""
+	}
+	managedSources, err := configureRuntimeManagedInbound(ingressReader, pilot, managedKey,
+		fleet, publicV2, publicIngress, len(sources) > 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if managedSources != nil && len(sources) > 0 {
+		log.Fatal("choose either managed inbound configuration or the private pilot file")
+	}
+	intake := newGroupedIntake(postgresStore{writer})
+	var admission *projectAdmission
+	if admissionEnabled {
+		admission = newRuntimeAdmission(postgresStore{ingressReader}, os.Getenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT") == "1")
+		if productionIngress {
+			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
+			admission.enableBoundedLocalWait()
+			admission.rateRetryAfter = "1"
+			admission.credentialRate = (postgresStore{writer}).takeProductionAdmission
+			admission.sourceRate = (postgresStore{writer}).takeProductionSourceAdmission
+		} else if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
+			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
+			admission.enableBoundedLocalWait()
+			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
+				admission.rateRetryAfter = "1"
+			}
+			admission.rate = func(ctx context.Context, project string) (bool, error) {
+				if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
+					return (postgresStore{writer}).takeProjectToken(ctx, project, 100*time.Millisecond, 60)
+				}
+				return (postgresStore{writer}).takeProjectRequest(ctx, project, 600)
+			}
+			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" && os.Getenv("HOOKSTRIDE_GO_GROUPED_RATE") == "1" {
+				admission.rate = newGroupedProjectRate(postgresStore{writer}, 100*time.Millisecond, 60).take
+			}
+		}
+	}
+	var previewAuthorization func(context.Context, [32]byte, string) error
+	if !idleSelection {
+		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
+	}
+	var metricsStore deliveryMetricsStore = newCachedDeliveryMetrics(postgresStore{metrics})
+	if productionIngress {
+		// The aggregate itself reauthenticates. Do not reuse an owner-only
+		// cached project query with the restricted login.
+		metricsStore = postgresStore{metrics}
+	}
+	srv := http.Server{
+		Addr: listen,
+		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
+			publicManagedIngress: publicIngress,
+			previewAuthorization: previewAuthorization,
+			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
+			publicV2API:          publicV2,
+			writes:               intake, reads: postgresStore{reader}, metrics: metricsStore,
+			admission:            admission,
+			destinationHealthReader: postgresStore{metrics},
+			recoveryNoticeReader: postgresStore{metrics},
+			ready: func(ctx context.Context) error {
+				if productionIngress {
+					if err := checkProductionFleetBinding(ctx, writer, productionAPILogin, targetID); err != nil {
+						return err
+					}
+					if err := checkProductionAPIContract(ctx, writer); err != nil {
+						return err
+					}
+				}
+				if err := writer.Ping(ctx); err != nil {
+					return err
+				}
+				return reader.Ping(ctx)
+			},
+		}.routes(),
+		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       8 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 * 1024,
+	}
+	stopped := make(chan error, 1)
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdown); err != nil {
+			_ = srv.Close()
+			stopped <- err
+			return
+		}
+		stopped <- nil
+	}()
+	log.Print("Go data-plane prototype starting")
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal("data-plane HTTP server failed")
+	}
+	if err := <-stopped; err != nil {
+		log.Fatal("Go data-plane HTTP server did not drain within shutdown deadline")
+	}
+}
+
+func openPool(ctx context.Context, dsn string, max int32) *pgxpool.Pool {
+	return openPoolWithEpoch(ctx, dsn, max, "")
+}
+
+func openPoolWithEpoch(ctx context.Context, dsn string, max int32, epoch string) *pgxpool.Pool {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		log.Fatal("invalid data-plane database configuration")
+	}
+	return newRuntimePool(ctx, cfg, max, epoch)
+}
+
+func newRuntimePool(ctx context.Context, cfg *pgxpool.Config, max int32, epoch string) *pgxpool.Pool {
+	cfg.MaxConns = max
+	if epoch != "" {
+		// Every replacement connection belongs to the same deployment generation.
+		cfg.ConnConfig.RuntimeParams["hookstride.delivery_epoch"] = epoch
+	}
+	// A successful commit must wait for local PostgreSQL WAL flush.
+	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "on"
+	if deliveryNotificationsEnabled() {
+		cfg.ConnConfig.RuntimeParams["hookstride.delivery_wakeup"] = "on"
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		log.Fatal("could not create the data-plane database pool")
+	}
+	return pool
+}
+
+
