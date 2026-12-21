@@ -8,7 +8,14 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, generate_api_key_material
+from apps.webhooks.models import (
+    Account,
+    APIKey,
+    Endpoint,
+    Event,
+    Project,
+    generate_api_key_material,
+)
 
 
 @override_settings(LEGACY_WEBHOOK_API_ENABLED=True)
