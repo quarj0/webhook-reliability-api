@@ -149,8 +149,9 @@ test("new shell and legacy desk/report routes remain separate and protected", as
   const shell = await worker.fetch(authenticated("/"),{ASSETS});
   assert.equal(shell.status,200);
   const csp=shell.headers.get("Content-Security-Policy");
-  const { createHash }=await import("node:crypto");
-  assert.ok(csp.includes("'sha256-"+createHash("sha256").update('console.log("shell")').digest("base64")+"'"));
+  const { NEXT_SCRIPT_HASHES }=await import("./web/.next/operator-csp.generated.mjs");
+  assert.ok(NEXT_SCRIPT_HASHES.length>0);
+  for (const hash of NEXT_SCRIPT_HASHES) assert.ok(csp.includes(hash));
   assert.ok(!csp.split("; style-src")[0].includes("unsafe-inline"));
   const legacy=await worker.fetch(authenticated("/legacy"),{ASSETS});
   assert.equal(legacy.status,200);

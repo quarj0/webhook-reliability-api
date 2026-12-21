@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { buildOperatorAssets, OPERATOR_ASSETS } from "./build.mjs";
+import { createHash } from "node:crypto";
+import { buildOperatorAssets, deriveNextScriptHashes, OPERATOR_ASSETS } from "./build.mjs";
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "operator-assets-"));
@@ -39,4 +40,10 @@ test("fails closed for missing or symlinked assets and preserves prior export", 
   await symlink(join(source, "index.html"), join(source, "desk.html"));
   await assert.rejects(buildOperatorAssets(source, output), /not a regular file/);
   assert.equal(await readFile(join(output, "index.html"), "utf8"), "previous export");
+});
+
+ test("derives exact inline script CSP hashes with browser HTML parser semantics", () => {
+  const inline='self.__next_f.push([1, "quoted > value"])';
+  const html=`<html><head><script data-label=">">${inline}</script ><script src="/external.js"></script></head></html>`;
+  assert.deepEqual(deriveNextScriptHashes(html), ["'sha256-"+createHash("sha256").update(inline).digest("base64")+"'"]);
 });
