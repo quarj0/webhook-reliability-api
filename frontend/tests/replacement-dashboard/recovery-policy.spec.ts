@@ -113,8 +113,11 @@ test('verified Flex runtime saves an explicit trigger and cap pair, without clai
   const unauth=await request.post('/api/dashboard/live',{data:{
     recovery_action:"configure",project_id:projectId,destination_id:receiver,
     trigger:"successful_delivery",max_replays_per_event:3,
-  },headers:{origin:"http://127.0.0.1:3213"}});
+  },headers:{origin:"https://127.0.0.1:3213"}});
   expect(unauth.status()).toBe(401);
+  const crossOrigin=await request.post('/api/dashboard/live',{data:{recovery_action:"configure"},
+    headers:{origin:"https://unrelated.example"}});
+  expect(crossOrigin.status()).toBe(403);
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   await page.route('**/api/dashboard/account?*',route=>route.fulfill({status:503,json:{detail:'Unavailable'}}));
   let livePolicy={...policy,window_hours:48,configurable:true,plan_max_replays_per_event:3,
