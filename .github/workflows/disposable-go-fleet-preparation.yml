@@ -58,6 +58,8 @@ on:
       - apps/destinations/polling*.py
       - apps/destinations/api_views.py
       - apps/destinations/observability.py
+      - apps/destinations/security_posture.py
+      - tests/test_delivery_security_posture.py
       - tests/test_polling_*.py
       - deploy/go-staging/render-polling-*.sh
       - dataplane/**
@@ -134,7 +136,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DeliveryHistoryRevisionScopeAndChanges|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -157,6 +159,7 @@ jobs:
               "TestInboundSourceVolume",
               "TestManagedSourceStateRequiresScopedRevisionAndPreservesHistory",
               "TestDashboardDeliveryThroughputWindowsAndScope",
+              "TestDashboardDeliverySecurityPostureScopeAndReceipt",
               "TestDeliveryHistoryRevisionScopeAndChanges",
               "TestDestinationObservabilityBatchScopeAndRecovery",
               "TestDashboardReplayPrivateCommissionedScopeAndMetering",
@@ -174,6 +177,22 @@ jobs:
           assert expected <= passed, "A required PostgreSQL test did not pass"
           assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
           PY
+      - name: Verify project delivery security posture and Testing isolation on PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/security-posture.xml" tests/test_delivery_security_posture.py::DeliverySecurityPostureTests
+          uv run python - <<'PYTEST'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "security-posture.xml").findall(".//testcase")
+          assert len(cases) == 4 and all(len(case) == 0 for case in cases), "Security posture contract did not pass"
+          PYTEST
       - name: Verify scoped routing and native publishability on PostgreSQL
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}
@@ -301,6 +320,7 @@ jobs:
             tests/test_enterprise_contract_policy.py::test_all_approved_active_enterprise_workspaces_receive_same_features \
             tests/test_enterprise_contract_policy.py::test_commercial_reference_unique_and_revocation_exact_workspace \
             tests/test_saml_workspace_login.py::test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session \
+            tests/test_delivery_security_posture.py::test_signed_saml_delivery_security_is_workspace_scoped \
             tests/test_saml_testing_workspace_scope.py::test_signed_saml_exact_testing_workspace_and_no_production_or_global_escape \
             tests/test_saml_testing_workspace_scope.py::test_testing_rechecks_exact_contract_after_authentication_before_mutation \
             tests/test_workspace_transfer_invite_resend.py::WorkspaceTransferLockOrderTests::test_transfer_does_not_lock_unrelated_admin_user \
@@ -310,5 +330,5 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 19 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, mTLS and team lock-order fixtures did not pass"
+          assert len(cases) == 20 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
           PY

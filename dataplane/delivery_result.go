@@ -23,6 +23,7 @@ type deliveryResult struct {
 	autoReplayPolicy      []byte
 	commissionedReplay    bool
 	commissioned          bool
+	securityPolicyVersion int
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -113,11 +114,11 @@ func recordDeliveryAttempt(ctx context.Context, tx pgx.Tx, job deliveryJob, resu
 	_, err := tx.Exec(ctx, `
 		INSERT INTO hookstride_data.delivery_attempts (
 		    event_id, attempt_number, http_status, outcome, event_age_ms,
-		    internal_pre_dispatch_us, receiver_response_us, due_wait_ms, failure_type
+		    internal_pre_dispatch_us, receiver_response_us, due_wait_ms, failure_type, security_policy_version
 		)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''))`,
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, 0))`,
 		job.id, job.attempt, result.status, result.outcome, job.eventAgeMS,
-		result.internalPreDispatchUS, result.receiverResponseUS, job.dueWaitMS, result.failureType,
+		result.internalPreDispatchUS, result.receiverResponseUS, job.dueWaitMS, result.failureType, result.securityPolicyVersion,
 	)
 	return err
 }

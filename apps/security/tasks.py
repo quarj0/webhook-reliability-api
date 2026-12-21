@@ -4,7 +4,7 @@ from celery import shared_task
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.controlplane.models import ControlToken
+from apps.controlplane.models import AccountEmailChange, ControlToken
 
 
 @shared_task(ignore_result=True)
@@ -48,3 +48,16 @@ def prune_backup_passkey_proofs():
     ids = list(stale.order_by("expires_at", "pk").values_list("pk", flat=True)[:1000])
     count, _ = stale.filter(pk__in=ids).delete()
     return count
+
+
+@shared_task(ignore_result=True)
+def prune_account_email_changes():
+    now = timezone.now()
+    stale = AccountEmailChange.objects.filter(
+        Q(expires_at__lte=now) | Q(attempts__gte=5) | Q(session__isnull=True)
+        | Q(session__expires_at__lte=now) | Q(session__is_active=False)
+        | Q(session__revoked_at__isnull=False)
+    )
+    ids = list(stale.order_by("expires_at", "pk").values_list("pk", flat=True)[:1000])
+    deleted, _ = stale.filter(pk__in=ids).delete()
+    return deleted

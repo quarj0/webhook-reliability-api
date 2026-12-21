@@ -3,6 +3,7 @@
 from django.contrib.auth import logout
 from django.core.cache import cache
 
+from apps.security.mfa import sign_in_identity_stamp
 from apps.security.models import RecoveryIdentity
 
 SESSION_RECOVERY_EPOCH = "hookstride_recovery_epoch"
@@ -16,9 +17,12 @@ def current_recovery_epoch(user):
 
 def bind_api_challenge(key, user, *, timeout):
     cache.set(key + ":recovery_epoch", current_recovery_epoch(user) or "unrecovered", timeout)
+    cache.set(key + ":identity_stamp", sign_in_identity_stamp(user), timeout)
 
 
 def api_challenge_current(key, user):
+    if cache.get(key + ":identity_stamp") != sign_in_identity_stamp(user):
+        return False
     current = current_recovery_epoch(user)
     admitted = cache.get(key + ":recovery_epoch")
     if current is None:
