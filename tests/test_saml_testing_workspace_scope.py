@@ -143,3 +143,40 @@ def test_testing_rechecks_exact_contract_after_authentication_before_mutation(
     )
     assert result.status_code == 401, result.content
     assert not TestingWorkspaceProject.objects.filter(account=workspace).exists()
+
+
+
+@pytest.mark.parametrize("operation", ["role", "rename", "delete"])
+def test_workspace_mutation_rechecks_contract_after_authentication(
+    configured, tmp_path, settings, monkeypatch, operation  # noqa: F811
+):
+    workspace, *_ = configured
+    settings.ROOT_URLCONF = "config.api_urls"
+    clear_url_caches()
+    target = AccountMembership.objects.create(
+        account=workspace, user=get_user_model().objects.create_user(username="stale-saml-team"),
+        role=AccountMembership.Role.VIEWER,
+    )
+    client = _signed_client(configured, tmp_path)
+    path = f"/control/v2/workspaces/{workspace.pk}/"
+    original = saml_scope.enforce_saml_scope
+
+    def revoke_after_first_check(request, token):
+        original(request, token)
+        WorkspaceEnterpriseContract.objects.filter(workspace=workspace).update(status="revoked")
+
+    monkeypatch.setattr(saml_scope, "enforce_saml_scope", revoke_after_first_check)
+    if operation == "role":
+        result = client.post(path + f"members/{target.pk}/", {"action": "role", "role": "admin"},
+                             format="json", secure=True)
+    elif operation == "rename":
+        result = client.patch(path, {"name": "Denied rename"}, format="json", secure=True)
+    else:
+        result = client.delete(path, {"confirmation_name": workspace.name},
+                               format="json", secure=True)
+    assert result.status_code == 401, result.content
+    target.refresh_from_db()
+    assert target.role == AccountMembership.Role.VIEWER
+    original_name = workspace.name
+    workspace.refresh_from_db()
+    assert workspace.is_active and workspace.name == original_name

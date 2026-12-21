@@ -43,6 +43,7 @@ on:
       - apps/ingress/testing_workspace_api.py
       - tests/test_saml_testing_workspace_scope.py
       - apps/workspaces/api_views.py
+      - apps/workspaces/settings_api.py
       - tests/test_workspace_transfer_invite_resend.py
       - tests/test_saml_domain_discovery.py
       - apps/controlplane/management/commands/prepare_go_fleet.py
@@ -302,11 +303,12 @@ jobs:
             tests/test_saml_workspace_login.py::test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session \
             tests/test_saml_testing_workspace_scope.py::test_signed_saml_exact_testing_workspace_and_no_production_or_global_escape \
             tests/test_saml_testing_workspace_scope.py::test_testing_rechecks_exact_contract_after_authentication_before_mutation \
-            tests/test_workspace_transfer_invite_resend.py::WorkspaceTransferLockOrderTests::test_transfer_does_not_lock_unrelated_admin_user
+            tests/test_workspace_transfer_invite_resend.py::WorkspaceTransferLockOrderTests::test_transfer_does_not_lock_unrelated_admin_user \
+            tests/test_saml_testing_workspace_scope.py::test_workspace_mutation_rechecks_contract_after_authentication
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 16 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, mTLS and team lock-order fixtures did not pass"
+          assert len(cases) == 19 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, mTLS and team lock-order fixtures did not pass"
           PY
