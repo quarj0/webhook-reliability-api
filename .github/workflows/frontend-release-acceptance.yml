@@ -43,6 +43,9 @@ jobs:
       - name: Verify exact scoped event key adapter
         working-directory: frontend
         run: node tests/scoped-event-keys/check.mjs
+      - name: Verify login-session metadata and visitor IP attestation
+        working-directory: frontend
+        run: node --experimental-strip-types tests/login-session-metadata/check.mjs
       - name: Verify Testing-only dashboard HTTP adapter
         run: node tests/testing-workspace-api/check.mjs
       - name: Install Chromium for replacement dashboard tests

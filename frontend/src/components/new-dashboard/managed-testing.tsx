@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { LiveAccountMfa } from "./live-account-mfa";
 import { liveRequest } from "./live-dashboard-api";
 
 type Workspace = {account_id: string; account_name: string; role: string};
@@ -257,7 +258,8 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
         {state.memberships.map(row => <option key={row.account_id} value={row.account_id}>{row.account_name}</option>)}
       </select>
     </label>}
-    {nav !== "projects" && !["overview", "logs", "test-studio"].includes(nav) ?
+    {nav === "security" ? <section className={card}><h2 className="text-sm font-semibold">Account Security</h2><p className="text-xs text-zinc-400">Authenticator settings apply to your account in both modes. Testing API keys and network security are unavailable until commissioned.</p><LiveAccountMfa /></section> :
+      nav !== "projects" && !["overview", "logs", "test-studio"].includes(nav) ?
       <section className={card}><h2 className="text-sm font-semibold">{navTitle}</h2>
         <p className="text-xs text-zinc-400">This feature is unavailable in Testing.</p></section> :
       inventoryLoading || state.status === "loading" ? <p className={card} role="status">Loading Testing projects…</p> :

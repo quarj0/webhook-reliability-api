@@ -48,12 +48,15 @@ export async function liveRequest(path, options = {}) {
   });
   if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
-  if (!response.ok || data === null)
-    throw new Error(
+  if (!response.ok || data === null) {
+    const error = new Error(
       typeof data?.detail === "string"
         ? data.detail
         : "Backend request failed.",
     );
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -109,8 +112,12 @@ export function useLiveInventory(enabled, testing = false) {
         });
       })
       .catch((error) => {
-        if (!controller.signal.aborted)
-          setState({
+        if (controller.signal.aborted) return;
+        if (error.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        setState({
             status: "error",
             account: blankAccount,
             projects: empty,
