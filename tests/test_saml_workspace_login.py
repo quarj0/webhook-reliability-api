@@ -1,0 +1,245 @@
+"""Exercise real signed response, browser correlation, MFA and tenant confinement."""
+
+import time
+from datetime import timedelta
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.controlplane.base import _issue_control_token
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.security.mfa import _encrypt, _totp
+from apps.security.models import WorkspaceSAMLConfiguration, WorkspaceSAMLTransaction
+from apps.security.saml_assertions import SAML
+from apps.security.saml_login import COOKIE, sp_values
+from apps.webhooks.models import Account, Project
+from tests.test_saml_assertions import IDP, _certificate, _document, _sign
+
+SECRET = "ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP"
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def configured(settings, tmp_path):
+    cache.clear()
+    settings.HOOKSTRIDE_SAML_SP_ORIGIN = "https://api.example.invalid"
+    settings.HOOKSTRIDE_FRONTEND_ORIGIN = "https://frontend.example.invalid"
+    user = get_user_model().objects.create_user("owner@example.invalid")
+    workspace = Account.objects.create(name="SSO workspace", slug="sso-workspace")
+    second = Account.objects.create(name="Another workspace", slug="another-workspace")
+    owner = AccountMembership.objects.create(
+        user=user,
+        account=workspace,
+        role=AccountMembership.Role.OWNER,
+    )
+    AccountMembership.objects.create(user=user, account=second, role=AccountMembership.Role.OWNER)
+    own_project = Project.objects.create(account=workspace, name="Project", slug="own")
+    other_project = Project.objects.create(account=second, name="Other", slug="other")
+    UserMFA.objects.create(
+        user=user,
+        encrypted_secret=_encrypt(SECRET),
+        confirmed_at=timezone.now(),
+    )
+    WorkspaceSAMLConfiguration.objects.create(
+        account=workspace,
+        contract_expires_at=timezone.now() + timedelta(days=1),
+    )
+    key, cert, _ = _certificate(tmp_path, "idp")
+    management = APIClient()
+    _, raw = _issue_control_token(user, mfa_verified=True)
+    management.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+    route = f"/control/v2/workspaces/{workspace.id}/saml/"
+    reply = management.put(
+        route,
+        {
+            "idp_entity_id": IDP,
+            "idp_sso_url": "https://idp.example.invalid/sso",
+            "idp_signing_certificate": cert.read_text(),
+        },
+        format="json",
+        secure=True,
+    )
+    assert reply.status_code == 200, reply.content
+    assert reply.data["runtime_available"]
+    binding = route + f"members/{owner.id}/"
+    reply = management.put(
+        binding, {"subject": "employee-immutable-id"}, format="json", secure=True
+    )
+    assert reply.status_code == 200, reply.content
+    return workspace, second, own_project, other_project, owner, key, cert, management, binding
+
+
+def _start_and_sign(fixture, tmp_path):
+    workspace, _, _, _, _, key, cert, _, _ = fixture
+    client = APIClient()
+    start_url = f"/control/v2/auth/saml/{workspace.id}/start/"
+    result = client.get(start_url, secure=True)
+    assert result.status_code == 302, result.content
+    assert result.cookies[COOKIE]["httponly"] and result.cookies[COOKIE]["secure"]
+    relay = parse_qs(urlsplit(result["Location"]).query)["RelayState"][0]
+    transaction = WorkspaceSAMLTransaction.objects.get(configuration__account=workspace)
+    root = _document()
+    entity, acs = sp_values(workspace.id)
+    root.set("Destination", acs)
+    root.set("InResponseTo", transaction.request_id)
+    root.find(".//" + SAML + "Audience").text = entity
+    data = root.find(".//" + SAML + "SubjectConfirmationData")
+    data.set("Recipient", acs)
+    data.set("InResponseTo", transaction.request_id)
+    encoded = _sign(tmp_path, root, key, cert)
+    payload = {"RelayState": relay, "SAMLResponse": encoded}
+    return client, start_url.replace("/start/", "/acs/"), payload
+
+
+def _complete(client, challenge):
+    return client.post(
+        "/control/v2/auth/saml/complete/",
+        {
+            "challenge": challenge,
+            "code": _totp(SECRET, int(time.time()) // 30),
+        },
+        format="json",
+        secure=True,
+    )
+
+
+def test_signed_saml_login_and_scope(configured, tmp_path):
+    workspace, second, own, other, _, _, _, manager, binding = configured
+    client, acs, payload = _start_and_sign(configured, tmp_path)
+    # The same signed response and RelayState alone are insufficient.
+    stranger = APIClient()
+    assert (
+        stranger.post(
+            acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True
+        ).status_code
+        == 400
+    )
+    browser_cookie = client.cookies[COOKIE].value
+    accepted = client.post(
+        acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True
+    )
+    assert accepted.status_code == 302, accepted.content
+    assert accepted["Location"].startswith("https://frontend.example.invalid/login/saml/complete#")
+    challenge = parse_qs(urlsplit(accepted["Location"]).fragment)["challenge"][0]
+    client.cookies[COOKIE] = browser_cookie
+    assert (
+        client.post(
+            acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True
+        ).status_code
+        == 400
+    )
+    # No credential before local MFA; never use the global MFA challenge route.
+    assert (
+        client.post(
+            "/control/v2/auth/mfa/complete/",
+            {
+                "challenge": challenge,
+                "code": _totp(SECRET, int(time.time()) // 30),
+            },
+            format="json",
+            secure=True,
+        ).status_code
+        == 400
+    )
+    completed = _complete(client, challenge)
+    assert completed.status_code == 200, completed.content
+    token = completed.data["token"]
+    assert token.startswith("whrsam_")
+    assert ControlToken.objects.get(login_method="saml").mfa_verified_at
+    assert _complete(client, challenge).status_code == 400
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    profile = client.get("/control/v2/me/")
+    assert profile.status_code == 200, profile.content
+    assert profile.data["user"]["authentication_method"] == "saml"
+    assert {item["account_id"] for item in profile.data["memberships"]} == {str(workspace.id)}
+    assert client.get("/control/v2/projects/").status_code == 200
+    assert client.get(f"/control/v2/projects/{own.id}/").status_code == 200
+    assert client.get(f"/control/v2/projects/{other.id}/").status_code == 403
+    assert (
+        client.post(
+            "/control/v2/projects/",
+            {
+                "account_id": str(second.id),
+                "name": "Cross tenant",
+                "slug": "cross",
+            },
+            format="json",
+            secure=True,
+        ).status_code
+        == 403
+    )
+    assert client.get(f"/control/v2/workspaces/{second.id}/team/").status_code == 403
+    assert client.get("/control/v2/security/management-tokens/").status_code == 403
+    assert client.get("/control/v1/me/").status_code == 403
+    assert client.get(binding, secure=True).status_code == 403
+    assert manager.delete(binding, secure=True).status_code == 204
+    assert client.get("/control/v2/me/").status_code == 401
+
+
+def test_unregistered_subject_denied(configured, tmp_path):
+    *_, manager, binding = configured
+    assert manager.delete(binding, secure=True).status_code == 204
+    client, acs, payload = _start_and_sign(configured, tmp_path)
+    assert (
+        client.post(
+            acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True
+        ).status_code
+        == 400
+    )
+    assert not ControlToken.objects.filter(login_method="saml").exists()
+
+
+def test_exact_member_binding_cannot_cross_workspace(configured):
+    workspace, second, _, _, _, _, _, manager, _ = configured
+    outsider = get_user_model().objects.create_user("outsider@example.invalid")
+    member = AccountMembership.objects.create(
+        user=outsider, account=second, role=AccountMembership.Role.OWNER
+    )
+    route = f"/control/v2/workspaces/{workspace.id}/saml/members/{member.id}/"
+    assert (
+        manager.put(route, {"subject": "unrelated"}, format="json", secure=True).status_code == 404
+    )
+
+
+def test_disposable_dev_fixture_signs_only_expected_sp_and_subject(tmp_path):
+    from types import SimpleNamespace
+
+    from apps.security.saml_assertions import prepare_authentication, verify_response
+    from scripts.saml_dev_fixture import Fixture
+
+    directory = tmp_path / "isolated"
+    directory.mkdir(mode=0o700)
+    fixture = Fixture(
+        "11111111-1111-1111-1111-111111111111", "https://fixture.example.invalid/sso", directory
+    )
+    config = SimpleNamespace(
+        idp_entity_id=fixture.issuer,
+        idp_sso_url=fixture.public_sso,
+        idp_signing_certificate=fixture.cert.read_text(),
+        certificate_expires_at=timezone.now() + timedelta(days=1),
+    )
+    request_id, redirect = prepare_authentication(
+        config=config,
+        entity_id=fixture.entity_id,
+        acs_url=fixture.acs,
+        relay_state="x" * 43,
+    )
+    query = parse_qs(urlsplit(redirect).query)
+    nonce = fixture.start(query)
+    with pytest.raises(ValueError):
+        fixture.complete(nonce, "incorrect")
+    relay, response = fixture.complete(nonce, fixture.passcode)
+    proof = verify_response(
+        response,
+        config=config,
+        entity_id=fixture.entity_id,
+        acs_url=fixture.acs,
+        request_id=request_id,
+    )
+    assert relay == "x" * 43 and proof.subject == fixture.subject
+    with pytest.raises(ValueError):
+        fixture.complete(nonce, fixture.passcode)
