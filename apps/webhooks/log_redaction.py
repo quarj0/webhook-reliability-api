@@ -92,6 +92,7 @@ CREDENTIAL_PATTERN = re.compile(
     r"whdr_[a-f0-9]{64}|whsec_[A-Za-z0-9+/=]+|"
     r"sk_(?:live|test)_[A-Za-z0-9_-]+|"
     r"gh[pousr]_[A-Za-z0-9_-]+|"
+    r"whpc_[a-f0-9]{64}|"
     r"xox[baprs]-[A-Za-z0-9_-]+)\b|"
     r"(?i:\b(?:token|secret|password|api_key|authorization)\s*[:=]\s*)[^\s,;]+"
 )

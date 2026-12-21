@@ -159,6 +159,13 @@ def test_signed_saml_login_and_scope(configured, tmp_path, settings):
     assert client.get("/control/v2/projects/").status_code == 200
     assert client.get(f"/control/v2/projects/{own.id}/").status_code == 200
     assert client.get(f"/control/v2/projects/{other.id}/").status_code == 403
+    # Polling control is canonical v2 and confined to this SAML workspace.
+    missing = "00000000-0000-4000-8000-000000000001"
+    own_polling = f"/control/v2/projects/{own.id}/destinations/{missing}/polling/consumers/"
+    other_polling = f"/control/v2/projects/{other.id}/destinations/{missing}/polling/consumers/"
+    assert client.get(own_polling).status_code == 404
+    assert client.get(other_polling).status_code == 403
+    assert client.post(other_polling, {"name": "foreign"}, format="json").status_code == 403
     # Lifecycle belongs to the authenticated SAML workspace and exact source.
     from apps.ingress.models import IncomingSource
 

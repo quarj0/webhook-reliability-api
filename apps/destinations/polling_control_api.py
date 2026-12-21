@@ -1,9 +1,4 @@
-"""Dormant scoped consumer management views; not publicly registered yet.
-
-The activation PR must provision the restricted management role, complete
-transport-aware project publication, disclose actual capability, and audit
-SAML route scope. The existing HTTP-only destination DB constraint remains.
-"""
+"""Scoped v2 consumer management; uncommissioned projects fail closed."""
 
 import unicodedata
 
@@ -26,6 +21,8 @@ store = PollingControlStore()
 
 
 def _scope(request, project_id, destination_id, *, write=False):
+    if not request.path.startswith("/control/v2/"):
+        raise NotFound("Polling destination unavailable.")
     project, member = get_project_membership(request.user, project_id)
     if (
         getattr(request.auth, "saml_account_id", None) is not None

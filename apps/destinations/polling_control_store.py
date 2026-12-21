@@ -7,6 +7,7 @@ or privileged intake/config-sync DB credentials for these operations.
 import hashlib
 import secrets
 from contextlib import contextmanager
+from uuid import UUID
 
 import psycopg
 from django.conf import settings
@@ -30,23 +31,33 @@ def management_connection():
     if not dsn:
         raise PollingControlUnavailable
     try:
+        target = UUID(getattr(settings, "GO_POLLING_TARGET_ID", ""))
+        if not target.int:
+            raise PollingControlUnavailable
         params = conninfo_to_dict(dsn)
         host = params.get("host", "")
         # Avoid implicit local/default service or TLS hostname overrides.
         if (
-            not host or "," in host or not params.get("dbname") or "hostaddr" in params
-            or "service" in params
-            or (
-                host not in {"127.0.0.1", "::1"}
-                and params.get("sslmode") != "verify-full"
-            )
+            not host or "," in host or not params.get("dbname")
+            or not params.get("user") or not params.get("password")
+            or set(params) - {
+                "host", "port", "dbname", "user", "password", "sslmode", "sslrootcert",
+            }
+            or (params.get("sslmode") != "verify-full" and not (
+                host in {"127.0.0.1", "::1"} and params.get("sslmode") == "disable"
+            ))
         ):
             raise PollingControlUnavailable
         with psycopg.connect(
             dsn, connect_timeout=3, options="-c statement_timeout=3000 -c lock_timeout=2000",
         ) as conn:
+            row = conn.execute(
+                "SELECT hookstride_data.polling_control_ready(%s)", (target,),
+            ).fetchone()
+            if row is None or row[0] is not True:
+                raise PollingControlUnavailable
             yield conn
-    except ValueError:
+    except (ValueError, TypeError, AttributeError):
         raise PollingControlUnavailable from None
     except psycopg.Error as exc:
         # Do not expose DSNs, tokens, database errors or internal addresses.

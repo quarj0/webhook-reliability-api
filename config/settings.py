@@ -725,6 +725,7 @@ GO_DASHBOARD_REPLAY_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_REPLAY_TO
 GO_POLLING_CONTROL_DATABASE_URL = env_optional_text(
     "HOOKSTRIDE_GO_POLLING_CONTROL_DATABASE_URL", "",
 )
+GO_POLLING_TARGET_ID = env_optional_text("HOOKSTRIDE_GO_FLEET_TARGET_ID", "")
 # Alert availability is further gated by project ownership, plan and preference.
 GO_RECOVERY_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)
 GO_TERMINAL_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", True)

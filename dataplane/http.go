@@ -26,6 +26,7 @@ type api struct {
 	publicManagedIngress           bool
 	publicProjectAPI               bool
 	publicV2API                    bool
+	polling                        *pollingEndpoint
 	scopedKeyCapability            func(context.Context, [32]byte, string) (bool, error)
 	inbound                        inboundAcceptor
 	writes                         ingressStore
@@ -73,6 +74,9 @@ func (a api) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/sources/catalog/{$}", a.sourceCatalog)
 	if a.publicV2API {
 		mux.HandleFunc("GET /api/v2/sources/catalog/{$}", a.sourceCatalog)
+	}
+	if a.publicV2API && a.polling != nil {
+		mux.Handle("/api/v2/polling/", pollingRoutes(a.polling))
 	}
 	// Private dashboard route: never add a /go public alias.
 	if a.scopedKeyCapability != nil {
@@ -156,6 +160,10 @@ func (a api) routes() http.Handler {
 	}
 	if a.publicV2API {
 		mux.HandleFunc("GET /api/v2/health/{$}", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if a.polling != nil && a.polling.available(r.Context()) {
+				w.Header().Set("X-Hookstride-Polling-Stream", "whpc-v1")
+			}
 			if a.scopedKeyCapability != nil {
 				w.Header().Set("X-Hookstride-Scoped-Event-Keys", "whrks-v1")
 			}
