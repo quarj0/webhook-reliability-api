@@ -104,7 +104,7 @@ def _lock_saml_write_scope(token, member, project):
         raise PermissionDenied("Workspace SAML session is unavailable.")
 
 
-def _scope(request, project_id, destination_id, *, write):
+def mtls_project_scope(request, project_id, *, write):
     require_secure_transport(request._request)
     project, member = get_project_membership(request.user, project_id)
     if project.environment != Project.Environment.PRODUCTION:
@@ -157,6 +157,11 @@ def _scope(request, project_id, destination_id, *, write):
                 "Sign in again with your authenticator to manage client certificates."
             )
         _lock_saml_write_scope(token, member, project)
+    return project
+
+
+def _scope(request, project_id, destination_id, *, write):
+    project = mtls_project_scope(request, project_id, write=write)
     destinations = Endpoint.objects.filter(
         pk=destination_id,
         project_id=project.pk,
@@ -190,6 +195,8 @@ def _status(endpoint, credential, entitled):
     data = {
         "entitled": entitled,
         "state": state,
+        # Sticky requirement is not evidence of successful delivery.
+        "required": bool(credential and credential.required_at),
         "activation_available": False,
         "delivery_authentication_enforced": False,
         "fingerprint": credential.certificate_fingerprint if credential else None,

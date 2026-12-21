@@ -34,6 +34,8 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-polling-credentials",
         "control-polling-credential-rotate",
         "control-polling-credential-revoke",
+        "control-inbound-mtls-credential-revoke",
+        "control-inbound-mtls-credentials",
         "control-incoming-bindings",
         "control-incoming-condition-routes",
         "control-incoming-registration-keys",

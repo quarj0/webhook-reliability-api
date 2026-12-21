@@ -1,6 +1,7 @@
 """Activate a prepared workspace only after the existing database fences prove readiness."""
 
 import json
+import os
 from datetime import UTC
 from uuid import UUID
 
@@ -30,6 +31,7 @@ from apps.controlplane.go_history_key import (
     sync_history_key,
 )
 from apps.controlplane.go_inbound_sync import sync_inbound_sources
+from apps.controlplane.go_mtls_sync import publish_mtls_snapshot, staging_mtls_enabled
 from apps.controlplane.go_paid_pending_publisher import (
     _require_dormant_guard,
     prepare_paid_workspace,
@@ -115,7 +117,9 @@ def _configuration(project_id, delivery_key, inbound_key, *, initial):
     config = read_locked_configuration(project_id, delivery_key, inbound_key, fleet=True)
     if config.disabled_reason:
         raise GoEscrowConflict(config.disabled_reason)
-    if len(config.delivery) != len(config.destinations):
+    required = {record.destination for record in config.mtls.required}
+    expected = {destination for destination, _ in config.destinations} - required
+    if expected != {destination for destination, _ in config.delivery}:
         raise GoEscrowConflict("Every active destination needs a Go delivery configuration.")
     if (
         not (settings.WEBHOOK_INGRESS_ENABLED and settings.GO_PAYLOAD_CONTRACTS_ENABLED)
@@ -393,9 +397,22 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 )
                 sync_api_keys(cursor, project_id, config.keys, key_scopes=config.key_scopes)
                 sync_destinations(cursor, project_id, config.destinations)
+                # Ordinary publication may expire a required config but
+                # it must never overwrite it or refresh its TLS credentials.
+                mtls_enabled = staging_mtls_enabled()
+                required = (
+                    tuple(record.destination for record in config.mtls.required)
+                    if mtls_enabled else ()
+                )
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,
+                    preserve_required=required,
                 )
+                if mtls_enabled:
+                    publish_mtls_snapshot(
+                        cursor, config.mtls,
+                        publisher_login=os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN"),
+                    )
                 if not sync_inbound_sources(
                     cursor, project_id, config.inbound, revisions=config.inbound_revisions,
                 ):

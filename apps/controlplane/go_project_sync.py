@@ -13,8 +13,10 @@ from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
 from apps.controlplane.go_inbound_sync import seal_managed_source_projection, sync_inbound_sources
+from apps.controlplane.go_mtls_sync import MTLSConfiguration, mtls_snapshot
 from apps.controlplane.models import ProjectSubscription
 from apps.destinations.capabilities import go_destination_payload_available
+from apps.destinations.models import EndpointMTLSCredential
 from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
@@ -35,6 +37,7 @@ class IntakeConfiguration:
     inbound_revisions: dict[UUID, datetime] = field(default_factory=dict)
     environment: str = Project.Environment.PRODUCTION
     key_scopes: dict[bytes, list[str] | None] = field(default_factory=dict)
+    mtls: MTLSConfiguration = field(default_factory=MTLSConfiguration)
 
 
 class ProjectSyncConflict(Exception):
@@ -190,10 +193,13 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
             and endpoint.auto_replay_trigger == "successful_delivery"
             and endpoint.auto_replay_max_replays == 1
         }
+    required = set(EndpointMTLSCredential.objects.filter(
+        endpoint__project_id=project.pk, required_at__isnull=False,
+    ).values_list("endpoint_id", flat=True))
     try:
         delivery, replay_policies = seal_destinations(
             project_id,
-            destinations.values_list(
+            destinations.exclude(pk__in=required).values_list(
                 "id", "url", "signing_secret_ciphertext", "signing_protocol",
                 "standard_signing_secret_ciphertext",
             ),
@@ -203,6 +209,22 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         )
     except ValidationError as exc:
         return IntakeConfiguration(disabled_reason=exc.messages[0])
+    required_configs = []
+    # Invalid material or URL on a required destination must tombstone that
+    # destination without blocking ordinary receivers in the same project.
+    for endpoint in destinations.filter(pk__in=required):
+        try:
+            sealed, _ = seal_destinations(
+                project_id, [(
+                    endpoint.pk, endpoint.url, endpoint.signing_secret_ciphertext,
+                    endpoint.signing_protocol, endpoint.standard_signing_secret_ciphertext,
+                )],
+                delivery_key, contracts=contracts, auto_replay=selected,
+            )
+            required_configs.extend(sealed)
+        except ValidationError:
+            continue
+    mtls = mtls_snapshot(project, destinations, required_configs, delivery_key, fleet=fleet)
     inbound, revisions = (
         seal_managed_source_projection(project_id, inbound_key, fleet=fleet)
         if inbound_key else ((), {})
@@ -216,6 +238,7 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         delivery_replay_policies=replay_policies,
         inbound=inbound,
         inbound_revisions=revisions,
+        mtls=mtls,
         environment=project.environment,
         key_scopes=key_scopes,
     )

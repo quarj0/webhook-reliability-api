@@ -1,0 +1,148 @@
+"""Scoped dormant inbound credential lifecycle and projection tests."""
+
+import hashlib
+from datetime import timedelta
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.destinations.inbound_mtls_projection import read_inbound_mtls_projection
+from apps.destinations.models import InboundMTLSCredential, ProjectMTLSEntitlement
+from apps.webhooks.models import Account, Project
+from tests.test_destination_mtls_preparation import identity
+
+
+class InboundMTLSCredentialTests(TestCase):
+    def setUp(self):
+        users = get_user_model()
+        self.admin = users.objects.create_user(username="inbound-mtls-admin")
+        self.dev = users.objects.create_user(username="inbound-mtls-developer")
+        self.account = Account.objects.create(name="Workspace", slug="inbound-mtls")
+        self.other_account = Account.objects.create(name="Other", slug="other-mtls")
+        self.project = Project.objects.create(account=self.account, name="Project", slug="project")
+        self.other = Project.objects.create(account=self.other_account, name="Other", slug="other")
+        self.sibling = Project.objects.create(account=self.account, name="Sibling", slug="sibling")
+        AccountMembership.objects.create(
+            account=self.account,
+            user=self.admin,
+            role=AccountMembership.Role.ADMIN,
+        )
+        AccountMembership.objects.create(
+            account=self.account,
+            user=self.dev,
+            role=AccountMembership.Role.DEVELOPER,
+        )
+        UserMFA.objects.create(
+            user=self.admin,
+            encrypted_secret="fixture",
+            confirmed_at=timezone.now(),
+        )
+        self.client = APIClient()
+        self.login(self.admin)
+
+    def login(self, user, mfa=True):
+        _, raw = ControlToken.issue(
+            user=user,
+            name="Dashboard session",
+            expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=mfa,
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+
+    def url(self, project=None):
+        return f"/control/v2/projects/{(project or self.project).pk}/mtls/inbound/"
+
+    def input(self):
+        return {
+            "name": "Client fixture",
+            "certificate_pem": identity()["certificate_pem"],
+            "expires_days": 30,
+        }
+
+    def grant(self):
+        return ProjectMTLSEntitlement.objects.create(
+            project=self.project,
+            account=self.account,
+            environment="production",
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+
+    def test_preparation_one_time_token_and_bounded_projection(self):
+        grant = self.grant()
+        data = self.input()
+        result = self.client.post(self.url(), data, format="json", secure=True)
+        self.assertEqual(result.status_code, 201, result.data)
+        token = result.data["token"]
+        self.assertRegex(token, r"^whmtls_[a-f0-9]{64}$")
+        self.assertFalse(result.data["runtime_available"])
+        row = InboundMTLSCredential.objects.get(project=self.project)
+        self.assertEqual(row.external_digest, hashlib.sha256(token.encode()).hexdigest())
+        self.assertNotEqual(row.internal_digest, row.external_digest)
+        self.assertLessEqual(row.expires_at, grant.expires_at)
+        summary = self.client.get(self.url(), secure=True)
+        self.assertEqual(summary.status_code, 200)
+        self.assertNotIn(token.encode(), summary.content)
+        self.assertNotIn(row.internal_digest.encode(), summary.content)
+        self.assertNotIn(row.external_digest.encode(), summary.content)
+        self.assertNotIn(b"BEGIN CERTIFICATE", summary.content)
+        self.assertEqual(summary["Cache-Control"], "private, no-store")
+        now = timezone.now()
+        projection = read_inbound_mtls_projection(self.project, now=now)
+        self.assertEqual(len(projection), 1)
+        proof = projection[0]
+        self.assertEqual(proof.workspace, self.account.pk)
+        self.assertEqual(proof.project, self.project.pk)
+        self.assertEqual(proof.environment, "production")
+        self.assertEqual(proof.generation, row.generation)
+        self.assertEqual(proof.external_digest, bytes.fromhex(row.external_digest))
+        self.assertLessEqual(proof.expires_at, now + timedelta(minutes=5))
+        self.assertEqual(read_inbound_mtls_projection(self.other, now=now), ())
+        for target in (self.other, self.sibling):
+            path = self.url(target) + f"credentials/{row.pk}/"
+            self.assertEqual(self.client.delete(path, secure=True).status_code, 404)
+        revoke = self.client.delete(self.url() + f"credentials/{row.pk}/", secure=True)
+        self.assertEqual(revoke.status_code, 200)
+        self.assertEqual(read_inbound_mtls_projection(self.project, now=now), ())
+
+    def test_denied_input_and_scope_have_no_credential_mutation(self):
+        sample = self.input()
+        self.assertEqual(
+            self.client.post(self.url(), sample, format="json", secure=True).status_code, 403
+        )
+        grant = self.grant()
+        self.assertEqual(
+            self.client.post(self.url(self.other), sample, format="json", secure=True).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url(self.sibling), sample, format="json", secure=True
+            ).status_code,
+            403,
+        )
+        invalid = {**sample, "certificate_pem": identity(client=False)["certificate_pem"]}
+        self.assertEqual(
+            self.client.post(self.url(), invalid, format="json", secure=True).status_code, 400
+        )
+        invalid = {**sample, "private_key_pem": "not allowed"}
+        self.assertEqual(
+            self.client.post(self.url(), invalid, format="json", secure=True).status_code, 400
+        )
+        self.login(self.dev)
+        self.assertEqual(
+            self.client.post(self.url(), sample, format="json", secure=True).status_code, 403
+        )
+        self.login(self.admin, mfa=False)
+        self.assertIn(
+            self.client.post(self.url(), sample, format="json", secure=True).status_code, [401, 403]
+        )
+        self.login(self.admin)
+        grant.revoked_at = timezone.now()
+        grant.save()
+        self.assertEqual(
+            self.client.post(self.url(), sample, format="json", secure=True).status_code, 403
+        )
+        self.assertFalse(InboundMTLSCredential.objects.exists())

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"time"
 )
 
 func runProjectWorker(ctx, startup context.Context, dsn string) {
@@ -97,7 +98,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	defer client.CloseIdleConnections()
 	worker := deliveryWorker{
 		store:  postgresStore{pool},
-		client: client, notify: deliveryNotificationsEnabled(),
+		client: client, mtlsProxy: proxy, notify: deliveryNotificationsEnabled(),
 		circuit:             circuitBreakerEnabled(),
 		commissioned:        epoch != "",
 		commissionedReplay:  goReplay,
@@ -164,7 +165,7 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 	if err != nil {
 		return nil, err
 	}
-	return func(job deliveryJob) (deliveryTarget, error) {
+	legacy := func(job deliveryJob) (deliveryTarget, error) {
 		unavailable := errors.New("invalid delivery configuration")
 		if len(job.config) < aead.NonceSize()+aead.Overhead() {
 			return deliveryTarget{}, unavailable
@@ -219,6 +220,20 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 			url:   config.URL, secret: []byte(config.Secret), signingProtocol: config.SigningProtocol, payloadContract: config.Contract,
 			authMode: config.AuthMode, credential: config.Credential, autoReplayPolicy: policy,
 		}, nil
+	}
+	return func(job deliveryJob) (deliveryTarget, error) {
+		if !job.mtlsRequired {
+			return legacy(job)
+		}
+		scope := destinationScope{project: project, destination: job.destination}
+		authority := mtlsProjectionAuthority{workspace: job.mtlsWorkspace, environment: "production", generation: job.mtlsGeneration}
+		opened, err := openMTLSProjection(key, scope, authority, job, legacy, time.Now())
+		if err != nil {
+			return deliveryTarget{}, errMTLSCredential
+		}
+		target := opened.target
+		target.mtls = &opened.material
+		return target, nil
 	}, nil
 }
 

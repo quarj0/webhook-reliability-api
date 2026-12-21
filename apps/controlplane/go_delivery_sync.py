@@ -107,7 +107,9 @@ def seal_destinations(
     return tuple(sealed), replay_policies
 
 
-def sync_destination_delivery(cursor, project_id, configs, replay_policies):
+def sync_destination_delivery(
+    cursor, project_id, configs, replay_policies, *, preserve_required=(),
+):
     if configs:
         cursor.executemany(
             """INSERT INTO hookstride_data.destination_delivery
@@ -145,5 +147,5 @@ def sync_destination_delivery(cursor, project_id, configs, replay_policies):
                expires_at = LEAST(expires_at, statement_timestamp())
            WHERE project_id = %s AND NOT (destination_id = ANY(%s::uuid[]))
              AND octet_length(config) > 0""",
-        (project_id, [destination_id for destination_id, _ in configs]),
+        (project_id, [destination_id for destination_id, _ in configs] + list(preserve_required)),
     )

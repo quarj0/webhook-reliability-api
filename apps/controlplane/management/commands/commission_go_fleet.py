@@ -93,6 +93,16 @@ class Command(BaseCommand):
                         raise CommandError("The polling publisher identity does not match staging.")
                 except (ValueError, TypeError, psycopg.Error):
                     raise CommandError("Polling publisher preflight failed.") from None
+            mtls_mode = os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS", "")
+            if mtls_mode not in {"", "0", "1"}:
+                raise CommandError("Invalid staging mTLS setting.")
+            if mtls_mode == "1" and (
+                target.info.dbname != "hookstride_go_staging"
+                or not os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN")
+            ):
+                raise CommandError(
+                    "Staging mTLS requires its pinned target and restricted publisher."
+                )
             if replay_mode == "1":
                 publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN", "")
                 if not publisher_dsn or target.info.dbname != "hookstride_go_staging":
