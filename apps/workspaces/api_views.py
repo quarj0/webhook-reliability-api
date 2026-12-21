@@ -3,8 +3,8 @@
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.core.cache import cache
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -23,8 +23,8 @@ from apps.controlplane.models import (
     WorkspaceInvitation,
 )
 from apps.security.mfa import check_code
-from apps.security.saml_scope import lock_testing_saml_scope
 from apps.security.passwordless import accept_invitation, email_address, send_invitation
+from apps.security.saml_scope import lock_testing_saml_scope
 
 
 class InviteSerializer(serializers.Serializer):
@@ -233,7 +233,10 @@ class WorkspaceRevokeInvitationView(ControlPlaneAuthenticatedView):
             account=acting.account,
             accepted_at__isnull=True,
         )
-        if invitation.role == AccountMembership.Role.ADMIN and acting.role != AccountMembership.Role.OWNER:
+        if (
+            invitation.role == AccountMembership.Role.ADMIN
+            and acting.role != AccountMembership.Role.OWNER
+        ):
             raise PermissionDenied("Only the owner may revoke admin invitations.")
         if invitation.revoked_at is None:
             invitation.revoked_at = timezone.now()
@@ -329,11 +332,25 @@ class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
         serializer = TransferOwnerSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        # Lock exactly the two involved users in PK order *before* the workspace.
+        # Other admins may hold their own user lock while waiting for this
+        # workspace, so the subsequent membership lock must not lock joined users.
+        if _admin(request.user, account_id).role != AccountMembership.Role.OWNER:
+            raise PermissionDenied("Only the current owner can transfer ownership.")
+        target_user_id = AccountMembership.objects.filter(
+            pk=data["member_id"], account_id=account_id, is_active=True,
+        ).values_list("user_id", flat=True).first()
+        locked_user_ids = {request.user.pk}
+        if target_user_id is not None:
+            locked_user_ids.add(target_user_id)
+        active_users = set(get_user_model().objects.select_for_update().filter(
+            pk__in=locked_user_ids, is_active=True,
+        ).order_by("pk").values_list("pk", flat=True))
         _locked_admin(request, account_id)
         # Lock account memberships so concurrent transfer attempts cannot
         # both pass the ownership check using a stale API token.
         members = list(
-            AccountMembership.objects.select_for_update()
+            AccountMembership.objects.select_for_update(of=("self",))
             .select_related("user", "account")
             .filter(account_id=account_id, account__is_active=True)
             .order_by("pk")
@@ -355,7 +372,8 @@ class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
             (m for m in members if m.pk == data["member_id"] and m.is_active),
             None,
         )
-        if target is None or target.pk == acting.pk:
+        if (target is None or target.pk == acting.pk
+            or target.user_id != target_user_id or target.user_id not in active_users):
             raise serializers.ValidationError(
                 {"member_id": "Choose another active member of this workspace."}
             )
@@ -363,8 +381,8 @@ class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
             raise serializers.ValidationError(
                 {"confirm_email": "The confirmation email does not match."}
             )
-        # The membership lock above also locks the joined user rows on
-        # PostgreSQL, serializing this check with self-service provisioning.
+        # The explicit recipient user lock above serializes this check with
+        # self-service provisioning without locking unrelated admins.
         if AccountMembership.objects.filter(
             user_id=target.user_id,
             role=AccountMembership.Role.OWNER,

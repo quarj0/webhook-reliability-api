@@ -83,7 +83,9 @@ def test_signed_saml_exact_testing_workspace_and_no_production_or_global_escape(
         {"action": "role", "role": "developer"}, format="json", secure=True).status_code == 200
     assert client.post(f"/control/v2/workspaces/{other.pk}/members/{team_member.pk}/",
         {"action": "remove"}, format="json", secure=True).status_code == 403
-    assert client.post(workspace_path + "owner/transfer/", {}, format="json", secure=True).status_code == 403
+    assert client.post(
+        workspace_path + "owner/transfer/", {}, format="json", secure=True
+    ).status_code == 403
     team_member.refresh_from_db()
     assert team_member.role == AccountMembership.Role.DEVELOPER and team_member.is_active
     # A scoped viewer has the same read-only Testing rights as an ordinary
