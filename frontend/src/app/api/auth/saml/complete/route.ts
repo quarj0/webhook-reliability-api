@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import { cookieOptions, MFA_COOKIE, sealSessionToken, SESSION_COOKIE, validRequestOrigin } from "@/lib/session";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -15,7 +17,8 @@ export async function POST(request: NextRequest) {
   }
   try {
     const upstream = await djangoFetch("/control/v2/auth/saml/complete/", {
-      method: "POST", body: JSON.stringify({ challenge: body.challenge, code: body.code }),
+      method: "POST", headers: browserLoginHeaders(request),
+      body: JSON.stringify({ challenge: body.challenge, code: body.code }),
       signal: AbortSignal.timeout(8000),
     });
     const data = await readResponse(upstream) as { token?: unknown; expires_at?: unknown };
@@ -27,6 +30,7 @@ export async function POST(request: NextRequest) {
     response.cookies.set(SESSION_COOKIE, sealSessionToken(data.token, data.expires_at),
       cookieOptions(data.expires_at));
     response.cookies.set(MFA_COOKIE, "", { path: "/", maxAge: 0 });
+    await attestLoginMetadata(request, data.token);
     return response;
   } catch {
     return reply("SSO service unavailable.", 503);

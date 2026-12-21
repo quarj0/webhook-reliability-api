@@ -48,16 +48,19 @@ export async function liveRequest(path, options = {}) {
   });
   if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
-  if (!response.ok || data === null)
-    throw new Error(
+  if (!response.ok || data === null) {
+    const error = new Error(
       typeof data?.detail === "string"
         ? data.detail
         : "Backend request failed.",
     );
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
-export function useLiveInventory(enabled) {
+export function useLiveInventory(enabled, testing = false) {
   const [state, setState] = useState({
     status: "loading",
     account: blankAccount,
@@ -73,12 +76,13 @@ export function useLiveInventory(enabled) {
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    liveRequest(root, { signal: controller.signal })
+    liveRequest(testing ? "/api/dashboard/testing?section=workspaces" : root, { signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted) return;
         if (
           !data.user ||
           !Array.isArray(data.projects) ||
+          (testing && data.projects.length !== 0) ||
           !Array.isArray(data.memberships)
         )
           throw new Error("Invalid dashboard response.");
@@ -104,12 +108,17 @@ export function useLiveInventory(enabled) {
             role: p.role,
             accountId: p.account_id,
             accountName: p.account_name,
+            planFeatures: p.workspace_plan_features,
           })),
         });
       })
       .catch((error) => {
-        if (!controller.signal.aborted)
-          setState({
+        if (controller.signal.aborted) return;
+        if (error.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        setState({
             status: "error",
             account: blankAccount,
             projects: empty,
@@ -118,7 +127,7 @@ export function useLiveInventory(enabled) {
           });
       });
     return () => controller.abort();
-  }, [enabled, version]);
+  }, [enabled, version, testing]);
   const applyWorkspaceName = useCallback((id, name) => {
     setState((previous) => ({
       ...previous,
