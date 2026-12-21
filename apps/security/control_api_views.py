@@ -138,12 +138,15 @@ class MeView(ControlPlaneAuthenticatedView):
             .filter(user=request.user, is_active=True, account__is_active=True)
             .order_by("account__name")
         )
+        saml_account_id = getattr(request.auth, "saml_account_id", None)
+        if saml_account_id is not None:
+            memberships = memberships.filter(account_id=saml_account_id)
         response = Response(
             {
                 "user": AccountProfileSerializer(
                     request.user, context={"token": request.auth},
                 ).data,
-                "support_staff": bool(request.user.is_staff),
+                "support_staff": bool(request.user.is_staff and saml_account_id is None),
                 "memberships": AccountMembershipSerializer(memberships, many=True).data,
             }
         )

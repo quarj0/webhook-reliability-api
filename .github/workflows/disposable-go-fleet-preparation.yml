@@ -9,6 +9,7 @@ on:
       - apps/controlplane/go_fleet_commission.py
       - apps/webhooks/migrations/**
       - tests/test_go_project_sync.py
+      - tests/test_restricted_project_authentication.py
       - apps/controlplane/management/commands/prepare_go_fleet.py
       - tests/test_go_fleet_preparation.py
       - dataplane/**
@@ -85,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DestinationObservabilityBatchScopeAndRecovery|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -99,12 +100,41 @@ jobs:
               "TestRestrictedKeyHTTPBoundaries",
               "TestDestinationTransportFoundation",
               "TestPollingStreamFoundation",
+              "TestPollingManagementStoreEndToEnd",
+              "TestPollingBatchByteBudget",
+              "TestPollingControlAuthorityLeastPrivilege",
+              "TestPollingRuntimeExecuteOnly",
               "TestTestingBudgetIsolation",
               "TestInboundReceiptAcceptanceTimestamp",
+              "TestInboundSourceVolume",
+              "TestManagedSourceStateRequiresScopedRevisionAndPreservesHistory",
+              "TestDashboardDeliveryThroughputWindowsAndScope",
+              "TestDestinationObservabilityBatchScopeAndRecovery",
+              "TestInboundMTLSBoundTransactionRechecksGrant",
+              "TestInboundMTLSRealTLSDatabaseBoundary",
+              "TestScopedEventKeyProductionFence",
           }
           passed = {event.get("Test") for event in events if event["Action"] == "pass"}
           assert expected <= passed, "A required PostgreSQL test did not pass"
           assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
+          PY
+      - name: Verify real Django membership and restricted polling control login
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/polling-control.xml" tests/test_polling_control_api.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "polling-control.xml").findall(".//testcase")
+          assert len(cases) == 1 and all(len(case) == 0 for case in cases), "polling control fixture did not pass"
           PY
       - name: Rehearse legacy credential and project synchronization
         env:
@@ -119,11 +149,13 @@ jobs:
           export HOOKSTRIDE_DATA_PLANE_TEST_BINARY="$RUNNER_TEMP/hookstride-go-fleet"
           uv run pytest -q -rA --junitxml="$RUNNER_TEMP/dashboard-sync.xml" \
             tests/test_go_project_sync.py::test_django_configuration_controls_go_intake \
-            tests/test_go_project_sync.py::test_source_scope_and_eligibility
+            tests/test_go_project_sync.py::test_source_scope_and_eligibility \
+            tests/test_go_project_sync.py::test_scoped_event_key_control_to_go_projection \
+            tests/test_restricted_project_authentication.py::RestrictedProjectAuthenticationTests::test_route_scope_permissions_and_tenant_boundary
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "sync fixture did not pass"
+          assert len(cases) == 4 and all(len(case) == 0 for case in cases), "sync fixture did not pass"
           PY

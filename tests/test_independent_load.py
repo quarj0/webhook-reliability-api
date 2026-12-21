@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops" / "reliability"))
 import capacity_test  # noqa: E402
 import load_test  # noqa: E402
+import synthetic  # noqa: E402
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -95,6 +96,67 @@ class BenchmarkTests(unittest.TestCase):
             )
         self.assertEqual(result["result"], "unknown")
         self.assertNotEqual(result["result"], "failed")
+
+
+    def test_go_health_and_reconciliation_identify_the_probe_client(self):
+        opener = MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.status = 200
+        response.headers = {"X-Hookstride-Data-Plane": "go"}
+        response.read.return_value = b'{"runtime":"go"}'
+        origin = "https://api-dev.hookstride.com"
+        self.assertTrue(synthetic.go_is_running(opener, origin))
+        health = opener.open.call_args.args[0]
+        self.assertEqual(health.get_header("User-agent"), synthetic.USER_AGENT)
+
+        event = "00000000-0000-0000-0000-000000000001"
+        destination = "00000000-0000-0000-0000-000000000002"
+        response.read.return_value = (
+            b'{"id":"' + event.encode() + b'","endpoint":"' + destination.encode()
+            + b'","event_type":"hookstride.synthetic.delivery","status":"delivered"}'
+        )
+        self.assertEqual(
+            synthetic.reconcile_go_event(
+                opener, origin, {"Authorization": "Bearer fixture"}, event, destination
+            ),
+            "delivered",
+        )
+        record = opener.open.call_args.args[0]
+        self.assertEqual(record.get_header("User-agent"), synthetic.USER_AGENT)
+        self.assertEqual(record.get_header("Authorization"), "Bearer fixture")
+
+
+    def test_acceptance_diagnostics_never_expose_response_text(self):
+        go = {"X-Hookstride-Data-Plane": "go"}
+        for body, headers, expected in (
+            ('{"detail":"destination is unavailable"}', go, "destination_unavailable"),
+            ('{"detail":"invalid request body"}', go, "invalid_request_body"),
+            ('{"detail":"sensitive value"}', go, "unclassified_go_http_error"),
+            ('{"detail":["secret"]}', go, "unclassified_go_http_error"),
+            ("bad request", {}, "non_go_http_error"),
+            ("error code: 1010", {}, "cloudflare_client_rejected"),
+            ("upstream connect error", {}, "upstream_connection"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(synthetic.acceptance_error_reason(body, headers), expected)
+
+    def test_load_report_identifies_failure_before_admission(self):
+        with patch.object(
+            load_test,
+            "measure",
+            return_value={
+                "result": "failed", "stage": "go_runtime", "acceptance_confirmed": False,
+                "acceptance_ms": None, "elapsed_ms": 1,
+            },
+        ):
+            report = load_test.execute(
+                "https://api-dev.hookstride.com", "https://receiver.example.net",
+                "00000000-0000-0000-0000-000000000001", "fake", "fake",
+                total=2,
+            )
+        self.assertEqual(report["outcome_stages"], {"go_runtime": 2})
+        self.assertEqual(report["admission_request_failures"], 0)
+        self.assertFalse(load_test.strict_stage_passed(report, 2))
 
 
 def successful_report(total):

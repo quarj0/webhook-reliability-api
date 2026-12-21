@@ -221,6 +221,8 @@ def _validated(project, action, payload, *, user=None):
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid source.") from None
         source = get_object_or_404(IncomingSource, pk=source_id, project=project)
+        if source.uses_go:
+            raise ValidationError("Use the acknowledged dashboard source lifecycle to delete.")
         if (source.messages.exists() or source.receipts.exists()
                 or source.routes.exists() or source.bindings.exists()
                 or source.registration_keys.exists()):
@@ -433,6 +435,9 @@ def _perform(project, action, payload, *, request=None):
         ):
             raise ValidationError("Invalid reference field path.")
         if not source.is_active and payload["is_active"]:
+            from apps.ingress.source_lifecycle import _validate_resume
+
+            _validate_resume(project, source)
             require_ingress_slot(project, "source")
         source.name = payload["name"]
         source.is_active = payload["is_active"]

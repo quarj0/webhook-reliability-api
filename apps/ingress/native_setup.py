@@ -5,7 +5,9 @@ from uuid import UUID
 
 from django.conf import settings
 
-BASE_NATIVE_SETUP_PROVIDERS = {"checkout": "Checkout.com", "sumsub": "Sumsub"}
+BASE_NATIVE_SETUP_PROVIDERS = {
+    "checkout": "Checkout.com", "sumsub": "Sumsub", "standard_webhooks": "Standard Webhooks",
+}
 PREVIEW_NATIVE_SETUP_PROVIDERS = {"gitbucket": "GitBucket", "medusa_cloud": "Medusa Cloud"}
 NATIVE_SETUP_PROVIDERS = {**BASE_NATIVE_SETUP_PROVIDERS, **PREVIEW_NATIVE_SETUP_PROVIDERS}
 NATIVE_SETUP_HEADER = "X-Hookstride-Native-Setup"

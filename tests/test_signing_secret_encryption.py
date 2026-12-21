@@ -234,7 +234,7 @@ class DestinationKeyEncryptionTests(TestCase):
         from django.db.migrations.exceptions import IrreversibleError
 
         guard = importlib.import_module(
-            "apps.webhooks.migrations.0021_endpoint_signing_protocol"
+            "apps.webhooks.migrations.0023_endpoint_signing_protocol"
         ).require_no_standard_destinations
         guard(apps, Mock(connection=connection))
         Endpoint.objects.create(

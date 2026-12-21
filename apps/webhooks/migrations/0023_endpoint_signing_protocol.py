@@ -14,7 +14,7 @@ def require_no_standard_destinations(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("webhooks", "0020_endpoint_transport_foundation")]
+    dependencies = [("webhooks", "0022_endpoint_auto_replay_policy_foundation")]
 
     operations = [
         migrations.AddField(

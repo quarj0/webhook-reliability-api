@@ -3,7 +3,7 @@ WITH route AS MATERIALIZED (
     FROM hookstride_data.api_keys k
     JOIN hookstride_data.projects p ON p.id = k.project_id
     JOIN hookstride_data.destinations d ON d.project_id = p.id AND d.id = $2
-    WHERE k.digest = $1 AND k.revoked_at IS NULL AND p.active AND d.active
+    WHERE k.digest = $1 AND k.revoked_at IS NULL AND p.active AND d.active AND d.transport = 'http'
       AND hookstride_data.key_scope_allowed(k.scopes, 'events:write')
       AND (k.expires_at IS NULL OR k.expires_at > transaction_timestamp())
       AND (p.config_expires_at IS NULL OR p.config_expires_at > transaction_timestamp())

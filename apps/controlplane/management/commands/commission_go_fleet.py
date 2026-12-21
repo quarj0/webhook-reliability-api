@@ -1,6 +1,7 @@
 """Reconcile Go ownership from the workspace registry, not a fixed project list."""
 
 import os
+from contextlib import ExitStack
 from uuid import UUID
 
 import psycopg
@@ -12,6 +13,7 @@ from apps.controlplane.go_delivery_sync import delivery_config_key
 from apps.controlplane.go_fleet_commission import _require_guards, commission_workspace
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
+from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
 from apps.events.django_admission import AdmissionFreezeConflict
 from apps.webhooks.models import Account
 
@@ -44,7 +46,39 @@ class Command(BaseCommand):
         password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
         kwargs = {"password": password} if password else {}
         counts = {"activated": 0, "draining": 0, "refreshed": 0, "blocked": 0}
-        with psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs) as target:
+        replay_mode = os.environ.get("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY", "")
+        if replay_mode not in {"", "0", "1"}:
+            raise CommandError("Invalid staging Auto-Replay setting.")
+        publisher = None
+        with ExitStack() as connections:
+            target = connections.enter_context(
+                psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs)
+            )
+            if replay_mode == "1":
+                publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN", "")
+                if not publisher_dsn or target.info.dbname != "hookstride_go_staging":
+                    raise CommandError(
+                        "Staging Auto-Replay requires the separate staging publisher."
+                    )
+                try:
+                    publisher = connections.enter_context(
+                        psycopg.connect(publisher_dsn, autocommit=True, connect_timeout=5)
+                    )
+                    with publisher.cursor() as publisher_cursor:
+                        publisher_cursor.execute(
+                            "SELECT hookstride_data.staging_replay_publisher_target()"
+                        )
+                        receipt = publisher_cursor.fetchone()
+                    if (
+                        publisher.info.user != "hookstride_go_fleet_publisher"
+                        or publisher.info.dbname != "hookstride_go_staging"
+                        or receipt is None or receipt[0] != options["expected_target_id"]
+                    ):
+                        raise CommandError("The replay publisher identity does not match staging.")
+                except psycopg.Error as exc:
+                    raise CommandError(
+                        f"Staging replay publisher preflight failed ({exc.sqlstate or 'unknown'})."
+                    ) from None
             try:
                 if _target_identity(target) != options["expected_target_id"]:
                     raise GoEscrowConflict("Go target identity does not match.")
@@ -86,6 +120,8 @@ class Command(BaseCommand):
                         expected_target_id=options["expected_target_id"],
                         delivery_key=delivery, inbound_key=inbound, **roles,
                     )
+                    if publisher is not None and state in {"activated", "refreshed"}:
+                        publish_workspace_replay(target, publisher, workspace, delivery)
                     counts[state] += 1
                 except (GoEscrowConflict, AdmissionFreezeConflict, ProjectSyncConflict) as exc:
                     counts["blocked"] += 1
