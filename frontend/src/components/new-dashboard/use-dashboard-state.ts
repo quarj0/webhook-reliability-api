@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveInventory, useLiveResources, liveRequest, liveEventRecord } from './live-dashboard-api';
+import { useDeliveryStream } from './use-delivery-stream';
 import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS,
   INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS,
   INITIAL_TEAM, INITIAL_BILLING_RECORDS,
@@ -285,8 +286,20 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
 
   // Overview Telemetry Window & Stream
   const [timeWindow, setTimeWindow] = useState("24h");
-  const [liveStreamActive, setLiveStreamActive, clearStreamActive] =
+  const [previewStreamActive, setPreviewStreamActive, clearStreamActive] =
     useScopedValue(scope, "project-stream-active", true);
+  // Production state is intentionally in-memory and scoped to the project, not
+  // the disabled preview-storage setter. Pausing never pauses event delivery.
+  const [productionStreams,setProductionStreams]=useState<Record<string,boolean>>({});
+  const liveStreamActive=live?(productionStreams[scope]??true):previewStreamActive;
+  const setLiveStreamActive=(update:boolean|((v:boolean)=>boolean))=>{
+    if(!live){setPreviewStreamActive(update);return;}
+    setProductionStreams(prev=>({...prev,[scope]:typeof update==='function'?update(prev[scope]??true):update}));
+  };
+  const deliveryStreamStatus=useDeliveryStream(
+    live && liveStreamActive && !liveResources.loading && (activeNav==='overview'||activeNav==='logs'),
+    activeProjectId,liveResources.refreshEvents,
+  );
 
   // Interactive Test Webhook Studio State
   const [savedTestDestId, setTestDestId, clearTestDestination] = useScopedValue(
@@ -643,6 +656,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     setTimeWindow,
     liveStreamActive,
     setLiveStreamActive,
+    deliveryStreamStatus,
     clearStreamActive,
     setTestDestId,
     clearTestDestination,

@@ -704,10 +704,20 @@ export function useLiveResources(enabled, projectId) {
     });
     return () => controller.abort();
   }, [enabled, projectId, version]);
+  const refreshEvents = useCallback(async (signal) => {
+    if (!enabled || !projectId || signal?.aborted) return;
+    const data = await liveRequest(root + "?" + new URLSearchParams({section:"logs",project:projectId}), {signal});
+    if (!Array.isArray(data?.results) || typeof data.count!=="number") throw Error("Delivery history unavailable.");
+    if (signal?.aborted) return;
+    setSnapshot(prev => prev?.projectId===projectId ? {
+      ...prev, events:data.results.map(ev=>liveEventRecord(ev)), eventCount:data.count,
+    } : prev);
+  },[enabled,projectId]);
   return {
     ...(snapshot?.projectId === projectId
       ? snapshot
       : { ...noResources, loading: enabled && !!projectId }),
     refresh,
+    refreshEvents,
   };
 }

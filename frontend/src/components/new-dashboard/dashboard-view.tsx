@@ -196,6 +196,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setTimeWindow,
     liveStreamActive,
     setLiveStreamActive,
+    deliveryStreamStatus,
     setTestDestId,
     testDestId,
     testSource,
@@ -590,7 +591,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     maxTrafficVal={maxTrafficVal}
                     endpoints={endpoints}
                     events={envScopedEvents}
-                    liveStreamActive={live ? false : liveStreamActive}
+                    liveStreamActive={liveStreamActive}
+                    deliveryStreamStatus={live ? deliveryStreamStatus : undefined}
                     setLiveStreamActive={setLiveStreamActive}
                     copiedId={copiedId}
                     onCopySecret={copyToClipboard}
@@ -639,6 +641,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     onSelectEvent={setSelectedEventId}
                     onReplayEvent={handleReplayEvent}
                     live={live}
+                    liveStreamActive={liveStreamActive}
+                    deliveryStreamStatus={deliveryStreamStatus}
+                    onToggleStream={() => setLiveStreamActive(v => !v)}
                   />
                 )}
 

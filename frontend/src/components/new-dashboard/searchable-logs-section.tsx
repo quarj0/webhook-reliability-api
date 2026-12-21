@@ -3,6 +3,7 @@
 import { Check, ChevronDown, Download, RotateCcw, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { HighlightText, StatusPill } from "./ui-primitives";
+import { deliveryStreamLabel, type DeliveryStreamStatus } from "./use-delivery-stream";
 
 export interface LogEndpointOption {
   id: string;
@@ -47,6 +48,9 @@ export interface SearchableLogsSectionProps {
   onSelectEvent: (id: string) => void;
   onReplayEvent: (id: string) => void;
   live?: boolean;
+  liveStreamActive?: boolean;
+  deliveryStreamStatus?: DeliveryStreamStatus;
+  onToggleStream?: () => void;
 }
 
 type FilterOption = readonly [value: string, label: string];
@@ -219,6 +223,9 @@ export function SearchableLogsSection({
   onSelectEvent,
   onReplayEvent,
   live = false,
+  liveStreamActive = true,
+  deliveryStreamStatus,
+  onToggleStream,
 }: SearchableLogsSectionProps) {
   return (
     <div className="space-y-4">
@@ -339,9 +346,11 @@ export function SearchableLogsSection({
             of <span className="font-mono">{totalEventsCount}</span> indexed
             events ({historyDays}-day retention)
           </span>
-          <span className="font-mono text-[11px] text-zinc-500">
-            Click any row to inspect payload & attempts
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {live && deliveryStreamStatus && <span role="status" className="text-[11px] text-zinc-400">{deliveryStreamLabel(deliveryStreamStatus)}</span>}
+            {live && onToggleStream && <button type="button" aria-pressed={liveStreamActive} onClick={onToggleStream} className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-mono text-zinc-300">{liveStreamActive ? "Pause" : "Resume"}</button>}
+            <span className="font-mono text-[11px] text-zinc-500">Click any row to inspect payload & attempts</span>
+          </div>
         </div>
 
         <div className="overflow-x-auto">

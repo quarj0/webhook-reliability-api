@@ -1,0 +1,72 @@
+import { test, expect } from '@playwright/test';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+
+const project='11111111-1111-4111-8111-111111111111';
+const account='22222222-2222-4222-8222-222222222222';
+const endpoint='33333333-3333-4333-8333-333333333333';
+const event='44444444-4444-4444-8444-444444444444';
+function fixtureCookie(){
+  const secret=process.env.HOOKSTRIDE_SESSION_SECRET || 'replacement-dashboard-test-only-session-secret-123456789';
+  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',createHash('sha256').update(secret).digest(),iv);
+  const body=Buffer.concat([cipher.update(JSON.stringify({version:1,token:'whrctl_fixture_not_a_real_token',expiresAt:Date.now()+1200000})),cipher.final()]);
+  return Buffer.concat([iv,cipher.getAuthTag(),body]).toString('base64url');
+}
+
+test('mounted Production inspector and overview pause closes SSE and resume catches up without resetting filters',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  // A deterministic EventSource transport fixture for the mounted UI. The
+  // actual relay framing, auth, revocation and disconnect are tested separately
+  // against the real Next route in tests/delivery-stream/check.mjs.
+  await page.addInitScript(()=>{
+    const instances:any[]=[];
+    class FixtureSource extends EventTarget{
+      closed=false;onerror:any=null;url:string;
+      constructor(url:string){super();this.url=url;instances.push(this);}
+      close(){this.closed=true;}
+    }
+    (window as any).EventSource=FixtureSource;
+    (window as any).__deliveryStreams=instances;
+  });
+  let version=1,logs=0;
+  const row=()=>({id:event,event_type:'invoice.paid.v'+version,endpoint,destination_name:'Fixture Receiver',origin:'api',status:'delivered',attempt_count:1,created_at:'2026-12-21T10:00:00Z'});
+  await page.route('**/api/dashboard/account?*',r=>r.fulfill({status:503,json:{detail:'Unavailable'}}));
+  await page.route('**/api/dashboard/live**',r=>{
+    const section=new URL(r.request().url()).searchParams.get('section');
+    if(section==='logs'){logs++;return r.fulfill({json:{results:[row()],count:1,page:1,hasNext:false}});}
+    if(section==='destinations')return r.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
+    if(section==='sources')return r.fulfill({json:{sources:[],routes:[],capabilities:{}}});
+    if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:100}},metrics:null}});
+    return r.fulfill({json:{user:{id:1,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:account,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:project,account_id:account,account_name:'Fixture Workspace',name:'Fixture Project',slug:'fixture-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  const streams=()=>page.evaluate(()=>(window as any).__deliveryStreams.map((s:any)=>({closed:s.closed,url:s.url})));
+  const emit=(index:number,name:string)=>page.evaluate(({index,name})=>{(window as any).__deliveryStreams[index].dispatchEvent(new MessageEvent(name,{data:'{}'}));},{index,name});
+  await page.goto('/dashboard?mode=production&section=overview');
+  await expect.poll(async()=>(await streams()).length).toBe(1);
+  expect((await streams())[0].url).toContain(project);
+  await emit(0,'ready');
+  await expect(page.getByText('Live updates active',{exact:true})).toBeVisible();
+  const overviewPause=page.getByRole('button',{name:'Pause',exact:true});
+  await expect(overviewPause).toBeEnabled();
+  await overviewPause.click();
+  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
+  await expect.poll(async()=>(await streams())[0].closed).toBe(true);
+  const stopped=logs;version=2;await emit(0,'invalidate');await page.waitForTimeout(350);expect(logs).toBe(stopped);
+  const nav=page.locator('nav');await nav.getByRole('button',{name:/Delivery Inspector/}).click();
+  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
+  const search=page.getByPlaceholder(/Query event IDs/);await search.fill('invoice.paid');
+  await page.getByRole('button',{name:'Resume',exact:true}).click();
+  await expect.poll(async()=>(await streams()).length).toBe(2);
+  await emit(1,'ready');
+  await expect(page.getByText('invoice.paid.v2',{exact:true})).toBeVisible();
+  await expect(search).toHaveValue('invoice.paid');
+  await expect(page.getByText('Live updates active',{exact:true})).toBeVisible();
+  version=3;await emit(1,'invalidate');
+  await expect(page.getByText('invoice.paid.v3',{exact:true})).toBeVisible();
+  await expect(page.getByText('invoice.paid.v2',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Pause',exact:true}).click();
+  await expect.poll(async()=>(await streams())[1].closed).toBe(true);
+  const frozen=logs;version=4;await emit(1,'invalidate');await page.waitForTimeout(350);expect(logs).toBe(frozen);
+  await expect(page.getByText('invoice.paid.v3',{exact:true})).toBeVisible();
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect.poll(async()=>(await streams()).length).toBe(2);
+});

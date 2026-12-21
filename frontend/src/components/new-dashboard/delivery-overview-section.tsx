@@ -1,5 +1,6 @@
 "use client";
 
+import { deliveryStreamLabel, type DeliveryStreamStatus } from "./use-delivery-stream";
 import { PlanUpgradeNotice, usePlanRestriction } from "./plan-upgrade";
 import React from "react";
 import { ArrowDownRight, ArrowUpRight, Check, Copy, Plus } from "lucide-react";
@@ -54,6 +55,7 @@ export interface DeliveryOverviewSectionProps {
   endpoints: OverviewEndpoint[];
   events: OverviewEvent[];
   liveStreamActive: boolean;
+  deliveryStreamStatus?: DeliveryStreamStatus;
   setLiveStreamActive: React.Dispatch<React.SetStateAction<boolean>>;
   copiedId: string | null;
   onCopySecret: (text: string, id: string) => void;
@@ -77,6 +79,7 @@ export function DeliveryOverviewSection({
   endpoints,
   events,
   liveStreamActive,
+  deliveryStreamStatus,
   setLiveStreamActive,
   copiedId,
   onCopySecret,
@@ -319,7 +322,7 @@ export function DeliveryOverviewSection({
             <div className="flex items-center gap-2">
               <span
                 className={`w-2 h-2 rounded-full ${
-                  liveStreamActive
+                  (deliveryStreamStatus ? deliveryStreamStatus === "live" : liveStreamActive)
                     ? "bg-emerald-400 animate-ping"
                     : "bg-zinc-600"
                 }`}
@@ -330,7 +333,7 @@ export function DeliveryOverviewSection({
             </div>
             <button
               type="button"
-              disabled={liveMetrics !== undefined}
+              aria-pressed={liveStreamActive}
               onClick={() => setLiveStreamActive((v) => !v)}
               className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-mono text-zinc-300 cursor-pointer"
             >
@@ -338,6 +341,7 @@ export function DeliveryOverviewSection({
             </button>
           </div>
 
+          {deliveryStreamStatus && <p role="status" className="text-[11px] text-zinc-400">{deliveryStreamLabel(deliveryStreamStatus)}</p>}
           <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
             {events.slice(0, 6).map((ev) => (
               <button

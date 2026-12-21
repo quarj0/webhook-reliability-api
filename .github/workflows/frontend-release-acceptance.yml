@@ -59,6 +59,8 @@ jobs:
         run: node tests/routing/check.mjs
       - name: Verify scoped HTTP client certificate relay
         run: node tests/destination-mtls/check.mjs
+      - name: Verify scoped delivery SSE relay and revocation
+        run: node tests/delivery-stream/check.mjs
       - name: Install Chromium for replacement dashboard tests
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify replacement dashboard in desktop and mobile browsers
