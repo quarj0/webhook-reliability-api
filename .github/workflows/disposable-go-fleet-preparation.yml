@@ -13,6 +13,9 @@ on:
       - apps/ingress/route_lifecycle.py
       - apps/ingress/routing_preview.py
       - apps/ingress/source_lifecycle.py
+      - apps/ingress/native_setup.py
+      - tests/test_dashboard_source_lifecycle.py
+      - tests/test_incoming_sources_capability_contract.py
       - apps/ingress/control_api.py
       - tests/test_route_lifecycle.py
       - tests/test_routing_preview.py
@@ -157,7 +160,7 @@ jobs:
         run: |
           set -euo pipefail
           export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
-          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/route-lifecycle.xml" tests/test_route_lifecycle.py tests/test_routing_preview.py tests/test_native_advanced_routing.py tests/test_delivery_history_revision.py
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/route-lifecycle.xml" tests/test_route_lifecycle.py tests/test_routing_preview.py tests/test_native_advanced_routing.py tests/test_delivery_history_revision.py tests/test_dashboard_source_lifecycle.py tests/test_incoming_sources_capability_contract.py
           uv run python - <<'PYTEST'
           import os
           from pathlib import Path
@@ -176,6 +179,9 @@ jobs:
               "test_last_native_route_respects_actual_publishability_after_plan_downgrade",
               "test_paused_native_source_cannot_resume_with_only_unpublishable_routes",
               "test_native_global_capability_preserves_plan_and_project_scope",
+              "test_native_pause_preserves_projection_and_resume_checks_current_provider",
+              "test_native_provider_preview_is_global_to_the_qualified_dev_origin",
+              "test_native_setup_probe_cache_shares_provider_readiness_not_project_authority",
               "test_scope_revalidation_and_opaque_receipt",
               "test_bad_receipts_and_uncommissioned_projects_fail_closed",
               "test_persisted_testing_scope_never_reads_go",
