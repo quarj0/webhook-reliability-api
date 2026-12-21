@@ -429,6 +429,9 @@ WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS"
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED = env_bool(
+    "HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED", False,
+)
 # Pinned HTTPS origin (never derive an ACS from an untrusted Host header).
 HOOKSTRIDE_SAML_SP_ORIGIN = os.getenv("HOOKSTRIDE_SAML_SP_ORIGIN", "").rstrip("/")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
@@ -638,6 +641,10 @@ CELERY_BEAT_SCHEDULE = {
     "prune-saml-proof-state": {
         "task": "apps.security.tasks.prune_saml_proof_state",
         "schedule": 900.0,
+    },
+    "prune-backup-passkey-proofs": {
+        "task": "apps.security.tasks.prune_backup_passkey_proofs",
+        "schedule": 60.0,
     },
     "prune-support-conversations": {
         "task": "apps.support.tasks.prune_support_conversations",
