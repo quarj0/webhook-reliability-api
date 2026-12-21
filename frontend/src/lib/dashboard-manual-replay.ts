@@ -55,3 +55,21 @@ export function storePendingReplay(storage:Storage, key:string, candidate:unknow
   if(!pending)throw Error("Invalid pending replay request");
   storage.setItem(key,JSON.stringify({key:pending.key,ids:pending.ids}));
 }
+
+
+// Service readiness and scoped role are separate from commercial inclusion.
+// An absent receipt is not evidence of an unavailable plan or an operator gate.
+export function replayReadinessMessage(
+  value: unknown, role: unknown, bulk: boolean,
+): string | null {
+  if (typeof role === "string" && !["owner", "admin", "developer"].includes(role))
+    return "Replay requires a workspace developer, admin or owner role.";
+  const capability = parseReplayCapabilities(value);
+  if (!capability)
+    return "Replay service readiness could not be confirmed. Try again later.";
+  if (!capability.manual_available)
+    return "Manual replay is included on every plan, but the replay service is currently unavailable. An upgrade is not required to restore it.";
+  if (bulk && capability.included && !capability.available)
+    return "Bulk replay is included on your plan, but the service is currently unavailable. Try again later.";
+  return null;
+}

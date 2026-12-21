@@ -26,6 +26,7 @@ import { AccountSection } from "./account-section";
 import { DashboardOverlays } from "./dashboard-overlays";
 import { ManagedTestingContent } from "./managed-testing";
 import { PlanUpgradeProvider } from "./plan-upgrade";
+import { replayReadinessMessage } from "@/lib/dashboard-manual-replay";
 
 type DashboardViewProps = { dashboard: Record<string, unknown> };
 
@@ -614,6 +615,20 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     canEditDestination={canDestination("edit")}
                   />
                 )}
+
+                {live && !showNoProjectEmptyState && ["logs", "dlq"].includes(activeNav) &&
+                  !liveResources.loading && liveResources.projectId === activeProjectId &&
+                  (() => {
+                    const message = replayReadinessMessage(
+                      liveResources.replayCapabilities,
+                      liveInventory.projects.find(p => p.id === activeProjectId)?.role,
+                      activeNav === "dlq",
+                    );
+                    return message ? <p role="status" data-replay-readiness
+                      className="rounded-xl bg-[#111113] border border-zinc-800 p-3 text-xs text-zinc-300">
+                      {message}
+                    </p> : null;
+                  })()}
 
                 {/* 2. SEARCHABLE LOGS VIEW */}
                 {!showNoProjectEmptyState && activeNav === "logs" && (

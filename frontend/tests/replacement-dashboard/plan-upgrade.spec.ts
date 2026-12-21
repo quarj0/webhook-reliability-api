@@ -1,6 +1,7 @@
 import { expect, test, type Page, type BrowserContext } from "@playwright/test";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { planUpgradeRequired, resolvePlanUpgradeContext } from "../../src/components/new-dashboard/plan-upgrade";
+import { replayReadinessMessage } from "../../src/lib/dashboard-manual-replay";
 
 const project="11111111-1111-1111-1111-111111111111",workspace="22222222-2222-2222-2222-222222222222",destination="33333333-3333-3333-3333-333333333333";
 const stamp={trigger:"successful_delivery",eligible_failure:"receiver_http_5xx",window_hours:48,max_replays_per_event:1,default_enabled:false,available:false,configurable:false,available_triggers:[]};
@@ -25,6 +26,7 @@ async function liveFixture(page:Page,context:BrowserContext,options:{plan:"free"
     const section=new URL(route.request().url()).searchParams.get("section");
     if(section==="destinations")return route.fulfill({json:{results:[{id:destination,name:"Upgrade fixture receiver",url:"https://receiver.example.invalid/",is_active:true,auto_replay_available:false,auto_replay_enabled:false}],count:1,hasNext:false,capabilities:{edit:options.role==="owner"}}});
     if(section==="recovery-settings")return route.fulfill({json:{project,policy:{...stamp,included:eligible,plan_max_replays_per_event:eligible?10:0,destinations:[{id:destination,name:"Upgrade fixture receiver",active:true,enabled:false,effective:false,trigger:"successful_delivery",max_replays_per_event:1}]}}});
+    if(section==="replay-capabilities")return route.fulfill({json:{project,capabilities:{runtime:"go",manual_available:false,available:false,included:eligible,max_batch:25}}});
     if(section==="sources")return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if(section==="logs")return route.fulfill({json:{results:[],count:0,hasNext:false}});
     if(section==="overview"||section==="billing")return route.fulfill({json:{usage:{allowance:{effective_plan:options.plan,events_remaining:50000,event_quota:50000}},metrics:null}});
@@ -67,6 +69,7 @@ for(const width of [1366,390]){
     await expect(page.getByRole("heading",{name:"Billing, Prepaid Credits & Plan Quota"})).toBeVisible();
     await navigate(page,"DLQ & Auto-Replay",mobile);
     await expect(page.locator('[data-plan-upgrade="bulk_replay"]')).toContainText("Requires Flex or Team");
+    await expect(page.locator("[data-replay-readiness]")).toContainText("An upgrade is not required to restore it.");
     await expect(page.getByRole("button",{name:/Bulk Replay Failed/})).toBeDisabled();
     await navigate(page,"Workspace & Team",mobile);
     await expect(page.locator('[data-plan-upgrade="team_invitations"]')).toContainText("Requires Flex or Team");
@@ -159,4 +162,24 @@ test("authenticated managed Testing remains API-backed and does not upsell uncom
   expect(testingReads).toBeGreaterThan(0);
   expect(resourceReads).toBeGreaterThan(0);
   expect(writes()).toBe(0);
+});
+
+test("manual replay runtime unavailability and viewer permissions never become an upsell",async({page,context})=>{
+  const writes=await liveFixture(page,context,{plan:"team",role:"owner",catalog:true});
+  await page.goto("/dashboard?mode=production&section=logs");
+  await expect(page.locator("[data-replay-readiness]")).toContainText("Manual replay is included on every plan");
+  await navigate(page,"DLQ & Auto-Replay",false);
+  await expect(page.locator("[data-replay-readiness]")).toContainText("An upgrade is not required to restore it.");
+  await expect(page.locator('[data-plan-upgrade="bulk_replay"]')).toHaveCount(0);
+  expect(writes()).toBe(0);
+});
+
+test("replay readiness distinguishes plan inclusion, absent receipt, and actual scoped role",()=>{
+  const base={runtime:"go",manual_available:true,available:false,included:true,max_batch:25};
+  expect(replayReadinessMessage(base,"owner",true)).toContain("Bulk replay is included");
+  expect(replayReadinessMessage(base,"owner",false)).toBeNull();
+  expect(replayReadinessMessage({...base,included:false},"developer",true)).toBeNull();
+  expect(replayReadinessMessage(null,"viewer",true)).toContain("requires a workspace developer");
+  expect(replayReadinessMessage(null,"owner",true)).toContain("could not be confirmed");
+  expect(replayReadinessMessage({...base,manual_available:false},"owner",false)).toContain("An upgrade is not required");
 });
