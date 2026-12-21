@@ -570,6 +570,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "security",
                     "destinations",
                     "sources",
+                    "routing",
                     "logs",
                     "dlq",
                     "portal",
@@ -679,6 +680,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Inbound source inventory, filtering and connections */}
                 {!showNoProjectEmptyState && activeNav === "sources" && (
                   <SourcesSection
+                    key={scope}
                     activeProjectId={activeProjectId}
                     liveResources={liveResources}
                     sourceCatalog={sourceCatalog}
@@ -754,6 +756,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {!showNoProjectEmptyState && activeNav === "routing" && (
                   <RoutingSection
                     live={live}
+                    projectId={activeProjectId}
+                    onRouteChange={liveResources.refresh}
                     sources={sources}
                     endpoints={endpoints}
                     connections={connections}
