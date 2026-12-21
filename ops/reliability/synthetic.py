@@ -91,6 +91,42 @@ def reconcile_go_event(opener, origin, headers, event_id, destination, probe_id=
     return "pending"
 
 
+def acceptance_error_reason(body, headers):
+    """Return only fixed diagnostic categories; never emit arbitrary response text."""
+    body = body.lower()
+    for text, label in (
+        ("average request size too large", "proxy_average_request_limit"),
+        ("request size too large", "proxy_request_limit"),
+        ("upstream request timeout", "upstream_timeout"),
+        ("upstream connect error", "upstream_connection"),
+        ("upstream overflow", "upstream_overflow"),
+        ("error code: 1010", "cloudflare_client_rejected"),
+    ):
+        if text in body:
+            return label
+    if headers.get("X-Hookstride-Data-Plane") != "go":
+        return "non_go_http_error"
+    try:
+        item = json.loads(body)
+    except ValueError:
+        return "unclassified_go_http_error"
+    if not isinstance(item, dict) or not isinstance(item.get("detail"), str):
+        return "unclassified_go_http_error"
+    return {
+        "invalid request body": "invalid_request_body",
+        "expected a json object": "invalid_json_object",
+        "invalid signed event id": "invalid_signed_event_id",
+        "invalid event type": "invalid_event_type",
+        "destination is unavailable": "destination_unavailable",
+        "invalid payload transformation configuration": "invalid_transformation",
+        "too many matching destinations": "fanout_limit",
+        "payload cannot be stored as json": "payload_storage_rejected",
+        "webhook signature rejected": "signature_rejected",
+        "invalid api key": "invalid_api_key",
+        "request could not be confirmed": "request_unconfirmed",
+    }.get(item["detail"], "unclassified_go_http_error")
+
+
 def send_and_verify(
     api_origin,
     receiver_origin,
@@ -186,20 +222,8 @@ def send_and_verify(
             acceptance_confirmed = True
             acceptance_ms = round((time.monotonic() - submitted) * 1000, 2)
     except HTTPError as exc:
-        error_body = exc.read(2048).decode("utf-8", errors="replace").lower()
-        reason = next(
-            (
-                label
-                for text, label in (
-                    ("average request size too large", "proxy_average_request_limit"),
-                    ("request size too large", "proxy_request_limit"),
-                    ("upstream request timeout", "upstream_timeout"),
-                    ("upstream connect error", "upstream_connection"),
-                    ("upstream overflow", "upstream_overflow"),
-                )
-                if text in error_body
-            ),
-            "unclassified_http_error",
+        reason = acceptance_error_reason(
+            exc.read(2048).decode("utf-8", errors="replace"), exc.headers or {}
         )
         return outcome("failed", "acceptance", http_status=exc.code, http_error_reason=reason)
     except URLError, OSError, ValueError, KeyError, TypeError:

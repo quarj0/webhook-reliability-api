@@ -125,6 +125,21 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(record.get_header("User-agent"), synthetic.USER_AGENT)
         self.assertEqual(record.get_header("Authorization"), "Bearer fixture")
 
+
+    def test_acceptance_diagnostics_never_expose_response_text(self):
+        go = {"X-Hookstride-Data-Plane": "go"}
+        for body, headers, expected in (
+            ('{"detail":"destination is unavailable"}', go, "destination_unavailable"),
+            ('{"detail":"invalid request body"}', go, "invalid_request_body"),
+            ('{"detail":"sensitive value"}', go, "unclassified_go_http_error"),
+            ('{"detail":["secret"]}', go, "unclassified_go_http_error"),
+            ("bad request", {}, "non_go_http_error"),
+            ("error code: 1010", {}, "cloudflare_client_rejected"),
+            ("upstream connect error", {}, "upstream_connection"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(synthetic.acceptance_error_reason(body, headers), expected)
+
     def test_load_report_identifies_failure_before_admission(self):
         with patch.object(
             load_test,
