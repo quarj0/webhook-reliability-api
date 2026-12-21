@@ -38,3 +38,37 @@ test("the redesigned signup sends only workspace and email, then verifies the su
   await page.getByRole("button", { name: "Change email address" }).click();
   await expect(page.getByRole("heading", { name: "Launch a Hookstride org" })).toBeVisible();
 });
+
+for (const [width, height, theme] of [[1361, 647, "light"], [1361, 647, "dark"], [375, 812, "light"]] as const) {
+  test(`signup matches the dark preview at ${width}×${height} with ${theme} preference`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem("webhook-docs-theme", value), theme);
+    await page.setViewportSize({ width, height });
+    await page.goto("/login?signup=1");
+    const shell = page.locator('[data-auth-view="signup"]');
+    const grid = shell.locator(".hs-auth-grid");
+    const panel = shell.locator(".hs-auth-panel");
+    await expect(shell).toHaveCSS("background-color", "rgb(9, 9, 11)");
+    await expect(shell).toHaveCSS("background-image", /radial-gradient/);
+    await expect(panel).toHaveCSS("background-color", "rgb(17, 17, 20)");
+    for (const label of ["Email address", "Organization name"]) {
+      const field = page.getByLabel(label);
+      await expect(field).toHaveCSS("background-color", "rgb(255, 255, 255)");
+      await expect(field).toHaveCSS("color", "rgb(23, 37, 50)");
+      await expect(field).toHaveCSS("height", "44px");
+    }
+    await expect(page.getByRole("button", { name: "Send sign-in code" })).toHaveCSS("background-color", "rgb(185, 91, 68)");
+    const title = grid.getByRole("heading", { level: 1 });
+    const [headlineBox, panelBox] = await Promise.all([title.boundingBox(), panel.boundingBox()]);
+    expect(headlineBox).not.toBeNull();
+    expect(panelBox).not.toBeNull();
+    if (width === 1361) {
+      expect(panelBox!.width).toBeCloseTo(440, 0);
+      expect(panelBox!.x).toBeCloseTo(796.5, 0);
+      expect(headlineBox!.x).toBeCloseTo(124.5, 0);
+      expect(headlineBox!.x + headlineBox!.width).toBeLessThan(panelBox!.x);
+    } else {
+      expect(panelBox!.y).toBeGreaterThan(headlineBox!.y + headlineBox!.height);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
+  });
+}

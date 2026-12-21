@@ -107,7 +107,6 @@ export default async function DocsPage() {
           <div className="inline-flex flex-wrap items-center gap-3 rounded-xl border border-zinc-800 bg-[#111113] px-4 py-2.5">
             <span className="font-mono text-[10px] uppercase text-zinc-500">Base URL</span>
             <code id="base-url" className="font-mono text-xs text-emerald-300">{baseUrl}</code>
-            <button type="button" className="mini-copy docs-copy-icon" data-copy-target="base-url" aria-label="Copy base URL"><DocsCopyGlyph /></button>
           </div>
         </section>
 

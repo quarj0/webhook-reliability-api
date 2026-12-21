@@ -156,14 +156,14 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   }
 
   return (
-    <div className="hs-auth-shell">
+    <div className="hs-auth-shell" data-auth-view={signup ? "signup" : "login"}>
       <header className="hs-auth-topbar">
         <Link href="/" className="hs-auth-brand">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/mark.svg" alt="" width={30} height={30} className="h-[30px] w-[30px] rounded-lg" />
           <span>Hookstride<span className="text-[#ff8b65]">.</span></span>
         </Link>
-        <ThemeToggle className="hs-auth-theme-toggle" />
+        {!signup && <ThemeToggle className="hs-auth-theme-toggle" />}
       </header>
 
       <main className="hs-auth-grid">
