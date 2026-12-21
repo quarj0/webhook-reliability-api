@@ -9,9 +9,9 @@ test("public reference shows read-only incoming webhook operations", async ({ pa
   });
   await page.goto("/docs/reference");
   for (const [id, title] of [
-    ["endpoint-get-api-v1-routes-id", "Read an event routing rule"],
-    ["endpoint-get-api-v1-reference-bindings-id", "Read a trusted reference binding"],
-    ["endpoint-get-api-v1-inbound-events-id", "Read an incoming event"],
+    ["endpoint-get-control-v2-projects-project-id-incoming-route-lifecycle", "List routing rules with revisions"],
+    ["endpoint-get-control-v2-projects-project-id-incoming-bindings", "List reference bindings"],
+    ["endpoint-get-control-v2-projects-project-id-incoming-sources", "Check incoming source capabilities"],
   ]) {
     await expect(page.locator(`details[id="${id}"] summary`).filter({ hasText: title })).toBeVisible();
   }

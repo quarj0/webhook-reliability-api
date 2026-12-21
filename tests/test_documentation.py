@@ -47,7 +47,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "/app/register/")
         self.assertContains(response, "Account API (advanced)")
         self.assertContains(response, "Webhook API")
-        self.assertContains(response, 'id="post-api-v1-events"')
+        self.assertContains(response, 'id="post-api-v2-events"')
         self.assertContains(response, "Idempotency-Key")
         self.assertContains(response, "JavaScript")
         self.assertContains(response, "Python")
@@ -118,19 +118,23 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "full-access")
         self.assertContains(response, "legacy")
         self.assertContains(response, "Create an HTTPS destination")
-        self.assertContains(response, "/api/v1/endpoints/")
-        self.assertContains(response, "/api/v1/routes/")
+        self.assertContains(response, "/control/v2/projects/PROJECT_UUID/destinations/")
+        self.assertContains(response, "/control/v2/projects/PROJECT_UUID/incoming/sources/")
         self.assertContains(
-            response, '"source":"SOURCE_UUID","endpoint":"DESTINATION_UUID"'
+            response, '"default_destination":"DESTINATION_UUID"'
         )
-        self.assertContains(response, "routed: 0")
-        self.assertContains(response, "Activate only after the destination, route")
+        self.assertContains(response, "go_custom_enabled")
+        self.assertIn(
+            "Check the source lifecycle and exact route publication before sending",
+            _visible_text(response),
+        )
 
     def test_documentation_templates_do_not_leak_unrendered_variables(self):
         content = self.client.get("/docs/").content.decode("utf-8")
         self.assertNotRegex(content, r"\{\{\s*endpoint\.(?:method|title)\s*\}\}")
         self.assertNotRegex(content, r"\{\{\s*api_version\s*\}\}")
-        self.assertIn("v1", content)
+        self.assertIn("v2", content)
+        self.assertIn("v1=", content)
 
     def test_docs_support_head_but_not_post(self):
         self.assertEqual(self.client.head("/docs/").status_code, 200)
@@ -154,16 +158,16 @@ class DocumentationTests(SimpleTestCase):
     def test_inbound_reference_is_hidden_by_default(self):
         response = self.client.get("/docs/")
         self.assertNotContains(response, "One URL. Multiple destinations.")
-        self.assertNotContains(response, "/api/v1/sources/")
+        self.assertNotContains(response, "/control/v2/projects/{project_id}/incoming/sources/")
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_inbound_reference_is_visible_when_enabled(self):
         response = self.client.get("/docs/")
         self.assertContains(response, "One URL. Multiple destinations.")
-        self.assertContains(response, "/api/v1/sources/")
+        self.assertContains(response, "/control/v2/projects/{project_id}/incoming/sources/")
         self.assertContains(response, "Trusted reference")
         self.assertContains(response, "Register an application reference")
-        self.assertContains(response, "REGISTRATION_KEY")
+        self.assertIn("No public v2 reference-registration callback", _visible_text(response))
         self.assertNotContains(response, "Swagger UI")
 
     def test_provider_enum_names_match_model_choice_sets(self):

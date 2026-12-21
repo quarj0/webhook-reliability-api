@@ -12,8 +12,8 @@ test("payload format anchors lead to the existing delivery settings APIs", async
   await expect(formats).toContainText("Original JSON");
   await expect(formats).toContainText("Field map");
   const links = [
-    ["read delivery settings", "endpoint-get-api-v1-destinations-id-delivery"],
-    ["update the payload format", "endpoint-put-api-v1-destinations-id-delivery"],
+    ["read delivery settings", "endpoint-get-control-v2-projects-project-id-destinations-destination-id-delivery"],
+    ["update the payload format", "endpoint-post-control-v2-projects-project-id-destinations-destination-id-delivery"],
   ] as const;
   for (const [name, target] of links) {
     await expect(formats.getByRole("link", { name })).toHaveAttribute("href", "/docs/reference#" + target);
