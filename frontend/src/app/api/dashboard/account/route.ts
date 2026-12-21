@@ -50,9 +50,9 @@ function sessionPage(value: unknown, page: number) {
   return { sessions, has_more: value.has_more, next_page: value.next_page };
 }
 
-async function supports(token: string, path: string, method: string) {
+async function supports(token: string, path: string, ...methods: string[]) {
   const response = await read(token, path, { method: "OPTIONS" });
-  return response.status === 200 && response.allow.split(",").some(item => item.trim() === method);
+  return response.status === 200 && methods.every(method => response.allow.split(",").some(item => item.trim() === method));
 }
 
 // Account identity and sessions are shared by environments, never project-scoped.
@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
     read(token, "/control/v2/security/sessions/?page=" + page + "&page_size=50"),
     supports(token, "/control/v2/me/", "PATCH"),
     supports(token, "/control/v2/account/deletion/", "DELETE"),
-    supports(token, "/control/v2/account/email-change/", "POST"),
+    supports(token, "/control/v2/account/email-change/", "GET", "POST", "DELETE"),
     supports(token, "/control/v2/account/email-change/confirm/", "POST"),
   ]);
   if (me.status !== 200) return failure(me.status);
