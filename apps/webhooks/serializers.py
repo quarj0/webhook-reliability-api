@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
@@ -128,12 +129,13 @@ class EndpointSerializer(serializers.ModelSerializer):
             "name",
             "url",
             "is_active",
+            "signing_protocol",
             "auto_replay_enabled",
             "auto_replay_available",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "signing_protocol", "created_at", "updated_at"]
 
     def get_auto_replay_available(self, obj: Endpoint) -> bool:
         return self._auto_replay_available(obj.project)
@@ -157,6 +159,16 @@ class EndpointSerializer(serializers.ModelSerializer):
                 ),
             })
 
+    def validate(self, attrs):
+        if (
+            self.instance is not None and "signing_protocol" in self.initial_data
+            and self.initial_data["signing_protocol"] != self.instance.signing_protocol
+        ):
+            raise serializers.ValidationError({
+                "signing_protocol": "Create a new destination to change its signing protocol.",
+            })
+        return attrs
+
     def validate_url(self, value: str) -> str:
         validate_public_webhook_url(value)
         return value
@@ -167,6 +179,20 @@ class EndpointSerializer(serializers.ModelSerializer):
         self._validate_auto_replay(project, validated_data)
         if lock_destination_capacity(project) and validated_data.get("is_active", True):
             require_destination_slot(project)
+        if validated_data.get("signing_protocol") == Endpoint.SigningProtocol.STANDARD_WEBHOOKS:
+            # The existing workspace-capacity lock precedes the project lock.
+            # Only commissioned Go projects opt in; old Go workers reject
+            # the versioned config and never deliver an incorrect signature.
+            current = Project.objects.select_for_update().get(
+                pk=project.pk, account_id=project.account_id,
+            )
+            if not (
+                current.django_admission_epoch
+                and settings.WEBHOOK_SIGNING_WRITE_MODE == "encrypted"
+            ):
+                raise serializers.ValidationError({
+                    "signing_protocol": "Standard Webhooks requires commissioned Go delivery.",
+                })
         return super().create(validated_data)
 
     @transaction.atomic
@@ -186,6 +212,10 @@ class EndpointSerializer(serializers.ModelSerializer):
 
 
 class EndpointCreateSerializer(EndpointSerializer):
+    signing_protocol = serializers.ChoiceField(
+        choices=Endpoint.SigningProtocol.choices, required=False,
+    )
+
     class Meta(EndpointSerializer.Meta):
         fields = [*EndpointSerializer.Meta.fields, "signing_secret"]
         read_only_fields = [*EndpointSerializer.Meta.read_only_fields, "signing_secret"]

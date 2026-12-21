@@ -729,7 +729,8 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                 {"id": str(d.pk), "name": d.name, "url": d.url,
                  "is_active": d.is_active,
                  "signing_configured": any(bool(d.__dict__.get(field)) for field in (
-                     "signing_secret_ciphertext", "signing_secret_legacy", "signing_secret",
+                     "signing_secret_ciphertext", "standard_signing_secret_ciphertext",
+                     "signing_secret_legacy", "signing_secret",
                  ))}
                 for d in Endpoint.objects.filter(project=project)[:100]
             ],

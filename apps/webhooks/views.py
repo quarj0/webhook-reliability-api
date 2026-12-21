@@ -108,13 +108,14 @@ class EndpointRotateSecretView(APIView):
             id=id,
             project=request.auth.project,
         )
-        endpoint.signing_secret = generate_signing_secret()
+        endpoint.signing_secret = generate_signing_secret(endpoint.signing_protocol)
         endpoint.save(update_fields=["signing_secret", "updated_at"])
         return Response(
             {
                 "endpoint": str(endpoint.id),
                 "signing_secret": endpoint.signing_secret,
-            }
+            },
+            headers={"Cache-Control": "private, no-store"},
         )
 
 

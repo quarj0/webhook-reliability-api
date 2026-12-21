@@ -403,6 +403,53 @@ class DestinationManagementAPITests(TestCase):
                     {**snapshot, field: value}, self.project.pk, self.destination.pk
                 )
 
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    @patch("apps.destinations.api_views.require_reachable_destination")
+    def test_standard_webhooks_is_opt_in_scoped_and_rotation_preserves_protocol(
+        self, reachable, validate,
+    ):
+        from uuid import uuid4
+
+        from apps.webhooks.standard_webhooks import decode_secret, signing_headers
+
+        grant_test_team(self.project.account, self.project)
+        url = f"/control/v1/projects/{self.project.pk}/destinations/"
+        payload = {"name": "Standard Receiver", "url": "https://receiver.example.org/hook",
+                   "signing_protocol": "standard_webhooks"}
+        self.assertNotIn("X-Hookstride-Standard-Webhooks", self.client.get(url))
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 400)
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        self.authenticate(self.viewer)
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 403)
+        self.authenticate(self.owner)
+        self.assertEqual(self.client.get(url)["X-Hookstride-Standard-Webhooks"], "1")
+        result = self.client.post(url, payload, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(result.data["destination"]["signing_protocol"], "standard_webhooks")
+        secret = result.data["signing_secret"]
+        self.assertEqual(len(decode_secret(secret)), 32)
+        endpoint_id = result.data["destination"]["id"]
+        path = self.endpoint_url(endpoint=endpoint_id)
+        self.assertNotIn(secret, self.client.get(path).content.decode())
+        self.assertEqual(self.client.patch(
+            path, {"signing_protocol": "hookstride_hmac"}, format="json",
+        ).status_code, 400)
+        self.assertEqual(self.client.post(
+            self.endpoint_url(project=self.staging.pk, endpoint=endpoint_id) + "rotate-secret/",
+        ).status_code, 404)
+        rotated = self.client.post(path + "rotate-secret/")
+        self.assertEqual(rotated.status_code, 200, rotated.data)
+        updated = rotated.data["signing_secret"]
+        self.assertNotEqual(secret, updated)
+        self.assertEqual(len(decode_secret(updated)), 32)
+        self.assertEqual(Endpoint.objects.get(pk=endpoint_id).signing_protocol, "standard_webhooks")
+        self.assertEqual(self.destination.signing_protocol, "hookstride_hmac")
+        self.assertEqual(signing_headers(
+            "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            "msg_fixture", "1766100000", b'{"type":"fixture.event"}',
+        )["Webhook-Signature"], "v1,sey2ofFdmLY0wWhUrpEFTUwQMI58yoNW6upGxxHrhgY=")
+
 
 @override_settings(
     WEBHOOK_INGRESS_ENABLED=True,

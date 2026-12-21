@@ -81,6 +81,8 @@ class DestinationListView(ControlPlaneAuthenticatedView):
                 AccountMembership.Role.DEVELOPER,
             } else "0"
         )
+        if project.django_admission_epoch and settings.WEBHOOK_SIGNING_WRITE_MODE == "encrypted":
+            response["X-Hookstride-Standard-Webhooks"] = "1"
         capacity = destination_capacity(project)
         if capacity is not None:
             response["X-Hookstride-Active-Destination-Count"] = str(capacity[0])
@@ -174,10 +176,11 @@ class DestinationRotateSecretView(ControlPlaneAuthenticatedView):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
-        endpoint.signing_secret = generate_signing_secret()
+        endpoint.signing_secret = generate_signing_secret(endpoint.signing_protocol)
         endpoint.save(update_fields=["signing_secret", "updated_at"])
         return Response(
-            {"endpoint": str(endpoint.pk), "signing_secret": endpoint.signing_secret}
+            {"endpoint": str(endpoint.pk), "signing_secret": endpoint.signing_secret},
+            headers={"Cache-Control": "private, no-store"},
         )
 
 

@@ -457,7 +457,10 @@ def test_auto_replay_policy_is_stable_across_reseals_but_bound_to_receiver(stagi
 
     def seal():
         return seal_destinations(
-            project.id, destinations.values_list("id", "url", "signing_secret_ciphertext"), key,
+            project.id, destinations.values_list(
+                "id", "url", "signing_secret_ciphertext", "signing_protocol",
+                "standard_signing_secret_ciphertext",
+            ), key,
             auto_replay=replay_epochs(destinations, available=True),
         )
 
@@ -1400,6 +1403,47 @@ def test_native_source_rollout_does_not_expand_legacy_create_serializer():
         "checkout", "sumsub", "gitbucket", "medusa_cloud", "standard_webhooks",
     }
     assert "gitbucket" not in legacy and "medusa_cloud" not in legacy
+
+
+@pytest.mark.django_db(transaction=True)
+def test_standard_destination_configuration_is_project_bound_and_versioned(staging_project):
+    project = staging_project()
+    endpoint = Endpoint.objects.create(
+        project=project, name="Standard Webhook", url="https://example.com/webhook",
+        signing_protocol=Endpoint.SigningProtocol.STANDARD_WEBHOOKS,
+    )
+    key = bytes(range(32))
+    destination_data = Endpoint.objects.filter(pk=endpoint.pk).values_list(
+        "id", "url", "signing_secret_ciphertext", "signing_protocol",
+        "standard_signing_secret_ciphertext",
+    )
+    configs, _ = seal_destinations(project.pk, destination_data, key)
+    blob = dict(configs)[endpoint.pk]
+    assert endpoint.signing_secret_ciphertext == ""
+    assert endpoint.signing_secret_legacy == ""
+    assert endpoint.standard_signing_secret_ciphertext != ""
+    # Simulate an old control-plane binary trying to rotate a legacy field:
+    # the database must reject this downgrade, even without model validation.
+    from django.db import IntegrityError, transaction
+    with pytest.raises(IntegrityError), transaction.atomic():
+        endpoint.signing_secret_ciphertext = endpoint.standard_signing_secret_ciphertext
+        endpoint.save(update_fields=["signing_secret_ciphertext"])
+    aad = f"hookstride:go-destination:v3:{project.pk}:{endpoint.pk}".encode()
+    cfg = json.loads(AESGCM(key).decrypt(blob[:12], blob[12:], aad))
+    assert cfg == {
+        "url": endpoint.url, "secret": endpoint.signing_secret,
+        "signing_protocol": "standard_webhooks",
+    }
+    for version in ("v1", "v2"):
+        with pytest.raises(InvalidTag):
+            AESGCM(key).decrypt(
+                blob[:12], blob[12:],
+                f"hookstride:go-destination:{version}:{project.pk}:{endpoint.pk}".encode(),
+            )
+    with pytest.raises(InvalidTag):
+        AESGCM(key).decrypt(
+            blob[:12], blob[12:], aad.replace(str(project.pk).encode(), str(uuid4()).encode()),
+        )
 
 
 @pytest.mark.django_db(transaction=True)
