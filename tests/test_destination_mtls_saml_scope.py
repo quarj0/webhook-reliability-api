@@ -19,6 +19,7 @@ from apps.security.models import WorkspaceSAMLBinding, WorkspaceSAMLConfiguratio
 from apps.security.saml_identity import subject_digest
 from apps.security.saml_login import _issue_scoped_token
 from apps.webhooks.models import Account, Endpoint, Project
+from tests.enterprise_fixtures import enterprise_contract
 from tests.test_destination_mtls_preparation import identity
 
 
@@ -44,7 +45,7 @@ def test_real_saml_binding_revocation_after_authentication_denies_mtls_delete():
     UserMFA.objects.create(user=user, encrypted_secret="fixture", confirmed_at=now)
     config = WorkspaceSAMLConfiguration.objects.create(
         account=account,
-        contract_expires_at=now + timedelta(days=1),
+        enterprise_contract=enterprise_contract(account, now=now),
         certificate_expires_at=now + timedelta(days=1),
     )
     binding = WorkspaceSAMLBinding.objects.create(

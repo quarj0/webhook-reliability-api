@@ -32,6 +32,7 @@ from apps.security.models import (
 )
 from apps.security.passwordless import require_secure_transport
 from apps.security.saml_assertions import SAMLRejected, prepare_authentication, verify_response
+from apps.security.saml_entitlement import saml_contract
 from apps.security.saml_identity import binding_is_current, subject_digest
 from apps.security.session_metadata import api_login_metadata, normalized_ip
 
@@ -86,8 +87,7 @@ def _valid_config(config, now):
     return bool(
         config
         and config.account.is_active
-        and config.contract_expires_at
-        and now < config.contract_expires_at
+        and saml_contract(config, now=now) is not None
         and config.idp_entity_id
         and config.idp_sso_url
         and config.certificate_expires_at
@@ -307,6 +307,9 @@ class SAMLCompleteInput(serializers.Serializer):
 def _issue_scoped_token(binding, request):
     now = timezone.now()
     config = binding.configuration
+    contract = saml_contract(config, now=now)
+    if not contract:
+        raise ValidationError(DENIAL)
     # Distinct family ensures earlier versions cannot interpret the scoped
     # token as a globally valid dashboard or management credential.
     prefix = secrets.token_hex(8)
@@ -321,7 +324,7 @@ def _issue_scoped_token(binding, request):
         mfa_verified_at=now,
         expires_at=min(
             now + timedelta(hours=min(settings.CONTROL_TOKEN_TTL_HOURS, 12)),
-            config.contract_expires_at,
+            contract.valid_until,
             config.certificate_expires_at,
         ),
         **api_login_metadata(request),
@@ -398,11 +401,10 @@ class SAMLMetadataView(SAMLPublicView):
             WorkspaceSAMLConfiguration.objects.select_related("account")
             .filter(
                 account_id=account_id,
-                contract_expires_at__gt=timezone.now(),
             )
             .first()
         )
-        if config is None or not config.account.is_active:
+        if config is None or saml_contract(config) is None:
             raise ValidationError(DENIAL)
         entity_id, acs = sp_values(account_id)
         root = ET.Element(META + "EntityDescriptor", {"entityID": entity_id})

@@ -17,6 +17,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from apps.billing.enterprise_contracts import contract_for_enterprise_feature
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -24,7 +25,7 @@ from apps.controlplane.models import (
     UserMFA,
     WorkspaceAuditEvent,
 )
-from apps.security.models import WorkspaceSAMLConfiguration
+from apps.security.models import WorkspaceSAMLConfiguration, WorkspaceSAMLDomain
 from apps.security.passwordless import require_secure_transport
 
 FRESHNESS = timedelta(minutes=20)
@@ -135,6 +136,7 @@ class WorkspaceSAMLSummary(serializers.Serializer):
     certificate_expires_at = serializers.DateTimeField(allow_null=True)
 
 
+@transaction.atomic
 def _authorize(request, account_id, *, lock=False):
     require_secure_transport(request._request)
     memberships = AccountMembership.objects.filter(
@@ -143,8 +145,8 @@ def _authorize(request, account_id, *, lock=False):
         is_active=True,
         account__is_active=True,
     )
-    if lock:
-        memberships = memberships.select_for_update()
+    # The workspace row serializes commercial lifecycle and config initialization.
+    memberships = memberships.select_for_update()
     membership = get_object_or_404(memberships)
     if membership.role != AccountMembership.Role.OWNER:
         raise PermissionDenied("Only a workspace owner can manage its SAML configuration.")
@@ -160,24 +162,35 @@ def _authorize(request, account_id, *, lock=False):
         created_at__gt=timezone.now() - FRESHNESS,
         mfa_verified_at__gt=timezone.now() - FRESHNESS,
     )
-    if lock:
-        session_query = session_query.select_for_update()
+    session_query = session_query.select_for_update()
     if not list(session_query[:1]):
         raise PermissionDenied("Sign in again with your authenticator to manage SAML settings.")
     mfa = UserMFA.objects.filter(user_id=request.user.pk, confirmed_at__isnull=False)
-    if lock:
-        mfa = mfa.select_for_update()
+    mfa = mfa.select_for_update()
     if not list(mfa[:1]):
         raise PermissionDenied("An active authenticator is required to manage SAML settings.")
-    configuration = WorkspaceSAMLConfiguration.objects.filter(
+    contract = contract_for_enterprise_feature(membership.account_id, "saml_sso")
+    if not contract:
+        raise PermissionDenied({
+            "detail": "SAML requires an active Enterprise commercial agreement.",
+            "code": "PLAN_FEATURE_REQUIRED",
+            "feature": "saml_sso",
+        })
+    result, _ = WorkspaceSAMLConfiguration.objects.select_for_update().get_or_create(
         account_id=membership.account_id,
-        contract_expires_at__gt=timezone.now(),
+        defaults={"enterprise_contract": contract},
     )
-    if lock:
-        configuration = configuration.select_for_update()
-    result = configuration.first()
-    if result is None:
-        raise PermissionDenied("SAML configuration requires an approved custom contract.")
+    if result.enterprise_contract_id != contract.pk:
+        # A former pilot or superseded agreement never reactivates pinned trust.
+        result.enterprise_contract = contract
+        result.contract_expires_at = None
+        result.revision = uuid.uuid4()
+        result.idp_entity_id = result.idp_sso_url = result.idp_signing_certificate = ""
+        result.certificate_sha256 = ""
+        result.certificate_expires_at = None
+        result.bindings.all().delete()
+        WorkspaceSAMLDomain.objects.filter(configuration=result).delete()
+        result.save()
     return result
 
 
@@ -248,7 +261,6 @@ class WorkspaceSAMLConfigurationView(ControlPlaneAuthenticatedView):
         if changed:
             config.revision = uuid.uuid4()
             config.bindings.all().delete()
-            from apps.security.models import WorkspaceSAMLDomain
             WorkspaceSAMLDomain.objects.filter(configuration=config).delete()
         config.save(
             update_fields=[
