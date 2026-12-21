@@ -1036,18 +1036,16 @@ export default async function DocsPage() {
             <div className="info-card">
               <h3>Trusted reference routing</h3>
               <p>
-                Sharing one sender account across several applications? Register
-                each operation&apos;s reference from its owning backend before
-                the sender creates it. When a signed webhook arrives, the
-                gateway routes it only to the destination bound to that
-                reference—not to every application.
+                Existing reference-mode integrations can register a reference from
+                an authorized backend before the sender creates it.
+                Go-managed event-rule sources do not support this mode.
               </p>
               <p className="muted-caption">
-                Use an authenticated project API key to register the trusted
-                reference before sending. An untrusted application ID in a
-                webhook payload cannot select the destination.
+                Use a control token and explicit project ID for reference configuration.
+                No public v2 reference-registration callback or binding deletion
+                API is available; preserve existing integrations until migration.
               </p>
-              <a className="guide-link" href="#endpoint-post-api-v1-reference-bindings">
+              <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-bindings">
                 Register a trusted reference →
               </a>
             </div>
@@ -1092,7 +1090,7 @@ export default async function DocsPage() {
               <p>
                 <a className="guide-link" href="#endpoint-post-api-v2-events-fanout">Fan-out API →</a>
                 {" · "}
-                <a className="guide-link" href="#endpoint-put-api-v1-destinations-id-delivery">Delivery contract API →</a>
+                <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-destinations-destination-id-delivery">Delivery contract API →</a>
                 {" · "}
                 <Link className="guide-link" href="/integrations#routing-title">Integration overview →</Link>
               </p>

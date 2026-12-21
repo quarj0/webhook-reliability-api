@@ -1,3 +1,4 @@
+import { parseDeliverySecurityPosture } from "@/lib/delivery-security-posture";
 import { parseInboundMTLS } from "@/lib/inbound-mtls";
 import { pollingProgress } from "@/lib/activity-read";
 import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalogMetadata } from "@/lib/scoped-event-keys";
@@ -117,7 +118,7 @@ export async function GET(request: NextRequest) {
   const page = query.get("page");
   if ((page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
       !projectId || !uuid.test(projectId) || !section ||
-      !["overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings", "replay-capabilities"].includes(section) ||
+      !["overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings", "replay-capabilities", "security-posture"].includes(section) ||
       query.getAll("section").length !== 1 || query.getAll("project").length !== 1 || query.size !== (page === null ? 2 : 3))
     return failure(400);
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
@@ -127,6 +128,13 @@ export async function GET(request: NextRequest) {
   if (!projects) return failure(502);
   if (!projects.some(p => p.id === projectId)) return failure(404);
   const root = "/control/v2/projects/" + projectId + "/";
+  if (section === "security-posture") {
+    if (!projects.some(p => p.id === projectId && ["owner", "admin", "developer", "viewer"].includes(String(p.role)))) return failure(403);
+    const result = await read(token, root + "delivery-security/");
+    if (result.status !== 200) return failure(result.status);
+    const posture = parseDeliverySecurityPosture(result.data, projectId);
+    return posture ? reply(posture) : failure(502);
+  }
   if (section === "replay-capabilities") {
     if (!projects.some(p=>p.id===projectId && ["owner","admin","developer"].includes(String(p.role)))) return failure(403);
     const result = await read(token, root + "events/bulk-replay/");

@@ -90,3 +90,25 @@ test("homepage fits mobile and honors reduced motion and dark theme", async ({ p
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
+
+test("API reference uses canonical v2 paths and control-token configuration snippets", async ({ page }) => {
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    return url.hostname === "127.0.0.1" ? route.continue() : route.abort();
+  });
+  await page.goto("/docs/reference", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#legacy")).toHaveCount(0);
+  await expect(page.locator("[data-endpoint-card] summary").filter({ hasText: /\/(api|control|ingest)\/v1\// })).toHaveCount(0);
+  const delivery = page.locator("#endpoint-post-control-v2-projects-project-id-destinations-destination-id-delivery");
+  await delivery.locator("summary").click();
+  await expect(delivery.locator(".auth-badge")).toHaveText("Control token");
+  await expect(delivery.locator('[data-snippet="curl"]')).toContainText("$HOOKSTRIDE_CONTROL_TOKEN");
+  await expect(delivery.locator('[data-snippet="curl"]')).toContainText("/control/v2/projects/{project_id}/destinations/{destination_id}/delivery/");
+  const event = page.locator("#endpoint-post-api-v2-events");
+  await event.locator("summary").click();
+  await expect(event.locator(".auth-badge")).toHaveText("Project key");
+  await page.goto("/docs", { waitUntil: "domcontentloaded" });
+  const reference = page.getByRole("link", { name: "Register a trusted reference →", exact: true });
+  await expect(reference).toHaveAttribute("href", "#endpoint-post-control-v2-projects-project-id-incoming-bindings");
+  await expect(page.locator("#endpoint-post-control-v2-projects-project-id-incoming-bindings")).toHaveCount(1);
+});

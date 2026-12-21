@@ -20,11 +20,6 @@ const groups = [
     description:
       "Workspace and project administration with a separate control token.",
   },
-  {
-    id: "legacy",
-    title: "Legacy v1 configuration",
-    description: "Existing project-key configuration routes only. Prefer /control/v2/ for new management integrations; do not use v1 for event delivery.",
-  },
 ];
 const endpointId = (method: string, path: string) =>
   "endpoint-" +
@@ -59,7 +54,7 @@ export async function ReferenceContent({
                 ? "Everything you need to integrate, manage, and troubleshoot."
                 : "Documented integration and management operations. Availability depends on your project and environment. Project API keys and short-lived control tokens are different credentials."}
             </p>
-            <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes.</p>
+            <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes. For migration from legacy configuration, use a control token and explicit project ID, not a project delivery key. Older deployments may still expose compatibility routes; validate v2 health before changing clients.</p>
           </div>
         </div>
         {!embedded && (

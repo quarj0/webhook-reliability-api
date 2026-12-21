@@ -170,10 +170,9 @@ export default function IntegrationsPage() {
               <div>
                 <h3>Trusted reference routing</h3>
                 <p>
-                  When applications share a sender account, use restricted
-                  reference-registration keys to bind an event reference to its
-                  intended application rather than trusting user-supplied app
-                  names.
+                  Existing reference-mode integrations may use restricted
+                  registration keys; they are not supported by Go-managed event-rule
+                  sources. Use the scoped control API for configuration.
                 </p>
               </div>
               <div>
@@ -200,7 +199,7 @@ export default function IntegrationsPage() {
                   Hookstride signs each delivered body with the destination’s own signing secret.
                   Where supported, preview a synthetic sample before saving without sending a webhook.
                 </p>
-                <Link href="/docs#endpoint-put-api-v1-destinations-id-delivery">
+                <Link href="/docs#endpoint-post-control-v2-projects-project-id-destinations-destination-id-delivery">
                   Delivery formats →
                 </Link>
               </div>
@@ -211,7 +210,7 @@ export default function IntegrationsPage() {
                   X-Api-Key for receivers that require authentication. Every
                   delivery still carries an independent Hookstride HMAC signature.
                 </p>
-                <Link href="/docs#endpoint-get-api-v1-destinations-id-delivery">
+                <Link href="/docs#endpoint-get-control-v2-projects-project-id-destinations-destination-id-delivery">
                   Inspect delivery settings →
                 </Link>
               </div>
