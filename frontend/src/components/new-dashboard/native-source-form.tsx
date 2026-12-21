@@ -100,7 +100,7 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
           <input className={input} name="name" maxLength={120} required disabled={saving} autoFocus />
         </label>
         {provider !== "custom" ? <label className="grid gap-1 text-xs">Provider Signing Secret
-          <input className={input} name="signing_secret" key={provider} type="password" autoComplete="new-password" maxLength={255} required disabled={saving} />
+          <input className={input} name="signing_secret" placeholder={provider === "standard_webhooks" ? "whsec_…" : undefined} key={provider} type="password" autoComplete="new-password" maxLength={255} required disabled={saving} />
         </label> : <p className="text-xs text-zinc-400">Hookstride generates a one-time HMAC signing secret.</p>}
         <label className="grid gap-1 text-xs">Destination
           <select className={input} name="destination" defaultValue="" required disabled={saving}>

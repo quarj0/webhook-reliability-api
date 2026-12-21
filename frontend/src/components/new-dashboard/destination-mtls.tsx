@@ -7,6 +7,13 @@ import { parseDestinationMTLS, type DestinationMTLSMetadata } from "@/lib/destin
 const secondary = "rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-200 disabled:opacity-50";
 const primary = "rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50";
 const field = "w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-xs text-zinc-100";
+function reauthenticate(status: number) {
+  if (status !== 401) return false;
+  // Clear credentials and scoped UI before signing in again.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign("/login");
+  return true;
+}
 const labels: Record<DestinationMTLSMetadata["state"],string> = {
   not_configured: "Not configured", prepared: "Certificate prepared", revoked: "Revoked",
   expired: "Expired", receiver_changed: "Receiver URL changed",
@@ -28,6 +35,7 @@ export function DestinationMTLS({projectId, destinationId, destinationName, onCl
     const controller=new AbortController();
     fetch(url,{cache:"no-store",credentials:"same-origin",signal:controller.signal})
       .then(async response => {
+        if (!controller.signal.aborted && reauthenticate(response.status)) return;
         const parsed = response.ok ? parseDestinationMTLS(await response.json()) : null;
         if (!controller.signal.aborted) {
           setMetadata(parsed);
@@ -48,6 +56,7 @@ export function DestinationMTLS({projectId, destinationId, destinationName, onCl
         method,cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(10000),
         ...(data ? {headers:{"Content-Type":"application/json"},body:JSON.stringify(data)} : {}),
       });
+      if (!alive.current || reauthenticate(response.status)) return;
       const parsed=response.ok ? parseDestinationMTLS(await response.json()) : null;
       if (!alive.current) return;
       if (!parsed || (method==="PUT" && parsed.state!=="prepared") || (method==="DELETE" && parsed.state!=="revoked")) {

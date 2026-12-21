@@ -40,6 +40,22 @@ jobs:
       - run: pnpm run build:vinext
       - name: Verify project-scoped native source provisioning
         run: node tests/native-source-setup/check.mjs
+      - name: Verify exact scoped event key adapter
+        working-directory: frontend
+        run: node tests/scoped-event-keys/check.mjs
+      - name: Verify login-session metadata and visitor IP attestation
+        working-directory: frontend
+        run: node --experimental-strip-types tests/login-session-metadata/check.mjs
+      - name: Verify Testing-only dashboard HTTP adapter
+        run: node tests/testing-workspace-api/check.mjs
+      - name: Verify Testing resource and signed simulation HTTP adapter
+        run: node tests/testing-workspace-resources/check.mjs
+      - name: Verify backup passkey recovery BFF boundaries
+        run: node tests/backup-passkey/check.mjs
+      - name: Verify scoped routing lifecycle and raw preview adapter
+        run: node tests/routing/check.mjs
+      - name: Verify scoped HTTP client certificate relay
+        run: node tests/destination-mtls/check.mjs
       - name: Install Chromium for replacement dashboard tests
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify replacement dashboard in desktop and mobile browsers

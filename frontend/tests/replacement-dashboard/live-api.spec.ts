@@ -12,14 +12,70 @@ test('live adapter rejects unauthenticated inventory and project reads', async (
 
 const workspaceId = '22222222-2222-2222-2222-222222222222';
 const projectId = '11111111-1111-1111-1111-111111111111';
-function fixtureCookie() {
+function fixtureCookie(token = 'whrctl_fixture_not_a_real_token', expiresAt = Date.now()+60_000*30) {
   const secret = process.env.HOOKSTRIDE_SESSION_SECRET || 'replacement-dashboard-test-only-session-secret-123456789';
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', createHash('sha256').update(secret).digest(), iv);
-  const payload = JSON.stringify({version:1,token:'whrctl_fixture_not_a_real_token',expiresAt:Date.now()+60_000*30});
+  const payload = JSON.stringify({version:1,token,expiresAt});
   const encrypted = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
   return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64url');
 }
+
+test('both actual dashboard entrypoints require current backend-authenticated cookie', async ({ request, page }) => {
+  const paths = ['/dashboard', '/dashboard?mode=testing', '/dashboard?mode=production', '/dashboard-test'];
+  const cookie = (value: string) => ({ Cookie: 'hookstride_web_session=' + value });
+  for (const path of paths) {
+    for (const headers of [
+      {},
+      cookie('invalid-sealed-cookie'),
+      cookie(fixtureCookie('whrctl_fixture_not_a_real_token', Date.now()-1)),
+      cookie(fixtureCookie('whrctl_fixture_revoked')),
+    ]) {
+      const result = await request.get(path, {headers, maxRedirects:0});
+      expect([302,303,307,308]).toContain(result.status());
+      expect(result.headers()['location']).toMatch(/\/login$/);
+      expect(await result.text()).not.toContain('Scoped Project API Keys');
+    }
+    const authenticated = await request.get(path, {headers:cookie(fixtureCookie()), maxRedirects:0});
+    expect(authenticated.status()).toBe(200);
+  }
+  await page.goto('/dashboard?mode=production');
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole('heading', {name:'Scoped API Keys, MFA & Platform Security'})).toHaveCount(0);
+});
+
+test('account TOTP is authoritative and visually consistent in Production and Testing', async ({page, context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const user = {id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'};
+  let enabled = false, reads = 0;
+  await page.route('**/api/dashboard/live**', route => {
+    const section = new URL(route.request().url()).searchParams.get('section');
+    if (section === 'security') return route.fulfill({json:{keys:[],scope_options:[]}});
+    return route.fulfill({json:{user,memberships:[{account_id:workspaceId,account_name:'Fixture',role:'owner'}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture',name:'Fixture Project',slug:'fixture',environment:'production',role:'owner',is_active:true}],capabilities:{}}});
+  });
+  await page.route('**/api/dashboard/account**', route => route.fulfill({json:{user,capabilities:{},
+    session_page:{sessions:[],has_more:false,next_page:null}}}));
+  await page.route('**/api/account/authenticator', route => {
+    reads++;
+    return route.fulfill({json:{enabled,can_enable:!enabled,can_disable:false,can_rotate:enabled}});
+  });
+  await page.goto('/dashboard?mode=production&section=security');
+  await expect(page.getByTestId('totp-status')).toHaveText('Disabled');
+  const enable = page.getByRole('button',{name:'Turn on two-step verification'});
+  await expect(enable).toBeVisible();
+  await expect(enable).toHaveClass(/bg-indigo-600/);
+  await expect(enable).toHaveClass(/text-white/);
+  enabled = true;
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  await expect(page.getByRole('button',{name:'Turn on two-step verification'})).toHaveCount(0);
+  await page.locator('nav').getByRole('button',{name:/^Account Settings/}).click();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  await page.locator('aside').getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  expect(reads).toBeGreaterThanOrEqual(4);
+});
 
 test('signed-in Testing signs out the real browser session from the toolbar', async ({ page, context }) => {
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
@@ -71,6 +127,12 @@ test('signed-in dashboard uses real inventory without writing Production data to
       projects:deleted?[]:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}],
     }});
   });
+  await page.route('**/api/dashboard/testing**', route => {
+    const query=new URL(route.request().url()).searchParams;
+    return query.get('section')==='workspaces'
+      ? route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[],capabilities:{}}})
+      : route.fulfill({status:503,json:{detail:'Testing unavailable.'}});
+  });
   await page.route('**/api/dashboard/account?*', route => route.fulfill({status:503,json:{detail:'Account unavailable.'}}));
   await page.goto('/dashboard');
   await expect(page.locator('aside').getByRole('button',{name:'Production',exact:true})).toBeVisible();
@@ -114,6 +176,7 @@ test('authenticated reload keeps Production or Testing without leaking sandbox d
       projects:[{id:projectId,account_id:workspaceId,account_name:'Live Workspace',name:'Live Reload Project',slug:'live-reload-project',environment:'production',role:'owner',is_active:true}],
     }});
   });
+  await page.route('**/api/dashboard/testing**',route=>route.fulfill({status:404,json:{detail:'Not available'}}));
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/^Projects/}).click();
   await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toBeVisible();
@@ -121,9 +184,10 @@ test('authenticated reload keeps Production or Testing without leaking sandbox d
   await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toHaveCount(0);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await expect(page.getByText('Testing is unavailable for this workspace.')).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await expect(page.getByText('Testing is unavailable for this workspace.')).toBeVisible();
+  await expect(page.getByText('Checkout Core',{exact:true})).toHaveCount(0);
   await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toHaveCount(0);
 });
 
@@ -163,7 +227,7 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
   await expect(page.getByRole('heading',{name:'Authentication & MFA'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Delivery Network Hardening'})).toBeVisible();
-  await expect(page.getByText('TOTP Authenticator App: Enabled')).toBeVisible();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
   await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
   const hardeningControls = page.getByRole('button',{name:'—',exact:true});
   await expect(hardeningControls).toHaveCount(2);
@@ -206,8 +270,8 @@ test('live destination controls persist only accepted backend changes and displa
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const destinationId='55555555-5555-5555-5555-555555555555';
-  const secret='fixture-signing-secret-not-real';
-  const rotated='fixture-rotated-signing-secret-not-real';
+  const secret='whsec_' + Buffer.alloc(32,9).toString('base64');
+  const rotated='whsec_' + Buffer.alloc(32,8).toString('base64');
   let items: Record<string,unknown>[]=[];
   let protectedDelete=true;
   const writes: Record<string,unknown>[]=[];
@@ -219,7 +283,7 @@ test('live destination controls persist only accepted backend changes and displa
       writes.push(body);
       switch(body.destination_action){
         case 'create':
-          items=[{id:destinationId,name:body.name,url:body.url,is_active:true,auto_replay_available:true,auto_replay_enabled:false}];
+          items=[{id:destinationId,name:body.name,url:body.url,is_active:true,signing_protocol:body.signing_protocol,auto_replay_available:true,auto_replay_enabled:false}];
           return route.fulfill({status:201,json:{destination:items[0],signing_secret:secret}});
         case 'edit':
           items=[{...items[0],name:body.name,url:body.url}];
@@ -239,7 +303,7 @@ test('live destination controls persist only accepted backend changes and displa
       }
       return route.fulfill({status:400,json:{detail:'Unknown action'}});
     }
-    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true}}});
+    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true,standardWebhooks:true}}});
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
@@ -249,6 +313,8 @@ test('live destination controls persist only accepted backend changes and displa
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('Destination Name').fill('Live Receiver');
   await dialog.getByLabel('HTTPS Receiver URL').fill('https://receiver.example.invalid/webhook');
+  await expect(dialog.getByLabel('Signing Protocol')).toHaveValue('hookstride_hmac');
+  await dialog.getByLabel('Signing Protocol').selectOption('standard_webhooks');
   await dialog.getByRole('button',{name:'Create Destination',exact:true}).click();
   await expect(page.getByTestId('one-time-destination-secret')).toHaveText(secret);
   const copy=page.getByRole('button',{name:'Copy Signing Secret',exact:true});
@@ -318,6 +384,8 @@ test('live destination controls persist only accepted backend changes and displa
   await expect(page.getByRole('heading',{name:'No outbound destinations yet'})).toBeVisible();
   expect(writes.map(x=>x.destination_action)).toEqual(['create','status','status','auto_replay','edit','rotate','delete','delete']);
   expect(writes.every(x=>x.project_id===projectId)).toBe(true);
+  expect(writes[0].signing_protocol).toBe('standard_webhooks');
+  expect(writes.slice(1).some(x=>x.signing_protocol!==undefined)).toBe(false);
   const stored=await page.evaluate(()=>JSON.stringify(localStorage));
   expect(stored).not.toContain(secret);
   expect(stored).not.toContain(rotated);
@@ -851,7 +919,7 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
   await expect(page.getByText('Authenticator settings are unavailable.')).toBeVisible();
   statusAvailable = true;
   await page.getByText('Authenticator settings are unavailable.').getByRole('button',{name:'Retry'}).click();
-  await expect(page.getByText('TOTP Authenticator App:')).toBeVisible();
+  await expect(page.getByText('TOTP Authenticator App',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
   canDisable = true;
   await page.reload();
@@ -895,6 +963,47 @@ test('authenticator routes reject anonymous access and cross-origin rotation', a
   expect(write.headers()['cache-control']).toContain('no-store');
 });
 
+test('live scoped event keys advertise only available permissions and send the exact selection', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const keyId='77777777-7777-7777-7777-777777777777';
+  const secret='whrks_'+'a'.repeat(16)+'_'+'b'.repeat(43);
+  const writes: unknown[]=[];
+  let keys: Record<string,unknown>[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON(); writes.push(body);
+      keys=[{id:keyId,name:body.name,masked_key:'whrks_…1234',scopes:body.scopes,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
+      return route.fulfill({status:201,json:{id:keyId,key:secret}});
+    }
+    if(url.searchParams.get('section')==='security') return route.fulfill({json:{
+      keys,canManage:true,create:true,catalog:{version:1,scoped_issuance_available:true,scopes:[
+        {id:'events:write',description:'Send events',available:true},
+        {id:'events:read',description:'Read events',available:true},
+        {id:'events:replay',description:'Replay',available:true}, // unsupported, must remain disabled
+      ]},
+    }});
+    if(url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
+  await page.getByRole('button',{name:'Create API Key',exact:true}).click();
+  await page.getByLabel('Key Name').fill('Event-only');
+  await expect(page.getByRole('button',{name:'Generate Secret Key'})).toBeDisabled();
+  await page.getByRole('button',{name:/Permissions \(Scopes\) Select permissions/}).click();
+  await expect(page.getByRole('checkbox',{name:/events:replay/})).toBeDisabled();
+  await page.getByRole('checkbox',{name:/events:write/}).check();
+  await page.getByRole('checkbox',{name:/events:read/}).check();
+  await expect(page.getByRole('checkbox',{name:/Full project access/})).not.toBeChecked();
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  await page.getByRole('button',{name:'Generate Secret Key'}).click();
+  await expect(page.getByTestId('one-time-api-key')).toHaveText(secret);
+  expect(writes).toEqual([{key_action:'create',project_id:projectId,name:'Event-only',expires_days:90,scopes:['events:read','events:write']}]);
+  await expect(page.getByRole('button',{name:'Rotate',exact:true})).toBeEnabled();
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
+});
+
 test('delivery throughput uses all four exact ranges with real stacked outcomes', async ({page,context})=>{
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const windows = {'1h':[600,6],'24h':[14400,6],'7d':[86400,7],'30d':[432000,6]} as const;
@@ -931,9 +1040,195 @@ test('delivery throughput uses all four exact ranges with real stacked outcomes'
   await card.getByRole('button',{name:'30d',exact:true}).click();
   await expect(card.getByText('This time range is unavailable on your current plan.')).toBeVisible();
   await expect(card.locator('[title^="Retried:"]')).toHaveCount(0);
-  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Delivery Throughput & Retry Outcomes'})).toBeVisible();
   const before=requested.length;
-  await page.getByRole('button',{name:'7d',exact:true}).click();
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByText('Testing is unavailable for this workspace.')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Delivery Throughput & Retry Outcomes'})).toHaveCount(0);
+  await expect(page.getByText('Checkout Core',{exact:true})).toHaveCount(0);
   expect(requested.length).toBe(before);
+});
+
+
+
+
+test('signed-in Testing saves projects and simulations via scoped APIs without touching Production', async ({ page, context }) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.setViewportSize({width:1366,height:768});
+  const testingId = '44444444-4444-4444-4444-444444444444';
+  const receiptId = '55555555-5555-5555-5555-555555555555';
+  const writes: unknown[] = [];
+  const productionWrites: string[] = [];
+  let productionReadsWhileTesting = 0;
+  let testingMode = true;
+  let name = '';
+  let simulated = false;
+  const testingInventory = () => ({
+    id: testingId, account_id: workspaceId, name, environment: 'testing', is_active: true,
+    role: 'owner', updated_at: '2026-01-01T12:00:00Z',
+  });
+  const at = Date.now();
+  const receipt = {
+    id: receiptId, status: 'simulated', submitted_at: new Date(at).toISOString(),
+    expires_at: new Date(at + 48 * 60 * 60 * 1000).toISOString(),
+  };
+  await context.route('**/api/dashboard/live**', route => {
+    if (route.request().method() !== 'GET') productionWrites.push(route.request().method());
+    if (testingMode) productionReadsWhileTesting++;
+    if (new URL(route.request().url()).searchParams.has('section')) return route.fulfill({json:{}});
+    return route.fulfill({json:{
+      user:{id:12,email:'fixture@example.invalid'},
+      capabilities:{},
+      memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',
+        name:'Production only',slug:'production-only',environment:'production',role:'owner',is_active:true}],
+    }});
+  });
+  await context.route('**/api/dashboard/testing**', route => {
+    const request = route.request();
+    if (request.method() === 'GET') {
+      const query = new URL(request.url()).searchParams;
+      if(query.get('section')==='workspaces') return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[],capabilities:{}}});
+      expect(query.get('workspace')).toBe(workspaceId);
+      if (query.get('section') === 'simulations') {
+        expect(query.get('project')).toBe(testingId);
+        return route.fulfill({json:{results:simulated ? [receipt] : [],next_after:null}});
+      }
+      return route.fulfill({json:{projects:name ? [testingInventory()] : [],limit:5}});
+    }
+    const body = request.postDataJSON();
+    expect(body.workspace_id).toBe(workspaceId);
+    writes.push(body);
+    if (body.action === 'create_project' || body.action === 'rename_project') {
+      name = body.name;
+      return route.fulfill({status:body.action === 'create_project' ? 201 : 200,json:testingInventory()});
+    }
+    expect(body.project_id).toBe(testingId);
+    if (body.action === 'simulate') {
+      simulated = true;
+      return route.fulfill({status:201,json:receipt});
+    }
+    name = '';
+    simulated = false;
+    return route.fulfill({status:204});
+  });
+  await page.goto('/dashboard?mode=testing&section=projects');
+  await expect(page.getByText('No Testing projects yet.')).toBeVisible();
+  await expect(page.getByText('Checkout Core',{exact:true})).toHaveCount(0);
+  await page.getByLabel('Project name',{exact:true}).fill('Real Testing project');
+  await page.getByRole('button',{name:'New Project',exact:true}).click();
+  const rename = page.getByRole('button',{name:'Rename Real Testing project'});
+  await expect(rename).toBeVisible();
+  await rename.click();
+  await page.getByLabel('Project name',{exact:true}).fill('Saved Testing project');
+  await page.getByRole('button',{name:'Save name'}).click();
+  await expect(page.getByRole('button',{name:'Rename Saved Testing project'})).toBeVisible();
+  await page.getByRole('button',{name:'Send Test Event',exact:true}).click();
+  await page.getByRole('button',{name:'Record simulation'}).click();
+  await expect(page.getByText('Simulation recorded. No webhook was sent.')).toBeVisible();
+  await expect(page.getByText(receiptId,{exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(receiptId,{exact:true})).toBeVisible();
+  await page.locator('nav').getByRole('button',{name:/^Inbound Sources/}).click();
+  await expect(page.getByText('This feature is unavailable in Testing.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'New Source',exact:true})).toHaveCount(0);
+  testingMode=false;
+  await page.locator('aside').getByRole('button',{name:'Production',exact:true}).click();
+  await page.locator('nav').getByRole('button',{name:/^Projects/}).click();
+  await expect(page.getByRole('heading',{name:'Production only',exact:true})).toBeVisible();
+  await expect(page.getByText('Saved Testing project',{exact:true})).toHaveCount(0);
+  testingMode=true;
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await page.getByRole('button',{name:'Delete Saved Testing project'}).click();
+  await page.getByLabel('Type the Testing project name to delete').fill('Saved Testing project');
+  await page.getByRole('button',{name:'Confirm deletion'}).click();
+  await expect(page.getByText('No Testing projects yet.')).toBeVisible();
+  expect(writes).toHaveLength(4);
+  expect(productionWrites).toEqual([]);
+  expect(productionReadsWhileTesting).toBe(0);
+  expect(await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('hookstride.dashboard.preview.v2:Testing:')))).toEqual([]);
+});
+
+test('signed-in Test mode restores only a verified Testing selection and ignores old preview storage',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const first='44444444-4444-4444-4444-444444444444', second='55555555-5555-5555-5555-555555555555';
+  const projects=[{id:first,name:'Testing A'},{id:second,name:'Testing B'}].map(p=>({...p,account_id:workspaceId,environment:'testing',is_active:true,role:'owner',updated_at:'2026-12-21T00:00:00Z'}));
+  const reads:string[]=[];
+  let unavailable=false;
+  await context.route('**/api/dashboard/live**',route=>{
+    reads.push(route.request().url());
+    return route.fulfill({status:503,json:{detail:'Production intentionally unavailable'}});
+  });
+  await context.route('**/api/dashboard/testing**',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get('section')==='workspaces')return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Real QA Workspace',role:'owner'}],projects:[],capabilities:{}}});
+    expect(query.get('workspace')).toBe(workspaceId);
+    if(unavailable)return route.fulfill({status:503,json:{detail:'Unavailable'}});
+    if(query.get('section')==='simulations')return route.fulfill({json:{results:[],next_after:null}});
+    return route.fulfill({json:{projects,limit:5}});
+  });
+  await page.goto('/dashboard?mode=testing&section=projects');
+  await expect(page.getByTestId('sidebar-workspace-name')).toHaveText('Real QA Workspace');
+  const selector=page.locator('aside select');
+  await expect(selector).toHaveValue(first);
+  await selector.selectOption(second);
+  await expect(selector).toHaveValue(second);
+  await page.evaluate(()=>localStorage.setItem('hookstride.dashboard.preview.v2:Testing:projects',JSON.stringify([{id:'proj_checkout_prod',name:'Fake Preview Data'}])));
+  await page.reload();
+  await expect(selector).toHaveValue(second);
+  await expect(page.getByText('Fake Preview Data',{exact:true})).toHaveCount(0);
+  await expect(page.getByText('Checkout Core',{exact:true})).toHaveCount(0);
+  unavailable=true;
+  await page.reload();
+  await expect(page.getByText('Testing is unavailable for this workspace.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'New Project',exact:true})).toHaveCount(0);
+  await expect(page.getByText('Fake Preview Data',{exact:true})).toHaveCount(0);
+  await page.locator('nav').getByRole('button',{name:/^Destinations/}).click();
+  await expect(page.getByText('Testing is unavailable for this workspace.')).toBeVisible();
+  await expect(page.getByText('Primary Order Fulfillment',{exact:true})).toHaveCount(0);
+  expect(reads).toEqual([]);
+});
+
+test('uncertain Testing simulation retries the same request after reload',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const testingId='44444444-4444-4444-4444-444444444444';
+  const time=Date.now(),receipt={id:'55555555-5555-5555-5555-555555555555',status:'simulated',submitted_at:new Date(time).toISOString(),expires_at:new Date(time+48*3600000).toISOString()};
+  const attempts:string[]=[];
+  let productionCalls=0;
+  await context.route('**/api/dashboard/live**',route=>{productionCalls++;return route.fulfill({status:503});});
+  await context.route('**/api/dashboard/testing**',route=>{
+    const request=route.request(),q=new URL(request.url()).searchParams;
+    if(request.method()==='POST'){
+      const body=request.postDataJSON();expect(body.project_id).toBe(testingId);attempts.push(body.request_id);
+      // Server committed but first response was lost; a new request identity
+      // would represent a second simulation instead of a safe retry.
+      return attempts.length===1?route.fulfill({status:503,json:{detail:'Uncertain'}}):route.fulfill({status:200,json:receipt});
+    }
+    if(q.get('section')==='workspaces')return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Real QA Workspace',role:'owner'}],projects:[],capabilities:{}}});
+    if(q.get('section')==='simulations')return route.fulfill({json:{results:attempts.length?[receipt]:[],next_after:null}});
+    return route.fulfill({json:{projects:[{id:testingId,name:'Testing',account_id:workspaceId,environment:'testing',role:'owner',is_active:true,updated_at:'2026-12-21T00:00:00Z'}],limit:5}});
+  });
+  await page.goto('/dashboard?mode=testing&section=test-studio');
+  await page.getByRole('button',{name:'Record simulation'}).click();
+  await expect(page.getByText('The simulation could not be confirmed. No live delivery was attempted.')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Record simulation'}).click();
+  await expect(page.getByText('Simulation recorded. No webhook was sent.')).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toBe(attempts[1]);
+  expect(productionCalls).toBe(0);
+});
+
+
+test('Testing security uses the real account MFA even when Testing project APIs are unavailable', async ({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  let accountReads=0,productionReads=0;
+  await page.route('**/api/dashboard/live**',route=>{productionReads++;return route.fulfill({status:503});});
+  await page.route('**/api/dashboard/testing**',route=>route.fulfill({status:503}));
+  await page.route('**/api/account/authenticator',route=>{accountReads++;return route.fulfill({json:{enabled:true,can_disable:false,can_rotate:false}});});
+  await page.goto('/dashboard?mode=testing&section=security');
+  await expect(page.getByRole('heading',{name:'Account Security',exact:true})).toBeVisible();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  await expect(page.getByText('TOTP Authenticator App',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
+  expect(accountReads).toBe(1);expect(productionReads).toBe(0);
 });

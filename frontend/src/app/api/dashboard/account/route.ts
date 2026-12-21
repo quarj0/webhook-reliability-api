@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { accountProfile } from "@/lib/account-profile";
 import { djangoFetch } from "@/lib/backend";
+import { publicSessionIp } from "@/lib/login-metadata-values";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -40,7 +41,8 @@ function sessionPage(value: unknown, page: number) {
         field => field === null || typeof field === "string",
       ) || typeof item.created_at !== "string" || typeof item.expires_at !== "string") return null;
     sessions.push({
-      id: item.id, current: item.current, device: item.device, ip: item.ip,
+      id: item.id, current: item.current, device: item.device,
+      ip: publicSessionIp(item.ip, item.metadata_source),
       metadata_source: item.metadata_source, last_active: item.last_active,
       created_at: item.created_at, expires_at: item.expires_at,
     });

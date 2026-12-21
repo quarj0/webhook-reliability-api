@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { allowedEventScopes, issuedKeyMatches, requestedEventScopes } from "@/lib/scoped-event-keys";
 
 export async function POST(
   request: NextRequest,
@@ -37,10 +38,17 @@ export async function POST(
       { status: 400 },
     );
   }
-  if ("scopes" in body) {
-    return NextResponse.json({ detail: "Custom event scopes are unavailable." }, { status: 400 });
-  }
+  if (!body || Array.isArray(body) || Object.keys(body).some(k => !["name", "expires_days", "scopes"].includes(k)))
+    return NextResponse.json({ detail: "Invalid key fields." }, { status: 400 });
+  const expectedScopes = "scopes" in body ? requestedEventScopes(body.scopes) : null;
+  if ("scopes" in body && !expectedScopes)
+    return NextResponse.json({ detail: "Choose valid event permissions." }, { status: 400 });
   try {
+    if (expectedScopes) {
+      const catalog = await djangoFetch("/control/v2/projects/" + projectId + "/api-keys/scopes/", {}, token);
+      if (!catalog.ok || !allowedEventScopes(expectedScopes, await readResponse(catalog)))
+        return NextResponse.json({ detail: "Selected event permissions are unavailable." }, { status: 409 });
+    }
     const response = await djangoFetch(
       "/control/v2/projects/" + projectId + "/api-keys/",
       {
@@ -48,11 +56,18 @@ export async function POST(
         body: JSON.stringify({
           name: body.name.trim(),
           expires_days: body.expires_days,
+          ...(expectedScopes ? { scopes: expectedScopes } : {}),
         }),
       },
       token,
     );
-    return NextResponse.json(await readResponse(response), {
+    const data = await readResponse(response);
+    if (response.status === 201 && (
+      !data || typeof data !== "object" || !("api_key" in data) ||
+      !data.api_key || typeof data.api_key !== "object" || !("scopes" in data.api_key) ||
+      !("key" in data) || !issuedKeyMatches(expectedScopes, data.api_key.scopes, data.key)
+    )) return NextResponse.json({ detail: "Key receipt could not be confirmed." }, { status: 503 });
+    return NextResponse.json(data, {
       status: response.status,
       headers: { "Cache-Control": "private, no-store" },
     });

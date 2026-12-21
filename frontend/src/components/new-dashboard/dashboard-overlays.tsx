@@ -2,6 +2,7 @@
 // @ts-nocheck
 'use client';
 
+import { PlanUpgradeNotice } from "./plan-upgrade";
 import { sourceProviderDisplayName } from './native-source-catalog';
 import { ShieldAlert, X } from 'lucide-react';
 import { CompactSelect } from './compact-select';
@@ -23,7 +24,7 @@ export function DashboardOverlays({
   handleCreateProject, projectSaving, setShowCreateProjectModal, newProjectName,
   setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount, accountBusy, authenticated,
   setShowDeleteAccountModal, deleteAccountConfirmText, setDeleteAccountConfirmText,
-  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
+  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug, destinationCapacityFeature,
   setDeleteConfirmSlug,
 }) {
   return (
@@ -256,6 +257,21 @@ export function DashboardOverlays({
                 />
               </div>
 
+              {live && canDestination("standardWebhooks") && (
+                <label className="block text-zinc-400 space-y-1">
+                  Signing Protocol
+                  <select
+                    name="signing_protocol"
+                    defaultValue="hookstride_hmac"
+                    className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
+                  >
+                    <option value="hookstride_hmac">Hookstride HMAC (default)</option>
+                    <option value="standard_webhooks">Standard Webhooks (whsec_)</option>
+                  </select>
+                  <span className="block text-[11px] text-zinc-500">To change the signing protocol later, register a new destination.</span>
+                </label>
+              )}
+
               {/* Optional Auto-Replay Policy Opt-In */}
               <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -264,7 +280,7 @@ export function DashboardOverlays({
                       Automatic Outage Replay (Optional)
                     </span>
                     <span className="text-[11px] text-zinc-500">
-                      Drain DLQ automatically when receiver recovers
+                      {live ? "Uses the server's plan default; adjust after registration." : "Drain DLQ automatically when receiver recovers"}
                     </span>
                   </div>
                   <button
@@ -277,13 +293,16 @@ export function DashboardOverlays({
                         : "bg-zinc-900 text-zinc-400 border-zinc-700"
                     }`}
                   >
-                    {!replayAccess.automatic
+                    {live ? "Plan default" : !replayAccess.automatic
                       ? "Flex / Team"
                       : newDestAutoReplayEnabled
                         ? "Enabled"
                         : "Off"}
                   </button>
                 </div>
+
+                <PlanUpgradeNotice feature="automatic_replay" onBeforeBilling={() => setShowAddDestModal(false)} />
+                {destinationCapacityFeature && <PlanUpgradeNotice feature={destinationCapacityFeature} onBeforeBilling={()=>setShowAddDestModal(false)}/>}
 
                 {!live &&
                   replayAccess.automatic &&
@@ -328,7 +347,7 @@ export function DashboardOverlays({
               </button>
               <button
                 type="submit"
-                disabled={!canDestination("create")}
+                disabled={!canDestination("create") || !!destinationCapacityFeature}
                 className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
               >
                 Create Destination

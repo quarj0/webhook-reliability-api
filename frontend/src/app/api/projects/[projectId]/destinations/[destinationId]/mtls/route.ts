@@ -60,7 +60,7 @@ async function relay(request: Request, context: Context, method: "GET" | "PUT" |
     const destination = await djangoFetch(path, { signal: AbortSignal.timeout(5000) }, token);
     if (!destination.ok) return denied(destination.status);
     const metadata = await destination.json();
-    if (!metadata || metadata.id !== destinationId) return denied(404);
+    if (!metadata || metadata.id !== destinationId || metadata.transport !== "http") return denied(404);
     const data = method === "PUT" ? await credentialInput(request) : null;
     if (method === "PUT" && !data) return denied(400);
     const response = await djangoFetch(path + "mtls/", {

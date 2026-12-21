@@ -1,5 +1,6 @@
 "use client";
 
+import { PlanUpgradeNotice, usePlanRestriction } from "./plan-upgrade";
 import React from "react";
 import { ArrowDownRight, ArrowUpRight, Check, Copy, Plus } from "lucide-react";
 import { summarizeDeliveries } from "./delivery-telemetry";
@@ -22,7 +23,7 @@ export interface OverviewEndpoint {
   successRate: number | string;
   avgLatency: number | string;
   secret: string;
-  autoReplay?: { enabled?: boolean };
+  autoReplay?: { enabled?: boolean; status?: string };
 }
 
 export interface OverviewEvent {
@@ -162,6 +163,7 @@ export function DeliveryOverviewSection({
     kpis[3] = { ...kpis[3], value: "—", delta: "", positive: false };
   }
 
+  const analyticsLocked = usePlanRestriction("advanced_analytics", trafficStatus === "This time range is unavailable on your current plan." ? false : undefined);
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -210,8 +212,9 @@ export function DeliveryOverviewSection({
                   key={win}
                   type="button"
                   aria-pressed={timeWindow === win}
-                  onClick={() => setTimeWindow(win)}
-                  className={`px-2.5 py-1 rounded text-xs font-mono cursor-pointer ${
+                  disabled={win === "30d" && analyticsLocked}
+                  onClick={() => { if (win !== "30d" || !analyticsLocked) setTimeWindow(win); }}
+                  className={`px-2.5 py-1 rounded text-xs font-mono cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                     timeWindow === win
                       ? "bg-indigo-600 text-white"
                       : "text-zinc-400 hover:text-zinc-200"
@@ -223,8 +226,12 @@ export function DeliveryOverviewSection({
             </div>
           </div>
 
+          <PlanUpgradeNotice feature="advanced_analytics" included={trafficStatus === "This time range is unavailable on your current plan." ? false : undefined} />
+
           <div className="h-48 flex items-end gap-3 pt-4 px-2">
-            {trafficStatus ? (
+            {analyticsLocked && timeWindow === "30d" ? (
+              <p role="status" className="m-auto text-xs text-zinc-400">This time range is unavailable on your current plan.</p>
+            ) : trafficStatus ? (
               <p role="status" className="m-auto text-xs text-zinc-400">{trafficStatus}</p>
             ) : trafficSeries.map((pt) => {
               const totalPt = pt.delivered + pt.retried + pt.failed;
@@ -391,7 +398,7 @@ export function DeliveryOverviewSection({
               Configured Destination Endpoints
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Real-time delivery health, auto-replay mode, and HMAC signing
+              Real-time delivery health, auto-replay mode, and webhook signing
               credentials
             </p>
           </div>
@@ -431,9 +438,9 @@ export function DeliveryOverviewSection({
                       <StatusPill status={ep.status} />
                       <StatusPill
                         status={
-                          ep.autoReplay?.enabled
-                            ? "Auto-Replay ON"
-                            : "Manual Only"
+                          liveMetrics !== undefined
+                            ? ep.autoReplay?.status ?? "Auto-Replay Unavailable"
+                            : ep.autoReplay?.enabled ? "Auto-Replay ON" : "Manual Only"
                         }
                       />
                     </div>

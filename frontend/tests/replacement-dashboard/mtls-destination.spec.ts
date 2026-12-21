@@ -23,11 +23,12 @@ test("client certificate relay rejects unauthenticated and cross-origin writes",
 
 test("Production destination certificate UI is capability gated, never persists keys or claims active mutual TLS",async ({page,context})=>{
   await context.addCookies([{name:"hookstride_web_session",value:cookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
-  const receiver={id:destinationId,name:"Enterprise Receiver",url:"https://receiver.example.invalid/webhook",is_active:true,auto_replay_available:false,auto_replay_enabled:false};
+  const receiver={id:destinationId,name:"Enterprise Receiver",transport:"http",url:"https://receiver.example.invalid/webhook",is_active:true,auto_replay_available:false,auto_replay_enabled:false};
+  const polling={...receiver,id:"66666666-6666-6666-6666-666666666666",name:"Polling Receiver",transport:"polling",url:""};
   let capability=false;
   await page.route("**/api/dashboard/live**",async route=>{
     const url=new URL(route.request().url());
-    if(url.searchParams.get("section")==="destinations")return route.fulfill({json:{results:[receiver],count:1,page:1,hasNext:false,hasPrevious:false,capabilities:{edit:true,mtls:capability}}});
+    if(url.searchParams.get("section")==="destinations")return route.fulfill({json:{results:[polling,receiver],count:2,page:1,hasNext:false,hasPrevious:false,capabilities:{edit:true,mtls:capability}}});
     if(url.searchParams.has("section"))return route.fulfill({json:{usage:{allowance:{effective_plan:"team",events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:12,email:"fixture@example.invalid"},capabilities:{},memberships:[{account_id:workspaceId,account_name:"Fixture Workspace",role:"owner"}],projects:[{id:projectId,account_id:workspaceId,account_name:"Fixture Workspace",name:"Backend Project",slug:"backend-project",environment:"production",role:"owner",is_active:true}]}});
   });
@@ -40,6 +41,7 @@ test("Production destination certificate UI is capability gated, never persists 
   capability=true;
   await page.reload();
   await expect(button).toBeVisible();
+  await expect(page.getByRole("button",{name:"Client certificate Polling Receiver"})).toHaveCount(0);
   let state="not_configured";
   const certificate="-----BEGIN CERTIFICATE-----\nPUBLIC-FIXTURE\n-----END CERTIFICATE-----";
   const privateKey="-----BEGIN PRIVATE KEY-----\nSYNTHETIC-FIXTURE-ONLY\n-----END PRIVATE KEY-----";

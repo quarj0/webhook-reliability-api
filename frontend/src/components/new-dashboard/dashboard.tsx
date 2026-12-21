@@ -24,6 +24,7 @@ import {
 } from "./dashboard-preview-data";
 import { LiveStateContext } from "./use-preview-state";
 import { DashboardView } from "./dashboard-view";
+import { useManagedTesting } from "./managed-testing";
 import { buildDashboardNavigation } from "./dashboard-navigation";
 import { useDashboardLocation } from "./use-dashboard-location";
 
@@ -44,12 +45,14 @@ export default function App({
       />
     );
   const live = authenticated && activeEnvironment === "Production";
+  const managedTesting = authenticated && activeEnvironment === "Testing";
   return (
-    <LiveStateContext.Provider value={live}>
+    <LiveStateContext.Provider value={live || managedTesting}>
       <EnvironmentDashboard
         key={activeEnvironment}
         live={live}
         authenticated={authenticated}
+        managedTesting={managedTesting}
         activeEnvironment={activeEnvironment}
         setActiveEnvironment={setActiveEnvironment}
         activeNav={activeNav}
@@ -66,6 +69,7 @@ function EnvironmentDashboard({
   setActiveNav,
   live,
   authenticated,
+  managedTesting,
 }) {
   const {
     liveInventory,
@@ -261,7 +265,8 @@ function EnvironmentDashboard({
     toast,
     setToast,
   } = useDashboardState({ activeEnvironment, authenticated, live, activeNav });
-  const sourceCatalog = useSourceCatalog(activeNav === "sources" || (isSandboxEnv && activeNav === "test-studio"));
+  const testing = useManagedTesting(managedTesting, liveInventory.memberships);
+  const sourceCatalog = useSourceCatalog(!managedTesting && (activeNav === "sources" || (isSandboxEnv && activeNav === "test-studio")));
   const previewProviders = useMemo(() => buildPreviewProviders(sourceCatalog.groups), [sourceCatalog.groups]);
   const newSourceProvider = previewProviders.names.includes(selectedNewSourceProvider)
     ? selectedNewSourceProvider
@@ -439,6 +444,7 @@ function EnvironmentDashboard({
     // Remove these comments after API is integrated. 
   useEffect(() => {
     if (
+      authenticated ||
       accountDeletedScreen ||
       !liveStreamActive ||
       !isSandboxEnv ||
@@ -529,6 +535,7 @@ function EnvironmentDashboard({
     }, 6500);
     return () => clearInterval(interval);
   }, [
+    authenticated,
     accountDeletedScreen,
     liveStreamActive,
     isSandboxEnv,
@@ -857,6 +864,7 @@ function EnvironmentDashboard({
     !(activeNav === "portal" && !isSandboxEnv);
 
   return <DashboardView dashboard={{
+    testing: managedTesting ? testing : null,
     sourceCatalog,
     previewProviders,
     envScopedEvents,

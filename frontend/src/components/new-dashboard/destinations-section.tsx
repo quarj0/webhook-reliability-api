@@ -3,6 +3,7 @@
 'use client';
 
 import { useState } from 'react';
+import { PlanUpgradeNotice, usePlanRestriction } from './plan-upgrade';
 import { DestinationMTLS } from './destination-mtls';
 import { SignedDestinationTest } from './signed-destination-test';
 import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
@@ -18,6 +19,11 @@ export function DestinationsSection({
   handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
   testRequestIds,
 }) {
+  const [policyDrafts, setPolicyDrafts] = useState({});
+  const recoveryMetricsLocked = usePlanRestriction("advanced_recovery");
+  const capacityFeature = isSandboxEnv && ["free","flex"].includes(currentPlan.id) && endpoints.length >= currentPlan.destinationLimit
+    ? (currentPlan.id === "free" ? "destination_capacity" : "team_destination_capacity") : null;
+  const sweepsLocked = usePlanRestriction("scheduled_replay", false);
   const [testDestination, setTestDestination] = useState(null);
   const [mtlsDestination, setMTLSDestination] = useState(null);
   const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
@@ -39,7 +45,7 @@ export function DestinationsSection({
                       </p>
                     </div>
                     <button
-                      disabled={!canDestination("create")}
+                      disabled={!canDestination("create") || !!capacityFeature}
                       onClick={() => setShowAddDestModal(true)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                     >
@@ -61,7 +67,7 @@ export function DestinationsSection({
                       </p>
                       <button
                         type="button"
-                        disabled={!canDestination("create")}
+                        disabled={!canDestination("create") || !!capacityFeature}
                         onClick={() => setShowAddDestModal(true)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer mt-1"
                       >
@@ -70,6 +76,8 @@ export function DestinationsSection({
                       </button>
                     </div>
                   )}
+
+                  {capacityFeature && <PlanUpgradeNotice feature={capacityFeature} />}
 
                   <div className="space-y-3">
                     {endpoints.map((ep) => {
@@ -82,6 +90,22 @@ export function DestinationsSection({
                         mode: "on-recovery",
                         maxAttempts: 5,
                         windowHours: 24,
+                      };
+                      const policyKey = activeProjectId + ":" + ep.id;
+                      const policyDraft = live ? policyDrafts[policyKey] : undefined;
+                      const selectedMode = policyDraft?.mode ?? autoPolicy.mode;
+                      const selectedCap = policyDraft?.maxAttempts ?? autoPolicy.maxAttempts;
+                      const updatePolicy = (patch) => {
+                        if (!live) return handleUpdateEndpointAutoReplay(ep.id, patch);
+                        if (!autoPolicy.configurable || !canDestination("edit")) return;
+                        const next = {mode:selectedMode,maxAttempts:selectedCap,...patch};
+                        if (!autoPolicy.availableModes.includes(next.mode) || !Number.isSafeInteger(next.maxAttempts) ||
+                            next.maxAttempts < 1 || next.maxAttempts > autoPolicy.planMaxAttempts) {
+                          setPolicyDrafts(prev => ({...prev,[policyKey]:next}));
+                          return;
+                        }
+                        setPolicyDrafts(prev => {const copy={...prev};delete copy[policyKey];return copy;});
+                        handleUpdateEndpointAutoReplay(ep.id, next);
                       };
                       return (
                         <div
@@ -98,9 +122,8 @@ export function DestinationsSection({
                                 <StatusPill status={ep.circuitState} />
                                 <StatusPill
                                   status={
-                                    autoPolicy.enabled
-                                      ? "Auto-Replay ON"
-                                      : "Manual Only"
+                                    live ? (autoPolicy.status ?? "Auto-Replay Unavailable")
+                                      : autoPolicy.enabled ? "Auto-Replay ON" : "Manual Only"
                                   }
                                 />
                               </div>
@@ -110,7 +133,7 @@ export function DestinationsSection({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2">
-                              {live && canDestination("mtls") && (
+                              {live && ep.transport === "http" && canDestination("mtls") && (
                                 <button type="button" className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-xs"
                                   aria-label={"Client certificate " + ep.name}
                                   onClick={() => setMTLSDestination({id:ep.id,name:ep.name,projectId:activeProjectId})}>
@@ -213,7 +236,7 @@ export function DestinationsSection({
                                 Rate & Concurrency
                               </span>
                               <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {ep.rateLimit} • {ep.concurrency}
+                                {recoveryMetricsLocked ? "—" : ep.rateLimit} • {recoveryMetricsLocked ? "—" : ep.concurrency}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
@@ -221,13 +244,13 @@ export function DestinationsSection({
                                 Queue / Oldest Age
                               </span>
                               <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {formatQueueDepth(ep.queueDepth)} • {ep.oldestPending}
+                                {recoveryMetricsLocked ? "—" : formatQueueDepth(ep.queueDepth)} • {recoveryMetricsLocked ? "—" : ep.oldestPending}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
                               <div className="min-w-0">
                                 <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                                  HMAC Signing Secret
+                                  {ep.signingProtocol === "standard_webhooks" ? "Standard Webhooks Signing Secret" : "HMAC Signing Secret"}
                                 </span>
                                 <span
                                   data-testid={
@@ -297,6 +320,8 @@ export function DestinationsSection({
                             </div>
                           </div>
 
+                          <PlanUpgradeNotice feature="advanced_recovery" />
+
                           {/* Optional Per-Destination Auto-Replay Policy Strip */}
                           <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 text-xs">
                             <div className="flex items-center gap-2.5">
@@ -333,27 +358,32 @@ export function DestinationsSection({
                                   ? ep.autoReplayAvailable ||
                                     autoPolicy.enabled
                                   : replayAccess.automatic)
-                                  ? "Auto-Replay: Flex / Team"
+                                  ? (live && autoPolicy.included !== false ? "Auto-Replay: Unavailable" : "Auto-Replay: Flex / Team")
                                   : autoPolicy.enabled
                                     ? "Auto-Replay: Enabled"
                                     : "Auto-Replay: Off (Opt-in)"}
                               </button>
                               <span className="text-zinc-400">
-                                {autoPolicy.enabled
-                                  ? "Automatically drains DLQ with zero duplicate credit charges"
-                                  : "Strict idempotency mode — failed events wait for manual replay"}
+                                {live
+                                  ? !autoPolicy.policyKnown ? "Recovery policy unavailable"
+                                    : autoPolicy.effective ? `Eligible HTTP 5xx failures • ${autoPolicy.windowHours}h recovery window`
+                                    : autoPolicy.status === "Manual Only" ? "Automatic replay is not active"
+                                    : autoPolicy.status
+                                  : autoPolicy.enabled
+                                    ? "Automatically drains DLQ with zero duplicate credit charges"
+                                    : "Strict idempotency mode — failed events wait for manual replay"}
                               </span>
                             </div>
 
-                            {autoPolicy.enabled && (
+                            {(autoPolicy.enabled || (live && autoPolicy.policyKnown && autoPolicy.mode)) && (
                               <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                                 <select
-                                  disabled={live}
-                                  value={autoPolicy.mode}
+                                  aria-label="Auto-Replay trigger"
+                                  disabled={live && (!autoPolicy.configurable || !canDestination("edit"))}
+                                  value={selectedMode}
                                   onChange={(e) => {
-                                    handleUpdateEndpointAutoReplay(ep.id, {
-                                      mode: e.target.value,
-                                    });
+                                    updatePolicy({mode: e.target.value});
+                                    if (live) return;
                                     triggerToast(
                                       "Auto-Replay Trigger Updated",
                                       `Updated trigger strategy for ${ep.name}.`,
@@ -361,41 +391,65 @@ export function DestinationsSection({
                                   }}
                                   className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-200 cursor-pointer"
                                 >
-                                  {live && (
-                                    <option value="">Trigger: —</option>
+                                  {live ? (
+                                    <>
+                                      {!autoPolicy.availableModes?.includes(autoPolicy.mode) &&
+                                        <option value={autoPolicy.mode} disabled={autoPolicy.configurable}>
+                                          {autoPolicy.mode === "on-recovery" ? "Trigger: Successful Delivery" :
+                                            autoPolicy.mode === "scheduled" ? "Trigger: Scheduled Backoff Sweeps" : "Trigger: —"}
+                                        </option>}
+                                      {autoPolicy.availableModes?.map(mode => <option key={mode} value={mode}>
+                                        {mode === "scheduled" ? "Trigger: Scheduled Backoff Sweeps" : "Trigger: Successful Delivery"}
+                                      </option>)}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <option value="on-recovery">Trigger: When Endpoint Recovers</option>
+                                      <option value="scheduled">Trigger: Scheduled Backoff Sweeps</option>
+                                    </>
                                   )}
-                                  <option value="on-recovery">
-                                    Trigger: When Endpoint Recovers
-                                  </option>
-                                  <option value="scheduled">
-                                    Trigger: Scheduled Backoff Sweeps
-                                  </option>
                                 </select>
 
                                 <select
-                                  disabled={live}
-                                  value={autoPolicy.maxAttempts}
+                                  aria-label="Auto-Replay cap"
+                                  disabled={live && (!autoPolicy.configurable || !canDestination("edit"))}
+                                  value={selectedCap}
                                   onChange={(e) =>
-                                    handleUpdateEndpointAutoReplay(ep.id, {
-                                      maxAttempts: Number(e.target.value),
-                                    })
+                                    updatePolicy({maxAttempts: Number(e.target.value)})
                                   }
                                   className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-300 cursor-pointer"
                                 >
-                                  {live && <option value="">Cap: —</option>}
-                                  <option value={3}>Cap: 3 replays</option>
-                                  <option value={5}>Cap: 5 replays</option>
-                                  <option value={10}>Cap: 10 replays</option>
+                                  {live ? (
+                                    <>
+                                      {(!autoPolicy.configurable || autoPolicy.maxAttempts > autoPolicy.planMaxAttempts) &&
+                                        <option value={autoPolicy.maxAttempts} disabled={autoPolicy.configurable}>
+                                          {typeof autoPolicy.maxAttempts === "number"
+                                            ? `Cap: ${autoPolicy.maxAttempts} replay${autoPolicy.maxAttempts === 1 ? "" : "s"}`
+                                            : "Cap: —"}
+                                        </option>}
+                                      {autoPolicy.configurable && Array.from({length:autoPolicy.planMaxAttempts}, (_,i) => i+1)
+                                        .map(cap => <option key={cap} value={cap}>{`Cap: ${cap} replay${cap === 1 ? "" : "s"}`}</option>)}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <option value={3}>Cap: 3 replays</option>
+                                      <option value={5}>Cap: 5 replays</option>
+                                      <option value={10}>Cap: 10 replays</option>
+                                    </>
+                                  )}
                                 </select>
+                                {live && policyDraft && <span className="text-amber-300" role="status">Unsaved policy: choose a permitted trigger and cap.</span>}
                               </div>
                             )}
                           </div>
+                          <PlanUpgradeNotice feature="automatic_replay" included={live ? autoPolicy.included : undefined} />
+                          {sweepsLocked && live && autoPolicy.configurable && <PlanUpgradeNotice feature="scheduled_replay" included={false} />}
                         </div>
                       );
                     })}
                   </div>
                   {live && mtlsDestination && mtlsDestination.projectId === activeProjectId && canDestination("mtls") &&
-                    endpoints.some(ep => ep.id === mtlsDestination.id) &&
+                    endpoints.some(ep => ep.id === mtlsDestination.id && ep.transport === "http") &&
                     <DestinationMTLS key={mtlsDestination.projectId+":"+mtlsDestination.id}
                       projectId={mtlsDestination.projectId} destinationId={mtlsDestination.id}
                       destinationName={mtlsDestination.name} onClose={()=>setMTLSDestination(null)} />}
