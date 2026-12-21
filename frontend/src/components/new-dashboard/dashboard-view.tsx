@@ -434,7 +434,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
               onClick={() => setActiveNav("test-studio")}
               aria-label="Send Test Event"
               title="Send Test Event"
-              className="hs-toolbar-control rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 transition-colors cursor-pointer"
+              className="hs-toolbar-control rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 transition-colors cursor-pointer"
             >
               <Send className="w-4 h-4" aria-hidden="true" />
               <span className="hs-toolbar-send-label">Send Test Event</span>
@@ -527,7 +527,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                       type="button"
                       disabled={live && !canCreateLive}
                       onClick={() => setShowCreateProjectModal(true)}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
                       Create First Project

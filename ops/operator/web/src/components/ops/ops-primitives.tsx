@@ -7,7 +7,7 @@ export type Tone = "default" | "indigo" | "emerald" | "amber" | "rose";
 
 export const TONE_CLASSES: Record<Tone, string> = {
   default: "border-zinc-700/80 bg-zinc-800/80 text-zinc-200",
-  indigo: "border-indigo-500/35 bg-indigo-500/15 text-indigo-200",
+  indigo: "border-indigo-500/35 bg-indigo-500/15 text-orange-200",
   emerald: "border-emerald-500/30 bg-emerald-500/12 text-emerald-300",
   amber: "border-amber-500/30 bg-amber-500/12 text-amber-300",
   rose: "border-rose-500/35 bg-rose-500/12 text-rose-300",

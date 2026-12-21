@@ -8,7 +8,7 @@ const root='/api/dashboard/live';
 const card='rounded-xl bg-[#111113] border border-zinc-800 p-4 space-y-3';
 const field='w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
 const btn='rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 disabled:opacity-50';
-const primary='rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white disabled:opacity-50';
+const primary='rounded-lg bg-indigo-500 px-3 py-2 text-xs text-white disabled:opacity-50';
 export function ReferenceRouting({projectId,request}){
  const now=useCurrentTime();
  const [snapshot,setSnapshot]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[stale,setStale]=useState(false);

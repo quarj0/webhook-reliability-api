@@ -147,7 +147,7 @@ export function CompactSelect({ label, value, onChange, groups }: {
       </button>
       {open && (
         <div ref={list} id={id} role="listbox" aria-label={label} tabIndex={-1} onKeyDown={onListKey}
-          className="fixed z-[60] max-h-48 overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-zinc-700 bg-[#18181b] p-1 shadow-lg"
+          className="fixed z-60 max-h-48 overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-zinc-700 bg-[#18181b] p-1 shadow-lg"
         >
           {groups.map(group => (
             <div key={group.label ?? ''} role={group.label ? 'group' : 'presentation'} aria-label={group.label}>

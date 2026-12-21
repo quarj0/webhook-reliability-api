@@ -1,379 +1,392 @@
-import type { Metadata } from "next";
-import { publicMetadata, siteDescription } from "@/lib/public-metadata";
-import { PricingPlans } from "@/components/pricing-plans";
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  ShieldCheck,
+  RotateCcw,
+  Terminal,
+  CheckCircle2,
+  ExternalLink,
+} from "lucide-react";
+
 import { PublicShell } from "@/components/public-shell";
-import { ProductStructuredData } from "@/components/product-structured-data";
-import { AcquisitionCode } from "@/components/acquisition-code";
-import { AcquisitionHome } from "@/components/acquisition-home";
-import { LiveDeliveryFlow } from "@/components/live-delivery-flow";
-import { SourceMarquee } from "@/components/source-marquee";
-import { sendExample } from "@/lib/acquisition";
 
-export const metadata: Metadata = publicMetadata(
-  "Reliable Webhook Infrastructure",
-  siteDescription,
-  "/",
-);
+const CODE_SNIPPETS = {
+  curl: `curl -X POST 'https://api.hookstride.com/api/v1/events/' \\
+  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
+  -H 'Content-Type: application/json' \\
+  -H 'Idempotency-Key: order-1042-paid' \\
+  -d '{
+    "endpoint": "DESTINATION_UUID",
+    "event_type": "order.paid",
+    "payload": { "order_id": "1042", "amount": 4900, "currency": "usd" }
+  }'`,
+  cli: `# Install CLI and forward live webhooks to localhost
+hookstride listen --forward-to http://localhost:3000/api/webhooks
 
-export default function HomePage() {
+# Dispatch a signed synthetic event
+hookstride events send \\
+  --type order.paid \\
+  --destination ep_orders_prod \\
+  --data '{"order_id":"1042","status":"paid"}'`,
+  verify: `import crypto from "crypto";
+
+export function verifyHookstrideSignature(rawBody: string, header: string, secret: string) {
+  const [tPart, v1Part] = header.split(",");
+  const timestamp = tPart?.replace("t=", "");
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(\`\${timestamp}.\${rawBody}\`)
+    .digest("hex");
+
+  return crypto.timingSafeEqual(
+    Buffer.from(v1Part?.replace("v1=", "") ?? "", "hex"),
+    Buffer.from(expected, "hex")
+  );
+}`,
+};
+
+const LIFECYCLE_STAGES = [
+  {
+    id: "accepted",
+    label: "1. Accepted",
+    status: "202 Accepted",
+    color: "text-orange-400 border-orange-500/40 bg-orange-500/10",
+    title: "Durable Intake & Idempotency",
+    detail:
+      "Events are persisted transactionally before any delivery attempt. Duplicate Idempotency-Keys are safely absorbed without double-billing or duplicate forwarding.",
+    meta: "HMAC-SHA256 verified • Raw body preserved",
+  },
+  {
+    id: "queued",
+    label: "2. Queued",
+    status: "Async Worker",
+    color: "text-sky-400 border-sky-500/40 bg-sky-500/10",
+    title: "Isolated Multi-Tenant Routing",
+    detail:
+      "Rate-limited per destination with concurrency permits and circuit breakers so one slow customer endpoint never blocks the rest of your traffic.",
+    meta: "Fan-out ready • JSON envelope or passthrough",
+  },
+  {
+    id: "retrying",
+    label: "3. Retrying",
+    status: "HTTP 429 / 503",
+    color: "text-amber-300 border-amber-500/40 bg-amber-500/10",
+    title: "Smart Backoff & Retry-After",
+    detail:
+      "Transient network drops, 429 throttling, and 5xx outages trigger automatic exponential backoff while honoring downstream Retry-After headers.",
+    meta: "Zero extra event charge for automatic retries",
+  },
+  {
+    id: "dlq",
+    label: "4. DLQ / Replay",
+    status: "Recovered",
+    color: "text-emerald-400 border-emerald-500/40 bg-emerald-500/10",
+    title: "One-Click or Auto-Replay",
+    detail:
+      "Exhausted events land in the Dead Letter Queue with full attempt logs and headers. Replay individually, in bulk, or opt into automatic recovery sweeps.",
+    meta: "7–90 day retained history depending on plan",
+  },
+];
+
+export default function HookstrideHomePage() {
+  const [activeTab, setActiveTab] = useState<"curl" | "cli" | "verify">("curl");
+  const [copied, setCopied] = useState(false);
+  const [activeStageId, setActiveStageId] = useState("accepted");
+
+  const activeStage =
+    LIFECYCLE_STAGES.find((s) => s.id === activeStageId) ?? LIFECYCLE_STAGES[0];
+
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(CODE_SNIPPETS[activeTab]);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
   return (
     <PublicShell>
-      <ProductStructuredData />
-      <main id="main">
-        <section className="hero">
-          <div className="container hero-grid">
-            <div className="hero-copy">
-              <span className="eyebrow">
-                <span className="signal" aria-hidden="true"></span>{" "}
-                BIDIRECTIONAL WEBHOOK INFRASTRUCTURE
+      {/* Navigation */}
+
+      <main className="mx-auto max-w-6xl px-4 sm:px-6">
+        {/* Hero Section */}
+        <section className="grid grid-cols-1 items-center gap-10 py-16 lg:grid-cols-12 lg:py-24">
+          <div className="space-y-6 lg:col-span-6">
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              50,000 free events / month • Prepaid, zero surprise overages
+            </div>
+
+            <h1 className="text-4xl font-bold tracking-tight text-zinc-50 sm:text-5xl">
+              Webhook infrastructure for{" "}
+              <span className="text-orange-400">both directions.</span>
+            </h1>
+
+            <p className="max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
+              Send signed outbound events, verify incoming webhooks from Stripe,
+              Paystack, and GitHub, and recover failed deliveries with automatic
+              retries and DLQ replay—without running your own queue workers.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-5 py-2.5 text-sm font-medium text-white shadow-sm shadow-indigo-500/20 hover:bg-orange-400"
+              >
+                Start building free
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+              <Link
+                href="/docs"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-[#111113] px-5 py-2.5 text-sm font-medium text-zinc-200 hover:bg-zinc-900"
+              >
+                Explore docs
+                <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+              </Link>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 font-mono text-[11px] text-zinc-500">
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                HMAC-SHA256 signing
               </span>
-              <h1>
-                Webhook infrastructure
-                <br />
-                <em>for both directions.</em>
-              </h1>
-              <p>
-                Choose from a catalog of 100+ native incoming webhook sources or send
-                signed outbound events with automatic retries and replay. Start
-                with 50,000 free events every month.
-              </p>
-              <div className="hero-buttons">
-                <a className="button button-dark" href="/login">
-                  Get started for free <span aria-hidden="true">→</span>
-                </a>
-                <a className="button button-outline" href="/docs">
-                  Explore documentation <span aria-hidden="true">↗</span>
-                </a>
-              </div>
-              <div className="hero-points">
-                <span>✓ HMAC signatures</span>
-                <span>✓ Automatic retries</span>
-                <span>✓ Incoming and outgoing webhooks</span>
-              </div>
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                Idempotent intake
+              </span>
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                CLI local forwarding
+              </span>
             </div>
-            <LiveDeliveryFlow />
+          </div>
+
+          {/* Interactive Code Switcher */}
+          <div className="overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#111113] shadow-2xl lg:col-span-6">
+            <div className="flex items-center justify-between border-b border-zinc-800/90 bg-[#0c0c0e] px-3 py-2">
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: "curl", label: "cURL" },
+                    { id: "cli", label: "Hookstride CLI" },
+                    { id: "verify", label: "Verify (Node)" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      setCopied(false);
+                    }}
+                    className={`rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer ${
+                      activeTab === tab.id
+                        ? "bg-orange-500/20 text-orange-300 border border-orange-500/30"
+                        : "text-zinc-500 hover:text-zinc-200"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-400" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    Copy
+                  </>
+                )}
+              </button>
+            </div>
+            <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-300">
+              <code>{CODE_SNIPPETS[activeTab]}</code>
+            </pre>
           </div>
         </section>
 
-        <SourceMarquee />
-
+        {/* Interactive Delivery Lifecycle */}
         <section
-          className="section acq-delivery-section"
-          aria-labelledby="delivery-flow-heading"
+          id="lifecycle"
+          className="space-y-6 border-t border-zinc-800/80 py-16"
         >
-          <div className="container acq-delivery-grid">
-            <div className="section-intro">
-              <span className="eyebrow">QUICKSTART</span>
-              <h2 id="delivery-flow-heading">
-                Send your first signed event in seconds.
-              </h2>
-              <p>
-                Submit an event over HTTPS with an idempotency key. Hookstride
-                persists it, signs each delivery with HMAC-SHA256, and tracks
-                every attempt automatically.
+          <div className="max-w-2xl space-y-2">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
+              Delivery Lifecycle
+            </span>
+            <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">
+              From accepted event to recovered delivery.
+            </h2>
+            <p className="text-sm text-zinc-400">
+              Click any stage to inspect how Hookstride guarantees durability,
+              handles receiver failures, and gives you full replay control.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {LIFECYCLE_STAGES.map((stage) => {
+              const selected = stage.id === activeStageId;
+              return (
+                <button
+                  key={stage.id}
+                  type="button"
+                  onClick={() => setActiveStageId(stage.id)}
+                  className={`rounded-xl border p-4 text-left transition-all cursor-pointer ${
+                    selected
+                      ? "border-indigo-500/60 bg-[#141418] shadow-lg"
+                      : "border-zinc-800/90 bg-[#111113] hover:border-zinc-700"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-zinc-100">
+                      {stage.label}
+                    </span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${stage.color}`}
+                    >
+                      {stage.status}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs text-zinc-400">{stage.title}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="rounded-xl border border-zinc-800/90 bg-[#111113] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <h3 className="text-sm font-semibold text-zinc-100">
+                {activeStage.title}
+              </h3>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                {activeStage.detail}
               </p>
-              <a className="text-link" href="/how-it-works">
-                Explore the delivery lifecycle →
-              </a>
             </div>
-            <AcquisitionCode
-              label="Send your first event · cURL"
-              code={sendExample(
-                "order.paid",
-                { order_id: "1042", status: "paid" },
-                "order-1042-paid",
-              )}
-            />
+            <span className="shrink-0 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-[11px] text-zinc-300">
+              {activeStage.meta}
+            </span>
           </div>
         </section>
 
-        <section className="section" id="getting-started">
-          <div className="container">
-            <div className="section-intro">
-              <span className="eyebrow">FROM EVENT TO DELIVERY</span>
-              <h2>Connect your applications with confidence.</h2>
-              <p>
-                Send events from your backend or connect available providers from a
-                catalog of 100+ native sources. Manage how events reach your services from
-                one delivery layer, without coupling your application to
-                downstream availability.
-              </p>
-            </div>
-            <div className="intro-cards">
-              <article>
-                <span className="eyebrow">DELIVER TO YOUR APPLICATIONS</span>
-                <h3>Connect your destinations</h3>
-                <p>
-                  Bring your existing HTTPS receivers and manage where your
-                  events go. Each destination receives verifiable requests.
-                  Where enabled, choose a{" "}
-                  <a href="/integrations#payload-formats">
-                    destination payload format
-                  </a>
-                  : an envelope, original JSON, or selected fields.
-                </p>
-                <a className="text-link" href="/docs#receive-webhooks">
-                  Build your receiver →
-                </a>
-              </article>
-              <article>
-                <span className="eyebrow">FROM YOUR OWN BACKEND</span>
-                <h3>Send an event</h3>
-                <p>
-                  Submit events through the API or CLI, then manage their
-                  delivery independently of your application workflow.
-                </p>
-                <a className="text-link" href="/docs#quickstart">
-                  Send your first event →
-                </a>
-              </article>
-            </div>
-            <p className="intro-more">
-              <strong>100+ native incoming sources in our catalog.</strong> Verify and route
-              webhooks across payments, commerce, developer tools, messaging,
-              identity, and productivity, plus compatible custom HMAC senders.
-              Availability depends on your project.{" "}
-              <a className="text-link" href="/login">
-                Sign in to browse the full catalog →
-              </a>
-            </p>
-          </div>
-        </section>
-        <section className="section product-intro" id="about">
-          <div className="container">
-            <div className="section-intro">
-              <span className="eyebrow">BUILT FOR DEVELOPERS</span>
-              <h2>Infrastructure that works behind the scenes.</h2>
-              <p>
-                Keep event transport separate from your business logic, with a
-                managed layer for moving events between independent services.
-              </p>
-            </div>
-            <div className="intro-cards">
-              <article>
-                <span className="eyebrow">01 / DECOUPLE</span>
-                <h3>Independent services</h3>
-                <p>
-                  Submit an event without waiting for another service to finish
-                  processing it.
-                </p>
-              </article>
-              <article>
-                <span className="eyebrow">02 / RECOVER</span>
-                <h3>Built for real-world failures</h3>
-                <p>
-                  Handle eligible delivery failures without maintaining your own
-                  retry schedules or recovery tooling.
-                </p>
-              </article>
-              <article>
-                <span className="eyebrow">03 / CONTROL</span>
-                <h3>Keep ownership of your logic</h3>
-                <p>
-                  Your services define and process business events. Hookstride
-                  manages transport between them.
-                </p>
-              </article>
-            </div>
-            <p className="intro-more">
-              <a className="text-link" href="/how-it-works">
-                See the event journey and application examples →
-              </a>{" "}
-              <a className="text-link" href="/docs#receive-webhooks">
-                Learn to build a receiving endpoint →
-              </a>
-            </p>
-          </div>
-        </section>
-        <section className="section" id="use-cases">
-          <div className="container">
-            <div className="section-intro">
-              <span className="eyebrow">BUILT FOR YOUR APPLICATIONS</span>
-              <h2>One delivery layer. Many applications.</h2>
-              <p>
-                From customer activity to business operations, connect the
-                services that need to respond to your events, regardless of your
-                application framework.
-              </p>
-            </div>
-            <div className="feature-grid">
-              <article className="feature">
-                <span className="feature-symbol">01 /</span>
-                <h3>Messaging &amp; notifications</h3>
-                <p>
-                  <code>message.created</code> can notify a separate push or
-                  email service after a chat message is saved.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">02 /</span>
-                <h3>Bookings &amp; logistics</h3>
-                <p>
-                  <code>booking.confirmed</code> can notify fulfillment,
-                  scheduling or delivery services.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">03 /</span>
-                <h3>SaaS &amp; team workflows</h3>
-                <p>
-                  <code>task.updated</code> can inform integrations, audit
-                  services, or automated workflows.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">04 /</span>
-                <h3>Commerce &amp; fintech</h3>
-                <p>
-                  <code>order.paid</code> or <code>transfer.completed</code> can
-                  inform downstream applications after the source verifies the
-                  action.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">05 /</span>
-                <h3>Identity &amp; approvals</h3>
-                <p>
-                  <code>verification.completed</code> can inform a business
-                  application when its verification workflow reaches a decision.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">06 /</span>
-                <h3>Devices &amp; operations</h3>
-                <p>
-                  <code>device.alert</code> can trigger an operations workflow
-                  or incident notification service.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">07 /</span>
-                <h3>Data &amp; synchronization</h3>
-                <p>
-                  <code>record.updated</code> can notify search indexes,
-                  reporting systems or data pipelines when application data
-                  changes.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">08 /</span>
-                <h3>Education &amp; learning</h3>
-                <p>
-                  <code>course.completed</code> can notify certificate services,
-                  learning records or student portals when a learner completes a
-                  course.
-                </p>
-              </article>
-            </div>
-          </div>
-        </section>
-        <section className="section" id="features">
-          <div className="container">
-            <div className="section-intro">
-              <span className="eyebrow">THE INFRASTRUCTURE LAYER</span>
-              <h2>Engineered for dependable delivery.</h2>
-              <p>
-                A managed foundation for secure event intake, distribution and
-                recovery across your applications.
-              </p>
-            </div>
-            <div className="feature-grid">
-              <article className="feature">
-                <span className="feature-symbol">01 /</span>
-                <h3>Durable event processing</h3>
-                <p>
-                  Events are persisted before asynchronous delivery, with
-                  idempotency keys to prevent duplicate submissions.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">02 /</span>
-                <h3>Delivery resilience</h3>
-                <p>
-                  Recover from eligible network and destination failures, with
-                  independent delivery attempts and replay when needed.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">03 /</span>
-                <h3>Secure communication</h3>
-                <p>
-                  Verify supported incoming signatures and deliver
-                  authenticated webhook requests to your receivers.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">04 /</span>
-                <h3>Operational visibility</h3>
-                <p>
-                  Manage projects, access, usage and delivery health from one
-                  workspace.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">05 /</span>
-                <h3>Event routing and distribution</h3>
-                <p>
-                  Route verified incoming events by configured rules or send
-                  application events to multiple destinations with fan-out.
-                </p>
-              </article>
-              <article className="feature">
-                <span className="feature-symbol">06 /</span>
-                <h3>Developer-first integration</h3>
-                <p>
-                  Work with the API, CLI and dashboard to connect and manage
-                  your services using the tools that fit your workflow.
-                </p>
-              </article>
-            </div>
-          </div>
-        </section>
-        <section className="section steps-section" id="how-it-works">
-          <div className="container">
-            <div className="section-intro">
-              <span className="eyebrow">GET STARTED</span>
-              <h2>From event to endpoint, in three steps.</h2>
-              <p>
-                Connect your services with a simple API or CLI workflow.{" "}
-                <a className="text-link" href="/docs#receive-webhooks">
-                  See receiver examples →
-                </a>
-              </p>
-            </div>
-            <div className="steps-grid">
-              <div>
-                <span className="step-num">01</span>
-                <h3>Create your workspace</h3>
-                <p>Verify your email and set up a project.</p>
-              </div>
-              <div>
-                <span className="step-num">02</span>
-                <h3>Connect a destination</h3>
-                <p>Add the HTTPS endpoint that receives your events.</p>
-              </div>
-              <div>
-                <span className="step-num">03</span>
-                <h3>Send an event</h3>
-                <p>
-                  Use the API and inspect delivery attempts in the dashboard.
+        {/* Three Focused Pillars (Replaces repetitive 01-06 blocks) */}
+        <section className="grid grid-cols-1 gap-4 border-t border-zinc-800/80 py-16 md:grid-cols-3">
+          {[
+            {
+              icon: ShieldCheck,
+              title: "Inbound Gateway & Verification",
+              desc: "Verify raw payloads from Stripe, Paystack, GitHub, and custom HMAC senders before routing matching events to one or more services.",
+            },
+            {
+              icon: RotateCcw,
+              title: "Built-In Resilience & Replay",
+              desc: "Automatic exponential backoff, circuit breakers, DLQ retention, and optional per-destination Auto-Replay when endpoints recover.",
+            },
+            {
+              icon: Terminal,
+              title: "Developer-First Tooling",
+              desc: "Project-scoped hashed API keys with one-time secret reveal, rotation, CLI JSON output, and local webhook forwarding.",
+            },
+          ].map((pillar) => {
+            const Icon = pillar.icon;
+            return (
+              <div
+                key={pillar.title}
+                className="space-y-3 rounded-xl border border-zinc-800/90 bg-[#111113] p-5"
+              >
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-500/25 bg-orange-500/10 text-orange-400">
+                  <Icon className="h-4 w-4" />
+                </div>
+                <h3 className="text-sm font-semibold text-zinc-100">
+                  {pillar.title}
+                </h3>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  {pillar.desc}
                 </p>
               </div>
-            </div>
-          </div>
+            );
+          })}
         </section>
-        <AcquisitionHome />
-        <PricingPlans />
-        <section className="cta-section">
-          <div className="container cta-inner">
-            <div>
-              <span className="eyebrow">READY WHEN YOU ARE</span>
-              <h2>Build what matters. Leave delivery to us.</h2>
+
+        {/* Compact Pricing Preview */}
+        <section className="space-y-6 border-t border-zinc-800/80 py-16">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="space-y-1">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
+                Prepaid Pricing
+              </span>
+              <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">
+                No postpaid overage surprises.
+              </h2>
             </div>
-            <a className="button button-light" href="/login">
-              Start building <span aria-hidden="true">→</span>
-            </a>
+            <Link
+              href="/pricing"
+              className="inline-flex items-center gap-1 font-mono text-xs text-orange-400 hover:text-orange-300"
+            >
+              Open full pricing &amp; calculator
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {[
+              {
+                name: "Free",
+                price: "$0",
+                sub: "50,000 events / month",
+                note: "1 project • 3 destinations • 7-day history",
+              },
+              {
+                name: "Flex",
+                price: "$2.99",
+                sub: "per 25,000 prepaid credits",
+                note: "Credits never expire • 3 projects • 30-day history",
+                highlight: true,
+              },
+              {
+                name: "Team",
+                price: "$16.99",
+                sub: "250,000 events / 30 days",
+                note: "10 projects • 25 destinations • 90-day history",
+              },
+            ].map((tier) => (
+              <div
+                key={tier.name}
+                className={`rounded-xl border p-5 space-y-2 ${
+                  tier.highlight
+                    ? "border-orange-500/50 bg-[#141418]"
+                    : "border-zinc-800/90 bg-[#111113]"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-zinc-100">
+                    {tier.name}
+                  </span>
+                  {tier.highlight && (
+                    <span className="rounded bg-orange-500/15 px-2 py-0.5 font-mono text-[10px] text-orange-300">
+                      Pay as you go
+                    </span>
+                  )}
+                </div>
+                <div className="font-mono text-2xl font-bold text-zinc-50">
+                  {tier.price}
+                </div>
+                <p className="font-mono text-xs text-emerald-400">{tier.sub}</p>
+                <p className="pt-1 text-xs text-zinc-500">{tier.note}</p>
+              </div>
+            ))}
+          </div>
+         
         </section>
       </main>
     </PublicShell>

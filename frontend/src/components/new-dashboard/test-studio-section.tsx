@@ -80,7 +80,7 @@ export function TestStudioSection({
 
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 Dispatch Signed Test Event

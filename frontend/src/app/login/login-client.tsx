@@ -1,13 +1,13 @@
 "use client";
 
+import "./hs-auth.css";
 import toast from "react-hot-toast";
 
 import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
 import { pastedVerification } from "@/lib/pasted-verification";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight } from "lucide-react";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { ArrowRight, Shield } from "lucide-react";
 import {
   signInDestination,
   supportTicketDestination,
@@ -22,6 +22,8 @@ type VerifyResponse = {
 };
 const legacyUrl = process.env.NEXT_PUBLIC_LEGACY_DASHBOARD_URL || "/";
 const googleLoginUrl = "/api/auth/google/start";
+// Replace with your actual SP-initiated SAML route if different.
+const samlStartUrl = "/api/auth/saml/start";
 
 function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   const router = useRouter();
@@ -38,6 +40,8 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   const [step, setStep] = useState<"email" | "verify">("email");
   const [email, setEmail] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
+  const [ssoOpen, setSsoOpen] = useState(false);
+  const [ssoSlug, setSsoSlug] = useState("");
   const [challenge, setChallenge] = useState("");
   const [digits, setDigits] = useState(() => Array<string>(8).fill(""));
 
@@ -122,19 +126,31 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
     }
   }
 
+  function startSamlSso(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const slug = ssoSlug.trim().toLowerCase();
+    if (!slug) {
+      toast.error("Enter your organization or IdP connection slug.");
+      return;
+    }
+    const query = new URLSearchParams({ org: slug });
+    if (ticketDestination) query.set("next", ticketDestination);
+    router.push(`${samlStartUrl}?${query.toString()}`);
+  }
+
   function focusDigit(index: number) {
     const input = digitInputs.current[index];
     input?.focus();
     input?.select();
   }
 
-  function updateDigits(next: string[], fromPaste = false) {
+  function updateDigits(nextDigits: string[], fromPaste = false) {
     if (submitting.current || verificationFinished.current) return;
-    if (next.some((value, index) => value !== digitValues.current[index])) {
-      digitValues.current = next;
-      verificationValue.current = next.every(Boolean) ? next.join("") : "";
+    if (nextDigits.some((value, index) => value !== digitValues.current[index])) {
+      digitValues.current = nextDigits;
+      verificationValue.current = nextDigits.every(Boolean) ? nextDigits.join("") : "";
       lastVerificationAttempt.current = null;
-      setDigits(next);
+      setDigits(nextDigits);
     }
     const current = verificationValue.current;
     if (fromPaste || /^[0-9]{8}$/.test(current)) void submit(null, current);
@@ -142,88 +158,96 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
 
   function editDigit(index: number, value: string) {
     const characters = value.toUpperCase().replace(/[^0-9A-Z]/g, "");
-    const next = [...digitValues.current];
+    const nextDigits = [...digitValues.current];
     if (characters.length === 8) {
-      // Some devices put a whole one-time code into the first input.
       updateDigits(characters.split(""), true);
       return;
     }
-    next[index] = characters.at(-1) ?? "";
-    updateDigits(next);
+    nextDigits[index] = characters.at(-1) ?? "";
+    updateDigits(nextDigits);
     if (characters && index < 7) focusDigit(index + 1);
   }
 
   return (
-    <div className="auth-page">
-      <div className="auth-header">
-        <Link href="/" className="auth-brand">
-          <span className="auth-mark">
-            W<span>.</span>
-          </span>{" "}
-          Hookstride
+    <div className="hs-auth-shell">
+      <header className="hs-auth-topbar">
+        <Link href="/" className="hs-auth-brand">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/mark.svg" alt="" width={30} height={30} className="h-[30px] w-[30px] rounded-lg" />
+          <span>Hookstride<span className="text-[#ff8b65]">.</span></span>
         </Link>
-        <ThemeToggle className="auth-theme-toggle" />
-      </div>
-      <main className="auth-layout">
-        <section className="auth-intro">
-          <div className="eyebrow">RELIABLE EVENT INFRASTRUCTURE</div>
-          <h1>
-            Ship the event.
+      </header>
+
+      <main className="hs-auth-grid">
+        <section>
+          <div className="hs-auth-kicker">Webhook Operations Gate</div>
+          <h1 className="hs-auth-title">
+            Route every event.
             <br />
-            <em>We&apos;ll deliver it.</em>
+            <em>Own every retry.</em>
           </h1>
-          <p>
-            Reliable webhook infrastructure for event-driven applications.
-            Sign in securely without a password.
+          <p className="hs-auth-copy">
+            Authenticate into your Hookstride console via one-time email code,
+            SAML SSO, or Google—with separate control and project key boundaries.
           </p>
-          <div className="auth-points">
-            <span>✓ Verified sign-in</span>
-            <span>✓ Role-based access</span>
-            <span>✓ Managed event delivery</span>
+          <div className="hs-auth-pills">
+            <span>✓ SAML SSO &amp; OTP</span>
+            <span>✓ Scoped control access</span>
+            <span>✓ Replay-ready audit trail</span>
           </div>
         </section>
-        <section className="auth-card">
-          <div className="small-kicker">
-            {signup ? "CREATE YOUR WORKSPACE" : "WELCOME BACK"}
+
+        <section className="hs-auth-panel">
+          <div className="hs-auth-label">
+            {signup ? "PROVISION WORKSPACE" : "CONSOLE ACCESS"}
           </div>
           <h2>
             {step === "verify"
-              ? "Verify your email"
+              ? "Confirm your 8-char code"
               : signup
-                ? "Start sending webhooks"
-                : "Sign in to your workspace"}
+                ? "Launch a Hookstride org"
+                : "Enter your workspace"}
           </h2>
           {step === "verify" && (
-            <p className="subtext">
+            <p className="hs-auth-sub">
               {signup
-                ? `Check ${email.trim()} for a verification code to continue creating your workspace.`
-                : `If you have an account with Hookstride, you'll receive a verification email at ${email.trim()}.`}
+                ? `Sent a one-time code to ${email.trim()} to initialize your workspace.`
+                : `If ${email.trim()} is registered, a verification code is on its way.`}
             </p>
           )}
-          <form onSubmit={submit}>
+
+          <form onSubmit={submit} className="hs-auth-form">
             {step === "email" ? (
               <>
-                <div className="field">
-                  <label htmlFor="auth-email">Email</label>
+                <div>
+                  <label htmlFor="auth-email" className="hs-auth-label">
+                    Work email
+                  </label>
                   <input
                     id="auth-email"
+                    className="hs-auth-input"
                     aria-label="Email address"
                     required
                     type="email"
                     autoComplete="email"
+                    placeholder="oncall@company.com"
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                   />
                 </div>
                 {signup && (
-                  <div className="field">
-                    <label htmlFor="auth-workspace">Workspace name</label>
+                  <div>
+                    <label htmlFor="auth-workspace" className="hs-auth-label">
+                      Organization name
+                    </label>
                     <input
                       id="auth-workspace"
+                      className="hs-auth-input"
                       type="text"
                       required
                       maxLength={120}
                       autoComplete="organization"
+                      placeholder="Acme Checkout"
                       value={workspaceName}
                       onChange={(event) => setWorkspaceName(event.target.value)}
                     />
@@ -231,13 +255,16 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                 )}
               </>
             ) : (
-              <fieldset className="field" style={{ border: 0, padding: 0, minWidth: 0 }}>
-                <legend style={{ marginBottom: 8, padding: 0, fontWeight: 600 }}>Verification code</legend>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(8, minmax(0, 1fr))", gap: "clamp(3px, 1vw, 8px)" }}>
+              <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                <legend className="hs-auth-label">Verification code</legend>
+                <div className="hs-auth-digits">
                   {digits.map((digit, index) => (
                     <input
                       key={index}
-                      ref={(input) => { digitInputs.current[index] = input; }}
+                      ref={(input) => {
+                        digitInputs.current[index] = input;
+                      }}
+                      className="hs-auth-digit"
                       aria-label={`Digit ${index + 1} of 8`}
                       required
                       inputMode="numeric"
@@ -246,7 +273,6 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                       autoComplete={index === 0 ? "one-time-code" : "off"}
                       disabled={busy}
                       value={digit}
-                      style={{ width: "100%", minWidth: 0, textAlign: "center", paddingInline: 0 }}
                       onFocus={(event) => event.currentTarget.select()}
                       onPaste={(event) =>
                         pastedVerification(event, "email", (value) => {
@@ -262,7 +288,11 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                         } else if (event.key === "ArrowRight" && index < 7) {
                           event.preventDefault();
                           focusDigit(index + 1);
-                        } else if (event.key === "Backspace" && !digitValues.current[index] && index > 0) {
+                        } else if (
+                          event.key === "Backspace" &&
+                          !digitValues.current[index] &&
+                          index > 0
+                        ) {
                           event.preventDefault();
                           editDigit(index - 1, "");
                           focusDigit(index - 1);
@@ -275,12 +305,13 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
             )}
 
             {requiresMfa && (
-              <a className="button button-outline" href={legacyUrl}>
+              <a className="hs-auth-oauth" href={legacyUrl}>
                 Complete secure MFA <ArrowRight size={14} />
               </a>
             )}
+
             <button
-              className="primary-action"
+              className="hs-auth-submit"
               disabled={busy}
               type="submit"
               aria-label={
@@ -290,65 +321,95 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
               {busy
                 ? "Working..."
                 : step === "email"
-                  ? "Send verification code"
-                  : "Verify and continue"}
+                  ? "Email me a code"
+                  : "Verify and open console"}
               <span aria-hidden="true">→</span>
             </button>
           </form>
-          {step === "email" && googleEnabled && (
+
+          {step === "email" && (
             <>
-              <div className="auth-divider">or</div>
-              <a className="oauth-button" href={googleHref}>
-                {signup ? "Create account with Google" : "Continue with Google"}
-              </a>
+              <div className="hs-auth-divider">federated &amp; SSO</div>
+              <div className="hs-auth-alt-stack">
+                <button
+                  type="button"
+                  className="hs-auth-oauth"
+                  aria-expanded={ssoOpen}
+                  onClick={() => setSsoOpen((open) => !open)}
+                >
+                  <Shield size={14} aria-hidden="true" />
+                  Continue with SAML SSO
+                </button>
+                {googleEnabled && (
+                  <a className="hs-auth-oauth" href={googleHref}>
+                    {signup ? "Provision with Google" : "Continue with Google"}
+                  </a>
+                )}
+              </div>
+
+              {ssoOpen && (
+                <form onSubmit={startSamlSso} className="hs-auth-saml-box">
+                  <label htmlFor="saml-org-slug" className="hs-auth-label">
+                    SSO organization slug
+                  </label>
+                  <div className="hs-auth-saml-row">
+                    <input
+                      id="saml-org-slug"
+                      className="hs-auth-input"
+                      type="text"
+                      placeholder="acme-okta"
+                      value={ssoSlug}
+                      onChange={(event) => setSsoSlug(event.target.value)}
+                    />
+                    <button type="submit" className="hs-auth-saml-btn">
+                      Redirect to IdP
+                    </button>
+                  </div>
+                </form>
+              )}
             </>
           )}
+
           {signup && step === "email" && (
-            <p className="auth-switch">
-              {googleEnabled
-                ? "By creating a workspace or continuing with Google, you agree to "
-                : "By creating a workspace, you agree to "}
-              the <Link href="/terms">Terms of Service</Link> and{" "}
-              <Link href="/acceptable-use">Acceptable Use Policy</Link>. See our{" "}
-              <Link href="/privacy">Privacy Policy</Link> for how account
-              information is handled.
+            <p className="hs-auth-legal">
+              Provisioning binds your workspace to our{" "}
+              <Link href="/terms">Terms</Link>,{" "}
+              <Link href="/acceptable-use">Acceptable Use</Link>, and{" "}
+              <Link href="/privacy">Privacy Policy</Link>.
             </p>
           )}
-          {step === "verify" ? (
-            <button
-              type="button"
-              className="auth-switch auth-switch-button"
-              disabled={busy}
-              onClick={() => {
-                verificationValue.current = "";
-                lastVerificationAttempt.current = null;
-                const emptyDigits = Array<string>(8).fill("");
-                digitValues.current = emptyDigits;
-                setDigits(emptyDigits);
-                setChallenge("");
-                setStep("email");
-                setRequiresMfa(false);
-              }}
-            >
-              Use a different email
-            </button>
-          ) : (
-            <p className="auth-switch">
-              {signup ? (
-                <>
-                  Already have an account? <Link href="/login">Sign in</Link>
-                </>
-              ) : (
-                <>
-                  New here?{" "}
-                  <Link href="/login?signup=1">Create a workspace</Link>
-                </>
-              )}
-            </p>
-          )}
-          <Link href="/docs" className="back-link">
-            ← Documentation
-          </Link>
+
+          <div className="hs-auth-meta">
+            {step === "verify" ? (
+              <button
+                type="button"
+                className="hs-auth-linkbtn"
+                disabled={busy}
+                onClick={() => {
+                  verificationValue.current = "";
+                  lastVerificationAttempt.current = null;
+                  const emptyDigits = Array<string>(8).fill("");
+                  digitValues.current = emptyDigits;
+                  setDigits(emptyDigits);
+                  setChallenge("");
+                  setStep("email");
+                  setRequiresMfa(false);
+                }}
+              >
+                Change email address
+              </button>
+            ) : signup ? (
+              <span>
+                Already onboarded? <Link href="/login">Sign in</Link>
+              </span>
+            ) : (
+              <span>
+                Need a workspace?{" "}
+                <Link href="/login?signup=1">Create one</Link>
+              </span>
+            )}
+            <Link href="/docs">Docs →</Link>
+          </div>
         </section>
       </main>
     </div>
@@ -361,7 +422,7 @@ export default function LoginClient({
   googleEnabled: boolean;
 }) {
   return (
-    <Suspense fallback={<div className="auth-page" aria-busy="true" />}>
+    <Suspense fallback={<div className="hs-auth-shell" aria-busy="true" />}>
       <LoginContent googleEnabled={googleEnabled} />
     </Suspense>
   );

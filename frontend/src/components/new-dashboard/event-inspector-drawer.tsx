@@ -90,7 +90,7 @@ export function EventInspectorDrawer({
               type="button"
               disabled={live}
               onClick={() => onReplay(selectedEvent.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Replay Event

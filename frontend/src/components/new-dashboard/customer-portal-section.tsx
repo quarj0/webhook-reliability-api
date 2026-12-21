@@ -44,7 +44,7 @@ export function CustomerPortalSection({
                                 "Customer Webhook Portal sandbox preview is now unlocked.",
                               );
                             }}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
                           >
                             Switch to Testing Sandbox
                           </button>
@@ -115,7 +115,7 @@ export function CustomerPortalSection({
                                   "A local portal test receipt was recorded. No network delivery was attempted.",
                                 );
                               }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium cursor-pointer"
                             >
                               <Send className="w-3.5 h-3.5" />
                               Send Customer Test Event

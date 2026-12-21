@@ -23,7 +23,7 @@ export function ProjectsSection({
                 <button
                   disabled={live && !canCreateLive}
                   onClick={() => setShowCreateProjectModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   New Project
@@ -43,7 +43,7 @@ export function ProjectsSection({
                     type="button"
                     disabled={live && !canCreateLive}
                   onClick={() => setShowCreateProjectModal(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Create Your First Project

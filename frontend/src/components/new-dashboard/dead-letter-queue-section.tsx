@@ -37,7 +37,7 @@ export function DeadLetterQueueSection({
                   type="button"
                   onClick={handleBulkReplay}
                   disabled={dlqEvents.length === 0 || !replayAccess.bulk || !isSandboxEnv}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Bulk Replay All ({dlqEvents.length})

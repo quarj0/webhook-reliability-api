@@ -6,7 +6,7 @@ type ChannelType='email'|'slack'|'discord'|'teams'|'pagerduty'|'webhook';
 type Channel={id:string;type:ChannelType;target:string;enabled:boolean;failure:boolean;recovery:boolean;lastTestAt?:string};
 const labels:Record<ChannelType,string>={email:'Email',slack:'Slack',discord:'Discord',teams:'Microsoft Teams',pagerduty:'PagerDuty',webhook:'Custom Webhook'};
 const field='w-full rounded-lg bg-[#09090b] border border-zinc-800 px-3 py-2 text-xs text-zinc-100';
-const primary='inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white hover:bg-indigo-500 disabled:opacity-50';
+const primary='inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-2 text-xs text-white hover:bg-indigo-400 disabled:opacity-50';
 const secondary='inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-700 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50';
 export function AlertChannels({channels,setChannels,environment,plan}:{channels:Channel[];setChannels:Dispatch<SetStateAction<Channel[]>>;environment:string;plan:string}){
   const [draft,setDraft]=useState<Channel|null>(null);

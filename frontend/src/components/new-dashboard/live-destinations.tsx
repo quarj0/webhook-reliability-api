@@ -8,7 +8,7 @@ import { DeliveryContractDialog } from './delivery-contract-dialog';
 
 const root = '/api/dashboard/live';
 const card = 'p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3';
-const primary = 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white disabled:opacity-50';
+const primary = 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white disabled:opacity-50';
 const secondary = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs text-zinc-200 disabled:opacity-50';
 const field = 'w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
 

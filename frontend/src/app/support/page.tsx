@@ -1,15 +1,50 @@
 import type { Metadata } from "next";
-import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
+import { publicMetadata } from "@/lib/public-metadata";
 import { PublicShell } from "@/components/public-shell";
 import { SupportContactForm } from "@/components/support-contact-form";
 
 export const metadata: Metadata = publicMetadata(
-  "Contact Hookstride \u2014 Developer Support",
-  "Contact Hookstride about webhook integrations, account access, billing, security and privacy.",
+  "Contact Hookstride — Developer Support",
+  "Contact Hookstride about webhook integrations, account access, SAML SSO, billing, security, and privacy.",
   "/support",
 );
+
 type SupportPageProps = { searchParams: Promise<{ topic?: string }> };
+
+const CHANNELS = [
+  {
+    code: "01",
+    title: "API & delivery routing",
+    copy: "Destinations, payload formats, HMAC-SHA256 signing, retries, DLQ replay, and SSE streaming.",
+    href: "/docs#quickstart",
+    cta: "Read integration docs →",
+  },
+  {
+    code: "02",
+    title: "Accounts, SSO & billing",
+    copy: "Workspace access, SAML SSO, Flex credits, Team renewals, and MFA recovery requests.",
+    href: "#send-message",
+    cta: "Open support form →",
+  },
+  {
+    code: "03",
+    title: "Security & privacy",
+    copy: "Vulnerability disclosures, key rotation guidance, retention schedules, and DPA inquiries.",
+    href: "/security-policy",
+    cta: "Security reporting policy →",
+  },
+] as const;
+
+const RESOURCES = [
+  { href: "/how-it-works", label: "How Hookstride routes events" },
+  { href: "/tools", label: "HMAC verifier & backoff calculator" },
+  { href: "/docs#receive-webhooks", label: "Build a webhook receiver" },
+  { href: "/docs#provider-credentials", label: "Where API keys belong" },
+  { href: "/terms", label: "Terms of Service" },
+  { href: "/billing-policy", label: "Billing & refunds" },
+  { href: "/security-policy", label: "Report a vulnerability" },
+] as const;
 
 export default async function SupportPage({ searchParams }: SupportPageProps) {
   const { topic } = await searchParams;
@@ -17,144 +52,163 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
 
   return (
     <PublicShell>
-      <main id="main">
-        <section className="contact-hero">
-          <div className="container contact-hero-grid">
-            <div>
-              <span className="eyebrow">CONTACT HOOKSTRIDE</span>
-              <h1>
-                We&apos;re here to help
+      <main id="main" className="min-h-screen bg-[#09090b] text-zinc-100">
+        <section className="border-b border-zinc-800/80 bg-[#0c0c0f] py-14 sm:py-20">
+          <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 px-6 lg:grid-cols-12 lg:items-start">
+            <div className="space-y-5 lg:col-span-7">
+              <div className="inline-flex items-center gap-2 rounded-full border border-orange-500/30 bg-orange-500/10 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-orange-300">
+                Contact Hookstride
+              </div>
+              <h1 className="text-4xl font-bold tracking-tight text-zinc-50 sm:text-5xl">
+                Keep events moving.
                 <br />
-                you keep events moving.
+                <span className="text-orange-400">Escalate with context.</span>
               </h1>
-              <p>
-                Questions about an integration, your workspace, or a billing
-                issue? Reach out through our support channel and include the
-                details that will help us investigate.
+              <p className="max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
+                Reach engineering support for webhook delivery incidents, SAML
+                SSO configuration, billing adjustments, or security reviews.
+                Requests from the in-app assistant automatically attach the
+                transcript when handed off.
               </p>
-              <div className="contact-hero-actions">
-                <a className="button button-dark" href="#send-message">
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <a
+                  href="#send-message"
+                  className="inline-flex items-center gap-2 rounded-lg bg-orange-500 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-orange-400"
+                >
                   Send a message <span aria-hidden="true">↗</span>
                 </a>
-                <Link className="button button-outline" href="/docs">
+                <Link
+                  href="/docs"
+                  className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#111114] px-4 py-2.5 text-sm font-medium text-zinc-200 transition-colors hover:border-zinc-700"
+                >
                   Explore API docs →
                 </Link>
               </div>
             </div>
-            <div className="contact-hero-aside">
-              <span className="contact-aside-label">BEFORE YOU CONTACT US</span>
-              <h2>A few useful details speed up troubleshooting.</h2>
-              <p>
-                Include your project name, event ID, relevant HTTP status or a
-                short description of the problem. Leave out passwords, API
-                secrets, recovery codes and sensitive customer payloads.
-              </p>
-              <div className="contact-hero-note">
-                <span aria-hidden="true">◎</span>
-                <span>
-                  For account recovery, we&apos;ll verify ownership before
-                  making security-sensitive changes.
-                </span>
+
+            <aside className="rounded-2xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-5">
+              <div className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
+                Before you submit
               </div>
-            </div>
+              <h2 className="mt-2 text-lg font-semibold text-zinc-50">
+                Details that speed up triage
+              </h2>
+              <ul className="mt-4 space-y-2.5 text-xs leading-relaxed text-zinc-300">
+                <li className="rounded-lg border border-zinc-800/80 bg-[#09090b] px-3 py-2">
+                  Project name, event ID, destination UUID, and last HTTP status.
+                </li>
+                <li className="rounded-lg border border-zinc-800/80 bg-[#09090b] px-3 py-2">
+                  Approximate UTC window and whether the issue hit outbound or
+                  inbound intake.
+                </li>
+                <li className="rounded-lg border border-zinc-800/80 bg-[#09090b] px-3 py-2">
+                  Never include API keys, signing secrets, OTP codes, or raw
+                  customer PII.
+                </li>
+              </ul>
+              <p className="mt-4 border-t border-zinc-800/80 pt-3 font-mono text-[11px] text-zinc-400">
+                Ownership verification is required before account or MFA recovery.
+              </p>
+            </aside>
           </div>
         </section>
-        <section className="contact-main container">
-          <div className="contact-topline">
-            <div>
-              <span className="eyebrow">SUPPORT CHANNELS</span>
-              <h2>How can we help?</h2>
-            </div>
-            <p>
-              Choose the topic that best matches your request. Use the form
-              below for a workspace-specific enquiry.
-            </p>
+
+        <section className="mx-auto max-w-6xl space-y-12 px-6 py-14">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {CHANNELS.map((channel) => (
+              <article
+                key={channel.code}
+                className="flex flex-col justify-between rounded-2xl border border-zinc-800 bg-[#111114] p-6"
+              >
+                <div className="space-y-2.5">
+                  <span className="inline-flex rounded-md border border-zinc-800 bg-[#09090b] px-2 py-0.5 font-mono text-[11px] text-orange-300">
+                    {channel.code}
+                  </span>
+                  <h2 className="text-lg font-semibold text-zinc-50">
+                    {channel.title}
+                  </h2>
+                  <p className="text-sm leading-relaxed text-zinc-400">
+                    {channel.copy}
+                  </p>
+                </div>
+                <Link
+                  href={channel.href}
+                  className="mt-5 inline-flex items-center font-mono text-xs text-orange-400 transition-colors hover:text-orange-300"
+                >
+                  {channel.cta}
+                </Link>
+              </article>
+            ))}
           </div>
-          <div className="contact-topic-grid">
-            <article className="contact-topic">
-              <span className="contact-topic-icon">01</span>
-              <h3>API &amp; integrations</h3>
-              <p>
-                Destinations,{" "}
-                <Link href="/docs#payload-transformation">payload formats</Link>,
-                signing, retries and API integration questions.
-              </p>
-              <Link href="/docs#quickstart">Read integration docs →</Link>
-            </article>
-            <article className="contact-topic">
-              <span className="contact-topic-icon">02</span>
-              <h3>Accounts &amp; billing</h3>
-              <p>
-                Workspace access, payment issues, plans and account recovery
-                requests.
-              </p>
-              <a href="#send-message">Contact support →</a>
-            </article>
-            <article className="contact-topic">
-              <span className="contact-topic-icon">03</span>
-              <h3>Security &amp; privacy</h3>
-              <p>
-                Report a concern or ask about data handling, access or
-                retention.
-              </p>
-              <Link href="/security-policy">Security reporting policy →</Link>
-            </article>
-          </div>
-          <div className="contact-workspace" id="send-message">
-            <div className="contact-form-column">
+
+          <div
+            id="send-message"
+            className="grid scroll-mt-24 grid-cols-1 gap-8 lg:grid-cols-12"
+          >
+            <div className="rounded-2xl border border-zinc-800 bg-[#111114] p-6 sm:p-8 lg:col-span-7">
               <SupportContactForm
                 initialTopic={topic === "mfa-recovery" ? "account" : topic}
               />
             </div>
-            <aside className="contact-side-column">
-              <div className="contact-detail-card">
-                <span className="eyebrow">SUPPORT INFORMATION</span>
-                <h3>Contact details</h3>
+
+            <aside className="space-y-5 lg:col-span-5">
+              <div className="rounded-2xl border border-zinc-800 bg-[#111114] p-6">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
+                  Direct channel
+                </div>
+                <h2 className="mt-2 text-lg font-semibold text-zinc-50">
+                  Support desk
+                </h2>
                 {supportEmail ? (
                   <>
-                    <p>
-                      Prefer email? You can reach the support mailbox directly.
+                    <p className="mt-2 text-sm text-zinc-400">
+                      Prefer email? Reach the support mailbox directly.
                     </p>
                     <a
-                      className="contact-address"
                       href={"mailto:" + supportEmail}
+                      className="mt-4 inline-flex items-center gap-1.5 font-mono text-sm text-orange-300 underline underline-offset-4 hover:text-orange-200"
                     >
                       {supportEmail} ↗
                     </a>
                   </>
                 ) : (
                   <>
-                    <p>
-                      Use the support form on this page for integration,
-                      account, billing, or security questions.
+                    <p className="mt-2 text-sm text-zinc-400">
+                      Submit through the form to generate a trackable ticket
+                      reference and guest verification link.
                     </p>
-                    <a className="contact-address" href="#send-message">
-                      Send a support request ↗
+                    <a
+                      href="#send-message"
+                      className="mt-4 inline-flex items-center gap-1.5 font-mono text-sm text-orange-300 underline underline-offset-4 hover:text-orange-200"
+                    >
+                      Open ticket form ↗
                     </a>
                   </>
                 )}
               </div>
-              <div className="contact-detail-card">
-                <span className="eyebrow">HELPFUL RESOURCES</span>
-                <h3>Find answers faster</h3>
-                <Link href="/how-it-works">
-                  What Hookstride does <span aria-hidden="true">↗</span>
-                </Link>
-                <Link href="/docs#receive-webhooks">
-                  Build a webhook receiver <span aria-hidden="true">↗</span>
-                </Link>
-                <Link href="/docs#provider-credentials">
-                  Where API keys belong <span aria-hidden="true">↗</span>
-                </Link>
-                <Link href="/terms">
-                  Service terms <span aria-hidden="true">↗</span>
-                </Link>
-                <Link href="/billing-policy">
-                  Billing and refunds <span aria-hidden="true">↗</span>
-                </Link>
-                <Link href="/security-policy">
-                  Report a vulnerability <span aria-hidden="true">↗</span>
-                </Link>
+
+              <div className="rounded-2xl border border-zinc-800 bg-[#111114] p-6">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
+                  Helpful resources
+                </div>
+                <h2 className="mt-2 text-lg font-semibold text-zinc-50">
+                  Self-serve references
+                </h2>
+                <ul className="mt-4 divide-y divide-zinc-800/80 text-sm">
+                  {RESOURCES.map((item) => (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        className="flex items-center justify-between py-2.5 text-zinc-300 transition-colors hover:text-orange-300"
+                      >
+                        <span>{item.label}</span>
+                        <span aria-hidden="true" className="font-mono text-xs">
+                          ↗
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </aside>
           </div>

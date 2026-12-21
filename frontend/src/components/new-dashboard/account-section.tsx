@@ -51,7 +51,7 @@ export function AccountSection({
                       <button
                         type="submit"
                         disabled={profileDisabled}
-                        className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer disabled:opacity-50"
+                        className="px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium cursor-pointer disabled:opacity-50"
                       >
                         Save
                       </button>
@@ -119,7 +119,7 @@ export function AccountSection({
                         <button
                           type="submit"
                           disabled={authenticated}
-                          className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium shrink-0 cursor-pointer disabled:opacity-50"
+                          className="px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium shrink-0 cursor-pointer disabled:opacity-50"
                         >
                           Send Verification
                         </button>

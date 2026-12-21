@@ -6,7 +6,7 @@ import { MANAGED_SOURCE_OPTIONS } from '@/lib/native-source-setup';
 import { liveRequest } from './live-dashboard-api';
 
 const input = 'w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
-const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50';
+const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50';
 
 export function NativeSourceForm({ projectId, advertised, destinations, refresh }: {
   projectId: string;

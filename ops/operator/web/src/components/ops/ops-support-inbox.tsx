@@ -83,7 +83,7 @@ export function OpsSupportInbox({
 
   return (
     <div className="grid gap-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-indigo-500/35 bg-indigo-500/12 px-3.5 py-2.5 text-xs text-indigo-100">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-indigo-500/35 bg-indigo-500/12 px-3.5 py-2.5 text-xs text-orange-100">
         <span>
           Two-way Support Inbox — claim an{" "}
           <code className="font-mono">awaiting_human</code> handoff, reply or
@@ -100,7 +100,7 @@ export function OpsSupportInbox({
           <button
             type="button"
             onClick={() => setShowUserPreview(true)}
-            className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
+            className="rounded-md bg-orange-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-orange-400"
           >
             Preview user widget
           </button>
@@ -162,7 +162,7 @@ export function OpsSupportInbox({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search ref, workspace, user..."
-              className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none"
             />
             <div className="flex flex-wrap gap-1">
               {(
@@ -180,7 +180,7 @@ export function OpsSupportInbox({
                   onClick={() => setStatusFilter(key)}
                   className={`rounded-full border px-2 py-0.5 font-mono text-[10.5px] transition ${
                     statusFilter === key
-                      ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
+                      ? "border-orange-500/40 bg-indigo-500/15 text-orange-200"
                       : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
@@ -193,7 +193,7 @@ export function OpsSupportInbox({
               onChange={(e) =>
                 setPriorityFilter(e.target.value as "all" | TicketPriority)
               }
-              className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-orange-500 focus:outline-none"
             >
               <option value="all">All priorities</option>
               <option value="urgent">Urgent</option>
@@ -298,7 +298,7 @@ export function OpsSupportInbox({
                       e.target.value as TicketPriority,
                     )
                   }
-                  className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 focus:border-indigo-500 focus:outline-none"
+                  className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 focus:border-orange-500 focus:outline-none"
                 >
                   <option value="urgent">Urgent</option>
                   <option value="high">High</option>
@@ -308,7 +308,7 @@ export function OpsSupportInbox({
                   <button
                     type="button"
                     onClick={() => onClaim(active.id)}
-                    className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
+                    className="rounded-md bg-orange-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-orange-400"
                   >
                     Claim thread
                   </button>
@@ -391,9 +391,9 @@ export function OpsSupportInbox({
                     <div
                       className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border font-mono text-[10px] font-bold ${
                         m.sender === "bot"
-                          ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
+                          ? "border-orange-500/40 bg-indigo-500/15 text-orange-200"
                           : isAgent
-                            ? "border-indigo-500 bg-indigo-600 text-white"
+                            ? "border-indigo-500 bg-orange-500 text-white"
                             : "border-zinc-700 bg-zinc-800 text-zinc-200"
                       }`}
                     >
@@ -411,9 +411,9 @@ export function OpsSupportInbox({
                       <div
                         className={`whitespace-pre-wrap wrap-break-word rounded-xl border px-3 py-2 text-[13px] leading-relaxed ${
                           m.sender === "bot"
-                            ? "border-indigo-500/30 bg-indigo-500/10 text-zinc-100"
+                            ? "border-orange-500/30 bg-orange-500/10 text-zinc-100"
                             : isAgent
-                              ? "border-indigo-500 bg-indigo-600 text-white"
+                              ? "border-indigo-500 bg-orange-500 text-white"
                               : "border-zinc-800 bg-[#111113] text-zinc-200"
                         }`}
                       >
@@ -434,7 +434,7 @@ export function OpsSupportInbox({
                   <button
                     type="button"
                     onClick={() => setComposerMode("reply")}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${!isNote ? "bg-indigo-500/20 text-indigo-200" : "text-zinc-400"}`}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${!isNote ? "bg-indigo-500/20 text-orange-200" : "text-zinc-400"}`}
                   >
                     Reply to user
                   </button>
@@ -480,7 +480,7 @@ export function OpsSupportInbox({
                     ? "Private operator note... (Ctrl+Enter to save)"
                     : "Write a reply to the customer... (Ctrl+Enter to send)"
                 }
-                className="w-full resize-y rounded-lg border border-zinc-800 bg-[#09090b] p-2.5 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none"
+                className="w-full resize-y rounded-lg border border-zinc-800 bg-[#09090b] p-2.5 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none"
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-zinc-400">
@@ -510,7 +510,7 @@ export function OpsSupportInbox({
                   className={`rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-40 ${
                     isNote
                       ? "border border-amber-500/40 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
-                      : "bg-indigo-600 text-white hover:bg-indigo-500"
+                      : "bg-orange-500 text-white hover:bg-orange-400"
                   }`}
                 >
                   {isNote ? "Save note" : "Send reply"}

@@ -210,7 +210,7 @@ export function DeliveryOverviewSection({
                   onClick={() => setTimeWindow(win)}
                   className={`px-2.5 py-1 rounded text-xs font-mono cursor-pointer ${
                     timeWindow === win
-                      ? "bg-indigo-600 text-white"
+                      ? "bg-indigo-500 text-white"
                       : "text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
@@ -394,7 +394,7 @@ export function DeliveryOverviewSection({
             type="button"
             disabled={!canCreateDestination}
             onClick={onOpenAddDestModal}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             Add Destination

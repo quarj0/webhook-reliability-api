@@ -194,7 +194,7 @@ export function DashboardSidebar({
                   }}
                   className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                     isActive
-                      ? "bg-indigo-600/15 text-indigo-200 border border-indigo-500/30 font-medium"
+                      ? "bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 font-medium"
                       : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900/70"
                   }`}
                 >
@@ -227,7 +227,7 @@ export function DashboardSidebar({
           }}
           className="w-full p-2 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800/90 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
         >
-          <div className="w-7 h-7 rounded-full bg-indigo-600/25 border border-indigo-500/40 flex items-center justify-center font-mono text-[11px] font-semibold text-indigo-200 shrink-0">
+          <div className="w-7 h-7 rounded-full bg-indigo-500/25 border border-indigo-500/40 flex items-center justify-center font-mono text-[11px] font-semibold text-indigo-200 shrink-0">
             {userAccount.fullName
               .split(" ")
               .map((n) => n[0])

@@ -32,7 +32,7 @@ type Expiry = '30d' | '90d' | '365d' | 'never' | 'custom';
 const DEFAULT_SCOPES: Scope[] = [];
 const input = 'w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
 const secondary = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-800 cursor-pointer';
-const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer';
+const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50 cursor-pointer';
 const dateNow = () => new Date().toISOString().slice(0, 10);
 
 function generateMockApiKey(environment: string) {
@@ -70,7 +70,7 @@ function ScopePicker({ selected, onChange, fullAccess, onFullAccess, readOnly = 
       <span id="scope-picker-summary">{fullAccess ? FULL_ACCESS_TITLE : selected.length ? selected.length + ' permission' + (selected.length === 1 ? '' : 's') + ' selected' : 'Select permissions'}</span>
       <ChevronDown className={'w-4 h-4 shrink-0 text-zinc-400 transition-transform ' + (open ? 'rotate-180' : '')} />
     </button>
-    {selected.length > 0 && <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">{selected.map(scope => <button type="button" key={scope} aria-label={'Remove ' + scope} disabled={readOnly} onClick={() => onChange(prev => prev.filter(id => id !== scope))} className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 px-2 py-1 text-[11px] font-mono text-indigo-200 hover:bg-indigo-500/20"><span title={scope}>{scopeTitle(scope, options)}</span><X className="w-3 h-3"/></button>)}</div>}
+    {selected.length > 0 && <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">{selected.map(scope => <button type="button" key={scope} aria-label={'Remove ' + scope} disabled={readOnly} onClick={() => onChange(prev => prev.filter(id => id !== scope))} className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 px-2 py-1 text-[11px] font-mono text-indigo-200 hover:bg-indigo-400/20"><span title={scope}>{scopeTitle(scope, options)}</span><X className="w-3 h-3"/></button>)}</div>}
     {open && <div id="scope-picker-options" className="rounded-lg border border-zinc-700 bg-[#111113] shadow-xl overflow-hidden">
       <div className="flex items-center gap-2 p-2 border-b border-zinc-800"><Search className="w-4 h-4 shrink-0 text-zinc-500"/><input ref={search} aria-label="Search permissions" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} placeholder="Search permissions…" className="w-full min-w-0 bg-transparent px-1 py-1 text-xs text-zinc-100 outline-none" /></div>
       {showFull && <label className="flex items-start gap-3 border-b border-zinc-800 px-3 py-2.5"><input type="checkbox" disabled={readOnly} checked={fullAccess} className="mt-0.5 accent-indigo-600" onChange={event => { onFullAccess(event.target.checked); if (event.target.checked) onChange([]); }}/><span className="min-w-0 text-xs"><span className="block font-medium text-zinc-100">{FULL_ACCESS_TITLE}</span><span className="text-zinc-400">{FULL_ACCESS_DESCRIPTION}</span></span></label>}

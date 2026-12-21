@@ -42,7 +42,7 @@ export function WorkspaceTeamSection({
                           type="button"
                           disabled={!canRenameWorkspace || workspaceSaving}
                           onClick={onSaveWorkspace}
-                          className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
+                          className="px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium cursor-pointer"
                         >
                           {workspaceSaving ? "Saving…" : "Save"}
                         </button>
@@ -124,7 +124,7 @@ export function WorkspaceTeamSection({
                         </select>
                         <button
                           type="submit"
-                          className="min-h-11 min-w-[10rem] flex-1 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
+                          className="min-h-11 min-w-40 flex-1 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium cursor-pointer"
                         >
                           Send Workspace Invite
                         </button>

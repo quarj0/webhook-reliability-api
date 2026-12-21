@@ -4,7 +4,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { accountSecurityRequest } from "./account-security-request";
 
 const input = "min-w-0 grow rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-zinc-100";
-const button = "rounded-lg bg-indigo-600 px-3 py-2 font-medium text-white disabled:opacity-50";
+const button = "rounded-lg bg-indigo-500 px-3 py-2 font-medium text-white disabled:opacity-50";
 
 export function LiveEmailChange({ enabled, currentEmail, onChanged }: {
   enabled: boolean;

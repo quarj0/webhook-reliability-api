@@ -7,37 +7,6 @@
 
   if (window.__hookstrideEnhancementsInstalled) return;
   window.__hookstrideEnhancementsInstalled = true;
-  const KEY = "webhook-docs-theme";
-  const THEME_EVENT = "hookstride-theme-change";
-
-  function getSavedTheme() {
-    try {
-      const saved = window.localStorage.getItem(KEY);
-      if (saved === "dark" || saved === "light") return saved;
-    } catch (_) { /* Browsers may disable storage. */ }
-    return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-  }
-  function updateThemeControls(theme) {
-    for (const button of document.querySelectorAll("[data-hs-theme-toggle]")) {
-      const label = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
-      button.setAttribute("aria-label", label);
-      button.setAttribute("title", label);
-      button.setAttribute("aria-pressed", String(theme === "dark"));
-    }
-  }
-  function setTheme(theme, persist) {
-    const value = theme === "dark" ? "dark" : "light";
-    document.documentElement.dataset.theme = value;
-    document.documentElement.style.colorScheme = value;
-    document.querySelectorAll(".docs-app").forEach(app => {
-      if (app.dataset.theme !== value) app.dataset.theme = value;
-    });
-    updateThemeControls(value);
-    if (persist) {
-      try { window.localStorage.setItem(KEY, value); } catch (_) { /* not essential */ }
-      window.dispatchEvent(new Event(THEME_EVENT));
-    }
-  }
   function closeDocsMenu() {
     const app = document.querySelector(".docs-app");
     if (app) app.classList.remove("nav-open");
@@ -95,14 +64,6 @@
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
 
-    const themeButton = target.closest("[data-hs-theme-toggle]");
-    if (themeButton) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      setTheme(next, true);
-      return;
-    }
     const docsButton = target.closest("[data-hs-docs-menu]");
     if (docsButton) {
       event.preventDefault();
@@ -285,18 +246,8 @@
     openDetailsFromHash();
     closeDocsMenu();
   });
-  window.addEventListener("storage", event => {
-    if (event.key === KEY) setTheme(getSavedTheme(), false);
-  });
-  // Restore Django's preference and keep new pages in sync on client navigation.
   function initialize() {
-    setTheme(getSavedTheme(), false);
     openDetailsFromHash();
-    if (document.body) {
-      new MutationObserver(() => {
-        setTheme(getSavedTheme(), false);
-      }).observe(document.body, { childList: true, subtree: true });
-    }
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", initialize, { once: true });

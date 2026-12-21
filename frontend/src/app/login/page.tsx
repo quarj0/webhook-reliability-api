@@ -1,8 +1,9 @@
+import type { Metadata } from "next";
 import LoginClient from "./login-client";
 import { googleSignInEnabled } from "@/lib/google-signin-policy";
 
-export const metadata = {
-  title: "Sign in",
+export const metadata: Metadata = {
+  title: "Sign in · Hookstride",
   robots: { index: false, follow: false },
 };
 

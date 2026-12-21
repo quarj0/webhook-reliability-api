@@ -37,7 +37,7 @@ export function OpsWorkspacesSection({
           value={wsSearch}
           onChange={e => setWsSearch(e.target.value)}
           placeholder="Search workspace name, slug or owner email..."
-          className="min-w-55 flex-1 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none"
+          className="min-w-55 flex-1 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none"
         />
         <select value={wsPlan} onChange={e => setWsPlan(e.target.value as typeof wsPlan)} className="rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-xs">
           <option value="all">All plans</option>
@@ -71,7 +71,7 @@ export function OpsWorkspacesSection({
                 <tr
                   key={w.slug}
                   onClick={() => setSelectedWsSlug(w.slug)}
-                  className="cursor-pointer border-b border-zinc-800/70 text-[12.5px] last:border-b-0 hover:bg-indigo-500/6"
+                  className="cursor-pointer border-b border-zinc-800/70 text-[12.5px] last:border-b-0 hover:bg-orange-400/6"
                 >
                   <td className="px-4 py-2.5">
                     <div className="font-medium text-zinc-100">{w.name}</div>

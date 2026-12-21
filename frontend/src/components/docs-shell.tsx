@@ -1,338 +1,240 @@
 "use client";
 
+import React, { Fragment, useEffect, useState } from "react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { ThemeToggle, useHookstrideTheme } from "@/components/theme-toggle";
-import type { ReactNode } from "react";
+import { Menu, X, ArrowUpRight, BookOpen } from "lucide-react";
 import catalog from "@/data/api-catalog.json";
+import { toEndpointId } from "@/lib/docs-endpoint-id";
 
 type DocsSection = [href: string, label: string];
 
-const guides: DocsSection[] = [
+const GUIDES: DocsSection[] = [
   ["/docs#overview", "Overview"],
   ["/docs#concepts", "What & why"],
-  ["/docs#event-use-cases", "Use cases"],
   ["/docs#quickstart", "Quickstart"],
   ["/docs#cli-console", "CLI & console"],
   ["/docs#language-sdks", "Language SDKs"],
   ["/docs#send-events", "Send events"],
   ["/docs#receive-webhooks", "Receive webhooks"],
-  ["/docs#provider-credentials", "Optional provider connections"],
+  ["/docs#provider-credentials", "Provider connections"],
   ["/docs#authentication", "Authentication"],
   ["/docs#api-key-scopes", "API key scopes"],
+  ["/docs#inbound-routing", "Inbound routing"],
   ["/docs#webhook-security", "Signing & retries"],
   ["/docs#delivery-recovery", "Recovery & diagnostics"],
-  ["/docs#inbound-routing", "Inbound routing"],
 ];
-const apiGroups: DocsSection[] = [
+
+const API_GROUPS: DocsSection[] = [
   ["/docs#webhook", "Webhook delivery API"],
   ["/docs#ingress", "Incoming gateway"],
   ["/docs#control", "Account Control API"],
   ["/docs#legacy", "Legacy v1 configuration"],
 ];
 
-function applyEndpointFilter(term: string) {
-  let visible = 0;
-  for (const card of document.querySelectorAll<HTMLElement>(
-    ".docs-app [data-endpoint-card]",
-  )) {
-    card.hidden = !(card.dataset.search || "").includes(term);
-    if (!card.hidden) visible++;
-  }
-  for (const group of document.querySelectorAll<HTMLElement>(
-    ".docs-app [data-endpoint-group]",
-  )) {
-    group.hidden = !group.querySelector("[data-endpoint-card]:not([hidden])");
-  }
-  const count = document.getElementById("endpoint-count");
-  if (count)
-    count.textContent =
-      visible + (visible === 1 ? " endpoint" : " endpoints");
-  const empty = document.getElementById("no-results");
-  if (empty) empty.hidden = visible !== 0;
-}
 
-function revealEndpoint(target: HTMLElement | null) {
-  if (!(target instanceof HTMLDetailsElement)) return;
-  if (target.matches("[data-endpoint-card]") && (target.hidden || target.closest("[data-endpoint-group]")?.hasAttribute("hidden"))) {
-    const search = document.getElementById("endpoint-search") as HTMLInputElement | null;
-    if (search) search.value = "";
-    applyEndpointFilter("");
-  }
-  target.open = true;
-}
+
+const METHOD_BADGE: Record<string, string> = {
+  get: "text-sky-400 bg-sky-500/10 border-sky-500/20",
+  post: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
+  put: "text-amber-300 bg-amber-500/10 border-amber-500/20",
+  patch: "text-amber-300 bg-amber-500/10 border-amber-500/20",
+  delete: "text-rose-400 bg-rose-500/10 border-rose-500/20",
+};
 
 export function DocsShell({
   children,
   reference = false,
 }: {
-  children: ReactNode;
+  children: React.ReactNode;
   reference?: boolean;
 }) {
   const [navOpen, setNavOpen] = useState(false);
-  const { theme } = useHookstrideTheme();
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setNavOpen(false);
-      if (
-        event.key === "/" &&
-        reference &&
-        !(event.target instanceof HTMLInputElement) &&
-        !(event.target instanceof HTMLTextAreaElement) &&
-        !(
-          event.target instanceof HTMLElement && event.target.isContentEditable
-        ) &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey
-      ) {
-        const search = document.getElementById(
-          "endpoint-search",
-        ) as HTMLInputElement | null;
-        if (search) {
-          event.preventDefault();
-          search.focus();
-        }
-      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [reference]);
+  }, []);
 
   useEffect(() => {
-    function expandHash() {
-      let id = "";
-      try {
-        id = decodeURIComponent(window.location.hash.slice(1));
-      } catch {
-        return;
-      }
-      const target = id ? document.getElementById(id) : null;
-      revealEndpoint(target);
-    }
-    expandHash();
-    window.addEventListener("hashchange", expandHash);
-    return () => window.removeEventListener("hashchange", expandHash);
-  }, [reference]);
-  async function handleCopy(event: React.MouseEvent<HTMLDivElement>) {
-    const target = event.target as HTMLElement;
-    const anchor = target.closest<HTMLAnchorElement>("a[href]");
-    if (anchor && event.button === 0 && !event.metaKey && !event.ctrlKey &&
-        !event.shiftKey && !event.altKey && anchor.origin === window.location.origin &&
-        anchor.pathname === window.location.pathname && anchor.search === window.location.search &&
-        anchor.hash) {
-      try {
-        const section = document.getElementById(decodeURIComponent(anchor.hash.slice(1)));
-        revealEndpoint(section);
-      } catch {
-        // Ignore malformed fragments; normal navigation still applies.
-      }
-    }
-    const tab = target.closest<HTMLButtonElement>("[data-snippet-tab]");
-    if (tab) {
-      const card = tab.closest(".endpoint-card");
-      if (!card) return;
-      const language = tab.dataset.snippetTab;
-      card
-        .querySelectorAll<HTMLButtonElement>("[data-snippet-tab]")
-        .forEach((button) => {
-          const active = button === tab;
-          button.classList.toggle("active", active);
-          button.setAttribute("aria-pressed", String(active));
-        });
-      card
-        .querySelectorAll<HTMLElement>("[data-snippet]")
-        .forEach((snippet) => {
-          snippet.hidden = snippet.dataset.snippet !== language;
-        });
-      return;
-    }
-    const button = target.closest<HTMLButtonElement>(
-      "[data-copy-target], [data-copy-snippet]",
-    );
-    if (!button) return;
-    const source = button.dataset.copySnippet
-      ? button
-          .closest(".endpoint-card")
-          ?.querySelector<HTMLElement>("[data-snippet]:not([hidden]) code")
-      : document.getElementById(button.dataset.copyTarget || "");
-    if (!source) return;
-    const originalTitle = button.getAttribute("aria-label") || "Copy";
-    try {
-      await navigator.clipboard.writeText(source.textContent?.trim() || "");
-      button.dataset.copyState = "copied";
-      button.title = "Copied!";
-    } catch {
-      button.dataset.copyState = "failed";
-      button.title = "Copy failed";
-    }
-    window.setTimeout(() => {
-      delete button.dataset.copyState;
-      button.title = originalTitle;
-    }, 1500);
-  }
-  function filterEndpoints(event: React.FormEvent<HTMLDivElement>) {
-    const input = event.target as HTMLElement;
-    if (input.id !== "endpoint-search") return;
-    applyEndpointFilter((input as HTMLInputElement).value.toLowerCase().trim());
-  }
+    const app = document.querySelector<HTMLElement>(".docs-app");
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      if (app) app.dataset.theme = media.matches ? "dark" : "light";
+    };
+    applyTheme();
+    media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
+  }, []);
+
+  const closeNav = () => setNavOpen(false);
 
   return (
-    <div
-      className={"docs-app" + (navOpen ? " nav-open" : "")}
-      data-theme={theme}
-      onClickCapture={handleCopy}
-      onInputCapture={filterEndpoints}
-    >
-      <a className="skip-link" href="#main">
+    <div className="docs-app min-h-screen bg-[#09090b] text-zinc-100 selection:bg-indigo-500/30">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-orange-500 focus:px-3 focus:py-2 focus:text-xs focus:text-white"
+      >
         Skip to main content
       </a>
-      <div className="app-shell">
-        <aside
-          className="sidebar"
-          id="sidebar"
-          aria-label="Documentation navigation"
-        >
-          <button
-            type="button"
-            className="docs-nav-close"
-            data-hs-docs-close=""
-            aria-label="Close documentation menu"
-            onClick={() => setNavOpen(false)}
-          >
-            ×
-          </button>
-          <Link
-            className="brand"
-            href="/docs"
-            onClick={() => setNavOpen(false)}
-            aria-label="Hookstride documentation"
-          >
-            <span className="brand-mark" aria-hidden="true">
-              W<span>.</span>
+
+      {/* Top Navigation */}
+      <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#09090b]/90 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-360 items-center justify-between px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setNavOpen((open) => !open)}
+              aria-label="Toggle documentation menu"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-[#111113] text-zinc-300 lg:hidden"
+            >
+              {navOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+            <Link href="/" className="flex items-center gap-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/mark.svg" alt="" width={28} height={28} className="h-7 w-7 rounded-lg" />
+              <span className="text-sm font-semibold tracking-tight text-zinc-100">
+                Hookstride<span className="text-[#ff8b65]">.</span>
+              </span>
+            </Link>
+            <span className="hidden text-zinc-700 sm:inline">/</span>
+            <Link
+              href="/docs"
+              className="hidden items-center gap-1.5 font-mono text-xs text-zinc-400 hover:text-zinc-100 sm:inline-flex"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-orange-400" />
+              Docs
+            </Link>
+            <span className="hidden rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-mono text-[10px] text-orange-300 md:inline">
+              {catalog.version}
             </span>
-            <span>
-              <strong>HOOKSTRIDE</strong>
-              <small>WEBHOOK INFRASTRUCTURE</small>
-            </span>
-          </Link>
-          <div className="sidebar-meta">
-            <span className="live-dot" aria-hidden="true" /> Developer
-            documentation
-            <span className="version-pill">{catalog.version}</span>
           </div>
-          <nav className="side-nav" aria-label="Documentation sections">
-            <div className="nav-caption">Start here</div>
-            {guides.map(([href, label]) => (
-              <Link
-                href={href}
-                key={href}
-                className="nav-link"
-                onClick={() => setNavOpen(false)}
-              >
-                {label}
-              </Link>
-            ))}
-            <div className="nav-caption space-above">API reference</div>
-            {apiGroups.flatMap(([href, label]) => [
-              <Link
-                href={href}
-                key={href}
-                className="nav-link nav-heading"
-                onClick={() => setNavOpen(false)}
-              >
-                {label}
-              </Link>,
-              ...(reference
-                ? catalog.endpoints
-                    .filter((entry) => entry.group === href.split("#")[1])
-                    .map((entry) => (
-                      <a
-                        className="nav-endpoint"
-                        key={entry.path + entry.method}
-                        href={
-                          "#endpoint-" +
-                          entry.method.toLowerCase() +
-                          "-" +
-                          entry.path
-                            .replace(/[^a-z0-9]+/gi, "-")
-                            .replace(/^-|-$/g, "")
-                            .toLowerCase()
-                        }
-                        onClick={() => setNavOpen(false)}
-                      >
-                        <span
-                          className={"nav-method " + entry.method.toLowerCase()}
-                        >
-                          {entry.method}
-                        </span>
-                        <span>{entry.title}</span>
-                      </a>
-                    ))
-                : []),
-            ])}
-            <div className="nav-caption space-above">Resources</div>
-            <Link className="nav-link" href="/docs/performance" onClick={() => setNavOpen(false)}>
-              Intake performance ↗
+
+          <nav className="hidden items-center gap-5 text-xs text-zinc-400 md:flex">
+            <Link href="/integrations" className="hover:text-zinc-100">Integrations</Link>
+            <Link href="/pricing" className="hover:text-zinc-100">Pricing</Link>
+            <Link href="/compare" className="hover:text-zinc-100">Compare</Link>
+            <Link href="/docs/reference" className={reference ? "font-medium text-zinc-100" : "hover:text-zinc-100"}>
+              API Reference
             </Link>
-            <Link className="nav-link" href="/tools" onClick={() => setNavOpen(false)}>
-              Developer tools ↗
-            </Link>
-            <Link
-              className="nav-link"
-              href="/how-it-works"
-              onClick={() => setNavOpen(false)}
-            >
-              How Hookstride works ↗
-            </Link>
-            <Link
-              className="nav-link"
-              href="/dashboard"
-              onClick={() => setNavOpen(false)}
-            >
-              Dashboard ↗
-            </Link>
-            <Link
-              className="nav-link"
-              href="/support"
-              onClick={() => setNavOpen(false)}
-            >
-              Support ↗
+            <Link href="/docs/performance" className="hover:text-zinc-100">
+              Performance
             </Link>
           </nav>
-          <div className="sidebar-footer">
-            <span className="footer-icon">↗</span>
-            <span>
-              Built for reliable
-              <br />
-              <strong>delivery. Durable by design.</strong>
-            </span>
+
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center gap-1 rounded-lg bg-orange-500 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-orange-400"
+          >
+            Dashboard
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      </header>
+
+      <div className="mx-auto flex max-w-360">
+        {/* Mobile Backdrop */}
+        {navOpen && (
+          <div
+            className="fixed inset-0 z-30 bg-black/70 lg:hidden"
+            onClick={closeNav}
+          />
+        )}
+
+        {/* Sidebar */}
+        <aside
+          className={`fixed inset-y-0 left-0 z-40 w-72 overflow-y-auto border-r border-zinc-800/80 bg-[#0c0c0e] px-4 py-6 transition-transform lg:sticky lg:top-16 lg:z-0 lg:block lg:h-[calc(100vh-4rem)] lg:translate-x-0 ${
+            navOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
+          aria-label="Documentation navigation"
+        >
+          <div className="space-y-6 text-xs">
+            <div>
+              <div className="mb-2 px-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                Guides
+              </div>
+              <nav className="space-y-0.5">
+                {GUIDES.map(([href, label]) => (
+                  <Link
+                    key={href}
+                    href={href}
+                    onClick={closeNav}
+                    className="block rounded-lg px-2.5 py-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 transition-colors"
+                  >
+                    {label}
+                  </Link>
+                ))}
+              </nav>
+            </div>
+
+            <div>
+              <div className="mb-2 px-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                API Reference
+              </div>
+              <nav className="space-y-1">
+                {API_GROUPS.map(([href, label]) => {
+                  const groupId = href.split("#")[1];
+                  const endpoints = reference
+                    ? catalog.endpoints.filter((e) => e.group === groupId)
+                    : [];
+                  return (
+                    <Fragment key={href}>
+                      <Link
+                        href={href}
+                        onClick={closeNav}
+                        className="block rounded-lg px-2.5 py-1.5 font-medium text-zinc-200 hover:bg-zinc-900"
+                      >
+                        {label}
+                      </Link>
+                      {endpoints.map((entry) => {
+                        const m = entry.method.toLowerCase();
+                        return (
+                          <a
+                            key={`${groupId}-${entry.method}-${entry.path}`}
+                            href={`#${toEndpointId(entry.method, entry.path)}`}
+                            onClick={closeNav}
+                            className="flex items-center gap-2 rounded-lg px-2.5 py-1 text-[11px] text-zinc-400 hover:bg-zinc-900/70 hover:text-zinc-100"
+                          >
+                            <span
+                              className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] font-semibold uppercase ${
+                                METHOD_BADGE[m] ?? "border-zinc-700 bg-zinc-900 text-zinc-400"
+                              }`}
+                            >
+                              {entry.method}
+                            </span>
+                            <span className="truncate">{entry.title}</span>
+                          </a>
+                        );
+                      })}
+                    </Fragment>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="border-t border-zinc-800/80 pt-4">
+              <div className="mb-2 px-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                Resources
+              </div>
+              <nav className="space-y-0.5">
+                <Link href="/docs/performance" onClick={closeNav} className="block rounded-lg px-2.5 py-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100">
+                  Intake performance ↗
+                </Link>
+                <Link href="/integrations" onClick={closeNav} className="block rounded-lg px-2.5 py-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100">
+                  100+ Live sources ↗
+                </Link>
+                <Link href="/support" onClick={closeNav} className="block rounded-lg px-2.5 py-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100">
+                  Support ↗
+                </Link>
+              </nav>
+            </div>
           </div>
         </aside>
-        <div className="content-shell">
-          <header className="topbar">
-            <button
-              className="icon-btn mobile-menu"
-              data-hs-docs-menu=""
-              type="button"
-              aria-controls="sidebar"
-              aria-expanded={navOpen}
-              aria-label="Toggle navigation"
-              onClick={() => setNavOpen((open) => !open)}
-            >
-              ☰
-            </button>
-            <div className="breadcrumbs">
-              Documentation <span>/</span>{" "}
-              <strong>{reference ? "API Reference" : "Overview"}</strong>
-            </div>
-            <div className="topbar-actions">
-              <Link className="topbar-link" href="/dashboard">
-                Dashboard <span aria-hidden="true">↗</span>
-              </Link>
-              <ThemeToggle className="icon-btn" />
-            </div>
-          </header>
+
+        {/* Main Content */}
+        <div className="min-w-0 flex-1 px-4 py-10 sm:px-8 lg:px-12">
           {children}
         </div>
       </div>

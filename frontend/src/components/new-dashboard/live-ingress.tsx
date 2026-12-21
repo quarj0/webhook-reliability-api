@@ -9,7 +9,7 @@ import { ReferenceRouting } from './reference-routing';
 const root='/api/dashboard/live';
 const card='rounded-xl bg-[#111113] border border-zinc-800/90 p-4 space-y-3';
 const field='w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
-const primary='inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50';
+const primary='inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50';
 const secondary='inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 disabled:opacity-50';
 const providers=[['custom','Custom HMAC'],['stripe','Stripe'],['paystack','Paystack'],['github','GitHub'],['shopify','Shopify']];
 const labels=Object.fromEntries(providers);

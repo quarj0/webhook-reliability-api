@@ -7,7 +7,7 @@ import { parseConditions, parseMapping, type Condition, type Mapping } from './r
 type Resource = { id: string; name: string };
 type Connection = { id: string; sourceId: string; destinationId: string; sourceName: string; destinationName: string; eventFilter: string; contractMode: string; forwarded24h: number; conditions?: Condition[]; mapping?: Mapping };
 const field = 'w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
-const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer';
+const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-2 text-xs text-white hover:bg-indigo-400 disabled:opacity-50 cursor-pointer';
 const secondary = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-800 cursor-pointer';
 export function ConnectionsSection({sources,destinations,connections,setConnections}: {sources:Resource[];destinations:Resource[];connections:Connection[];setConnections:Dispatch<SetStateAction<Connection[]>>}) {
   const [form,setForm]=useState<{id?:string;sourceId:string;destinationId:string;eventFilter:string;contractMode:string;conditionsText:string;mappingText:string}|null>(null);

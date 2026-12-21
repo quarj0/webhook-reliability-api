@@ -56,7 +56,7 @@ export function OpsAuditSection({
               <tr key={entry.id} className="border-b border-zinc-800/70 last:border-b-0">
                 <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-zinc-400">{entry.timestamp}</td>
                 <td className="px-4 py-2.5">{entry.actor}</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-indigo-200">{entry.action}</td>
+                <td className="px-4 py-2.5 font-mono text-xs text-orange-200">{entry.action}</td>
                 <td className="px-4 py-2.5 font-mono text-xs text-zinc-200">{entry.target}</td>
                 <td className="px-4 py-2.5 text-xs text-zinc-400">{entry.reason}</td>
               </tr>

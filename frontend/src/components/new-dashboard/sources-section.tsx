@@ -47,7 +47,7 @@ export function SourcesSection({
                     type="button"
                     disabled={!isSandboxEnv}
                     onClick={() => setShowAddSourceModal(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     New Source
@@ -67,7 +67,7 @@ export function SourcesSection({
                     }}
                     className={`px-2.5 py-1 rounded-lg text-xs font-mono shrink-0 border transition-colors cursor-pointer ${
                       sourceProviderFilter === prov
-                        ? 'bg-indigo-600/20 text-indigo-200 border-indigo-500/40'
+                        ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
                         : 'bg-[#09090b] text-zinc-400 border-zinc-800 hover:text-zinc-200'
                     }`}
                   >

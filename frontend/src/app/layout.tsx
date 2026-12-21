@@ -1,10 +1,11 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import type { ReactNode } from "react";
 import "./globals.css";
 import "./support.css";
 import "./support-admin.css";
 import { ToastProvider } from "@/components/toast-provider";
-import { SupportWidget } from "@/components/support-widget";
+import { HookstrideSupportWidget } from "@/components/support-widget";
 import { siteDescription, socialImage } from "@/lib/public-metadata";
 
 // Keep both Next.js and Vinext/Cloudflare responsive on real mobile browsers.
@@ -46,17 +47,22 @@ export function generateMetadata(): Metadata {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" data-theme="light" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <head>
         <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(() => { const media = window.matchMedia('(prefers-color-scheme: dark)'); const apply = () => { const theme = media.matches ? 'dark' : 'light'; document.documentElement.dataset.theme = theme; document.documentElement.style.colorScheme = theme; }; apply(); media.addEventListener?.('change', apply); })();`,
+          }}
+        />
         <link rel="icon" type="image/svg+xml" href="/mark.svg" sizes="any" />
         <link rel="shortcut icon" href="/mark.svg" type="image/svg+xml" />
-        <script src="/js/hookstride-interactions.js" defer />
       </head>
       <body>
+        <Script src="/js/hookstride-interactions.js" strategy="afterInteractive" />
         <ToastProvider />
         {children}
-        <SupportWidget />
+        <HookstrideSupportWidget />
       </body>
     </html>
   );

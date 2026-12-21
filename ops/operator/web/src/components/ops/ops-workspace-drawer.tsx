@@ -187,7 +187,7 @@ export function WorkspaceDetailDrawer({
                   if (reasonError) setReasonError(null);
                 }}
                 placeholder="Required — e.g., Approved courtesy credits for HS-4809"
-                className="rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none"
+                className="rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none"
               />
               {reasonError && (
                 <span className="text-[11px] text-rose-300">{reasonError}</span>
@@ -213,7 +213,7 @@ export function WorkspaceDetailDrawer({
                   if (r && Number.isFinite(n) && n > 0)
                     onGrantCredits(workspace.slug, Math.round(n), r);
                 }}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-400"
               >
                 Grant credits
               </button>

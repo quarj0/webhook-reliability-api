@@ -66,7 +66,7 @@ export function BillingSection({
                           type="button"
                           onClick={handlePurchaseFlexCredits}
                           disabled={!validFlexAmount}
-                          className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                          className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white cursor-pointer"
                         >
                           {isCurrent
                             ? `Top Up +${(validFlexAmount ? flexCreditAmount.toLocaleString() : '—')} Credits ($${flexComputedPrice})`
@@ -85,7 +85,7 @@ export function BillingSection({
                           className={`w-full py-2 rounded-lg text-xs font-medium cursor-pointer ${
                             isCurrent
                               ? 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-default'
-                              : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                              : 'bg-indigo-500 hover:bg-indigo-400 text-white'
                           }`}
                         >
                           {isCurrent ? 'Active Subscription' : `Switch to ${plan.name}`}
@@ -142,7 +142,7 @@ export function BillingSection({
                             onClick={() => setFlexCreditsChoice(amt)}
                             className={`py-2 px-2 rounded-lg font-mono text-[11px] border cursor-pointer transition-colors ${
                               activePreset
-                                ? 'bg-indigo-600/20 text-indigo-200 border-indigo-500/50'
+                                ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/50'
                                 : 'bg-[#09090b] text-zinc-400 border-zinc-800 hover:text-zinc-200'
                             }`}
                           >
@@ -173,7 +173,7 @@ export function BillingSection({
                   <button
                     type="submit"
                     disabled={!validFlexAmount}
-                    className="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="w-full py-2.5 px-4 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
                     <span>

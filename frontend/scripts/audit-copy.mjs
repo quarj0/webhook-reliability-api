@@ -70,7 +70,7 @@ expectIncludes("src/app/how-it-works/page.tsx", "What can Hookstride do?");
 expectIncludes("src/app/integrations/page.tsx", "incoming connections for Stripe");
 expectIncludes("src/app/integrations/page.tsx", "not the original request bytes");
 expectIncludes("src/app/docs/page.tsx", 'id="payload-transformation"');
-expectIncludes("src/components/plan-features.tsx", "incoming gateway");
+expectIncludes("src/app/pricing/page.tsx", "incoming gateway");
 expectIncludes("src/app/docs/page.tsx", "Receivers must handle duplicates");
 expectIncludes("src/app/support/page.tsx", "Leave out passwords");
 expectIncludes("src/app/privacy/page.tsx", "Privacy Policy");

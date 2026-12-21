@@ -108,7 +108,7 @@ export function DashboardOverlays({
             <h3 className="text-sm font-semibold text-zinc-100">
               Delete {resourceDelete.kind}?
             </h3>
-            <p className="text-xs text-zinc-400 break-words">
+            <p className="text-xs text-zinc-400 wrap-break-word">
               {resourceDelete.item.name} and its connected routes will be
               removed from this project. Historical event records will remain.
             </p>
@@ -193,7 +193,7 @@ export function DashboardOverlays({
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
               >
                 Provision Source URL
               </button>
@@ -273,7 +273,7 @@ export function DashboardOverlays({
                     onClick={() => setNewDestAutoReplayEnabled((v) => !v)}
                     className={`px-2.5 py-1 rounded font-mono text-[11px] border cursor-pointer ${
                       newDestAutoReplayEnabled
-                        ? "bg-indigo-600/20 text-indigo-200 border-indigo-500/40"
+                        ? "bg-indigo-500/20 text-indigo-200 border-indigo-500/40"
                         : "bg-zinc-900 text-zinc-400 border-zinc-700"
                     }`}
                   >
@@ -329,7 +329,7 @@ export function DashboardOverlays({
               <button
                 type="submit"
                 disabled={!canDestination("create")}
-                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
               >
                 Create Destination
               </button>
@@ -391,7 +391,7 @@ export function DashboardOverlays({
               <button
                 type="submit"
                 disabled={projectSaving || (live && !canCreateLive)}
-                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
               >
                 {projectSaving ? "Provisioning…" : "Provision Project"}
               </button>

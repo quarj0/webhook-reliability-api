@@ -314,7 +314,7 @@ export function OpsIncidentsSection({
                     <button
                       type="button"
                       onClick={() => handleAddIncidentUpdate(inc.id)}
-                      className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
+                      className="rounded-md bg-orange-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-orange-400"
                     >
                       Post update
                     </button>

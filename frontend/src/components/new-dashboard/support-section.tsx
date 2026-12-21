@@ -42,7 +42,7 @@ export function SupportSection({
                         />
                         <button
                           type="submit"
-                          className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                          className="px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
                         >
                           Ask AI
                         </button>

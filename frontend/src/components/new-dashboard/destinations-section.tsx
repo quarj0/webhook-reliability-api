@@ -33,7 +33,7 @@ export function DestinationsSection({
                     <button
                       disabled={!canDestination("create")}
                       onClick={() => setShowAddDestModal(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       Register Destination
@@ -55,7 +55,7 @@ export function DestinationsSection({
                         type="button"
                         disabled={!canDestination("create")}
                         onClick={() => setShowAddDestModal(true)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer mt-1"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-xs font-medium text-white cursor-pointer mt-1"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Register First Destination
@@ -302,7 +302,7 @@ export function DestinationsSection({
                                 }}
                                 className={`px-2.5 py-1 rounded-md font-mono text-[11px] border transition-colors cursor-pointer ${
                                   autoPolicy.enabled
-                                    ? "bg-indigo-600/20 text-indigo-200 border-indigo-500/40"
+                                    ? "bg-indigo-500/20 text-indigo-200 border-indigo-500/40"
                                     : "bg-zinc-900 text-zinc-400 border-zinc-700 hover:text-zinc-200"
                                 }`}
                               >

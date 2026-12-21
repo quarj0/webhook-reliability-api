@@ -7,7 +7,7 @@ import { X } from 'lucide-react';
 const root='/api/dashboard/live';
 const input='w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
 const secondary='rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 disabled:opacity-50';
-const primary='rounded-lg bg-indigo-600 px-3.5 py-2 text-xs text-white disabled:opacity-50';
+const primary='rounded-lg bg-indigo-500 px-3.5 py-2 text-xs text-white disabled:opacity-50';
 
 export function DeliveryContractDialog({projectId,item,request,close}){
   const [state,setState]=useState(null);

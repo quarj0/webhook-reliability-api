@@ -50,7 +50,7 @@ export function OpsSidebar({
             </span>
             <span>Hookstride</span>
           </div>
-          <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-indigo-200">
+          <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-orange-200">
             Ops
           </span>
         </div>
@@ -92,7 +92,7 @@ export function OpsSidebar({
                       }}
                       className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left text-[13px] transition ${
                         active
-                          ? "border-indigo-500/35 bg-indigo-500/15 font-medium text-indigo-100"
+                          ? "border-indigo-500/35 bg-indigo-500/15 font-medium text-orange-100"
                           : "border-transparent text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
                       }`}
                     >

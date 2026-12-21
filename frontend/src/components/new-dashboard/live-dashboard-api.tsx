@@ -223,7 +223,7 @@ export function LiveDashboardContent({
           Create your first project to start routing webhooks
         </h2>
         <button
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-xs"
+          className="rounded-lg bg-indigo-500 px-3 py-2 text-xs"
           onClick={() => onNavigate("projects")}
         >
           Open Projects Settings

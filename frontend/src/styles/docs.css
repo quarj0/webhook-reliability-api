@@ -18,8 +18,8 @@
   }
   :scope[data-theme="dark"] {
     color-scheme: dark;
-    --paper: #101b27;
-    --panel: #182736;
+    --paper: #09090b;
+    --panel: #111114;
     --ink: #eef7f7;
     --text: #ecf5f4;
     --muted: #a4b7c3;
