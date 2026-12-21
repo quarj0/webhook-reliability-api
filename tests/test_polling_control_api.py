@@ -21,6 +21,7 @@ from tests.project_fixtures import grant_test_team
 
 FUNCTIONS = (
     "polling_control_ready(uuid)",
+    "polling_project_capability(uuid,uuid,uuid,uuid)",
     "polling_control_inventory(uuid,uuid)",
     "polling_control_create_group(uuid,uuid,text,integer)",
     "polling_control_delete_group(uuid,uuid,uuid,text)",
@@ -42,12 +43,7 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
     role = "polling_fixture_" + uuid4().hex[:16]
     password = "polling-fixture-only"
     with transaction.atomic():
-        # This is *only* the disposable Django database's reversible fixture.
-        # The application migration retains its existing HTTP-only constraint.
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "ALTER TABLE webhooks_endpoint DROP CONSTRAINT wh_endpoint_http_transport_only"
-            )
+        # Valid polling rows in the isolated Django transaction.
         suffix = uuid4().hex
         account = Account.objects.create(name="Fixture", slug=suffix)
         project = Project.objects.create(
@@ -62,9 +58,11 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
         AccountMembership.objects.create(account=account, user=viewer, role="viewer")
         dest = Endpoint.objects.create(
             project=project, name="Polling", url="", transport=Endpoint.Transport.POLLING,
+            auto_replay_epoch=None, auto_replay_preference=False,
         )
         other_dest = Endpoint.objects.create(
             project=other, name="Other polling", url="", transport=Endpoint.Transport.POLLING,
+            auto_replay_epoch=None, auto_replay_preference=False,
         )
 
         def authenticated(member):
@@ -81,7 +79,7 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
             # Setup only in the verified disposable Go DB; never a real account.
             for filename in (
                 "polling_control_authority.sql", "polling_runtime_authority.sql",
-                "polling_role_readiness.sql",
+                "polling_role_readiness.sql", "polling_projection.sql",
             ):
                 go.execute(
                     (Path(__file__).resolve().parents[1] / "dataplane" / filename).read_text(),
@@ -165,6 +163,9 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
 
                 credentials = root + group + "/credentials/"
                 assert viewer_client.post(credentials, {}, format="json").status_code == 403
+                assert client.post(
+                    credentials, {"allow_read": False, "allow_ack": True}, format="json",
+                ).status_code == 400
                 issued = client.post(
                     credentials, {"allow_read": True, "allow_ack": False}, format="json",
                 )
@@ -201,6 +202,19 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
                     go.execute("SELECT hookstride_data.ack_with_credential(%s,%s,%s,%s,0)",
                                (new_digest, project.pk, dest.pk, group))
                 assert denied.value.sqlstate == "HSP03"
+                # Pausing the last stream removes admission, not the ability
+                # to inspect metadata or revoke a previously issued token.
+                Endpoint.objects.filter(pk=dest.pk).update(is_active=False)
+                go.execute(
+                    "UPDATE hookstride_data.destinations SET active=false "
+                    "WHERE project_id=%s AND id=%s",
+                    (project.pk, dest.pk),
+                )
+                go.execute(
+                    "UPDATE hookstride_data.projects SET polling_admission_epoch=NULL WHERE id=%s",
+                    (project.pk,),
+                )
+                assert client.post(root, {"name": "paused"}, format="json").status_code == 404
                 assert client.post(
                     credentials + replacement["id"] + "/revoke/", {}, format="json",
                 ).status_code == 204

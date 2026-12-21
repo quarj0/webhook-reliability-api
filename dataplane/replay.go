@@ -40,19 +40,20 @@ func (a api) replay(w http.ResponseWriter, r *http.Request) {
 
 func readReplaySource(ctx context.Context, tx pgx.Tx, project, source string, failedOnly bool) (delivery, error) {
 	var item delivery
-	var status string
+	var status, transport string
 	err := tx.QueryRow(ctx, `
-		SELECT destination_id::text, event_type, payload, status
-		FROM hookstride_data.events
-		WHERE project_id = $1::uuid AND id = $2::uuid FOR SHARE`,
-		project, source).Scan(&item.Endpoint, &item.Type, &item.Payload, &status)
+		SELECT e.destination_id::text,e.event_type,e.payload,e.status,d.transport
+        FROM hookstride_data.events e JOIN hookstride_data.destinations d
+            ON (d.project_id,d.id)=(e.project_id,e.destination_id)
+        WHERE e.project_id = $1::uuid AND e.id = $2::uuid FOR SHARE OF e,d`,
+		project, source).Scan(&item.Endpoint, &item.Type, &item.Payload, &status, &transport)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return delivery{}, errNotFound
 	}
 	if err != nil {
 		return delivery{}, err
 	}
-	if (failedOnly && status != "failed") || (status != "delivered" && status != "failed") {
+	if transport != "http" || (failedOnly && status != "failed") || (status != "delivered" && status != "failed") {
 		return delivery{}, errNotReplayable
 	}
 	return item, nil

@@ -169,6 +169,13 @@ func TestPollingControlAuthorityLeastPrivilege(t *testing.T) {
 	if _, err := store.acknowledgePoll(ctx, next.Digest, target, 0); !errors.As(err, &pgErr) || pgErr.Code != "HSP03" {
 		t.Fatalf("read-only rotation escalated ack: %v", err)
 	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.destinations SET active=false WHERE project_id=$1 AND id=$2", owner.project, dest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.projects SET polling_admission_epoch=NULL WHERE id=$1", owner.project); err != nil {
+		t.Fatal(err)
+	}
+	reject("SELECT hookstride_data.polling_control_create_group($1,$2,'paused',10)", "P0002", owner.project, dest)
 	var revoked bool
 	if err := restricted.QueryRow(ctx, `SELECT hookstride_data.polling_control_revoke($1,$2,$3,$4)`, owner.project, dest, second, rotated.ID).Scan(&revoked); err != nil || revoked {
 		t.Fatalf("cross-group revoke: %v %v", revoked, err)

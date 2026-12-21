@@ -27,6 +27,7 @@ type api struct {
 	publicProjectAPI               bool
 	publicV2API                    bool
 	polling                        *pollingEndpoint
+	pollingLease                   *pollingLeaseEndpoint
 	scopedKeyCapability            func(context.Context, [32]byte, string) (bool, error)
 	inbound                        inboundAcceptor
 	writes                         ingressStore
@@ -75,7 +76,10 @@ func (a api) routes() http.Handler {
 	if a.publicV2API {
 		mux.HandleFunc("GET /api/v2/sources/catalog/{$}", a.sourceCatalog)
 	}
-	if a.publicV2API && a.polling != nil {
+	if a.publicV2API && a.pollingLease != nil {
+		mux.Handle("/api/v2/polling/", pollingLeaseRoutes(a.pollingLease))
+	} else if a.publicV2API && a.polling != nil {
+		// The old cursor route remains only for isolated dormant fixtures.
 		mux.Handle("/api/v2/polling/", pollingRoutes(a.polling))
 	}
 	// Private dashboard route: never add a /go public alias.
@@ -161,7 +165,9 @@ func (a api) routes() http.Handler {
 	if a.publicV2API {
 		mux.HandleFunc("GET /api/v2/health/{$}", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
-			if a.polling != nil && a.polling.available(r.Context()) {
+			if a.pollingLease != nil && a.pollingLease.available(r.Context()) {
+				w.Header().Set("X-Hookstride-Polling-Stream", "whpc-lease-v1")
+			} else if a.pollingLease == nil && a.polling != nil && a.polling.available(r.Context()) {
 				w.Header().Set("X-Hookstride-Polling-Stream", "whpc-v1")
 			}
 			if a.scopedKeyCapability != nil {

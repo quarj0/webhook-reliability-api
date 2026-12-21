@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS hookstride_data.polling_items (
 CREATE OR REPLACE FUNCTION hookstride_data.guard_polling_item_owner()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
 BEGIN
+    IF TG_OP='UPDATE' AND
+        (NEW.project_id,NEW.destination_id,NEW.position,NEW.event_id)
+        IS DISTINCT FROM (OLD.project_id,OLD.destination_id,OLD.position,OLD.event_id)
+    THEN
+        RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='polling item identity is immutable';
+    END IF;
     PERFORM 1 FROM hookstride_data.events
     WHERE id = NEW.event_id AND project_id = NEW.project_id
         AND destination_id = NEW.destination_id
@@ -43,7 +49,7 @@ END;
 $function$;
 DROP TRIGGER IF EXISTS polling_item_owner_guard ON hookstride_data.polling_items;
 CREATE TRIGGER polling_item_owner_guard
-BEFORE INSERT OR UPDATE OF event_id, project_id, destination_id
+BEFORE INSERT OR UPDATE OF event_id, project_id, destination_id, position
 ON hookstride_data.polling_items
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_polling_item_owner();
 

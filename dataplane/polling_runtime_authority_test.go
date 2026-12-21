@@ -19,6 +19,8 @@ import (
 
 func TestPollingRuntimeExecuteOnly(t *testing.T) {
 	t.Run("distinct_role_readiness", TestPollingRoleReadinessDistinctGrants)
+	t.Run("trusted_projection_authority", TestPollingTrustedProjectionAuthority)
+	t.Run("leased_concurrent_workers", TestPollingLeasedConcurrentWorkers)
 	ctx, pool := deliveryTestDatabase(t)
 	tenant := seedTenant(t, ctx, pool, 5)
 	foreign := seedTenant(t, ctx, pool, 5)

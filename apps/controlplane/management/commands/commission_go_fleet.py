@@ -7,6 +7,7 @@ from uuid import UUID
 import psycopg
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
+from psycopg.conninfo import conninfo_to_dict
 
 from apps.billing.go_escrow import GoEscrowConflict, _target_identity
 from apps.controlplane.go_delivery_sync import delivery_config_key
@@ -50,10 +51,48 @@ class Command(BaseCommand):
         if replay_mode not in {"", "0", "1"}:
             raise CommandError("Invalid staging Auto-Replay setting.")
         publisher = None
+        polling_publisher = None
+        polling_publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_POLLING_PUBLISHER_DSN", "")
         with ExitStack() as connections:
             target = connections.enter_context(
                 psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs)
             )
+            if polling_publisher_dsn:
+                try:
+                    params = conninfo_to_dict(polling_publisher_dsn)
+                    if (
+                        target.info.dbname != "hookstride_go_staging"
+                        or params.get("dbname") != "hookstride_go_staging"
+                        or params.get("user") != "hookstride_go_fleet_publisher"
+                        or roles["publisher_login"] != params["user"]
+                        or not params.get("password")
+                        or not params.get("host") or "," in params["host"]
+                        or set(params) - {
+                            "host", "port", "dbname", "user", "password", "sslmode", "sslrootcert",
+                        }
+                        or (params.get("sslmode") != "verify-full" and not (
+                            params["host"] in {"127.0.0.1", "::1"}
+                            and params.get("sslmode") == "disable"
+                        ))
+                    ):
+                        raise CommandError("Polling requires a pinned, separate staging publisher.")
+                    polling_publisher = connections.enter_context(
+                        psycopg.connect(
+                            polling_publisher_dsn, autocommit=True, connect_timeout=5,
+                        )
+                    )
+                    receipt = polling_publisher.execute(
+                        "SELECT hookstride_data.polling_publisher_ready(%s)",
+                        (options["expected_target_id"],),
+                    ).fetchone()
+                    if (
+                        polling_publisher.info.user != "hookstride_go_fleet_publisher"
+                        or polling_publisher.info.dbname != "hookstride_go_staging"
+                        or receipt != (True,)
+                    ):
+                        raise CommandError("The polling publisher identity does not match staging.")
+                except (ValueError, TypeError, psycopg.Error):
+                    raise CommandError("Polling publisher preflight failed.") from None
             if replay_mode == "1":
                 publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN", "")
                 if not publisher_dsn or target.info.dbname != "hookstride_go_staging":
@@ -118,7 +157,8 @@ class Command(BaseCommand):
                     state = commission_workspace(
                         target, workspace_id=workspace,
                         expected_target_id=options["expected_target_id"],
-                        delivery_key=delivery, inbound_key=inbound, **roles,
+                        delivery_key=delivery, inbound_key=inbound,
+                        polling_publisher=polling_publisher, **roles,
                     )
                     if publisher is not None and state in {"activated", "refreshed"}:
                         publish_workspace_replay(target, publisher, workspace, delivery)

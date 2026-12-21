@@ -91,7 +91,7 @@ func (s postgresStore) deliveryThroughput(ctx context.Context, digest [32]byte, 
 		           count(*) FILTER (WHERE e.status='failed') AS failed
 		    FROM bounds b
 		    JOIN hookstride_data.events e ON e.project_id=b.id
-		    JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id) AND d.active
+		    JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id) AND d.active AND d.transport='http'
 		    WHERE e.created_at>=b.start_at AND e.created_at<b.end_at
 		    GROUP BY bucket
 		)

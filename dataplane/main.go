@@ -192,20 +192,23 @@ func main() {
 	}
 	// The staging role is optional until deliberately installed and the
 	// paired transport projection is commissioned. No primary DB fallback.
-	var polling *pollingEndpoint
+	var polling *pollingLeaseEndpoint
 	if pollingDSN := os.Getenv("HOOKSTRIDE_GO_POLLING_RUNTIME_DATABASE_URL"); pollingDSN != "" {
 		if originalCommand != "staging-serve-public-ingress" || !fleet || idleSelection {
 			log.Fatal("polling runtime requires commissioned staging fleet ingress")
 		}
 		targetID := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
-		pollingPool, err := openPollingRuntimePool(startup, pollingDSN, targetID)
+		pollingPool, err := openPollingLeaseRuntimePool(startup, pollingDSN, targetID)
 		if err != nil {
 			log.Fatal("polling runtime authority unavailable")
 		}
 		defer pollingPool.Close()
-		polling = &pollingEndpoint{store: pollingRuntimeStore{pollingPool}, check: func(ctx context.Context) bool {
-			return pollingRuntimeReady(ctx, pollingPool, targetID)
+		polling = &pollingLeaseEndpoint{store: pollingLeaseRuntimeStore{pollingPool}, check: func(ctx context.Context) bool {
+			return pollingLeaseRuntimeReady(ctx, pollingPool, targetID)
 		}}
+		// Keep the trusted projection receipt fresh even while no consumer
+		// requests are arriving. An unavailable role expires fail-closed.
+		go maintainPollingLeaseRuntimeReceipt(ctx, pollingPool, targetID)
 	}
 	srv := http.Server{
 		Addr: listen,
@@ -215,7 +218,7 @@ func main() {
 			scopedKeyCapability:  (postgresStore{ingressReader}).scopedEventKeyCapability,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
-			polling:              polling,
+			pollingLease:         polling,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:                      admission,
 			inboundVolumeReader:            postgresStore{metrics},

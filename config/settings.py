@@ -367,6 +367,12 @@ SPECTACULAR_SETTINGS = {
     "PREPROCESSING_HOOKS": ["config.control_urls.exclude_legacy_control_schema"],
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
+        # Isolated Testing metadata protocols have a distinct local API enum.
+        "SigningProtocolEnum": [
+            ("hookstride_hmac", "Hookstride HMAC SHA-256"),
+            ("standard_webhooks", "Standard Webhooks"),
+        ],
+        "TestingSigningProtocolEnum": [("legacy", "legacy"), ("standard", "standard")],
         # Explicit enum names avoid collisions between unrelated "provider" fields.
         # Keep these labels aligned with the corresponding model TextChoices.
         "IncomingSourceProviderEnum": _legacy_ingress_provider_choices,

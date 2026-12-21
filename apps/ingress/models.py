@@ -581,6 +581,9 @@ class TestingWorkspaceSimulation(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
     request_id = models.UUIDField()
+    event_type = models.CharField(max_length=160, default="", blank=True)
+    request_fingerprint = models.CharField(max_length=64, default="", blank=True, editable=False)
+    source_id = models.UUIDField(null=True, blank=True)
     submitted_at = models.DateTimeField()
     expires_at = models.DateTimeField(db_index=True)
 
@@ -597,3 +600,96 @@ class TestingWorkspaceSimulation(models.Model):
         indexes = [
             models.Index(fields=("project", "expires_at", "id"), name="testing_ws_sim_visible_idx"),
         ]
+
+
+# Deliberately separate Testing tables: no ForeignKey to a Production Project,
+# Endpoint, IncomingSource, Event, APIKey or runtime delivery record.
+class TestingWorkspaceSource(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    provider = models.CharField(max_length=40)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project", "id"), name="testing_source_project_id_uniq",
+            ),
+            models.UniqueConstraint(fields=("project", "name"), name="testing_source_name_uniq"),
+        ]
+
+
+class TestingWorkspaceDestination(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    url = models.URLField(max_length=2048)
+    signing_ciphertext = models.TextField(editable=False)
+    signing_protocol = models.CharField(max_length=10, default="legacy")
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("project", "id"), name="testing_dest_project_id_uniq"),
+            models.UniqueConstraint(fields=("project", "name"), name="testing_dest_name_uniq"),
+            models.CheckConstraint(
+                condition=models.Q(signing_protocol__in=("legacy", "standard")),
+                name="testing_destination_signing_protocol",
+            ),
+        ]
+
+
+class TestingWorkspaceRoute(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    source = models.ForeignKey(TestingWorkspaceSource, on_delete=models.CASCADE)
+    destination = models.ForeignKey(TestingWorkspaceDestination, on_delete=models.CASCADE)
+    event_pattern = models.CharField(max_length=160, default="*")
+    conditions = models.JSONField(default=dict, blank=True)
+    payload_format = models.CharField(max_length=12, default="envelope")
+    field_map = models.JSONField(default=dict, blank=True)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(payload_format__in=("envelope", "raw", "mapped")),
+                name="testing_route_payload_format",
+            ),
+        ]
+
+    def clean(self):
+        if (self.source.project_id != self.project_id
+                or self.destination.project_id != self.project_id):
+            raise ValidationError("Testing route resources must belong to the exact project.")
+
+
+class TestingWorkspaceAPIKey(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    key_hash = models.CharField(max_length=64, unique=True, editable=False)
+    masked_key = models.CharField(max_length=40, editable=False)
+    scopes = models.JSONField(default=list)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TestingWorkspaceSimulationDelivery(models.Model):
+    """Bounded synthetic outcome metadata; never a real delivery or raw payload."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    simulation = models.ForeignKey(
+        TestingWorkspaceSimulation, on_delete=models.CASCADE, related_name="deliveries",
+    )
+    destination_id = models.UUIDField()
+    destination_name = models.CharField(max_length=100)
+    route_id = models.UUIDField(null=True, blank=True)
+    http_status = models.PositiveSmallIntegerField()
+    body_digest = models.CharField(max_length=64)
+    body_size = models.PositiveIntegerField()

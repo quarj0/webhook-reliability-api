@@ -76,7 +76,9 @@ class DestinationRecoveryHealthView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict, 404: dict, 503: dict})
     def get(self, request, project_id, destination_id):
         project, _ = get_project_membership(request.user, project_id)
-        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        endpoint = get_object_or_404(
+            Endpoint, pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
+        )
         if not go_history.uses_go_history(project):
             raise Http404
         require_plan_feature(project, "advanced_recovery")

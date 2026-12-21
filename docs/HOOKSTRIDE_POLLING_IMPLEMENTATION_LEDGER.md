@@ -19,3 +19,19 @@ Dependent draft starts at #900 revision 504902d; retarget to accepted backend-de
 ## Slice 3 — polling HTTP contract and Go store adapter
 
 Based on accepted backend-dev 69b6026 (#902 merged). All five recorded post-merge workflows passed (CI, Go reliability, disposable fleet, paid publisher, CodeQL). Added isolated versioned poll and ack route handlers, independent whpc_ token parser, strict bounded JSON, safe error translation, string offsets to avoid JavaScript precision loss, and explicit database commit before response. The Go adapter only calls the authenticated SQL wrappers, with a full event ownership join. The initial batch cap (10) and shared request concurrency (4) are safety defaults for tests, not final commercial limits. No public runtime route registration, credential issuance, or transport activation yet; production must enforce consumer admission, retention, byte/time budgets, rate limits, routing and gateway safety. Tests exercise HTTP validation, credential namespace separation, precise offsets and safe error responses. PostgreSQL adapter and concurrent acceptance tests remain necessary. No pricing changes.
+
+
+## Leased runtime acceptance (follow-up, before activation)
+
+The earlier cursor primitives are retained as dormant owner-only compatibility
+fixtures. They did not provide exclusive load balancing. The commissioned
+runtime now uses bounded per-delivery lease rows: within one consumer group
+concurrent workers claim disjoint eligible positions, independent groups see
+their own events, expired or invalidated-epoch leases redeliver unacknowledged
+work, and exact credential/lease/position acknowledgements cannot cross tenant,
+group, or an earlier unacknowledged hole. Polling progress exposes actual
+per-delivery group claims/acks without representing HTTP delivery. Lease
+receipt and runtime signature gates prevent old cursor binaries or role grants
+from advertising a live capability. The reviewed staging operator must
+separately authorize and verify role/TLS setup and target-specific fence
+activation; neither production nor live configuration changes are made here.
