@@ -16,8 +16,10 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	foreign := seedTenant(t, ctx, pool, 20)
 	store := postgresStore{pool}
 	handler := (api{publicV2API: true, writes: store, reads: store,
-		admission:           newRuntimeAdmission(store, false),
-		scopedKeyCapability: store.scopedEventKeyCapability,
+		admission:               newRuntimeAdmission(store, false),
+		scopedKeyCapability:     store.scopedEventKeyCapability,
+		scopedProjectCapability: store.scopedProjectKeyCapability,
+		metrics:                 newCachedDeliveryMetrics(store),
 	}).routes()
 	send := func(method, path, token, project, idem, body string, want int) []byte {
 		t.Helper()
@@ -93,7 +95,7 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 		t.Fatal("scoped credential silently downgraded to legacy")
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.api_keys(digest,project_id,scopes)
-        VALUES($1,$2::uuid,ARRAY['events:replay'])`, make([]byte, 32), owner.project); err == nil {
+        VALUES($1,$2::uuid,ARRAY['alerts:write'])`, make([]byte, 32), owner.project); err == nil {
 		t.Fatal("independent staged grant unexpectedly issuable")
 	}
 
@@ -126,11 +128,30 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	send("GET", cap, dashboardToken, foreign.project, "", "", 401)
 	send("GET", cap, read, owner.project, "", "", 401)
 	send("GET", "/api/v2/scoped-event-key-capability/", dashboardToken, owner.project, "", "", 404)
+	const capV2 = "/api/v1/scoped-project-key-capability/"
+	send("GET", capV2, dashboardToken, owner.project, "", "", 401)
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET scoped_project_key_generation=config_generation
+        WHERE id=$1::uuid`, owner.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(send("GET", capV2, dashboardToken, owner.project, "", "", 200), &available); err != nil || !available.Available {
+		t.Fatalf("exact v2 capability unavailable: %v", err)
+	}
+	send("GET", capV2, dashboardToken, foreign.project, "", "", 401)
+	send("GET", capV2, read, owner.project, "", "", 401)
+	send("GET", "/api/v2/scoped-project-key-capability/", dashboardToken, owner.project, "", "", 404)
 	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET config_generation=2 WHERE id=$1::uuid`, owner.project); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(send("GET", cap, dashboardToken, owner.project, "", "", 200), &available); err != nil || available.Available {
 		t.Fatalf("stale publisher generation incorrectly available: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET scoped_event_key_generation=config_generation
+        WHERE id=$1::uuid`, owner.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(send("GET", capV2, dashboardToken, owner.project, "", "", 200), &available); err != nil || available.Available {
+		t.Fatalf("v1 publisher incorrectly attested v2: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.api_keys SET revoked_at=now()
         WHERE digest=$1`, writerDigest[:]); err != nil {
@@ -144,4 +165,32 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 		owner.project, foreign.project).Scan(&accepted, &foreignEvents); err != nil || accepted != 1 || foreignEvents != 0 {
 		t.Fatalf("scope denial affected durable events: %d/%d err=%v", accepted, foreignEvents, err)
 	}
+
+	// Verify real v2 grant subsets through the validated schema and public HTTP
+	// digest path, not the disposable SQL-fence relaxation used by other tests.
+	replay := "whrks_" + strings.Repeat("a", 16) + "_" + strings.Repeat("e", 43)
+	metrics := "whrks_" + strings.Repeat("c", 16) + "_" + strings.Repeat("g", 43)
+	replayDigest := insert(replay, []string{"events:replay"})
+	metricsDigest := insert(metrics, []string{"metrics:read"})
+	send("GET", "/api/v2/stats/", metrics, "", "", "", 200)
+	send("GET", "/api/v2/delivery-metrics/", metrics, "", "", "", 200)
+	send("GET", path, metrics, "", "", "", 401)
+	send("GET", path+result.ID+"/", replay, "", "", "", 404)
+	send("POST", path, replay, "", "replay-cannot-send", body, 401)
+	send("POST", path+result.ID+"/replay/", metrics, "", "metrics-cannot-replay", "", 401)
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.events SET status='failed' WHERE id=$1::uuid", result.ID); err != nil {
+		t.Fatal(err)
+	}
+	send("POST", path+result.ID+"/replay/", replay, "", "only-replay", "", 201)
+	send("POST", path+result.ID+"/replay/", replay, "", "only-replay", "", 200)
+	foreignEvent := seedDelivery(t, ctx, store, foreign)
+	send("POST", path+foreignEvent+"/replay/", replay, "", "foreign-replay", "", 404)
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.api_keys SET expires_at=now()-interval '1 second' WHERE digest=$1", metricsDigest[:]); err != nil {
+		t.Fatal(err)
+	}
+	send("GET", "/api/v2/stats/", metrics, "", "", "", 401)
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.api_keys SET revoked_at=now() WHERE digest=$1", replayDigest[:]); err != nil {
+		t.Fatal(err)
+	}
+	send("POST", path+result.ID+"/replay/", replay, "", "revoked-replay", "", 401)
 }

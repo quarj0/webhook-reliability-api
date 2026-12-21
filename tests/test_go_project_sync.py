@@ -1476,7 +1476,11 @@ def test_scoped_event_key_control_to_go_projection(
     staging_project, go_intake, settings, monkeypatch,
 ):
     """Actual Django issue/rotate/revoke and target PG/Go HTTP (fully disposable)."""
-    from apps.api_keys.capabilities import scoped_event_keys_available, scoped_go_digest
+    from apps.api_keys.capabilities import (
+        scoped_event_keys_available,
+        scoped_go_digest,
+        scoped_project_keys_available,
+    )
     from apps.controlplane.go_history_key import fleet_history_token
     from apps.controlplane.go_project_sync import (
         mark_scoped_event_key_projection,
@@ -1499,11 +1503,14 @@ def test_scoped_event_key_control_to_go_projection(
 
     # Only the public edge network call is redirected to this real loopback
     # Go fixture. Private scoped capability and projection are exercised live.
-    def local_public_edge():
+    def local_public_edge(*, project_scopes=False):
         response = client.get("/api/v2/health/")
         return (
             response.status_code == 200
             and response.headers.get("X-Hookstride-Scoped-Event-Keys") == "whrks-v1"
+            and (not project_scopes or response.headers.get(
+                "X-Hookstride-Scoped-Project-Keys"
+            ) == "whrks-v2")
         )
 
     monkeypatch.setattr(
@@ -1603,12 +1610,41 @@ def test_scoped_event_key_control_to_go_projection(
                 (project.pk,),
             ).fetchone()[0] == 1
 
+        assert scoped_project_keys_available(project)
+        replay, replay_raw = APIKey.issue(
+            project=project, name="Replay", scopes=["events:replay"],
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        metrics, metrics_raw = APIKey.issue(
+            project=project, name="Metrics", scopes=["metrics:read"],
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        project_keys()
+        replay_headers = {"Authorization": f"Bearer {replay_raw}", "Idempotency-Key": "replay-once"}
+        metrics_headers = {"Authorization": f"Bearer {metrics_raw}"}
+        assert client.get("/api/v2/stats/", headers=metrics_headers).status_code == 200
+        assert client.get(path, headers=metrics_headers).status_code == 404
+        assert client.post(path + "replay/", headers=metrics_headers).status_code == 401
+        with psycopg.connect(dsn) as target:
+            target.execute(
+                "UPDATE hookstride_data.events SET status='failed' WHERE id=%s",
+                (accepted.json()["id"],),
+            )
+        assert client.post(path + "replay/", headers=replay_headers).status_code == 201
+        assert client.post(path + "replay/", headers=replay_headers).status_code == 200
+        assert client.get(path, headers=replay_headers).status_code == 404
+        replay.revoke()
+        metrics.revoke()
+        project_keys()
+        assert client.get("/api/v2/stats/", headers=metrics_headers).status_code == 401
+        assert client.post(path + "replay/", headers=replay_headers).status_code == 401
         with psycopg.connect(dsn) as target:
             target.execute(
                 "UPDATE hookstride_data.projects SET config_generation=2 WHERE id=%s",
                 (project.pk,),
             )
         assert not scoped_event_keys_available(project)
+        assert not scoped_project_keys_available(project)
     finally:
         # Drop only the test-added authority column, never a deployed schema.
         with psycopg.connect(dsn) as target:

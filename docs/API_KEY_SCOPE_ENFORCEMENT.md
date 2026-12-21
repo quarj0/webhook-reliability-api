@@ -31,13 +31,19 @@ an explicit project/account binding must match the authenticated key's
 project/account, in addition to checking the operation scope. Project-relative
 legacy routes continue to derive scope from the key.
 
-The reviewed development activation supports only `events:read` and
-`events:write` (independently or both). The catalog advertises those two
-permissions only after current public dev edge protocol advertisement and
-an exact project-scoped private Go dashboard capability receipt confirm the
-commissioned Production-mode development publisher generation. All other
-explicit scopes remain fenced, including the five separately staged
-operations below. Actual production and Testing issuance remain disabled.
+The development activation supports independent `events:read` and
+`events:write` grants under the existing whrks-v1 capability. A newer
+whrks-v2 compatibility receipt also permits `events:replay` and
+`metrics:read`, individually or in any exact combination with those two
+event scopes. The catalog advertises the wider set only after both the
+current public dev edge advertises its v2 header and the private exact-project
+capability confirms the validated widened database constraint, current
+publisher generation and commissioned Production-mode development authority.
+An older publisher does not attest that generation; it can continue using
+the original v1 path. All other explicit scopes remain fenced until their
+actual v2 endpoints and credential checks are available, including the five
+separately staged operations below. Actual production and Testing issuance
+remain unchanged and disabled.
 
 The new scoped credential family is `whrks_`, distinct from existing
 `whrk_` keys and private control/history/consumer credentials. Its Go
@@ -54,7 +60,7 @@ has an incompatible revision. Do not confuse API key creation acceptance
 with completion of the next configuration sync.
 
 Rollback is fail closed rather than silent downgrade: revoke affected scoped
-keys first and wait for publication and lease expiry before rolling back a
+keys (in particular, all v2 grants before rollback to a v1 publisher) first and wait for publication and lease expiry before rolling back a
 publisher or database migration; old publishers deliberately refuse projects
 containing explicit grants. Never bypass either scope constraint, project
 identity or exact runtime capability to force issuance. Direct SQL grants
