@@ -2,7 +2,7 @@
 // @ts-nocheck
 "use client";
 
-import { useState, useEffect, useMemo, useCallback, useRef, useSyncExternalStore } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 
 import { hookstrideApi } from "./preview-client";
 import { useDestinationActions } from "./use-destination-actions";
@@ -11,9 +11,12 @@ import { useDashboardDerived } from "./use-dashboard-derived";
 import { useDashboardState } from "./use-dashboard-state";
 import { useBillingAccountActions } from "./use-billing-account-actions";
 import { useDeliveryActions } from "./use-delivery-actions";
+import { useSourceCatalog } from "./use-source-catalog";
+import { buildPreviewProviders } from "./preview-providers";
 import { useResourceActions } from "./use-resource-actions";
 import { liveRequest } from "./live-dashboard-api";
 import { buildTrafficSeries } from "./delivery-telemetry";
+import { useLiveThroughput } from "./use-live-throughput";
 import {
   FLEX_UNIT_CREDITS,
   FLEX_UNIT_PRICE,
@@ -21,7 +24,9 @@ import {
 } from "./dashboard-preview-data";
 import { LiveStateContext } from "./use-preview-state";
 import { DashboardView } from "./dashboard-view";
+import { useManagedTesting } from "./managed-testing";
 import { buildDashboardNavigation } from "./dashboard-navigation";
+import { useDashboardLocation } from "./use-dashboard-location";
 
 
 
@@ -29,14 +34,9 @@ export default function App({
   initialEnvironment = "Testing",
   authenticated = false,
 } = {}) {
-  const ready = useSyncExternalStore(
-    () => () => {},
-    () => true,
-    () => false,
-  );
-  const [activeEnvironment, setActiveEnvironment] =
-    useState(initialEnvironment);
-  const [activeNav, setActiveNav] = useState("overview");
+  const {
+    ready, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav,
+  } = useDashboardLocation(initialEnvironment);
   if (!ready)
     return (
       <div
@@ -45,12 +45,14 @@ export default function App({
       />
     );
   const live = authenticated && activeEnvironment === "Production";
+  const managedTesting = authenticated && activeEnvironment === "Testing";
   return (
-    <LiveStateContext.Provider value={live}>
+    <LiveStateContext.Provider value={live || managedTesting}>
       <EnvironmentDashboard
         key={activeEnvironment}
         live={live}
         authenticated={authenticated}
+        managedTesting={managedTesting}
         activeEnvironment={activeEnvironment}
         setActiveEnvironment={setActiveEnvironment}
         activeNav={activeNav}
@@ -67,6 +69,7 @@ function EnvironmentDashboard({
   setActiveNav,
   live,
   authenticated,
+  managedTesting,
 }) {
   const {
     liveInventory,
@@ -160,7 +163,7 @@ function EnvironmentDashboard({
     setResourceDelete,
     newSourceName,
     setNewSourceName,
-    newSourceProvider,
+    newSourceProvider: selectedNewSourceProvider,
     setNewSourceProvider,
     SOURCES_PER_PAGE,
     logQuery,
@@ -179,11 +182,12 @@ function EnvironmentDashboard({
     setTimeWindow,
     liveStreamActive,
     setLiveStreamActive,
+    deliveryStreamStatus,
     clearStreamActive,
     setTestDestId,
     clearTestDestination,
     testDestId,
-    testSource,
+    testSource: selectedTestSource,
     setTestSource,
     clearTestSource,
     testEventType,
@@ -262,13 +266,22 @@ function EnvironmentDashboard({
     toast,
     setToast,
   } = useDashboardState({ activeEnvironment, authenticated, live, activeNav });
+  const testing = useManagedTesting(managedTesting, liveInventory.memberships);
+  const sourceCatalog = useSourceCatalog(!managedTesting && (activeNav === "sources" || (isSandboxEnv && activeNav === "test-studio")));
+  const previewProviders = useMemo(() => buildPreviewProviders(sourceCatalog.groups), [sourceCatalog.groups]);
+  const newSourceProvider = previewProviders.names.includes(selectedNewSourceProvider)
+    ? selectedNewSourceProvider
+    : previewProviders.names[0];
+  const testSource = !isSandboxEnv || selectedTestSource === "Internal" || previewProviders.names.includes(selectedTestSource)
+    ? selectedTestSource
+    : "Internal";
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) || projects[0] || null,
     [projects, activeProjectId],
   );
 
   const hasProjects = projects.length > 0 && activeProject !== null;
-  const liveMembership =
+  const liveMembership = managedTesting ? testing.workspace :
     liveInventory.memberships.find(
       (m) => m.account_id === activeProject?.accountId,
     ) ||
@@ -276,8 +289,8 @@ function EnvironmentDashboard({
       ? liveInventory.memberships[0]
       : null);
   const workspaceDisplayName =
-    (live ? liveMembership?.account_name : workspace.name)?.trim() || "Workspace";
-  const canRenameWorkspace = !live ||
+    (authenticated ? liveMembership?.account_name : workspace.name)?.trim() || "Workspace";
+  const canRenameWorkspace = !authenticated ||
     (liveInventory.status === "ready" && liveMembership?.role === "owner");
   const [workspaceSaving, setWorkspaceSaving] = useState(false);
   const workspaceWrite = useRef(false);
@@ -317,11 +330,10 @@ function EnvironmentDashboard({
     [currentPlanId, live],
   );
   useEffect(() => {
-    if (live) setWorkspaceNameInput(liveMembership?.account_name || "");
+    if (authenticated) setWorkspaceNameInput(liveMembership?.account_name || "");
     if (authenticated)
       setProfileNameInput(userAccount.fullName || "");
   }, [
-    live,
     authenticated,
     liveMembership?.account_name,
     userAccount.fullName,
@@ -389,7 +401,7 @@ function EnvironmentDashboard({
       return;
     }
     if (!canRenameWorkspace || workspaceWrite.current) return;
-    if (live) {
+    if (authenticated) {
       const accountId = liveMembership.account_id;
       workspaceWrite.current = true;
       setWorkspaceSaving(true);
@@ -432,6 +444,7 @@ function EnvironmentDashboard({
     // Remove these comments after API is integrated. 
   useEffect(() => {
     if (
+      authenticated ||
       accountDeletedScreen ||
       !liveStreamActive ||
       !isSandboxEnv ||
@@ -522,6 +535,7 @@ function EnvironmentDashboard({
     }, 6500);
     return () => clearInterval(interval);
   }, [
+    authenticated,
     accountDeletedScreen,
     liveStreamActive,
     isSandboxEnv,
@@ -646,6 +660,7 @@ function EnvironmentDashboard({
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
   } = useDeliveryActions({
     isSandboxEnv,
     triggerToast,
@@ -661,6 +676,10 @@ function EnvironmentDashboard({
     setSelectedEventId,
     events,
     replayAccess,
+    live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest,
+    replayIdentity: liveInventory.status==="ready" && liveInventory.account.id &&
+      projects.find(p=>p.id===activeProjectId)?.accountId
+      ? String(liveInventory.account.id)+":"+projects.find(p=>p.id===activeProjectId).accountId : "",
   });
 
   const {
@@ -789,6 +808,7 @@ function EnvironmentDashboard({
     confirmResourceDeletion,
     handlePopulateScaleSources,
   } = useResourceActions({
+    previewProviders,
     live,
     liveResources,
     activeProjectId,
@@ -824,21 +844,12 @@ function EnvironmentDashboard({
     activeEnvironment,
   });
 
+  const liveThroughput = useLiveThroughput(live && activeNav === "overview", activeProjectId, timeWindow);
   const trafficSeries = useMemo(
-    () =>
-      live
-        ? (liveResources.overview?.metrics?.trend?.buckets || []).map((b) => ({
-            label: new Date(b.start).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            }),
-            delivered: b.delivered,
-            retried: 0,
-            failed: b.failed,
-          }))
-        : buildTrafficSeries(events, timeWindow, currentTime),
-    [timeWindow, events, live, liveResources.overview, currentTime],
+    () => live ? liveThroughput.series : buildTrafficSeries(events, timeWindow, currentTime),
+    [timeWindow, events, live, liveThroughput.series, currentTime],
   );
+  const trafficStatus = live ? liveThroughput.message : "";
 
   const maxTrafficVal = Math.max(
     ...trafficSeries.map((d) => d.delivered + d.retried + d.failed),
@@ -858,6 +869,9 @@ function EnvironmentDashboard({
     !(activeNav === "portal" && !isSandboxEnv);
 
   return <DashboardView dashboard={{
+    testing: managedTesting ? testing : null,
+    sourceCatalog,
+    previewProviders,
     envScopedEvents,
     selectedEvent,
     filteredEvents,
@@ -881,6 +895,7 @@ function EnvironmentDashboard({
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
     canDestination,
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,
@@ -917,6 +932,7 @@ function EnvironmentDashboard({
     handleExportLogs,
     navSections,
     trafficSeries,
+    trafficStatus,
     maxTrafficVal,
     showNoProjectEmptyState,
     liveInventory,
@@ -1017,6 +1033,7 @@ function EnvironmentDashboard({
     setTimeWindow,
     liveStreamActive,
     setLiveStreamActive,
+    deliveryStreamStatus,
     setTestDestId,
     testDestId,
     testSource,

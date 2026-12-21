@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+import { BackupPasskeyRecovery } from "@/components/backup-passkey-recovery";
 import { signInDestination } from "@/lib/support-ticket";
 
 type MFAStatus = {
@@ -26,7 +27,7 @@ type Complete = {
 function redirectAfterMfa(): string {
   const search = new URLSearchParams(window.location.search);
   return search.get("settings") === "1"
-    ? "/dashboard/security"
+    ? "/dashboard?section=account"
     : signInDestination(search.get("next"));
 }
 
@@ -255,6 +256,7 @@ export default function MFAPage() {
             </button>
           </div>
         )}
+        {!loading && !enrolling && !recovery.length && <BackupPasskeyRecovery />}
         <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
           <Link className="muted underline" href="/login">
             Return to sign in

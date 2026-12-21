@@ -69,6 +69,7 @@ export function AlertsSection({
                       </div>
                     </div>
 
+                    {activeEnvironment === "Production" && <p role="status" className="rounded-lg border border-zinc-800 bg-[#111113] p-3 text-xs text-zinc-400">Notification configuration is not yet connected in Production. These controls remain read-only.</p>}
                     <AlertChannels
                       key={scope}
                       channels={alertChannels}

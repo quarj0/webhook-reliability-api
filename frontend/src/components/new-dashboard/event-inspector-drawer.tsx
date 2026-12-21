@@ -21,6 +21,8 @@ export interface InspectorEvent {
   headers: Record<string, unknown>;
   payload: unknown;
   payloadIsRaw?: boolean;
+  transport?: "http"|"polling"|null;
+  polling?: {position:string;consumer_groups:number;polled_groups:number;acknowledged_groups:number} | null;
   timing?: { dnsMs: number; tcpMs: number; tlsMs: number; receiverMs: number };
   attempts?: InspectorAttempt[];
 }
@@ -30,6 +32,7 @@ export interface EventInspectorDrawerProps {
   copiedId: string | null;
   onCopy: (text: string, id: string) => void;
   onReplay: (id: string) => void;
+  canLiveReplay?: (id:string)=>boolean;
   onClose: () => void;
   live?: boolean;
 }
@@ -39,6 +42,7 @@ export function EventInspectorDrawer({
   copiedId,
   onCopy,
   onReplay,
+  canLiveReplay,
   onClose,
   live = false,
 }: EventInspectorDrawerProps) {
@@ -86,15 +90,15 @@ export function EventInspectorDrawer({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
+            {selectedEvent.transport !== "polling" && <button
               type="button"
-              disabled={live}
+              disabled={live && !canLiveReplay?.(selectedEvent.id)}
               onClick={() => onReplay(selectedEvent.id)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Replay Event
-            </button>
+            </button>}
             <button
               type="button"
               onClick={onClose}
@@ -105,7 +109,17 @@ export function EventInspectorDrawer({
           </div>
         </div>
 
+        {selectedEvent.transport === "polling" && selectedEvent.polling && (
+          <div className="m-4 p-3 rounded-lg border border-zinc-800 text-xs text-zinc-300 space-y-1">
+            <p className="font-semibold text-zinc-100">Polling progress</p>
+            <p>Position: {selectedEvent.polling.position}</p>
+            <p>Polled by {selectedEvent.polling.polled_groups} / {selectedEvent.polling.consumer_groups} consumer groups</p>
+            <p>Acknowledged by {selectedEvent.polling.acknowledged_groups} / {selectedEvent.polling.consumer_groups} consumer groups</p>
+            <p className="text-zinc-500">No HTTP delivery attempt. Unacknowledged leases expire and can be claimed again.</p>
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+          {selectedEvent.transport !== "polling" && <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
@@ -185,6 +199,7 @@ export function EventInspectorDrawer({
             </pre>
           </div>
 
+          </>}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="font-mono text-[11px] uppercase text-zinc-400">

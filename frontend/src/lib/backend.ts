@@ -49,3 +49,12 @@ export async function readResponse(response: Response): Promise<unknown> {
   if (type.includes("application/json")) return response.json();
   return { detail: response.ok ? "" : "Request failed." };
 }
+
+export function fetchPublicSourceCatalog(): Promise<Response> {
+  return fetch(new URL("/api/v2/sources/catalog/", origin()), {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    redirect: "manual",
+    signal: AbortSignal.timeout(4_000),
+  });
+}

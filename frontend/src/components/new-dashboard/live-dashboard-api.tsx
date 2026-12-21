@@ -1,12 +1,21 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
+import { pollingStatus } from "@/lib/activity-read";
 
+import { availableEventScopes } from "@/lib/scoped-event-keys";
+
+import { managedSourceSetup, MANAGED_SOURCE_OPTIONS } from "@/lib/native-source-setup";
 import { useState, useEffect, useCallback } from "react";
+import { destinationObservationDisplay } from "@/lib/destination-observability";
 import { ApiKeysSection } from "./api-keys-section";
+import { dashboardRecoveryDisplay, parseDashboardRecoverySettings } from "@/lib/project-recovery";
+import { InboundMTLS } from "./inbound-mtls";
+import { parseReplayCapabilities } from "@/lib/dashboard-manual-replay";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
 import { LiveInspector } from "./live-inspector";
+import { displaySourceMetric } from "@/lib/source-inventory-metrics";
 
 const root = "/api/dashboard/live";
 const blankAccount = Object.freeze({ fullName: "Account", email: "", id: "" });
@@ -42,16 +51,19 @@ export async function liveRequest(path, options = {}) {
   });
   if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
-  if (!response.ok || data === null)
-    throw new Error(
+  if (!response.ok || data === null) {
+    const error = new Error(
       typeof data?.detail === "string"
         ? data.detail
         : "Backend request failed.",
     );
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
-export function useLiveInventory(enabled) {
+export function useLiveInventory(enabled, testing = false) {
   const [state, setState] = useState({
     status: "loading",
     account: blankAccount,
@@ -67,12 +79,13 @@ export function useLiveInventory(enabled) {
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    liveRequest(root, { signal: controller.signal })
+    liveRequest(testing ? "/api/dashboard/testing?section=workspaces" : root, { signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted) return;
         if (
           !data.user ||
           !Array.isArray(data.projects) ||
+          (testing && data.projects.length !== 0) ||
           !Array.isArray(data.memberships)
         )
           throw new Error("Invalid dashboard response.");
@@ -98,12 +111,17 @@ export function useLiveInventory(enabled) {
             role: p.role,
             accountId: p.account_id,
             accountName: p.account_name,
+            planFeatures: p.workspace_plan_features,
           })),
         });
       })
       .catch((error) => {
-        if (!controller.signal.aborted)
-          setState({
+        if (controller.signal.aborted) return;
+        if (error.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        setState({
             status: "error",
             account: blankAccount,
             projects: empty,
@@ -112,7 +130,7 @@ export function useLiveInventory(enabled) {
           });
       });
     return () => controller.abort();
-  }, [enabled, version]);
+  }, [enabled, version, testing]);
   const applyWorkspaceName = useCallback((id, name) => {
     setState((previous) => ({
       ...previous,
@@ -427,13 +445,17 @@ export function LiveKeys({ projectId, initial }) {
         status: k.is_active === true && !k.revoked_at ? "active" : "revoked",
       }))
     : [];
+  const availableScopes = availableEventScopes(snapshot?.catalog);
   const scopeOptions = (
     Array.isArray(snapshot?.catalog?.scopes) ? snapshot.catalog.scopes : []
   )
     .filter((scope) => typeof scope?.id === "string" && scope.id.length > 0)
     .map((scope) => ({
       id: scope.id,
+      title: typeof scope.title === "string" ? scope.title : undefined,
+      group: typeof scope.group === "string" ? scope.group : undefined,
       desc: typeof scope.description === "string" ? scope.description : "",
+      available: availableScopes.includes(scope.id),
     }));
   async function mutate(action, payload) {
     const result = await liveRequest(root, {
@@ -503,6 +525,7 @@ export function LiveKeys({ projectId, initial }) {
           mutate,
         }}
       />
+      {snapshot.inboundMtls === true && <InboundMTLS key={projectId} projectId={projectId} />}
     </div>
   );
 }
@@ -532,7 +555,9 @@ export function liveEventRecord(event, detail) {
     destinationId: event.endpoint,
     destinationName: event.destination_name ?? "—",
     destinationUrl: detail?.endpoint_url ?? "—",
-    status:
+    transport: event.transport === "polling" || event.transport === "http" ? event.transport : null,
+    polling: event.transport === "polling" ? event.polling : null,
+    status: event.transport === "polling" ? (pollingStatus(event) ?? "Polling · Unavailable") :
       {
         delivered: "Delivered",
         failed: "Failed / DLQ",
@@ -564,7 +589,10 @@ const noResources = Object.freeze({
   eventCount: null,
   overview: null,
   destinationCapabilities: {},
+  replayCapabilities: null,
   sourceCapabilities: {},
+  nativeSetupProviders: [],
+  customSetupAvailable: false,
   loading: false,
 });
 export function useLiveResources(enabled, projectId) {
@@ -605,9 +633,11 @@ export function useLiveResources(enabled, projectId) {
       get("sources"),
       get("logs"),
       get("overview"),
+      get("recovery-settings"),
+      get("replay-capabilities").catch(()=>null),
     ]).then((results) => {
       if (controller.signal.aborted) return;
-      const [d, ingress, logs, overview] = results.map((x) =>
+      const [d, ingress, logs, overview, recovery, replay] = results.map((x) =>
         x.status === "fulfilled" ? x.value : null,
       );
       const sources = (
@@ -615,37 +645,30 @@ export function useLiveResources(enabled, projectId) {
       ).map((src) => ({
         id: src.id,
         name: src.name,
-        provider: providerNames[src.provider] ?? src.provider,
+        provider: providerNames[src.provider] ?? MANAGED_SOURCE_OPTIONS.find(([slug]) => slug === src.provider)?.[1] ?? src.provider,
         ingestUrl: src.ingest_url ?? "—",
         status: src.is_active ? "Active" : "Paused",
         verification: "—",
         deduplication: null,
-        accepted24h: "—",
+        accepted24h: displaySourceMetric(src.accepted_24h),
+        connectedDestinations: displaySourceMetric(src.connected_destinations),
         routing: src.routing,
       }));
+      const recoveryPolicy = recovery?.project === projectId ? parseDashboardRecoverySettings(recovery.policy) : null;
       const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
         id: ep.id,
         name: ep.name,
         url: ep.url,
         status: ep.is_active ? "Active" : "Paused",
-        successRate: "—",
-        avgLatency: "—",
-        rateLimit: "—",
-        concurrency: "—",
-        circuitState: "—",
-        queueDepth: "—",
-        oldestPending: "—",
+        ...destinationObservationDisplay(ep.observation, ep.id),
         secret: "",
-        events24h: "—",
+        transport: ep.transport === "http" || ep.transport === "polling" ? ep.transport : null,
+        signingProtocol: ep.transport === "polling" ? null : ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
         lastDelivery: "—",
         subscribedTypes: [],
         autoReplayAvailable: ep.auto_replay_available === true,
-        autoReplay: {
-          enabled: ep.auto_replay_enabled === true,
-          mode: "",
-          maxAttempts: "",
-          windowHours: null,
-        },
+        autoReplay: dashboardRecoveryDisplay(recoveryPolicy, ep.id, ep.is_active === true,
+          ep.auto_replay_available === true, ep.auto_replay_enabled === true),
       }));
       const connections = (
         Array.isArray(ingress?.routes) ? ingress.routes : []
@@ -676,16 +699,29 @@ export function useLiveResources(enabled, projectId) {
         eventCount: typeof logs?.count === "number" ? logs.count : null,
         overview,
         destinationCapabilities: d?.capabilities ?? {},
+        replayCapabilities: replay?.project === projectId ? parseReplayCapabilities(replay.capabilities) : null,
         sourceCapabilities: ingress?.capabilities ?? {},
+        customSetupAvailable: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) && ingress.customSetupAvailable === true,
+        nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],
         failed: results.some((x) => x.status === "rejected"),
       });
     });
     return () => controller.abort();
   }, [enabled, projectId, version]);
+  const refreshEvents = useCallback(async (signal) => {
+    if (!enabled || !projectId || signal?.aborted) return;
+    const data = await liveRequest(root + "?" + new URLSearchParams({section:"logs",project:projectId}), {signal});
+    if (!Array.isArray(data?.results) || typeof data.count!=="number") throw Error("Delivery history unavailable.");
+    if (signal?.aborted) return;
+    setSnapshot(prev => prev?.projectId===projectId ? {
+      ...prev, events:data.results.map(ev=>liveEventRecord(ev)), eventCount:data.count,
+    } : prev);
+  },[enabled,projectId]);
   return {
     ...(snapshot?.projectId === projectId
       ? snapshot
       : { ...noResources, loading: enabled && !!projectId }),
     refresh,
+    refreshEvents,
   };
 }

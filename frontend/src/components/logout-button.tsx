@@ -1,18 +1,35 @@
 "use client";
 
+import { LogOut } from "lucide-react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { useState } from "react";
 
-export function LogoutButton() {
+export function LogoutButton({
+  className = "text-sm muted hover:text-white",
+  iconOnly = false,
+  authenticated = true,
+}: {
+  className?: string;
+  iconOnly?: boolean;
+  authenticated?: boolean;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   return (
     <button
-      className="text-sm muted hover:text-white"
+      type="button"
+      className={className}
+      aria-label={iconOnly ? "Sign out" : undefined}
+      title={iconOnly ? "Sign out" : undefined}
+      aria-busy={busy}
       disabled={busy}
       onClick={async () => {
         setBusy(true);
+        if (!authenticated) {
+          router.replace("/login");
+          return;
+        }
         try {
           const response = await fetch("/api/auth/logout", { method: "POST" });
           if (!response.ok) {
@@ -36,7 +53,7 @@ export function LogoutButton() {
         }
       }}
     >
-      {busy ? "Signing out..." : "Sign out"}
+      {iconOnly ? <LogOut className="size-4" aria-hidden="true" /> : busy ? "Signing out..." : "Sign out"}
     </button>
   );
 }

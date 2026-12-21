@@ -109,6 +109,14 @@ export type DeliveryEvent = {
   api_key_identifier: string;
   client_user_agent: string;
   status: "pending" | "delivering" | "delivered" | "failed";
+  transport?: "http" | "polling" | null;
+  polling?: {
+    position:string;
+    consumer_groups:number;
+    polled_groups:number;
+    acknowledged_groups:number;
+    state:"queued"|"polled"|"acknowledged"|"no_consumers";
+  } | null;
   attempt_count: number;
   last_error: string;
   next_attempt_at: string | null;

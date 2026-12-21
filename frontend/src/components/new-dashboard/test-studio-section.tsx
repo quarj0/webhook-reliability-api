@@ -2,9 +2,11 @@
 // @ts-nocheck
 'use client';
 
+import { sourceProviderDisplayName } from './native-source-catalog';
 import { Send } from 'lucide-react';
-import { PREVIEW_PROVIDER_GROUPS } from './preview-providers';
+import { CompactSelect } from './compact-select';
 export function TestStudioSection({
+  previewProviderGroups,
   handleDispatchTestWebhook, endpoints, testDestId, setTestDestId,
   canDestination, setShowAddDestModal, testSource, setTestSource, testEventType,
   setTestEventType, testSimulateStatus, setTestSimulateStatus, testPayloadJson,
@@ -21,17 +23,9 @@ export function TestStudioSection({
               <div>
                 <label className="text-zinc-400 block mb-1">Target Destination</label>
                 {endpoints.length > 0 ? (
-                  <select aria-label="Target Destination"
-                    value={testDestId}
-                    onChange={(e) => setTestDestId(e.target.value)}
-                    className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                  >
-                    {endpoints.map((ep) => (
-                      <option key={ep.id} value={ep.id} disabled={ep.status === 'Paused'}>
-                        {ep.name}
-                      </option>
-                    ))}
-                  </select>
+                  <CompactSelect label="Target Destination" value={testDestId} onChange={setTestDestId}
+                    groups={[{ options: endpoints.map(ep => ({ value: ep.id, label: ep.name, disabled: ep.status === 'Paused' })) }]}
+                  />
                 ) : (
                   <div className="p-2.5 rounded-lg bg-[#09090b] border border-dashed border-zinc-800 text-zinc-400 flex items-center justify-between">
                     <span>No destinations configured</span>
@@ -49,28 +43,16 @@ export function TestStudioSection({
 
               <div>
                 <label className="text-zinc-400 block mb-1">Originating Source</label>
-                <select
-                  aria-label="Originating Source"
-                  value={testSource}
-                  onChange={(e) => setTestSource(e.target.value)}
-                  className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                >
-                  {isSandboxEnv ? PREVIEW_PROVIDER_GROUPS.map(({ label, providers }) => (
-                    <optgroup key={label} label={label}>
-                      {providers.map((provider) => (
-                        <option key={provider} value={provider}>{provider}</option>
-                      ))}
-                    </optgroup>
-                  )) : (
-                    <>
-                      <option value="Stripe">Stripe</option>
-                      <option value="Paystack">Paystack</option>
-                      <option value="GitHub">GitHub</option>
-                      <option value="Resend">Resend</option>
-                    </>
-                  )}
-                  <option value="Internal">Internal Outbound API</option>
-                </select>
+                <CompactSelect label="Originating Source" value={testSource} onChange={setTestSource}
+                  groups={[
+                    ...(isSandboxEnv ? previewProviderGroups : [{ providers: ['Stripe', 'Paystack', 'GitHub', 'Resend'] }])
+                      .map(group => ({
+                        label: 'label' in group ? group.label : undefined,
+                        options: group.providers.map(provider => ({ value: provider, label: sourceProviderDisplayName(provider) })),
+                      })),
+                    { label: isSandboxEnv ? 'Other' : 'API', options: [{ value: 'Internal', label: 'Internal Outbound API' }] },
+                  ]}
+                />
               </div>
 
               <div>
@@ -114,6 +96,7 @@ export function TestStudioSection({
                   {isSandboxEnv ? 'Simulated signature' : 'Auto-signed with HMAC-SHA256'}
                 </span>
               </div>
+              {isSandboxEnv && <p className="text-xs text-zinc-400">No network delivery or provider signature verification takes place in this simulation.</p>}
               <textarea
                 rows={14}
                 value={testPayloadJson}

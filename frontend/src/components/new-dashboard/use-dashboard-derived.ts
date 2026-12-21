@@ -2,6 +2,8 @@
 // @ts-nocheck
 'use client';
 
+import { compareSourceMetricsDescending } from '@/lib/source-inventory-metrics';
+
 import { useEffect, useMemo, useState } from 'react';
 import { relativeEventTime } from './delivery-telemetry';
 import { replayEntitlements, recoverPreviewEvents } from './replay-policy';
@@ -129,9 +131,11 @@ export function useDashboardDerived({
   );
 
   const replayAccess = replayEntitlements(currentPlanId);
-  const autoReplayEnabledCount = replayAccess.automatic
-    ? endpoints.filter((ep) => ep.autoReplay?.enabled).length
-    : 0;
+  const autoReplayEnabledCount = live
+    ? endpoints.filter((ep) => ep.autoReplay?.effective === true).length
+    : replayAccess.automatic
+      ? endpoints.filter((ep) => ep.autoReplay?.enabled).length
+      : 0;
   // The preview has no network receiver. Recovery is simulated only after an
   // explicit recovery action or a scheduled sweep against an active endpoint.
   useEffect(() => {
@@ -177,9 +181,10 @@ export function useDashboardDerived({
         return true;
       })
       .sort((a, b) => {
-        if (sourceSortBy === "volume") return b.accepted24h - a.accepted24h;
+        if (sourceSortBy === "volume")
+          return compareSourceMetricsDescending(a.accepted24h, b.accepted24h);
         if (sourceSortBy === "routes")
-          return b.connectedDestinations - a.connectedDestinations;
+          return compareSourceMetricsDescending(a.connectedDestinations, b.connectedDestinations);
         return a.name.localeCompare(b.name);
       });
   }, [

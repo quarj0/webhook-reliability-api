@@ -43,7 +43,7 @@ export function useLiveWorkspaceTeam(workspaceId: string | null) {
       (team?.role === 'owner' || target.role !== 'admin');
   }
   function canCancelInvitation(id: string) {
-    return team?.invitations.some((row) => row.id === id) === true;
+    return team?.invitations.some((row) => row.id === id && (team.role === 'owner' || row.role !== 'admin')) === true;
   }
 
   async function write(path: string, body: object, confirmed: (value: unknown) => boolean) {
@@ -100,9 +100,22 @@ export function useLiveWorkspaceTeam(workspaceId: string | null) {
       (value) => (value as { revoked?: unknown } | null)?.revoked === true);
   }
 
+  function resendInvitation(id: string) {
+    if (!team?.canInvite || !canCancelInvitation(id)) return false;
+    return write('/invitations/' + encodeURIComponent(id) + '/resend', {}, (value) => {
+      const result = value as { sent?: unknown; id?: unknown } | null;
+      return result?.sent === true && typeof result.id === 'string' && validInviteId.test(result.id) && result.id !== id;
+    });
+  }
+  function transferOwner(id: string, email: string, code: string) {
+    const target = member(id);
+    if (team?.role !== 'owner' || !target || target.role === 'owner' || target.email.toLowerCase() !== email.trim().toLowerCase() || !code) return false;
+    return write('/owner/transfer', {member_id:id, confirm_email:email.trim(), code}, value =>
+      (value as {transferred?:unknown} | null)?.transferred === true);
+  }
   return {
     team, loading: !!workspaceId && !current, saving: !!pendingId, sendInvitation,
-    canManageMember, canCancelInvitation, changeMemberRole, removeMember, cancelInvitation,
+    canManageMember, canCancelInvitation, changeMemberRole, removeMember, cancelInvitation, resendInvitation, transferOwner,
   };
 }
 

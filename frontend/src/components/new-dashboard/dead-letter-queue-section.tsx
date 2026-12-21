@@ -4,9 +4,11 @@
 
 import { RotateCcw } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
+import { PlanUpgradeNotice } from './plan-upgrade';
 export function DeadLetterQueueSection({
   dlqEvents, autoReplayEnabledCount, endpoints, setActiveNav, handleBulkReplay,
   replayAccess, isSandboxEnv, setSelectedEventId, live, handleReplayEvent, liveResources,
+  canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
 }) {
   return (
           <div className="space-y-4">
@@ -18,11 +20,15 @@ export function DeadLetterQueueSection({
                     Dead Letter Queue & Outage Recovery ({dlqEvents.length})
                   </h2>
                   <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[10px]">
-                    Auto-Replay Active on {autoReplayEnabledCount}/{endpoints.length} Destinations
+                    {live ? "Confirmed Auto-Replay Active on" : "Auto-Replay Active on"} {autoReplayEnabledCount}/{endpoints.length} Destinations
                   </span>
                 </div>
                 <p className="text-xs text-zinc-400">
-                  Destinations with <strong>Auto-Replay</strong> enabled drain their DLQ automatically once healthy (zero duplicate credit charges). Opt-out endpoints remain parked here until you trigger manual replay.
+                  {live ? (
+                    <>Only eligible terminal receiver HTTP 5xx failures can be recovered automatically after a subsequent successful delivery, within the configured cap and recovery window. Ordinary retries are separate.</>
+                  ) : (
+                    <>Destinations with <strong>Auto-Replay</strong> enabled drain their DLQ automatically once healthy (zero duplicate credit charges). Opt-out endpoints remain parked here until you trigger manual replay.</>
+                  )}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -36,15 +42,27 @@ export function DeadLetterQueueSection({
                 <button
                   type="button"
                   onClick={handleBulkReplay}
-                  disabled={dlqEvents.length === 0 || !replayAccess.bulk || !isSandboxEnv}
+                  disabled={live ? !canLiveBulk : dlqEvents.length === 0 || !replayAccess.bulk || !isSandboxEnv}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Bulk Replay All ({dlqEvents.length})
+                  {live ? (pendingBulkRetry ? "Retry Bulk Request" : "Bulk Replay Failed") + " (" + bulkCount + ")" : "Bulk Replay All (" + dlqEvents.length + ")"}
                 </button>
               </div>
             </div>
 
+            <PlanUpgradeNotice feature="bulk_replay" included={live ? liveResources.replayCapabilities?.included : undefined} />
+            {live && <p className="text-xs text-zinc-400">Manual replay creates a new metered event. Bulk replay selects up to 25 loaded failed HTTP deliveries, not polling or retrying events.</p>}
+            {live && pendingBulkRetry && <p role="status" className="text-xs text-amber-300">A bulk request has unconfirmed or unsuccessful items. Retry the same request to avoid charging accepted items again.</p>}
+            {live && bulkReplayReceipts && (
+              <div className="p-3 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-2 text-xs">
+                <h3 className="font-semibold">Bulk Replay Receipts</h3>
+                {bulkReplayReceipts.map(item=><p key={item.source_id} className="font-mono break-all">
+                  {item.source_id}: {item.id ? "Accepted — new event "+item.id : "Not accepted or unconfirmed ("+item.code+")"}
+                </p>)}
+                {pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1">Clear receipt and start new request (may charge again)</button>}
+              </div>
+            )}
             <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -77,7 +95,7 @@ export function DeadLetterQueueSection({
                           <div className="text-zinc-200 font-medium">{ev.destinationName}</div>
                           <div className="mt-1">
                             <StatusPill
-                              status={isAuto ? 'Auto-Replay ON' : 'Manual Only'}
+                              status={live ? (ep?.autoReplay?.status ?? 'Auto-Replay Unavailable') : isAuto ? 'Auto-Replay ON' : 'Manual Only'}
                             />
                           </div>
                         </td>
@@ -87,7 +105,7 @@ export function DeadLetterQueueSection({
                         <td className="py-3 px-4 text-right">
                           <button
                             type="button"
-                            disabled={live}
+                            disabled={live && !canLiveReplay?.(ev.id)}
                             onClick={(e) => {
                               e.stopPropagation();
                               handleReplayEvent(ev.id);

@@ -901,6 +901,81 @@ export default async function DocsPage() {
                 must complete MFA before receiving privileged credentials.
               </p>
             </div>
+            <div className="info-card" id="api-key-scopes">
+              <h3>API key scopes</h3>
+              <p className="muted-caption">
+                These are the canonical permissions for project API keys. Full project
+                access is the standard key mode. Restricted key issuance is not
+                enabled in the current backend. The scope catalog alone does not enable it;
+                use restricted keys only when the connected backend explicitly
+                advertises support. Project keys
+                never grant account or workspace administration.
+              </p>
+              <div className="error-table-wrap">
+                <table className="error-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Scope</th>
+                      <th scope="col">Display name</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><code>events:write</code></td>
+                      <td>Send webhook events</td>
+                    </tr>
+                    <tr>
+                      <td><code>events:read</code></td>
+                      <td>Read events and delivery history</td>
+                    </tr>
+                    <tr>
+                      <td><code>events:replay</code></td>
+                      <td>Replay failed or historical events</td>
+                    </tr>
+                    <tr>
+                      <td><code>destinations:read</code></td>
+                      <td>View destinations</td>
+                    </tr>
+                    <tr>
+                      <td><code>destinations:write</code></td>
+                      <td>Create and update destinations</td>
+                    </tr>
+                    <tr>
+                      <td><code>sources:read</code></td>
+                      <td>View inbound sources</td>
+                    </tr>
+                    <tr>
+                      <td><code>sources:write</code></td>
+                      <td>Create and update inbound sources</td>
+                    </tr>
+                    <tr>
+                      <td><code>routes:read</code></td>
+                      <td>View routing rules</td>
+                    </tr>
+                    <tr>
+                      <td><code>routes:write</code></td>
+                      <td>Manage routing rules and bindings</td>
+                    </tr>
+                    <tr>
+                      <td><code>metrics:read</code></td>
+                      <td>View delivery and intake metrics</td>
+                    </tr>
+                    <tr>
+                      <td><code>alerts:read</code></td>
+                      <td>View alerts</td>
+                    </tr>
+                    <tr>
+                      <td><code>alerts:write</code></td>
+                      <td>Manage alerts</td>
+                    </tr>
+                    <tr>
+                      <td><code>usage:read</code></td>
+                      <td>View project and quota usage</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </section>
           <section className="doc-section" id="inbound-routing">
             <SectionHead

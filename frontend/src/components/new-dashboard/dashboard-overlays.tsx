@@ -2,15 +2,19 @@
 // @ts-nocheck
 'use client';
 
+import { PlanUpgradeNotice } from "./plan-upgrade";
+import { sourceProviderDisplayName } from './native-source-catalog';
 import { ShieldAlert, X } from 'lucide-react';
+import { CompactSelect } from './compact-select';
+import { DestinationRegistrationDialog } from './destination-registration-dialog';
 import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
 import { TeamRemovalDialog } from './workspace-team-section';
-import { PREVIEW_PROVIDER_GROUPS, previewVerification } from './preview-providers';
 
 export function DashboardOverlays({
+  previewProviders,
   activeEnvironment, canCreateLive, canDestination,
-  selectedEvent, copiedId, copyToClipboard, handleReplayEvent, setSelectedEventId, live,
+  selectedEvent, copiedId, copyToClipboard, handleReplayEvent, canLiveReplay, setSelectedEventId, live,
   memberToRemove, setMemberToRemove, setTeamMembers, resourceEdit, scope, liveSourceBusy,
   setResourceEdit, saveResourceEdit, resourceDelete, setResourceDelete, confirmResourceDeletion,
   showAddSourceModal, handleCreateSource, setShowAddSourceModal, newSourceProvider,
@@ -22,7 +26,7 @@ export function DashboardOverlays({
   handleCreateProject, projectSaving, setShowCreateProjectModal, newProjectName,
   setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount, accountBusy, authenticated,
   setShowDeleteAccountModal, deleteAccountConfirmText, setDeleteAccountConfirmText,
-  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
+  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug, destinationCapacityFeature,
   setDeleteConfirmSlug,
 }) {
   return (
@@ -33,6 +37,7 @@ export function DashboardOverlays({
         copiedId={copiedId}
         onCopy={copyToClipboard}
         onReplay={handleReplayEvent}
+        canLiveReplay={canLiveReplay}
         onClose={() => setSelectedEventId(null)}
         live={live}
       />
@@ -100,6 +105,9 @@ export function DashboardOverlays({
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateSource}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create Inbound Webhook Source"
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -117,24 +125,18 @@ export function DashboardOverlays({
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-400 block mb-1">
-                  Provider / Verification Scheme
+                  Provider
                 </label>
-                <select
-                  aria-label="Provider / Verification Scheme"
+                <CompactSelect
+                  label="Provider"
                   value={newSourceProvider}
-                  onChange={(e) => setNewSourceProvider(e.target.value)}
-                  className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                >
-                  {PREVIEW_PROVIDER_GROUPS.map(({ label, providers }) => (
-                    <optgroup key={label} label={label}>
-                      {providers.map((provider) => (
-                        <option key={provider} value={provider}>
-                          {provider} ({previewVerification(provider)})
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                  onChange={setNewSourceProvider}
+                  groups={previewProviders.groups.map(({ label, providers }) => ({
+                    label,
+                    options: providers.map(provider => ({ value: provider, label: sourceProviderDisplayName(provider) })),
+                  }))}
+                />
+                <p className="mt-1.5 text-zinc-400">Simulated in Testing. See the Source Catalog for verification details.</p>
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">
@@ -174,136 +176,130 @@ export function DashboardOverlays({
       {/* MODAL: REGISTER DESTINATION (WITH OPTIONAL AUTO-REPLAY CONFIG)        */}
       {/* ===================================================================== */}
       {showAddDestModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCreateDestination}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Register Outbound Destination"
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-zinc-100">
-                Register Outbound Destination
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowAddDestModal(false)}
-                className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+        <DestinationRegistrationDialog
+          canCreate={canDestination("create") && !destinationCapacityFeature}
+          capacityNotice={destinationCapacityFeature && <PlanUpgradeNotice feature={destinationCapacityFeature} onBeforeBilling={() => setShowAddDestModal(false)} />}
+          pollingAvailable={live && canDestination("pollingCreate")}
+          pollingFields={<label className="block text-xs text-zinc-400 space-y-1">
+            Destination Name
+            <input aria-label="Destination Name" required maxLength={120} value={newDestName}
+              onChange={e => setNewDestName(e.target.value)}
+              placeholder="e.g. Internal ERP"
+              className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100" />
+          </label>}
+          onClose={() => setShowAddDestModal(false)}
+          onCreate={handleCreateDestination}
+        >
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="text-zinc-400 block mb-1">
+                Destination Name
+              </label>
+              <input
+                type="text"
+                required
+                aria-label="Destination Name"
+                value={newDestName}
+                onChange={(e) => setNewDestName(e.target.value)}
+                placeholder="e.g. Analytics Warehouse Hook"
+                className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
+              />
             </div>
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="text-zinc-400 block mb-1">
-                  Destination Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  aria-label="Destination Name"
-                  value={newDestName}
-                  onChange={(e) => setNewDestName(e.target.value)}
-                  placeholder="e.g. Analytics Warehouse Hook"
+            <div>
+              <label className="text-zinc-400 block mb-1">
+                HTTPS Receiver URL
+              </label>
+              <input
+                type="url"
+                required
+                aria-label="HTTPS Receiver URL"
+                value={newDestUrl}
+                onChange={(e) => setNewDestUrl(e.target.value)}
+                placeholder="https://api.yourdomain.com/webhooks/hookstride"
+                className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100"
+              />
+            </div>
+
+            {live && canDestination("standardWebhooks") && (
+              <label className="block text-zinc-400 space-y-1">
+                Signing Protocol
+                <select
+                  name="signing_protocol"
+                  defaultValue="hookstride_hmac"
                   className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                />
-              </div>
-              <div>
-                <label className="text-zinc-400 block mb-1">
-                  HTTPS Receiver URL
-                </label>
-                <input
-                  type="url"
-                  required
-                  aria-label="HTTPS Receiver URL"
-                  value={newDestUrl}
-                  onChange={(e) => setNewDestUrl(e.target.value)}
-                  placeholder="https://api.yourdomain.com/webhooks/hookstride"
-                  className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100"
-                />
-              </div>
+                >
+                  <option value="hookstride_hmac">Hookstride HMAC (default)</option>
+                  <option value="standard_webhooks">Standard Webhooks (whsec_)</option>
+                </select>
+                <span className="block text-[11px] text-zinc-500">To change the signing protocol later, register a new destination.</span>
+              </label>
+            )}
 
-              {/* Optional Auto-Replay Policy Opt-In */}
-              <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="font-medium text-zinc-100 block">
-                      Automatic Outage Replay (Optional)
-                    </span>
-                    <span className="text-[11px] text-zinc-500">
-                      Drain DLQ automatically when receiver recovers
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={live || !replayAccess.automatic}
-                    onClick={() => setNewDestAutoReplayEnabled((v) => !v)}
-                    className={`px-2.5 py-1 rounded font-mono text-[11px] border cursor-pointer ${
-                      newDestAutoReplayEnabled
-                        ? "bg-indigo-600/20 text-indigo-200 border-indigo-500/40"
-                        : "bg-zinc-900 text-zinc-400 border-zinc-700"
-                    }`}
-                  >
-                    {!replayAccess.automatic
-                      ? "Flex / Team"
-                      : newDestAutoReplayEnabled
-                        ? "Enabled"
-                        : "Off"}
-                  </button>
+            <PlanUpgradeNotice feature="automatic_replay" onBeforeBilling={() => setShowAddDestModal(false)} />
+
+            {/* Optional Auto-Replay Policy Opt-In */}
+            <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="font-medium text-zinc-100 block">
+                    Automatic Outage Replay (Optional)
+                  </span>
+                  <span className="text-[11px] text-zinc-500">
+                    {live ? "Uses the server's plan default; adjust after registration." : "Drain DLQ automatically when receiver recovers"}
+                  </span>
                 </div>
-
-                {!live &&
-                  replayAccess.automatic &&
-                  newDestAutoReplayEnabled && (
-                    <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
-                      <select
-                        value={newDestAutoReplayMode}
-                        onChange={(e) =>
-                          setNewDestAutoReplayMode(e.target.value)
-                        }
-                        className="bg-[#111113] border border-zinc-800 rounded px-2 py-1.5 text-zinc-200"
-                      >
-                        <option value="on-recovery">
-                          On Endpoint Recovery
-                        </option>
-                        <option value="scheduled">Scheduled Sweeps</option>
-                      </select>
-                      <select
-                        value={newDestAutoReplayMaxAttempts}
-                        onChange={(e) =>
-                          setNewDestAutoReplayMaxAttempts(
-                            Number(e.target.value),
-                          )
-                        }
-                        className="bg-[#111113] border border-zinc-800 rounded px-2 py-1.5 text-zinc-300"
-                      >
-                        <option value={3}>Max 3 Replays</option>
-                        <option value={5}>Max 5 Replays</option>
-                        <option value={10}>Max 10 Replays</option>
-                      </select>
-                    </div>
-                  )}
+                <button
+                  type="button"
+                  disabled={live || !replayAccess.automatic}
+                  onClick={() => setNewDestAutoReplayEnabled((v) => !v)}
+                  className={`px-2.5 py-1 rounded font-mono text-[11px] border cursor-pointer ${
+                    newDestAutoReplayEnabled
+                      ? "bg-indigo-600/20 text-indigo-200 border-indigo-500/40"
+                      : "bg-zinc-900 text-zinc-400 border-zinc-700"
+                  }`}
+                >
+                  {live ? "Plan default" : !replayAccess.automatic
+                    ? "Flex / Team"
+                    : newDestAutoReplayEnabled
+                      ? "Enabled"
+                      : "Off"}
+                </button>
               </div>
+
+              {!live &&
+                replayAccess.automatic &&
+                newDestAutoReplayEnabled && (
+                  <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
+                    <select
+                      value={newDestAutoReplayMode}
+                      onChange={(e) =>
+                        setNewDestAutoReplayMode(e.target.value)
+                      }
+                      className="bg-[#111113] border border-zinc-800 rounded px-2 py-1.5 text-zinc-200"
+                    >
+                      <option value="on-recovery">
+                        On Endpoint Recovery
+                      </option>
+                      <option value="scheduled">Scheduled Sweeps</option>
+                    </select>
+                    <select
+                      value={newDestAutoReplayMaxAttempts}
+                      onChange={(e) =>
+                        setNewDestAutoReplayMaxAttempts(
+                          Number(e.target.value),
+                        )
+                      }
+                      className="bg-[#111113] border border-zinc-800 rounded px-2 py-1.5 text-zinc-300"
+                    >
+                      <option value={3}>Max 3 Replays</option>
+                      <option value={5}>Max 5 Replays</option>
+                      <option value={10}>Max 10 Replays</option>
+                    </select>
+                  </div>
+                )}
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowAddDestModal(false)}
-                className="px-3 py-1.5 rounded-lg bg-zinc-900 text-xs text-zinc-400 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={!canDestination("create")}
-                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
-              >
-                Create Destination
-              </button>
-            </div>
-          </form>
-        </div>
+          </div>
+        </DestinationRegistrationDialog>
       )}
 
       {/* ===================================================================== */}
