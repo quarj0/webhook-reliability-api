@@ -22,6 +22,7 @@ type deliveryResult struct {
 	terminalNotice        bool
 	autoReplayPolicy      []byte
 	commissionedReplay    bool
+	commissioned          bool
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -76,8 +77,10 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 				return false, err
 			}
 		}
-	} else if err := advanceAutoReplay(ctx, tx, job, result, project, destination); err != nil {
-		return false, err
+	} else if !result.commissioned {
+		if err := advanceAutoReplay(ctx, tx, job, result, project, destination); err != nil {
+			return false, err
+		}
 	}
 	status := result.outcome
 	if result.outcome == "retry" || result.outcome == "deferred" {

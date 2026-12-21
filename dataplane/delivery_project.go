@@ -83,6 +83,11 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if goReplay {
+		if err := refreshReplayWorkerReceipt(startup, pool); err != nil {
+			log.Fatal(err)
+		}
+	}
 
 	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
 	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {

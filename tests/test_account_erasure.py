@@ -1,7 +1,6 @@
 import os
 from datetime import timedelta
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import psycopg
@@ -24,15 +23,11 @@ from apps.controlplane.models import (
 from apps.ingress.models import IncomingSource
 from apps.webhooks.models import Account, Endpoint, Event, Project
 
-START = "/control/v1/account/deletion/"
-CONFIRM = START + "confirm/"
-BROWSER = "6" * 64
-
+START = "/control/v2/account/deletion/"
 
 @pytest.fixture
 def customer(db, settings):
     settings.ACCOUNT_ERASURE_ENABLED = True
-    settings.HOOKSTRIDE_FRONTEND_ORIGIN = "https://app.example.test"
     settings.ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS = 365
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
     user = User.objects.create_user(username="erase@example.test", email="erase@example.test")
@@ -52,7 +47,6 @@ def customer(db, settings):
     finally:
         throttle.cache.delete(cache_key)
 
-
 def session(user):
     token, _ = ControlToken.issue(
         user=user,
@@ -64,16 +58,8 @@ def session(user):
     client.force_authenticate(user=user, token=token)
     return client, token
 
-
-def request_link(client):
-    with patch("apps.security.account_erasure_api._mail") as sender:
-        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 202
-    link = sender.call_args.args[2].splitlines()[-1]
-    return parse_qs(urlsplit(link).fragment)["token"][0]
-
-
 @patch("apps.security.account_erasure_api.journal_scope")
-def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, customer):
+def test_typed_account_deletion_and_purge_isolate_account_and_retain_minimum(journal, customer):
     user, account, project = customer
     endpoint = Endpoint.objects.create(project=project, name="Test", url="https://example.test")
     event = Event.objects.create(endpoint=endpoint, event_type="test.event", payload={})
@@ -81,49 +67,33 @@ def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, cust
         project=project, plan_code="team", provider="direct"
     )
     payment = BillingRecord.objects.create(
-        subscription=subscription,
-        provider="direct",
-        external_id="example-charge",
-        amount_minor=2500,
-        currency="GHS",
-        status="succeeded",
-        occurred_at=timezone.now(),
+        subscription=subscription, provider="direct", external_id="example-charge",
+        amount_minor=2500, currency="GHS", status="succeeded", occurred_at=timezone.now(),
     )
     other = User.objects.create_user(username="other@example.test", email="other@example.test")
     shared = Account.objects.create(name="Shared", slug="shared")
     AccountMembership.objects.create(user=other, account=shared, role="owner")
     AccountMembership.objects.create(user=user, account=shared, role="developer")
     client, _ = session(user)
-    response = client.get(START)
-    assert response.data["workspaces"] == ["Personal"]
-    token = request_link(client)
+    assert client.get(START).data["workspaces"] == ["Personal"]
     another, _ = session(user)
-    assert (
-        another.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code
-        == 403
-    )
-    assert (
-        client.post(CONFIRM, {"browser": "8" * 64, "token": token}, format="json").status_code
-        == 403
-    )
-    assert client.get(CONFIRM).status_code == 405
-    payload = {"browser": BROWSER, "token": token}
-    assert client.post(CONFIRM, payload, format="json").status_code == 202
-    assert client.post(CONFIRM, payload, format="json").status_code == 403
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
+    assert another.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 403
     account.refresh_from_db()
     user.refresh_from_db()
-    assert not account.is_active and not user.is_active
     project.refresh_from_db()
-    assert not project.is_active
+    assert not account.is_active and not user.is_active and not project.is_active
     job = AccountErasure.objects.get(user=user)
     assert job.token_digest == ""
-    with (
-        patch(
-            "apps.controlplane.management.commands.process_account_erasure.go_project_erasure"
-        ) as go,
-    ):
+    journal.assert_called_once()
+    with patch(
+        "apps.controlplane.management.commands.process_account_erasure.go_project_erasure"
+    ) as go:
         call_command("process_account_erasure")
-        journal.assert_called_once()
         go.assert_called_once_with([str(project.pk)], workspaces=[str(account.pk)], purge=False)
         AccountErasure.objects.filter(pk=job.pk).update(purge_after=timezone.now())
         call_command("process_account_erasure")
@@ -138,28 +108,24 @@ def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, cust
     assert retained.details["amount_minor"] == 2500
     assert user.email not in str(retained.details)
 
-
 @patch("apps.security.account_erasure_api.journal_scope")
 def test_typed_account_deletion_requires_exact_email_and_revokes_sessions(journal, customer):
     user, account, _ = customer
     client, first = session(user)
     _, second = session(user)
-    url = "/control/v2/account/deletion/"
     for value in ("wrong@example.test", user.email.upper(), user.email + " "):
-        response = client.delete(url, {"confirmation_email": value}, format="json")
+        response = client.delete(START, {"confirmation_email": value}, format="json")
         assert response.status_code == 400
+    assert client.post(START, {}, format="json").status_code == 405
     assert not AccountErasure.objects.filter(user=user).exists()
-    with patch("apps.security.account_erasure_api._mail") as sender:
-        response = client.delete(url, {"confirmation_email": user.email}, format="json")
-        assert response.status_code == 202
-        sender.assert_not_called()
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
     journal.assert_called_once()
     for obj in (user, account, first, second):
         obj.refresh_from_db()
         assert not obj.is_active
     assert AccountErasure.objects.get(user=user).confirmed_at is not None
-
-
 def test_typed_account_deletion_rejects_stale_session(customer):
     user, _, _ = customer
     client, token = session(user)
@@ -170,7 +136,6 @@ def test_typed_account_deletion_rejects_stale_session(customer):
     )
     assert response.status_code == 403
     assert not AccountErasure.objects.filter(user=user).exists()
-
 
 def test_typed_account_deletion_rolls_back_on_journal_failure(customer):
     user, account, _ = customer
@@ -188,12 +153,12 @@ def test_typed_account_deletion_rolls_back_on_journal_failure(customer):
         assert obj.is_active
     assert not AccountErasure.objects.filter(user=user).exists()
 
-
-def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
+@patch("apps.security.account_erasure_api.journal_scope")
+def test_unsettled_go_allocation_blocks_erasure_before_freeze(journal, customer):
     user, account, project = customer
     now = timezone.now()
     subscription = ProjectSubscription.objects.create(
-        project=project, plan_code="flex", provider="direct",
+        project=project, plan_code="flex", provider="direct"
     )
     allocation = WorkspaceGoAllocation.objects.create(
         workspace=account, subscription=subscription, source=WorkspaceGoAllocation.Source.FLEX,
@@ -201,13 +166,17 @@ def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
         project_ids=[str(project.pk)],
     )
     client, _ = session(user)
-    with patch("apps.security.account_erasure_api._mail") as sender:
-        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 400
-        sender.assert_not_called()
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 400
     assert not AccountErasure.objects.filter(user=user).exists()
+    journal.assert_not_called()
     allocation.consumed = 0
     allocation.save(update_fields=["consumed"])
-    assert request_link(client)
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
+    journal.assert_called_once()
 
 
 @patch("apps.security.account_erasure_api.journal_scope")
@@ -220,10 +189,9 @@ def test_bound_go_grant_is_settled_automatically(journal, customer):
         project_ids=[str(project.pk)], target_id=uuid4(),
     )
     client, _ = session(user)
-    token = request_link(client)
-    assert (
-        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
-    )
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json",
+    ).status_code == 202
     project.refresh_from_db()
     account.refresh_from_db()
     assert not project.is_active and not account.is_active
@@ -269,7 +237,6 @@ def test_erasure_status_is_read_only(customer):
     assert Account.objects.filter(pk=account.pk, is_active=True).exists()
     assert Project.objects.filter(pk=project.pk, is_active=True).exists()
 
-
 def test_unverified_payment_blocks_erasure(customer):
     user, account, project = customer
     from apps.controlplane.account_erasure import unsettled_billing
@@ -285,9 +252,9 @@ def test_unverified_payment_blocks_erasure(customer):
     )
     assert unsettled_billing([account.pk])
     client, _ = session(user)
-    with patch("apps.security.account_erasure_api._mail") as sender:
-        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 400
-        sender.assert_not_called()
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 400
     assert not AccountErasure.objects.filter(user=user).exists()
     record.status = BillingRecord.Status.FAILED
     record.save(update_fields=["status"])
@@ -297,46 +264,31 @@ def test_unverified_payment_blocks_erasure(customer):
     record.save(update_fields=["provider_status"])
     assert not unsettled_billing([account.pk])
 
-
 def test_last_owner_must_transfer_shared_workspace(customer):
     user, account, _ = customer
     other = User.objects.create_user(username="member@example.test", email="member@example.test")
     AccountMembership.objects.create(user=other, account=account, role="viewer")
     client, _ = session(user)
-    with patch("apps.security.account_erasure_api._mail") as sender:
-        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 400
-        sender.assert_not_called()
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 400
     assert not AccountErasure.objects.filter(user=user).exists()
 
-
 @patch("apps.security.account_erasure_api.journal_scope")
-def test_expired_token_and_ingress_purge(journal, customer):
+def test_typed_account_deletion_and_ingress_purge(journal, customer):
     user, _, project = customer
-    client, _ = session(user)
-    token = request_link(client)
-    AccountErasure.objects.filter(user=user).update(
-        expires_at=timezone.now() - timedelta(seconds=1)
-    )
-    assert (
-        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 403
-    )
-    token = request_link(client)
     source = IncomingSource.objects.create(
-        project=project,
-        provider="custom",
-        name="Test",
-        signing_secret="example-test-secret",
+        project=project, provider="custom", name="Test", signing_secret="example-test-secret",
     )
-    assert (
-        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
-    )
+    client, _ = session(user)
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
     AccountErasure.objects.filter(user=user).update(purge_after=timezone.now())
     with patch("apps.controlplane.management.commands.process_account_erasure.go_project_erasure"):
         call_command("process_account_erasure")
     journal.assert_called_once()
     assert not IncomingSource.objects.filter(pk=source.pk).exists()
-
-
 def test_external_journal_go_purge_and_restore_guard(customer, settings):
     from pathlib import Path
     from urllib.parse import urlsplit
@@ -399,10 +351,9 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
         list(journal_entries())
     settings.ACCOUNT_ERASURE_JOURNAL_ID = str(journal_id)
     client, _ = session(user)
-    token = request_link(client)
-    assert (
-        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
-    )
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
     job = AccountErasure.objects.get(user_id=user_id)
     extra_account, extra_project = uuid4(), uuid4()
     # Record newly confirmed scope when the original response did not finish.
@@ -483,7 +434,6 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
             is None
         )
 
-
     # Now erase the previously unrelated tenant using a real, still-open grant.
     # Confirmation must not depend on an operator manually settling it first.
     with psycopg.connect(dsn) as go:
@@ -506,9 +456,8 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
         project_ids=[str(other_project)], month=month, expires_at=expiry,
     )
     second_client, _ = session(other_user)
-    second_token = request_link(second_client)
-    assert second_client.post(
-        CONFIRM, {"browser": BROWSER, "token": second_token}, format="json",
+    assert second_client.delete(
+        START, {"confirmation_email": other_user.email}, format="json",
     ).status_code == 202
     call_command("process_account_erasure")
     assert WorkspaceGoAllocation.objects.get(pk=other_allocation).consumed == 0
@@ -527,29 +476,28 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
             "SELECT id FROM hookstride_data.projects WHERE id = %s", (other_project,),
         ).fetchone() is None
 
-
-def test_unavailable_journal_rolls_back_confirmation_and_allows_retry(customer):
+def test_unavailable_journal_rolls_back_typed_erasure_and_allows_retry(customer):
     user, account, _ = customer
     client, session_token = session(user)
-    token = request_link(client)
-    payload = {"browser": BROWSER, "token": token}
     with patch(
         "apps.security.account_erasure_api.journal_scope",
         side_effect=psycopg.OperationalError("fixture journal unavailable"),
     ):
-        assert client.post(CONFIRM, payload, format="json").status_code == 503
+        assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 503
     user.refresh_from_db()
     account.refresh_from_db()
     session_token.refresh_from_db()
     assert user.is_active and account.is_active and session_token.is_active
-    assert AccountErasure.objects.get(user=user).confirmed_at is None
+    assert not AccountErasure.objects.filter(user=user).exists()
     with patch("apps.security.account_erasure_api.journal_scope") as journal:
-        assert client.post(CONFIRM, payload, format="json").status_code == 202
+        assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
         journal.assert_called_once()
     user.refresh_from_db()
     assert not user.is_active
-
-
 def test_offline_restore_blocks_pending_payment_before_go_mutation(customer):
     from apps.controlplane.account_erasure_stores import identity_digest
     from apps.controlplane.management.commands.process_account_erasure import reapply
@@ -578,9 +526,8 @@ def test_offline_restore_blocks_pending_payment_before_go_mutation(customer):
     assert User.objects.filter(pk=user.pk).exists()
     assert Account.objects.filter(pk=account.pk).exists()
 
-
 @pytest.mark.django_db(transaction=True)
-def test_concurrent_confirmation_accepts_exactly_once(customer):
+def test_concurrent_typed_erasure_accepts_exactly_once(customer):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
@@ -590,18 +537,17 @@ def test_concurrent_confirmation_accepts_exactly_once(customer):
         pytest.skip("Requires PostgreSQL row locking")
     user, account, _ = customer
     client, dashboard_token = session(user)
-    link_token = request_link(client)
-    payload = {"browser": BROWSER, "token": link_token}
+    payload = {"confirmation_email": user.email}
     contenders = 12
     barrier = Barrier(contenders, timeout=30)
 
-    def confirm():
+    def remove():
         close_old_connections()
         try:
             contender = APIClient()
             contender.force_authenticate(user=user, token=dashboard_token)
             barrier.wait()
-            return contender.post(CONFIRM, payload, format="json").status_code
+            return contender.delete(START, payload, format="json").status_code
         finally:
             connections.close_all()
 
@@ -609,10 +555,21 @@ def test_concurrent_confirmation_accepts_exactly_once(customer):
         patch("apps.security.account_erasure_api.journal_scope") as journal,
         ThreadPoolExecutor(max_workers=contenders) as pool,
     ):
-        results = list(pool.map(lambda _: confirm(), range(contenders)))
+        results = list(pool.map(lambda _: remove(), range(contenders)))
         journal.assert_called_once()
     assert results.count(202) == 1
     assert set(results) <= {202, 403, 429}
     user.refresh_from_db()
     account.refresh_from_db()
     assert not user.is_active and not account.is_active
+
+def test_legacy_account_deletion_endpoints_are_inert(customer):
+    user, account, _ = customer
+    client, token = session(user)
+    assert client.post(START, {"browser": "a" * 64}, format="json").status_code == 405
+    for path in (START + "confirm/", "/control/v1/account/deletion/confirm/"):
+        assert client.post(path, {"token": "a" * 43}, format="json").status_code == 404
+    assert not AccountErasure.objects.filter(user=user).exists()
+    for item in (user, account, token):
+        item.refresh_from_db()
+        assert item.is_active

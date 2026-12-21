@@ -15,7 +15,8 @@ BEGIN
        OR a.delivery_authority_epoch <= 0
        OR a.config_generation IS DISTINCT FROM generation
        OR a.environment IS DISTINCT FROM 'production' OR NOT a.active
-       OR a.config_expires_at IS NULL OR a.config_expires_at <= clock_timestamp() THEN
+       OR a.config_expires_at IS NULL OR a.config_expires_at <= clock_timestamp()
+       OR NOT hookstride_data.replay_grant_valid(a.id) THEN
         RAISE insufficient_privilege USING MESSAGE = 'Recovery replay publication authority unavailable';
     END IF;
     IF jsonb_typeof(snapshot) IS DISTINCT FROM 'array' THEN

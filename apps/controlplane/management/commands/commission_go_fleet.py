@@ -57,7 +57,9 @@ class Command(BaseCommand):
             if replay_mode == "1":
                 publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN", "")
                 if not publisher_dsn or target.info.dbname != "hookstride_go_staging":
-                    raise CommandError("Staging Auto-Replay requires the separate staging publisher.")
+                    raise CommandError(
+                        "Staging Auto-Replay requires the separate staging publisher."
+                    )
                 try:
                     publisher = connections.enter_context(
                         psycopg.connect(publisher_dsn, autocommit=True, connect_timeout=5)

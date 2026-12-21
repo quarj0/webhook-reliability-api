@@ -115,3 +115,53 @@ outbox, and meter unchanged. Verify failed outbox insertion rolls back the
 reservation. Keep scheduler invocation and any new EXECUTE grants absent until
 this positive/negative restricted-login receipt exists. Owner-login integration
 coverage is not a substitute.
+
+
+## Staging runtime activation and acceptance
+
+This is an isolated Development Production-mode capability. The two staging
+Compose variants default to off; no production Compose or public ingress
+activation is part of this change. A worker on the old contract never tries the
+expanded recovery SQL; default-off fleet publication withdraws recovery policy.
+The dashboard only exposes cap/trigger configuration after a short-lived
+receipt from the actual restricted worker and the exact commissioned project,
+handoff, generation and current workspace plan. A newly saved preference is not
+shown effective until the next acknowledged projection.
+
+For an already commissioned staging fleet:
+
+1. Confirm the Development stack and exact expected database identity
+   (hookstride_go_staging), current worker/publisher roles and reviewed image.
+   Render (do not execute blind) bash deploy/go-staging/render-auto-replay-install.sh
+   <expected-staging-target-id>. Apply that operator-reviewed transaction only
+   with the pinned staging schema owner. It grants only named SECURITY DEFINER
+   functions to the existing restricted worker and separate publisher, and rejects
+   wrong targets and non-staging databases.
+2. Provision the separate existing publisher login credential via the deployment
+   secret manager if not already present. Configure HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN
+   on config-sync only; keep secrets out of logs and shell history. Set
+   HOOKSTRIDE_GO_STAGING_AUTO_REPLAY=1 on config-sync and worker together, then
+   deploy the reviewed Development image. Do not use this installer on production.
+3. Verify worker preflight/receipt, sync readiness and the scoped project recovery-settings
+   API response. Configurable is false until the live worker and source projection agree.
+   Available modes and maximum cap derive from current paid plan. Configuration PATCH
+   requires a specific HTTP destination and exact trigger plus integer cap; old clients
+   can still save their enable/disable preference.
+4. In a separate operator-approved Development paid workspace and disposable HTTPS
+   receiver, cause one original event to exhaust normal retries on receiver HTTP 5xx.
+   For recovery-triggered policies deliver a separate genuine event successfully;
+   for Team scheduled policies allow the bounded sweep to become due. Verify original
+   event ID/payload, attempt history, unchanged project/workspace charges and cap.
+   Test a foreign project, invalid lease, expiry, opt-out, downgrade and sealed grant.
+   Do not fabricate actual receiver success or mutate production.
+
+The hosted disposable Go fixture validates the rendered bootstrap and installer,
+restricted worker receipt and dispatch, wrong lease and sealed grant denial, concurrent
+reservations and unchanged project/workspace accounting. Local tests prove behavior
+without accessing the Development or production databases.
+
+For rollback, set the staging setting off on both processes and redeploy; the new
+worker cannot dispatch expanded replay jobs and the next sync withdraws saved authority.
+Preferences remain, but stale readback is not shown effective after expiry. Any live
+credential or grant changes remain operator-controlled.
+

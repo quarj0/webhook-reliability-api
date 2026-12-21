@@ -48,6 +48,7 @@ case "$mode" in
       CGO_ENABLED=0 go test -c -o "$base/go-intake.test" .
       if [[ "$mode" == go-reliability-test || "$mode" == go-ci-reliability ]]; then
         CGO_ENABLED=0 go build -o "$base/hookstride-soak" ./cmd/soak
+        CGO_ENABLED=0 go build -o "$base/hookstride-data-plane" .
       fi
     )
     if [[ "$mode" == go-diagnostics ]]; then
@@ -106,6 +107,20 @@ case "$mode" in
       grep -F -- '--- PASS: TestAutoReplayAfterReceiverRecovery' "$base/auto-replay.log"
       grep -F -- '--- PASS: TestScheduledReservationRestrictedWorker' "$base/auto-replay.log"
       grep -F -- '--- PASS: TestCommissionedReplayRequiresExplicitRestrictedStagingRuntime' "$base/auto-replay.log"
+      # Test the exact operator renderer, not merely the experimental DDL.
+      docker -H "$DOCKER_HOST" exec "$go_load_db" createdb -U postgres hookstride_go_staging
+      docker -H "$DOCKER_HOST" cp "$base/hookstride-data-plane" "$go_load_db:/tmp/hookstride-data-plane"
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_DATABASE_URL="${HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL/hookstride_data_plane_test/hookstride_go_staging}" \
+        "$go_load_db" /tmp/hookstride-data-plane init-schema
+      staging_target="$(docker -H "$DOCKER_HOST" exec "$go_load_db" psql -X -Atq -U postgres -d hookstride_go_staging \
+        -c 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
+      bash deploy/go-staging/render-fleet-bootstrap.sh "$staging_target" \
+        | docker -H "$DOCKER_HOST" exec -i "$go_load_db" psql -X -v ON_ERROR_STOP=1 -U postgres -d hookstride_go_staging
+      bash deploy/go-staging/render-auto-replay-install.sh "$staging_target" \
+        | docker -H "$DOCKER_HOST" exec -i "$go_load_db" psql -X -v ON_ERROR_STOP=1 -U postgres -d hookstride_go_staging
+      docker -H "$DOCKER_HOST" exec -i "$go_load_db" psql -X -v ON_ERROR_STOP=1 -U postgres -d hookstride_go_staging \
+        < scripts/ci/auto-replay-staging-receipt.sql | tee "$base/staging-replay.log"
+      grep -F -- 'PASS: actual staging replay install, restricted worker receipt, scoped dispatch, sealed grant' "$base/staging-replay.log"
       # Open-loop capacity runs on a separate disposable fixture in Go reliability CI.
       if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery ]]; then
         docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \

@@ -33,7 +33,8 @@ AS $function$
         ORDER BY e.recovery_due_at, e.id LIMIT 1
     ) candidate ON true
     WHERE scope.id = p AND batch BETWEEN 1 AND 8 AND scope.active AND target.active
-      AND scope.environment = 'production'
+      AND scope.environment = 'production' AND target.transport='http'
+      AND hookstride_data.replay_grant_valid(scope.id)
       AND scope.delivery_authority_login = session_user::regrole::oid
       AND current_setting('hookstride.delivery_epoch', true) = scope.delivery_authority_epoch::text
       AND c.generation = scope.config_generation AND c.epoch = scope.delivery_authority_epoch

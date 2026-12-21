@@ -81,6 +81,7 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 			DROP FUNCTION hookstride_data.publish_scheduled_replay(uuid,bigint,jsonb);
 			DROP FUNCTION hookstride_data.due_scheduled_replay_destinations(uuid,integer);
 			DROP FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid);
+			DROP FUNCTION hookstride_data.replay_grant_valid(uuid);
 			DROP TABLE hookstride_data.scheduled_replay_projection`, pgx.QueryExecModeSimpleProtocol); err != nil {
 			t.Error(err)
 		}
@@ -95,15 +96,40 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	login := claimFixtureRole(t, ctx, admin, workerName, false)
 	pinned := newRuntimePool(ctx, login.Config(), 2, "1")
 	t.Cleanup(pinned.Close)
+	var workspace, allocation, handoff string
+	if err := admin.QueryRow(ctx, "SELECT gen_random_uuid()::text,gen_random_uuid()::text,gen_random_uuid()::text").Scan(&workspace, &allocation, &handoff); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES ($1,$2)`, tenant.project, workspace)
+	exec(`INSERT INTO hookstride_data.workspace_intake_grants
+		(workspace_id,month,allocated,consumed,expires_at,allocation_id,allocation_epoch)
+		VALUES ($1,date_trunc('month',CURRENT_DATE)::date,10,1,clock_timestamp()+interval '1 hour',$2,1)`, workspace, allocation)
+	exec(`INSERT INTO hookstride_data.workspace_intake_grant_projects(allocation_id,project_id) VALUES ($1,$2)`, allocation, tenant.project)
+	t.Cleanup(func() {
+		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, query := range []string{
+			"DELETE FROM hookstride_data.workspace_intake_grant_projects WHERE allocation_id=$1::uuid",
+			"DELETE FROM hookstride_data.workspace_intake_grants WHERE allocation_id=$1::uuid",
+		} {
+			if _, err := admin.Exec(end, query, allocation); err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := admin.Exec(end, "DELETE FROM hookstride_data.workspace_intake_projects WHERE project_id=$1", tenant.project); err != nil {
+			t.Error(err)
+		}
+	})
 	exec(`UPDATE hookstride_data.projects SET delivery_authority_login=$2::regrole::oid,
-		delivery_authority_epoch=1, delivery_publisher_login=$3::regrole::oid, config_expires_at=clock_timestamp()+interval '1 hour'
-		WHERE id=$1`, tenant.project, workerName, publisherName)
+		delivery_authority_epoch=1, delivery_publisher_login=$3::regrole::oid, config_expires_at=clock_timestamp()+interval '1 hour',
+		delivery_authority_allocation_id=$4,delivery_authority_grant_epoch=1,delivery_authority_handoff_epoch=$5
+		WHERE id=$1`, tenant.project, workerName, publisherName, allocation, handoff)
 	exec(`INSERT INTO hookstride_data.destination_delivery
 		(project_id,destination_id,config,auto_replay_policy,auto_replay_config_digest,auto_replay_activated_at,expires_at)
 		SELECT $1::uuid,$2::uuid,decode('aa','hex'),decode(repeat('11',32),'hex'),
 		sha256(decode('aa','hex')),created_at-interval '1 second',clock_timestamp()+interval '1 hour'
 		FROM hookstride_data.events WHERE id=$3`, tenant.project, dest, event)
-	exec("GRANT EXECUTE ON FUNCTION hookstride_data.publish_scheduled_replay(uuid,bigint,jsonb) TO "+pgx.Identifier{publisherName}.Sanitize())
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.publish_scheduled_replay(uuid,bigint,jsonb) TO " + pgx.Identifier{publisherName}.Sanitize())
 	var generation int64
 	if err := admin.QueryRow(ctx, "SELECT config_generation FROM hookstride_data.projects WHERE id=$1", tenant.project).Scan(&generation); err != nil {
 		t.Fatal(err)
@@ -136,7 +162,7 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	if err := pinned.QueryRow(ctx, query, tenant.project, dest).Scan(new(bool)); !claimAuthoritySQLState(err, "42501") {
 		t.Fatalf("function must have no worker grant by default: %v", err)
 	}
-	exec("GRANT EXECUTE ON FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid) TO "+pgx.Identifier{workerName}.Sanitize())
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid) TO " + pgx.Identifier{workerName}.Sanitize())
 	if _, err := pinned.Exec(ctx, `UPDATE hookstride_data.events SET recovery_replay_count=0 WHERE id=$1`, event); !claimAuthoritySQLState(err, "42501") {
 		t.Fatalf("worker obtained direct replay-count access: %v", err)
 	}
@@ -144,7 +170,7 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	if _, err := due.dueScheduledReplayDestinations(ctx, tenant.project, 8); !claimAuthoritySQLState(err, "42501") {
 		t.Fatalf("due selector must have no worker grant by default: %v", err)
 	}
-	exec("GRANT EXECUTE ON FUNCTION hookstride_data.due_scheduled_replay_destinations(uuid,integer) TO "+pgx.Identifier{workerName}.Sanitize())
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.due_scheduled_replay_destinations(uuid,integer) TO " + pgx.Identifier{workerName}.Sanitize())
 	if rows, err := due.dueScheduledReplayDestinations(ctx, foreign.project, 8); err != nil || len(rows) != 0 {
 		t.Fatalf("foreign project disclosed candidates: %v, %v", rows, err)
 	}
@@ -179,7 +205,10 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 		t.Fatalf("rollback did not restore count: %d %v", count, err)
 	}
 
-	type receipt struct { changed bool; err error }
+	type receipt struct {
+		changed bool
+		err     error
+	}
 	results := make(chan receipt, 2)
 	for range 2 {
 		go func() {
@@ -191,16 +220,20 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	reservations := 0
 	for range 2 {
 		res := <-results
-		if res.err != nil { t.Fatal(res.err) }
-		if res.changed { reservations++ }
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		if res.changed {
+			reservations++
+		}
 	}
 	var queued, accepted int
 	if err := admin.QueryRow(ctx, `SELECT e.recovery_replay_count,
 		(SELECT count(*) FROM hookstride_data.delivery_outbox WHERE event_id=e.id AND completed_attempts=1),
 		(SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=e.project_id)
-		FROM hookstride_data.events e WHERE id=$1`, event).Scan(&count,&queued,&accepted); err != nil ||
+		FROM hookstride_data.events e WHERE id=$1`, event).Scan(&count, &queued, &accepted); err != nil ||
 		reservations != 1 || count != 10 || queued != 1 || accepted != 1 {
-		t.Fatalf("reservations=%d count=%d queued=%d accepted=%d error=%v", reservations,count,queued,accepted,err)
+		t.Fatalf("reservations=%d count=%d queued=%d accepted=%d error=%v", reservations, count, queued, accepted, err)
 	}
 
 	// Use a persisted 2xx with a new live lease. The older event has already
@@ -216,31 +249,48 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	if err := pinned.QueryRow(ctx, recover, probe, lease).Scan(&changed); !claimAuthoritySQLState(err, "42501") {
 		t.Fatalf("recovery should not be granted by default: %v", err)
 	}
-	exec("GRANT EXECUTE ON FUNCTION hookstride_data.advance_lease_replay(uuid,uuid,integer) TO "+pgx.Identifier{workerName}.Sanitize())
-	exec("GRANT EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(uuid,bigint,jsonb) TO "+pgx.Identifier{publisherName}.Sanitize())
-	for _, policy := range []struct { name string; cap int }{{"flex", 3}, {"team", 10}} {
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.advance_lease_replay(uuid,uuid,integer) TO " + pgx.Identifier{workerName}.Sanitize())
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(uuid,bigint,jsonb) TO " + pgx.Identifier{publisherName}.Sanitize())
+	for _, policy := range []struct {
+		name string
+		cap  int
+	}{{"flex", 3}, {"team", 10}} {
 		exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, event)
 		exec(`UPDATE hookstride_data.events SET status='failed', recovery_replay_count=$2
 			WHERE id=$1`, event, policy.cap-1)
 		if _, err := publisher.Exec(ctx, `SELECT hookstride_data.publish_recovery_replay($1,$2,$3::jsonb)`,
-			tenant.project,generation,[]map[string]any{
+			tenant.project, generation, []map[string]any{
 				{"destination_id": dest, "policy": strings.Repeat("11", 32), "plan": policy.name, "cap": policy.cap},
 			}); err != nil {
-			t.Fatalf("publish %s replay: %v",policy.name,err)
+			t.Fatalf("publish %s replay: %v", policy.name, err)
 		}
 		if err := pinned.QueryRow(ctx, recover, probe, "3abda370-9565-4b7c-b699-f918942724df").Scan(&changed); err != nil || changed {
-			t.Fatalf("wrong lease accepted: %t %v", changed,err)
+			t.Fatalf("wrong lease accepted: %t %v", changed, err)
 		}
-		if err := pinned.QueryRow(ctx,recover,probe,lease).Scan(&changed); err != nil || !changed {
-			t.Fatalf("%s recovery reservation: %t %v", policy.name, changed,err)
+		if err := pinned.QueryRow(ctx, recover, probe, lease).Scan(&changed); err != nil || !changed {
+			t.Fatalf("%s recovery reservation: %t %v", policy.name, changed, err)
 		}
 		exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, event)
 		exec(`UPDATE hookstride_data.events SET status='failed' WHERE id=$1`, event)
-		if err := pinned.QueryRow(ctx,recover,probe,lease).Scan(&changed); err != nil || changed {
-			t.Fatalf("%s exceeded replay cap: %t %v", policy.name,changed,err)
+		if err := pinned.QueryRow(ctx, recover, probe, lease).Scan(&changed); err != nil || changed {
+			t.Fatalf("%s exceeded replay cap: %t %v", policy.name, changed, err)
 		}
 	}
-	if err := admin.QueryRow(ctx,`SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1`,tenant.project).Scan(&accepted); err != nil || accepted != 2 {
-		t.Fatalf("recovery altered original event meter: %d %v", accepted,err)
+	if err := admin.QueryRow(ctx, `SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1`, tenant.project).Scan(&accepted); err != nil || accepted != 2 {
+		t.Fatalf("recovery altered original event meter: %d %v", accepted, err)
+	}
+	var consumed int
+	if err := admin.QueryRow(ctx, `SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE allocation_id=$1`, allocation).Scan(&consumed); err != nil || consumed != 2 {
+		t.Fatalf("recovery altered the workspace grant: %d %v", consumed, err)
+	}
+	exec(`UPDATE hookstride_data.workspace_intake_grants SET sealed_at=clock_timestamp() WHERE allocation_id=$1`, allocation)
+	if err := pinned.QueryRow(ctx, recover, probe, lease).Scan(&changed); err != nil || changed {
+		t.Fatalf("sealed grant recovery accepted: %t %v", changed, err)
+	}
+	if err := pinned.QueryRow(ctx, query, tenant.project, dest).Scan(&changed); err != nil || changed {
+		t.Fatalf("sealed grant scheduled reservation accepted: %t %v", changed, err)
+	}
+	if _, err := publisher.Exec(ctx, publish, tenant.project, generation, snapshot); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("sealed grant publication accepted: %v", err)
 	}
 }

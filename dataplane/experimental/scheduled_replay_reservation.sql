@@ -16,6 +16,26 @@ CREATE TABLE hookstride_data.scheduled_replay_projection (
 );
 REVOKE ALL ON TABLE hookstride_data.scheduled_replay_projection FROM PUBLIC;
 
+-- Every automatic replay remains tied to the exact finite commissioned grant.
+CREATE FUNCTION hookstride_data.replay_grant_valid(p uuid)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
+AS $grant$
+    SELECT EXISTS (
+      SELECT FROM hookstride_data.projects scope
+      WHERE scope.id=p AND scope.active AND scope.environment='production'
+      AND EXISTS (
+          SELECT FROM hookstride_data.workspace_intake_projects w
+          JOIN hookstride_data.workspace_intake_grants g
+            ON (g.workspace_id,g.allocation_id,g.allocation_epoch)=
+               (w.workspace_id,scope.delivery_authority_allocation_id,scope.delivery_authority_grant_epoch)
+          JOIN hookstride_data.workspace_intake_grant_projects gp
+            ON (gp.allocation_id,gp.project_id)=(g.allocation_id,scope.id)
+          WHERE w.project_id=scope.id AND scope.delivery_authority_handoff_epoch IS NOT NULL
+            AND g.sealed_at IS NULL AND g.expires_at>clock_timestamp()
+      ))
+$grant$;
+REVOKE ALL ON FUNCTION hookstride_data.replay_grant_valid(uuid) FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.reserve_scheduled_replay(p uuid, d uuid)
 RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
@@ -35,7 +55,8 @@ BEGIN
        OR auth.delivery_authority_login IS DISTINCT FROM
             (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = session_user)
        OR current_setting('hookstride.delivery_epoch', true) IS DISTINCT FROM auth.delivery_authority_epoch::text
-       OR auth.delivery_authority_epoch IS NULL THEN
+       OR auth.delivery_authority_epoch IS NULL
+       OR NOT hookstride_data.replay_grant_valid(p) THEN
         RETURN false;
     END IF;
 
@@ -44,7 +65,7 @@ BEGIN
     SELECT m.* INTO config
     FROM hookstride_data.destination_delivery m
     JOIN hookstride_data.destinations target ON (target.project_id, target.id) = (m.project_id, m.destination_id)
-    WHERE m.project_id = p AND m.destination_id = d AND target.active
+    WHERE m.project_id = p AND m.destination_id = d AND target.active AND target.transport='http'
     FOR UPDATE OF m, target;
     IF NOT FOUND THEN RETURN false; END IF;
     SELECT * INTO policy FROM hookstride_data.scheduled_replay_projection
@@ -93,6 +114,7 @@ BEGIN
           AND a.outcome = 'failed' AND a.failure_type = 'receiver_http' AND a.http_status BETWEEN 500 AND 599
           AND e.recovery_failed_at > clock_timestamp() - interval '48 hours'
           AND least(policy.expires_at, config.expires_at, auth.config_expires_at) > clock_timestamp()
+          AND hookstride_data.replay_grant_valid(p)
           AND NOT EXISTS (SELECT FROM hookstride_data.events manual
               WHERE manual.project_id = p AND manual.replayed_from = e.id)
         RETURNING e.id, e.project_id, e.destination_id, e.recovery_snapshot, e.recovery_policy, a.attempt_number

@@ -17,3 +17,11 @@ func advanceCommissionedLeaseReplay(ctx context.Context, tx pgx.Tx, job delivery
 		job.id, job.lease, int32(seconds)).Scan(&changed)
 	return changed, err
 }
+
+// Revalidate the exact lease, current plan projection, pinned authority and
+// original recovery deadline immediately before a commissioned replay dispatch.
+func (s postgresStore) commissionedReplayDispatchAllowed(ctx context.Context, job deliveryJob) (bool, error) {
+	var allowed bool
+	err := s.db.QueryRow(ctx, "SELECT hookstride_data.staging_replay_dispatch_allowed($1::uuid,$2::uuid)", job.id, job.lease).Scan(&allowed)
+	return allowed, err
+}

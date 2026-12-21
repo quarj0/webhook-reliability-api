@@ -131,6 +131,7 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	result.adaptivePermit = w.adaptiveDestination && allowed
 	result.terminalNotice = w.terminalNotices
 	result.commissionedReplay = w.commissionedReplay
+	result.commissioned = w.commissioned
 	cancelRequest()
 	if err != nil {
 		slog.Error("delivery request preparation failed", "event_id", job.id)
@@ -159,6 +160,20 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 
 func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started time.Time) (deliveryResult, error) {
 	var result deliveryResult
+	if len(job.autoReplayPolicy) != 0 && w.commissioned && !w.commissionedReplay {
+		return deliveryResult{outcome: "failed", failureType: "auto_replay_unavailable"}, nil
+	}
+	if len(job.autoReplayPolicy) != 0 && w.commissionedReplay {
+		checkCtx, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
+		allowed, err := w.store.commissionedReplayDispatchAllowed(checkCtx, job)
+		cancel()
+		if err != nil {
+			return result, err
+		}
+		if !allowed {
+			return deliveryResult{outcome: "failed", failureType: "auto_replay_policy_changed"}, nil
+		}
+	}
 	if len(job.autoReplayPolicy) != 0 && job.autoReplayExpired {
 		return deliveryResult{outcome: "failed", failureType: "auto_replay_expired"}, nil
 	}

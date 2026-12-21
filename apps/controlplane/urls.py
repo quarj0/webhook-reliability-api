@@ -69,7 +69,6 @@ from apps.ingress.forwarding_api import (
     LocalSessionRevokeView,
 )
 from apps.security.account_erasure_api import (
-    AccountErasureConfirmView,
     AccountErasureStartView,
 )
 from apps.security.account_security_api import (
@@ -96,6 +95,9 @@ from apps.security.mfa_api import (
     MFASettingsDisableView,
     MFASettingsStartView,
 )
+from apps.security.saml_configuration import WorkspaceSAMLConfigurationView
+from apps.security.saml_identity import WorkspaceSAMLBindingView
+from apps.security.saml_login import SAMLACSView, SAMLCompleteView, SAMLMetadataView, SAMLStartView
 from apps.security.support_api import SupportContactView
 from apps.support.announcements import CustomerAnnouncementsView
 from apps.support.api import (
@@ -158,6 +160,16 @@ urlpatterns = [
     ),
     path("workspaces/", WorkspaceCreateView.as_view(), name="control-workspace-create"),
     path(
+        "workspaces/<uuid:account_id>/saml/members/<uuid:member_id>/",
+        WorkspaceSAMLBindingView.as_view(),
+        name="control-workspace-saml-binding",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/saml/",
+        WorkspaceSAMLConfigurationView.as_view(),
+        name="control-workspace-saml-configuration",
+    ),
+    path(
         "account/email-change/",
         AccountEmailChangeStartView.as_view(),
         name="account-email-change-start",
@@ -171,11 +183,6 @@ urlpatterns = [
         "account/deletion/",
         AccountErasureStartView.as_view(),
         name="account-erasure-start",
-    ),
-    path(
-        "account/deletion/confirm/",
-        AccountErasureConfirmView.as_view(),
-        name="account-erasure-confirm",
     ),
     path("projects/<uuid:project_id>/local-sessions/", LocalSessionListView.as_view()),
     path(
@@ -255,6 +262,10 @@ urlpatterns = [
         "auth/google/verify/", GoogleTokenView.as_view(), name="control-google-verify"
     ),
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
+    path("auth/saml/<uuid:account_id>/start/", SAMLStartView.as_view(), name="saml-start"),
+    path("auth/saml/<uuid:account_id>/metadata/", SAMLMetadataView.as_view(), name="saml-metadata"),
+    path("auth/saml/<uuid:account_id>/acs/", SAMLACSView.as_view(), name="saml-acs"),
+    path("auth/saml/complete/", SAMLCompleteView.as_view(), name="saml-complete"),
     path(
         "auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"
     ),

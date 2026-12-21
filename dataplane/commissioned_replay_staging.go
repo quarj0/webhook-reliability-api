@@ -30,6 +30,8 @@ func commissionedReplayMode(ctx context.Context, pool *pgxpool.Pool, flag string
 		  AND coalesce(has_function_privilege(to_regprocedure('hookstride_data.due_scheduled_replay_destinations(uuid,integer)'), 'EXECUTE'), false)
 		  AND coalesce(has_function_privilege(to_regprocedure('hookstride_data.reserve_scheduled_replay(uuid,uuid)'), 'EXECUTE'), false)
 		  AND coalesce(has_function_privilege(to_regprocedure('hookstride_data.advance_lease_replay(uuid,uuid,integer)'), 'EXECUTE'), false)
+		  AND coalesce(has_function_privilege(to_regprocedure('hookstride_data.refresh_staging_replay_worker()'), 'EXECUTE'), false)
+		  AND coalesce(has_function_privilege(to_regprocedure('hookstride_data.staging_replay_dispatch_allowed(uuid,uuid)'), 'EXECUTE'), false)
 		  AND NOT has_table_privilege('hookstride_data.delivery_outbox', 'INSERT')
 		  AND NOT has_column_privilege('hookstride_data.events', 'recovery_replay_count', 'UPDATE')
 	`).Scan(&permitted)
@@ -37,6 +39,32 @@ func commissionedReplayMode(ctx context.Context, pool *pgxpool.Pool, flag string
 		return false, errors.New("staging auto-replay restricted database capability unavailable")
 	}
 	return true, nil
+}
+
+func refreshReplayWorkerReceipt(ctx context.Context, pool *pgxpool.Pool) error {
+	var allowed bool
+	if err := pool.QueryRow(ctx, "SELECT hookstride_data.refresh_staging_replay_worker()").Scan(&allowed); err != nil || !allowed {
+		return errors.New("staging replay worker receipt unavailable")
+	}
+	return nil
+}
+
+func runReplayWorkerReceipt(ctx context.Context, pool *pgxpool.Pool) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		heartbeat, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
+		err := refreshReplayWorkerReceipt(heartbeat, pool)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("staging replay worker receipt expired or unavailable")
+		}
+	}
 }
 
 // Separate from claim polling. A single bounded scanner visits each project

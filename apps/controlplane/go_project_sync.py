@@ -165,6 +165,19 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
                     f"{epoch}:{config.trigger}:{config.max_replays_per_event}:{plan}"
                 )
         selected = sealed_policy
+    elif fleet:
+        # The restricted commissioned worker cannot execute legacy replay SQL.
+        # Default-off or rolled-back commissioning must publish no recovery
+        # policy, rather than silently reinterpreting a saved scheduled policy.
+        selected = {}
+    else:
+        selected = {
+            endpoint.pk: selected[endpoint.pk]
+            for endpoint in destinations
+            if endpoint.pk in selected
+            and endpoint.auto_replay_trigger == "successful_delivery"
+            and endpoint.auto_replay_max_replays == 1
+        }
     try:
         delivery, replay_policies = seal_destinations(
             project_id,

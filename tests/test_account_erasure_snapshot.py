@@ -18,7 +18,7 @@ from apps.controlplane.account_erasure_stores import journal_entries
 from apps.controlplane.base import User
 from apps.controlplane.models import AccountErasure, AccountMembership
 from apps.webhooks.models import Account, Project
-from tests.test_account_erasure import BROWSER, CONFIRM, request_link, session
+from tests.test_account_erasure import START, session
 
 DJANGO_DB = "test_hookstride_ci"
 GO_DB = "hookstride_erasure_restore_go"
@@ -73,7 +73,6 @@ def test_restore_both_pre_erasure_snapshots(settings):
         ).stdout
 
     settings.ACCOUNT_ERASURE_ENABLED = True
-    settings.HOOKSTRIDE_FRONTEND_ORIGIN = "https://app.example.test"
     settings.ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS = 30
     settings.ACCOUNT_ERASURE_JOURNAL_DSN = dsn(JOURNAL_DB)
     settings.ACCOUNT_ERASURE_GO_DATABASE_URL = dsn(GO_DB)
@@ -108,12 +107,11 @@ def test_restore_both_pre_erasure_snapshots(settings):
     django_snapshot = postgres_tool("pg_dump", DJANGO_DB, "-Fc")
     go_snapshot = postgres_tool("pg_dump", GO_DB, "-Fc")
 
-    client, _ = session(User.objects.get(pk=deleted[0]))
-    token = request_link(client)
-    assert (
-        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code
-        == 202
-    )
+    erased_user = User.objects.get(pk=deleted[0])
+    client, _ = session(erased_user)
+    assert client.delete(
+        START, {"confirmation_email": erased_user.email}, format="json"
+    ).status_code == 202
     call_command("process_account_erasure")
     AccountErasure.objects.filter(user_id=deleted[0]).update(purge_after=timezone.now())
     call_command("process_account_erasure")

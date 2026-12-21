@@ -36,7 +36,8 @@ BEGIN
        OR a.config_expires_at IS NULL OR a.config_expires_at <= clock_timestamp()
        OR a.delivery_authority_epoch <= 0
        OR a.delivery_authority_login IS DISTINCT FROM session_user::regrole::oid
-       OR current_setting('hookstride.delivery_epoch', true) IS DISTINCT FROM a.delivery_authority_epoch::text THEN
+       OR current_setting('hookstride.delivery_epoch', true) IS DISTINCT FROM a.delivery_authority_epoch::text
+       OR NOT hookstride_data.replay_grant_valid(a.id) THEN
         RETURN false;
     END IF;
     SELECT * INTO attempt FROM hookstride_data.delivery_attempts
@@ -82,6 +83,7 @@ BEGIN
                 least(coalesce(retry_after_seconds, 0), 3600),
                 10 * (1 << least(e.recovery_replay_count, 6))))
         WHERE e.id=finishing_event AND e.project_id=job.scope_project AND e.destination_id=job.scope_destination
+          AND hookstride_data.replay_grant_valid(a.id)
           AND e.replayed_from IS NULL AND e.created_at >= m.auto_replay_activated_at
           AND greatest(e.recovery_replay_count, (e.recovery_replayed_at IS NOT NULL)::integer) < policy.cap
           AND ((e.recovery_failed_at IS NULL AND job.auto_replay_policy IS NULL)
@@ -120,6 +122,7 @@ BEGIN
           AND e.status='failed'
           AND e.recovery_failed_at > clock_timestamp() - interval '48 hours'
           AND least(job.available_at,a.config_expires_at,m.expires_at,policy.expires_at) > clock_timestamp()
+          AND hookstride_data.replay_grant_valid(a.id)
           AND NOT EXISTS (SELECT FROM hookstride_data.events manual
               WHERE manual.project_id=e.project_id AND manual.replayed_from=e.id)
         RETURNING e.id,e.project_id,e.destination_id,e.recovery_snapshot,e.recovery_policy
