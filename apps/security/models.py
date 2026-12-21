@@ -49,6 +49,7 @@ class WorkspaceSAMLBinding(models.Model):
     subject_digest = models.CharField(max_length=64)
     # Changing/removing a membership invalidates its existing binding.
     membership_updated_at = models.DateTimeField()
+    invalidated_at = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

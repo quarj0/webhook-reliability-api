@@ -38,6 +38,7 @@ def binding_is_current(binding, now=None):
         and config.revision == binding.configuration_revision
         and config.updated_at == binding.trust_updated_at
         and member.updated_at == binding.membership_updated_at
+        and binding.invalidated_at is None
         and config.contract_expires_at
         and now < config.contract_expires_at
         and config.certificate_expires_at

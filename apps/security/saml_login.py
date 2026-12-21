@@ -12,7 +12,7 @@ from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import Throttled, ValidationError
 from rest_framework.parsers import FormParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -20,6 +20,7 @@ from rest_framework.views import APIView
 
 from apps.controlplane.base import _auth_payload
 from apps.controlplane.models import ControlToken, UserMFA, WorkspaceAuditEvent
+from apps.controlplane.throttling import ControlAuthRateThrottle
 from apps.security.mfa import check_code
 from apps.security.models import (
     WorkspaceSAMLBinding,
@@ -32,7 +33,7 @@ from apps.security.models import (
 from apps.security.passwordless import require_secure_transport
 from apps.security.saml_assertions import SAMLRejected, prepare_authentication, verify_response
 from apps.security.saml_identity import binding_is_current, subject_digest
-from apps.security.session_metadata import api_login_metadata
+from apps.security.session_metadata import api_login_metadata, normalized_ip
 
 COOKIE = "__Host-hookstride-saml-browser"
 TX_TTL = timedelta(minutes=5)
@@ -102,10 +103,17 @@ def _redirect(location):
     return response
 
 
+class SAMLAuthRateThrottle(ControlAuthRateThrottle):
+    # The trusted proxy middleware has already resolved REMOTE_ADDR. DRF's
+    # default implementation may consult untrusted X-Forwarded-For directly.
+    def get_ident(self, request):
+        return normalized_ip(request.META.get("REMOTE_ADDR")) or "unknown"
+
+
 class SAMLPublicView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
-    throttle_scope = "control_auth"
+    throttle_classes = [SAMLAuthRateThrottle]
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -145,6 +153,15 @@ class SAMLStartView(SAMLPublicView):
             configuration=config,
             expires_at__lte=now,
         ).delete()
+        if (
+            WorkspaceSAMLTransaction.objects.filter(
+                configuration=config,
+                expires_at__gt=now,
+                consumed_at__isnull=True,
+            ).count()
+            >= 100
+        ):
+            raise Throttled(detail="Too many pending workspace authentication requests.")
         WorkspaceSAMLTransaction.objects.create(
             configuration=config,
             configuration_revision=config.revision,

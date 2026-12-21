@@ -18,6 +18,12 @@ The operator grants an expiring custom contract to a specific workspace.
 Workspace configuration and subject mapping require its active owner with a
 fresh existing local MFA session. Certificate changes invalidate prior bindings
 and tokens; entitlement expiry/revocation and inactive members deny access.
+Database-enforced membership changes invalidate earlier subject bindings even
+when a removed or demoted member is later restored, including bulk writes or
+older rolling-deployment binaries. The public login endpoints use the existing
+anonymous authentication throttle and a bounded per-workspace pending request
+limit. A local disposable PostgreSQL suite validates concurrent ACS replay
+consumption and the durable membership revocation fence.
 Changing trust or updating the entitlement generation (including renewal)
 requires confirming member bindings again. Existing passwordless email and
 Google login remain independent fallback routes. Local enrolled MFA is always
@@ -140,6 +146,11 @@ Install the `xmlsec1` CLI (required, not an optional skipped test), then run:
 uv run pytest -q tests/test_saml_assertions.py tests/test_workspace_saml_configuration.py \
   tests/test_saml_workspace_login.py tests/test_next_mfa.py tests/test_next_google_login.py
 ```
+
+For the PostgreSQL-only race test, set a **disposable** PostgreSQL
+`DATABASE_URL` (never dev/production or a shared database) and run the same
+suite. SQLite skips this one row-lock test; the PostgreSQL path verifies that
+two simultaneous ACS submissions create exactly one handoff.
 
 The isolated Django API tests use genuinely signed SAML responses and verify
 the login flow up to workspace-confined token admission. Hosted CI and the

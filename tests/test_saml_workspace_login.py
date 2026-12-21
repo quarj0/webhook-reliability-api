@@ -108,7 +108,7 @@ def _complete(client, challenge):
 
 
 def test_signed_saml_login_and_scope(configured, tmp_path):
-    workspace, second, own, other, _, _, _, manager, binding = configured
+    workspace, second, own, other, owner, _, _, manager, binding = configured
     client, acs, payload = _start_and_sign(configured, tmp_path)
     # The same signed response and RelayState alone are insufficient.
     stranger = APIClient()
@@ -176,6 +176,9 @@ def test_signed_saml_login_and_scope(configured, tmp_path):
     assert client.get("/control/v2/security/management-tokens/").status_code == 403
     assert client.get("/control/v1/me/").status_code == 403
     assert client.get(binding, secure=True).status_code == 403
+    AccountMembership.objects.filter(pk=owner.pk).update(is_active=False)
+    AccountMembership.objects.filter(pk=owner.pk).update(is_active=True)
+    assert client.get("/control/v2/me/").status_code == 401
     assert manager.delete(binding, secure=True).status_code == 204
     assert client.get("/control/v2/me/").status_code == 401
 
@@ -243,3 +246,80 @@ def test_disposable_dev_fixture_signs_only_expected_sp_and_subject(tmp_path):
     assert relay == "x" * 43 and proof.subject == fixture.subject
     with pytest.raises(ValueError):
         fixture.complete(nonce, fixture.passcode)
+
+
+def test_removed_or_role_changed_membership_cannot_resurrect_saml_binding(configured):
+    from apps.security.models import WorkspaceSAMLBinding
+
+    _, _, _, _, member, _, _, manager, binding = configured
+    assert manager.get(binding, secure=True).data["bound"] is True
+    # Same update_fields as legacy invitation/removal paths and bulk mutation
+    # by a previous binary: auto_now is intentionally not sent.
+    original_timestamp = member.updated_at
+    AccountMembership.objects.filter(pk=member.pk).update(is_active=False)
+    AccountMembership.objects.filter(pk=member.pk).update(is_active=True)
+    member.refresh_from_db()
+    assert member.updated_at == original_timestamp
+    assert WorkspaceSAMLBinding.objects.get(membership=member).invalidated_at is not None
+    assert manager.get(binding, secure=True).data["bound"] is False
+
+    assert (
+        manager.put(
+            binding, {"subject": "fresh-idp-subject"}, format="json", secure=True
+        ).status_code
+        == 200
+    )
+    member.role = AccountMembership.Role.VIEWER
+    member.save(update_fields=["role"])
+    member.role = AccountMembership.Role.OWNER
+    member.save(update_fields=["role"])
+    assert manager.get(binding, secure=True).data["bound"] is False
+
+
+def test_public_saml_start_throttles_unauthenticated_requests(configured, settings):
+    settings.CONTROL_AUTH_RATE = "1/hour"
+    settings.TRUSTED_PROXY_CIDRS = []
+    workspace, *_ = configured
+    client = APIClient()
+    url = f"/control/v2/auth/saml/{workspace.id}/start/"
+    assert client.get(url, secure=True, HTTP_X_FORWARDED_FOR="192.0.2.1").status_code == 302
+    assert client.get(url, secure=True, HTTP_X_FORWARDED_FOR="192.0.2.2").status_code == 429
+    assert WorkspaceSAMLTransaction.objects.filter(configuration__account=workspace).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_signed_acs_can_consume_browser_transaction_only_once(configured, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.db import close_old_connections, connection, connections
+
+    from apps.security.models import WorkspaceSAMLHandoff, WorkspaceSAMLReplayReceipt
+
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires PostgreSQL row-lock semantics; run against disposable Postgres.")
+    client, acs, payload = _start_and_sign(configured, tmp_path)
+    browser = client.cookies[COOKIE].value
+    barrier = Barrier(2)
+
+    def callback():
+        close_old_connections()
+        try:
+            caller = APIClient()
+            caller.cookies[COOKIE] = browser
+            barrier.wait(timeout=10)
+            return caller.post(
+                acs,
+                urlencode(payload),
+                content_type="application/x-www-form-urlencoded",
+                secure=True,
+            ).status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(callback) for _ in range(2)]
+        results = sorted(future.result(timeout=30) for future in futures)
+    assert results == [302, 400]
+    assert WorkspaceSAMLHandoff.objects.count() == 1
+    assert WorkspaceSAMLReplayReceipt.objects.count() == 2
