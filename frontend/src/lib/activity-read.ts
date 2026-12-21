@@ -9,7 +9,7 @@ export function isDeliveryID(value: unknown): value is string {
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-function pollingProgress(v:Record<string,unknown>) {
+export function pollingProgress(v:Record<string,unknown>) {
   if (v.transport === undefined || v.transport === "http") return v.polling === undefined || v.polling === null;
   if (v.transport !== "polling" || !object(v.polling) || v.status !== "pending" ||
       v.attempt_count !== 0 || v.delivered_at !== null) return false;

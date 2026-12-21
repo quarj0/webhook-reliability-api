@@ -66,7 +66,9 @@ export function DestinationMTLS({projectId, destinationId, destinationName, onCl
           : "Certificate change could not be confirmed. Reopen settings to verify the stored status.");
       } else {
         setMetadata(parsed);
-        setNotice(method==="PUT" ? "Certificate prepared. Delivery authentication has not changed." : "Stored client identity revoked.");
+        setNotice(parsed.required
+          ? method==="PUT" ? "Certificate replaced. The mTLS requirement remains; verify delivery before relying on it." : "Stored identity revoked. Required mutual TLS delivery stays blocked."
+          : method==="PUT" ? "Certificate prepared. Delivery authentication has not changed." : "Stored client identity revoked.");
       }
     } catch {
       if(alive.current) {setMetadata(null);setError("Certificate change could not be confirmed. Reopen settings to verify status.");}
@@ -93,7 +95,7 @@ export function DestinationMTLS({projectId, destinationId, destinationName, onCl
         <h3 className="text-sm font-semibold text-zinc-100">Client certificate · {destinationName}</h3>
         <button type="button" disabled={busy} aria-label="Close certificate settings" onClick={onClose}><X className="h-4 w-4 text-zinc-400"/></button>
       </div>
-      <p className="text-xs text-zinc-400">Prepare an optional enterprise mTLS client identity. This does not activate mutual TLS or alter normal signed delivery.</p>
+      <p className="text-xs text-zinc-400">{metadata?.required ? "Mutual TLS is required for this receiver. Signed-only fallback is blocked. Successful runtime delivery has not been verified here." : "Prepare an optional enterprise mTLS client identity. This does not activate mutual TLS or alter normal signed delivery."}</p>
       {metadata && <>
         <p className="text-xs text-zinc-200">Status: {labels[metadata.state]}</p>
         {metadata.fingerprint && <p className="text-xs text-zinc-400">Certificate SHA-256: <code className="break-all">{metadata.fingerprint}</code></p>}

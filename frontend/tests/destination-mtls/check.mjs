@@ -12,6 +12,11 @@ const destination="55555555-5555-5555-5555-555555555555";
 const other="66666666-6666-6666-6666-666666666666";
 const token="whrctl_fixture_not_a_real_token";
 const root=`/control/v2/projects/${project}/destinations/${destination}/`;
+const inboundRoot=`/control/v2/projects/${project}/mtls/inbound/`;
+const inboundId="77777777-7777-7777-7777-777777777777";
+const inboundToken="whmtls_"+"a".repeat(64);
+const inboundCredential={id:inboundId,name:"QA client",masked_key:inboundToken.slice(0,15)+"…"+inboundToken.slice(-4),certificate_fingerprint:"b".repeat(64),certificate_expires_at:"2030-01-01T00:00:00Z",expires_at:"2029-01-01T00:00:00Z",created_at:"2026-01-01T00:00:00Z",revoked_at:null};
+let inboundIssued=false,inboundWrong=false,inboundBadToken=false,inboundRevoked=false;
 const fixtureCredential={certificate_pem:"SYNTHETIC_PUBLIC_FIXTURE",private_key_pem:"SYNTHETIC_PRIVATE_FIXTURE"};
 let role="owner",projectVisible=true,transport="http",destinationId=destination,state="not_configured";
 const calls=[];
@@ -23,6 +28,16 @@ const fixture=createServer(async(req,res)=>{
   const send=(status,value)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(value));};
   if(path==="/control/v2/projects/?environment=production"&&method==="GET")return send(200,projectVisible?[{id:project,account_id:workspace,role,environment:"production",is_active:true}]:[]);
   if(path===root&&method==="GET")return send(200,{id:destinationId,transport});
+  if(path===inboundRoot&&method==="GET")return send(200,{project_id:inboundWrong?other:project,environment:"production",entitled:true,runtime_available:false,credentials:inboundIssued?[{...inboundCredential,revoked_at:inboundRevoked?"2026-12-21T00:00:00Z":null,token:"MUST_NOT_RELAY"}]:[]});
+  if(path===inboundRoot&&method==="POST"){
+    assert.deepEqual(body,{name:"QA client",certificate_pem:"SYNTHETIC_PUBLIC_FIXTURE",expires_days:90});
+    inboundIssued=true;
+    return send(201,{credential:inboundCredential,token:inboundBadToken?"whmtls_"+"b".repeat(64):inboundToken,runtime_available:false});
+  }
+  if(path===inboundRoot+"credentials/"+inboundId+"/"&&method==="DELETE"){
+    inboundRevoked=true;
+    return send(200,{...inboundCredential,id:inboundWrong?other:inboundId,revoked_at:"2026-12-21T00:00:00Z",token:"MUST_NOT_RELAY"});
+  }
   if(path===root+"mtls/"){
     if(method==="PUT"){assert.deepEqual(body,fixtureCredential);state="prepared";}
     if(method==="DELETE")state="revoked";
@@ -62,5 +77,22 @@ try{
   const revoked=await fetch(url,{method:"DELETE",headers});assert.equal(revoked.status,200);assert.equal((await revoked.json()).state,"revoked");
   assert.equal(calls.filter(c=>c.path.endsWith("/mtls/")&&c.method==="PUT").length,1);
   assert.equal(calls.filter(c=>c.path.endsWith("/mtls/")&&c.method==="DELETE").length,1);
-  console.log("mTLS BFF verifies session, origin, exact project/destination/HTTP transport, bounded inputs and redacted credential response.");
+  const inbound=origin+`/api/projects/${project}/mtls/inbound`;
+  const credentialRequest={name:"QA client",certificate_pem:"SYNTHETIC_PUBLIC_FIXTURE",expires_days:90};
+  const issue=(payload=credentialRequest,source=origin)=>fetch(inbound,{method:"POST",headers:{...headers,Origin:source},body:JSON.stringify(payload)});
+  const revokeInbound=()=>fetch(inbound+"/credentials/"+inboundId,{method:"DELETE",headers});
+  assert.equal((await fetch(inbound)).status,401);
+  assert.equal((await issue(credentialRequest,"https://foreign.invalid")).status,403);
+  role="viewer";assert.equal((await issue()).status,403);role="owner";
+  projectVisible=false;assert.equal((await issue()).status,404);projectVisible=true;
+  assert.equal((await issue({...credentialRequest,private_key_pem:"MUST_NOT_SEND"})).status,400);
+  assert.equal((await issue({...credentialRequest,expires_days:366})).status,400);
+  inboundWrong=true;assert.equal((await fetch(inbound,{headers})).status,503);inboundWrong=false;
+  const preparedInbound=await issue();assert.equal(preparedInbound.status,201);assert.equal((await preparedInbound.json()).token,inboundToken);
+  const statusInbound=await fetch(inbound,{headers});assert.equal(statusInbound.status,200);const metadata=await statusInbound.json();
+  assert.equal(metadata.project_id,project);assert.equal(metadata.runtime_available,false);assert(!JSON.stringify(metadata).includes(inboundToken));assert(!JSON.stringify(metadata).includes("MUST_NOT_RELAY"));
+  inboundBadToken=true;assert.equal((await issue()).status,503);inboundBadToken=false;
+  inboundWrong=true;assert.equal((await revokeInbound()).status,503);inboundWrong=false;
+  const revokedInbound=await revokeInbound();assert.equal(revokedInbound.status,200);const revokedMetadata=await revokedInbound.json();assert.equal(revokedMetadata.id,inboundId);assert(revokedMetadata.revoked_at);assert(!JSON.stringify(revokedMetadata).includes("MUST_NOT_RELAY"));
+  console.log("mTLS BFF verifies outbound HTTP and inbound project scope, exact session/origin, bounded inputs, one-time validated token, redacted credential response and dormant runtime.");
 }finally{next.kill();fixture.close();}

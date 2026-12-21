@@ -18,7 +18,7 @@ const polling=root+destination+'/polling/consumers/';
 const timestamp='2026-01-01T00:00:00Z';
 const eventId='66666666-6666-6666-6666-666666666666';
 const historyRoot='/control/v2/projects/'+project+'/events/';
-let badProgress=false;
+let badProgress=false, fakeAttempts=false;
 const event={id:eventId,endpoint:destination,event_type:'fixture.event',destination_name:'Private ERP',created_at:timestamp,delivered_at:null,status:'pending',attempt_count:0,transport:'polling',polling:{position:'9007199254740993',consumer_groups:1,polled_groups:1,acknowledged_groups:1,state:'acknowledged'}};
 let ready=false,role='developer',items=[],writes=[],badReceipt=false,leak=false;
 const pull={id:destination,name:'Private ERP',transport:'polling',url:'',is_active:true,signing_protocol:null,auto_replay_enabled:false,auto_replay_available:false};
@@ -33,8 +33,10 @@ const fixture=createServer(async(req,res)=>{
   if(url.pathname==='/control/v2/projects/') return url.searchParams.get('environment')==='production'
     ?send(200,[{id:project,account_id:account,name:'Fixture',slug:'fixture',role,environment:'production',is_active:true}])
     :send(400,{environment:['Invalid']});
-  if(url.pathname===historyRoot)return send(200,{count:1,next:null,previous:null,results:[badProgress?{...event,polling:{...event.polling,state:'queued'}}:event]});
-  if(url.pathname===historyRoot+eventId+'/')return send(200,{...event,attempts:[],payload:{fixture:true}});
+  const historyEvent=badProgress==='extra'?{...event,polling:{...event.polling,token:secret}}:
+    badProgress?{...event,polling:{...event.polling,state:'queued'}}:event;
+  if(url.pathname===historyRoot)return send(200,{count:1,next:null,previous:null,results:[historyEvent]});
+  if(url.pathname===historyRoot+eventId+'/')return send(200,{...historyEvent,attempts:fakeAttempts?[{attempt_number:1,created_at:timestamp}]:[],payload:{fixture:true}});
   if(req.method==='OPTIONS')return send(200,{},{Allow:'GET, POST, PATCH, DELETE, OPTIONS'});
   if(url.pathname===root+'observability/') {observationScopes.push(url.searchParams.getAll('destination'));return send(404,{});}
   if(url.pathname.endsWith('/mtls/')) {
@@ -144,6 +146,24 @@ try{
   assert.equal((await post(control,{...scope,action:'revoke',consumer,credential:credentialId})).status,204);
   assert.equal((await post(control,{...scope,action:'delete-group',consumer,confirmation_name:'default'})).status,204);
   assert.equal((await fetch(query)).status,401);
+  // The authenticated dashboard inspector uses these exact BFF routes, not
+  // /api/projects/.../events. Retain validated polling metadata on both.
+  const logs=live+'?section=logs&project='+project;
+  const detail=live+'?section=event-detail&project='+project+'&event='+eventId;
+  response=await fetch(logs,{headers});assert.equal(response.status,200);
+  let row=(await response.json()).results[0];assert.equal(row.transport,'polling');
+  assert.deepEqual(row.polling,event.polling);
+  response=await fetch(detail,{headers});assert.equal(response.status,200);
+  const inspected=await response.json();assert.equal(inspected.event.transport,'polling');
+  assert.deepEqual(inspected.event.polling,event.polling);assert.deepEqual(inspected.attempts,[]);
+  assert.equal(inspected.payload_json,'{"fixture":true}');
+  for(const invalid of [true,'extra']){
+    badProgress=invalid;
+    assert.equal((await fetch(logs,{headers})).status,503);
+    assert.equal((await fetch(detail,{headers})).status,503);
+  }
+  badProgress=false;fakeAttempts=true;assert.equal((await fetch(detail,{headers})).status,503);fakeAttempts=false;
+  assert.equal((await fetch(logs.replace(project,account),{headers})).status,404);
   const history=origin+'/api/projects/'+project+'/events/';
   response=await fetch(history,{headers});assert.equal(response.status,200);
   assert.equal((await response.json()).results[0].polling.position,'9007199254740993');

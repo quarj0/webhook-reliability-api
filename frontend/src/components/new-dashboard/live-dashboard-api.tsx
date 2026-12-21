@@ -10,6 +10,7 @@ import { useState, useEffect, useCallback } from "react";
 import { destinationObservationDisplay } from "@/lib/destination-observability";
 import { ApiKeysSection } from "./api-keys-section";
 import { dashboardRecoveryDisplay, parseDashboardRecoverySettings } from "@/lib/project-recovery";
+import { InboundMTLS } from "./inbound-mtls";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
 import { LiveInspector } from "./live-inspector";
@@ -523,6 +524,7 @@ export function LiveKeys({ projectId, initial }) {
           mutate,
         }}
       />
+      {snapshot.inboundMtls === true && <InboundMTLS key={projectId} projectId={projectId} />}
     </div>
   );
 }
