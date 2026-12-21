@@ -100,7 +100,10 @@ def _reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at)
         raise GoEscrowConflict("The requested grant exceeds spendable credits.")
 
     projects = list(
-        Project.objects.filter(account_id=workspace_id, account__is_active=True, is_active=True)
+        Project.objects.filter(
+            account_id=workspace_id, account__is_active=True, is_active=True,
+            environment=Project.Environment.PRODUCTION,
+        )
         .order_by("pk").values_list("pk", flat=True)[:201]
     )
     if not 0 < len(projects) <= 200:
@@ -138,7 +141,7 @@ def reserve_remaining_paid(*, workspace_id, target_id):
     if len(subscriptions) != 1:
         raise GoEscrowConflict("Fleet grants require exactly one active paid subscription.")
     if ProjectSubscription.objects.filter(
-        project__account_id=workspace_id,
+        project__account_id=workspace_id, project__environment=Project.Environment.PRODUCTION,
         provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
     ).exists():
         raise GoEscrowConflict("External billing requires a separate metering handoff.")
@@ -146,7 +149,7 @@ def reserve_remaining_paid(*, workspace_id, target_id):
     available, period_start, expiry = _paid_balance(subscription, now)
     active = {
         str(pk) for pk in Project.objects.filter(
-            account_id=workspace_id, is_active=True,
+            account_id=workspace_id, is_active=True, environment=Project.Environment.PRODUCTION,
         ).values_list("pk", flat=True)
     }
     existing = WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id, month=month).first()
@@ -178,6 +181,7 @@ def _free_balance(workspace_id, now):
 
     project = Project.objects.filter(
         account_id=workspace_id, account__is_active=True, is_active=True,
+        environment=Project.Environment.PRODUCTION,
     ).order_by("pk").first()
     if project is None:
         raise GoEscrowConflict("No active workspace project.")
@@ -185,7 +189,7 @@ def _free_balance(workspace_id, now):
     if entitlement.plan != "free" or entitlement.has_paid_plan or entitlement.flex_suspended:
         raise GoEscrowConflict("The workspace is not eligible for Free allowance.")
     if ProjectSubscription.objects.filter(
-        project__account_id=workspace_id,
+        project__account_id=workspace_id, project__environment=Project.Environment.PRODUCTION,
         provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
     ).exists():
         raise GoEscrowConflict("External billing requires a separate metering handoff.")
@@ -206,7 +210,7 @@ def reserve_remaining_free(*, workspace_id, target_id):
     month = now.date().replace(day=1)
     available = _free_balance(workspace_id, now)
     ids = list(Project.objects.filter(
-        account_id=workspace_id, is_active=True,
+        account_id=workspace_id, is_active=True, environment=Project.Environment.PRODUCTION,
     ).order_by("pk").values_list("pk", flat=True)[:201])
     if not 0 < len(ids) <= 200:
         raise GoEscrowConflict("Expected between 1 and 200 active workspace projects.")
@@ -268,6 +272,7 @@ def renew_workspace_allowance(target, *, workspace_id, expected_target_id):
         seal_and_reconcile(target, workspace_id=workspace_id, allocation_id=allocation.pk)
     scope = set(Project.objects.filter(
         account_id=workspace_id, is_active=True, account__is_active=True,
+        environment=Project.Environment.PRODUCTION,
     ).values_list("pk", flat=True))
     if not scope or scope != {UUID(pk) for pk in previous.project_ids}:
         raise GoEscrowConflict("Workspace project scope changed; prepare new ownership first.")
@@ -314,6 +319,16 @@ def _bind_target(workspace_id, allocation_id, target_id, *, provisioning=False):
             raise GoEscrowConflict("The allocation is awaiting a refund seal.")
         if allocation.consumed is not None:
             raise GoEscrowConflict("The allocation has already settled.")
+        # Never reinterpret an existing allocation that contains a historical
+        # non-Production row. Such a grant needs explicit reconciliation.
+        production = {
+            str(pk) for pk in Project.objects.filter(
+                account_id=workspace_id, pk__in=allocation.project_ids,
+                environment=Project.Environment.PRODUCTION,
+            ).values_list("pk", flat=True)
+        }
+        if production != set(allocation.project_ids):
+            raise GoEscrowConflict("The retained grant contains a non-Production scope.")
     if allocation.target_id is None:
         allocation.target_id = target_id
         allocation.save(update_fields=["target_id"])
@@ -423,6 +438,7 @@ def extend_flex_allowance(target, *, workspace_id, allocation_id):
             scope = {
                 str(pk) for pk in Project.objects.filter(
                     account_id=workspace_id, is_active=True,
+                    environment=Project.Environment.PRODUCTION,
                 ).values_list("pk", flat=True)
             }
             if scope != set(allocation.project_ids):
@@ -483,7 +499,8 @@ def provision(target, *, workspace_id, allocation_id):
                FROM hookstride_data.projects p
                LEFT JOIN hookstride_data.workspace_intake_projects b ON b.project_id = p.id
                LEFT JOIN hookstride_data.monthly_usage u ON u.project_id = p.id AND u.month = %s
-               WHERE p.id = ANY(%s) ORDER BY p.id FOR UPDATE OF p""",
+               WHERE p.id = ANY(%s) AND p.environment='production'
+               ORDER BY p.id FOR UPDATE OF p""",
             (allocation.month, projects),
         )
         rows = cursor.fetchall()
@@ -539,6 +556,7 @@ def prepare_managed_inbound_project(
                 or not Project.objects.filter(
                     pk=project_id, account_id=workspace_id,
                     is_active=True, account__is_active=True,
+                    environment=Project.Environment.PRODUCTION,
                 ).exists()
                 or not allocation_plan_current(allocation, now)
             ):
@@ -553,6 +571,7 @@ def prepare_managed_inbound_project(
                    JOIN hookstride_data.workspace_intake_grant_projects gp
                      ON gp.allocation_id = g.allocation_id AND gp.project_id = p.id
                    WHERE p.id = %s AND b.workspace_id = %s AND NOT p.active
+                     AND p.environment='production'
                      AND p.config_expires_at > clock_timestamp()
                      AND g.sealed_at IS NULL AND g.expires_at > clock_timestamp()
                      AND g.consumed < g.allocated
