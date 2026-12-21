@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.webhooks.models import Endpoint, Event, Project
 
+from .native_setup import NATIVE_SETUP_PROVIDERS
 from .secrets import decrypt_secret, encrypt_secret
 
 
@@ -35,7 +36,9 @@ class IncomingSource(models.Model):
         Project, related_name="incoming_sources", on_delete=models.PROTECT
     )
     name = models.CharField(max_length=120)
-    provider = models.CharField(max_length=20, choices=Provider.choices)
+    provider = models.CharField(
+        max_length=20, choices=[*Provider.choices, *NATIVE_SETUP_PROVIDERS.items()],
+    )
     routing = models.CharField(
         max_length=20, choices=Routing.choices, default=Routing.RULES
     )
@@ -489,4 +492,233 @@ class LocalForwardingDelivery(models.Model):
         ]
         indexes = [
             models.Index(fields=["session", "available_at"], name="local_delivery_available")
+        ]
+
+
+class TestingCommissioningBinding(models.Model):
+    """Dormant trusted deployment and policy binding, never created by a web request."""
+
+    project = models.OneToOneField(Project, primary_key=True, on_delete=models.CASCADE)
+    deployment_id = models.UUIDField()
+    version = models.PositiveIntegerField()
+    policy_version = models.PositiveIntegerField()
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+
+class TestingCommissioningIntent(models.Model):
+    """One-use, Testing-only canonical membership attestation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    binding = models.ForeignKey(TestingCommissioningBinding, on_delete=models.CASCADE)
+    membership = models.ForeignKey("controlplane.AccountMembership", on_delete=models.CASCADE)
+    workspace_id = models.UUIDField(editable=False)
+    actor_id = models.CharField(max_length=128, editable=False)
+    membership_updated_at = models.DateTimeField()
+    membership_role = models.CharField(max_length=20)
+    deployment_id = models.UUIDField()
+    binding_version = models.PositiveIntegerField()
+    policy_version = models.PositiveIntegerField()
+    contract_version = models.PositiveSmallIntegerField(default=1)
+    expires_at = models.DateTimeField(db_index=True)
+    staged_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TestingCommissioningOutbox(models.Model):
+    """Inert local outbox; no runtime consumer or publication configured."""
+
+    intent = models.OneToOneField(
+        TestingCommissioningIntent, primary_key=True, on_delete=models.CASCADE
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TestingSimulationReceipt(models.Model):
+    """Synthetic local history, never read by the Production delivery runtime."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    binding = models.ForeignKey(TestingCommissioningBinding, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    submitted_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("binding", "request_id"), name="testing_sim_binding_request_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("submitted_at")),
+                name="testing_sim_expiry_after_submit",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("binding", "expires_at", "id"), name="testing_sim_visible_idx"),
+        ]
+
+
+class TestingWorkspaceProject(models.Model):
+    """Isolated dashboard Testing identity under the canonical existing Account."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("account", "name"), name="testing_workspace_project_name_uniq",
+            ),
+        ]
+
+
+class TestingWorkspaceSimulation(models.Model):
+    """Testing project metadata with no link to Production delivery objects."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    event_type = models.CharField(max_length=160, default="", blank=True)
+    request_fingerprint = models.CharField(max_length=64, default="", blank=True, editable=False)
+    source_id = models.UUIDField(null=True, blank=True)
+    submitted_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project", "request_id"), name="testing_workspace_sim_request_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("submitted_at")),
+                name="testing_workspace_sim_valid_expiry",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("project", "expires_at", "id"), name="testing_ws_sim_visible_idx"),
+        ]
+
+
+# Deliberately separate Testing tables: no ForeignKey to a Production Project,
+# Endpoint, IncomingSource, Event, APIKey or runtime delivery record.
+class TestingWorkspaceSource(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    provider = models.CharField(max_length=40)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project", "id"), name="testing_source_project_id_uniq",
+            ),
+            models.UniqueConstraint(fields=("project", "name"), name="testing_source_name_uniq"),
+        ]
+
+
+class TestingWorkspaceDestination(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    url = models.URLField(max_length=2048)
+    signing_ciphertext = models.TextField(editable=False)
+    signing_protocol = models.CharField(max_length=10, default="legacy")
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("project", "id"), name="testing_dest_project_id_uniq"),
+            models.UniqueConstraint(fields=("project", "name"), name="testing_dest_name_uniq"),
+            models.CheckConstraint(
+                condition=models.Q(signing_protocol__in=("legacy", "standard")),
+                name="testing_destination_signing_protocol",
+            ),
+        ]
+
+
+class TestingWorkspaceRoute(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    source = models.ForeignKey(TestingWorkspaceSource, on_delete=models.CASCADE)
+    destination = models.ForeignKey(TestingWorkspaceDestination, on_delete=models.CASCADE)
+    event_pattern = models.CharField(max_length=160, default="*")
+    conditions = models.JSONField(default=dict, blank=True)
+    payload_format = models.CharField(max_length=12, default="envelope")
+    field_map = models.JSONField(default=dict, blank=True)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(payload_format__in=("envelope", "raw", "mapped")),
+                name="testing_route_payload_format",
+            ),
+        ]
+
+    def clean(self):
+        if (self.source.project_id != self.project_id
+                or self.destination.project_id != self.project_id):
+            raise ValidationError("Testing route resources must belong to the exact project.")
+
+
+class TestingWorkspaceAPIKey(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(TestingWorkspaceProject, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    key_hash = models.CharField(max_length=64, unique=True, editable=False)
+    masked_key = models.CharField(max_length=40, editable=False)
+    scopes = models.JSONField(default=list)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TestingWorkspaceSimulationDelivery(models.Model):
+    """Bounded synthetic outcome metadata; never a real delivery or raw payload."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    simulation = models.ForeignKey(
+        TestingWorkspaceSimulation, on_delete=models.CASCADE, related_name="deliveries",
+    )
+    destination_id = models.UUIDField()
+    destination_name = models.CharField(max_length=100)
+    route_id = models.UUIDField(null=True, blank=True)
+    http_status = models.PositiveSmallIntegerField()
+    body_digest = models.CharField(max_length=64)
+    body_size = models.PositiveIntegerField()
+
+
+class TestingWorkspaceSimulationAttempt(models.Model):
+    """Metadata-only recovery rehearsal; inherits original simulation expiry."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    delivery = models.ForeignKey(
+        TestingWorkspaceSimulationDelivery, on_delete=models.CASCADE, related_name="attempts",
+    )
+    request_id = models.UUIDField()
+    kind = models.CharField(max_length=13)
+    http_status = models.PositiveSmallIntegerField()
+    submitted_at = models.DateTimeField()
+    recovery_evidence = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("delivery", "request_id"), name="testing_attempt_request_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=("retry", "manual", "auto_recovery", "auto_sweep")),
+                name="testing_attempt_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(http_status__in=(200, 202, 400, 401, 429, 500, 503)),
+                name="testing_attempt_status_valid",
+            ),
         ]

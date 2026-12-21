@@ -12,6 +12,7 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from apps.ingress.delivery_contracts import validate_field_map
 from apps.webhooks.security import validate_public_webhook_url
 from apps.webhooks.signing_secrets import decrypt_signing_secret
+from apps.webhooks.standard_webhooks import decode_secret
 
 
 def delivery_config_key(value: str) -> bytes:
@@ -30,7 +31,10 @@ def seal_destinations(
     cipher = AESGCM(key)
     sealed = []
     replay_policies = {}
-    for destination_id, url, signing_ciphertext in destinations:
+    for row in destinations:
+        destination_id, url, signing_ciphertext, signing_protocol, standard_ciphertext = row
+        if signing_protocol == "standard_webhooks":
+            signing_ciphertext = standard_ciphertext
         try:
             validate_public_webhook_url(url, resolve_dns=False)
             parsed = urlsplit(url)
@@ -77,6 +81,17 @@ def seal_destinations(
                 payload_contract={"payload_format": mode, "field_map": mapping},
                 auth_mode=auth_mode, credential=credential,
             )
+        if signing_protocol == "standard_webhooks":
+            try:
+                decode_secret(secret)
+            except ValueError:
+                raise ValidationError(
+                    "A Standard Webhooks destination signing key is invalid."
+                ) from None
+            version = "v3"
+            config["signing_protocol"] = signing_protocol
+        elif signing_protocol != "hookstride_hmac":
+            raise ValidationError("A destination signing protocol is invalid.")
         aad = f"hookstride:go-destination:{version}:{project_id}:{destination_id}".encode("ascii")
         epoch = (auto_replay or {}).get(destination_id)
         if epoch is not None:
@@ -92,7 +107,9 @@ def seal_destinations(
     return tuple(sealed), replay_policies
 
 
-def sync_destination_delivery(cursor, project_id, configs, replay_policies):
+def sync_destination_delivery(
+    cursor, project_id, configs, replay_policies, *, preserve_required=(),
+):
     if configs:
         cursor.executemany(
             """INSERT INTO hookstride_data.destination_delivery
@@ -130,5 +147,5 @@ def sync_destination_delivery(cursor, project_id, configs, replay_policies):
                expires_at = LEAST(expires_at, statement_timestamp())
            WHERE project_id = %s AND NOT (destination_id = ANY(%s::uuid[]))
              AND octet_length(config) > 0""",
-        (project_id, [destination_id for destination_id, _ in configs]),
+        (project_id, [destination_id for destination_id, _ in configs] + list(preserve_required)),
     )

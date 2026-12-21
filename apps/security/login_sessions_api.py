@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView, User
 from apps.controlplane.models import ControlToken
+from apps.security.session_metadata import public_visitor_ip
 
 
 def _require_dashboard_session(request):
@@ -51,7 +52,9 @@ class LoginSessionListView(ControlPlaneAuthenticatedView):
                 {
                     "id": str(token.pk),
                     "device": token.login_device,
-                    "ip": token.login_ip,
+                    # API peer addresses do not identify the visitor behind a BFF.
+                    "ip": public_visitor_ip(token.login_ip)
+                    if token.login_metadata_source == "frontend_edge" else None,
                     "metadata_source": token.login_metadata_source,
                     "created_at": token.created_at,
                     "last_active": token.last_used_at,

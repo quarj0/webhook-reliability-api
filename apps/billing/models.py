@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class WorkspaceGoAllocation(models.Model):
@@ -81,3 +82,40 @@ class UsdCheckoutQuote(models.Model):
     )
     integration_identity = models.CharField(max_length=64, blank=True)
     authorization_url = models.URLField(max_length=2048, blank=True)
+
+
+class WorkspaceEnterpriseContract(models.Model):
+    """Canonical approved commercial Enterprise agreement, never a feature rollout grant."""
+
+    class Status(models.TextChoices):
+        APPROVED = "approved", "Approved"
+        REVOKED = "revoked", "Revoked"
+        SUPERSEDED = "superseded", "Superseded"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    # Opaque reference to an independently approved actual commercial agreement.
+    reference = models.CharField(max_length=160, unique=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.APPROVED)
+    valid_from = models.DateTimeField()
+    valid_until = models.DateTimeField()
+    approved_at = models.DateTimeField(default=timezone.now)
+    status_changed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace"], condition=models.Q(status="approved"),
+                name="one_approved_enterprise_contract",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(valid_until__gt=models.F("valid_from")),
+                name="enterprise_contract_valid_window",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(reference="") & models.Q(
+                    status__in=["approved", "revoked", "superseded"],
+                ),
+                name="enterprise_contract_reference_status",
+            ),
+        ]

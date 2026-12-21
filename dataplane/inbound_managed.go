@@ -14,10 +14,64 @@ import (
 )
 
 type managedInboundSources struct {
-	db           *pgxpool.Pool
-	project      string
-	cipher       cipher.AEAD
-	commissioned bool
+	db               *pgxpool.Pool
+	project          string
+	cipher           cipher.AEAD
+	commissioned     bool
+	gitbucketPreview bool
+}
+
+// Keep the rollout set narrower than the public verifier registry.
+var managedNativeSetupProviders = []string{"checkout", "sumsub", "standard_webhooks"}
+
+func (s *managedInboundSources) nativeSetupHeader() string {
+	if s.gitbucketPreview {
+		return strings.Join(managedNativeSetupProviders, ",") + ",gitbucket"
+	}
+	return strings.Join(managedNativeSetupProviders, ",")
+}
+
+func addManagedNativePreview(s *managedInboundSources, provider, command string) error {
+	if provider == "" {
+		return nil
+	}
+	// The provider capability is global for the commissioned dev ingress.
+	// Source lookup and intake still enforce its own exact project authority.
+	if provider != "gitbucket" || command != "staging-serve-public-ingress" ||
+		s == nil || !s.commissioned {
+		return errors.New("GitBucket preview requires commissioned staging ingress")
+	}
+	s.gitbucketPreview = true
+	return nil
+}
+
+func (s *managedInboundSources) acceptsProvider(source inboundSource, project string) bool {
+	if source.Provider != "gitbucket" {
+		return validManagedProvider(source, s.commissioned)
+	}
+	spec, registered := defaultSourceReg.Get(source.Provider)
+	return s.commissioned && s.gitbucketPreview &&
+		source.Project == project && len(source.Routes) > 0 && registered && spec.Verified
+}
+
+func validManagedProvider(source inboundSource, commissioned bool) bool {
+	switch source.Provider {
+	case "custom":
+		return true
+	case "shopify":
+		return len(source.Routes) > 0
+	default:
+		if !commissioned || len(source.Routes) == 0 {
+			return false
+		}
+		for _, provider := range managedNativeSetupProviders {
+			if source.Provider == provider {
+				_, registered := defaultSourceReg.Get(provider)
+				return registered
+			}
+		}
+		return false
+	}
 }
 
 func configureManagedInbound(db *pgxpool.Pool, project, encodedKey string) (*managedInboundSources, error) {
@@ -67,21 +121,34 @@ func newManagedInbound(db *pgxpool.Pool, project, encodedKey string, commissione
 }
 
 func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSource, bool, error) {
+	return s.getForProject(ctx, id, "")
+}
+
+// Private readers must bind the source to their authorized canonical project.
+func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedProject string) (inboundSource, bool, error) {
 	var source inboundSource
 	var snapshot []byte
 	project := s.project
 	var activation string
 	var err error
+	if expectedProject != "" && !s.commissioned && expectedProject != project {
+		return source, false, nil
+	}
 	if s.commissioned {
+		var scopedProject any
+		if expectedProject != "" {
+			scopedProject = expectedProject
+		}
 		err = s.db.QueryRow(ctx, `
 			SELECT c.project_id::text, a.activation_id::text, c.config
 			FROM hookstride_data.inbound_source_configs c
 			JOIN hookstride_data.projects p ON p.id = c.project_id
 			JOIN hookstride_data.managed_inbound_authority a ON a.project_id = p.id
-			WHERE c.id = $1 AND p.active AND a.prepared_allocation_id IS NULL
+			WHERE c.id = $1 AND ($2::uuid IS NULL OR c.project_id = $2)
+			  AND p.active AND a.prepared_allocation_id IS NULL
 			  AND c.expires_at > statement_timestamp()
 			  AND p.config_expires_at > statement_timestamp()
-			  AND a.expires_at > statement_timestamp()`, id).Scan(&project, &activation, &snapshot)
+			  AND a.expires_at > statement_timestamp()`, id, scopedProject).Scan(&project, &activation, &snapshot)
 	} else {
 		err = s.db.QueryRow(ctx, `
 		SELECT c.config FROM hookstride_data.inbound_source_configs c
@@ -105,7 +172,7 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
 		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
-		(source.Provider != "custom" && (source.Provider != "shopify" || len(source.Routes) == 0)) {
+		!s.acceptsProvider(source, project) {
 		return inboundSource{}, false, invalid
 	}
 	for _, route := range source.Routes {

@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -96,6 +97,31 @@ def test_source_scope_and_eligibility(staging_project):
     usage.delete()
     ProjectSubscription.objects.create(project=project, plan_code="flex", provider="direct")
     assert read_configuration(project.id).disabled_reason
+
+
+@pytest.mark.django_db(transaction=True)
+def test_polling_configuration_keeps_http_sealing_disjoint(staging_project):
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires a transactional disposable PostgreSQL schema.")
+    project, foreign = staging_project(), staging_project()
+    Project.objects.filter(pk__in=[project.pk, foreign.pk]).update(django_admission_epoch=uuid4())
+    project.refresh_from_db()
+    foreign.refresh_from_db()
+    http = Endpoint.objects.create(project=project, url="https://example.com", name="push")
+    polling = Endpoint.objects.create(
+        project=project, url="", name="pull", transport=Endpoint.Transport.POLLING,
+        auto_replay_epoch=None, auto_replay_preference=False,
+    )
+    Endpoint.objects.create(
+        project=foreign, url="", name="foreign", transport=Endpoint.Transport.POLLING,
+        auto_replay_epoch=None, auto_replay_preference=False,
+    )
+    config = read_locked_configuration(project.pk, b"x" * 32, None, fleet=True)
+    assert config.disabled_reason is None
+    assert config.destinations == ((http.pk, http.name),)
+    assert config.polling_destinations == ((polling.pk, polling.name),)
+    assert [key for key, _ in config.delivery] == [http.pk]
+    assert read_locked_configuration(project.pk, None, None).disabled_reason
 
 
 @pytest.mark.parametrize("fleet", [False, True])
@@ -457,7 +483,10 @@ def test_auto_replay_policy_is_stable_across_reseals_but_bound_to_receiver(stagi
 
     def seal():
         return seal_destinations(
-            project.id, destinations.values_list("id", "url", "signing_secret_ciphertext"), key,
+            project.id, destinations.values_list(
+                "id", "url", "signing_secret_ciphertext", "signing_protocol",
+                "standard_signing_secret_ciphertext",
+            ), key,
             auto_replay=replay_epochs(destinations, available=True),
         )
 
@@ -501,7 +530,7 @@ def test_auto_replay_default_and_explicit_off_require_real_commissioning(
     assert replay_epochs(destinations, available=True) == {fresh.pk: fresh.auto_replay_epoch}
     assert replay_epochs(destinations, available=False) == {}
 
-    assert eligible_for_auto_replay(project, pilot_allowed=True) is False
+    assert eligible_for_auto_replay(project) is False
     result = read_configuration(project.id, bytes(range(32)))
     assert result.disabled_reason is None
     assert not result.delivery_replay_policies
@@ -510,7 +539,6 @@ def test_auto_replay_default_and_explicit_off_require_real_commissioning(
         status=ProjectSubscription.Status.ACTIVE,
         metadata={"flex_credits": 100} if paid_plan == "flex" else {},
     )
-    assert eligible_for_auto_replay(project, pilot_allowed=True) is True
     assert eligible_for_auto_replay(project) is False
     assert read_configuration(project.id, bytes(range(32))).disabled_reason == (
         "The Go pilot project has a paid plan."
@@ -1290,3 +1318,358 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
         environment=Project.Environment.TESTING, django_admission_epoch=uuid4(),
     )
     assert not control_api.shopify_setup_available(testing)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("provider", ["checkout", "sumsub", "standard_webhooks"])
+def test_native_source_setup_requires_project_authority_and_capable_edge(
+    staging_project, settings, monkeypatch, provider,
+):
+    from contextlib import nullcontext
+
+    from django.core.cache import cache
+
+    from apps.controlplane.go_inbound_sync import seal_managed_sources
+    from apps.ingress.models import EventRoute, IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    settings.GO_INBOUND_ORIGIN = f"https://{uuid4()}.example.test"
+    project, other = staging_project(), staging_project()
+    owner = get_user_model().objects.create_user(username="native-owner")
+    viewer = get_user_model().objects.create_user(username="native-viewer")
+    AccountMembership.objects.create(account=project.account, user=owner, role="developer")
+    AccountMembership.objects.create(account=project.account, user=viewer, role="viewer")
+
+    def client_for(user):
+        _, token = ControlToken.issue(
+            user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        return client
+
+    client = client_for(owner)
+    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com")
+    outside = Endpoint.objects.create(project=other, name="Other", url="https://example.com")
+    path = f"/control/v2/projects/{project.pk}/incoming/sources/"
+    secret = ("whsec_" + base64.b64encode(bytes(range(32))).decode()
+              if provider == "standard_webhooks" else "fixture-provider-signing-secret")
+    payload = {
+        "name": "Provider events", "provider": provider, "routing": "rules",
+        "default_destination": str(endpoint.pk), "signing_secret": secret,
+    }
+    headers = {
+        "X-Hookstride-Data-Plane": "go",
+        "X-Hookstride-Managed-Ingress": "1",
+    }
+
+    def edge(method, url):
+        assert method == "POST"
+        assert url == (
+            settings.GO_INBOUND_ORIGIN + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+        )
+        return nullcontext(httpx.Response(404, headers=headers))
+
+    monkeypatch.setattr(control_api._ingress_edge, "stream", edge)
+    assert client.post(path, payload, format="json").status_code == 400
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    assert client.post(path, payload, format="json").status_code == 400
+    origin_hash = hashlib.sha256(settings.GO_INBOUND_ORIGIN.encode()).hexdigest()
+    cache.delete("go-native-setup:" + origin_hash)
+    headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,standard_webhooks,unknown"
+    assert client.get(path).json()["native_setup_providers"] == [
+        "checkout", "standard_webhooks", "sumsub",
+    ]
+    assert client_for(viewer).post(path, payload, format="json").status_code == 403
+    for changes, expected in [
+        ({"provider": "cloudinary"}, 400),
+        ({"signing_secret": "weak"}, 400),
+        ({"default_destination": str(outside.pk)}, 404),
+        ({"default_destination": None}, 400),
+    ]:
+        assert client.post(path, {**payload, **changes}, format="json").status_code == expected
+    testing = SimpleNamespace(
+        environment=Project.Environment.TESTING,
+        django_admission_epoch=project.django_admission_epoch,
+    )
+    assert control_api._native_setup(testing, settings.GO_INBOUND_ORIGIN) == ("", ())
+    assert not IncomingSource.objects.filter(project=project).exists()
+
+    result = client.post(path, payload, format="json")
+    assert result.status_code == 201, result.content
+    assert secret.encode() not in result.content
+    source = IncomingSource.objects.get(pk=result.json()["id"])
+    assert source.go_managed and source.uses_go
+    route = EventRoute.objects.get(source=source, endpoint=endpoint, event_pattern="*")
+    assert not seal_managed_sources(project.pk, b"k" * 32)
+    assert source.pk in dict(seal_managed_sources(project.pk, b"k" * 32, fleet=True))
+    replacement = ("whsec_" + base64.b64encode(bytes(reversed(range(32)))).decode()
+                   if provider == "standard_webhooks" else "fixture-replacement-provider-secret")
+    rotation = client.post(
+        path + str(source.pk) + "/secret/", {"signing_secret": replacement}, format="json",
+    )
+    assert rotation.status_code == 200, rotation.content
+    source.refresh_from_db()
+    assert source.get_signing_secret() == replacement
+    assert replacement.encode() not in client.get(path).content
+    route.is_active = False
+    route.save(update_fields=["is_active"])
+    assert not seal_managed_sources(project.pk, b"k" * 32, fleet=True)
+
+def test_native_source_rollout_does_not_expand_legacy_create_serializer():
+    from apps.ingress.serializers import IncomingSourceCreateSerializer
+
+    legacy = IncomingSourceCreateSerializer().fields["provider"].choices
+    managed = control_api.SourceInput().fields["provider"].choices
+    assert set(managed) - set(legacy) == {
+        "checkout", "sumsub", "gitbucket", "medusa_cloud", "standard_webhooks",
+    }
+    assert "gitbucket" not in legacy and "medusa_cloud" not in legacy
+
+
+@pytest.mark.django_db(transaction=True)
+def test_standard_destination_configuration_is_project_bound_and_versioned(staging_project):
+    project = staging_project()
+    endpoint = Endpoint.objects.create(
+        project=project, name="Standard Webhook", url="https://example.com/webhook",
+        signing_protocol=Endpoint.SigningProtocol.STANDARD_WEBHOOKS,
+    )
+    key = bytes(range(32))
+    destination_data = Endpoint.objects.filter(pk=endpoint.pk).values_list(
+        "id", "url", "signing_secret_ciphertext", "signing_protocol",
+        "standard_signing_secret_ciphertext",
+    )
+    configs, _ = seal_destinations(project.pk, destination_data, key)
+    blob = dict(configs)[endpoint.pk]
+    assert endpoint.signing_secret_ciphertext == ""
+    assert endpoint.signing_secret_legacy == ""
+    assert endpoint.standard_signing_secret_ciphertext != ""
+    # Simulate an old control-plane binary trying to rotate a legacy field:
+    # the database must reject this downgrade, even without model validation.
+    from django.db import IntegrityError, transaction
+    with pytest.raises(IntegrityError), transaction.atomic():
+        endpoint.signing_secret_ciphertext = endpoint.standard_signing_secret_ciphertext
+        endpoint.save(update_fields=["signing_secret_ciphertext"])
+    aad = f"hookstride:go-destination:v3:{project.pk}:{endpoint.pk}".encode()
+    cfg = json.loads(AESGCM(key).decrypt(blob[:12], blob[12:], aad))
+    assert cfg == {
+        "url": endpoint.url, "secret": endpoint.signing_secret,
+        "signing_protocol": "standard_webhooks",
+    }
+    for version in ("v1", "v2"):
+        with pytest.raises(InvalidTag):
+            AESGCM(key).decrypt(
+                blob[:12], blob[12:],
+                f"hookstride:go-destination:{version}:{project.pk}:{endpoint.pk}".encode(),
+            )
+    with pytest.raises(InvalidTag):
+        AESGCM(key).decrypt(
+            blob[:12], blob[12:], aad.replace(str(project.pk).encode(), str(uuid4()).encode()),
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_scoped_event_key_control_to_go_projection(
+    staging_project, go_intake, settings, monkeypatch,
+):
+    """Actual Django issue/rotate/revoke and target PG/Go HTTP (fully disposable)."""
+    from apps.api_keys.capabilities import scoped_event_keys_available, scoped_go_digest
+    from apps.controlplane.go_history_key import fleet_history_token
+    from apps.controlplane.go_project_sync import (
+        mark_scoped_event_key_projection,
+        sync_api_keys,
+    )
+
+    client, dsn = go_intake
+    project = staging_project()
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    endpoint = Endpoint.objects.create(
+        project=project, name="Scoped fixture", url="https://example.com",
+    )
+    settings.GO_SCOPED_EVENT_KEYS_ENABLED = True
+    settings.GO_INBOUND_ORIGIN = "https://api-dev.hookstride.com"
+    settings.GO_DASHBOARD_ORIGIN = str(client.base_url).rstrip("/")
+    settings.GO_DASHBOARD_READ_TOKEN = "whdr_" + "a" * 64
+    token = fleet_history_token(settings.GO_DASHBOARD_READ_TOKEN, project.pk)
+    dashboard_digest = history_key_digest(token, project.pk)
+
+    # Only the public edge network call is redirected to this real loopback
+    # Go fixture. Private scoped capability and projection are exercised live.
+    def local_public_edge():
+        response = client.get("/api/v2/health/")
+        return (
+            response.status_code == 200
+            and response.headers.get("X-Hookstride-Scoped-Event-Keys") == "whrks-v1"
+        )
+
+    monkeypatch.setattr(
+        "apps.api_keys.capabilities.public_scoped_event_edge_available", local_public_edge,
+    )
+
+    with psycopg.connect(dsn) as target:
+        target.execute(
+            """INSERT INTO hookstride_data.projects (
+               id, active, monthly_limit, config_generation, config_expires_at
+            ) VALUES (%s,true,10,1,now()+interval '5 minutes')""",
+            (project.pk,),
+        )
+        target.execute(
+            "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+            (project.pk, endpoint.pk),
+        )
+        target.execute(
+            "INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest) VALUES(%s,%s)",
+            (project.pk, dashboard_digest),
+        )
+        target.execute(
+            """INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at)
+               VALUES(%s,now()+interval '1 hour')""",
+            (project.pk,),
+        )
+        # Scope receipt is normally written only after the real fleet handoff.
+        # The isolated target fixture intentionally installs just the exact
+        # owner-authority column in a transactional synthetic setup to exercise
+        # the same publisher statement without a real workspace transfer.
+        column_existed = target.execute(
+            """SELECT EXISTS(SELECT FROM pg_attribute
+                WHERE attrelid='hookstride_data.projects'::regclass
+                  AND attname='delivery_authority_handoff_epoch' AND NOT attisdropped)"""
+        ).fetchone()[0]
+        assert not column_existed, "test requires the ordinary disposable schema"
+        target.execute(
+            "ALTER TABLE hookstride_data.projects ADD COLUMN delivery_authority_handoff_epoch uuid",
+        )
+        target.execute(
+            "UPDATE hookstride_data.projects SET delivery_authority_handoff_epoch=%s WHERE id=%s",
+            (project.django_admission_epoch, project.pk),
+        )
+    try:
+        assert not scoped_event_keys_available(project)
+        with psycopg.connect(dsn) as target, target.cursor() as cursor:
+            mark_scoped_event_key_projection(cursor, project.pk)
+        assert scoped_event_keys_available(project)
+        key, raw = APIKey.issue(
+            project=project, name="Scoped", scopes=["events:write", "events:read"],
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+
+        def project_keys():
+            config = read_locked_configuration(project.pk, None, None, fleet=True)
+            assert config.disabled_reason is None
+            with psycopg.connect(dsn) as target, target.cursor() as cursor:
+                sync_api_keys(cursor, project.pk, config.keys, key_scopes=config.key_scopes)
+
+        project_keys()
+        with psycopg.connect(dsn) as target:
+            projected = target.execute(
+                """SELECT scopes, expires_at > now(), expires_at <= now()+interval '2 minutes'
+                   FROM hookstride_data.api_keys WHERE digest=%s AND project_id=%s""",
+                (scoped_go_digest(bytes.fromhex(key.key_hash)), project.pk),
+            ).fetchone()
+        assert projected is not None
+        grants = [value.decode("ascii") if isinstance(value, bytes) else value
+                  for value in projected[0]]
+        assert grants == ["events:read", "events:write"] and projected[1:] == (True, True)
+        body = {"endpoint": str(endpoint.pk), "event_type": "scoped.fixture", "payload": {}}
+        headers = {"Authorization": f"Bearer {raw}", "Idempotency-Key": "scoped-first"}
+        accepted = client.post("/api/v2/events/", headers=headers, json=body)
+        assert accepted.status_code == 201, accepted.text
+        duplicate = client.post("/api/v2/events/", headers=headers, json=body)
+        assert duplicate.status_code == 200 and duplicate.json()["id"] == accepted.json()["id"]
+        path = f"/api/v2/events/{accepted.json()['id']}/"
+        assert client.get(path, headers=headers).status_code == 200
+        assert client.post(path + "replay/", headers=headers).status_code == 401
+        assert client.get("/api/v2/stats/", headers=headers).status_code == 401
+
+        new, replacement = APIKey.issue(
+            project=project, name=key.name, scopes=key.scopes, replacing=key,
+            expires_at=key.expires_at,
+        )
+        assert new.scopes == key.scopes
+        project_keys()
+        assert client.get(path, headers=headers).status_code == 404
+        new_headers = {"Authorization": f"Bearer {replacement}"}
+        assert client.get(path, headers=new_headers).status_code == 200
+        new.revoke()
+        project_keys()
+        assert client.get(path, headers=new_headers).status_code == 404
+        with psycopg.connect(dsn) as target:
+            assert target.execute(
+                "SELECT count(*) FROM hookstride_data.events WHERE project_id=%s",
+                (project.pk,),
+            ).fetchone()[0] == 1
+
+        with psycopg.connect(dsn) as target:
+            target.execute(
+                "UPDATE hookstride_data.projects SET config_generation=2 WHERE id=%s",
+                (project.pk,),
+            )
+        assert not scoped_event_keys_available(project)
+    finally:
+        # Drop only the test-added authority column, never a deployed schema.
+        with psycopg.connect(dsn) as target:
+            target.execute(
+                "ALTER TABLE hookstride_data.projects DROP COLUMN delivery_authority_handoff_epoch",
+            )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_customer_auto_replay_is_plan_wide_and_not_pilot_selected(
+    staging_project, settings, monkeypatch,
+):
+    from apps.destinations.auto_replay import replay_policy_identity
+    from apps.destinations.models import ProjectReplayRuntime
+    from apps.destinations.recovery_settings import snapshot
+
+    projects = [(staging_project(), plan) for plan in ("free", "flex", "team") for _ in range(2)]
+    # Legacy pilot may name any project; it must never grant a customer feature.
+    settings.GO_DASHBOARD_PROJECT_ID = str(projects[2][0].pk)
+    monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY", "1")
+    policies = {}
+    for project, plan in projects:
+        if plan != "free":
+            ProjectSubscription.objects.create(
+                project=project, provider="direct", plan_code=plan, status="active",
+                metadata={"flex_credits": 100} if plan == "flex" else {},
+            )
+        endpoint = Endpoint.objects.create(
+            project=project, name="Receiver", url="https://example.com/",
+            auto_replay_trigger="scheduled_sweeps" if plan == "team" else "successful_delivery",
+            auto_replay_max_replays={"free": 1, "flex": 3, "team": 10}[plan],
+        )
+        # A configured paid destination with no commissioned runtime remains
+        # unavailable uniformly, even when it is the deprecated pilot.
+        assert not eligible_for_auto_replay(project)
+        assert not snapshot(project)["available"]
+        project.django_admission_epoch = uuid4()
+        project.save(update_fields=["django_admission_epoch"])
+        config = read_locked_configuration(project.pk, b"x" * 32, None, fleet=True)
+        assert config.disabled_reason is None
+        if plan == "free":
+            assert config.delivery_replay_policies == {}
+            assert snapshot(project)["plan_max_replays_per_event"] == 0
+            continue
+        assert set(config.delivery_replay_policies) == {endpoint.pk}
+        policies[project.pk] = config.delivery_replay_policies[endpoint.pk]
+        # Fixture represents the independent, generation-bound worker readback.
+        ProjectReplayRuntime.objects.create(
+            project=project, handoff_epoch=project.django_admission_epoch, plan=plan,
+            verified_until=timezone.now() + timedelta(minutes=2),
+            policies={str(endpoint.pk): replay_policy_identity(endpoint)},
+        )
+        policy = snapshot(project)
+        assert policy["available"] and policy["configurable"]
+        assert policy["plan_max_replays_per_event"] == {"flex": 3, "team": 10}[plan]
+        assert policy["destinations"][0]["effective"]
+        assert eligible_for_auto_replay(project)
+
+    assert len(set(policies.values())) == 4  # each tenant's policy is separately bound
+    monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY", "0")
+    for project, _ in projects:
+        config = read_locked_configuration(project.pk, b"x" * 32, None, fleet=True)
+        assert config.disabled_reason is None
+        assert config.delivery_replay_policies == {}

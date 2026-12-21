@@ -20,6 +20,7 @@ from apps.controlplane.models import AccountEmailChange, ControlToken, EmailChal
 from apps.controlplane.serializers import USERNAME_MAX_LENGTH
 from apps.security.login_sessions_api import _active_sessions
 from apps.security.mfa import has_mfa
+from apps.security.models import RecoveryPasskeyChallenge, WorkspaceSAMLBinding
 from apps.security.passwordless import (
     _mail,
     digest,
@@ -44,9 +45,12 @@ class StartEmailChangeSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=USERNAME_MAX_LENGTH)
 
 
-class ConfirmEmailChangeSerializer(serializers.Serializer):
+class CancelEmailChangeSerializer(serializers.Serializer):
+    challenge = serializers.RegexField(r"\A[a-f0-9]{64}\Z")
+
+
+class ConfirmEmailChangeSerializer(CancelEmailChangeSerializer):
     code = serializers.RegexField(r"\A[0-9]{6}\Z")
-    challenge = serializers.CharField(max_length=64, required=False)
 
 
 def _response(data=None, *, code=status.HTTP_200_OK):
@@ -80,6 +84,7 @@ def _require_changeable_identity(user):
         user.is_staff or user.is_superuser
         or not user.email or email_address(user.username) != email_address(user.email)
         or user.has_usable_password() or OAuthIdentity.objects.filter(user=user).exists()
+        or WorkspaceSAMLBinding.objects.filter(membership__user=user).exists()
     ):
         raise PermissionDenied("This sign-in identity requires a linked-account email change.")
 
@@ -98,9 +103,15 @@ def _code_digest(user, pending, code):
     )
 
 
+def _generation(pending):
+    return digest(
+        f"email-change-generation:v1:{pending.pk}:{pending.user_id}:{pending.session_id}"
+    )
+
+
 def _summary(pending):
     return {
-        "challenge": str(pending.pk),
+        "challenge": _generation(pending),
         "pending_email": pending.new_email,
         "expires_at": pending.expires_at.isoformat(),
     }
@@ -131,11 +142,16 @@ class AccountEmailChangeStartView(ControlPlaneAuthenticatedView):
         ).first()
         return _response({"pending": _summary(pending) if pending else None})
 
-    @extend_schema(request=None, responses={204: None})
+    @extend_schema(request=CancelEmailChangeSerializer, responses={204: None})
     @transaction.atomic
     def delete(self, request):
         user, session, _ = _locked_identity(request, fresh=False)
-        AccountEmailChange.objects.filter(user=user, session=session).delete()
+        form = CancelEmailChangeSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        generation = form.validated_data["challenge"]
+        pending = AccountEmailChange.objects.filter(user=user, session=session).first()
+        if pending and secrets.compare_digest(generation, _generation(pending)):
+            pending.delete()
         return _response(code=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
@@ -198,14 +214,14 @@ class AccountEmailChangeConfirmView(ControlPlaneAuthenticatedView):
         form = ConfirmEmailChangeSerializer(data=request.data)
         form.is_valid(raise_exception=True)
         code = form.validated_data["code"]
-        generation = form.validated_data.get("challenge")
+        generation = form.validated_data["challenge"]
         with transaction.atomic():
             user, session, now = _locked_identity(request, fresh=True)
             _require_changeable_identity(user)
             pending = AccountEmailChange.objects.select_for_update().filter(
                 user=user, session=session,
             ).first()
-            if pending is None or (generation is not None and generation != str(pending.pk)):
+            if pending is None or not secrets.compare_digest(generation, _generation(pending)):
                 return _response(
                     {"code": ["No pending email change found for this session."]},
                     code=status.HTTP_400_BAD_REQUEST,
@@ -255,8 +271,11 @@ class AccountEmailChangeConfirmView(ControlPlaneAuthenticatedView):
 
             pending.delete()
             EmailChallenge.objects.filter(
-                email__in=[old_email, new_email], expires_at__gt=now,
+                Q(email__iexact=old_email) | Q(email__iexact=new_email), expires_at__gt=now,
             ).update(expires_at=now)
+            RecoveryPasskeyChallenge.objects.filter(
+                identity__user=user, consumed_at__isnull=True,
+            ).update(consumed_at=now, pending_encrypted_secret="")
             ControlToken.objects.filter(
                 user=user, name="Dashboard session", is_active=True,
             ).exclude(pk=session.pk).update(

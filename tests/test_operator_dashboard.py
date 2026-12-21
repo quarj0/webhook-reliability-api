@@ -987,3 +987,78 @@ def test_ops_desk_rate_limit_outage_fails_closed(client, access_assertion, monke
                            content_type="application/json").status_code == 200
         ticket.refresh_from_db()
         assert ticket.assigned_to_id == staff.pk
+
+
+@pytest.mark.django_db
+def test_support_recovery_hold_requires_distinct_reviewer_and_never_grants_reset(
+    client, settings, access_assertion,
+):
+    from apps.controlplane.models import ControlToken
+
+    second_email = "supervisor@example.test"
+    settings.HOOKSTRIDE_OPS_OPERATOR_EMAILS = {EMAIL, second_email}
+    staff = get_user_model().objects.create_user(username="requester", email=EMAIL, is_staff=True)
+    supervisor = get_user_model().objects.create_user(
+        username="supervisor", email=second_email, is_staff=True, is_superuser=True,
+    )
+    customer = get_user_model().objects.create_user(username="locked", email="locked@example.test")
+    token, _ = ControlToken.issue(
+        user=customer, name="Existing login", expires_at=timezone.now() + timedelta(hours=1),
+    )
+    ticket = SupportTicket.objects.create(
+        user=customer, assigned_to=staff, category="account", email=customer.email,
+        subject="Lost MFA", description="Account recovery request",
+    )
+    url = f"/internal/operator/tickets/{ticket.pk}/"
+    first = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    second = {"X-Hookstride-Operator-Assertion": access_assertion(
+        email=second_email, sub="supervisor-fixture-subject",
+    )}
+
+    def transition(state, headers=first):
+        ticket.refresh_from_db()
+        return client.post(url, {
+            "version": ticket.updated_at.isoformat(), "recovery_state": state,
+            "note": "Independent evidence remains unverified.",
+        }, headers=headers, content_type="application/json")
+
+    assert transition("awaiting_evidence").status_code == 200
+    assert transition("unverified_hold").status_code == 403
+    staff.is_superuser = True
+    staff.save(update_fields=["is_superuser"])
+    assert transition("review_required").status_code == 200
+    assert transition("unverified_hold").status_code == 403
+    staff.is_superuser = False
+    staff.save(update_fields=["is_superuser"])
+    response = transition("unverified_hold", second)
+    assert response.status_code == 200, response.content
+    ticket.refresh_from_db()
+    assert ticket.recovery_evidence_requested_by == staff
+    assert ticket.recovery_hold_by == supervisor
+    assert ticket.recovery_hold_until > timezone.now() + timedelta(hours=71)
+    assert response.json()["recovery_identity_verified"] is False
+    assert response.json()["recovery_reset_available"] is False
+    assert transition("approved", second).status_code == 400
+    foreign_account = Account.objects.create(name="Other", slug="other-recovery-scope")
+    foreign = SupportTicket.objects.create(
+        user=customer, account=foreign_account, assigned_to=staff, category="security",
+        email=customer.email, subject="Incorrectly linked workspace", description="Denied hold",
+        recovery_state="review_required", recovery_evidence_requested_by=staff,
+    )
+    response = client.post(f"/internal/operator/tickets/{foreign.pk}/", {
+        "version": foreign.updated_at.isoformat(), "recovery_state": "unverified_hold",
+        "note": "Independent evidence remains unverified.",
+    }, headers=second, content_type="application/json")
+    assert response.status_code == 403
+    # Passing the hold never becomes proof, a login or authorization to reset.
+    ticket.recovery_hold_until = timezone.now() - timedelta(seconds=1)
+    ticket.save(update_fields=["recovery_hold_until"])
+    response = client.get(url, headers=second)
+    assert response.json()["recovery_reset_available"] is False
+    assert response.json()["recovery_identity_verified"] is False
+    assert transition("cancelled").status_code == 200
+    assert transition("awaiting_evidence").status_code == 400
+    token.refresh_from_db()
+    assert token.is_active
+    assert ticket.notes.filter(is_public=True).count() == 0
+    assert ticket.notifications.count() == 0

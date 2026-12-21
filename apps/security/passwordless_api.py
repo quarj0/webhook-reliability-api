@@ -10,7 +10,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, ControlToken
 from apps.controlplane.serializers import (
     AuthTokenResponseSerializer,
     EmailCodeStartResponseSerializer,
@@ -107,9 +107,6 @@ class EmailCodeVerifyView(APIView):
                 user = registered_user(challenge.email)
                 if user is None:
                     raise ValidationError("Invalid or expired code.")
-            # Recheck the verified address while holding the same user lock used
-            # by a primary email change. A consumed old-address code cannot issue
-            # a token after that change commits.
             user = lock_verified_email_user(user, challenge)
             # Never bypass privileged MFA by issuing a long-lived API token from
             # proof of email alone. Privileged members must enroll/verify in browser.
@@ -126,14 +123,18 @@ class EmailCodeVerifyView(APIView):
                 # The Next.js client explicitly opts into a bounded MFA challenge.
                 if request.headers.get("X-Hookstride-MFA-Flow") == "next":
                     if deferred_enrollment(user):
-                        return Response(_issue_deferred_session(user, request=request))
+                        return Response(_issue_deferred_session(
+                            user, request=request, login_method=ControlToken.LoginMethod.EMAIL_CODE,
+                        ))
                     return Response(
-                        challenge_payload(user),
+                        challenge_payload(user, login_method=ControlToken.LoginMethod.EMAIL_CODE),
                         status=status.HTTP_202_ACCEPTED,
                     )
                 return Response(
                     {"detail": "Complete MFA through the secure dashboard."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
-            token, raw = _issue_control_token(user, request=request)
+            token, raw = _issue_control_token(
+                user, request=request, login_method=ControlToken.LoginMethod.EMAIL_CODE,
+            )
             return Response(_auth_payload(user, token, raw))

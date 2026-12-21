@@ -14,8 +14,40 @@ def prune_login_metadata():
     )
     ids = list(stale.order_by("expires_at", "pk").values_list("pk", flat=True)[:1000])
     return stale.filter(pk__in=ids).update(
-        login_ip=None, login_device=None, login_metadata_source=None,
+        login_ip=None,
+        login_device=None,
+        login_metadata_source=None,
     )
+
+
+@shared_task(ignore_result=True)
+def prune_saml_proof_state():
+    """Bound transient SAML proof retention across inactive workspaces."""
+    from apps.security.models import (
+        WorkspaceSAMLHandoff,
+        WorkspaceSAMLReplayReceipt,
+        WorkspaceSAMLTransaction,
+    )
+
+    now = timezone.now()
+    deleted = 0
+    for model in (WorkspaceSAMLHandoff, WorkspaceSAMLReplayReceipt, WorkspaceSAMLTransaction):
+        stale = model.objects.filter(expires_at__lte=now)
+        ids = list(stale.order_by("expires_at", "pk").values_list("pk", flat=True)[:1000])
+        count, _ = stale.filter(pk__in=ids).delete()
+        deleted += count
+    return deleted
+
+
+@shared_task(ignore_result=True)
+def prune_backup_passkey_proofs():
+    """Expire temporary challenges and encrypted unconfirmed replacement seeds."""
+    from apps.security.models import RecoveryPasskeyChallenge
+
+    stale = RecoveryPasskeyChallenge.objects.filter(expires_at__lte=timezone.now())
+    ids = list(stale.order_by("expires_at", "pk").values_list("pk", flat=True)[:1000])
+    count, _ = stale.filter(pk__in=ids).delete()
+    return count
 
 
 @shared_task(ignore_result=True)

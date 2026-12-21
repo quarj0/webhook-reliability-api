@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"time"
 )
 
 func runProjectWorker(ctx, startup context.Context, dsn string) {
@@ -79,22 +80,33 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		}
 	}
 
-	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
+	goReplay, err := commissionedReplayMode(startup, pool, os.Getenv("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY"), fleet)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if goReplay {
+		if err := refreshReplayWorkerReceipt(startup, pool); err != nil {
+			log.Fatal(err)
+		}
+	}
+
+	extendedRecovery := os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
 	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
 	}
 	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
 	worker := deliveryWorker{
-		store: postgresStore{pool},
-		client: client, notify: deliveryNotificationsEnabled(),
-		circuit: circuitBreakerEnabled(),
-		commissioned: epoch != "",
-		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
+		store:  postgresStore{pool},
+		client: client, mtlsProxy: proxy, notify: deliveryNotificationsEnabled(),
+		circuit:             circuitBreakerEnabled(),
+		commissioned:        epoch != "",
+		commissionedReplay:  goReplay,
+		limitDestination:    os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
-		extendedRecovery: extendedRecovery,
-		terminalNotices: true,
-		observeHTTP: configuredDeliveryHTTPObserver(),
+		extendedRecovery:    extendedRecovery,
+		terminalNotices:     true,
+		observeHTTP:         configuredDeliveryHTTPObserver(),
 	}
 	if fleet {
 		log.Print("Go commissioned fleet worker started")
@@ -153,7 +165,7 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 	if err != nil {
 		return nil, err
 	}
-	return func(job deliveryJob) (deliveryTarget, error) {
+	legacy := func(job deliveryJob) (deliveryTarget, error) {
 		unavailable := errors.New("invalid delivery configuration")
 		if len(job.config) < aead.NonceSize()+aead.Overhead() {
 			return deliveryTarget{}, unavailable
@@ -161,25 +173,43 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 		nonce, ciphertext := job.config[:aead.NonceSize()], job.config[aead.NonceSize():]
 		aad := []byte("hookstride:go-destination:v1:" + project + ":" + job.destination)
 		raw, err := aead.Open(nil, nonce, ciphertext, aad)
-		v2 := err != nil
-		if v2 {
-			// v1 workers fail closed on v2 instead of signing a legacy envelope.
+		version := 1
+		if err != nil {
+			// A distinct AAD version makes older workers fail closed.
+			version = 2
 			aad = []byte("hookstride:go-destination:v2:" + project + ":" + job.destination)
 			raw, err = aead.Open(nil, nonce, ciphertext, aad)
-			if err != nil { return deliveryTarget{}, unavailable }
+		}
+		if err != nil {
+			version = 3
+			aad = []byte("hookstride:go-destination:v3:" + project + ":" + job.destination)
+			raw, err = aead.Open(nil, nonce, ciphertext, aad)
+			if err != nil {
+				return deliveryTarget{}, unavailable
+			}
 		}
 		var config struct {
-			URL    string `json:"url"`
-			Secret string `json:"secret"`
-			Contract *deliveryPayloadContract `json:"payload_contract"`
-			AuthMode string `json:"auth_mode"`
-			Credential string `json:"credential"`
-			AutoReplayPolicy string `json:"auto_replay_policy"`
+			URL              string                   `json:"url"`
+			Secret           string                   `json:"secret"`
+			SigningProtocol  string                   `json:"signing_protocol"`
+			Contract         *deliveryPayloadContract `json:"payload_contract"`
+			AuthMode         string                   `json:"auth_mode"`
+			Credential       string                   `json:"credential"`
+			AutoReplayPolicy string                   `json:"auto_replay_policy"`
 		}
 		if err := json.Unmarshal(raw, &config); err != nil || !validReceiverURL(config.URL) || config.Secret == "" ||
-			(v2 && (config.Contract == nil || !config.Contract.valid() || !validDeliveryAuth(config.AuthMode, config.Credential))) ||
-			(!v2 && (config.Contract != nil || config.AuthMode != "" || config.Credential != "")) {
+			(version == 2 && config.Contract == nil) ||
+			(version == 1 && config.Contract != nil) ||
+			(config.Contract != nil && (!config.Contract.valid() || !validDeliveryAuth(config.AuthMode, config.Credential))) ||
+			(config.Contract == nil && (config.AuthMode != "" || config.Credential != "")) ||
+			(version != 3 && config.SigningProtocol != "") ||
+			(version == 3 && config.SigningProtocol != "standard_webhooks") {
 			return deliveryTarget{}, unavailable
+		}
+		if version == 3 {
+			if _, err := decodeStandardDeliverySecret(config.Secret); err != nil {
+				return deliveryTarget{}, unavailable
+			}
 		}
 		policy, err := hex.DecodeString(config.AutoReplayPolicy)
 		if err != nil || (len(policy) != 0 && len(policy) != 32) {
@@ -187,9 +217,23 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 		}
 		return deliveryTarget{
 			scope: destinationScope{project: project, destination: job.destination},
-			url: config.URL, secret: []byte(config.Secret), payloadContract: config.Contract,
+			url:   config.URL, secret: []byte(config.Secret), signingProtocol: config.SigningProtocol, payloadContract: config.Contract,
 			authMode: config.AuthMode, credential: config.Credential, autoReplayPolicy: policy,
 		}, nil
+	}
+	return func(job deliveryJob) (deliveryTarget, error) {
+		if !job.mtlsRequired {
+			return legacy(job)
+		}
+		scope := destinationScope{project: project, destination: job.destination}
+		authority := mtlsProjectionAuthority{workspace: job.mtlsWorkspace, environment: "production", generation: job.mtlsGeneration}
+		opened, err := openMTLSProjection(key, scope, authority, job, legacy, time.Now())
+		if err != nil {
+			return deliveryTarget{}, errMTLSCredential
+		}
+		target := opened.target
+		target.mtls = &opened.material
+		return target, nil
 	}, nil
 }
 
@@ -201,6 +245,9 @@ func (s postgresStore) projectWorkerReady(ctx context.Context, projects []string
 		  AND EXISTS (SELECT 1 FROM information_schema.columns
 		    WHERE table_schema = 'hookstride_data' AND table_name = 'delivery_outbox'
 		      AND column_name = 'payload_contract_snapshot')
+		  AND EXISTS (SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = 'hookstride_data' AND table_name = 'events'
+		      AND column_name = 'recovery_replay_count')
 		  AND EXISTS (
 		    -- A delivery-only login does not read recovery notices. Inspect
 		    -- the schema without requiring access to another role's data.

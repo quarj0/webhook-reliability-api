@@ -16,7 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.controlplane.base import _auth_payload, _issue_control_token
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, ControlToken
 from apps.security.google_oidc import verify_id_token
 from apps.security.mfa import has_mfa
 from apps.security.mfa_api import _issue_deferred_session, challenge_payload
@@ -88,10 +88,14 @@ class GoogleTokenView(APIView):
         )
         if privileged:
             if request.headers.get("X-Hookstride-MFA-Flow") == "next" and deferred_enrollment(user):
-                return Response(_issue_deferred_session(user, request=request))
+                return Response(_issue_deferred_session(
+                        user, request=request, login_method=ControlToken.LoginMethod.GOOGLE,
+                    ))
             return Response(
-                challenge_payload(user),
+                challenge_payload(user, login_method=ControlToken.LoginMethod.GOOGLE),
                 status=status.HTTP_202_ACCEPTED,
             )
-        token, raw = _issue_control_token(user, request=request)
+        token, raw = _issue_control_token(
+            user, request=request, login_method=ControlToken.LoginMethod.GOOGLE,
+        )
         return Response(_auth_payload(user, token, raw))

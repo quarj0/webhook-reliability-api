@@ -7,7 +7,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from apps.api_keys.scopes import SCOPE_DESCRIPTIONS, valid_explicit_scopes
+from apps.api_keys.scopes import SCOPE_DESCRIPTIONS, issuable_event_scopes
 from apps.webhooks.models import APIKey, Project
 from apps.webhooks.serializers import UsageMonthlySerializer
 
@@ -298,13 +298,28 @@ class APIKeyIssueSerializer(serializers.Serializer):
     )
 
     def validate_scopes(self, value):
-        if not valid_explicit_scopes(value):
-            raise serializers.ValidationError("Specify a unique nonempty set of supported scopes.")
-        # Never issue a legacy key in response to an explicit restricted grant.
-        raise serializers.ValidationError(
-            "Scoped API keys are unavailable until cross-stack authorization is complete.",
-            code="scoped_keys_unavailable",
-        )
+        from apps.api_keys.capabilities import scoped_event_keys_available
+
+        if not issuable_event_scopes(value):
+            raise serializers.ValidationError(
+                "Only a unique nonempty set of event read/write scopes is issuable.",
+            )
+        if not scoped_event_keys_available(self.context.get("project")):
+            raise serializers.ValidationError(
+                "Scoped API keys are unavailable until cross-stack authorization is complete.",
+                code="scoped_keys_unavailable",
+            )
+        return sorted(value)
+
+    def validate(self, attrs):
+        if (
+            not isinstance(self.initial_data, dict)
+            or set(self.initial_data) - {"name", "expires_days", "scopes"}
+        ):
+            raise serializers.ValidationError(
+                "Only name, expiration and exact scopes are accepted.",
+            )
+        return attrs
 
     def validate_name(self, value: str) -> str:
         value = value.strip()

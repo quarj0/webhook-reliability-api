@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 )
@@ -20,19 +22,23 @@ const (
 )
 
 type deliveryWorker struct {
-	store         postgresStore
-	target        deliveryTarget
-	client        *http.Client
-	resolveTarget func(deliveryJob) (deliveryTarget, error)
-	notify        bool
-	circuit       bool
-	limitDestination bool
+	// Test fixtures may install trust for their synthetic receiver; production uses nil.
+	mtlsClientFactory   func(destinationScope, string, *url.URL, []byte, []byte, time.Time, func(context.Context) error) (*destinationMTLSClient, error)
+	mtlsProxy           *url.URL
+	store               postgresStore
+	target              deliveryTarget
+	client              *http.Client
+	resolveTarget       func(deliveryJob) (deliveryTarget, error)
+	notify              bool
+	circuit             bool
+	limitDestination    bool
 	adaptiveDestination bool
-	commissioned bool
-	extendedRecovery bool
-	terminalNotices bool
-	observe       func(deliveryObservation)
-	observeHTTP   func(deliveryHTTPObservation)
+	commissioned        bool
+	commissionedReplay  bool
+	extendedRecovery    bool
+	terminalNotices     bool
+	observe             func(deliveryObservation)
+	observeHTTP         func(deliveryHTTPObservation)
 }
 
 func (w deliveryWorker) run(ctx context.Context, concurrency int) {
@@ -129,6 +135,8 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	result.destinationPermit = w.limitDestination && allowed
 	result.adaptivePermit = w.adaptiveDestination && allowed
 	result.terminalNotice = w.terminalNotices
+	result.commissionedReplay = w.commissionedReplay
+	result.commissioned = w.commissioned
 	cancelRequest()
 	if err != nil {
 		slog.Error("delivery request preparation failed", "event_id", job.id)
@@ -157,6 +165,20 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 
 func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started time.Time) (deliveryResult, error) {
 	var result deliveryResult
+	if len(job.autoReplayPolicy) != 0 && w.commissioned && !w.commissionedReplay {
+		return deliveryResult{outcome: "failed", failureType: "auto_replay_unavailable"}, nil
+	}
+	if len(job.autoReplayPolicy) != 0 && w.commissionedReplay {
+		checkCtx, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
+		allowed, err := w.store.commissionedReplayDispatchAllowed(checkCtx, job)
+		cancel()
+		if err != nil {
+			return result, err
+		}
+		if !allowed {
+			return deliveryResult{outcome: "failed", failureType: "auto_replay_policy_changed"}, nil
+		}
+	}
 	if len(job.autoReplayPolicy) != 0 && job.autoReplayExpired {
 		return deliveryResult{outcome: "failed", failureType: "auto_replay_expired"}, nil
 	}
@@ -170,6 +192,11 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 			return result, nil
 		}
 	}
+	if job.mtlsRequired != (target.mtls != nil) {
+		result.failureType = "destination_config_unavailable"
+		result.classify(job.attempt, "", time.Now())
+		return result, nil
+	}
 	if len(job.autoReplayPolicy) != 0 && !bytes.Equal(job.autoReplayPolicy, target.autoReplayPolicy) {
 		return deliveryResult{outcome: "failed", failureType: "auto_replay_policy_changed"}, nil
 	}
@@ -178,7 +205,9 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		ctxSnapshot, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
 		frozen, err := w.store.freezeDeliveryContract(ctxSnapshot, job, target)
 		cancel()
-		if err != nil { return result, err }
+		if err != nil {
+			return result, err
+		}
 		if frozen.AuthMode != "" && frozen.AuthMode != "signed" && frozen.AuthMode != target.authMode {
 			result.failureType = "invalid_payload_contract"
 			result.outcome = "failed"
@@ -203,7 +232,33 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 	if w.observeHTTP != nil {
 		req, trace = startDeliveryHTTPTrace(req, sentAt)
 	}
-	response, err := w.client.Do(req)
+	var response *http.Response
+	if target.mtls != nil {
+		material := target.mtls
+		digest := sha256.Sum256(job.config)
+		verify := func(check context.Context) error {
+			gate, cancel := context.WithTimeout(check, deliveryDBTimeout)
+			defer cancel()
+			if material.ExpiresAt <= time.Now().Unix() || !w.store.verifyMTLSDeliveryClaim(gate, job, target.scope, digest) {
+				return errMTLSScope
+			}
+			return nil
+		}
+		if err = verify(ctx); err == nil {
+			var client *destinationMTLSClient
+			if w.mtlsClientFactory != nil {
+				client, err = w.mtlsClientFactory(target.scope, target.url, w.mtlsProxy, []byte(material.CertificatePEM), []byte(material.PrivateKeyPEM), time.Now(), verify)
+			} else {
+				client, err = newDestinationMTLSClient(target.scope, target.url, w.mtlsProxy, []byte(material.CertificatePEM), []byte(material.PrivateKeyPEM), time.Now(), verify)
+			}
+			if err == nil {
+				defer client.closeIdleConnections()
+				response, err = client.do(target.scope, req)
+			}
+		}
+	} else {
+		response, err = w.client.Do(req)
+	}
 	headersAt := time.Now()
 	if trace != nil {
 		w.observeHTTP(trace.snapshot(headersAt, err == nil))
@@ -225,11 +280,13 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 			result.failureType = "proxy_tunnel_unconfirmed"
 		case errors.Is(err, errProxyPolicy):
 			result.failureType = "network_policy"
+		case errors.Is(err, errMTLSScope), errors.Is(err, errMTLSCredential):
+			result.failureType = "destination_config_unavailable"
 		}
 	}
 	result.receiverRetryAfter = max(0, requestedDelay(retryAfter, headersAt))
 	if w.extendedRecovery {
-		result.classifyExtended(job.attempt,retryAfter,headersAt,job.createdAt)
+		result.classifyExtended(job.attempt, retryAfter, headersAt, job.createdAt)
 	} else {
 		result.classify(job.attempt, retryAfter, headersAt)
 	}
@@ -238,4 +295,16 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		result.retryDelay = 0
 	}
 	return result, nil
+}
+
+func (s postgresStore) verifyMTLSDeliveryClaim(ctx context.Context, job deliveryJob, scope destinationScope, digest [32]byte) bool {
+	if !job.mtlsRequired || scope.destination != job.destination || !uuidPattern.MatchString(job.mtlsWorkspace) || !uuidPattern.MatchString(job.mtlsGeneration) {
+		return false
+	}
+	var valid bool
+	err := s.db.QueryRow(ctx,
+		"SELECT hookstride_data.verify_mtls_delivery_claim($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7)",
+		scope.project, job.mtlsWorkspace, scope.destination, job.mtlsGeneration, job.id, job.lease, digest[:],
+	).Scan(&valid)
+	return err == nil && valid
 }

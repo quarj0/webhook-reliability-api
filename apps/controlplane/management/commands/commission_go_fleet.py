@@ -1,19 +1,22 @@
 """Reconcile Go ownership from the workspace registry, not a fixed project list."""
 
 import os
+from contextlib import ExitStack
 from uuid import UUID
 
 import psycopg
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
+from psycopg.conninfo import conninfo_to_dict
 
 from apps.billing.go_escrow import GoEscrowConflict, _target_identity
 from apps.controlplane.go_delivery_sync import delivery_config_key
 from apps.controlplane.go_fleet_commission import _require_guards, commission_workspace
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
+from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
 from apps.events.django_admission import AdmissionFreezeConflict
-from apps.webhooks.models import Account
+from apps.webhooks.models import Account, Project
 
 
 class Command(BaseCommand):
@@ -44,7 +47,87 @@ class Command(BaseCommand):
         password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
         kwargs = {"password": password} if password else {}
         counts = {"activated": 0, "draining": 0, "refreshed": 0, "blocked": 0}
-        with psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs) as target:
+        replay_mode = os.environ.get("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY", "")
+        if replay_mode not in {"", "0", "1"}:
+            raise CommandError("Invalid staging Auto-Replay setting.")
+        publisher = None
+        polling_publisher = None
+        polling_publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_POLLING_PUBLISHER_DSN", "")
+        with ExitStack() as connections:
+            target = connections.enter_context(
+                psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs)
+            )
+            if polling_publisher_dsn:
+                try:
+                    params = conninfo_to_dict(polling_publisher_dsn)
+                    if (
+                        target.info.dbname != "hookstride_go_staging"
+                        or params.get("dbname") != "hookstride_go_staging"
+                        or params.get("user") != "hookstride_go_fleet_publisher"
+                        or roles["publisher_login"] != params["user"]
+                        or not params.get("password")
+                        or not params.get("host") or "," in params["host"]
+                        or set(params) - {
+                            "host", "port", "dbname", "user", "password", "sslmode", "sslrootcert",
+                        }
+                        or (params.get("sslmode") != "verify-full" and not (
+                            params["host"] in {"127.0.0.1", "::1"}
+                            and params.get("sslmode") == "disable"
+                        ))
+                    ):
+                        raise CommandError("Polling requires a pinned, separate staging publisher.")
+                    polling_publisher = connections.enter_context(
+                        psycopg.connect(
+                            polling_publisher_dsn, autocommit=True, connect_timeout=5,
+                        )
+                    )
+                    receipt = polling_publisher.execute(
+                        "SELECT hookstride_data.polling_publisher_ready(%s)",
+                        (options["expected_target_id"],),
+                    ).fetchone()
+                    if (
+                        polling_publisher.info.user != "hookstride_go_fleet_publisher"
+                        or polling_publisher.info.dbname != "hookstride_go_staging"
+                        or receipt != (True,)
+                    ):
+                        raise CommandError("The polling publisher identity does not match staging.")
+                except (ValueError, TypeError, psycopg.Error):
+                    raise CommandError("Polling publisher preflight failed.") from None
+            mtls_mode = os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS", "")
+            if mtls_mode not in {"", "0", "1"}:
+                raise CommandError("Invalid staging mTLS setting.")
+            if mtls_mode == "1" and (
+                target.info.dbname != "hookstride_go_staging"
+                or not os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN")
+            ):
+                raise CommandError(
+                    "Staging mTLS requires its pinned target and restricted publisher."
+                )
+            if replay_mode == "1":
+                publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN", "")
+                if not publisher_dsn or target.info.dbname != "hookstride_go_staging":
+                    raise CommandError(
+                        "Staging Auto-Replay requires the separate staging publisher."
+                    )
+                try:
+                    publisher = connections.enter_context(
+                        psycopg.connect(publisher_dsn, autocommit=True, connect_timeout=5)
+                    )
+                    with publisher.cursor() as publisher_cursor:
+                        publisher_cursor.execute(
+                            "SELECT hookstride_data.staging_replay_publisher_target()"
+                        )
+                        receipt = publisher_cursor.fetchone()
+                    if (
+                        publisher.info.user != "hookstride_go_fleet_publisher"
+                        or publisher.info.dbname != "hookstride_go_staging"
+                        or receipt is None or receipt[0] != options["expected_target_id"]
+                    ):
+                        raise CommandError("The replay publisher identity does not match staging.")
+                except psycopg.Error as exc:
+                    raise CommandError(
+                        f"Staging replay publisher preflight failed ({exc.sqlstate or 'unknown'})."
+                    ) from None
             try:
                 if _target_identity(target) != options["expected_target_id"]:
                     raise GoEscrowConflict("Go target identity does not match.")
@@ -78,14 +161,18 @@ class Command(BaseCommand):
                 return
             ids = Account.objects.filter(
                 is_active=True, projects__is_active=True,
+                projects__environment=Project.Environment.PRODUCTION,
             ).order_by("pk").values_list("pk", flat=True).distinct()
             for workspace in ids.iterator(chunk_size=100):
                 try:
                     state = commission_workspace(
                         target, workspace_id=workspace,
                         expected_target_id=options["expected_target_id"],
-                        delivery_key=delivery, inbound_key=inbound, **roles,
+                        delivery_key=delivery, inbound_key=inbound,
+                        polling_publisher=polling_publisher, **roles,
                     )
+                    if publisher is not None and state in {"activated", "refreshed"}:
+                        publish_workspace_replay(target, publisher, workspace, delivery)
                     counts[state] += 1
                 except (GoEscrowConflict, AdmissionFreezeConflict, ProjectSyncConflict) as exc:
                     counts["blocked"] += 1

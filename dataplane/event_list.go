@@ -20,10 +20,11 @@ var eventListSQL string
 
 type eventListOptions struct {
 	sourceID, status, eventType, endpoint, origin, search, eventID, idempotencyKey string
-	httpStatus                                                     int
-	from, until                                                    *time.Time
-	limit, offset                                                  int64
-	export                                                         bool
+	httpStatus                                                                     int
+	from, until                                                                    *time.Time
+	limit, offset                                                                  int64
+	export                                                                         bool
+	projectExport                                                                  bool
 }
 
 type eventListPage struct {
@@ -149,7 +150,7 @@ func queryEventList(ctx context.Context, db eventDetailQuerier, digest [32]byte,
 	var page eventListPage
 	err := db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
 		options.endpoint, options.origin, options.search, options.eventID, options.httpStatus,
-		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey,
+		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey, options.projectExport,
 	).Scan(&page.Count, &page.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return eventListPage{}, errAuthorization

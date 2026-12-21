@@ -66,6 +66,8 @@ SAFE_REQUEST_HEADERS = {
     "x-webhook-id",
     "x-webhook-event",
     "x-webhook-timestamp",
+    "webhook-id",
+    "webhook-timestamp",
     "accept",
     "x-request-id",
 }
@@ -80,15 +82,17 @@ PRIVATE_HEADERS = {
     "proxy-authorization",
     "x-api-key",
     "x-webhook-signature",
+    "webhook-signature",
     "cookie",
     "set-cookie",
 }
 CREDENTIAL_PATTERN = re.compile(
     r"(?i)(bearer\s+)[^\s,;]+|"
-    r"\b(whr(?:k|ctl|r)_[a-f0-9]{8,32}_[A-Za-z0-9_-]+|"
-    r"whdr_[a-f0-9]{64}|"
+    r"\b(whr(?:ks?|ctl|r)_[a-f0-9]{8,32}_[A-Za-z0-9_-]+|"
+    r"whdr_[a-f0-9]{64}|whsec_[A-Za-z0-9+/=]+|"
     r"sk_(?:live|test)_[A-Za-z0-9_-]+|"
     r"gh[pousr]_[A-Za-z0-9_-]+|"
+    r"whpc_[a-f0-9]{64}|"
     r"xox[baprs]-[A-Za-z0-9_-]+)\b|"
     r"(?i:\b(?:token|secret|password|api_key|authorization)\s*[:=]\s*)[^\s,;]+"
 )

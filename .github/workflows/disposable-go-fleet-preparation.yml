@@ -6,11 +6,57 @@ on:
       - .github/workflows/disposable-go-fleet-preparation.yml
       - apps/controlplane/go_fleet_preparation.py
       - apps/controlplane/go_project_sync.py
+      - apps/controlplane/go_inbound_sync.py
+      - apps/events/history_revision.py
+      - tests/test_delivery_history_revision.py
+      - apps/ingress/route_conditions.py
+      - apps/ingress/route_lifecycle.py
+      - apps/ingress/routing_preview.py
+      - apps/ingress/source_lifecycle.py
+      - apps/ingress/native_setup.py
+      - tests/test_dashboard_source_lifecycle.py
+      - tests/test_incoming_sources_capability_contract.py
+      - apps/ingress/control_api.py
+      - tests/test_route_lifecycle.py
+      - tests/test_routing_preview.py
+      - tests/test_native_advanced_routing.py
       - apps/controlplane/go_fleet_commission.py
+      - apps/controlplane/management/commands/commission_go_fleet.py
+      - apps/controlplane/go_paid_pending_publisher.py
+      - apps/billing/go_escrow.py
+      - apps/events/django_admission.py
       - apps/webhooks/migrations/**
       - tests/test_go_project_sync.py
+      - tests/test_restricted_project_authentication.py
+      - apps/security/passkey_recovery.py
+      - apps/security/recovery_generation.py
+      - apps/security/mfa_api.py
+      - apps/security/migrations/**
+      - tests/test_backup_passkey_recovery.py
+      - apps/security/saml_domains.py
+      - apps/security/saml_entitlement.py
+      - apps/billing/enterprise_contracts.py
+      - apps/billing/migrations/**
+      - tests/test_enterprise_contract_policy.py
+      - tests/test_saml_workspace_login.py
+      - apps/security/saml_scope.py
+      - apps/ingress/testing_workspace_api.py
+      - tests/test_saml_testing_workspace_scope.py
+      - tests/test_saml_domain_discovery.py
       - apps/controlplane/management/commands/prepare_go_fleet.py
       - tests/test_go_fleet_preparation.py
+      - apps/destinations/mtls*.py
+      - apps/destinations/inbound_mtls*.py
+      - apps/destinations/migrations/**
+      - apps/controlplane/go_mtls_sync.py
+      - tests/test_destination_mtls_*.py
+      - tests/test_inbound_mtls_credential_api.py
+      - tests/test_mtls_fleet_projection.py
+      - apps/destinations/polling*.py
+      - apps/destinations/api_views.py
+      - apps/destinations/observability.py
+      - tests/test_polling_*.py
+      - deploy/go-staging/render-polling-*.sh
       - dataplane/**
 permissions:
   contents: read
@@ -85,7 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DeliveryHistoryRevisionScopeAndChanges|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -99,12 +145,133 @@ jobs:
               "TestRestrictedKeyHTTPBoundaries",
               "TestDestinationTransportFoundation",
               "TestPollingStreamFoundation",
+              "TestPollingManagementStoreEndToEnd",
+              "TestPollingBatchByteBudget",
+              "TestPollingControlAuthorityLeastPrivilege",
+              "TestPollingRuntimeExecuteOnly",
               "TestTestingBudgetIsolation",
               "TestInboundReceiptAcceptanceTimestamp",
+              "TestInboundSourceVolume",
+              "TestManagedSourceStateRequiresScopedRevisionAndPreservesHistory",
+              "TestDashboardDeliveryThroughputWindowsAndScope",
+              "TestDeliveryHistoryRevisionScopeAndChanges",
+              "TestDestinationObservabilityBatchScopeAndRecovery",
+              "TestDashboardReplayPrivateCommissionedScopeAndMetering",
+              "TestInboundMTLSBoundTransactionRechecksGrant",
+              "TestInboundMTLSRealTLSDatabaseBoundary",
+              "TestScopedEventKeyProductionFence",
+              "TestManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites",
+              "TestInboundMTLSExecuteOnlyPublisher",
+              "TestRequiredMTLSDeliveryAuthorityNoDowngrade",
+              "TestRequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody",
+              "TestMTLSProjectionV4ExactScopeAndNoDowngrade",
+              "TestDeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate",
           }
           passed = {event.get("Test") for event in events if event["Action"] == "pass"}
           assert expected <= passed, "A required PostgreSQL test did not pass"
           assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
+          PY
+      - name: Verify scoped routing and native publishability on PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/route-lifecycle.xml" tests/test_route_lifecycle.py tests/test_routing_preview.py tests/test_native_advanced_routing.py tests/test_delivery_history_revision.py tests/test_dashboard_source_lifecycle.py tests/test_incoming_sources_capability_contract.py
+          uv run python - <<'PYTEST'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "route-lifecycle.xml").findall(".//testcase")
+          expected = {
+              "test_management_mutations_acknowledge_exact_projection_and_preserve_scope",
+              "test_plan_role_association_and_legacy_scope_are_enforced",
+              "test_existing_route_write_contract_advances_publication_revision",
+              "test_invalid_conditions_do_not_expose_exception_details",
+              "test_persisted_testing_denied_before_all_route_lifecycle_operations",
+              "test_saved_preview_uses_typed_semantics_no_side_effects_and_scope",
+              "test_go_preview_requires_exact_response_scope",
+              "test_persisted_testing_project_is_denied_before_any_preview_runtime",
+              "test_verified_native_projections_keep_scoped_paid_conditions",
+              "test_last_native_route_respects_actual_publishability_after_plan_downgrade",
+              "test_paused_native_source_cannot_resume_with_only_unpublishable_routes",
+              "test_native_global_capability_preserves_plan_and_project_scope",
+              "test_native_pause_preserves_projection_and_resume_checks_current_provider",
+              "test_native_provider_preview_is_global_to_the_qualified_dev_origin",
+              "test_native_setup_probe_cache_shares_provider_readiness_not_project_authority",
+              "test_scope_revalidation_and_opaque_receipt",
+              "test_bad_receipts_and_uncommissioned_projects_fail_closed",
+              "test_persisted_testing_scope_never_reads_go",
+          }
+          passed = {case.get("name") for case in cases if not any(
+              case.find(tag) is not None for tag in ("failure", "error", "skipped")
+          )}
+          assert expected <= passed, "A mandatory routing regression did not pass"
+          assert not any(case.find("skipped") is not None for case in cases)
+          PYTEST
+      - name: Verify managed native signed conditional delivery
+        working-directory: dataplane
+        env:
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          go test -json -count=1 -run '^TestManagedNativeSourcesAcceptSignedEvents$' . > "$RUNNER_TEMP/native-routing.jsonl" || { cat "$RUNNER_TEMP/native-routing.jsonl"; exit 1; }
+          cat "$RUNNER_TEMP/native-routing.jsonl"
+          python - <<'PYTEST'
+          import json
+          import os
+          from pathlib import Path
+          events = [json.loads(line) for line in (Path(os.environ["RUNNER_TEMP"]) / "native-routing.jsonl").read_text().splitlines()]
+          expected = {"TestManagedNativeSourcesAcceptSignedEvents/" + p for p in ("checkout", "sumsub", "standard_webhooks", "gitbucket", "gitbucket#01")}
+          passed = {event.get("Test") for event in events if event["Action"] == "pass"}
+          assert expected <= passed and not any(event["Action"] == "skip" for event in events)
+          PYTEST
+      - name: Verify real Django membership and restricted polling control login
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/polling-control.xml" \
+            tests/test_polling_control_api.py tests/test_polling_commissioned_lifecycle.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "polling-control.xml").findall(".//testcase")
+          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "polling control fixture did not pass"
+          PY
+      - name: Install XMLSec for SAML verification
+        run: |
+          # Match the signed Ubuntu source-only dependency installation used by backend CI.
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
+      - name: Verify canonical mTLS entitlement and agreement replacement
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/mtls-entitlement.xml" \
+            tests/test_destination_mtls_preparation.py::DestinationMTLSPreparationTests::test_same_enterprise_plan_is_not_restricted_to_selected_workspace_or_project \
+            tests/test_destination_mtls_preparation.py::DestinationMTLSPreparationTests::test_replaced_contract_cannot_reuse_earlier_or_legacy_credential \
+            tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_same_canonical_contract_allows_sibling_but_not_foreign_project \
+            tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_replaced_contract_cannot_republish_prior_token
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "mtls-entitlement.xml").findall(".//testcase")
+          assert len(cases) == 4 and all(len(case) == 0 for case in cases), "canonical mTLS entitlement fixture did not pass"
           PY
       - name: Rehearse legacy credential and project synchronization
         env:
@@ -119,11 +286,24 @@ jobs:
           export HOOKSTRIDE_DATA_PLANE_TEST_BINARY="$RUNNER_TEMP/hookstride-go-fleet"
           uv run pytest -q -rA --junitxml="$RUNNER_TEMP/dashboard-sync.xml" \
             tests/test_go_project_sync.py::test_django_configuration_controls_go_intake \
-            tests/test_go_project_sync.py::test_source_scope_and_eligibility
+            tests/test_go_project_sync.py::test_source_scope_and_eligibility \
+            tests/test_go_project_sync.py::test_scoped_event_key_control_to_go_projection \
+            tests/test_restricted_project_authentication.py::RestrictedProjectAuthenticationTests::test_route_scope_permissions_and_tenant_boundary \
+            tests/test_backup_passkey_recovery.py::test_concurrent_passkey_assertion_is_single_use \
+            tests/test_saml_domain_discovery.py::test_two_concurrent_verified_claims_only_one_wins \
+            tests/test_saml_domain_discovery.py::test_foreign_entitled_domain_is_not_readable_or_mutable \
+            tests/test_saml_domain_discovery.py::test_same_domain_renewal_keeps_original_expiry_and_consumes_new_proof \
+            tests/test_destination_mtls_saml_scope.py::test_real_saml_binding_revocation_after_authentication_denies_mtls_delete \
+            tests/test_mtls_fleet_projection.py::test_mtls_scoped_fleet_projection_and_revoke \
+            tests/test_enterprise_contract_policy.py::test_all_approved_active_enterprise_workspaces_receive_same_features \
+            tests/test_enterprise_contract_policy.py::test_commercial_reference_unique_and_revocation_exact_workspace \
+            tests/test_saml_workspace_login.py::test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session \
+            tests/test_saml_testing_workspace_scope.py::test_signed_saml_exact_testing_workspace_and_no_production_or_global_escape \
+            tests/test_saml_testing_workspace_scope.py::test_testing_rechecks_exact_contract_after_authentication_before_mutation
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "sync fixture did not pass"
+          assert len(cases) == 15 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing and mTLS fixtures did not pass"
           PY

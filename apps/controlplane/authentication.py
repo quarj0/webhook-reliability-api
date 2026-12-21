@@ -27,7 +27,7 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
 
         raw_token = raw_token.strip()
         parts = raw_token.split("_", 2)
-        if len(parts) != 3 or parts[0] != "whrctl" or not parts[1]:
+        if len(parts) != 3 or parts[0] not in {"whrctl", "whrsam"} or not parts[1]:
             raise AuthenticationFailed("Invalid control-plane token.")
 
         try:
@@ -52,6 +52,13 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
             raise AuthenticationFailed(
                 "Privileged API access requires an MFA-verified token."
             )
+
+        if (parts[0] == "whrsam") != (token.login_method == ControlToken.LoginMethod.SAML):
+            raise AuthenticationFailed("Invalid control-plane token family.")
+        if parts[0] == "whrsam":
+            from apps.security.saml_scope import enforce_saml_scope
+
+            enforce_saml_scope(request, token)
 
         now = timezone.now()
         if token.last_used_at is None or token.last_used_at < now - timedelta(

@@ -43,3 +43,20 @@ The initial **Skip for now** UI navigates only to
 `/app/security/pending/`, a restricted informational page without
 workspace data. It never bypasses the existing privileged MFA middleware,
 API token rules, or team/billing authorization.
+
+## Unverified support recovery hold (triage only)
+
+The operator desk may record a linked account/security ticket's independent
+evidence request, supervisor review, and a 72-hour **unverified hold**. A
+supervisor distinct from the staff evidence requester is required to set
+the hold. The assigned staff member or a supervisor can record cancellation;
+closed recovery requests cannot be reopened into a hold. An unidentified
+guest/contact ticket cannot enter a hold. No customer notification, MFA
+credential change, account session revocation, or reset is triggered by a
+hold or cancellation. Time passing does not change the unverified state.
+These controls do not claim ownership verification. No independent external
+evidence authority has been configured; the operator response always
+reports identity unverified and reset unavailable. Never offer a
+support-agent or email-only reset. A future reviewed proof service must
+independently verify an established recovery contact or comparable evidence,
+and require separate authorization before a real recovery can occur.
