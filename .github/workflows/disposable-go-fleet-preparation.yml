@@ -179,11 +179,12 @@ jobs:
             tests/test_go_project_sync.py::test_scoped_event_key_control_to_go_projection \
             tests/test_restricted_project_authentication.py::RestrictedProjectAuthenticationTests::test_route_scope_permissions_and_tenant_boundary \
             tests/test_backup_passkey_recovery.py::test_concurrent_passkey_assertion_is_single_use \
-            tests/test_saml_domain_discovery.py::test_two_concurrent_verified_claims_only_one_wins
+            tests/test_saml_domain_discovery.py::test_two_concurrent_verified_claims_only_one_wins \
+            tests/test_saml_domain_discovery.py::test_foreign_entitled_domain_is_not_readable_or_mutable
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 6 and all(len(case) == 0 for case in cases), "sync fixture did not pass"
+          assert len(cases) == 7 and all(len(case) == 0 for case in cases), "sync fixture did not pass"
           PY

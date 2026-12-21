@@ -217,3 +217,55 @@ def test_two_concurrent_verified_claims_only_one_wins(settings, monkeypatch):
         WorkspaceSAMLDomain.objects.filter(domain="example.com", verified_at__isnull=False).count()
         == 1
     )
+
+
+def test_foreign_entitled_domain_is_not_readable_or_mutable(configured, monkeypatch):  # noqa: F811
+    from django.contrib.auth import get_user_model
+
+    from apps.controlplane.base import _issue_control_token
+    from apps.controlplane.models import AccountMembership, UserMFA
+    from apps.webhooks.models import Account
+
+    workspace, _, _, _, _, _, _, manager, _ = configured
+    owner = get_user_model().objects.create_user("foreign-owner@example.invalid")
+    foreign = Account.objects.create(name="Foreign company", slug="foreign-company")
+    AccountMembership.objects.create(user=owner, account=foreign, role=AccountMembership.Role.OWNER)
+    UserMFA.objects.create(user=owner, encrypted_secret="fixture", confirmed_at=timezone.now())
+    source = WorkspaceSAMLConfiguration.objects.get(account=workspace)
+    other = WorkspaceSAMLConfiguration.objects.create(
+        account=foreign,
+        contract_expires_at=source.contract_expires_at,
+        idp_entity_id=source.idp_entity_id,
+        idp_sso_url=source.idp_sso_url,
+        idp_signing_certificate=source.idp_signing_certificate,
+        certificate_expires_at=source.certificate_expires_at,
+    )
+    _, raw = _issue_control_token(owner, mfa_verified=True)
+    foreign_client = APIClient()
+    foreign_client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+    route = f"/control/v2/workspaces/{foreign.id}/saml/domain/"
+    result = foreign_client.put(route, {"domain": "example.com"}, format="json", secure=True)
+    assert result.status_code == 200, result.content
+    claim = WorkspaceSAMLDomain.objects.get(configuration=other)
+    proof = claim.proof
+    # Foreign owner is genuinely entitled and has a valid pending claim. The
+    # original owner has no membership here, even though both have local MFA.
+    assert manager.get(route, secure=True).status_code == 404
+    assert (
+        manager.put(route, {"domain": "another.com"}, format="json", secure=True).status_code == 404
+    )
+    assert manager.post(route, {}, format="json", secure=True).status_code == 404
+    assert manager.delete(route, secure=True).status_code == 404
+    claim.refresh_from_db()
+    assert claim.domain == "example.com" and claim.proof == proof and claim.verified_at is None
+
+    # The DNS query runs outside the transaction. Revoking ownership during
+    # that boundary must invalidate the proof before atomic completion.
+    def revoke_while_resolving(*args):
+        AccountMembership.objects.filter(account=foreign, user=owner).update(is_active=False)
+        return True
+
+    monkeypatch.setattr("apps.security.saml_domains._proof_present", revoke_while_resolving)
+    assert foreign_client.post(route, {}, format="json", secure=True).status_code == 404
+    claim.refresh_from_db()
+    assert claim.verified_at is None and claim.verified_until is None
