@@ -60,7 +60,7 @@ export async function liveRequest(path, options = {}) {
   return data;
 }
 
-export function useLiveInventory(enabled) {
+export function useLiveInventory(enabled, testing = false) {
   const [state, setState] = useState({
     status: "loading",
     account: blankAccount,
@@ -76,12 +76,13 @@ export function useLiveInventory(enabled) {
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    liveRequest(root, { signal: controller.signal })
+    liveRequest(testing ? "/api/dashboard/testing?section=workspaces" : root, { signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted) return;
         if (
           !data.user ||
           !Array.isArray(data.projects) ||
+          (testing && data.projects.length !== 0) ||
           !Array.isArray(data.memberships)
         )
           throw new Error("Invalid dashboard response.");
@@ -125,7 +126,7 @@ export function useLiveInventory(enabled) {
           });
       });
     return () => controller.abort();
-  }, [enabled, version]);
+  }, [enabled, version, testing]);
   const applyWorkspaceName = useCallback((id, name) => {
     setState((previous) => ({
       ...previous,

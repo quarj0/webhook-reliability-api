@@ -24,6 +24,7 @@ import { SecuritySection } from "./security-section";
 import { BillingSection } from "./billing-section";
 import { AccountSection } from "./account-section";
 import { DashboardOverlays } from "./dashboard-overlays";
+import { ManagedTestingContent } from "./managed-testing";
 
 type DashboardViewProps = { dashboard: Record<string, unknown> };
 
@@ -32,6 +33,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
   // Keep the pending identity above the section that is unmounted by navigation.
   const destinationTestRequestIds = useRef(new Map<string, string>());
   const {
+    testing,
     sourceCatalog,
     previewProviders,
     envScopedEvents,
@@ -333,13 +335,13 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     >
       {/* MODULAR LEFT SIDEBAR */}
       <DashboardSidebar
-        workspaceDisplayName={workspaceDisplayName}
-        currentPlan={currentPlan}
-        effectiveQuotaLimit={effectiveQuotaLimit}
-        accountUsage={accountUsage}
-        projects={projectInventory}
-        activeProjectId={activeProjectId}
-        onSelectProject={setActiveProjectId}
+        workspaceDisplayName={testing ? testing.workspace?.account_name ?? "Workspace" : workspaceDisplayName}
+        currentPlan={testing ? { id: "testing", name: "Testing" } : currentPlan}
+        effectiveQuotaLimit={testing ? 0 : effectiveQuotaLimit}
+        accountUsage={testing ? 0 : accountUsage}
+        projects={testing ? testing.projects : projectInventory}
+        activeProjectId={testing ? testing.project?.id ?? "" : activeProjectId}
+        onSelectProject={testing ? testing.select : setActiveProjectId}
         activeEnvironment={activeEnvironment}
         onSelectEnvironment={(nextEnv) => {
           setSelectedEventId(null);
@@ -347,17 +349,17 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
           setActiveEnvironment(nextEnv);
         }}
         navSections={
-          live
+          (live || testing)
             ? navSections.map((group) => ({
                 ...group,
                 items: group.items.map((item) => ({
                   ...item,
                   badge:
                     item.id === "projects"
-                      ? String(projects.length)
-                      : item.id === "logs" && liveResources.eventCount !== null
+                      ? String(testing ? testing.projects.length : projects.length)
+                      : !testing && item.id === "logs" && liveResources.eventCount !== null
                         ? String(liveResources.eventCount)
-                        : item.id === "sources" &&
+                        : !testing && item.id === "sources" &&
                             !liveResources.loading &&
                             !liveResources.failed
                           ? String(sources.length)
@@ -366,8 +368,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
               }))
             : navSections
         }
-        live={live}
-        allowance={allowance}
+        live={live || Boolean(testing)}
+        allowance={testing ? null : allowance}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
@@ -396,9 +398,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
               </h1>
               <span
                 className={`hs-toolbar-project font-mono ${activeProject ? "text-zinc-400" : "text-amber-300"}`}
-                title={activeProject ? activeProject.slug : "No active project"}
+                title={testing ? testing.project?.name ?? "No active project" : activeProject?.slug ?? "No active project"}
               >
-                {activeProject ? activeProject.slug : "No active project"}
+                {testing ? testing.project?.name ?? "No active project" : activeProject?.slug ?? "No active project"}
               </span>
             </div>
             <button
@@ -497,7 +499,12 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
               </div>
             ) : null)}
-          {(!live || activeNav === 'account' || liveInventory.status === "ready") && (
+          {testing && activeNav !== "account" && <ManagedTestingContent
+            state={testing} nav={activeNav} navTitle={pageTitles[activeNav]}
+            inventoryLoading={liveInventory.status === "loading"} onNavigate={setActiveNav}
+          />}
+          {(!testing || activeNav === "account") &&
+            (!live || activeNav === 'account' || liveInventory.status === "ready") && (
             <>
               {storageError && (
                 <p
@@ -916,7 +923,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         </main>
       </div>
 
-      <DashboardOverlays
+      {(!testing || activeNav === "account") && <DashboardOverlays
         previewProviders={previewProviders}
         activeEnvironment={activeEnvironment}
         canCreateLive={canCreateLive}
@@ -978,7 +985,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         handleConfirmDeleteProject={handleConfirmDeleteProject}
         deleteConfirmSlug={deleteConfirmSlug}
         setDeleteConfirmSlug={setDeleteConfirmSlug}
-      />
+      />}
     </div>
   );
 }
