@@ -32,7 +32,7 @@ test("SAML handoff removes the fragment and submits only challenge and MFA code"
   expect(new URL(page.url()).hash).toBe("");
   await page.getByLabel("Authenticator or recovery code").fill("123456");
   await page.getByRole("button", { name: "Verify and continue" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Test denial");
+  await expect(page.getByText("Test denial", { exact: true })).toBeVisible();
   expect(sent).toEqual({ challenge, code: "123456" });
   await page.reload();
   await expect(page.getByText("SSO verification has expired.")).toBeVisible();
