@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS hookstride_data.inbound_source_configs (
     expires_at timestamptz NOT NULL
 );
 
+-- Publisher observation used by the dashboard's source lifecycle contract.
+ALTER TABLE hookstride_data.inbound_source_configs
+    ADD COLUMN IF NOT EXISTS control_revision timestamptz;
+
 CREATE INDEX IF NOT EXISTS inbound_source_configs_project_idx
     ON hookstride_data.inbound_source_configs(project_id);
 
@@ -222,6 +226,11 @@ ALTER TABLE hookstride_data.inbound_receipts
     ADD COLUMN IF NOT EXISTS accepted_at timestamptz;
 ALTER TABLE hookstride_data.inbound_receipts
     ALTER COLUMN accepted_at SET DEFAULT transaction_timestamp();
+
+-- Scope the rolling source-volume read by project and source before time.
+CREATE INDEX IF NOT EXISTS inbound_receipts_source_accepted_idx
+    ON hookstride_data.inbound_receipts(project_id,source_id,accepted_at)
+    WHERE accepted_at IS NOT NULL;
 
 -- Persist the start of trustworthy volume observation; repeated schema
 -- initialization must not reset the coverage window. This is not a quota ledger.

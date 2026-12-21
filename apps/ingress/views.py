@@ -25,6 +25,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.billing.reference_capacity import get_or_create_binding
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.events.delivery_plane import require_django_delivery
 from apps.webhooks.intake_transaction import bounded_intake_transaction
 from apps.webhooks.models import Endpoint, Event
@@ -407,6 +408,19 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
 
         with bounded_intake_transaction():
             require_django_delivery(source.project_id)
+            # Acquire the workspace before the source, matching lifecycle and
+            # quota admission lock order. A pause or secret rotation which won
+            # the lock must invalidate the previously verified request.
+            lock_workspace(source.project.account_id, require_active=True)
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(of=("self",))
+                .select_related("project__account"),
+                pk=source.pk, project_id=source.project_id, is_active=True,
+                project__is_active=True, project__account__is_active=True,
+                updated_at=source.updated_at,
+            )
+            if source.uses_go:
+                raise Http404
             # Unique (source, provider event id) guarantees that duplicates
             # cannot create another fan-out, even with concurrent requests.
             # Payload-free tombstones prevent duplicate fan-out after old
