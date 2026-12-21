@@ -73,11 +73,11 @@ export default defineConfig({
       // Explicit declaration protects it from being omitted during cf deploys.
       HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
       // Only the configured Cloudflare edge may attest CF-Connecting-IP.
-      // The secret is optional until the operator provisions the paired Django key.
       HOOKSTRIDE_LOGIN_METADATA_EDGE: bindings.text("cloudflare"),
-      ...(process.env.HOOKSTRIDE_LOGIN_METADATA_ENABLED === "1"
-        ? { HOOKSTRIDE_LOGIN_METADATA_SECRET: bindings.secret() }
-        : {}),
+      // HOOKSTRIDE_LOGIN_METADATA_SECRET is an optional encrypted runtime
+      // secret, not a deployment requirement. cf preserves existing undeclared
+      // secret bindings (pinned beta.20; regression tests verify its upload).
+      // The matching Django key enables the HMAC automatically when provisioned.
       // Google sign-in is enabled in production only. Keep its credentials
       // as encrypted Worker secrets, but do not require either on the
       // isolated development Worker used for UI and email-sign-in tests.

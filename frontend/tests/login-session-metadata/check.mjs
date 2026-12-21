@@ -26,6 +26,7 @@ assert.equal(publicSessionIp('2606:4700:4700::1111','frontend_edge'),'2606:4700:
 assert.equal(observedUserAgent(new Headers({'user-agent':'x'.repeat(513)})),null);
 assert.deepEqual([...browserLoginHeaders(new Request(edge,{headers:{'user-agent':ua,'cf-connecting-ip':'8.8.8.8','x-forwarded-for':'1.1.1.1'}}))], [['user-agent',ua]]);
 
+const withoutSecret = process.argv.includes('--without-secret');
 const key = randomBytes(32).toString('hex');
 const cookieKey = randomBytes(32).toString('hex');
 const challenge = 'a'.repeat(40);
@@ -90,7 +91,7 @@ await Promise.all([once(reserve,'listening'),once(fixture,'listening')]);
 const port=reserve.address().port;reserve.close();const origin='http://127.0.0.1:'+port;
 const preload=resolve('tests/login-session-metadata/oauth-fixture.cjs');
 const server=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port',String(port)],{
-  env:{...process.env,NEXT_TELEMETRY_DISABLED:'1',NODE_OPTIONS:[process.env.NODE_OPTIONS,`--require=${preload}`].filter(Boolean).join(" "),HOOKSTRIDE_SESSION_SECRET:cookieKey,HOOKSTRIDE_LOGIN_METADATA_SECRET:key,HOOKSTRIDE_LOGIN_METADATA_EDGE:'',HOOKSTRIDE_BACKEND_ORIGIN:'http://127.0.0.1:'+fixture.address().port,HOOKSTRIDE_PUBLIC_SITE_ORIGIN:'https://hookstride.com',GOOGLE_OAUTH_CLIENT_ID:'fixture-client',GOOGLE_OAUTH_CLIENT_SECRET:'fixture-secret'},stdio:'inherit',
+  env:{...process.env,NEXT_TELEMETRY_DISABLED:'1',NODE_OPTIONS:[process.env.NODE_OPTIONS,`--require=${preload}`].filter(Boolean).join(" "),HOOKSTRIDE_SESSION_SECRET:cookieKey,HOOKSTRIDE_LOGIN_METADATA_SECRET:withoutSecret ? '' : key,HOOKSTRIDE_LOGIN_METADATA_EDGE:'',HOOKSTRIDE_BACKEND_ORIGIN:'http://127.0.0.1:'+fixture.address().port,HOOKSTRIDE_PUBLIC_SITE_ORIGIN:'https://hookstride.com',GOOGLE_OAUTH_CLIENT_ID:'fixture-client',GOOGLE_OAUTH_CLIENT_SECRET:'fixture-secret'},stdio:'inherit',
 });
 server.once("exit",(code,signal)=>{if(code!==0 && signal!=="SIGTERM") console.error("Login fixture server exited",{code,signal});});
 const requestHeaders={Origin:origin,'Content-Type':'application/json','User-Agent':ua,'CF-Connecting-IP':'8.8.8.8','X-Forwarded-For':'9.9.9.9'};
@@ -100,6 +101,12 @@ try {
     if(attempt===120||server.exitCode!==null)throw Error('Next login fixture did not start');
     if(await fetch(origin+'/login').then(r=>r.ok,()=>false))break;await wait(250);
   }
+  if (withoutSecret) {
+    const response=await post('/api/auth/verify',{challenge,code:'12345678'});
+    assert.equal(response.status,200);headerCookie(response,'hookstride_web_session');
+    assert.deepEqual(metadata,[]);assert.deepEqual(loginRequests,['email']);
+    console.log('Login succeeds with absent optional runtime metadata secret; no attestation attempted.');
+  } else {
   let response=await post('/api/auth/verify',{challenge,code:'12345678'});
   assert.equal(response.status,200);headerCookie(response,'hookstride_web_session');
   assert.ok(!(await response.text()).includes(tokens.email)); assert.deepEqual(metadata,[tokens.email]);
@@ -128,4 +135,5 @@ try {
   assert.equal(account.session_page.sessions[0].device,'Safari on iOS/iPadOS');
   assert.deepEqual(loginRequests,['email','email','defer','complete','saml','settings','google','email','email']);
   console.log('Login metadata: email, deferred/completed MFA, SAML, Google callback, MFA replacement, rejected login, optional failure, account IP redaction; no external network or credentials.');
+  }
 } finally {server.kill();fixture.close();}
