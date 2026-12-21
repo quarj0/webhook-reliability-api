@@ -70,6 +70,8 @@ jobs:
       - name: Verify actual authenticated manual replay BFF
         working-directory: frontend
         run: node tests/manual-replay/check.mjs
+      - name: Verify exact account email change BFF
+        run: node tests/account-email-change/check.mjs
       - name: Install Chromium for replacement dashboard tests
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify replacement dashboard in desktop and mobile browsers

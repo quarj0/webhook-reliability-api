@@ -839,6 +839,10 @@ test('signed-in account confirms email with backend and refreshes the account', 
   const newEmail = 'updated-fixture@example.invalid';
   let reauth = true;
   let wrong = true;
+  let cancelFails = true;
+  const first = 'a'.repeat(64), second = 'b'.repeat(64);
+  let pending: {pending_email: string; expires_at: string; challenge: string} | null = null;
+  let generation = first;
   const writes: unknown[] = [];
   await page.route('**/api/dashboard/live**', route => route.fulfill({json:{user,memberships:[],projects:[],capabilities:{create:false,deletion:false}}}));
   await page.route('**/api/dashboard/account**', route => route.fulfill({json:{
@@ -846,15 +850,23 @@ test('signed-in account confirms email with backend and refreshes the account', 
   }}));
   await page.route('**/api/account/authenticator', route => route.fulfill({json:{enabled:false,can_disable:false}}));
   await page.route('**/api/account/email-change', route => {
+    if (route.request().method() === 'GET') return route.fulfill({json:{pending}});
     writes.push(route.request().postDataJSON());
-    return reauth
-      ? route.fulfill({status:403,json:{detail:'Sign in again in this browser before changing your email.'}})
-      : route.fulfill({status:202,json:{pending_email:newEmail,expires_at:new Date(Date.now()+600_000).toISOString()}});
+    if (route.request().method() === 'DELETE') {
+      if (cancelFails) return route.fulfill({status:503,json:{detail:'Unavailable'}});
+      pending = null;
+      generation = second;
+      return route.fulfill({status:204});
+    }
+    if (reauth) return route.fulfill({status:403,json:{detail:'Sign in again in this browser before changing your email.'}});
+    pending = {pending_email:newEmail, expires_at:new Date(Date.now()+600_000).toISOString(), challenge:generation};
+    return route.fulfill({status:202,json:pending});
   });
   await page.route('**/api/account/email-change/confirm', route => {
     writes.push(route.request().postDataJSON());
     if (wrong) return route.fulfill({status:400,json:{code:['Invalid verification code.']}});
     user = {...user,email:newEmail};
+    pending = null;
     return route.fulfill({json:{email:newEmail}});
   });
   await page.goto('/dashboard?mode=production&section=account');
@@ -863,6 +875,17 @@ test('signed-in account confirms email with backend and refreshes the account', 
   await page.getByRole('button',{name:'Send Verification'}).click();
   await expect(page.getByText(/Sign in again in this browser/)).toBeVisible();
   reauth = false;
+  await page.getByRole('button',{name:'Send Verification'}).click();
+  await expect(page.getByText(/Enter the six-digit code sent to/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Enter the six-digit code sent to/)).toBeVisible();
+  await page.getByRole('button',{name:'Use a different address'}).click();
+  await expect(page.getByText('Could not cancel email change. Try again.')).toBeVisible();
+  await expect(page.getByLabel('Verification code')).toBeVisible();
+  cancelFails = false;
+  await page.getByRole('button',{name:'Use a different address'}).click();
+  await expect(page.getByText('Email change canceled.')).toBeVisible();
+  await page.getByLabel('New Email Address').fill(newEmail);
   await page.getByRole('button',{name:'Send Verification'}).click();
   await expect(page.getByText(/Enter the six-digit code sent to/)).toBeVisible();
   await page.getByLabel('Verification code').fill('123456');
@@ -874,8 +897,9 @@ test('signed-in account confirms email with backend and refreshes the account', 
   await page.getByRole('button',{name:'Verify & Switch'}).click();
   await expect(page.getByText(/Your primary email changed/)).toBeVisible();
   await expect(page.getByText(newEmail,{exact:true}).first()).toBeVisible();
-  expect(writes).toEqual([{email:newEmail},{email:newEmail},{code:'123456'},{code:'654321'}]);
-  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(newEmail);
+  expect(writes).toEqual([{email:newEmail},{email:newEmail},{challenge:first},{challenge:first},{email:newEmail},{code:'123456',challenge:second},{code:'654321',challenge:second}]);
+  expect(await page.evaluate(() => JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(newEmail);
+  expect(await page.evaluate(() => JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(second);
 });
 
 test('signed-in MFA honors backend policy and only displays new recovery codes once', async ({page,context}) => {
