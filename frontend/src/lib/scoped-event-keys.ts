@@ -1,5 +1,6 @@
 // Capability and exact one-time credential receipt validation for the existing dashboard.
-const supported = new Set(["events:read", "events:write"]);
+export const ISSUABLE_EVENT_KEY_SCOPES = ["events:read", "events:write"] as const;
+const supported: ReadonlySet<string> = new Set(ISSUABLE_EVENT_KEY_SCOPES);
 type Dict = Record<string, unknown>;
 const object = (value: unknown): value is Dict =>
   !!value && typeof value === "object" && !Array.isArray(value);

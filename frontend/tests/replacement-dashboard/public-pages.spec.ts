@@ -55,9 +55,15 @@ test("source homepage direct navigation and docs remain reachable", async ({ pag
   }
   await nav.getByRole("link",{name:"Docs",exact:true}).click();
   await expect(page).toHaveURL(/\/docs$/);
-  await expect(page.locator("#api-key-scopes")).toContainText("Full project access");
-  await expect(page.locator("#api-key-scopes")).toContainText("scope catalog alone does not enable it");
-  await expect(page.locator("#api-key-scopes tbody tr")).toHaveCount(13);
+  const scopes = page.locator("#api-key-scopes");
+  await expect(scopes).toContainText("full project access within its own project");
+  await expect(scopes).toContainText("only when your project advertises scoped issuance");
+  await expect(scopes.locator("tbody tr")).toHaveCount(13);
+  for (const scope of ["events:read", "events:write"]) {
+    await expect(scopes.getByRole("row", { name: new RegExp(scope) })).toContainText("Selectable when enabled for this project");
+  }
+  await expect(scopes.getByRole("cell", { name: "Catalog only", exact: true })).toHaveCount(11);
+  await expect(scopes).toContainText("/control/v2/projects/{project_id}/api-keys/scopes/");
   await page.goto("/docs/reference",{waitUntil:"domcontentloaded"});
   await expect(page.locator("#endpoint-search")).toBeVisible();
 });
