@@ -1,4 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
+import { NATIVE_SOURCE_GROUPS } from "../../src/components/new-dashboard/native-source-catalog";
+
+const sourceCatalogPath = '/api/public-source-catalog';
+const isCatalogRead = (request: import('@playwright/test').Request) =>
+  request.method() === 'GET' && new URL(request.url()).pathname === sourceCatalogPath;
+
+import { INITIAL_ENDPOINTS, INITIAL_PROJECTS } from "../../src/components/new-dashboard/dashboard-preview-data";
 
 const screens = [
   ['Overview', 'Delivery Overview & Telemetry'],
@@ -97,7 +104,7 @@ for (const [name, viewport, mobile] of responsiveViewports) {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/api/**', async route => {
-      legacyRequests.push(route.request().url());
+      if (!isCatalogRead(route.request())) legacyRequests.push(route.request().url());
       await route.abort();
     });
     await page.goto('/dashboard');
@@ -119,7 +126,7 @@ for (const [name, viewport, mobile] of responsiveViewports) {
 test('testing resources remain isolated by project and environment', async ({ page }) => {
   await page.setViewportSize({width:1366,height:768});
   const requests: string[] = [];
-  await page.route('**/api/**', async route => { requests.push(route.request().url()); await route.abort(); });
+  await page.route('**/api/**', async route => { if (!isCatalogRead(route.request())) requests.push(route.request().url()); await route.abort(); });
   await page.goto('/dashboard');
   await navigate(page, 'Inbound Sources');
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (4)', exact:true})).toBeVisible();
@@ -139,6 +146,25 @@ test('testing resources remain isolated by project and environment', async ({ pa
   expect(requests).toEqual([]);
 });
 
+test('project IDs and masked preview signing secrets can be copied without revealing or rotating',async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/dashboard');
+  await navigate(page,'Projects',true);
+  const projectId=await page.getByText('proj_checkout_prod',{exact:true}).textContent();
+  await page.getByRole('button',{name:'Copy project ID for Checkout Core',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(projectId);
+  await navigate(page,'Destinations',true);
+  const password=page.getByText('HMAC Signing Secret',{exact:true}).first().locator('../..');
+  await expect(password.getByTitle('Toggle Secret Visibility')).toBeVisible();
+  await expect(password.getByTitle('Rotate Signing Secret')).toBeVisible();
+  const mask=password.getByText(/^whsec_•+$/);
+  await expect(mask).toBeVisible();
+  await password.getByRole('button',{name:'Copy Signing Secret',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe('whsec_8f9a2b3c4d5e6f7a8b9c0d1e2f3a4b5c');
+  await expect(mask).toBeVisible();
+});
+
 test('scoped API keys are created, revealed once, rotated and revoked; production starts empty', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');
@@ -148,7 +174,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await dialog.getByLabel('Key Name').fill('Preview worker');
   await dialog.getByRole('button',{name:/Permissions \(Scopes\)/}).click();
   await dialog.getByRole('textbox',{name:'Search permissions'}).fill('replay');
-  await dialog.getByRole('checkbox',{name:/replay:execute/}).check();
+  await dialog.getByRole('checkbox',{name:/events:replay/}).check();
   await dialog.getByRole('button',{name:'Done',exact:true}).click();
   await dialog.getByLabel('Expiration',{exact:true}).selectOption('never');
   await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
@@ -158,7 +184,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await page.getByRole('button',{name:'Dismiss secret banner'}).click();
   await expect(secret).toHaveCount(0);
   const row=page.getByRole('row').filter({hasText:'Preview worker'});
-  await expect(row).toContainText('replay:execute');
+  await expect(row).toContainText('Replay failed or historical events');
   await expect(row).toContainText('No expiration');
   await row.getByRole('button',{name:'Rotate'}).click();
   await page.getByRole('button',{name:'Confirm Rotation'}).click();
@@ -179,8 +205,10 @@ test('connection create edit and delete update scoped routing inventory', async 
   await navigate(page,'Inbound Sources');
   await page.getByRole('button',{name:'Add Connection'}).click();
   const dialog=page.getByRole('dialog',{name:'Create Connection'});
-  await dialog.getByLabel('Source',{exact:true}).selectOption('src_github_deploy');
-  await dialog.getByLabel('Destination',{exact:true}).selectOption('ep_02');
+  await dialog.getByRole('button',{name:'Source',exact:true}).click();
+  await dialog.getByRole('option',{name:'GitHub Release Events',exact:true}).click();
+  await dialog.getByRole('button',{name:'Destination',exact:true}).click();
+  await dialog.getByRole('option',{name:'Ledger & Payout Worker',exact:true}).click();
   await dialog.getByLabel('Event Filter').fill('push');
   await dialog.getByRole('button',{name:'Save Connection'}).click();
   const row=page.getByRole('row').filter({hasText:'GitHub Release Events'}).filter({hasText:'Ledger & Payout Worker'});
@@ -212,10 +240,8 @@ test('project deletion in Production cannot erase Testing projects, and both per
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
   await page.reload();
-  await navigate(page,'Projects');
-  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toHaveCount(0);
   await page.getByTitle('Delete Production Only').click();
   const confirmation=page.locator('form').filter({hasText:'production-only'});
   await confirmation.locator('input').fill('production-only');
@@ -275,7 +301,8 @@ test('automatic recovery processes failed test delivery only after endpoint reco
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');
   await navigate(page,'Test Webhook Studio');
-  await page.getByLabel('Target Destination').selectOption('ep_01');
+  await page.getByRole('button',{name:'Target Destination',exact:true}).click();
+  await page.getByRole('option',{name:INITIAL_ENDPOINTS.find(endpoint => endpoint.id === 'ep_01')!.name,exact:true}).click();
   await page.getByLabel('Event Type',{exact:true}).fill('acceptance.recovery');
   await page.getByLabel('Simulated Receiver Response').selectOption('503');
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
@@ -398,8 +425,12 @@ test('workspace and account profile changes persist independently in both enviro
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');
   await navigate(page,'Workspace & Team');
+  const workspaceTitle=page.getByTestId('sidebar-workspace-name');
+  const originalName=await workspaceTitle.innerText();
   await page.getByLabel('Workspace Name',{exact:true}).fill('Testing organization');
+  await expect(workspaceTitle).toHaveText(originalName);
   await page.getByRole('button',{name:'Save',exact:true}).click();
+  await expect(workspaceTitle).toHaveText('Testing organization');
   await navigate(page,'Account Settings');
   await page.getByLabel('Full Name',{exact:true}).fill('Testing profile');
   await page.getByRole('button',{name:'Save',exact:true}).click();
@@ -416,12 +447,32 @@ test('workspace and account profile changes persist independently in both enviro
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Preview account');
   await navigate(page,'Workspace & Team');
   await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Workspace');
+  await expect(workspaceTitle).toHaveText('Workspace');
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Testing organization');
   await page.reload();
+  await expect(workspaceTitle).toHaveText('Testing organization');
   await navigate(page,'Account Settings');
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
   await expect(page.getByText('testing-profile@example.invalid',{exact:true}).first()).toBeVisible();
+});
+
+test('mobile navigation shows the saved workspace name without hiding the close button', async ({page}) => {
+  await page.setViewportSize({width:320,height:700});
+  await page.goto('/dashboard');
+  await navigate(page,'Workspace & Team',true);
+  const name='Subscription Operations and Reliability Engineering Workspace';
+  await page.getByLabel('Workspace Name',{exact:true}).fill(name);
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await page.getByRole('button',{name:'Open navigation menu',exact:true}).click();
+  const title=page.locator('aside:visible').getByTestId('sidebar-workspace-name');
+  const close=page.getByRole('button',{name:'Close navigation menu',exact:true});
+  await expect(title).toHaveText(name);
+  await expect(title).toHaveAttribute('title',name);
+  await expect(close).toBeVisible();
+  const titleBox=(await title.boundingBox())!;
+  const closeBox=(await close.boundingBox())!;
+  expect(titleBox.x+titleBox.width).toBeLessThanOrEqual(closeBox.x+1);
 });
 
 test('quota usage is shared across projects but not environments', async ({page}) => {
@@ -441,12 +492,12 @@ test('quota usage is shared across projects but not environments', async ({page}
 });
 
 for (const [name, viewport, mobile] of responsiveViewports) {
-  test('production '+name+': all screens render independently without network requests', async ({page}) => {
+  test('production '+name+': all screens render independently without live resource requests', async ({page}) => {
     await page.setViewportSize(viewport);
     const errors:string[]=[];
     const requests:string[]=[];
     page.on('pageerror',error=>errors.push(error.message));
-    await page.route('**/api/**',async route=>{requests.push(route.request().url());await route.abort();});
+    await page.route('**/api/**',async route=>{if (!isCatalogRead(route.request())) requests.push(route.request().url());await route.abort();});
     await page.goto('/dashboard');
     if(mobile)await page.getByRole('button',{name:'Open navigation menu',exact:true}).click();
     await page.getByRole('button',{name:'Production',exact:true}).click();
@@ -547,50 +598,386 @@ test('tablet toolbar separates the project and Test badge while shortcuts stay u
   await expect(page.getByRole('heading', { name: 'Delivery Inspector', exact: true })).toBeVisible();
   await toolbar.getByRole('button', { name: 'Send Test Event' }).press('Enter');
   await expect(page.getByRole('heading', { name: 'Interactive Test Webhook Studio', exact: true })).toBeVisible();
-  await toolbar.getByRole('button', { name: 'Account Settings' }).press('Enter');
+  await navigate(page, 'Account Settings', true);
   await expect(page.getByRole('heading', { name: 'Personal Account, Email & Deletion', exact: true })).toBeVisible();
   await assertResponsiveGeometry(page);
 });
 
-test('Testing catalog includes every planned native provider without live requests', async ({page}) => {
-  const providers = [
-    'Stripe', 'Paystack', 'PayPal', 'Paddle', 'Flutterwave', 'Adyen',
-    'Shopify', 'WooCommerce', 'BigCommerce', 'Medusa',
-    'GitHub', 'GitLab', 'Linear', 'Vercel', 'Sentry', 'GitBucket',
-    'Twilio', 'Slack', 'Resend', 'Postmark',
-    'HubSpot', 'Salesforce', 'Intercom', 'Clerk', 'Auth0', 'Custom HMAC',
-  ];
-  const groups = ['Payments', 'E-commerce', 'DevOps', 'Messaging', 'CRM', 'Auth', 'Custom'];
+test('the sign-out icon replaces the email and exits preview without a logout request', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const signOuts: string[] = [];
+  await page.route('**/api/auth/logout', route => {
+    signOuts.push(route.request().method());
+    return route.abort();
+  });
+  await page.goto('/dashboard');
+  const toolbar = page.locator('.hs-dashboard-toolbar');
+  await expect(toolbar).not.toContainText('@');
+  await expect(toolbar.getByRole('button', { name: 'Account Settings' })).toHaveCount(0);
+  const signOut = toolbar.getByRole('button', { name: 'Sign out' });
+  await expect(signOut).toHaveText('');
+  await assertResponsiveGeometry(page);
+  await signOut.press('Enter');
+  await expect(page).toHaveURL(/\/login$/);
+  expect(signOuts).toEqual([]);
+});
+
+test('Testing falls back to the bundled 102-source catalog without live writes', async ({page}) => {
+  const native = NATIVE_SOURCE_GROUPS.flatMap(group => group.providers.map(([slug,name]) => ({slug,name})));
+  expect(new Set(native.map(({slug}) => slug)).size).toBe(102);
+  const providers = [...native.map(({name}) => name), 'Medusa Store (demo)'];
+  const groups = [...NATIVE_SOURCE_GROUPS.map(group => group.label), 'Additional simulations'];
   const requests: string[] = [];
-  await page.route('**/api/**', async route => { requests.push(route.request().url()); await route.abort(); });
+  await page.route('**/api/**', async route => { if (!isCatalogRead(route.request())) requests.push(route.request().url()); await route.abort(); });
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');
   await navigate(page, 'Inbound Sources');
   await page.getByRole('button',{name:'New Source', exact:true}).click();
-  const sourceProvider = page.getByLabel('Provider / Verification Scheme');
-  expect(await sourceProvider.locator('option').evaluateAll(options =>
-    options.map(option => (option as HTMLOptionElement).value))).toEqual(providers);
-  expect(await sourceProvider.locator('optgroup').evaluateAll(options =>
-    options.map(option => (option as HTMLOptGroupElement).label))).toEqual(groups);
-  await sourceProvider.selectOption('Flutterwave');
+  await page.getByRole('button',{name:'Provider'}).click();
+  const sourceProviders = page.getByRole('listbox',{name:'Provider'});
+  expect(await sourceProviders.getByRole('option').evaluateAll(options =>
+    options.map(option => (option as HTMLButtonElement).value))).toEqual(providers);
+  expect(await sourceProviders.getByRole('group').evaluateAll(items =>
+    items.map(item => item.getAttribute('aria-label')))).toEqual(groups);
+  await expect(sourceProviders.getByRole('option',{name:'Flutterwave',exact:true})).toHaveCount(1);
+  await expect(sourceProviders.getByRole('option',{name:'Razorpay',exact:true})).toHaveCount(1);
+  for (const name of ['Checkout.com', 'Sumsub', 'GitBucket', 'Medusa Cloud', 'Medusa Store', 'Meta', 'WhatsApp Business']) {
+    await expect(sourceProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
+  }
+  await sourceProviders.getByRole('option',{name:'Flutterwave',exact:true}).click();
+  await expect(page.getByText('Simulated in Testing. See the Source Catalog for verification details.')).toBeVisible();
   await page.getByLabel('Source Display Name').fill('Flutterwave sandbox source');
   await page.getByRole('button',{name:'Provision Source URL'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
-  await expect(page.getByText('Simulated verification',{exact:true})).toBeVisible();
+  await expect(page.getByRole('row').filter({hasText:'Flutterwave sandbox source'})).toContainText('Verif-Hash');
   await page.getByRole('button',{name:'Add 104 Sample Sources'}).click();
-  for (const provider of providers) {
-    await expect(page.getByRole('button',{name:new RegExp('^' + provider + ' \\([0-9]+\\)$')})).toHaveCount(1);
-  }
+  const providerFilterLabels = await page.getByRole('button').evaluateAll(buttons => buttons.map(button => button.textContent?.trim() ?? ''));
+  const providerFilters = new Set(providerFilterLabels.map(label => label.replace(/ \([0-9]+\)$/, '')));
+  const display = { 'Medusa Store (demo)': 'Medusa Store', 'Meta (Facebook / Instagram / Messenger)': 'Meta', 'WhatsApp Business (Meta)': 'WhatsApp Business' };
+  expect(providers.filter(provider => !providerFilters.has(display[provider as keyof typeof display] ?? provider))).toEqual([]);
   await page.getByRole('button',{name:'Remove Sample Sources'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
 
   await navigate(page, 'Test Webhook Studio');
-  const studioProvider = page.getByLabel('Originating Source');
-  expect(await studioProvider.locator('option').evaluateAll(options =>
-    options.map(option => (option as HTMLOptionElement).value))).toEqual([...providers, 'Internal']);
-  await studioProvider.selectOption('Auth0');
-  await expect(studioProvider).toHaveValue('Auth0');
+  const studioProvider = page.getByRole('button',{name:'Originating Source'});
+  await studioProvider.click();
+  const studioProviders = page.getByRole('listbox',{name:'Originating Source'});
+  expect(await studioProviders.getByRole('option').evaluateAll(options =>
+    options.map(option => (option as HTMLButtonElement).value))).toEqual([...providers, 'Internal']);
+  for (const name of ['Medusa Store', 'Meta', 'WhatsApp Business']) await expect(studioProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
+  await studioProviders.getByRole('option',{name:'Medusa Cloud',exact:true}).click();
+  await expect(studioProvider).toHaveText('Medusa Cloud');
+  await expect(page.getByText('No network delivery or provider signature verification takes place in this simulation.')).toBeVisible();
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
   expect(requests).toEqual([]);
+});
+
+test('Production preview offers a searchable read-only source catalog', async ({page}) => {
+  await page.setViewportSize({width:390,height:680});
+  const writes:string[] = [];
+  await page.route('**/api/**', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/dashboard?mode=production&section=projects');
+  await page.getByRole('button',{name:'New Project',exact:true}).click();
+  await page.getByPlaceholder('e.g. Checkout Core EU').fill('Catalog Preview');
+  await page.getByRole('button',{name:'Provision Project'}).click();
+  await navigate(page,'Inbound Sources',true);
+  const catalogButton = page.getByRole('button',{name:'Source Catalog'});
+  await catalogButton.click();
+  const catalog = page.getByRole('dialog',{name:'Incoming Source Catalog'});
+  await expect(catalog.getByRole('listitem')).toHaveCount(102);
+  await catalog.getByRole('searchbox').fill('Razorpay');
+  await expect(catalog.getByRole('listitem')).toHaveCount(1);
+  await expect(catalog.getByRole('listitem')).toContainText('Not available');
+  await catalog.getByRole('searchbox').fill('Shopify');
+  await expect(catalog.getByRole('listitem')).toHaveCount(1);
+  await expect(catalog.getByRole('listitem')).toContainText('Project-dependent');
+  await page.keyboard.press('Escape');
+  await expect(catalogButton).toBeFocused();
+  await expect(page.getByRole('button',{name:'New Source',exact:true})).toBeDisabled();
+  expect(writes).toEqual([]);
+});
+
+test('both modes discover providers from the backend catalog without enabling live setup', async ({page}) => {
+  const writes: string[] = [];
+  const catalogMethods: string[] = [];
+  let useMalformedCatalog = false;
+  await page.route('**/api/**', route => {
+    if (isCatalogRead(route.request())) {
+      catalogMethods.push(route.request().method());
+      return route.fulfill({json: useMalformedCatalog ? {sources: [{slug: 'new_provider'}]} : {sources: [{
+        slug: 'new_provider', display_name: 'New Provider', category: 'new_category',
+        scheme: 'shared_secret_header', signature_header: 'X-New-Signature', verified: true,
+      }, {
+        slug: 'medusa_cloud', display_name: 'Medusa', category: 'commerce',
+        scheme: 'shared_secret_header', signature_header: 'X-Fake-Medusa-Header', verified: true,
+      }, {
+        slug: 'gitbucket', display_name: 'GitBucket Server', category: 'developer',
+        scheme: 'shared_secret_header', signature_header: 'X-Fake-GitBucket-Header', verified: true,
+      }]}});
+    }
+    if (route.request().method() !== 'GET') writes.push(route.request().url());
+    return route.abort();
+  });
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard?mode=testing&section=sources');
+  await page.getByRole('button',{name:'New Source',exact:true}).click();
+  await page.getByRole('button',{name:'Provider'}).click();
+  const choices = page.getByRole('listbox',{name:'Provider'});
+  await expect(choices.getByRole('option',{name:'New Provider', exact:true})).toBeVisible();
+  await expect(choices.getByRole('option',{name:'Medusa Cloud', exact:true})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:'Medusa Store', exact:true})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:'GitBucket', exact:true})).toBeVisible();
+  await expect(choices.getByRole('option',{name:/X-New-Signature|X-Fake-/})).toHaveCount(0);
+  await expect(choices.getByRole('option',{name:/Razorpay/})).toHaveCount(0);
+  await choices.getByRole('option',{name:/New Provider/}).click();
+  await page.getByLabel('Source Display Name').fill('Automatically discovered');
+  await page.getByRole('button',{name:'Provision Source URL'}).click();
+  await expect(page.getByRole('row').filter({hasText:'Automatically discovered'})).toContainText('X-New-Signature');
+  await navigate(page,'Test Webhook Studio');
+  await page.getByRole('button',{name:'Originating Source'}).click();
+  await expect(page.getByRole('option',{name:'New Provider',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:'Medusa Cloud',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:'Medusa Store',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
+
+  await page.goto('/dashboard?mode=production&section=projects');
+  await page.getByRole('button',{name:'New Project',exact:true}).click();
+  await page.getByPlaceholder('e.g. Checkout Core EU').fill('Catalog Preview');
+  await page.getByRole('button',{name:'Provision Project'}).click();
+  await navigate(page,'Inbound Sources');
+  await page.getByRole('button',{name:'Source Catalog'}).click();
+  const dialog = page.getByRole('dialog',{name:'Incoming Source Catalog'});
+  await expect(dialog.getByRole('listitem')).toHaveCount(3);
+  await expect(dialog.getByRole('listitem').filter({hasText:'New Provider'})).toContainText('X-New-Signature');
+  await expect(dialog.getByRole('listitem').filter({hasText:'Medusa Cloud'})).toContainText('Not available');
+  await expect(dialog.getByRole('listitem').filter({hasText:'GitBucket'})).toContainText('Not available');
+  await expect(page.getByRole('button',{name:'New Source',exact:true})).toBeDisabled();
+
+  useMalformedCatalog = true;
+  await page.reload();
+  await page.getByRole('button',{name:'Source Catalog'}).click();
+  await expect(dialog.getByRole('listitem')).toHaveCount(102);
+  await expect(dialog.getByText(/Showing the bundled catalog/)).toBeVisible();
+  expect(catalogMethods.length).toBeGreaterThanOrEqual(3);
+  expect(writes).toEqual([]);
+});
+
+for (const viewport of [{width:1366,height:647},{width:390,height:680},{width:320,height:480}]) {
+  test(`long selectors scroll inside the screen or dialog at ${viewport.width}×${viewport.height}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/dashboard');
+    const compactMenu = async (label: string) => {
+      const list = page.getByRole('listbox',{name:label,exact:true});
+      await expect(list).toBeVisible();
+      const metrics = await list.evaluate(menu => {
+        const rect = menu.getBoundingClientRect();
+        const dialog = menu.closest('[role="dialog"]')?.getBoundingClientRect();
+        return {
+          height:rect.height, scrollHeight:menu.scrollHeight,
+          fits:rect.left>=0 && rect.right<=innerWidth && rect.top>=Math.max(0,dialog?.top??0) && rect.bottom<=Math.min(innerHeight,dialog?.bottom??innerHeight),
+        };
+      });
+      expect(metrics.fits).toBe(true);
+      expect(metrics.height).toBeLessThanOrEqual(192);
+      expect(metrics.height).toBeGreaterThan(40);
+      expect(metrics.scrollHeight).toBeGreaterThan(metrics.height);
+      return list;
+    };
+    await navigate(page,'Test Webhook Studio',viewport.width<1024);
+    const studio=page.getByRole('button',{name:'Originating Source',exact:true});
+    await studio.press('ArrowDown');
+    await compactMenu('Originating Source');
+    await page.keyboard.press('End');
+    await expect(page.getByRole('option',{name:'Internal Outbound API'})).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(studio).toHaveText('Internal Outbound API');
+
+    await navigate(page,'Inbound Sources',viewport.width<1024);
+    await page.getByRole('button',{name:'New Source',exact:true}).click();
+    const provider=page.getByRole('button',{name:'Provider'});
+    await provider.click();
+    await compactMenu('Provider');
+    await page.keyboard.press('Escape');
+    await expect(provider).toBeFocused();
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await provider.press('ArrowDown');
+    await page.keyboard.type('clerk');
+    await expect(page.getByRole('option',{name:"Clerk", exact:true})).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(provider).toHaveText("Clerk");
+    await provider.press('ArrowDown');
+    await page.keyboard.press('Tab');
+    await expect(page.getByLabel('Source Display Name')).toBeFocused();
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+
+    await page.getByRole('button',{name:'Add 104 Sample Sources'}).click();
+    await page.getByRole('button',{name:'Add Connection'}).click();
+    const dialog=page.getByRole('dialog',{name:'Create Connection'});
+    const source=dialog.getByRole('button',{name:'Source',exact:true});
+    await source.click();
+    const list=await compactMenu('Source');
+    expect(await list.getByRole('option').count()).toBeGreaterThanOrEqual(100);
+    const dialogScroll=await dialog.evaluate(element => element.scrollTop);
+    await list.hover();
+    await page.mouse.wheel(0,450);
+    await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    expect(await dialog.evaluate(element => element.scrollTop)).toEqual(dialogScroll);
+    const last=list.getByRole('option').last();
+    const lastName=await last.innerText();
+    await page.keyboard.press('End');
+    await expect(last).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(source).toHaveText(lastName);
+  });
+}
+
+for (const width of [320, 1366]) {
+  test(`workspace invitation controls have visible spacing at ${width}px`, async ({page}) => {
+    await page.setViewportSize({width,height:780});
+    await page.goto('/dashboard');
+    await navigate(page,'Projects',width<1024);
+    await expect(page.getByText('Project Setup',{exact:true}).first()).toBeVisible();
+    await navigate(page,'Workspace & Team',width<1024);
+    await expect(page.getByText('Webhook Delivery',{exact:true})).toBeVisible();
+    const form=page.locator('form').filter({has:page.getByRole('button',{name:'Send Workspace Invite'})});
+    const input=(await form.getByRole('textbox').boundingBox())!;
+    const role=(await form.getByRole('combobox').boundingBox())!;
+    const send=(await form.getByRole('button',{name:'Send Workspace Invite'}).boundingBox())!;
+    expect(Math.min(role.y,send.y) - input.y - input.height).toBeGreaterThanOrEqual(10);
+    const stacked=send.y>=role.y+role.height;
+    expect(stacked ? send.y-role.y-role.height : send.x-role.x-role.width).toBeGreaterThanOrEqual(10);
+  });
+}
+
+for (const width of [320, 1366]) {
+  test(`Delivery Inspector filters stay compact with 120 destinations at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.addInitScript(({ storageKey, destinations }) => {
+      localStorage.setItem('hookstride.dashboard.preview.v2:Testing:destinations',
+        JSON.stringify({ [storageKey]: destinations }));
+    }, {
+      storageKey: 'Testing:' + INITIAL_PROJECTS[0].id,
+      destinations: Array.from({ length: 120 }, (_, index) => ({
+        ...INITIAL_ENDPOINTS[0],
+        id: index === 0 ? INITIAL_ENDPOINTS[0].id : 'receiver-' + index,
+        name: 'Receiver ' + String(index + 1).padStart(3, '0'),
+      })),
+    });
+    await page.goto('/dashboard');
+    await expect(page.getByRole('heading', { name: 'Delivery Overview & Telemetry', exact: true })).toBeVisible();
+    await navigate(page, 'Delivery Inspector', width < 1024);
+
+    const destination = page.getByRole('button', { name: 'Destination', exact: true });
+    await destination.press('Space');
+    const list = page.getByRole('listbox', { name: 'Destination' });
+    await expect(list.getByRole('option')).toHaveCount(121);
+    await expect(list.getByRole('option', { name: 'Destination: All' })).toBeFocused();
+    const geometry = await list.evaluate(el => ({
+      height: el.clientHeight,
+      fullHeight: el.scrollHeight,
+      right: el.getBoundingClientRect().right,
+      viewport: document.documentElement.clientWidth,
+    }));
+    expect(geometry.height).toBeLessThanOrEqual(154);
+    expect(geometry.fullHeight).toBeGreaterThan(geometry.height);
+    expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
+    await list.hover();
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press('End');
+    const last = list.getByRole('option', { name: 'Receiver 120' });
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport();
+    await page.keyboard.press('Enter');
+    await expect(destination).toHaveText('Receiver 120');
+    await expect(destination).toBeFocused();
+    await expect(list).toHaveCount(0);
+    await destination.click();
+    await expect(last).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(list).toHaveCount(0);
+
+    for (const label of ['Delivery status', 'HTTP status', 'Source', 'Search scope']) {
+      const trigger = page.getByRole('button', { name: label, exact: true });
+      await trigger.click();
+      const filter = page.getByRole('listbox', { name: label, exact: true });
+      await expect(filter).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(filter).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+
+    const quick = page.getByText('Quick:', { exact: true });
+    const scope = page.getByRole('button', { name: 'Search scope', exact: true });
+    const status = page.getByRole('button', { name: 'Delivery status', exact: true });
+    if (width >= 1024) {
+      expect(Math.abs((await quick.boundingBox())!.x - (await scope.boundingBox())!.x)).toBeLessThan(2);
+      expect(Math.abs((await quick.boundingBox())!.y - (await status.boundingBox())!.y)).toBeLessThan(20);
+    }
+    const query = page.getByPlaceholder(/^Query event IDs/);
+    await expect(page.getByRole('button', { name: 'NGN', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'USD', exact: true }).click();
+    await expect(query).toHaveValue('USD');
+    await page.getByRole('button', { name: '200', exact: true }).click();
+    await expect(query).toHaveValue('200');
+    await assertResponsiveGeometry(page);
+  });
+}
+
+
+test('refresh restores the dashboard section and mode without a soft-switch reload', async ({ page }) => {
+  await page.setViewportSize({width:390,height:720});
+  await page.goto('/dashboard?keep=yes#keep');
+  await page.evaluate(() => { document.body.dataset.navigationProbe = 'unchanged'; });
+  await navigate(page, 'Workspace & Team', true);
+  const heading = page.getByRole('heading',{name:'Workspace Settings & Collaborators',exact:true});
+  await expect(heading).toBeVisible();
+  // The active mode button in the toolbar opens the mobile navigation drawer.
+  await page.getByRole('button',{name:'Open navigation menu for Testing',exact:true}).click();
+  await page.locator('aside:visible').getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Open navigation menu for Production',exact:true})).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-navigation-probe','unchanged');
+  const location = new URL(page.url());
+  expect(location.searchParams.get('mode')).toBe('production');
+  expect(location.searchParams.get('section')).toBe('workspace');
+  expect(location.searchParams.get('keep')).toBe('yes');
+  expect(location.hash).toBe('#keep');
+  await page.reload();
+  await expect(heading).toBeVisible();
+  await expect(page.getByRole('button',{name:'Open navigation menu for Production',exact:true})).toBeVisible();
+
+  await page.goto('/dashboard?mode=unknown&section=__proto__');
+  await expect(page.getByRole('button',{name:'Open navigation menu for Testing',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Delivery Overview & Telemetry',exact:true})).toBeVisible();
+});
+
+
+test('preview full project permission is explicit and mutually exclusive with granular selection', async ({page}) => {
+  await page.goto('/dashboard');
+  await navigate(page,'API Keys & Security');
+  await page.getByRole('button',{name:'Create API Key'}).click();
+  const dialog=page.getByRole('dialog',{name:'Create Scoped API Key'});
+  await dialog.getByLabel('Key Name').fill('Full access preview');
+  await expect(dialog.getByRole('button',{name:'Generate Secret Key'})).toBeDisabled();
+  await dialog.getByRole('button',{name:/Permissions \(Scopes\)/}).click();
+  const full=dialog.getByRole('checkbox',{name:/Full project access/});
+  await full.check();
+  await expect(full).toBeChecked();
+  await dialog.getByRole('textbox',{name:'Search permissions'}).fill('send webhook');
+  await dialog.getByRole('checkbox',{name:/events:write/}).check();
+  await dialog.getByRole('textbox',{name:'Search permissions'}).clear();
+  await expect(full).not.toBeChecked();
+  await full.check();
+  await expect(dialog.getByRole('checkbox',{name:/events:write/})).not.toBeChecked();
+  await dialog.getByRole('button',{name:'Done',exact:true}).click();
+  await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
+  const row=page.getByRole('row').filter({hasText:'Full access preview'});
+  await expect(row).toContainText('Full project access');
+  await expect(row).not.toContainText('Send webhook events');
 });

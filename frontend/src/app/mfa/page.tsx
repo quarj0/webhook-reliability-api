@@ -26,7 +26,7 @@ type Complete = {
 function redirectAfterMfa(): string {
   const search = new URLSearchParams(window.location.search);
   return search.get("settings") === "1"
-    ? "/dashboard/security"
+    ? "/dashboard?section=account"
     : signInDestination(search.get("next"));
 }
 

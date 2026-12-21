@@ -2,6 +2,7 @@
 // @ts-nocheck
 "use client";
 
+import { managedSourceSetup, MANAGED_SOURCE_OPTIONS } from "@/lib/native-source-setup";
 import { useState, useEffect, useCallback } from "react";
 import { ApiKeysSection } from "./api-keys-section";
 import { dashboardRecoveryDisplay, parseDashboardRecoverySettings } from "@/lib/project-recovery";
@@ -114,7 +115,18 @@ export function useLiveInventory(enabled) {
       });
     return () => controller.abort();
   }, [enabled, version]);
-  return { ...state, refresh };
+  const applyWorkspaceName = useCallback((id, name) => {
+    setState((previous) => ({
+      ...previous,
+      memberships: previous.memberships.map((membership) =>
+        membership.account_id === id ? { ...membership, account_name: name } : membership,
+      ),
+      projects: previous.projects.map((project) =>
+        project.accountId === id ? { ...project, accountName: name } : project,
+      ),
+    }));
+  }, []);
+  return { ...state, refresh, applyWorkspaceName };
 }
 
 function Notice({ children }) {
@@ -423,6 +435,8 @@ export function LiveKeys({ projectId, initial }) {
     .filter((scope) => typeof scope?.id === "string" && scope.id.length > 0)
     .map((scope) => ({
       id: scope.id,
+      title: typeof scope.title === "string" ? scope.title : undefined,
+      group: typeof scope.group === "string" ? scope.group : undefined,
       desc: typeof scope.description === "string" ? scope.description : "",
     }));
   async function mutate(action, payload) {
@@ -555,6 +569,8 @@ const noResources = Object.freeze({
   overview: null,
   destinationCapabilities: {},
   sourceCapabilities: {},
+  nativeSetupProviders: [],
+  customSetupAvailable: false,
   loading: false,
 });
 export function useLiveResources(enabled, projectId) {
@@ -595,7 +611,7 @@ export function useLiveResources(enabled, projectId) {
       get("sources"),
       get("logs"),
       get("overview"),
-      get("recovery-settings").catch(() => null),
+      get("recovery-settings"),
     ]).then((results) => {
       if (controller.signal.aborted) return;
       const [d, ingress, logs, overview, recovery] = results.map((x) =>
@@ -606,7 +622,7 @@ export function useLiveResources(enabled, projectId) {
       ).map((src) => ({
         id: src.id,
         name: src.name,
-        provider: providerNames[src.provider] ?? src.provider,
+        provider: providerNames[src.provider] ?? MANAGED_SOURCE_OPTIONS.find(([slug]) => slug === src.provider)?.[1] ?? src.provider,
         ingestUrl: src.ingest_url ?? "—",
         status: src.is_active ? "Active" : "Paused",
         verification: "—",
@@ -614,8 +630,7 @@ export function useLiveResources(enabled, projectId) {
         accepted24h: "—",
         routing: src.routing,
       }));
-      const recoveryPolicy = recovery?.project === projectId
-        ? parseDashboardRecoverySettings(recovery.policy) : null;
+      const recoveryPolicy = recovery?.project === projectId ? parseDashboardRecoverySettings(recovery.policy) : null;
       const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
         id: ep.id,
         name: ep.name,
@@ -666,6 +681,8 @@ export function useLiveResources(enabled, projectId) {
         overview,
         destinationCapabilities: d?.capabilities ?? {},
         sourceCapabilities: ingress?.capabilities ?? {},
+        customSetupAvailable: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) && ingress.customSetupAvailable === true,
+        nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],
         failed: results.some((x) => x.status === "rejected"),
       });
     });

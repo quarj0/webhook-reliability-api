@@ -2,7 +2,9 @@
 // @ts-nocheck
 "use client";
 
-import { CheckCircle2, FolderKanban, LogOut, Menu, Plus, Search, Send, UserCog, X } from "lucide-react";
+import { useRef } from "react";
+import { CheckCircle2, FolderKanban, LogOut, Menu, Plus, Search, Send, X } from "lucide-react";
+import { LogoutButton } from "../logout-button";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
 import { pageTitles } from "./dashboard-navigation";
 import { DashboardSidebar } from "./dashboard-sidebar";
@@ -26,7 +28,12 @@ import { DashboardOverlays } from "./dashboard-overlays";
 type DashboardViewProps = { dashboard: Record<string, unknown> };
 
 export function DashboardView({ dashboard }: DashboardViewProps) {
+  // A paid delivery can be accepted even when its HTTP confirmation is lost.
+  // Keep the pending identity above the section that is unmounted by navigation.
+  const destinationTestRequestIds = useRef(new Map<string, string>());
   const {
+    sourceCatalog,
+    previewProviders,
     envScopedEvents,
     selectedEvent,
     filteredEvents,
@@ -111,8 +118,12 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setDeleteAccountConfirmText,
     setAccountDeletedScreen,
     accountDeletedScreen,
+    workspaceDisplayName,
+    activeWorkspaceTeamId,
+    canRenameWorkspace,
+    workspaceSaving,
+    handleSaveWorkspace,
     workspace,
-    setWorkspace,
     workspaceNameInput,
     setWorkspaceNameInput,
     projects,
@@ -321,6 +332,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     >
       {/* MODULAR LEFT SIDEBAR */}
       <DashboardSidebar
+        workspaceDisplayName={workspaceDisplayName}
         currentPlan={currentPlan}
         effectiveQuotaLimit={effectiveQuotaLimit}
         accountUsage={accountUsage}
@@ -432,16 +444,11 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
               <span className="hs-toolbar-send-label">Send Test Event</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveNav("account")}
-              className="hs-toolbar-control rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
-              aria-label="Account Settings"
-              title="Account Settings"
-            >
-              <UserCog className="w-4 h-4 text-indigo-400" aria-hidden="true" />
-              <span className="hs-toolbar-wide-label hs-toolbar-account">{userAccount.email}</span>
-            </button>
+            <LogoutButton
+              authenticated={authenticated}
+              iconOnly
+              className="hs-toolbar-control rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-300 cursor-pointer disabled:opacity-60"
+            />
           </div>
         </header>
 
@@ -554,6 +561,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "dlq",
                     "portal",
                     "account",
+                    "workspace",
                   ].includes(activeNav)
                 }
               >
@@ -636,6 +644,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
                 {!showNoProjectEmptyState && activeNav === "test-studio" && (
                   <TestStudioSection
+                    previewProviderGroups={previewProviders.groups}
                     isSandboxEnv={isSandboxEnv}
                     handleDispatchTestWebhook={handleDispatchTestWebhook}
                     endpoints={endpoints}
@@ -656,6 +665,10 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Inbound source inventory, filtering and connections */}
                 {!showNoProjectEmptyState && activeNav === "sources" && (
                   <SourcesSection
+                    activeProjectId={activeProjectId}
+                    liveResources={liveResources}
+                    sourceCatalog={sourceCatalog}
+                    previewProviders={previewProviders}
                     handlePopulateScaleSources={handlePopulateScaleSources}
                     isSandboxEnv={isSandboxEnv}
                     sources={sources}
@@ -694,6 +707,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Destination inventory and replay policies */}
                 {!showNoProjectEmptyState && activeNav === "destinations" && (
                   <DestinationsSection
+                    testRequestIds={destinationTestRequestIds}
+                    copyToClipboard={copyToClipboard}
+                    copiedId={copiedId}
                     triggerToast={triggerToast}
                     currentPlan={currentPlan}
                     endpoints={endpoints}
@@ -792,6 +808,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Project inventory and selection */}
                 {activeNav === "projects" && (
                   <ProjectsSection
+                    copyToClipboard={copyToClipboard}
+                    copiedId={copiedId}
                     currentPlan={currentPlan}
                     projects={projects}
                     live={live}
@@ -812,7 +830,10 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     workspaceNameInput={workspaceNameInput}
                     setWorkspaceNameInput={setWorkspaceNameInput}
                     triggerToast={triggerToast}
-                    setWorkspace={setWorkspace}
+                    activeWorkspaceTeamId={activeWorkspaceTeamId}
+                    onSaveWorkspace={handleSaveWorkspace}
+                    canRenameWorkspace={canRenameWorkspace}
+                    workspaceSaving={workspaceSaving}
                     live={live}
                     workspace={workspace}
                     inviteEmail={inviteEmail}
@@ -893,6 +914,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
       </div>
 
       <DashboardOverlays
+        previewProviders={previewProviders}
         activeEnvironment={activeEnvironment}
         canCreateLive={canCreateLive}
         canDestination={canDestination}

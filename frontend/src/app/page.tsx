@@ -5,6 +5,8 @@ import { PublicShell } from "@/components/public-shell";
 import { ProductStructuredData } from "@/components/product-structured-data";
 import { AcquisitionCode } from "@/components/acquisition-code";
 import { AcquisitionHome } from "@/components/acquisition-home";
+import { LiveDeliveryFlow } from "@/components/live-delivery-flow";
+import { SourceMarquee } from "@/components/source-marquee";
 import { sendExample } from "@/lib/acquisition";
 
 export const metadata: Metadata = publicMetadata(
@@ -22,18 +24,18 @@ export default function HomePage() {
           <div className="container hero-grid">
             <div className="hero-copy">
               <span className="eyebrow">
-                <span className="signal" aria-hidden="true"></span> INFRASTRUCTURE FOR
-                EVENT-DRIVEN SYSTEMS
+                <span className="signal" aria-hidden="true"></span>{" "}
+                BIDIRECTIONAL WEBHOOK INFRASTRUCTURE
               </span>
               <h1>
-                Your events.
+                Webhook infrastructure
                 <br />
-                <em>Our infrastructure.</em>
+                <em>for both directions.</em>
               </h1>
               <p>
-                Connect your applications without building and maintaining your own
-                webhook infrastructure. Hookstride manages signed event delivery, automatic retries and
-                replay, while your services stay focused on what they do best.
+                Choose from a catalog of 100+ native incoming webhook sources or send
+                signed outbound events with automatic retries and replay. Start
+                with 50,000 free events every month.
               </p>
               <div className="hero-buttons">
                 <a className="button button-dark" href="/login">
@@ -44,78 +46,57 @@ export default function HomePage() {
                 </a>
               </div>
               <div className="hero-points">
-                <span>✓ Secure delivery</span>
-                <span>✓ Durable event intake</span>
-                <span>✓ Multi-destination routing</span>
+                <span>✓ HMAC signatures</span>
+                <span>✓ Automatic retries</span>
+                <span>✓ Incoming and outgoing webhooks</span>
               </div>
             </div>
-            <AcquisitionCode label="Send your first event · cURL" code={sendExample("order.paid", {order_id:"1042",status:"paid"}, "order-1042-paid")} />
+            <LiveDeliveryFlow />
           </div>
         </section>
-        <section className="section acq-delivery-section" aria-labelledby="delivery-flow-heading">
+
+        <SourceMarquee />
+
+        <section
+          className="section acq-delivery-section"
+          aria-labelledby="delivery-flow-heading"
+        >
           <div className="container acq-delivery-grid">
             <div className="section-intro">
-              <span className="eyebrow">EVENT DELIVERY</span>
-              <h2 id="delivery-flow-heading">From accepted event to signed delivery.</h2>
-              <p>Hookstride persists accepted events, processes delivery asynchronously, and records the outcome of each attempt.</p>
-              <a className="text-link" href="/how-it-works">Explore the delivery lifecycle →</a>
-            </div>
-            <div
-              className="delivery-preview"
-              role="img"
-              aria-label="Example delivery flow: event accepted, queued, and successfully delivered"
-            >
-              <div className="preview-top">
-                <span className="preview-kicker">DELIVERY FLOW</span>
-                <span className="preview-live">
-                  <i></i> Sample event
-                </span>
-              </div>
-              <div className="preview-event">
-                <div className="event-icon">↗</div>
-                <div>
-                  <small>EVENT</small>
-                  <strong>task.updated</strong>
-                  <span>event_01 / accepted</span>
-                </div>
-                <span className="step-check">✓</span>
-              </div>
-              <div className="preview-connector" aria-hidden="true"></div>
-              <div className="preview-event">
-                <div className="event-icon">⟳</div>
-                <div>
-                  <small>QUEUE</small>
-                  <strong>Ready for delivery</strong>
-                  <span>Reliable, asynchronous processing</span>
-                </div>
-                <span className="step-check">✓</span>
-              </div>
-              <div className="preview-connector" aria-hidden="true"></div>
-              <div className="preview-event success">
-                <div className="event-icon">✓</div>
-                <div>
-                  <small>DESTINATION</small>
-                  <strong>Webhook delivered</strong>
-                  <span>200 OK / signed request</span>
-                </div>
-                <span className="status-pill">Delivered</span>
-              </div>
-              <p className="preview-caption">
-                Illustrative delivery sequence. Actual attempts and timings
-                vary.
+              <span className="eyebrow">QUICKSTART</span>
+              <h2 id="delivery-flow-heading">
+                Send your first signed event in seconds.
+              </h2>
+              <p>
+                Submit an event over HTTPS with an idempotency key. Hookstride
+                persists it, signs each delivery with HMAC-SHA256, and tracks
+                every attempt automatically.
               </p>
+              <a className="text-link" href="/how-it-works">
+                Explore the delivery lifecycle →
+              </a>
             </div>
+            <AcquisitionCode
+              label="Send your first event · cURL"
+              code={sendExample(
+                "order.paid",
+                { order_id: "1042", status: "paid" },
+                "order-1042-paid",
+              )}
+            />
           </div>
         </section>
+
         <section className="section" id="getting-started">
           <div className="container">
             <div className="section-intro">
               <span className="eyebrow">FROM EVENT TO DELIVERY</span>
               <h2>Connect your applications with confidence.</h2>
               <p>
-                Send events from your backend or connect an incoming provider.
-                Manage how events reach your services from one delivery layer,
-                without coupling your application to downstream availability.
+                Send events from your backend or connect available providers from a
+                catalog of 100+ native sources. Manage how events reach your services from
+                one delivery layer, without coupling your application to
+                downstream availability.
               </p>
             </div>
             <div className="intro-cards">
@@ -126,8 +107,10 @@ export default function HomePage() {
                   Bring your existing HTTPS receivers and manage where your
                   events go. Each destination receives verifiable requests.
                   Where enabled, choose a{" "}
-                  <a href="/integrations#payload-formats">destination payload format</a>:
-                  an envelope, original JSON, or selected fields.
+                  <a href="/integrations#payload-formats">
+                    destination payload format
+                  </a>
+                  : an envelope, original JSON, or selected fields.
                 </p>
                 <a className="text-link" href="/docs#receive-webhooks">
                   Build your receiver →
@@ -146,12 +129,12 @@ export default function HomePage() {
               </article>
             </div>
             <p className="intro-more">
-              <strong>Incoming integrations.</strong> Verify and route
-              webhooks from Stripe, Paystack, GitHub, Shopify, and compatible
-              custom HMAC senders. Check Connections in your project for Shopify
-              availability.{" "}
-              <a className="text-link" href="/integrations">
-                Explore incoming connections and routing →
+              <strong>100+ native incoming sources in our catalog.</strong> Verify and route
+              webhooks across payments, commerce, developer tools, messaging,
+              identity, and productivity, plus compatible custom HMAC senders.
+              Availability depends on your project.{" "}
+              <a className="text-link" href="/login">
+                Sign in to browse the full catalog →
               </a>
             </p>
           </div>
@@ -162,8 +145,8 @@ export default function HomePage() {
               <span className="eyebrow">BUILT FOR DEVELOPERS</span>
               <h2>Infrastructure that works behind the scenes.</h2>
               <p>
-                Keep event transport separate from your business logic, with
-                a managed layer for moving events between independent services.
+                Keep event transport separate from your business logic, with a
+                managed layer for moving events between independent services.
               </p>
             </div>
             <div className="intro-cards">
@@ -179,8 +162,8 @@ export default function HomePage() {
                 <span className="eyebrow">02 / RECOVER</span>
                 <h3>Built for real-world failures</h3>
                 <p>
-                  Handle eligible delivery failures without maintaining your
-                  own retry schedules or recovery tooling.
+                  Handle eligible delivery failures without maintaining your own
+                  retry schedules or recovery tooling.
                 </p>
               </article>
               <article>
@@ -209,8 +192,8 @@ export default function HomePage() {
               <h2>One delivery layer. Many applications.</h2>
               <p>
                 From customer activity to business operations, connect the
-                services that need to respond to your events, regardless of
-                your application framework.
+                services that need to respond to your events, regardless of your
+                application framework.
               </p>
             </div>
             <div className="feature-grid">
@@ -277,8 +260,8 @@ export default function HomePage() {
                 <h3>Education &amp; learning</h3>
                 <p>
                   <code>course.completed</code> can notify certificate services,
-                  learning records or student portals when a learner completes
-                  a course.
+                  learning records or student portals when a learner completes a
+                  course.
                 </p>
               </article>
             </div>
@@ -290,8 +273,8 @@ export default function HomePage() {
               <span className="eyebrow">THE INFRASTRUCTURE LAYER</span>
               <h2>Engineered for dependable delivery.</h2>
               <p>
-                A managed foundation for secure event intake, distribution
-                and recovery across your applications.
+                A managed foundation for secure event intake, distribution and
+                recovery across your applications.
               </p>
             </div>
             <div className="feature-grid">
@@ -307,16 +290,16 @@ export default function HomePage() {
                 <span className="feature-symbol">02 /</span>
                 <h3>Delivery resilience</h3>
                 <p>
-                  Recover from eligible network and destination failures,
-                  with independent delivery attempts and replay when needed.
+                  Recover from eligible network and destination failures, with
+                  independent delivery attempts and replay when needed.
                 </p>
               </article>
               <article className="feature">
                 <span className="feature-symbol">03 /</span>
                 <h3>Secure communication</h3>
                 <p>
-                  Verify supported incoming signatures and deliver authenticated
-                  webhook requests to your receivers.
+                  Verify supported incoming signatures and deliver
+                  authenticated webhook requests to your receivers.
                 </p>
               </article>
               <article className="feature">

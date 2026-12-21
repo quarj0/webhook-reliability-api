@@ -2,8 +2,10 @@
 // @ts-nocheck
 'use client';
 
-import { Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
+import { useState } from 'react';
+import { SignedDestinationTest } from './signed-destination-test';
 
 export function DestinationsSection({
   triggerToast, currentPlan, endpoints, canDestination, setShowAddDestModal,
@@ -11,8 +13,12 @@ export function DestinationsSection({
   setTestDestId, setTestEventType, setResourceEdit, setResourceDelete,
   handleToggleEndpoint, handleSimulateRecovery, live, revealedSecrets,
   setLiveSecrets, activeProjectId, setRevealedSecrets,
-  handleRotateEndpointSecret, handleUpdateEndpointAutoReplay,
+  handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
+  testRequestIds,
 }) {
+  const [policyDrafts, setPolicyDrafts] = useState({});
+  const [testDestination, setTestDestination] = useState(null);
+  const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
   return (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -66,12 +72,30 @@ export function DestinationsSection({
                   <div className="space-y-3">
                     {endpoints.map((ep) => {
                       const isRevealed = !!revealedSecrets[ep.id];
+                      const copyId = "destination-secret:" + ep.id;
+                      const hasSecret = typeof ep.secret === "string" && ep.secret.length > 0;
                       const autoPolicy = ((live || replayAccess.automatic) &&
                         ep.autoReplay) || {
                         enabled: false,
                         mode: "on-recovery",
                         maxAttempts: 5,
                         windowHours: 24,
+                      };
+                      const policyKey = activeProjectId + ":" + ep.id;
+                      const policyDraft = live ? policyDrafts[policyKey] : undefined;
+                      const selectedMode = policyDraft?.mode ?? autoPolicy.mode;
+                      const selectedCap = policyDraft?.maxAttempts ?? autoPolicy.maxAttempts;
+                      const updatePolicy = (patch) => {
+                        if (!live) return handleUpdateEndpointAutoReplay(ep.id, patch);
+                        if (!autoPolicy.configurable || !canDestination("edit")) return;
+                        const next = {mode:selectedMode,maxAttempts:selectedCap,...patch};
+                        if (!autoPolicy.availableModes.includes(next.mode) || !Number.isSafeInteger(next.maxAttempts) ||
+                            next.maxAttempts < 1 || next.maxAttempts > autoPolicy.planMaxAttempts) {
+                          setPolicyDrafts(prev => ({...prev,[policyKey]:next}));
+                          return;
+                        }
+                        setPolicyDrafts(prev => {const copy={...prev};delete copy[policyKey];return copy;});
+                        handleUpdateEndpointAutoReplay(ep.id, next);
                       };
                       return (
                         <div
@@ -129,9 +153,16 @@ export function DestinationsSection({
                               </button>
                               <button
                                 disabled={
-                                  ep.status === "Paused" || !isSandboxEnv
+                                  ep.status === "Paused" || (live ? !canDestination("test") : !isSandboxEnv)
                                 }
                                 onClick={() => {
+                                  if (live) {
+                                    if (!canDestination("test")) return;
+                                    const key = `${activeProjectId}:${ep.id}`;
+                                    if (!testRequestIds.current.has(key)) testRequestIds.current.set(key, crypto.randomUUID());
+                                    setTestDestination({ ...ep, projectId: activeProjectId, requestId: testRequestIds.current.get(key) });
+                                    return;
+                                  }
                                   setTestDestId(ep.id);
                                   setTestEventType("webhook.test");
                                   setActiveNav("test-studio");
@@ -217,6 +248,18 @@ export function DestinationsSection({
                                 </span>
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={!hasSecret}
+                                  onClick={() => {
+                                    if (hasSecret) void copyToClipboard(ep.secret, copyId);
+                                  }}
+                                  className="inline-flex min-h-7 min-w-7 items-center justify-center rounded text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+                                  title={hasSecret ? "Copy Signing Secret" : "Signing secret unavailable to copy"}
+                                  aria-label="Copy Signing Secret"
+                                >
+                                  {copiedId === copyId && hasSecret ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                                </button>
                                 <button
                                   disabled={live && !ep.secret}
                                   onClick={() => {
@@ -315,12 +358,12 @@ export function DestinationsSection({
                             {(autoPolicy.enabled || (live && autoPolicy.policyKnown && autoPolicy.mode)) && (
                               <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                                 <select
-                                  disabled={live}
-                                  value={autoPolicy.mode}
+                                  aria-label="Auto-Replay trigger"
+                                  disabled={live && (!autoPolicy.configurable || !canDestination("edit"))}
+                                  value={selectedMode}
                                   onChange={(e) => {
-                                    handleUpdateEndpointAutoReplay(ep.id, {
-                                      mode: e.target.value,
-                                    });
+                                    updatePolicy({mode: e.target.value});
+                                    if (live) return;
                                     triggerToast(
                                       "Auto-Replay Trigger Updated",
                                       `Updated trigger strategy for ${ep.name}.`,
@@ -329,9 +372,16 @@ export function DestinationsSection({
                                   className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-200 cursor-pointer"
                                 >
                                   {live ? (
-                                    <option value={autoPolicy.mode}>
-                                      {autoPolicy.mode === "on-recovery" ? "Trigger: Successful Delivery" : "Trigger: —"}
-                                    </option>
+                                    <>
+                                      {!autoPolicy.availableModes?.includes(autoPolicy.mode) &&
+                                        <option value={autoPolicy.mode} disabled={autoPolicy.configurable}>
+                                          {autoPolicy.mode === "on-recovery" ? "Trigger: Successful Delivery" :
+                                            autoPolicy.mode === "scheduled" ? "Trigger: Scheduled Backoff Sweeps" : "Trigger: —"}
+                                        </option>}
+                                      {autoPolicy.availableModes?.map(mode => <option key={mode} value={mode}>
+                                        {mode === "scheduled" ? "Trigger: Scheduled Backoff Sweeps" : "Trigger: Successful Delivery"}
+                                      </option>)}
+                                    </>
                                   ) : (
                                     <>
                                       <option value="on-recovery">Trigger: When Endpoint Recovers</option>
@@ -341,21 +391,25 @@ export function DestinationsSection({
                                 </select>
 
                                 <select
-                                  disabled={live}
-                                  value={autoPolicy.maxAttempts}
+                                  aria-label="Auto-Replay cap"
+                                  disabled={live && (!autoPolicy.configurable || !canDestination("edit"))}
+                                  value={selectedCap}
                                   onChange={(e) =>
-                                    handleUpdateEndpointAutoReplay(ep.id, {
-                                      maxAttempts: Number(e.target.value),
-                                    })
+                                    updatePolicy({maxAttempts: Number(e.target.value)})
                                   }
                                   className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-300 cursor-pointer"
                                 >
                                   {live ? (
-                                    <option value={autoPolicy.maxAttempts}>
-                                      {typeof autoPolicy.maxAttempts === "number"
-                                        ? `Cap: ${autoPolicy.maxAttempts} replay${autoPolicy.maxAttempts === 1 ? "" : "s"}`
-                                        : "Cap: —"}
-                                    </option>
+                                    <>
+                                      {(!autoPolicy.configurable || autoPolicy.maxAttempts > autoPolicy.planMaxAttempts) &&
+                                        <option value={autoPolicy.maxAttempts} disabled={autoPolicy.configurable}>
+                                          {typeof autoPolicy.maxAttempts === "number"
+                                            ? `Cap: ${autoPolicy.maxAttempts} replay${autoPolicy.maxAttempts === 1 ? "" : "s"}`
+                                            : "Cap: —"}
+                                        </option>}
+                                      {autoPolicy.configurable && Array.from({length:autoPolicy.planMaxAttempts}, (_,i) => i+1)
+                                        .map(cap => <option key={cap} value={cap}>{`Cap: ${cap} replay${cap === 1 ? "" : "s"}`}</option>)}
+                                    </>
                                   ) : (
                                     <>
                                       <option value={3}>Cap: 3 replays</option>
@@ -364,6 +418,7 @@ export function DestinationsSection({
                                     </>
                                   )}
                                 </select>
+                                {live && policyDraft && <span className="text-amber-300" role="status">Unsaved policy: choose a permitted trigger and cap.</span>}
                               </div>
                             )}
                           </div>
@@ -371,6 +426,16 @@ export function DestinationsSection({
                       );
                     })}
                   </div>
+                  {live && testDestination && testKey && testDestination.projectId === activeProjectId && canDestination("test") &&
+                    endpoints.some(ep => ep.id === testDestination.id && ep.status !== "Paused") && (
+                    <SignedDestinationTest key={testKey} projectId={testDestination.projectId}
+                      destinationId={testDestination.id} destinationName={testDestination.name}
+                      requestId={testDestination.requestId}
+                      onAccepted={() => {
+                        if (testRequestIds.current.get(testKey) === testDestination.requestId) testRequestIds.current.delete(testKey);
+                      }}
+                      onClose={() => setTestDestination(null)} />
+                  )}
                 </div>
   );
 }

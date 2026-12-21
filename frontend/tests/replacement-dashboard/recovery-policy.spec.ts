@@ -18,7 +18,7 @@ const policy={
 
 test('current recovery contract distinguishes saved and effective policy',()=>{
   const parsed=parseDashboardRecoverySettings({...policy,extra:'not forwarded'});
-  expect(parsed).toEqual(policy);
+  expect(parsed).toEqual({...policy,configurable:false,plan_max_replays_per_event:0,available_triggers:[]});
   expect(dashboardRecoveryDisplay(parsed,receiver,true,true,true)).toMatchObject({
     enabled:true,effective:true,mode:'on-recovery',maxAttempts:1,windowHours:24,status:'Auto-Replay ON',
   });
@@ -34,6 +34,29 @@ test('current recovery contract distinguishes saved and effective policy',()=>{
   const free=parseDashboardRecoverySettings({...policy,included:false,available:false,default_enabled:false,
     destinations:[{...policy.destinations[0],effective:false}]});
   expect(dashboardRecoveryDisplay(free,receiver,true,false,false)).toMatchObject({enabled:false,effective:false,status:'Manual Only',maxAttempts:''});
+});
+
+test('verified runtime limits and exact destination projections control editable policies',()=>{
+  const expanded={...policy,window_hours:48,configurable:true,plan_max_replays_per_event:10,
+    available_triggers:["successful_delivery","scheduled_sweeps"],
+    destinations:policy.destinations.map(item=>({...item,trigger:"scheduled_sweeps",max_replays_per_event:10}))};
+  const parsed=parseDashboardRecoverySettings(expanded);
+  expect(dashboardRecoveryDisplay(parsed,receiver,true,true,true)).toMatchObject({
+    configurable:true,mode:"scheduled",maxAttempts:10,planMaxAttempts:10,
+    availableModes:["on-recovery","scheduled"],effective:true,
+  });
+  expect(parseDashboardRecoverySettings({...expanded,plan_max_replays_per_event:3})).toBeNull();
+  expect(parseDashboardRecoverySettings({...expanded,destinations:[{...expanded.destinations[0],max_replays_per_event:11}]})).toBeNull();
+  expect(dashboardRecoveryDisplay(parsed,receiver,true,true,false).configurable).toBe(false);
+  const pending={...expanded,destinations:[{...expanded.destinations[0],effective:false}]};
+  expect(dashboardRecoveryDisplay(parseDashboardRecoverySettings(pending),receiver,true,true,true)).toMatchObject({
+    configurable:true,effective:false,status:"Auto-Replay Unavailable",
+  });
+  const flex={...expanded,plan_max_replays_per_event:3,available_triggers:["successful_delivery"],
+    destinations:[{...expanded.destinations[0],effective:false}]};
+  expect(dashboardRecoveryDisplay(parseDashboardRecoverySettings(flex),receiver,true,true,true)).toMatchObject({
+    configurable:true,planMaxAttempts:3,availableModes:["on-recovery"],effective:false,
+  });
 });
 
 function fixtureCookie() {
@@ -84,4 +107,52 @@ test('Production displays server recovery settings without enabling preview swee
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByText('Confirmed Auto-Replay Active on 1/3 Destinations',{exact:true})).toHaveCount(0);
   expect(requests).toEqual([projectId]);
+});
+
+test('verified Flex runtime saves an explicit trigger and cap pair, without claiming effective recovery',async({page,context,request})=>{
+  const unauth=await request.post('/api/dashboard/live',{data:{
+    recovery_action:"configure",project_id:projectId,destination_id:receiver,
+    trigger:"successful_delivery",max_replays_per_event:3,
+  },headers:{origin:"http://127.0.0.1:3213"}});
+  expect(unauth.status()).toBe(401);
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.route('**/api/dashboard/account?*',route=>route.fulfill({status:503,json:{detail:'Unavailable'}}));
+  let livePolicy={...policy,window_hours:48,configurable:true,plan_max_replays_per_event:3,
+    available_triggers:['successful_delivery'],
+    destinations:[{...policy.destinations[0],effective:false,trigger:'scheduled_sweeps',max_replays_per_event:10}]};
+  const writes:unknown[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    if(route.request().method()==='POST'){
+      const body=route.request().postDataJSON();
+      writes.push(body);
+      expect(body).toEqual({recovery_action:'configure',project_id:projectId,destination_id:receiver,
+        trigger:'successful_delivery',max_replays_per_event:3});
+      livePolicy={...livePolicy,destinations:[{...livePolicy.destinations[0],trigger:'successful_delivery',max_replays_per_event:3}]};
+      return route.fulfill({json:{project:projectId,policy:livePolicy}});
+    }
+    const section=new URL(route.request().url()).searchParams.get('section');
+    if(section==='recovery-settings') return route.fulfill({json:{project:projectId,policy:livePolicy}});
+    if(section==='destinations') return route.fulfill({json:{results:[
+      {id:receiver,name:'Live recovery receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_available:true,auto_replay_enabled:true},
+    ],count:1,hasNext:false,capabilities:{edit:true}}});
+    if(section==='sources') return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
+    if(section==='logs') return route.fulfill({json:{results:[],count:0}});
+    if(section) return route.fulfill({json:{usage:{allowance:{effective_plan:'flex',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Project',slug:'project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/^Destinations/}).click();
+  const trigger=page.getByLabel('Auto-Replay trigger');
+  const cap=page.getByLabel('Auto-Replay cap');
+  await expect(trigger).toHaveValue('scheduled');
+  await expect(cap).toHaveValue('10');
+  await trigger.selectOption('on-recovery');
+  await expect(page.getByText('Unsaved policy: choose a permitted trigger and cap.')).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await cap.selectOption('3');
+  await expect.poll(()=>writes.length).toBe(1);
+  await expect(trigger).toHaveValue('on-recovery');
+  await expect(cap).toHaveValue('3');
+  await expect(page.getByText('Auto-Replay Unavailable',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('Unsaved policy: choose a permitted trigger and cap.')).toHaveCount(0);
 });

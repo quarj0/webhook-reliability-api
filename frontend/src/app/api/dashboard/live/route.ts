@@ -1,3 +1,4 @@
+import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
@@ -14,7 +15,7 @@ const failure = (status: number) => reply({ detail: status === 401 ? "Session ex
 async function read(token: string, path: string) {
   try {
     const response = await djangoFetch(path, { signal: AbortSignal.timeout(5000) }, token);
-    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1" };
+    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1" };
   } catch { return { status: 503, data: null }; }
 }
 function productionProjects(value: unknown): Row[] | null {
@@ -101,9 +102,9 @@ export async function GET(request: NextRequest) {
   if (!projects.some(p => p.id === projectId)) return failure(404);
   const root = "/control/v2/projects/" + projectId + "/";
   if (section === "recovery-settings") {
-    const result = await read(token, root + "recovery-settings/");
-    if (result.status !== 200) return failure(result.status);
-    const policy = parseDashboardRecoverySettings(result.data);
+    const response = await read(token, root + "recovery-settings/");
+    if (response.status !== 200) return failure(response.status);
+    const policy = parseDashboardRecoverySettings(response.data);
     return policy ? reply({project: projectId, policy}) : failure(502);
   }
   if (section === "overview") {
@@ -161,7 +162,7 @@ export async function GET(request: NextRequest) {
     ]);
     return reply({ results: payload.results.map(destinationMetadata), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate} });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true} });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
@@ -174,6 +175,7 @@ export async function POST(request: NextRequest) {
   if (!token) return failure(401);
   const body: unknown = await request.json().catch(() => null);
   if (record(body) && typeof body.key_action === "string") return keyMutation(token, body);
+  if (record(body) && body.recovery_action === "configure") return configureRecovery(token, body);
   if (record(body) && typeof body.destination_action === "string") return destinationMutation(token, body);
   if (record(body) && typeof body.ingress_action === "string") return ingressMutation(token, body);
   if (record(body) && typeof body.reference_action === "string") return referenceMutation(token,body);
@@ -309,6 +311,42 @@ function destinationUrl(value: unknown): value is string {
     return parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.hash;
   } catch { return false; }
 }
+async function configureRecovery(token: string, body: Row) {
+  const {project_id: projectId, destination_id: destinationId, trigger, max_replays_per_event: cap} = body;
+  if (Object.keys(body).some(k => !["recovery_action","project_id","destination_id","trigger","max_replays_per_event"].includes(k)) ||
+      typeof projectId !== "string" || !uuid.test(projectId) || typeof destinationId !== "string" ||
+      !uuid.test(destinationId) || (trigger !== "successful_delivery" && trigger !== "scheduled_sweeps") ||
+      typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1 || cap > 10) return failure(400);
+  const gate = await environmentGate(token);
+  if (gate) return gate;
+  const inventory = await read(token, "/control/v2/projects/?environment=production");
+  if (inventory.status !== 200) return failure(inventory.status);
+  const projects = productionProjects(inventory.data);
+  if (!projects) return failure(502);
+  const project = projects.find(p => p.id === projectId);
+  if (!project) return failure(404);
+  if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
+  const path = "/control/v2/projects/" + projectId + "/recovery-settings/";
+  const current = await read(token, path);
+  if (current.status !== 200) return failure(current.status);
+  const policy = parseDashboardRecoverySettings(current.data);
+  if (!policy) return failure(502);
+  const row = policy.destinations.find(d => d.id === destinationId);
+  if (!row) return failure(404);
+  if (!row.active || !row.enabled || !policy.configurable || !policy.available ||
+      !policy.available_triggers.includes(trigger) || cap > policy.plan_max_replays_per_event) return failure(403);
+  if (!await supportsMethod(token, path, "PATCH")) return failure(405);
+  try {
+    const response = await djangoFetch(path, {method:"PATCH", signal:AbortSignal.timeout(15000),
+      body:JSON.stringify({enabled:true,destination_id:destinationId,trigger,max_replays_per_event:cap})}, token);
+    if (response.status !== 200) return failure(response.status);
+    const updated = parseDashboardRecoverySettings(await response.json());
+    const saved = updated?.destinations.find(d => d.id === destinationId);
+    if (!saved || saved.trigger !== trigger || saved.max_replays_per_event !== cap || !saved.enabled) return failure(502);
+    return reply({project:projectId, policy:updated});
+  } catch { return failure(503); }
+}
+
 async function destinationMutation(token: string, body: Row) {
   const action = body.destination_action;
   const projectId = body.project_id;
@@ -375,6 +413,10 @@ async function destinationMutation(token: string, body: Row) {
 }
 
 const providers = ["custom", "paystack", "github", "stripe", "shopify"];
+const managedIngestPath = "/ingest/v2/<source_id>/";
+function advertisedManagedProviders(inventory: Row) {
+  return inventory.ingest_path === managedIngestPath ? managedSourceSetup(inventory.native_setup_providers) : [];
+}
 function validSource(v: unknown): v is Row & {id:string; name:string; provider:string; routing:string; is_active:boolean} {
   return record(v) && typeof v.id === "string" && uuid.test(v.id) && typeof v.name === "string" &&
     typeof v.provider === "string" && typeof v.routing === "string" && typeof v.is_active === "boolean";
@@ -391,7 +433,7 @@ function sourceMetadata(source: Row, path: unknown) {
   const origin = source.runtime === "go" ? secureOrigin(source.ingest_origin) :
     secureOrigin(process.env.HOOKSTRIDE_BACKEND_ORIGIN);
   // Never invent a public endpoint from preview data or from an unrecognized path.
-  const ingestUrl = origin && path === "/ingest/v2/<source_id>/" && typeof source.id === "string" && uuid.test(source.id)
+  const ingestUrl = origin && path === managedIngestPath && typeof source.id === "string" && uuid.test(source.id)
     ? origin + "/ingest/v2/" + source.id + "/" : null;
   return {id:source.id,name:source.name,provider:source.provider,routing:source.routing,is_active:source.is_active,
     advanced_conditions:source.advanced_conditions === true,reference_path:source.reference_path,created_at:source.created_at,
@@ -428,6 +470,8 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
   return reply({sources:sourceList,routes:routeList,destinations:d.results.map(destinationMetadata),
     destinationPage:Number(page),hasNext:d.next!==null,hasPrevious:d.previous!==null,
     shopifyAvailable:!!secureOrigin(a.shopify_ingest_origin),
+    nativeSetupProviders:createSource ? advertisedManagedProviders(a) : [],
+    customSetupAvailable:createSource && a.go_custom_enabled === true && a.ingest_path === managedIngestPath,
     capabilities:{createSource,createRoute,createConditions,renameSource,updateSecret:canManage}});
 }
 function shortString(v:unknown, max:number): v is string {
@@ -458,14 +502,16 @@ async function ingressMutation(token:string, body:Row) {
     action==="rename_source"?[...common,"source_id","name"]:
     [...common,"source_id","destination_id","event_pattern",...(action==="create_condition_route"?["conditions"]:[])];
   if(Object.keys(body).some(k=>!allowed.includes(k)))return failure(400);
+  const managedCreate=action==="create_source" && isManagedSourceProvider(body.provider);
+  const customCreate=action==="create_source" && body.provider==="custom";
   if(action==="create_source"){
-    if(!shortString(body.name,120)||typeof body.provider!=="string"||!providers.includes(body.provider))return failure(400);
+    if(!shortString(body.name,120)||typeof body.provider!=="string"||(!providers.includes(body.provider)&&!managedCreate))return failure(400);
     if(body.provider==="custom" && body.signing_secret!==undefined)return failure(400);
     if(body.provider!=="custom" && body.provider!=="stripe" && !shortString(body.signing_secret,255))return failure(400);
     if(body.signing_secret!==undefined && !shortString(body.signing_secret,255))return failure(400);
     if(body.provider==="stripe" && body.signing_secret!==undefined && !String(body.signing_secret).startsWith("whsec_"))return failure(400);
     if(body.default_destination!==undefined && (typeof body.default_destination!=="string"||!uuid.test(body.default_destination)))return failure(400);
-    if(body.provider==="shopify" && !body.default_destination)return failure(400);
+    if((body.provider==="shopify" || managedCreate || customCreate) && !body.default_destination)return failure(400);
   } else {
     if(typeof body.source_id!=="string"||!uuid.test(body.source_id))return failure(400);
     if(action==="provider_secret" && !shortString(body.signing_secret,255))return failure(400);
@@ -489,6 +535,8 @@ async function ingressMutation(token:string, body:Row) {
   if(!record(result.data)||!Array.isArray(result.data.sources)||!result.data.sources.every(validSource))return failure(502);
   const source=result.data.sources.find(v=>v.id===body.source_id);
   if(action!=="create_source"&&!source)return failure(404);
+  if(managedCreate && !advertisedManagedProviders(result.data).includes(String(body.provider)))return failure(409);
+  if(customCreate && (result.data.go_custom_enabled !== true || result.data.ingest_path !== managedIngestPath))return failure(409);
   if(action==="create_source"&&body.provider==="shopify"&&!secureOrigin(result.data.shopify_ingest_origin))return failure(409);
   if(action==="provider_secret"&&(!source||source.provider==="custom"||(source.provider==="stripe"&&!String(body.signing_secret).startsWith("whsec_"))))return failure(400);
   if((action==="create_route"||action==="create_condition_route")&&
@@ -524,7 +572,11 @@ async function ingressMutation(token:string, body:Row) {
     if(action==="create_source"){
       if(!validSource(data)||data.provider!==body.provider)return failure(502);
       if(data.provider==="custom"&&(typeof data.signing_secret!=="string"||!data.signing_secret))return failure(502);
-      return reply({source:sourceMetadata(data,result.data.ingest_path),...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
+      const metadata=sourceMetadata(data,result.data.ingest_path);
+      if((managedCreate || customCreate) && (metadata.runtime!=="go" || metadata.routing!=="rules" || metadata.is_active!==true || !metadata.ingest_url ||
+        !validRoute(data.default_route) || data.default_route.source!==data.id || data.default_route.endpoint!==body.default_destination ||
+        data.default_route.event_pattern!=="*" || data.default_route.is_active!==true))return failure(502);
+      return reply({source:metadata,...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
     }
     if(action==="create_condition_route" && !validConditions(data.conditions)) return failure(502);
     return reply({id:data.id},201);

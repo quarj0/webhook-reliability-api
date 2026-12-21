@@ -2,12 +2,12 @@
 // @ts-nocheck
 'use client';
 
-import { FolderKanban, Plus, Trash2 } from 'lucide-react';
+import { Check, Copy, FolderKanban, Plus, Trash2 } from 'lucide-react';
 
 export function ProjectsSection({
   projects, live, currentPlan, canCreateLive, setShowCreateProjectModal,
   projectInventory, activeProjectId, setActiveProjectId, setProjectToDelete,
-  setDeleteConfirmSlug, liveInventory,
+  setDeleteConfirmSlug, liveInventory, copyToClipboard, copiedId,
 }) {
   return (
     <div className="space-y-4">
@@ -59,14 +59,25 @@ export function ProjectsSection({
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
                             <h3 className="text-sm font-semibold text-zinc-100">{proj.name}</h3>
                             <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
                               {proj.environment}
                             </span>
                           </div>
-                          <p className="font-mono text-[11px] text-zinc-500 mt-0.5">{proj.id}</p>
+                          <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                            <p className="min-w-0 truncate font-mono text-[11px] text-zinc-500" title={proj.id}>{proj.id}</p>
+                            <button
+                              type="button"
+                              aria-label={`Copy project ID for ${proj.name}`}
+                              title="Copy project ID"
+                              className="inline-flex min-h-7 min-w-7 shrink-0 items-center justify-center rounded text-zinc-400 hover:text-zinc-200"
+                              onClick={() => void copyToClipboard(proj.id, "project-id:" + proj.id)}
+                            >
+                              {copiedId === "project-id:" + proj.id ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                            </button>
+                          </div>
                           {live && <p className="text-xs text-zinc-400 mt-1">{proj.accountName} · {proj.role}</p>}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
@@ -98,7 +109,7 @@ export function ProjectsSection({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                         <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                           <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                            Data Plane Provisioning
+                            Project Setup
                           </span>
                           <span className="font-mono text-emerald-400 mt-0.5 block">
                             {live ? 'Not reported' : proj.engineProvisioned ? `Synced (${proj.syncedAt})` : 'Pending'}

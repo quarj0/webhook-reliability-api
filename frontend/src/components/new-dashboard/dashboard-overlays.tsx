@@ -2,12 +2,14 @@
 // @ts-nocheck
 'use client';
 
+import { sourceProviderDisplayName } from './native-source-catalog';
 import { ShieldAlert, X } from 'lucide-react';
+import { CompactSelect } from './compact-select';
 import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
-import { PREVIEW_PROVIDER_GROUPS, previewVerification } from './preview-providers';
 
 export function DashboardOverlays({
+  previewProviders,
   activeEnvironment, canCreateLive, canDestination,
   selectedEvent, copiedId, copyToClipboard, handleReplayEvent, setSelectedEventId, live,
   memberToRemove, setMemberToRemove, setTeamMembers, resourceEdit, scope, liveSourceBusy,
@@ -133,6 +135,9 @@ export function DashboardOverlays({
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateSource}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create Inbound Webhook Source"
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -150,24 +155,18 @@ export function DashboardOverlays({
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-400 block mb-1">
-                  Provider / Verification Scheme
+                  Provider
                 </label>
-                <select
-                  aria-label="Provider / Verification Scheme"
+                <CompactSelect
+                  label="Provider"
                   value={newSourceProvider}
-                  onChange={(e) => setNewSourceProvider(e.target.value)}
-                  className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                >
-                  {PREVIEW_PROVIDER_GROUPS.map(({ label, providers }) => (
-                    <optgroup key={label} label={label}>
-                      {providers.map((provider) => (
-                        <option key={provider} value={provider}>
-                          {provider} ({previewVerification(provider)})
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                  onChange={setNewSourceProvider}
+                  groups={previewProviders.groups.map(({ label, providers }) => ({
+                    label,
+                    options: providers.map(provider => ({ value: provider, label: sourceProviderDisplayName(provider) })),
+                  }))}
+                />
+                <p className="mt-1.5 text-zinc-400">Simulated in Testing. See the Source Catalog for verification details.</p>
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">

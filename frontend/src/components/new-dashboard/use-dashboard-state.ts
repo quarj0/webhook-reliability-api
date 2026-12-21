@@ -10,6 +10,7 @@ import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDP
 } from './dashboard-preview-data';
 import { usePersistentState, useScopedList, useScopedValue } from './use-preview-state';
 import { useLiveAccount, sessionDisplay } from './use-live-account';
+import { accountProfileDisplay } from '@/lib/account-profile';
 
 export function useDashboardState({ activeEnvironment, authenticated, live, activeNav }) {
   const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
@@ -53,8 +54,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
         } : {}),
         activeSessions: (liveAccount.sessions ?? []).map(sessionDisplay),
         pendingEmail: "",
-        authProvider: "—",
-        createdAt: "—",
+        ...accountProfileDisplay(liveAccount.user),
       }
     : previewUserAccount;
   const [profileNameInput, setProfileNameInput] = useState(

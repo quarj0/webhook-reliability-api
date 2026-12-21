@@ -34,27 +34,70 @@ export function recoveryPolicyStatus(state: RecoverySettings | null | undefined,
 // Current dashboard recovery contract. Validate and copy only known metadata;
 // never advertise preview-only sweep modes or editable caps from an unknown
 // backend shape. The original parser remains available for the legacy UI.
-export type DashboardRecoverySettings = RecoverySettings & {
+type RecoveryTrigger = "successful_delivery" | "scheduled_sweeps";
+type DashboardRecoveryDestination = RecoveryDestination & {
+  trigger?: RecoveryTrigger; max_replays_per_event?: number;
+};
+export type DashboardRecoverySettings = Omit<RecoverySettings, "destinations"> & {
   trigger: "successful_delivery";
   eligible_failure: "receiver_http_5xx";
+  configurable: boolean;
+  plan_max_replays_per_event: number;
+  available_triggers: RecoveryTrigger[];
+  destinations: DashboardRecoveryDestination[];
 };
 const recoveryUUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const validTrigger = (value: unknown): value is RecoveryTrigger =>
+  value === "successful_delivery" || value === "scheduled_sweeps";
+const validCap = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10;
 export function parseDashboardRecoverySettings(value: unknown): DashboardRecoverySettings | null {
   const settings = parseRecoverySettings(value);
   if (!settings || !value || typeof value !== "object" ||
     !("trigger" in value) || value.trigger !== "successful_delivery" ||
     !("eligible_failure" in value) || value.eligible_failure !== "receiver_http_5xx" ||
-    (settings.available && !settings.included) ||
+    settings.max_replays_per_event !== 1 || (settings.available && !settings.included) ||
     (settings.default_enabled && !settings.included) ||
     settings.destinations.some(item => !recoveryUUID.test(item.id) ||
       (item.effective && (!settings.available || !item.active || !item.enabled)))) return null;
+  const metadata = value as Record<string, unknown>;
+  const extended = ["configurable","plan_max_replays_per_event","available_triggers"].some(k => k in metadata);
+  let configurable = false, planCap = 0;
+  let triggers: RecoveryTrigger[] = [];
+  if (extended) {
+    const advertised = metadata.available_triggers;
+    if (typeof metadata.configurable !== "boolean" ||
+        typeof metadata.plan_max_replays_per_event !== "number" ||
+        ![0,3,10].includes(metadata.plan_max_replays_per_event) ||
+        !Array.isArray(advertised) || !advertised.every(validTrigger) ||
+        new Set(advertised).size !== advertised.length) return null;
+    configurable = metadata.configurable;
+    planCap = metadata.plan_max_replays_per_event;
+    triggers = advertised;
+    if ((settings.included !== (planCap > 0)) ||
+        (!configurable && triggers.length !== 0) ||
+        (configurable && (!settings.included || !settings.available ||
+          !triggers.includes("successful_delivery") || triggers.includes("scheduled_sweeps") !== (planCap === 10)))) return null;
+  }
+  const destinations: DashboardRecoveryDestination[] = [];
+  for (const item of settings.destinations) {
+    const {id,name,active,enabled,effective} = item;
+    const supplied = item as DashboardRecoveryDestination;
+    if (extended) {
+      if (!validTrigger(supplied.trigger) || !validCap(supplied.max_replays_per_event)) return null;
+      if (effective && (configurable ?
+        (!triggers.includes(supplied.trigger) || supplied.max_replays_per_event > planCap) :
+        (supplied.trigger !== "successful_delivery" || supplied.max_replays_per_event !== 1))) return null;
+      destinations.push({id,name,active,enabled,effective,trigger:supplied.trigger,max_replays_per_event:supplied.max_replays_per_event});
+    } else destinations.push({id,name,active,enabled,effective});
+  }
   return {
     included: settings.included, available: settings.available,
     default_enabled: settings.default_enabled, window_hours: settings.window_hours,
     max_replays_per_event: settings.max_replays_per_event,
     trigger: value.trigger, eligible_failure: value.eligible_failure,
-    destinations: settings.destinations.map(({id, name, active, enabled, effective}) =>
-      ({id, name, active, enabled, effective})),
+    configurable, plan_max_replays_per_event: planCap, available_triggers: triggers,
+    destinations,
   };
 }
 
@@ -70,10 +113,15 @@ export function dashboardRecoveryDisplay(
   const enabled = row && state && !inventoryAvailable ? state.included && row.enabled : inventoryEnabled;
   let status = recoveryPolicyStatus(state, destinationId, active);
   if (status === "Auto-Replay ON" && !effective) status = "Auto-Replay Unavailable";
+  const configurable = !!(row && state?.configurable && state.available && row.active && row.enabled &&
+    active && inventoryAvailable && inventoryEnabled);
   return {
-    enabled, effective, status, policyKnown: !!row,
-    mode: row && state?.included ? "on-recovery" : "",
-    maxAttempts: row && state?.included ? state.max_replays_per_event : "",
+    enabled, effective, status, policyKnown: !!row, configurable,
+    mode: row && state?.included ? (row.trigger === "scheduled_sweeps" ? "scheduled" : "on-recovery") : "",
+    maxAttempts: row && state?.included ? row.max_replays_per_event ?? state.max_replays_per_event : "",
     windowHours: row && state?.included ? state.window_hours : null,
+    availableModes: configurable ? state!.available_triggers.map(trigger =>
+      trigger === "scheduled_sweeps" ? "scheduled" : "on-recovery") : [],
+    planMaxAttempts: configurable ? state!.plan_max_replays_per_event : 0,
   };
 }

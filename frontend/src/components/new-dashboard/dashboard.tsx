@@ -2,7 +2,7 @@
 // @ts-nocheck
 "use client";
 
-import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 
 import { hookstrideApi } from "./preview-client";
 import { useDestinationActions } from "./use-destination-actions";
@@ -11,6 +11,8 @@ import { useDashboardDerived } from "./use-dashboard-derived";
 import { useDashboardState } from "./use-dashboard-state";
 import { useBillingAccountActions } from "./use-billing-account-actions";
 import { useDeliveryActions } from "./use-delivery-actions";
+import { useSourceCatalog } from "./use-source-catalog";
+import { buildPreviewProviders } from "./preview-providers";
 import { useResourceActions } from "./use-resource-actions";
 import { liveRequest } from "./live-dashboard-api";
 import { buildTrafficSeries } from "./delivery-telemetry";
@@ -22,6 +24,7 @@ import {
 import { LiveStateContext } from "./use-preview-state";
 import { DashboardView } from "./dashboard-view";
 import { buildDashboardNavigation } from "./dashboard-navigation";
+import { useDashboardLocation } from "./use-dashboard-location";
 
 
 
@@ -29,14 +32,9 @@ export default function App({
   initialEnvironment = "Testing",
   authenticated = false,
 } = {}) {
-  const ready = useSyncExternalStore(
-    () => () => {},
-    () => true,
-    () => false,
-  );
-  const [activeEnvironment, setActiveEnvironment] =
-    useState(initialEnvironment);
-  const [activeNav, setActiveNav] = useState("overview");
+  const {
+    ready, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav,
+  } = useDashboardLocation(initialEnvironment);
   if (!ready)
     return (
       <div
@@ -160,7 +158,7 @@ function EnvironmentDashboard({
     setResourceDelete,
     newSourceName,
     setNewSourceName,
-    newSourceProvider,
+    newSourceProvider: selectedNewSourceProvider,
     setNewSourceProvider,
     SOURCES_PER_PAGE,
     logQuery,
@@ -183,7 +181,7 @@ function EnvironmentDashboard({
     setTestDestId,
     clearTestDestination,
     testDestId,
-    testSource,
+    testSource: selectedTestSource,
     setTestSource,
     clearTestSource,
     testEventType,
@@ -262,6 +260,14 @@ function EnvironmentDashboard({
     toast,
     setToast,
   } = useDashboardState({ activeEnvironment, authenticated, live, activeNav });
+  const sourceCatalog = useSourceCatalog(activeNav === "sources" || (isSandboxEnv && activeNav === "test-studio"));
+  const previewProviders = useMemo(() => buildPreviewProviders(sourceCatalog.groups), [sourceCatalog.groups]);
+  const newSourceProvider = previewProviders.names.includes(selectedNewSourceProvider)
+    ? selectedNewSourceProvider
+    : previewProviders.names[0];
+  const testSource = !isSandboxEnv || selectedTestSource === "Internal" || previewProviders.names.includes(selectedTestSource)
+    ? selectedTestSource
+    : "Internal";
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) || projects[0] || null,
     [projects, activeProjectId],
@@ -275,6 +281,12 @@ function EnvironmentDashboard({
     (liveInventory.memberships.length === 1
       ? liveInventory.memberships[0]
       : null);
+  const workspaceDisplayName =
+    (live ? liveMembership?.account_name : workspace.name)?.trim() || "Workspace";
+  const canRenameWorkspace = !live ||
+    (liveInventory.status === "ready" && liveMembership?.role === "owner");
+  const [workspaceSaving, setWorkspaceSaving] = useState(false);
+  const workspaceWrite = useRef(false);
   const canCreateLive =
     liveInventory.status === "ready" &&
     liveInventory.capabilities?.create === true &&
@@ -374,6 +386,39 @@ function EnvironmentDashboard({
     setTimeout(() => {
       setToast((prev) => (prev?.title === title ? null : prev));
     }, 4000);
+  };
+
+  const handleSaveWorkspace = async () => {
+    const name = workspaceNameInput.trim();
+    if (!name || name.length > 120) {
+      triggerToast("Invalid workspace name", "Enter a name of 1–120 characters.");
+      return;
+    }
+    if (!canRenameWorkspace || workspaceWrite.current) return;
+    if (live) {
+      const accountId = liveMembership.account_id;
+      workspaceWrite.current = true;
+      setWorkspaceSaving(true);
+      try {
+        const saved = await liveRequest("/api/workspaces/" + encodeURIComponent(accountId), {
+          method: "PATCH",
+          body: JSON.stringify({ name }),
+        });
+        if (saved?.id !== accountId || typeof saved.name !== "string" || !saved.name.trim())
+          throw new Error("The workspace service did not confirm the saved name.");
+        liveInventory.applyWorkspaceName(accountId, saved.name);
+      } catch (error) {
+        triggerToast("Workspace update failed", error.message);
+        return;
+      } finally {
+        workspaceWrite.current = false;
+        setWorkspaceSaving(false);
+      }
+    } else {
+      setWorkspace((previous) => ({ ...previous, name }));
+      setWorkspaceNameInput(name);
+    }
+    triggerToast("Workspace Updated", "Organization display name saved.");
   };
 
   const copyToClipboard = async (text, id) => {
@@ -750,6 +795,7 @@ function EnvironmentDashboard({
     confirmResourceDeletion,
     handlePopulateScaleSources,
   } = useResourceActions({
+    previewProviders,
     live,
     liveResources,
     activeProjectId,
@@ -819,6 +865,8 @@ function EnvironmentDashboard({
     !(activeNav === "portal" && !isSandboxEnv);
 
   return <DashboardView dashboard={{
+    sourceCatalog,
+    previewProviders,
     envScopedEvents,
     selectedEvent,
     filteredEvents,
@@ -903,6 +951,11 @@ function EnvironmentDashboard({
     setDeleteAccountConfirmText,
     setAccountDeletedScreen,
     accountDeletedScreen,
+    workspaceDisplayName,
+    activeWorkspaceTeamId: liveInventory.status === "ready" && ["owner", "admin"].includes(liveMembership?.role) ? liveMembership.account_id : null,
+    canRenameWorkspace,
+    workspaceSaving,
+    handleSaveWorkspace,
     workspace,
     setWorkspace,
     workspaceNameInput,

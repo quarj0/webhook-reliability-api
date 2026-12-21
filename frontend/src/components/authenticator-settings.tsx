@@ -6,9 +6,11 @@ import { type FormEvent, useState } from "react";
 export function AuthenticatorSettings({
   enabled,
   canDisable,
+  onUpdated,
 }: {
   enabled: boolean;
   canDisable: boolean;
+  onUpdated?: () => void;
 }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
@@ -49,7 +51,8 @@ export function AuthenticatorSettings({
         setCode("");
         setConfirming(false);
         setFeedback("Two-step verification is off.");
-        router.refresh();
+        if (onUpdated) onUpdated();
+        else router.refresh();
       }
     } catch {
       setFeedback("The security service is temporarily unavailable.");

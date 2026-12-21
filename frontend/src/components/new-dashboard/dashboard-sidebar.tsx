@@ -30,6 +30,7 @@ export interface SidebarAllowance {
 }
 
 export interface DashboardSidebarProps {
+  workspaceDisplayName: string;
   currentPlan: { id: string; name: string };
   effectiveQuotaLimit: number;
   accountUsage: number;
@@ -49,6 +50,7 @@ export interface DashboardSidebarProps {
 }
 
 export function DashboardSidebar({
+  workspaceDisplayName,
   currentPlan,
   effectiveQuotaLimit,
   accountUsage,
@@ -66,6 +68,12 @@ export function DashboardSidebar({
   live = false,
   allowance,
 }: DashboardSidebarProps) {
+  const workspaceInitials = workspaceDisplayName
+    .split(/\s+/u)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0])
+    .join("")
+    .toUpperCase();
   const quotaCap = effectiveQuotaLimit;
   const isFlex = currentPlan.id === "flex";
   const usagePct =
@@ -81,23 +89,22 @@ export function DashboardSidebar({
     <aside className="w-64 h-full bg-[#0c0c0e] border-r border-zinc-800/90 flex flex-col justify-between overflow-hidden">
       <div className="p-4 border-b border-zinc-800/90 space-y-3 shrink-0">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center font-mono font-bold text-xs text-white">
-              HS
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div aria-hidden="true" className="w-7 h-7 shrink-0 overflow-hidden rounded-lg bg-indigo-600 flex items-center justify-center font-mono font-bold text-xs text-white">
+              {workspaceInitials}
             </div>
-            <div>
-              <span className="font-semibold text-sm tracking-tight text-zinc-100 block leading-none">
-                HookStride
-              </span>
-              <span className="text-[10px] font-mono text-zinc-500">
-                Webhook Infrastructure
-              </span>
-            </div>
+            <span
+              data-testid="sidebar-workspace-name"
+              title={workspaceDisplayName}
+              className="truncate font-semibold text-sm tracking-tight text-zinc-100"
+            >
+              {workspaceDisplayName}
+            </span>
           </div>
           <button
             type="button"
             onClick={onCloseMobile}
-            className="lg:hidden p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 cursor-pointer"
+            className="lg:hidden shrink-0 p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 cursor-pointer"
             aria-label="Close navigation menu"
           >
             <X className="w-4 h-4" />
