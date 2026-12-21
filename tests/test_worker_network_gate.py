@@ -144,10 +144,16 @@ case "$1" in
             *com.docker.compose.project*) echo fixture;;
             *com.docker.compose.service*)
                 if [ "$id" = probe-id ]; then echo go-destination-probe; else echo go-worker; fi;;
-            *HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER=1*|*HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://hookstride-go-delivery-egress:3128*) echo staging;;
+            *HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER=1*) echo staging;;
+            *HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://hookstride-go-delivery-egress:3128*)
+                echo staging;;
             *Config.Cmd*) echo '["serve-probes"]';;
             *Aliases*)
-                if [ "${BAD_ALIAS:-}" = 1 ]; then echo wrong; else echo hookstride-go-destination-probe; fi;;
+                if [ "${BAD_ALIAS:-}" = 1 ]; then
+                    echo wrong
+                else
+                    echo hookstride-go-destination-probe
+                fi;;
             *NetworkSettings.Networks*)
                 if [ "$id" = probe-id ]; then
                     printf '%s\\n' staging-dashboard fixture_delivery-egress
@@ -161,7 +167,11 @@ case "$1" in
     network)
         case "$2" in
             inspect)
-                if [ "$5" = fixture ] || [ "$5" = unexpected ]; then echo false; else echo true; fi;;
+                if [ "$5" = fixture ] || [ "$5" = unexpected ]; then
+                    echo false
+                else
+                    echo true
+                fi;;
             disconnect)
                 test "$3" = --force
                 test "$4" = fixture
