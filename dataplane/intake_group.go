@@ -79,7 +79,8 @@ func newGroupedIntake(store postgresStore) *groupedIntake {
 }
 
 func (g *groupedIntake) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
-	if !input.WithDetail || input.ReplayedFrom != "" || len(input.Deliveries) != 1 {
+	_, boundMTLS := boundMTLSFromContext(ctx)
+	if boundMTLS || !input.WithDetail || input.ReplayedFrom != "" || len(input.Deliveries) != 1 {
 		return g.postgresStore.accept(ctx, key, input)
 	}
 	call := &intakeCall{ctx: ctx, input: input, done: make(chan intakeResult, 1)}

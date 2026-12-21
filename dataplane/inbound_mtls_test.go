@@ -9,13 +9,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
-	"encoding/json"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,7 +20,9 @@ import (
 
 const inboundFixtureHost = "mtls-dev.example.com"
 const inboundFixtureProject = "10000000-0000-4000-8000-000000000001"
-const inboundFixtureKey = "whrk_local_mtls_fixture"
+const inboundFixtureKey = "whmtls_0000000000000000000000000000000000000000000000000000000000000001"
+
+var fixtureInternal = sha256.Sum256([]byte("internal test fixture, never a bearer token"))
 
 func inboundTestCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey) {
 	t.Helper()
@@ -67,7 +65,7 @@ type inboundMTLSFixtureStore struct {
 }
 
 func (s *inboundMTLSFixtureStore) accept(_ context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
-	if key != sha256.Sum256([]byte(inboundFixtureKey)) || len(input.Deliveries) != 1 {
+	if key != fixtureInternal || len(input.Deliveries) != 1 {
 		return nil, false, errAuthorization
 	}
 	s.calls.Add(1)
@@ -86,29 +84,16 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindingPath := filepath.Join(t.TempDir(), "bindings")
 	fingerprint := sha256.Sum256(clientPair.Certificate[0])
 	key := sha256.Sum256([]byte(inboundFixtureKey))
-	binding := inboundMTLSBinding{CertificateFingerprint: hex.EncodeToString(fingerprint[:]), KeyDigest: hex.EncodeToString(key[:]), Project: inboundFixtureProject, Environment: "production", ExpiresAt: time.Now().Add(time.Minute)}
-	publish := func(bindings []inboundMTLSBinding) {
-		t.Helper()
-		raw, err := json.Marshal(inboundMTLSProjection{Version: 1, Bindings: bindings})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.WriteFile(bindingPath+".tmp", raw, 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err = os.Rename(bindingPath+".tmp", bindingPath); err != nil {
-			t.Fatal(err)
-		}
-	}
-	publish([]inboundMTLSBinding{binding})
 	store := &inboundMTLSFixtureStore{}
 	var scopeActive atomic.Bool
 	scopeActive.Store(true)
-	handler := inboundMTLSGate(inboundFixtureHost, newInboundMTLSFileLookup(bindingPath), func(_ context.Context, got [32]byte, project, env string) (bool, error) {
-		return scopeActive.Load() && got == key && project == inboundFixtureProject && env == "production", nil
+	handler := inboundMTLSGate(inboundFixtureHost, func(_ context.Context, cert, external [32]byte) (boundMTLSIdentity, error) {
+		if !scopeActive.Load() || cert != fingerprint || external != key {
+			return boundMTLSIdentity{}, errAuthorization
+		}
+		return boundMTLSIdentity{external: external, certificate: cert, internal: fixtureInternal, project: inboundFixtureProject, environment: "production"}, nil
 	}, (api{publicV2API: true, writes: store}).routes())
 	srv := httptest.NewUnstartedServer(handler)
 	srv.TLS = cfg
@@ -159,17 +144,12 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 	scopeActive.Store(false)
 	assert(valid, path, inboundFixtureKey, 401)
 	scopeActive.Store(true)
-	publish([]inboundMTLSBinding{})
-	assert(valid, path, inboundFixtureKey, 401)
-	binding.ExpiresAt = time.Now().Add(-time.Second)
-	publish([]inboundMTLSBinding{binding})
-	assert(valid, path, inboundFixtureKey, 401)
-	binding.ExpiresAt = time.Now().Add(time.Hour)
-	publish([]inboundMTLSBinding{binding})
-	assert(valid, path, inboundFixtureKey, 503)
-	binding.ExpiresAt = time.Now().Add(time.Minute)
-	publish([]inboundMTLSBinding{binding, binding})
-	assert(valid, path, inboundFixtureKey, 503)
+	assert(valid, path, "whrk_local_mtls_fixture", 401)
+	ordinary := httptest.NewRequest(http.MethodPost, "http://example.com/api/v2/events/", nil)
+	ordinary.Header.Set("Authorization", "Bearer "+inboundFixtureKey)
+	if _, ok := keyDigest(ordinary); ok {
+		t.Fatal("mTLS audience accepted by ordinary key parser")
+	}
 	plain := httptest.NewRequest(http.MethodPost, "http://"+inboundFixtureHost+path, nil)
 	plain.Header.Set("Authorization", "Bearer "+inboundFixtureKey)
 	plain.Header.Set("X-Client-Cert", "spoof")

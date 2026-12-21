@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -18,37 +16,12 @@ import (
 	"time"
 )
 
-const (
-	mtlsBindingFileLimit = 256 * 1024
-	mtlsBindingLimit     = 512
-	mtlsBindingLifetime  = 5 * time.Minute
-)
-
 var (
-	errMTLSInboundConfig        = errors.New("invalid isolated mutual TLS ingress configuration")
-	errMTLSInboundAuthorization = errors.New("mutual TLS ingress authorization denied")
-	mtlsDedicatedHostname       = regexp.MustCompile(`^mtls(?:-dev)?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+	errMTLSInboundConfig  = errors.New("invalid isolated mutual TLS ingress configuration")
+	mtlsDedicatedHostname = regexp.MustCompile(`^mtls(?:-dev)?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 )
 
-// A private, operator-projected grant binds one exact verified leaf and API
-// key digest to one canonical Go project and environment. Only digests are
-// persisted in this file, never raw API keys or customer private keys.
-// A missing or stale projection denies the mTLS-only endpoint.
-type inboundMTLSBinding struct {
-	CertificateFingerprint string    `json:"certificate_fingerprint"`
-	KeyDigest              string    `json:"key_digest"`
-	Project                string    `json:"project"`
-	Environment            string    `json:"environment"`
-	ExpiresAt              time.Time `json:"expires_at"`
-}
-
-type inboundMTLSProjection struct {
-	Version  int                  `json:"version"`
-	Bindings []inboundMTLSBinding `json:"bindings"`
-}
-
-type inboundMTLSLookup func(context.Context, [32]byte, [32]byte, time.Time) (inboundMTLSBinding, error)
-type inboundMTLSAuthorization func(context.Context, [32]byte, string, string) (bool, error)
+type boundMTLSLookup func(context.Context, [32]byte, [32]byte) (boundMTLSIdentity, error)
 
 func readMTLSFile(path string, limit int64, private bool) ([]byte, error) {
 	f, err := os.Open(path)
@@ -67,89 +40,12 @@ func readMTLSFile(path string, limit int64, private bool) ([]byte, error) {
 	return raw, nil
 }
 
-func parseInboundMTLSProjection(raw []byte, now time.Time) (map[[64]byte]inboundMTLSBinding, error) {
-	if len(raw) == 0 || len(raw) > mtlsBindingFileLimit {
-		return nil, errMTLSInboundConfig
-	}
-	var projection inboundMTLSProjection
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decodeOne(decoder, &projection); err != nil || projection.Version != 1 ||
-		projection.Bindings == nil || len(projection.Bindings) > mtlsBindingLimit {
-		return nil, errMTLSInboundConfig
-	}
-	bindings := make(map[[64]byte]inboundMTLSBinding, len(projection.Bindings))
-	for _, b := range projection.Bindings {
-		cert, err := hex.DecodeString(b.CertificateFingerprint)
-		if err != nil || len(cert) != 32 || hex.EncodeToString(cert) != b.CertificateFingerprint {
-			return nil, errMTLSInboundConfig
-		}
-		key, err := hex.DecodeString(b.KeyDigest)
-		if err != nil || len(key) != 32 || hex.EncodeToString(key) != b.KeyDigest ||
-			!uuidPattern.MatchString(b.Project) ||
-			b.Environment != "production" || b.ExpiresAt.IsZero() ||
-			b.ExpiresAt.After(now.Add(mtlsBindingLifetime)) {
-			return nil, errMTLSInboundConfig
-		}
-		var identity [64]byte
-		copy(identity[:32], cert)
-		copy(identity[32:], key)
-		if _, exists := bindings[identity]; exists {
-			return nil, errMTLSInboundConfig
-		}
-		bindings[identity] = b
-	}
-	return bindings, nil
-}
-
-func newInboundMTLSFileLookup(path string) inboundMTLSLookup {
-	return func(_ context.Context, cert, key [32]byte, now time.Time) (inboundMTLSBinding, error) {
-		// Re-read the bounded projection every request, including requests on
-		// established TLS connections. An atomic file replacement can revoke
-		// the binding without waiting for a new TLS handshake.
-		raw, err := readMTLSFile(path, mtlsBindingFileLimit, true)
-		if err != nil {
-			return inboundMTLSBinding{}, err
-		}
-		bindings, err := parseInboundMTLSProjection(raw, now)
-		if err != nil {
-			return inboundMTLSBinding{}, err
-		}
-		var identity [64]byte
-		copy(identity[:32], cert[:])
-		copy(identity[32:], key[:])
-		binding, ok := bindings[identity]
-		if !ok || !now.Before(binding.ExpiresAt) {
-			return inboundMTLSBinding{}, errMTLSInboundAuthorization
-		}
-		return binding, nil
-	}
-}
-
-func (s postgresStore) authorizeInboundMTLSProject(
-	ctx context.Context, digest [32]byte, project, environment string,
-) (bool, error) {
-	var allowed bool
-	err := s.db.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM hookstride_data.api_keys k
-			JOIN hookstride_data.projects p ON p.id=k.project_id
-			WHERE k.digest=$1 AND k.project_id=$2::uuid
-			  AND p.environment=$3 AND p.environment='production'
-			  AND p.active AND k.revoked_at IS NULL
-			  AND (k.expires_at IS NULL OR k.expires_at>statement_timestamp())
-			  AND (p.config_expires_at IS NULL OR p.config_expires_at>statement_timestamp())
-			  AND hookstride_data.key_scope_allowed(k.scopes,'events:write')
-		)`, digest[:], project, environment).Scan(&allowed)
-	return allowed, err
-}
-
 // A dedicated TLS listener can only reach the existing v2 write handlers,
 // never provider ingestion, legacy endpoints, history or the control plane.
 // Trust only net/http's TLS state, never any public certificate or project
 // header. The current DB authorization check independently binds the key to
 // the verified certificate grant's canonical project and scope.
-func inboundMTLSGate(host string, lookup inboundMTLSLookup, authorize inboundMTLSAuthorization, next http.Handler) http.Handler {
+func inboundMTLSGate(host string, lookup boundMTLSLookup, next http.Handler) http.Handler {
 	slots := make(chan struct{}, 16)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -174,8 +70,8 @@ func inboundMTLSGate(host string, lookup inboundMTLSLookup, authorize inboundMTL
 			writeError(w, http.StatusUnauthorized, "client authentication required")
 			return
 		}
-		digest, ok := keyDigest(r)
-		if !ok || len(r.Header.Values("Authorization")) != 1 {
+		digest, ok := inboundMTLSExternalDigest(r)
+		if !ok {
 			writeStoreError(w, errAuthorization)
 			return
 		}
@@ -186,29 +82,15 @@ func inboundMTLSGate(host string, lookup inboundMTLSLookup, authorize inboundMTL
 			admissionRejected(w, http.StatusServiceUnavailable)
 			return
 		}
-		binding, err := lookup(r.Context(), sha256.Sum256(leaf.Raw), digest, now)
-		if errors.Is(err, errMTLSInboundAuthorization) {
-			writeStoreError(w, errAuthorization)
-			return
-		}
+		identity, err := lookup(r.Context(), sha256.Sum256(leaf.Raw), digest)
 		if err != nil {
 			writeStoreError(w, err)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-		allowed, err := authorize(ctx, digest, binding.Project, binding.Environment)
-		cancel()
-		if err != nil {
-			writeStoreError(w, err)
-			return
-		}
-		if !allowed {
-			writeStoreError(w, errAuthorization)
-			return
-		}
-		// Existing handler performs API key / operation / destination
-		// authorization again during admission and durable acceptance.
-		next.ServeHTTP(w, r)
+		// Only this verified TLS gate can create this typed context. Public
+		// headers cannot select an internal key or provide a generation.
+		// Every actual mutation locks and validates the binding again.
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), boundMTLSContextKey{}, identity)))
 	})
 }
 
@@ -262,14 +144,6 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	if err != nil {
 		log.Fatal(errMTLSInboundConfig)
 	}
-	bindingFile := os.Getenv("HOOKSTRIDE_GO_MTLS_BINDINGS_FILE")
-	raw, err := readMTLSFile(bindingFile, mtlsBindingFileLimit, true)
-	if err != nil {
-		log.Fatal(errMTLSInboundConfig)
-	}
-	if _, err = parseInboundMTLSProjection(raw, time.Now()); err != nil {
-		log.Fatal(errMTLSInboundConfig)
-	}
 
 	writer := openPool(startup, dsn, 12)
 	defer writer.Close()
@@ -291,12 +165,12 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	}
 	apiHandler := api{
 		publicV2API: true,
-		writes:      newGroupedIntake(postgresStore{writer}),
+		writes:      postgresStore{writer},
 		admission:   admission,
 	}.routes()
 	srv := &http.Server{
 		Addr: listen, TLSConfig: tlsConfig, Handler: inboundMTLSGate(
-			host, newInboundMTLSFileLookup(bindingFile), store.authorizeInboundMTLSProject, apiHandler,
+			host, store.boundMTLSLookup, apiHandler,
 		),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024,

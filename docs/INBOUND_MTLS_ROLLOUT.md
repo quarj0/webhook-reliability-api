@@ -2,10 +2,9 @@
 
 This development slice adds the opt-in Go command `serve-mtls-ingress`. It
 is not a new public route on the ordinary API or provider ingress listener;
-deploying the old commands does not enable it. The ordinary API-key flow
-remains unchanged. Therefore this slice **does not enforce mTLS for an API key
-on the ordinary API hostname**, and must not be marketed as full customer
-mTLS enforcement.
+deploying the old commands does not enable it. Existing ordinary keys are
+unchanged, and the dedicated mTLS listener accepts only new, distinct
+`whmtls_` credentials.
 
 The listener requires a dedicated TLS endpoint named `mtls.<domain>` or
 `mtls-dev.<domain>`. Terminate TLS in Go, or use TCP passthrough to this Go
@@ -21,29 +20,36 @@ Configuration (none is required for existing runtime commands):
 - `HOOKSTRIDE_GO_MTLS_SERVER_CERT_FILE` / `HOOKSTRIDE_GO_MTLS_SERVER_KEY_FILE`:
   server certificate chain and private key; key file must be private.
 - `HOOKSTRIDE_GO_MTLS_CLIENT_CA_FILE`: operator-managed PEM trust roots.
-- `HOOKSTRIDE_GO_MTLS_BINDINGS_FILE`: private file, atomically replaced by
-  trusted configuration management. JSON version 1 contains `bindings`
-  (an array, possibly empty), each with `certificate_fingerprint` (lowercase
-  hex SHA-256 of DER leaf), `key_digest` (lowercase hex SHA-256 of the API
-  credential, never the raw credential), `project` (canonical project UUID),
-  `environment` (currently `production`, the only Go schema environment),
-  and `expires_at` (RFC3339 timestamp, at most five minutes in the future).
 
-The listener requires verified TLS client authentication AND an ordinary
-project API key with event write scope. Both are bound to the same exact
-project using the private projection and the current database authorization.
-The existing intake's admission and durable destination authorization remain
-in force. Only POST v2 single and fanout event writes are reachable; source
-provider, read, replay, admin and legacy routes are not. Each request
-re-reads the bounded private projection, including requests received on an
-already-established TLS connection. An expired or missing binding cannot
-authorize a new request. Requests already admitted may finish normally.
+A trusted projector must write short-lived rows in
+`hookstride_data.inbound_mtls_keys`, with an exact certificate leaf SHA256,
+external token SHA256, separately generated cryptographically random internal
+digest (never a raw token and never derived from one), workspace/project/
+environment, generation and expiry. The internal digest is a synthetic key
+row used exclusively in the existing durable event-write transaction. The
+customer's raw `whmtls_` token is a separate audience and is never an ordinary
+API key. The old public parser accepts only `whrk_`; there is no compatibility
+fallback. A synthetic digest copied as bearer material hashes to a different
+value, and no external caller knows a valid preimage.
 
-The operator-managed projection is an integration boundary, not a supported
-customer API or a billing grant. Future activation requires an entitled
-customer certificate registration and projection service, enforced
-mTLS-required key policy that is also safe against old/plain runtimes and
-API-key authorization downgrade, deployment topology with a dedicated
-DNS/TCP TLS endpoint, and hosted end-to-end evidence. The existing test
-environment remains isolated and this listener does not relax the production-
-only Go environment constraint.
+The TLS gate verifies both actual TLS client authentication and the distinct
+mTLS token. It passes only an internal Go request context to existing intake.
+The mutation must lock and recheck the exact fingerprint, external/internal
+digest, canonical workspace/project/environment and generation, active key,
+expiry and scope in the same transaction as event/destination authorization,
+quota and durable enqueue. The listener only accepts single/fanout writes;
+replay, read, provider, admin and legacy routes are not reachable. Grouped
+single intake is not used for these credentials, so the binding is not lost
+or substituted by a different request's context. Revocation or rotation
+blocks new mutations, including on already-established TLS connections.
+In-flight committed transactions are not rolled back after revocation.
+
+**Not activated:** the trusted entitled customer registration and projection
+service, private CA lifecycle, infrastructure wiring and hosted end-to-end
+evidence are still required. Legacy configuration sync can revoke a synthetic
+key it does not recognize; this stops mTLS intake but cannot downgrade it.
+An old mTLS staged listener cannot start with the new deployment configuration
+because it requires the prior file-binding environment variable; never
+provision that variable. The Go runtime still supports only its existing
+Production project environment. Test deployments do not share production
+database or certificates.
