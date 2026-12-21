@@ -83,6 +83,10 @@ func (a api) routes() http.Handler {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+		if a.managedSources != nil {
+			mux.HandleFunc("POST /api/v1/inbound-sources/{source}/routing-preview/{$}",
+				bounded(make(chan struct{}, 2), a.inboundRoutingPreview))
+		}
 	}
 	// Distinct private routes only. Do not register with projectRoute, which
 	// creates public aliases and accepts ordinary customer API credentials.
