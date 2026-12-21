@@ -662,7 +662,7 @@ abort(503); // Replace only after durable receipt storage is implemented.</code>
             </p>
             <ol class="guide-ordered">
               <li><strong>Stripe:</strong> create the incoming source with the signing secret blank. Hookstride creates
-                an <strong>inactive</strong> source and shows its <code>/ingest/v2/SOURCE_UUID/</code> URL. Register
+                an <strong>inactive</strong> source in existing legacy-compatible setups. Only use the exact callback URL advertised by the source. Register
                 that URL under Stripe's webhook/event destinations, select your event types, and reveal the
                 <code>whsec_...</code> secret there. Back in Hookstride, select <strong>Finish setup: enter provider
                   signing secret</strong>, paste <code>whsec_...</code>, and click <strong>Save secret &amp;
@@ -680,47 +680,32 @@ abort(503); // Replace only after durable receipt storage is implemented.</code>
             {% endif %}
             {% if ingress_enabled %}
             <details class="guide-framework">
-              <summary>Prefer the API? Two-step Stripe source configuration</summary>
-              <p>Use a project API key for each request. <strong>First create a receiving destination</strong> (or reuse
-                its UUID), then create an inactive Stripe source and an <strong>event route</strong> connecting that
-                source to your destination. Register the generated <code>ingest_url</code> in Stripe to obtain its
-                <code>whsec_...</code> signing secret, then save the secret and activate the source. <strong>Without an
-                  active route to a destination, a valid incoming event can be acknowledged with <code>routed: 0</code>
-                  and will not be forwarded.</strong></p>
-              <pre class="guide-code"><code># 1. Create an HTTPS destination; copy its id as DESTINATION_UUID
-curl -X POST '{{ base_url }}/api/v1/endpoints/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
+              <summary>Prefer the API? Commissioned Custom HMAC source setup</summary>
+              <p>Use a short-lived <strong>control token</strong> for configuration and an explicit project UUID.
+                Read the incoming source inventory and check <code>go_custom_enabled</code> before using the
+                following v2 example. Provider-specific setup must be advertised by the current project.</p>
+              <pre class="guide-code"><code># 1. Create an HTTPS destination; copy destination.id as DESTINATION_UUID
+curl -X POST '{{ base_url }}/control/v2/projects/PROJECT_UUID/destinations/' \
+  -H "Authorization: Bearer $CONTROL_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"name":"Orders backend","url":"https://api.shop.example/webhooks/hookstride/"}'
 
-# 2. Reserve an inactive Stripe source; copy id and ingest_url as SOURCE_UUID / URL
-curl -X POST '{{ base_url }}/api/v1/sources/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Stripe payments","provider":"stripe","routing":"rules"}'
+# 2. Check source capabilities and the ingress path
+curl '{{ base_url }}/control/v2/projects/PROJECT_UUID/incoming/sources/' \
+  -H "Authorization: Bearer $CONTROL_TOKEN"
 
-# 3. Create an active route BEFORE activation; replace both UUID placeholders
-curl -X POST '{{ base_url }}/api/v1/routes/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
+# 3. If go_custom_enabled is true, create a Custom source with an initial route
+curl -X POST '{{ base_url }}/control/v2/projects/PROJECT_UUID/incoming/sources/' \
+  -H "Authorization: Bearer $CONTROL_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"source":"SOURCE_UUID","endpoint":"DESTINATION_UUID","event_pattern":"*"}'
+  -d '{"name":"Orders sender","provider":"custom","routing":"rules","default_destination":"DESTINATION_UUID"}'
 
-# 4. Register ingest_url in Stripe, select events, and reveal whsec_...
-# 5. Save the Stripe endpoint signing secret for the source
-curl -X POST '{{ base_url }}/api/v1/sources/SOURCE_UUID/rotate-secret/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{"signing_secret":"whsec_FROM_STRIPE"}'
-
-# 6. Activate only after the destination, route and signing secret are set
-curl -X PATCH '{{ base_url }}/api/v1/sources/SOURCE_UUID/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{"is_active":true}'</code></pre>
-              <p class="muted-caption">The HTTP API requires an explicit route; the dashboard can create a catch-all
-                route when you choose a default destination. After activation, send a Stripe test event and confirm that
-                it was routed to your backend. The sample <code>api.shop.example</code> URL is illustrative: you must
-                implement the receiver yourself.</p>
+# 4. Save the Custom signing_secret once. Use the returned ingest_origin
+#    with the inventory's /ingest/v2/SOURCE_UUID/ path for signed callbacks.</code></pre>
+              <p class="muted-caption">Check the source lifecycle and exact route publication before sending. A
+                saved configuration is not always a live Go projection. For a provider without an advertised
+                managed setup, verify the upstream signature in your backend and send an event to the outgoing
+                v2 API instead. The receiver URL is illustrative: implement the receiver yourself.</p>
             </details>
             {% endif %}
             <div class="guide-grid">
@@ -813,11 +798,10 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
             </div>
             <div class="info-card">
               <h3>Trusted reference routing</h3>
-              <p>Sharing one sender account across several applications? Register each operation's reference from its
-                owning backend before the sender creates it. When a signed webhook arrives, the gateway routes it only
-                to the destination bound to that reference—not to every application.</p>
-              <p class="muted-caption">Use an authenticated project API key to register the trusted reference before sending.
-                An untrusted application ID in a webhook payload cannot select the destination.</p><a href="#post-api-v1-reference-bindings">Register trusted reference <span
+              <p>Existing reference-mode integrations may bind operations to a destination. Go-managed event-rule sources
+                do not support reference-mode routing.</p>
+              <p class="muted-caption">Use a control token and explicit project ID for reference configuration. No public v2 reference-registration
+                callback or binding deletion API is available; preserve existing integrations until migration.</p><a href="#post-control-v2-projects-project-id-incoming-bindings">Register trusted reference <span
                   aria-hidden="true">→</span></a>
             </div>
           </section>
@@ -855,6 +839,7 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
               <div><span class="section-overline">API REFERENCE</span>
                 <h2>The API reference</h2>
                 <p>Everything you need to integrate, manage, and troubleshoot.</p>
+                <p class="muted-caption">For migration from legacy configuration, use a control token and explicit project ID. Verify v2 health before updating older clients. This reference does not advertise private service routes.</p>
               </div>
             </div>
             <div class="reference-toolbar">

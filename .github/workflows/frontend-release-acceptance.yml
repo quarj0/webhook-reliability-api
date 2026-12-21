@@ -38,6 +38,8 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm run build
       - run: pnpm run build:vinext
+      - name: Verify canonical public documentation contracts
+        run: node tests/docs-api-contract/check.mjs
       - name: Verify project-scoped native source provisioning
         run: node tests/native-source-setup/check.mjs
       - name: Verify exact scoped event key adapter

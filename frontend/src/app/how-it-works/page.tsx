@@ -206,7 +206,7 @@ export default function HowPage() {
               </li>
               <li>
                 <strong>The app sends an event.</strong> It submits{" "}
-                <code>task.updated</code> to <code>POST /api/v1/events/</code>,
+                <code>task.updated</code> to <code>POST /api/v2/events/</code>,
                 using its Hookstride project API key and the destination UUID of
                 an automation service.
               </li>
@@ -443,7 +443,7 @@ export default function HowPage() {
               </li>
               <li>
                 <strong>Send an event from your backend.</strong> Call{" "}
-                <code>POST /api/v1/events/</code> with the destination UUID,
+                <code>POST /api/v2/events/</code> with the destination UUID,
                 event type, payload, and a stable <code>Idempotency-Key</code>.
               </li>
               <li>
@@ -552,7 +552,7 @@ export default function HowPage() {
                 <p>
                   Yes. The standard events endpoint sends to one destination. To
                   notify several project destinations in one operation, use the
-                  optional <code>POST /api/v1/events/fanout/</code> endpoint
+                  optional <code>POST /api/v2/events/fanout/</code> endpoint
                   with an Idempotency-Key. Each destination receives its own
                   signed, independently retried event and consumes one event
                   allowance unit. The incoming gateway can also route a verified
