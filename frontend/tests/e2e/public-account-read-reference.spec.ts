@@ -8,20 +8,16 @@ test("production reference documents read-only account destination and delivery 
     return route.abort();
   });
   await page.goto("/docs/reference");
-  // The project-key card documents the equivalent control-token operation.
-  for (const [id, title, path] of [
-    ["endpoints", "List endpoints", "destinations/"],
-    ["endpoints-id", "Endpoint details", "destinations/{destination_id}/"],
-    ["stats", "Delivery statistics", "delivery-stats/"],
+  // Management uses its own control token; data-plane metrics use a project key.
+  for (const [id, title, credential] of [
+    ["endpoint-get-control-v2-projects-project-id-destinations", "List destinations", "Control token"],
+    ["endpoint-get-control-v2-projects-project-id-destinations-destination-id", "Destination details", "Control token"],
+    ["endpoint-get-api-v2-stats", "Delivery statistics", "Project key"],
   ]) {
-    const card = page.locator(`details#endpoint-get-api-v1-${id}`);
+    const card = page.locator(`details#${id}`);
     const summary = card.locator("summary").filter({ hasText: title });
     await expect(summary).toBeVisible();
     await summary.click();
-    const description = card.locator(".endpoint-overview p");
-    await expect(description).toBeVisible();
-    await expect(description).toContainText(
-      `Control-token alternative: GET /control/v2/projects/{project_id}/${path} (workspace member`,
-    );
+    await expect(card.locator(".auth-badge")).toHaveText(credential);
   }
 });
