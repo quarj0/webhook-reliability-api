@@ -152,11 +152,59 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	}
 	exec(`UPDATE hookstride_data.events SET status='failed', recovery_replay_count=9,
 		recovery_policy=decode(repeat('11',32),'hex'), recovery_failed_at=clock_timestamp()-interval '1 minute',
+		recovery_replayed_at=clock_timestamp()-interval '30 seconds',
 		recovery_due_at=clock_timestamp()-interval '1 second' WHERE id=$1`, event)
 	exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, event)
 	exec(`INSERT INTO hookstride_data.delivery_attempts
 		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,failure_type,finished_at)
 		VALUES($1,1,503,'failed',0,0,'receiver_http',clock_timestamp()-interval '1 minute')`, event)
+
+	{
+		// Confirm that the repeated-event index supports the exact predicate and
+		// due/id ordering. Disable sequential/bitmap alternatives in this small
+		// disposable fixture to prove index compatibility independent of row counts.
+		planTx, err := admin.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer planTx.Rollback(ctx)
+		if _, err := planTx.Exec(ctx, "SET LOCAL enable_seqscan=off; SET LOCAL enable_bitmapscan=off", pgx.QueryExecModeSimpleProtocol); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := planTx.Query(ctx, `EXPLAIN (COSTS OFF)
+		SELECT e.id FROM hookstride_data.events e
+		WHERE e.project_id=$1 AND e.destination_id=$2 AND e.status='failed'
+		  AND e.replayed_from IS NULL AND e.recovery_policy=decode(repeat('11',32),'hex')
+		  AND e.recovery_due_at<=statement_timestamp()
+		  AND e.recovery_due_at>statement_timestamp()-interval '48 hours'
+		  AND e.recovery_failed_at>statement_timestamp()-interval '48 hours'
+		  AND e.recovery_failed_at<=e.recovery_due_at
+		  AND greatest(e.recovery_replay_count,(e.recovery_replayed_at IS NOT NULL)::integer)<10
+		ORDER BY e.recovery_due_at,e.id LIMIT 1`, tenant.project, dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for plan.Next() {
+			var line string
+			if err := plan.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, line)
+		}
+		plan.Close()
+		if err := plan.Err(); err != nil {
+			t.Fatal(err)
+		}
+		joined := strings.Join(lines, "\n")
+		if !strings.Contains(joined, "events_repeated_replay_due_idx") || strings.Contains(joined, "Sort") {
+			t.Fatalf("repeated due ordering must use the bounded candidate index: %s", joined)
+		}
+		if err := planTx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+	}
 
 	query := `SELECT hookstride_data.reserve_scheduled_replay($1,$2)`
 	if err := pinned.QueryRow(ctx, query, tenant.project, dest).Scan(new(bool)); !claimAuthoritySQLState(err, "42501") {

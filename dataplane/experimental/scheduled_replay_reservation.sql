@@ -2,6 +2,16 @@
 -- Exercise only in disposable DB until the trusted projector and caller are ready.
 BEGIN;
 
+-- The repeated-recovery scans cannot use the legacy one-shot recovery index,
+-- which excludes rows with recovery_replayed_at set. Keep this partial index
+-- limited to failed original events with scheduled state. The due-time bound
+-- and stable event-ID tie break support ordered LIMIT without sorting history.
+-- Installed only by the explicitly authorized staging installer.
+CREATE INDEX IF NOT EXISTS events_repeated_replay_due_idx
+    ON hookstride_data.events(project_id,destination_id,recovery_policy,recovery_due_at,id)
+    WHERE status='failed' AND replayed_from IS NULL
+      AND recovery_due_at IS NOT NULL AND recovery_failed_at IS NOT NULL;
+
 CREATE TABLE hookstride_data.scheduled_replay_projection (
     project_id uuid NOT NULL,
     destination_id uuid NOT NULL,
@@ -90,6 +100,7 @@ BEGIN
        AND e.recovery_policy = policy.policy
        AND e.created_at >= config.auto_replay_activated_at
        AND e.recovery_due_at <= checked_at
+       AND e.recovery_due_at > checked_at - interval '48 hours'
        AND e.recovery_failed_at > checked_at - interval '48 hours'
        AND e.recovery_failed_at <= e.recovery_due_at
        AND greatest(e.recovery_replay_count, (e.recovery_replayed_at IS NOT NULL)::integer) < policy.cap

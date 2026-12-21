@@ -24,6 +24,7 @@ AS $function$
         WHERE e.project_id = c.project_id AND e.destination_id = c.destination_id
           AND e.status = 'failed' AND e.replayed_from IS NULL AND e.recovery_policy = c.policy
           AND e.recovery_due_at <= statement_timestamp()
+          AND e.recovery_due_at > statement_timestamp() - interval '48 hours'
           AND e.recovery_failed_at > statement_timestamp() - interval '48 hours'
           AND e.recovery_failed_at <= e.recovery_due_at
           AND e.created_at >= live.auto_replay_activated_at
