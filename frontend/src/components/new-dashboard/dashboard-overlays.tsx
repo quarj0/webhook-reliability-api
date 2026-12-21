@@ -2,7 +2,7 @@
 // @ts-nocheck
 'use client';
 
-import { PlanUpgradeNotice } from "./plan-upgrade";
+import { PlanUpgradeNotice, usePlanRestriction } from "./plan-upgrade";
 import { sourceProviderDisplayName } from './native-source-catalog';
 import { ShieldAlert, X } from 'lucide-react';
 import { CompactSelect } from './compact-select';
@@ -29,6 +29,7 @@ export function DashboardOverlays({
   userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug, destinationCapacityFeature,
   setDeleteConfirmSlug,
 }) {
+  const automaticReplayLocked = usePlanRestriction("automatic_replay");
   return (
     <>
       {/* MODULAR SLIDE-OVER EVENT INSPECTOR DRAWER */}
@@ -235,10 +236,8 @@ export function DashboardOverlays({
               </label>
             )}
 
-            <PlanUpgradeNotice feature="automatic_replay" onBeforeBilling={() => setShowAddDestModal(false)} />
-
-            {/* Optional Auto-Replay Policy Opt-In */}
-            <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2.5">
+            {/* Replace a confirmed plan-locked control with its upgrade path. */}
+            {automaticReplayLocked ? <PlanUpgradeNotice feature="automatic_replay" onBeforeBilling={() => setShowAddDestModal(false)} /> : <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2.5">
               <div className="flex items-center justify-between">
                 <div>
                   <span className="font-medium text-zinc-100 block">
@@ -259,7 +258,7 @@ export function DashboardOverlays({
                   }`}
                 >
                   {live ? "Plan default" : !replayAccess.automatic
-                    ? "Flex / Team"
+                    ? "Unavailable"
                     : newDestAutoReplayEnabled
                       ? "Enabled"
                       : "Off"}
@@ -297,7 +296,7 @@ export function DashboardOverlays({
                     </select>
                   </div>
                 )}
-            </div>
+            </div>}
           </div>
         </DestinationRegistrationDialog>
       )}

@@ -3,7 +3,7 @@
 'use client';
 
 import { useState } from 'react';
-import { PlanUpgradeNotice, usePlanRestriction } from './plan-upgrade';
+import { PlanUpgradeNotice, usePlanRestriction, usePlanRestrictionResolver } from './plan-upgrade';
 import { DestinationMTLS } from './destination-mtls';
 import { SignedDestinationTest } from './signed-destination-test';
 import { PollingDestinationCard } from './polling-destination-card';
@@ -22,6 +22,7 @@ export function DestinationsSection({
 }) {
   const [policyDrafts, setPolicyDrafts] = useState({});
   const recoveryMetricsLocked = usePlanRestriction("advanced_recovery");
+  const isPlanRestricted = usePlanRestrictionResolver();
   const capacityFeature = isSandboxEnv && ["free","flex"].includes(currentPlan.id) && endpoints.length >= currentPlan.destinationLimit
     ? (currentPlan.id === "free" ? "destination_capacity" : "team_destination_capacity") : null;
   const sweepsLocked = usePlanRestriction("scheduled_replay", false);
@@ -98,6 +99,8 @@ export function DestinationsSection({
                         maxAttempts: 5,
                         windowHours: 24,
                       };
+                      const automaticReplayLocked = isPlanRestricted("automatic_replay", live ? autoPolicy.included : undefined);
+                      const scheduledReplayLocked = !automaticReplayLocked && sweepsLocked && live && autoPolicy.configurable;
                       const policyKey = activeProjectId + ":" + ep.id;
                       const policyDraft = live ? policyDrafts[policyKey] : undefined;
                       const selectedMode = policyDraft?.mode ?? autoPolicy.mode;
@@ -327,10 +330,10 @@ export function DestinationsSection({
                             </div>
                           </div>
 
-                          <PlanUpgradeNotice feature="advanced_recovery" />
+                          <PlanUpgradeNotice feature="advanced_recovery" showBillingLink={!automaticReplayLocked && !scheduledReplayLocked} />
 
-                          {/* Optional Per-Destination Auto-Replay Policy Strip */}
-                          <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          {/* Replace a confirmed plan-locked control with its upgrade path. */}
+                          {automaticReplayLocked ? <PlanUpgradeNotice feature="automatic_replay" included={live ? autoPolicy.included : undefined} /> : <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 text-xs">
                             <div className="flex items-center gap-2.5">
                               <button
                                 type="button"
@@ -365,7 +368,7 @@ export function DestinationsSection({
                                   ? ep.autoReplayAvailable ||
                                     autoPolicy.enabled
                                   : replayAccess.automatic)
-                                  ? (live && autoPolicy.included !== false ? "Auto-Replay: Unavailable" : "Auto-Replay: Flex / Team")
+                                  ? "Auto-Replay: Unavailable"
                                   : autoPolicy.enabled
                                     ? "Auto-Replay: Enabled"
                                     : "Auto-Replay: Off (Opt-in)"}
@@ -448,9 +451,8 @@ export function DestinationsSection({
                                 {live && policyDraft && <span className="text-amber-300" role="status">Unsaved policy: choose a permitted trigger and cap.</span>}
                               </div>
                             )}
-                          </div>
-                          <PlanUpgradeNotice feature="automatic_replay" included={live ? autoPolicy.included : undefined} />
-                          {sweepsLocked && live && autoPolicy.configurable && <PlanUpgradeNotice feature="scheduled_replay" included={false} />}
+                          </div> }
+                          {scheduledReplayLocked && <PlanUpgradeNotice feature="scheduled_replay" included={false} />}
                         </div>
                       );
                     })}

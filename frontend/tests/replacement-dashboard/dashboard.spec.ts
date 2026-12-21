@@ -373,8 +373,8 @@ test('free plan does not expose automatic or bulk replay capability', async ({pa
   await navigate(page,'Billing & Quota');
   await page.getByRole('button',{name:'Switch to Free',exact:true}).click();
   await navigate(page,'Destinations');
-  const auto=page.getByRole('button',{name:'Auto-Replay: Flex / Team'});
-  await expect(auto.first()).toBeDisabled();
+  await expect(page.getByRole('button',{name:/^Auto-Replay:/})).toHaveCount(0);
+  await expect(page.locator('[data-plan-upgrade="automatic_replay"]').first().getByRole('link',{name:'View upgrade options'})).toBeVisible();
   await navigate(page,'DLQ & Auto-Replay');
   await expect(page.getByRole('button',{name:/Bulk Replay All/})).toBeDisabled();
 });
