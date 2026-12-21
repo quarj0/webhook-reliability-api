@@ -23,7 +23,7 @@ refresh() {
     # A configured fleet history secret is not a grant in an unbound installation.
     # Scope the unset to this legacy idle check; no history keys are published.
     (
-        unset HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS
+        unset HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN
         python manage.py sync_go_project --enable-delivery --allow-idle
     )
 }

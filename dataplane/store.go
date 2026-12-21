@@ -45,6 +45,9 @@ type acceptance struct {
 	BulkReplay      bool
 	DestinationTest bool
 	WithDetail      bool
+	// Non-nil only for the distinct private dashboard route; never decoded
+	// from an ordinary public event acceptance request.
+	DashboardReplay *dashboardReplayScope
 }
 
 type postgresStore struct {
@@ -57,6 +60,9 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		return nil, false, errAuthorization
 	}
 	_, boundMTLS := boundMTLSFromContext(ctx)
+	if input.DashboardReplay != nil && (boundMTLS || input.DestinationTest || input.ReplayedFrom == "" || input.Key == "" || len(input.Deliveries) != 0 || input.WithDetail) {
+		return nil, false, errAuthorization
+	}
 	if !boundMTLS && input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
 		return s.acceptOne(ctx, key, input)
 	}
@@ -81,7 +87,10 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 			requiredScope = admissionBulkReplayScope
 		}
 	}
-	err = tx.QueryRow(ctx, `
+	if input.DashboardReplay != nil {
+		project, limit, err = lockedDashboardReplayScope(ctx, tx, key, *input.DashboardReplay, input.BulkReplay)
+	} else {
+		err = tx.QueryRow(ctx, `
 		SELECT p.id::text, p.monthly_limit,
 		       hookstride_data.key_scope_allowed(k.scopes, 'events:read')
 		FROM hookstride_data.projects p JOIN hookstride_data.api_keys k ON k.project_id = p.id
@@ -91,6 +100,7 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		  AND (p.config_expires_at IS NULL OR p.config_expires_at > transaction_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > transaction_timestamp())
 		FOR SHARE OF p, k`, key[:], requiredScope).Scan(&project, &limit, &canRead)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, errAuthorization
 	}
@@ -120,7 +130,7 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 
 	items := input.Deliveries
 	if input.ReplayedFrom != "" {
-		source, err := readReplaySource(ctx, tx, project, input.ReplayedFrom)
+		source, err := readReplaySource(ctx, tx, project, input.ReplayedFrom, input.DashboardReplay != nil && input.BulkReplay)
 		if err != nil {
 			return nil, false, err
 		}

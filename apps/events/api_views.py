@@ -20,7 +20,7 @@ from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
-from apps.events import go_history
+from apps.events import go_dashboard_replay, go_history
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from apps.webhooks.models import Event
 from apps.webhooks.serializers import (
@@ -259,12 +259,29 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
 
 
 class ProjectEventReplayView(ControlPlaneAuthenticatedView):
-    @extend_schema(request=None, responses={201: EventSerializer})
+    @extend_schema(request=go_dashboard_replay.ManualReplayInput, responses={200: dict, 201: dict})
     def post(self, request, project_id, event_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         if go_history.uses_go_history(project):
-            raise go_history.GoHistoryReadOnly
+            form = go_dashboard_replay.ManualReplayInput(data=request.data)
+            form.is_valid(raise_exception=True)
+            request_id = form.validated_data["request_id"]
+            with transaction.atomic():
+                project = go_dashboard_replay.locked_replay_project(request, project_id)
+                go_dashboard_replay.reserve_selection(
+                    project, request.user, request_id, [event_id], bulk=False,
+                )
+                try:
+                    code, receipt = go_dashboard_replay.replay(project, event_id, request_id)
+                except go_dashboard_replay.GoReplayUnavailable as exc:
+                    # Commit the pinned request selection even if Go accepted
+                    # the replay before the receipt was lost in transit.
+                    return Response({"detail": str(exc.detail)}, status=503,
+                                    headers={"Cache-Control": "private, no-store"})
+                return Response(
+                    receipt, status=code, headers={"Cache-Control": "private, no-store"},
+                )
         source = get_object_or_404(
             Event.objects.select_related("endpoint"),
             pk=event_id,
