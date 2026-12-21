@@ -68,6 +68,7 @@ from apps.ingress.forwarding_api import (
     LocalSessionPollView,
     LocalSessionRevokeView,
 )
+from apps.ingress.routing_preview import IncomingRoutingPreviewView
 from apps.security.account_erasure_api import (
     AccountErasureStartView,
 )
@@ -384,6 +385,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
         IncomingSourceSecretView.as_view(),
         name="control-incoming-source-secret",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/routing-preview/",
+        IncomingRoutingPreviewView.as_view(),
+        name="control-incoming-routing-preview",
     ),
     path(
         "projects/<uuid:project_id>/incoming/condition-routes/",

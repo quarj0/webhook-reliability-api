@@ -32,6 +32,7 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-incoming-registration-keys",
         "control-incoming-registration-revoke",
         "control-incoming-route-conditions",
+        "control-incoming-routing-preview",
         "control-incoming-routes",
         "control-incoming-source-detail",
         "control-incoming-source-secret",

@@ -73,6 +73,10 @@ func (a api) routes() http.Handler {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+		if a.managedSources != nil {
+			mux.HandleFunc("POST /api/v1/inbound-sources/{source}/routing-preview/{$}",
+				bounded(make(chan struct{}, 2), a.inboundRoutingPreview))
+		}
 	}
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
