@@ -51,6 +51,9 @@ test("docs workbench is local, safe, and does not replace canonical guides", asy
     await expect(page.locator(`#${anchor}`)).toHaveCount(1);
   }
   await expect(page.locator("#legacy")).toHaveCount(0);
+  const signingFormula = page.locator('#webhook-security pre[aria-label="Legacy signing formula"]');
+  await expect(signingFormula).toHaveCSS("overflow-x", "auto");
+  expect(await signingFormula.evaluate((element) => element.getBoundingClientRect().right)).toBeLessThanOrEqual(390);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   expect(externalRequests.filter((url) => /api\.(hookstride\.com|hookstride-dev\.com)/.test(url))).toEqual([]);
 });

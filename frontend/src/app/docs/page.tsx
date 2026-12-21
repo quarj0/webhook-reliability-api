@@ -414,7 +414,7 @@ export default async function DocsPage() {
             Send events with a project API key (<code className="font-mono text-orange-300">whrk_...</code>).
             Administrative <code className="font-mono text-orange-300">/control/v2/</code> routes use a separate short-lived control token. Owners and administrators must complete MFA before receiving privileged credentials.
           </p>
-          <div id="api-key-scopes" className="overflow-x-auto rounded-xl border border-zinc-800/90 bg-[#111113] scroll-mt-24">
+          <div id="api-key-scopes" className="min-w-0 max-w-full overflow-x-auto rounded-xl border border-zinc-800/90 bg-[#111113] scroll-mt-24">
             <p className="px-3 py-2 text-xs text-zinc-400">Full project access is the standard key mode. The scope catalog alone does not enable it; use restricted keys only when the connected backend explicitly advertises support. Project keys never grant account or workspace administration.</p>
             <table className="min-w-full divide-y divide-zinc-800/80 text-left text-xs">
               <thead className="bg-[#0c0c0e] font-mono text-[10px] uppercase text-zinc-500">
@@ -752,13 +752,13 @@ export default async function DocsPage() {
             Signing &amp; automatic retries
           </h2>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="space-y-2 rounded-xl border border-zinc-800/90 bg-[#111113] p-5">
+            <div className="min-w-0 space-y-2 rounded-xl border border-zinc-800/90 bg-[#111113] p-5">
               <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
                 <ShieldCheck className="h-4 w-4 text-emerald-400" />
                 Verify every payload
               </div>
               <p className="text-xs leading-relaxed text-zinc-400">For legacy HMAC deliveries, use the exact raw body and the X-Webhook-Timestamp and X-Webhook-Signature headers. Compare in constant time, check timestamp tolerance, and deduplicate by webhook ID. Standard Webhooks uses a separate signature format.</p>
-              <pre className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 font-mono text-[11px] text-orange-300">
+              <pre className="max-w-full overflow-x-auto rounded-lg border border-zinc-800 bg-[#09090b] p-3 font-mono text-[11px] text-orange-300" tabIndex={0} aria-label="Legacy signing formula">
                 <code>v1 = HMAC_SHA256(secret, timestamp + &quot;.&quot; + raw_body)</code>
               </pre>
             </div>
