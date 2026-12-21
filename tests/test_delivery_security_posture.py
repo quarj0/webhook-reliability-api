@@ -26,9 +26,13 @@ class DeliverySecurityPostureTests(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username="posture-user@example.com")
         self.account = Account.objects.create(name="Posture owner", slug="posture-owner")
-        self.membership = AccountMembership.objects.create(account=self.account, user=user, role="viewer")
+        self.membership = AccountMembership.objects.create(
+            account=self.account, user=user, role="viewer"
+        )
         self.token, token = ControlToken.issue(
-            user=user, name="Dashboard session", expires_at=timezone.now() + timedelta(hours=1),
+            user=user,
+            name="Dashboard session",
+            expires_at=timezone.now() + timedelta(hours=1),
             mfa_verified=True,
         )
         self.client = APIClient()
@@ -39,15 +43,23 @@ class DeliverySecurityPostureTests(TestCase):
         with patch("apps.events.go_history._read") as read:
             result = self.client.get(path(self.project))
             self.assertEqual(result.status_code, 200, result.data)
-            self.assertEqual(result.data, {
-                "project_id": str(self.project.pk), "environment": "production",
-                "policy_version": 1, "public_destination_policy": "required",
-                "diagnostic_redaction_policy": "required", "runtime_verification": "not_attested",
-                "observed_at": None,
-            })
+            self.assertEqual(
+                result.data,
+                {
+                    "project_id": str(self.project.pk),
+                    "environment": "production",
+                    "policy_version": 1,
+                    "public_destination_policy": "required",
+                    "diagnostic_redaction_policy": "required",
+                    "runtime_verification": "not_attested",
+                    "observed_at": None,
+                },
+            )
             self.assertEqual(result["Cache-Control"], "private, no-store")
             self.assertEqual(self.client.post(path(self.project), {}).status_code, 405)
-            self.assertEqual(self.client.get(path(self.project) + "?project=other").status_code, 400)
+            self.assertEqual(
+                self.client.get(path(self.project) + "?project=other").status_code, 400
+            )
             read.assert_not_called()
 
     def test_exact_project_role_membership_and_testing_scope(self):
@@ -78,8 +90,10 @@ class DeliverySecurityPostureTests(TestCase):
         self.project.django_admission_epoch = uuid4()
         self.project.save(update_fields=["django_admission_epoch"])
         receipt = {
-            "project": str(self.project.pk), "environment": "production",
-            "runtime_verification": "recent_worker_observation", "observed_at": timezone.now().isoformat(),
+            "project": str(self.project.pk),
+            "environment": "production",
+            "runtime_verification": "recent_worker_observation",
+            "observed_at": timezone.now().isoformat(),
         }
         with patch("apps.events.go_history._read", return_value=receipt) as read:
             result = self.client.get(path(self.project))
@@ -87,9 +101,14 @@ class DeliverySecurityPostureTests(TestCase):
             self.assertEqual(result.data["runtime_verification"], "recent_worker_observation")
             self.assertEqual(result.data["observed_at"], receipt["observed_at"])
             read.assert_called_once_with(
-                self.project, "delivery-security/", {"handoff": str(self.project.django_admission_epoch)},
+                self.project,
+                "delivery-security/",
+                {"handoff": str(self.project.django_admission_epoch)},
             )
-            self.assertEqual(self.project.django_admission_epoch, Project.objects.get(pk=self.project.pk).django_admission_epoch)
+            self.assertEqual(
+                self.project.django_admission_epoch,
+                Project.objects.get(pk=self.project.pk).django_admission_epoch,
+            )
         malformed = [
             {**receipt, "project": str(uuid4())},
             {**receipt, "environment": "testing"},
@@ -117,7 +136,9 @@ class DeliverySecurityPostureTests(TestCase):
 def test_signed_saml_delivery_security_is_workspace_scoped(configured, tmp_path):
     _, _, own, other, *_ = configured
     client, acs, payload = saml_fixture._start_and_sign(configured, tmp_path)
-    accepted = client.post(acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True)
+    accepted = client.post(
+        acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True
+    )
     assert accepted.status_code == 302
     challenge = parse_qs(urlsplit(accepted["Location"]).fragment)["challenge"][0]
     completed = saml_fixture._complete(client, challenge)

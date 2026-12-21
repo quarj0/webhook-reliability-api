@@ -43,9 +43,11 @@ def _recent_observation(project):
         return None
     try:
         value = go_history._read(
-            project, "delivery-security/", {"handoff": str(project.django_admission_epoch)},
+            project,
+            "delivery-security/",
+            {"handoff": str(project.django_admission_epoch)},
         )
-    except (go_history.GoHistoryUnavailable, ValidationError):
+    except go_history.GoHistoryUnavailable, ValidationError:
         return None
     if (
         not isinstance(value, dict)
@@ -60,11 +62,14 @@ def _recent_observation(project):
         observed = parse_datetime(value["observed_at"])
         now = timezone.now()
         if (
-            observed is None or timezone.is_naive(observed)
-            or not now - timedelta(minutes=15, seconds=30) <= observed <= now + timedelta(seconds=30)
+            observed is None
+            or timezone.is_naive(observed)
+            or not now - timedelta(minutes=15, seconds=30)
+            <= observed
+            <= now + timedelta(seconds=30)
         ):
             return None
-    except (TypeError, ValueError, OverflowError):
+    except TypeError, ValueError, OverflowError:
         return None
     return observed.isoformat()
 
@@ -84,12 +89,15 @@ class ProjectDeliverySecurityPostureView(ControlPlaneAuthenticatedView):
         # Required safety policies apply to all plans. An observation denotes
         # one recent ordinary HTTP attempt from a worker that passed the
         # route isolation preflight, not a fleet-wide audit or mTLS proof.
-        return Response({
-            "project_id": str(project.pk),
-            "environment": "production",
-            "policy_version": 1,
-            "public_destination_policy": "required",
-            "diagnostic_redaction_policy": "required",
-            "runtime_verification": "recent_worker_observation" if observed else "not_attested",
-            "observed_at": observed,
-        }, headers={"Cache-Control": "private, no-store"})
+        return Response(
+            {
+                "project_id": str(project.pk),
+                "environment": "production",
+                "policy_version": 1,
+                "public_destination_policy": "required",
+                "diagnostic_redaction_policy": "required",
+                "runtime_verification": "recent_worker_observation" if observed else "not_attested",
+                "observed_at": observed,
+            },
+            headers={"Cache-Control": "private, no-store"},
+        )
