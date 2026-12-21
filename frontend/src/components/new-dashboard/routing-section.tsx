@@ -4,13 +4,15 @@
 
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
+import { LiveRoutingPanel } from './live-routing-panel';
 
 export function RoutingSection({
-  live, sources, endpoints, connections, setConnections, scope,
+  live, sources, endpoints, connections, setConnections, scope, projectId, onRouteChange,
   transformInputJson, setTransformInputJson, transformEnvelopeMode,
   setTransformEnvelopeMode, transformTopicRename, setTransformTopicRename,
   transformedOutputPreview,
 }) {
+  if (live) return <LiveRoutingPanel key={scope} projectId={projectId} showPreview onChanged={onRouteChange}/>;
   return (
                   <div className="space-y-4">
                     <ConnectionsSection
