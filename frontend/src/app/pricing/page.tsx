@@ -97,24 +97,22 @@ const TIERS = [
 
 const BILLING_FAQS = [
   {
-    q: "How do fan-out and incoming events count toward quota?",
-    a: "New outbound events and manual replays count as one event each; outbound fan-out counts once per destination. The incoming gateway counts each distinct accepted notification once regardless of matching routes. Automatic retries and idempotent duplicates do not incur extra charges.",
+    q: "How are event units counted?",
+    a: "Each outbound destination uses one event unit, including when an event fans out to multiple destinations. A manual replay also uses one unit per destination. A distinct accepted incoming notification uses one unit, regardless of how many routes match.",
+  },
+  {
+    q: "Are retries and duplicates billed again?",
+    a: "Automatic retries and idempotent duplicate submissions do not use extra event units. Manual replays use one unit per destination.",
   },
   {
     q: "What happens when my allowance runs out?",
-    a: "Hookstride does not bill surprise postpaid overages. New intake pauses when your allowance is exhausted unless eligible prepaid Flex credits remain on the workspace.",
-  },
-  {
-    q: "Why do I see USD list prices if checkout is in GHS?",
-    a: "USD figures are shown for side-by-side comparison with other webhook providers. Card settlement happens in GHS, so your bank's FX spread and fees can differ slightly from display estimates.",
+    a: "New intake pauses when the workspace allowance is exhausted unless eligible prepaid Flex credits remain. Hookstride does not bill surprise postpaid overages.",
   },
 ];
 
 export default function HookstridePricingPage() {
   const [baseEvents, setBaseEvents] = useState(180_000);
   const [fanOutTargets, setFanOutTargets] = useState(2);
-  const [fxRate, setFxRate] = useState(15.8); // Editable reference rate for preview only
-
   const estimate = useMemo(() => {
     const billableEvents = Math.max(0, baseEvents) * Math.max(1, fanOutTargets);
     const flexBundles = Math.max(1, Math.ceil(billableEvents / FLEX_BUNDLE_EVENTS));
@@ -156,10 +154,6 @@ export default function HookstridePricingPage() {
             Start with 50,000 free events every month, top up non-expiring Flex
             credits when spikes hit, or commit to a 30-day Team allowance.
           </p>
-          <div className="rounded-lg border border-zinc-800 bg-[#111113] px-3.5 py-2.5 text-xs text-zinc-400">
-            <strong className="text-zinc-200">Currency note:</strong> All payments settle in
-            GHS at checkout. 
-          </div>
         </section>
 
         {/* 3-Tier Matrix */}
@@ -251,8 +245,12 @@ export default function HookstridePricingPage() {
                   Monthly Event &amp; Fan-Out Estimator
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Model outbound fan-out multipliers before choosing Flex bundles
-                  or a Team period.
+                  Estimate usage against Flex bundles or a Team period. Billing
+                  is based on billable events and destination fan-out.
+                </p>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Automatic retries and idempotent duplicate submissions do not
+                  use extra event units.
                 </p>
               </div>
             </div>
@@ -261,7 +259,7 @@ export default function HookstridePricingPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <label className="space-y-2 text-xs">
               <div className="flex justify-between">
                 <span className="text-zinc-400">Base events / month</span>
@@ -296,24 +294,6 @@ export default function HookstridePricingPage() {
               />
             </label>
 
-            <label className="space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-zinc-400">Preview GHS / USD rate</span>
-                <span className="font-mono text-zinc-100">
-                  {fxRate.toFixed(2)} GHS
-                </span>
-              </div>
-              <input
-                type="number"
-                min={1}
-                step={0.1}
-                value={fxRate}
-                onChange={(e) =>
-                  setFxRate(Math.max(1, Number(e.target.value) || 1))
-                }
-                className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-100"
-              />
-            </label>
           </div>
 
           <div className="grid grid-cols-1 gap-4 border-t border-zinc-800/80 pt-5 sm:grid-cols-3">
@@ -337,8 +317,7 @@ export default function HookstridePricingPage() {
                 ${estimate.flexUsd.toFixed(2)} USD
               </div>
               <p className="mt-1 font-mono text-[11px] text-zinc-500">
-                {estimate.flexBundles} × 25k • ~
-                {(estimate.flexUsd * fxRate).toFixed(0)} GHS est.
+                {estimate.flexBundles} × 25k event credits
               </p>
             </div>
 
@@ -350,8 +329,7 @@ export default function HookstridePricingPage() {
                 ${estimate.teamUsd.toFixed(2)} USD
               </div>
               <p className="mt-1 font-mono text-[11px] text-zinc-500">
-                {estimate.teamPeriods} period(s) • ~
-                {(estimate.teamUsd * fxRate).toFixed(0)} GHS est.
+                {estimate.teamPeriods} 30-day period(s)
               </p>
             </div>
           </div>
@@ -361,7 +339,7 @@ export default function HookstridePricingPage() {
         <section className="space-y-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
             <ShieldCheck className="h-4 w-4 text-orange-400" />
-            <span>Metering &amp; Settlement Rules</span>
+            <span>How event billing works</span>
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {BILLING_FAQS.map((item) => (
