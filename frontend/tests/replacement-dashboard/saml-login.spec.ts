@@ -6,7 +6,7 @@ test("enterprise login preserves passwordless sign-in and starts only an exact c
   expect((await request.get("/api/control/workspaces/11111111-1111-1111-1111-111111111111/saml")).status()).toBe(401);
   await page.goto("/login");
   await expect(page.getByRole("button", { name: "Send sign-in code" })).toBeVisible();
-  await page.getByRole("link", { name: "Continue with enterprise SSO" }).click();
+  await page.getByRole("link", { name: "Continue with SAML SSO" }).click();
   await expect(page.getByRole("heading", { name: "Enterprise SSO" })).toBeVisible();
   expect((await request.get("/api/auth/saml/start?domain=employee%40example.com")).status()).toBe(400);
   expect((await request.get("/api/control/workspaces/11111111-1111-1111-1111-111111111111/saml/domain")).status()).toBe(401);

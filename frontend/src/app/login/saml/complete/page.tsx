@@ -1,5 +1,7 @@
 "use client";
 
+import "../../hs-auth.css";
+
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -47,32 +49,36 @@ export default function SAMLCompletePage() {
   }
 
   return (
-    <div className="auth-page">
-      <div className="auth-header"><Link href="/" className="auth-brand">Hookstride</Link>
-        <ThemeToggle className="auth-theme-toggle" /></div>
-      <main className="auth-layout">
-        <section className="auth-intro">
-          <div className="eyebrow">SECURE WORKSPACE ACCESS</div>
-          <h1>Verify your <em>sign-in.</em></h1>
-          <p>Your organization has authenticated you. Hookstride also requires your existing authenticator.</p>
+    <div className="hs-auth-shell">
+      <header className="hs-auth-topbar"><Link href="/" className="hs-auth-brand">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/mark.svg" alt="" width={30} height={30} className="h-[30px] w-[30px] rounded-lg" />
+          <span>Hookstride<span className="text-[#ff8b65]">.</span></span>
+        </Link>
+        <ThemeToggle className="hs-auth-theme-toggle" /></header>
+      <main className="hs-auth-grid">
+        <section className="hs-auth-intro">
+          <div className="hs-auth-kicker">SECURE WORKSPACE ACCESS</div>
+          <h1 className="hs-auth-title">Verify your <em>sign-in.</em></h1>
+          <p className="hs-auth-copy">Your organization has authenticated you. Hookstride also requires your existing authenticator.</p>
         </section>
-        <section className="auth-card">
+        <section className="hs-auth-panel">
           <h2>Authenticator verification</h2>
           {ready ? (
-            <form className="auth-form" onSubmit={submit}>
-              <div className="field">
-              <label htmlFor="mfa-code">Authenticator or recovery code</label>
-              <input id="mfa-code" autoComplete="one-time-code" type="text" value={code}
+            <form className="hs-auth-form" onSubmit={submit}>
+              <div className="hs-auth-field">
+              <label className="hs-auth-label" htmlFor="mfa-code">Authenticator or recovery code</label>
+              <input className="hs-auth-input" id="mfa-code" autoComplete="one-time-code" type="text" value={code}
                 onChange={e => setCode(e.target.value)} required minLength={6} maxLength={32} />
               </div>
-              {error && <p role="alert">{error}</p>}
-              <button className="primary-action" type="submit" disabled={busy}>
-                {busy ? "Verifying…" : "Verify and continue"} <span>→</span>
+              {error && <p role="alert" className="hs-auth-alert">{error}</p>}
+              <button className="hs-auth-submit" type="submit" disabled={busy}>
+                {busy ? "Verifying…" : "Verify and continue"} <span aria-hidden="true">→</span>
               </button>
             </form>
-          ) : <p>SSO verification has expired. Please start again.</p>}
-          <Link className="auth-switch" href="/login/saml">Restart SSO sign-in</Link>
-          <p className="auth-switch">
+          ) : <p className="hs-auth-sub">SSO verification has expired. Please start again.</p>}
+          <div className="hs-auth-meta"><Link href="/login/saml">Restart SSO sign-in</Link></div>
+          <p className="hs-auth-legal">
             Lost your authenticator and recovery codes?{" "}
             <Link href="/support?topic=account#send-message">Get account recovery help</Link>.
             Support requires independent identity review. Email or SSO sign-in alone cannot reset MFA.
