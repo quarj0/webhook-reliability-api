@@ -4,10 +4,12 @@
 
 import { managedSourceSetup, MANAGED_SOURCE_OPTIONS } from "@/lib/native-source-setup";
 import { useState, useEffect, useCallback } from "react";
+import { destinationObservationDisplay } from "@/lib/destination-observability";
 import { ApiKeysSection } from "./api-keys-section";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
 import { LiveInspector } from "./live-inspector";
+import { displaySourceMetric } from "@/lib/source-inventory-metrics";
 
 const root = "/api/dashboard/live";
 const blankAccount = Object.freeze({ fullName: "Account", email: "", id: "" });
@@ -625,7 +627,8 @@ export function useLiveResources(enabled, projectId) {
         status: src.is_active ? "Active" : "Paused",
         verification: "—",
         deduplication: null,
-        accepted24h: "—",
+        accepted24h: displaySourceMetric(src.accepted_24h),
+        connectedDestinations: displaySourceMetric(src.connected_destinations),
         routing: src.routing,
       }));
       const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
@@ -633,15 +636,8 @@ export function useLiveResources(enabled, projectId) {
         name: ep.name,
         url: ep.url,
         status: ep.is_active ? "Active" : "Paused",
-        successRate: "—",
-        avgLatency: "—",
-        rateLimit: "—",
-        concurrency: "—",
-        circuitState: "—",
-        queueDepth: "—",
-        oldestPending: "—",
+        ...destinationObservationDisplay(ep.observation, ep.id),
         secret: "",
-        events24h: "—",
         lastDelivery: "—",
         subscribedTypes: [],
         autoReplayAvailable: ep.auto_replay_available === true,

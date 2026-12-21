@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { SignedDestinationTest } from './signed-destination-test';
 import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
+import { formatSuccessLatency, formatQueueDepth } from '@/lib/destination-observability';
 
 export function DestinationsSection({
   triggerToast, currentPlan, endpoints, canDestination, setShowAddDestModal,
@@ -193,8 +194,9 @@ export function DestinationsSection({
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
                                 Success / Latency
                               </span>
-                              <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {ep.successRate}% • {ep.avgLatency}ms
+                              <span className="font-mono text-zinc-200 mt-0.5 block"
+                                title={live ? "Terminal delivery success and mean receiver response over the retained 24-hour cohort" : undefined}>
+                                {formatSuccessLatency(ep.successRate, ep.avgLatency)}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
@@ -210,7 +212,7 @@ export function DestinationsSection({
                                 Queue / Oldest Age
                               </span>
                               <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {ep.queueDepth} queued • {ep.oldestPending}
+                                {formatQueueDepth(ep.queueDepth)} • {ep.oldestPending}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
