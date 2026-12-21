@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { AuthenticatorSettings } from "@/components/authenticator-settings";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+import { DashboardMfaEnrollment } from "./dashboard-mfa-enrollment";
 import { accountSecurityRequest } from "./account-security-request";
 
 type Status = { enabled: boolean; can_enable?: boolean; can_disable: boolean; can_rotate?: boolean };
@@ -16,6 +17,8 @@ export function LiveAccountMfa({ onSessionChanged }: { onSessionChanged?: () => 
   const [version, setVersion] = useState(0);
   const [error, setError] = useState("");
   const [rotating, setRotating] = useState(false);
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrollmentCodes, setEnrollmentCodes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [factor, setFactor] = useState("");
   const [rotationError, setRotationError] = useState("");
@@ -77,9 +80,28 @@ export function LiveAccountMfa({ onSessionChanged }: { onSessionChanged?: () => 
           {status.enabled ? "Enabled" : "Disabled"}
         </span>
       </div>
-      {!rotating && (status.enabled ? status.can_disable === true : status.can_enable === true) &&
+      {!rotating && status.enabled && status.can_disable === true &&
         <AuthenticatorSettings dashboard enabled={status.enabled} canDisable={status.can_disable === true}
           onUpdated={() => {setNotice("Two-step verification is off."); refresh(); onSessionChanged?.();}} />}
+      {!status.enabled && status.can_enable === true && (
+        <button type="button" onClick={()=>{setNotice("");setEnrolling(true);}}
+          className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300">
+          Turn on two-step verification
+        </button>
+      )}
+      {enrolling && <DashboardMfaEnrollment onCancel={()=>setEnrolling(false)} onCompleted={nextCodes=>{
+        setEnrolling(false);
+        if (nextCodes.length) setEnrollmentCodes(nextCodes);
+        else {
+          setNotice("Two-step verification was enabled, but no recovery codes were returned. Check your settings before signing out.");
+          refresh();onSessionChanged?.();
+        }
+      }} />}
+      {enrollmentCodes.length > 0 && <OneTimeSecretModal secret={enrollmentCodes.join("\n")} title="Save your recovery codes"
+        description="These single-use codes are shown only once. Save them before continuing."
+        copyLabel="Copy codes" onDone={()=>{
+          setEnrollmentCodes([]);setNotice("Two-step verification is enabled.");refresh();onSessionChanged?.();
+        }} />}
       {!status.enabled && status.can_enable !== true &&
         <p className="text-zinc-400">Authenticator setup is unavailable on this server.</p>}
       {status.enabled && status.can_rotate === true && !rotating && (
