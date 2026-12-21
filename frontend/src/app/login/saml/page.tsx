@@ -1,17 +1,27 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, Suspense, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { emailCompanyDomain } from "@/lib/saml-domain";
 import { ThemeToggle } from "@/components/theme-toggle";
 
 export default function SAMLLoginPage() {
-  const [workspace, setWorkspace] = useState("");
+  return <Suspense fallback={null}><SAMLLoginForm /></Suspense>;
+}
+
+function SAMLLoginForm() {
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState("");
+  const unavailable = useSearchParams().get("unavailable") === "1";
+  const message = error || (unavailable ? "Enterprise SSO is unavailable for this domain. Contact your administrator or use regular sign in." : "");
   function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(workspace)) return;
+    const domain = emailCompanyDomain(email);
+    if (!domain) { setError("Enter your company email address."); return; }
     // Top-level navigation allows the server's fixed cross-origin IdP redirect
     // without weakening the site's form-action CSP.
-    window.location.assign(new URL("/api/auth/saml/start?workspace=" + encodeURIComponent(workspace), window.location.origin).href);
+    window.location.assign(new URL("/api/auth/saml/start?domain=" + encodeURIComponent(domain), window.location.origin).href);
   }
   return (
     <div className="auth-page">
@@ -27,14 +37,13 @@ export default function SAMLLoginPage() {
         </section>
         <section className="auth-card">
           <h2>Enterprise SSO</h2>
-          <p>Enter the workspace ID from your organization's Hookstride administrator.</p>
+          <p>Enter your work email. Only its company domain is sent to find your organization's identity provider.</p>
+          {message && <p role="alert">{message}</p>}
           <form onSubmit={start} className="auth-form">
             <div className="field">
-              <label htmlFor="workspace">Workspace ID</label>
-            <input id="workspace" name="workspace" type="text" required autoComplete="off" value={workspace}
-              onChange={event => setWorkspace(event.target.value)}
-              pattern="[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}"
-              maxLength={36} />
+              <label htmlFor="company-email">Work email</label>
+              <input id="company-email" type="email" required autoComplete="email" value={email}
+                onChange={event => { setEmail(event.target.value); setError(""); }} maxLength={320} />
             </div>
             <button className="primary-action" type="submit">Continue with SSO <span>→</span></button>
           </form>
