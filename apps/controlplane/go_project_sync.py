@@ -28,6 +28,7 @@ class IntakeConfiguration:
     limit: int | None = 0
     keys: tuple[tuple[bytes, datetime | None], ...] = ()
     destinations: tuple[tuple[UUID, str], ...] = ()
+    polling_destinations: tuple[tuple[UUID, str], ...] = ()
     delivery: tuple[tuple[UUID, bytes], ...] = ()
     delivery_replay_policies: dict[UUID, bytes] = field(default_factory=dict)
     inbound: tuple[tuple[UUID, bytes], ...] = ()
@@ -130,12 +131,19 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         return IntakeConfiguration(
             disabled_reason="Scoped API keys require cross-stack authorization.",
         )
+    polling_destinations = tuple(
+        destinations.filter(transport=Endpoint.Transport.POLLING).values_list("id", "name")
+    )
+    if polling_destinations and not fleet:
+        return IntakeConfiguration(disabled_reason="Polling requires a commissioned fleet.")
+    destinations = destinations.filter(transport=Endpoint.Transport.HTTP)
     destination_names = tuple(destinations.values_list("id", "name"))
     if delivery_key is None:
         return IntakeConfiguration(
             limit=limit,
             keys=active_keys,
             destinations=destination_names,
+            polling_destinations=polling_destinations,
             environment=project.environment,
             key_scopes=key_scopes,
         )
@@ -203,6 +211,7 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         limit=limit,
         keys=active_keys,
         destinations=destination_names,
+        polling_destinations=polling_destinations,
         delivery=delivery,
         delivery_replay_policies=replay_policies,
         inbound=inbound,
@@ -345,11 +354,13 @@ def sync_destinations(cursor, project_id, destinations):
         """INSERT INTO hookstride_data.destinations (project_id, id, name, active)
            SELECT %s, id, name, true FROM unnest(%s::uuid[], %s::text[]) AS d(id, name)
            ON CONFLICT (project_id, id) DO UPDATE SET active = true, name = EXCLUDED.name
-           WHERE NOT destinations.active OR destinations.name IS DISTINCT FROM EXCLUDED.name""",
+           WHERE destinations.transport = 'http'
+             AND (NOT destinations.active OR destinations.name IS DISTINCT FROM EXCLUDED.name)""",
         (project_id, ids, names),
     )
     cursor.execute(
         """UPDATE hookstride_data.destinations SET active = false
-           WHERE project_id = %s AND active AND NOT (id = ANY(%s::uuid[]))""",
+           WHERE project_id = %s AND transport = 'http' AND active
+             AND NOT (id = ANY(%s::uuid[]))""",
         (project_id, ids),
     )

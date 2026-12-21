@@ -29,7 +29,9 @@ BEGIN
     PERFORM 1 FROM hookstride_data.projects p
     JOIN hookstride_data.destinations d ON d.project_id=p.id
     WHERE p.id=target_project AND p.active AND p.environment='production'
-        AND p.polling_admission_epoch IS NOT NULL
+        -- Revocation, inventory and confirmed deletion must still work on a
+        -- paused stream; new consumer/credential issuance never can.
+        AND (NOT need_active OR p.polling_admission_epoch IS NOT NULL)
         AND p.config_expires_at > clock_timestamp()
         AND d.id=target_destination AND d.transport='polling'
         AND (NOT need_active OR d.active)
@@ -60,6 +62,19 @@ BEGIN
                 'acknowledged_position',c.acknowledged_position::text,
                 'delivered_position',c.delivered_position::text,
                 'retained_backlog',(s.next_position-1-GREATEST(c.acknowledged_position,s.retained_from-1))::text,
+                'lag',(s.next_position-1-c.acknowledged_position)::text,
+                'oldest_unacknowledged_age_seconds',(
+                    SELECT GREATEST(0,EXTRACT(epoch FROM statement_timestamp()-e.created_at))::bigint
+                    FROM hookstride_data.polling_items i
+                    JOIN hookstride_data.events e ON (e.project_id,e.destination_id,e.id)=
+                        (i.project_id,i.destination_id,i.event_id)
+                    LEFT JOIN hookstride_data.polling_group_leases l
+                      ON (l.project_id,l.destination_id,l.consumer_id,l.position)=
+                         (i.project_id,i.destination_id,c.id,i.position)
+                    WHERE i.project_id=c.project_id AND i.destination_id=c.destination_id
+                      AND i.position>c.acknowledged_position AND l.acknowledged_at IS NULL
+                    ORDER BY i.position LIMIT 1
+                ),
                 'retention_gap',c.acknowledged_position<s.retained_from-1,
                 'created_at',c.created_at,'last_fetch_at',c.last_fetch_at,'last_ack_at',c.last_ack_at)
                 ORDER BY c.name,c.id)

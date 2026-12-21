@@ -87,12 +87,28 @@ func verifyPollingMixedTransportAdmissionAndRetention(t *testing.T) {
 	fanoutBody := `{"deliveries":[{"endpoint":"` + pull + `","event_type":"poll.fixture","payload":{"seq":2}},{"endpoint":"` + tenant.endpoints[0] + `","event_type":"poll.fixture","payload":{"seq":2}}]}`
 	send("/api/v2/events/fanout/", tenant.key, "fanout", fanoutBody, http.StatusCreated)
 	send("/api/v2/events/fanout/", tenant.key, "fanout", fanoutBody, http.StatusOK)
-	source := inboundSource{ID: tenant.endpoints[1], Project: tenant.project, Provider: "custom"}
-	body := []byte(`{"type":"poll.fixture","seq":3}`)
-	msg := inboundMessage{Key: "inbound", Type: "poll.fixture", Body: body, Fingerprint: sha256.Sum256(body), Destinations: []string{pull, tenant.endpoints[0]}}
+	erp := "erp"
+	source := inboundSource{ID: tenant.endpoints[1], Project: tenant.project, Provider: "custom", Routes: []inboundRoute{
+		{Pattern: "poll.*", Destination: pull, Conditions: []routeCondition{{Path: []string{"group"}, Operator: "equals", Value: &erp}}},
+		{Pattern: "poll.*", Destination: tenant.endpoints[0]},
+	}, Transforms: map[string][]payloadField{pull: {{From: "seq", To: "seq"}, {From: "group", To: "target"}}}}
+	body := []byte(`{"type":"poll.fixture","id":"inbound","seq":3,"group":"erp","private":"omit"}`)
+	msg, err := parseInbound(source, body)
+	if err != nil || len(msg.Destinations) != 2 {
+		t.Fatalf("mixed conditional route: %+v %v", msg, err)
+	}
+	denied, err := parseInbound(source, []byte(`{"type":"poll.fixture","id":"other","seq":3,"group":"different"}`))
+	if err != nil || len(denied.Destinations) != 1 || denied.Destinations[0] != tenant.endpoints[0] {
+		t.Fatalf("conditional polling route bypassed: %+v %v", denied, err)
+	}
 	accepted, err := store.acceptInbound(ctx, source, msg)
 	if err != nil || accepted.Routed != 2 {
 		t.Fatalf("inbound mixed route: %+v %v", accepted, err)
+	}
+	source.Transforms[pull] = []payloadField{{From: "private", To: "changed"}}
+	msg, err = parseInbound(source, body)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if duplicate, err := store.acceptInbound(ctx, source, msg); err != nil || !duplicate.Duplicate {
 		t.Fatalf("inbound duplicate: %+v %v", duplicate, err)
@@ -124,6 +140,15 @@ func verifyPollingMixedTransportAdmissionAndRetention(t *testing.T) {
 		if json.Unmarshal(event.Payload, &data) != nil || data["seq"] != float64(i+1) {
 			t.Fatalf("unexpected payload %s", event.Payload)
 		}
+		if i == 2 && (len(data) != 2 || data["target"] != "erp") {
+			t.Fatalf("transformed polling payload not isolated/stable: %s", event.Payload)
+		}
+	}
+	var original json.RawMessage
+	if err := pool.QueryRow(ctx, `SELECT e.payload FROM hookstride_data.events e
+        WHERE e.project_id=$1 AND e.destination_id=$2 AND e.source_id=$3`,
+		tenant.project, tenant.endpoints[0], source.ID).Scan(&original); err != nil || !strings.Contains(string(original), `"private": "omit"`) {
+		t.Fatalf("HTTP route's original payload lost: %s %v", original, err)
 	}
 	var pgErr *pgconn.PgError
 	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination) VALUES($1,$2,$3)`, received[0].ID, tenant.project, pull); !errors.As(err, &pgErr) || pgErr.Code != "23514" {

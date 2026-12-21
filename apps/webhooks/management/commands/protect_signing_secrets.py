@@ -66,7 +66,9 @@ class Command(BaseCommand):
         if options["execute"] and settings.WEBHOOK_SIGNING_WRITE_MODE != "encrypted":
             raise CommandError("Upgrade every reader and enable encrypted writes before backfill.")
         alias = options["database"]
-        query = Endpoint.objects.using(alias).order_by("pk")
+        query = Endpoint.objects.using(alias).filter(
+            transport=Endpoint.Transport.HTTP,
+        ).order_by("pk")
         if options["project"]:
             try:
                 query = query.filter(project_id=uuid.UUID(options["project"]))

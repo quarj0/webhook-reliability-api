@@ -77,7 +77,9 @@ class EndpointListCreateView(ListCreateAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return Endpoint.objects.filter(project=self.request.auth.project)
+        return Endpoint.objects.filter(
+            project=self.request.auth.project, transport=Endpoint.Transport.HTTP,
+        )
 
     def get_serializer_class(self):
         if self.request.method == "POST":
@@ -95,7 +97,9 @@ class EndpointDetailView(RetrieveUpdateAPIView):
     http_method_names = ["get", "patch", "head", "options"]
 
     def get_queryset(self):
-        return Endpoint.objects.filter(project=self.request.auth.project)
+        return Endpoint.objects.filter(
+            project=self.request.auth.project, transport=Endpoint.Transport.HTTP,
+        )
 
 
 class EndpointRotateSecretView(APIView):
@@ -106,7 +110,7 @@ class EndpointRotateSecretView(APIView):
         endpoint = get_object_or_404(
             Endpoint,
             id=id,
-            project=request.auth.project,
+            project=request.auth.project, transport=Endpoint.Transport.HTTP,
         )
         endpoint.signing_secret = generate_signing_secret(endpoint.signing_protocol)
         endpoint.save(update_fields=["signing_secret", "updated_at"])

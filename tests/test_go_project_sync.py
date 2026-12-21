@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -96,6 +97,31 @@ def test_source_scope_and_eligibility(staging_project):
     usage.delete()
     ProjectSubscription.objects.create(project=project, plan_code="flex", provider="direct")
     assert read_configuration(project.id).disabled_reason
+
+
+@pytest.mark.django_db(transaction=True)
+def test_polling_configuration_keeps_http_sealing_disjoint(staging_project):
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires a transactional disposable PostgreSQL schema.")
+    project, foreign = staging_project(), staging_project()
+    Project.objects.filter(pk__in=[project.pk, foreign.pk]).update(django_admission_epoch=uuid4())
+    project.refresh_from_db()
+    foreign.refresh_from_db()
+    http = Endpoint.objects.create(project=project, url="https://example.com", name="push")
+    polling = Endpoint.objects.create(
+        project=project, url="", name="pull", transport=Endpoint.Transport.POLLING,
+        auto_replay_epoch=None, auto_replay_preference=False,
+    )
+    Endpoint.objects.create(
+        project=foreign, url="", name="foreign", transport=Endpoint.Transport.POLLING,
+        auto_replay_epoch=None, auto_replay_preference=False,
+    )
+    config = read_locked_configuration(project.pk, b"x" * 32, None, fleet=True)
+    assert config.disabled_reason is None
+    assert config.destinations == ((http.pk, http.name),)
+    assert config.polling_destinations == ((polling.pk, polling.name),)
+    assert [key for key, _ in config.delivery] == [http.pk]
+    assert read_locked_configuration(project.pk, None, None).disabled_reason
 
 
 @pytest.mark.parametrize("fleet", [False, True])

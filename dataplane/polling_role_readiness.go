@@ -132,3 +132,20 @@ func (p *pollingEndpoint) acknowledgePoll(ctx context.Context, digest [32]byte, 
 	}
 	return p.store.acknowledgePoll(ctx, digest, target, position)
 }
+
+// Periodic receipt refresh uses only the distinct verified polling login.
+// A lost or over-granted role cannot fake readiness; the receipt expires.
+func maintainPollingRuntimeReceipt(ctx context.Context, pool *pgxpool.Pool, targetID string) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
+			pollingRuntimeReady(deadline, pool, targetID)
+			cancel()
+		}
+	}
+}

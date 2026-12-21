@@ -22,6 +22,11 @@ from apps.destinations.capabilities import (
     go_destination_payload_available,
 )
 from apps.destinations.go_test import go_destination_test_available
+from apps.destinations.polling_destinations import (
+    create_polling_destination,
+    polling_destination_capability,
+    update_polling_destination,
+)
 from apps.destinations.reachability import require_reachable_destination
 from apps.events.go_history import uses_go_history
 from apps.ingress.models import EndpointDeliveryContract
@@ -83,6 +88,13 @@ class DestinationListView(ControlPlaneAuthenticatedView):
         )
         if project.django_admission_epoch and settings.WEBHOOK_SIGNING_WRITE_MODE == "encrypted":
             response["X-Hookstride-Standard-Webhooks"] = "1"
+        if request.path.startswith("/control/v2/") and member.role in {
+            AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN,
+            AccountMembership.Role.DEVELOPER,
+        }:
+            polling_limit = polling_destination_capability(project)
+            if polling_limit:
+                response["X-Hookstride-Polling-Consumer-Group-Limit"] = str(polling_limit)
         capacity = destination_capacity(project)
         if capacity is not None:
             response["X-Hookstride-Active-Destination-Count"] = str(capacity[0])
@@ -95,6 +107,15 @@ class DestinationListView(ControlPlaneAuthenticatedView):
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
+        if request.data.get("transport") == Endpoint.Transport.POLLING:
+            destination = create_polling_destination(request, project_id)
+            # Consumer inventory follows the trusted asynchronous projection.
+            # No HTTP secret, fake credential or provisional group is exposed.
+            return Response(
+                {"destination": EndpointSerializer(destination).data},
+                status=status.HTTP_201_CREATED,
+                headers={"Cache-Control": "private, no-store"},
+            )
         serializer = DestinationProvisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         if "delivery_contract" in serializer.validated_data and not (
@@ -137,6 +158,9 @@ class DestinationDetailView(ControlPlaneAuthenticatedView):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        if endpoint.transport == Endpoint.Transport.POLLING:
+            destination = update_polling_destination(request, project_id, destination_id)
+            return Response(EndpointSerializer(destination).data)
         serializer = EndpointSerializer(endpoint, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         new_url = serializer.validated_data.get("url")
@@ -155,6 +179,11 @@ class DestinationDetailView(ControlPlaneAuthenticatedView):
             pk=destination_id,
             project=project,
         )
+        if endpoint.transport == Endpoint.Transport.POLLING:
+            return Response(
+                {"detail": "Pause this polling stream to preserve consumer offsets and history."},
+                status=status.HTTP_409_CONFLICT,
+            )
         try:
             endpoint.delete()
         except ProtectedError:
@@ -175,7 +204,9 @@ class DestinationRotateSecretView(ControlPlaneAuthenticatedView):
     def post(self, request, project_id, destination_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        endpoint = get_object_or_404(
+            Endpoint, pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
+        )
         endpoint.signing_secret = generate_signing_secret(endpoint.signing_protocol)
         endpoint.save(update_fields=["signing_secret", "updated_at"])
         return Response(
@@ -194,7 +225,9 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
         project, _ = get_project_membership(request.user, project_id)
         if uses_go_history(project) and not go_destination_payload_available(project):
             raise Http404
-        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        endpoint = get_object_or_404(
+            Endpoint, pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
+        )
         contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
         if contract:
             return Response(EndpointDeliveryContractSerializer(contract).data)
@@ -220,7 +253,7 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
             pk=destination_id,
-            project=project,
+            project=project, transport=Endpoint.Transport.HTTP,
         )
         contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
         serializer = EndpointDeliveryContractSerializer(
