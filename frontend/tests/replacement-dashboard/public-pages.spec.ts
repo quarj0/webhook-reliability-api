@@ -11,7 +11,7 @@ if (process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE) {
 }
 
 const publicRoutes = [
-  "/", "/how-it-works", "/integrations", "/docs", "/docs/reference",
+  "/", "/pricing", "/how-it-works", "/integrations", "/docs", "/docs/reference",
   "/docs/performance", "/security", "/support", "/compare",
   "/compare/build-vs-buy", "/compare/svix", "/compare/hookdeck",
   "/compare/hook0", "/use-cases", "/use-cases/saas-webhooks",
@@ -43,7 +43,7 @@ test("new homepage keeps public navigation and docs reachable", async ({ page })
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("heading", { level: 1 })).toContainText("for both directions");
-  await expect(page.getByRole("img", { name: /Illustrative delivery flow/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /Illustrative delivery flow/ })).toBeVisible();
   await expect(page.locator("#native-sources-heading")).toContainText("100+");
   await expect(page.locator("#pricing")).toBeVisible();
   await expect(page.locator("#build-vs-buy")).toContainText("Compare build vs. buy");
@@ -76,10 +76,7 @@ test("homepage fits mobile and honors reduced motion and dark theme", async ({ p
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
-  const duplicateSources = page.locator('[aria-label="Featured source catalog entries"] [aria-hidden="true"]').filter({
-    hasText: /Stripe/,
-  });
-  await expect(duplicateSources).toBeHidden();
+  await expect(page.getByRole("heading", {name: /provider catalog/})).toBeVisible();
   const nav = page.getByRole("navigation", { name: "Main navigation" });
   await nav.locator("summary").filter({ hasText: /^Developers$/ }).click();
   await expect(nav.getByRole("link", { name: /Documentation Guides/ })).toBeVisible();

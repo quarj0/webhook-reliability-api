@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
+import { DocsWorkbench } from "@/components/docs-workbench";
 import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
@@ -133,6 +134,9 @@ export default async function DocsPage() {
                 aria-label="Copy base URL"
               ><DocsCopyGlyph /></button>
             </div>
+          </section>
+          <section className="doc-section" aria-label="Interactive examples">
+            <DocsWorkbench baseUrl={baseUrl} />
           </section>
           <section className="doc-section" id="concepts">
             <SectionHead kicker="BEFORE YOU BUILD" title="What is Hookstride?">
@@ -1057,6 +1061,7 @@ export default async function DocsPage() {
               <p>Availability is source-specific. API integrations must first check the selected source advertises advanced_conditions: true and confirm the returned saved conditions before submitting events. If the capability is absent or false, use the supported routing options.</p>
               <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-routes">Routing API example →</a>
             </div>
+            <div id="destination-payload-format" aria-hidden="true" />
             <div className="info-card" id="payload-transformation">
               <h3>Choose a destination payload format</h3>
               <p>Where supported, open your project’s Destinations, select a destination, then open Delivery settings.</p>
