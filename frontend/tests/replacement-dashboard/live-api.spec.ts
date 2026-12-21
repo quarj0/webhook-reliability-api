@@ -239,7 +239,7 @@ test('live destination controls persist only accepted backend changes and displa
       }
       return route.fulfill({status:400,json:{detail:'Unknown action'}});
     }
-    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,standardWebhooks:true}}});
+    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true,standardWebhooks:true}}});
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
@@ -259,7 +259,44 @@ test('live destination controls persist only accepted backend changes and displa
   await page.getByTitle('Toggle Secret Visibility').click();
   await expect(copy).toBeDisabled();
   await expect(page.getByRole('heading',{name:'Live Receiver',exact:true})).toBeVisible();
+  const deliveryKey = 'whrk_' + 'a'.repeat(16) + '_' + 'b'.repeat(43);
+  const testId = '4d444444-4444-4444-4444-444444444444';
+  const requests: Record<string,unknown>[] = [];
+  await page.route('**/api/projects/'+projectId+'/destinations/'+destinationId+'/go-test',async route=>{
+    const request=route.request();
+    expect(request.headers()['x-hookstride-delivery-key']).toBe(deliveryKey);
+    const body=request.postDataJSON();
+    expect(Object.keys(body)).toEqual(['request_id']);
+    requests.push(body);
+    if(requests.length===1) return route.fulfill({status:503,json:{detail:'Confirmation unavailable'}});
+    return route.fulfill({status:202,json:{id:testId}});
+  });
+  await page.getByRole('button',{name:'Test',exact:true}).click();
+  const testDialog=page.getByRole('dialog',{name:'Send signed test event'});
+  await testDialog.getByLabel('Project delivery API key').fill(deliveryKey);
+  await testDialog.getByRole('button',{name:'Send signed test'}).click();
+  await expect(testDialog.getByRole('alert')).toContainText('Retry this same test');
+  await expect(testDialog.getByLabel('Project delivery API key')).toHaveValue('');
+  await testDialog.getByRole('button',{name:'Cancel'}).click();
+  const navigation=page.locator('nav');
+  await navigation.getByRole('button',{name:/Delivery Inspector/}).click();
+  await expect(testDialog).toHaveCount(0);
+  await navigation.getByRole('button',{name:/Destinations/}).click();
+  await page.getByRole('button',{name:'Test',exact:true}).click();
+  await testDialog.getByLabel('Project delivery API key').fill(deliveryKey);
+  await testDialog.getByRole('button',{name:'Send signed test'}).click();
+  await expect(testDialog.getByRole('status')).toContainText('Signed test accepted for delivery');
+  await expect(testDialog.getByRole('status')).toContainText(testId);
+  expect(requests[0].request_id).toBe(requests[1].request_id);
+  await testDialog.getByRole('button',{name:'Done'}).click();
+  await page.getByRole('button',{name:'Test',exact:true}).click();
+  await testDialog.getByLabel('Project delivery API key').fill(deliveryKey);
+  await testDialog.getByRole('button',{name:'Send signed test'}).click();
+  await expect(testDialog.getByRole('status')).toContainText('Signed test accepted for delivery');
+  expect(requests[2].request_id).not.toBe(requests[1].request_id);
+  await testDialog.getByRole('button',{name:'Done'}).click();
   await page.getByRole('button',{name:'Pause',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Test',exact:true})).toBeDisabled();
   await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Resume',exact:true}).click();
   await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
@@ -860,4 +897,47 @@ test('authenticator routes reject anonymous access and cross-origin rotation', a
   });
   expect(write.status()).toBe(403);
   expect(write.headers()['cache-control']).toContain('no-store');
+});
+
+test('delivery throughput uses all four exact ranges with real stacked outcomes', async ({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const windows = {'1h':[600,6],'24h':[14400,6],'7d':[86400,7],'30d':[432000,6]} as const;
+  const requested:string[]=[];
+  let denyLong=false;
+  await page.route('**/api/dashboard/live**',async route=>{
+    const url=new URL(route.request().url());
+    const section=url.searchParams.get('section');
+    if(section==='throughput'){
+      const window=url.searchParams.get('window') as keyof typeof windows;
+      expect(url.searchParams.get('project')).toBe(projectId);
+      requested.push(window);
+      if(window==='30d'&&denyLong)return route.fulfill({status:403,json:{detail:'This time range is unavailable on your current plan.'}});
+      const [seconds,size]=windows[window];
+      const end=Date.parse('2026-12-17T12:00:00Z'), start=end-seconds*1000*size;
+      return route.fulfill({json:{project:projectId,window,start:new Date(start).toISOString(),end:new Date(end).toISOString(),
+        buckets:Array.from({length:size},(_,i)=>({start:new Date(start+i*seconds*1000).toISOString(),delivered:i+1,retried:i+10,failed:i+20}))}});
+    }
+    if(section)return route.fulfill({json:{usage:{allowance:{effective_plan:'team'}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  const card=page.getByRole('heading',{name:'Delivery Throughput & Retry Outcomes'}).locator('../..').locator('..');
+  for(const [range,expected] of [['24h',6],['1h',6],['7d',7],['30d',6]] as const){
+    await card.getByRole('button',{name:range,exact:true}).click();
+    await expect(card.getByRole('button',{name:range,exact:true})).toHaveAttribute('aria-pressed','true');
+    await expect.poll(()=>requested.at(-1)).toBe(range);
+    await expect(card.locator('[title^="Retried:"]')).toHaveCount(expected);
+    await expect(card.getByTitle('Retried: 10',{exact:true})).toBeVisible();
+  }
+  await card.getByRole('button',{name:'1h',exact:true}).click();
+  await expect.poll(()=>requested.at(-1)).toBe('1h');
+  denyLong=true;
+  await card.getByRole('button',{name:'30d',exact:true}).click();
+  await expect(card.getByText('This time range is unavailable on your current plan.')).toBeVisible();
+  await expect(card.locator('[title^="Retried:"]')).toHaveCount(0);
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Delivery Throughput & Retry Outcomes'})).toBeVisible();
+  const before=requested.length;
+  await page.getByRole('button',{name:'7d',exact:true}).click();
+  expect(requested.length).toBe(before);
 });

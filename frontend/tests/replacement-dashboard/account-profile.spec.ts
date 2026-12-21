@@ -11,5 +11,6 @@ test('account profile preserves only verified backend metadata and is backward c
   expect(accountProfileDisplay(accountProfile({ ...base, date_joined: 'invalid', authentication_method: 'linked_google' }))).toEqual({ authProvider: 'Unknown', createdAt: '—' });
   expect(accountProfileDisplay(accountProfile({ ...base, date_joined: '2026-08-14T12:15:00Z', authentication_method: 'email_code' }))).toEqual({ authProvider: 'Email code', createdAt: '2026-08-14' });
   expect(accountProfileDisplay(accountProfile({ ...base, date_joined: '2026-08-14T12:15:00Z', authentication_method: 'password' })).authProvider).toBe('Password');
+  expect(accountProfileDisplay(accountProfile({ ...base, authentication_method: 'saml' })).authProvider).toBe('SAML SSO');
   expect(accountProfile(null)).toBeNull();
 });

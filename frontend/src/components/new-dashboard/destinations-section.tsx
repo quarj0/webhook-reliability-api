@@ -2,8 +2,11 @@
 // @ts-nocheck
 'use client';
 
+import { useState } from 'react';
+import { SignedDestinationTest } from './signed-destination-test';
 import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
+import { formatSuccessLatency, formatQueueDepth } from '@/lib/destination-observability';
 
 export function DestinationsSection({
   triggerToast, currentPlan, endpoints, canDestination, setShowAddDestModal,
@@ -12,7 +15,10 @@ export function DestinationsSection({
   handleToggleEndpoint, handleSimulateRecovery, live, revealedSecrets,
   setLiveSecrets, activeProjectId, setRevealedSecrets,
   handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
+  testRequestIds,
 }) {
+  const [testDestination, setTestDestination] = useState(null);
+  const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
   return (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -132,9 +138,16 @@ export function DestinationsSection({
                               </button>
                               <button
                                 disabled={
-                                  ep.status === "Paused" || !isSandboxEnv
+                                  ep.status === "Paused" || (live ? !canDestination("test") : !isSandboxEnv)
                                 }
                                 onClick={() => {
+                                  if (live) {
+                                    if (!canDestination("test")) return;
+                                    const key = `${activeProjectId}:${ep.id}`;
+                                    if (!testRequestIds.current.has(key)) testRequestIds.current.set(key, crypto.randomUUID());
+                                    setTestDestination({ ...ep, projectId: activeProjectId, requestId: testRequestIds.current.get(key) });
+                                    return;
+                                  }
                                   setTestDestId(ep.id);
                                   setTestEventType("webhook.test");
                                   setActiveNav("test-studio");
@@ -181,8 +194,9 @@ export function DestinationsSection({
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
                                 Success / Latency
                               </span>
-                              <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {ep.successRate}% • {ep.avgLatency}ms
+                              <span className="font-mono text-zinc-200 mt-0.5 block"
+                                title={live ? "Terminal delivery success and mean receiver response over the retained 24-hour cohort" : undefined}>
+                                {formatSuccessLatency(ep.successRate, ep.avgLatency)}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
@@ -198,7 +212,7 @@ export function DestinationsSection({
                                 Queue / Oldest Age
                               </span>
                               <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {ep.queueDepth} queued • {ep.oldestPending}
+                                {formatQueueDepth(ep.queueDepth)} • {ep.oldestPending}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
@@ -371,6 +385,16 @@ export function DestinationsSection({
                       );
                     })}
                   </div>
+                  {live && testDestination && testKey && testDestination.projectId === activeProjectId && canDestination("test") &&
+                    endpoints.some(ep => ep.id === testDestination.id && ep.status !== "Paused") && (
+                    <SignedDestinationTest key={testKey} projectId={testDestination.projectId}
+                      destinationId={testDestination.id} destinationName={testDestination.name}
+                      requestId={testDestination.requestId}
+                      onAccepted={() => {
+                        if (testRequestIds.current.get(testKey) === testDestination.requestId) testRequestIds.current.delete(testKey);
+                      }}
+                      onClose={() => setTestDestination(null)} />
+                  )}
                 </div>
   );
 }

@@ -2,6 +2,7 @@
 // @ts-nocheck
 "use client";
 
+import { useRef } from "react";
 import { CheckCircle2, FolderKanban, LogOut, Menu, Plus, Search, Send, X } from "lucide-react";
 import { LogoutButton } from "../logout-button";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
@@ -27,6 +28,9 @@ import { DashboardOverlays } from "./dashboard-overlays";
 type DashboardViewProps = { dashboard: Record<string, unknown> };
 
 export function DashboardView({ dashboard }: DashboardViewProps) {
+  // A paid delivery can be accepted even when its HTTP confirmation is lost.
+  // Keep the pending identity above the section that is unmounted by navigation.
+  const destinationTestRequestIds = useRef(new Map<string, string>());
   const {
     sourceCatalog,
     previewProviders,
@@ -89,6 +93,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleExportLogs,
     navSections,
     trafficSeries,
+    trafficStatus,
     maxTrafficVal,
     showNoProjectEmptyState,
     liveInventory,
@@ -568,6 +573,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     timeWindow={timeWindow}
                     setTimeWindow={setTimeWindow}
                     trafficSeries={trafficSeries}
+                    trafficStatus={trafficStatus}
                     maxTrafficVal={maxTrafficVal}
                     endpoints={endpoints}
                     events={envScopedEvents}
@@ -703,6 +709,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Destination inventory and replay policies */}
                 {!showNoProjectEmptyState && activeNav === "destinations" && (
                   <DestinationsSection
+                    testRequestIds={destinationTestRequestIds}
                     copyToClipboard={copyToClipboard}
                     copiedId={copiedId}
                     triggerToast={triggerToast}
