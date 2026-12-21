@@ -19,6 +19,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from monitor import secure_origin
 
 EVENT_TYPE = "hookstride.synthetic.delivery"
+USER_AGENT = "Hookstride-Synthetic-Probe/1"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -48,7 +49,10 @@ def go_response(response):
 
 def go_is_running(opener, origin):
     try:
-        request = Request(origin.removesuffix("/go") + "/api/v2/health/")
+        request = Request(
+            origin.removesuffix("/go") + "/api/v2/health/",
+            headers={"User-Agent": USER_AGENT},
+        )
         with opener.open(request, timeout=5) as response:
             if response.status == 200 and go_response(response):
                 return json.loads(response.read(2048)).get("runtime") == "go"
@@ -58,7 +62,10 @@ def go_is_running(opener, origin):
 
 
 def reconcile_go_event(opener, origin, headers, event_id, destination, probe_id=None):
-    request = Request(origin.removesuffix("/go") + f"/api/v2/events/{event_id}/", headers=headers)
+    request = Request(
+        origin.removesuffix("/go") + f"/api/v2/events/{event_id}/",
+        headers={**headers, "User-Agent": USER_AGENT},
+    )
     try:
         with opener.open(request, timeout=5) as response:
             item = json.loads(response.read(4096))
@@ -112,7 +119,7 @@ def send_and_verify(
     payload = {"probe_id": probe_id, "synthetic": True}
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": "Hookstride-Synthetic-Probe/1",
+        "User-Agent": USER_AGENT,
     }
     if inbound_source is None:
         endpoint = "/api/v2/events/"
@@ -206,7 +213,7 @@ def send_and_verify(
             receiver_origin + "/receipts/" + probe_id,
             headers={
                 "Authorization": "Bearer " + read_token,
-                "User-Agent": "Hookstride-Synthetic-Probe/1",
+                "User-Agent": USER_AGENT,
             },
         )
         try:
