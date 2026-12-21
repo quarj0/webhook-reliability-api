@@ -107,7 +107,7 @@ def _complete(client, challenge):
     )
 
 
-def test_signed_saml_login_and_scope(configured, tmp_path):
+def test_signed_saml_login_and_scope(configured, tmp_path, settings):
     workspace, second, own, other, owner, _, _, manager, binding = configured
     client, acs, payload = _start_and_sign(configured, tmp_path)
     # The same signed response and RelayState alone are insufficient.
@@ -159,6 +159,27 @@ def test_signed_saml_login_and_scope(configured, tmp_path):
     assert client.get("/control/v2/projects/").status_code == 200
     assert client.get(f"/control/v2/projects/{own.id}/").status_code == 200
     assert client.get(f"/control/v2/projects/{other.id}/").status_code == 403
+    # Lifecycle belongs to the authenticated SAML workspace and exact source.
+    from apps.ingress.models import IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
+    source = IncomingSource.objects.create(
+        project=own, name="Owned source", provider="custom", signing_secret="fixture-secret",
+    )
+    foreign = IncomingSource.objects.create(
+        project=other, name="Foreign source", provider="custom", signing_secret="fixture-secret",
+    )
+    own_lifecycle = f"/control/v2/projects/{own.id}/incoming/sources/{source.id}/lifecycle/"
+    cross_source = f"/control/v2/projects/{own.id}/incoming/sources/{foreign.id}/lifecycle/"
+    cross_project = f"/control/v2/projects/{other.id}/incoming/sources/{foreign.id}/lifecycle/"
+    assert client.get(own_lifecycle).status_code == 200
+    assert client.patch(own_lifecycle, {"is_active": False}, format="json").status_code == 200
+    assert client.get(cross_source).status_code == 404
+    assert client.get(cross_project).status_code == 403
+    assert client.patch(cross_project, {"is_active": False}, format="json").status_code == 403
+    foreign.refresh_from_db()
+    assert foreign.is_active
     assert (
         client.post(
             "/control/v2/projects/",

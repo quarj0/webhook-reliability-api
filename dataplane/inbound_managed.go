@@ -22,7 +22,7 @@ type managedInboundSources struct {
 }
 
 // Keep the rollout set narrower than the public verifier registry.
-var managedNativeSetupProviders = []string{"checkout", "sumsub"}
+var managedNativeSetupProviders = []string{"checkout", "sumsub", "standard_webhooks"}
 
 func (s *managedInboundSources) nativeSetupHeader() string {
 	if s.previewProject != "" {

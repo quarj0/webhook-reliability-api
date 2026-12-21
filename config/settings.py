@@ -363,6 +363,7 @@ SPECTACULAR_SETTINGS = {
             *_legacy_ingress_provider_choices,
             ("checkout", "Checkout.com"),
             ("sumsub", "Sumsub"),
+            ("standard_webhooks", "Standard Webhooks"),
             ("gitbucket", "GitBucket"),
             ("medusa_cloud", "Medusa Cloud"),
         ],

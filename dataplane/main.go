@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-probe-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-mtls-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-probe-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
@@ -43,7 +43,7 @@ func main() {
 			log.Fatal(err)
 		}
 		return
-	case "serve", "serve-public-ingress", "init-schema", "deliver-synthetic", "deliver-project":
+	case "serve", "serve-public-ingress", "serve-mtls-ingress", "init-schema", "deliver-synthetic", "deliver-project":
 	default:
 		log.Fatal(usage)
 	}
@@ -55,6 +55,11 @@ func main() {
 	defer stop()
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+
+	if os.Args[1] == "serve-mtls-ingress" {
+		runInboundMTLSIngress(ctx, startup, dsn)
+		return
+	}
 
 	if os.Args[1] == "deliver-synthetic" {
 		runSyntheticWorker(ctx, startup, dsn)
@@ -190,6 +195,8 @@ func main() {
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:               admission,
+			inboundVolumeReader:     postgresStore{metrics},
+			sourceStateReader:       postgresStore{metrics},
 			destinationHealthReader: postgresStore{metrics},
 			recoveryNoticeReader:    postgresStore{metrics},
 			ready: func(ctx context.Context) error {
