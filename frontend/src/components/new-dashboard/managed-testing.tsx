@@ -267,7 +267,7 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
       </div> :
       nav === "projects" ? <ProjectEditor key={state.workspace?.account_id} state={state}/> :
       state.project && state.workspace ? <TestingResourceExperience key={state.project.id}
-        workspace={state.workspace.account_id} project={state.project.id} nav={nav}
+        workspace={state.workspace.account_id} project={state.project.id} role={state.project.role} nav={nav}
         fallback={["overview", "logs", "test-studio"].includes(nav) ?
           <Simulations key={state.project.id} workspace={state.workspace.account_id}
             project={state.project} studio={nav === "test-studio"}/> :

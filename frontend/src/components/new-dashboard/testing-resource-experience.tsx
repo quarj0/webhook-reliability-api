@@ -1,8 +1,9 @@
 "use client";
 
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from "react";
-import {inventory as readInventory,eventResult,receipt as readReceipt,resource as readResource,record,type Inventory,type Kind,type Resource,type Receipt,type Preview} from "@/lib/testing-resources";
+import {inventory as readInventory,eventResult,receipt as readReceipt,resource as readResource,record,recoveryPolicy,recoveryResult,type Inventory,type Kind,type Resource,type Receipt,type Preview,type Outcome,type RecoveryPolicy,type RecoveryKind} from "@/lib/testing-resources";
 import {liveRequest} from "./live-dashboard-api";
+import {PlanUpgradeNotice,PlanUpgradeProvider} from "./plan-upgrade";
 
 const api="/api/dashboard/testing/resources";
 const card="rounded-xl bg-[#111113] border border-zinc-800/90 p-4 sm:p-5 space-y-3";
@@ -130,8 +131,61 @@ function ResourcePanel({scope,kind,inv,refresh}:{scope:Scope;kind:Kind;inv:Inven
   </section>;
 }
 
-function TestingEvents({scope,inv,nav}:{scope:Scope;inv:Inventory;nav:string}){
+function RecoveryPanel({scope,outcome,receipt,policy,rows,refresh}:{scope:Scope;outcome:Outcome;receipt:Receipt;policy:RecoveryPolicy;rows:Receipt[];refresh:()=>void}){
+  const state=outcome.recovery!;
+  const storage="hookstride.dashboard.testing.pending-recovery."+scope.workspace+"."+scope.project+"."+outcome.id;
+  const [kind,setKind]=useState<RecoveryKind>(state.status==="simulated_retrying"?"retry":"manual");
+  const [status,setStatus]=useState(200),[evidence,setEvidence]=useState("");
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+  const requestId=useRef(""),pending=useRef(false),alive=useRef(true);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const autoUsed=receipt.deliveries.flatMap(d=>d.recovery?.attempts??[]).filter(a=>a.kind.startsWith("auto_")).length;
+  const last=state.attempts.at(-1)?.submitted_at??receipt.submitted_at;
+  const proofs=rows.filter(r=>r.id!==receipt.id&&Date.parse(r.submitted_at)>Date.parse(last))
+    .flatMap(r=>r.deliveries.filter(d=>d.destination_id===outcome.destination_id&&d.http_status<300&&
+      (d.recovery?.status??d.status)==="simulated_delivered").map(d=>({id:d.id,when:r.submitted_at})));
+  const actions:{kind:RecoveryKind;label:string}[]=[];
+  if(state.status==="simulated_retrying")actions.push({kind:"retry",label:"Simulate next retry"});
+  if(state.status==="simulated_failed"){
+    if(state.manual_count<policy.max_manual)actions.push({kind:"manual",label:"Rehearse manual replay"});
+    if(autoUsed<policy.max_auto_per_event&&policy.auto_triggers.includes("successful_delivery")&&proofs.length)
+      actions.push({kind:"auto_recovery",label:"Rehearse automatic recovery"});
+    if(autoUsed<policy.max_auto_per_event&&policy.auto_triggers.includes("scheduled_sweeps"))
+      actions.push({kind:"auto_sweep",label:"Rehearse scheduled sweep"});
+  }
+  const selected=actions.find(a=>a.kind===kind)?.kind??actions[0]?.kind;
+  async function run(event:FormEvent){
+    event.preventDefault();if(!selected||pending.current||Date.parse(receipt.expires_at)<=Date.now())return;
+    pending.current=true;setBusy(true);setNotice("");
+    if(!requestId.current){try{requestId.current=sessionStorage.getItem(storage)??"";}catch{}requestId.current||=crypto.randomUUID();try{sessionStorage.setItem(storage,requestId.current);}catch{}}
+    try{
+      const response=await mutate(scope,{action:"recover",id:outcome.id,fields:{kind:selected,request_id:requestId.current,http_status:status,...(selected==="auto_recovery"?{recovery_evidence:evidence}:{})}});
+      const result=recoveryResult(response,scope.project,outcome.id);
+      if(!result||result.expires_at!==receipt.expires_at)throw Error("Unconfirmed");
+      if(!alive.current)return;
+      requestId.current="";try{sessionStorage.removeItem(storage);}catch{}
+      setNotice("Rehearsal recorded. No payload was resent and no network delivery took place.");refresh();
+    }catch(error){if(alive.current&&!unauthorized(error))setNotice("Rehearsal unconfirmed. Retry the same request or explicitly start a new rehearsal.");}
+    finally{pending.current=false;if(alive.current)setBusy(false);}
+  }
+  return <div className="space-y-2 border-t border-zinc-800 pt-2">
+    <p className="text-xs">Latest simulated outcome: {state.status.replace("simulated_","")} · HTTP {state.latest_http_status}</p>
+    <p className="text-xs text-zinc-400">Retries {state.retry_count}/{policy.max_retries} · manual rehearsals {state.manual_count}/{policy.max_manual} · automatic rehearsals {autoUsed}/{policy.max_auto_per_event} per event.</p>
+    {state.attempts.map(attempt=><p key={attempt.id} className="text-xs text-zinc-400">{attempt.kind.replace("_"," ")} · HTTP {attempt.http_status} · {new Date(attempt.submitted_at).toLocaleString()}</p>)}
+    {selected&&<form className="space-y-2" onSubmit={run}>
+      <label className="block text-xs">Recovery rehearsal<select className={input} value={selected} onChange={e=>setKind(e.target.value as RecoveryKind)} disabled={busy}>{actions.map(a=><option key={a.kind} value={a.kind}>{a.label}</option>)}</select></label>
+      {selected==="auto_recovery"&&<label className="block text-xs">Later successful simulated delivery<select required className={input} value={evidence} onChange={e=>setEvidence(e.target.value)} disabled={busy}><option value="">Select proof</option>{proofs.map(p=><option key={p.id} value={p.id}>{new Date(p.when).toLocaleString()} · {p.id}</option>)}</select></label>}
+      <label className="block text-xs">Synthetic HTTP response<select className={input} value={status} onChange={e=>setStatus(Number(e.target.value))} disabled={busy}>{[200,202,400,401,429,500,503].map(code=><option key={code} value={code}>HTTP {code}</option>)}</select></label>
+      <button className={button} type="submit" disabled={busy}>Record rehearsal</button>{" "}
+      <button className={button} type="button" disabled={busy} onClick={()=>{requestId.current="";try{sessionStorage.removeItem(storage);}catch{}setNotice("New rehearsal request selected.");}}>Start new rehearsal</button>
+    </form>}
+    {notice&&<p role="status" className="text-xs">{notice}</p>}
+  </div>;
+}
+
+function TestingEvents({scope,inv,nav,role}:{scope:Scope;inv:Inventory;nav:string;role:string}){
   const [rows,setRows]=useState<Receipt[]>([]),[preview,setPreview]=useState<Preview[]>([]);
+  const [policy,setPolicy]=useState<RecoveryPolicy|null>(null);
   const [cursor,setCursor]=useState<string|null>(null),[after,setAfter]=useState("");
   const [version,setVersion]=useState(0),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
   const [notice,setNotice]=useState(""),[mode,setMode]=useState<"source"|"destination">("source");
@@ -149,8 +203,9 @@ function TestingEvents({scope,inv,nav}:{scope:Scope;inv:Inventory;nav:string}){
         const next=response.results.map(r=>readReceipt(r,scope.project));
         if(next.some(r=>!r))throw Error("Invalid Testing history");
         setRows((next as Receipt[]).filter(r=>Date.parse(r.expires_at)>Date.now()));
+        setPolicy(recoveryPolicy(response.recovery_policy));
         setCursor(typeof response.next_after==="string"?response.next_after:null);
-      }).catch(error=>{if(!controller.signal.aborted&&!unauthorized(error)){setRows([]);setCursor(null);setNotice("Testing event history unavailable.");}})
+      }).catch(error=>{if(!controller.signal.aborted&&!unauthorized(error)){setRows([]);setPolicy(null);setCursor(null);setNotice("Testing event history unavailable.");}})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return()=>controller.abort();
   },[scope.workspace,scope.project,after,version]);
@@ -175,7 +230,7 @@ function TestingEvents({scope,inv,nav}:{scope:Scope;inv:Inventory;nav:string}){
     }catch(error){if(alive.current&&!unauthorized(error))setNotice("Simulation unconfirmed. Retry the same request, or start a new simulation only if intended.");}
     finally{pending.current=false;if(alive.current)setBusy(false);}
   }
-  const outcomes=rows.flatMap(row=>row.deliveries),filtered=nav==="dlq"?rows.filter(r=>r.deliveries.some(d=>d.status!=="simulated_delivered")):rows;
+  const outcomes=rows.flatMap(row=>row.deliveries),latest=(d:Outcome)=>d.recovery?.status??d.status,filtered=nav==="dlq"?rows.filter(r=>r.deliveries.some(d=>latest(d)!=="simulated_delivered")):rows;
   const targets=(mode==="source"?inv.sources:inv.destinations).filter(r=>r.is_active);
   return <section className={card}>
     <h2 className="text-sm font-semibold">{nav==="test-studio"?"Test Webhook Studio":nav==="dlq"?"Simulated failure outcomes":"Testing simulation history"}</h2>
@@ -191,15 +246,20 @@ function TestingEvents({scope,inv,nav}:{scope:Scope;inv:Inventory;nav:string}){
     </form>}
     {notice&&<p role="status" className="text-xs">{notice}</p>}
     {preview.map(p=><div className={card} key={p.destination_id}><p className="text-xs font-medium">Computed signed preview · no network sent</p><pre className="text-[11px] whitespace-pre-wrap break-all">{JSON.stringify(p.headers,null,2)}{"\n"}{p.body}</pre><p className="text-xs text-zinc-400">Preview payload and headers are not retained.</p></div>)}
-    {nav==="overview"&&<div className="grid gap-2 grid-cols-2"><div className={card}>Loaded simulations: {rows.length}</div><div className={card}>Simulated delivered: {outcomes.filter(d=>d.status==="simulated_delivered").length}</div><div className={card}>Simulated retrying: {outcomes.filter(d=>d.status==="simulated_retrying").length}</div><div className={card}>Simulated failed: {outcomes.filter(d=>d.status==="simulated_failed").length}</div><p className="text-xs text-zinc-500">Counts reflect the loaded history page, not live throughput.</p></div>}
-    {nav==="dlq"&&<p className="text-xs text-zinc-400">No automatic or manual network replay takes place. Resubmit a synthetic payload in Test Studio to rehearse recovery.</p>}
-    {loading?<p role="status" className="text-xs">Loading Testing history…</p>:filtered.length===0?<p className="text-xs text-zinc-400">No matching Testing simulations in this window.</p>:filtered.map(r=><div className={card} key={r.id}><p className="text-sm">{r.event_type||"Metadata-only simulation"}</p><p className="text-xs font-mono break-all text-zinc-400">{r.id}</p><time className="text-xs" dateTime={r.submitted_at}>{new Date(r.submitted_at).toLocaleString()}</time>{r.deliveries.map(d=><p key={d.id} className="text-xs">{d.destination_name} · {d.status.replace("simulated_","Simulated ")} · HTTP {d.http_status} · {d.body_size} bytes</p>)}</div>)}
+    {nav==="overview"&&<div className="grid gap-2 grid-cols-2"><div className={card}>Loaded simulations: {rows.length}</div><div className={card}>Simulated delivered: {outcomes.filter(d=>latest(d)==="simulated_delivered").length}</div><div className={card}>Simulated retrying: {outcomes.filter(d=>latest(d)==="simulated_retrying").length}</div><div className={card}>Simulated failed: {outcomes.filter(d=>latest(d)==="simulated_failed").length}</div><p className="text-xs text-zinc-500">Counts reflect the loaded history page, not live throughput.</p></div>}
+    {nav==="dlq"&&policy&&inv.can_manage&&outcomes.some(d=>latest(d)==="simulated_failed"&&inv.destinations.some(r=>r.id===d.destination_id&&r.is_active))&&policy.plan!=="team"&&
+      <PlanUpgradeProvider live testing plan={policy.plan} features={null} role={role}>
+        <PlanUpgradeNotice feature={policy.plan==="free"?"automatic_replay":"scheduled_replay"} included={false} testingRehearsal
+          runtimeNote="Testing records synthetic outcomes only. No background scheduler, payload resend, or network replay runs here." />
+      </PlanUpgradeProvider>}
+    {nav==="dlq"&&<p className="text-xs text-zinc-400">{policy?"Recovery rehearsals record only synthetic statuses. Automatic policy can be rehearsed explicitly, but no background scheduler, payload resend, or network replay runs here.":"No automatic or manual network replay takes place. Resubmit a synthetic payload in Test Studio to rehearse recovery."}</p>}
+    {loading?<p role="status" className="text-xs">Loading Testing history…</p>:filtered.length===0?<p className="text-xs text-zinc-400">No matching Testing simulations in this window.</p>:filtered.map(r=><div className={card} key={r.id}><p className="text-sm">{r.event_type||"Metadata-only simulation"}</p><p className="text-xs font-mono break-all text-zinc-400">{r.id}</p><time className="text-xs" dateTime={r.submitted_at}>{new Date(r.submitted_at).toLocaleString()}</time>{r.deliveries.map(d=><div key={d.id} className="space-y-2"><p className="text-xs">{d.destination_name} · {d.status.replace("simulated_","Simulated ")} · HTTP {d.http_status} · {d.body_size} bytes</p>{d.recovery&&(!inv.can_manage||!inv.destinations.some(receiver=>receiver.id===d.destination_id&&receiver.is_active))&&<p className="text-xs">Latest simulated outcome: {d.recovery.status.replace("simulated_","")} · HTTP {d.recovery.latest_http_status}</p>}{d.recovery&&policy&&inv.can_manage&&["logs","dlq"].includes(nav)&&inv.destinations.some(receiver=>receiver.id===d.destination_id&&receiver.is_active)&&<RecoveryPanel scope={scope} outcome={d} receipt={r} policy={policy} rows={rows} refresh={()=>setVersion(v=>v+1)}/>}</div>)}</div>)}
     {cursor&&<button className={button} type="button" onClick={()=>{setAfter(cursor);setLoading(true);}}>Next page</button>}
     {after&&<button className={button} type="button" onClick={()=>{setAfter("");setLoading(true);}}>Back to recent</button>}
   </section>;
 }
 
-export function TestingResourceExperience({workspace,project,nav,fallback}:{workspace:string;project:string;nav:string;fallback:ReactNode}){
+export function TestingResourceExperience({workspace,project,nav,role,fallback}:{workspace:string;project:string;nav:string;role:string;fallback:ReactNode}){
   const [inv,setInv]=useState<Inventory|null>(null),[loading,setLoading]=useState(true),[version,setVersion]=useState(0);
   const scope={workspace,project};
   useEffect(()=>{
@@ -214,6 +274,6 @@ export function TestingResourceExperience({workspace,project,nav,fallback}:{work
   if(!inv)return fallback;
   const kind=nav==="security"?"keys":nav==="routing"?"routes":nav==="sources"||nav==="destinations"?nav:null;
   if(kind)return <ResourcePanel key={kind} scope={scope} kind={kind} inv={inv} refresh={()=>setVersion(v=>v+1)}/>;
-  if(["overview","logs","dlq","test-studio"].includes(nav))return <TestingEvents key={project+":"+nav} scope={scope} inv={inv} nav={nav}/>;
+  if(["overview","logs","dlq","test-studio"].includes(nav))return <TestingEvents key={project+":"+nav} scope={scope} inv={inv} nav={nav} role={role}/>;
   return fallback;
 }

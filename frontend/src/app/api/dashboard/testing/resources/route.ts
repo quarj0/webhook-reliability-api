@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from "next/server";
 import {djangoFetch} from "@/lib/backend";
 import {sessionToken,validRequestOrigin} from "@/lib/session";
-import {eventResult,inventory,kinds,receipt,record,resource,testingId,type Kind} from "@/lib/testing-resources";
+import {eventResult,inventory,kinds,receipt,record,resource,testingId,recoveryResult,recoveryPolicy,recoveryKinds,type Kind,type RecoveryKind} from "@/lib/testing-resources";
 const headers={"Cache-Control":"private, no-store"};
 const result=(data:unknown,status=200)=>NextResponse.json(data,{status,headers});
 const fail=(status:number)=>result({detail:"Testing-only resource operation could not be confirmed."},[400,401,403,404,409,429].includes(status)?status:503);
@@ -30,7 +30,9 @@ export async function GET(request:NextRequest){
     const rows=raw.results.map(row=>receipt(row,project));
     if(rows.some(row=>!row)||new Set(rows.map(r=>r?.id)).size!==rows.length||
       raw.next_after!==null&&rows.at(-1)?.id!==raw.next_after)return fail(503);
-    return result({results:rows,next_after:raw.next_after});
+    const policy=raw.recovery_policy===undefined?undefined:recoveryPolicy(raw.recovery_policy);
+    if(policy===null)return fail(503);
+    return result({results:rows,next_after:raw.next_after,...(policy?{recovery_policy:policy}:{})});
   }catch{return fail(503);}
 }
 const fields:Record<Kind,string[]>={sources:["name","provider","is_active"],destinations:["name","url","signing_protocol","is_active"],routes:["source_id","destination_id","event_pattern","conditions","payload_format","field_map","is_active"],keys:["name","scopes","expires_days"]};
@@ -43,6 +45,16 @@ export async function POST(request:NextRequest){
   const project=data.project_id,payload=data.fields,action=data.action;
   const root=base(data.workspace_id,project);
   try{
+    if(action==="recover"){
+      if(!testingId(data.id)||Object.keys(data).some(k=>!["action","workspace_id","project_id","id","fields"].includes(k))||
+         Object.keys(payload).some(k=>!["request_id","kind","http_status","recovery_evidence"].includes(k))||
+         !testingId(payload.request_id)||!recoveryKinds.includes(payload.kind as RecoveryKind)||
+         typeof payload.http_status!=="number"||![200,202,400,401,429,500,503].includes(payload.http_status)||
+         (payload.kind==="auto_recovery"?!testingId(payload.recovery_evidence):payload.recovery_evidence!==undefined))return fail(400);
+      const response=await djangoFetch(root+"recovery/"+data.id+"/",{method:"POST",body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)},token);
+      if(![200,201].includes(response.status))return fail(response.status);
+      const parsed=recoveryResult(await response.json(),project,data.id);return parsed?result(parsed,response.status):fail(503);
+    }
     if(action==="run"){
       if(Object.keys(data).some(k=>!["action","workspace_id","project_id","fields"].includes(k))||
          Object.keys(payload).some(k=>!["request_id","source_id","destination_id","event_type","payload","http_status"].includes(k))||

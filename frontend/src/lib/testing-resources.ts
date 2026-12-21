@@ -50,7 +50,44 @@ export function inventory(v:unknown,workspace:string,project:string):Inventory|n
   return {project_id:project,account_id:workspace,environment:"testing",providers:v.providers,key_scopes:v.key_scopes,
     can_manage:v.can_manage,can_manage_keys:v.can_manage_keys,...sets};
 }
-export type Outcome={id:string;destination_id:string;destination_name:string;route_id:string|null;http_status:number;status:string;body_digest:string;body_size:number};
+export type RecoveryKind="retry"|"manual"|"auto_recovery"|"auto_sweep";
+export const recoveryKinds:RecoveryKind[]=["retry","manual","auto_recovery","auto_sweep"];
+const statuses=[200,202,400,401,429,500,503], retryable=[429,500,503];
+export type RecoveryAttempt={id:string;kind:RecoveryKind;http_status:number;submitted_at:string;recovery_evidence:string|null};
+export type RecoveryState={latest_http_status:number;status:string;retry_count:number;manual_count:number;attempts:RecoveryAttempt[]};
+export type RecoveryPolicy={plan:"free"|"flex"|"team";max_retries:number;max_manual:number;max_auto_per_event:number;auto_triggers:string[]};
+export function recoveryPolicy(v:unknown):RecoveryPolicy|null{
+  if(!record(v)||!["free","flex","team"].includes(String(v.plan))||v.max_retries!==5||v.max_manual!==20||
+     v.max_auto_per_event!==(v.plan==="team"?10:v.plan==="flex"?3:0)||!Array.isArray(v.auto_triggers)||
+     JSON.stringify(v.auto_triggers)!==JSON.stringify(v.plan==="team"?["successful_delivery","scheduled_sweeps"]:v.plan==="flex"?["successful_delivery"]:[]))return null;
+  return {plan:v.plan as RecoveryPolicy["plan"],max_retries:5,max_manual:20,max_auto_per_event:v.max_auto_per_event as number,auto_triggers:v.auto_triggers};
+}
+export function recoveryState(v:unknown,expires:string,initialStatus?:number):RecoveryState|null{
+  if(!record(v)||typeof v.latest_http_status!=="number"||!statuses.includes(v.latest_http_status)||
+     !Array.isArray(v.attempts)||v.attempts.length>35)return null;
+  const attempts:RecoveryAttempt[]=[];
+  for(const row of v.attempts){
+    if(!record(row)||!testingId(row.id)||!recoveryKinds.includes(row.kind as RecoveryKind)||
+       typeof row.http_status!=="number"||!statuses.includes(row.http_status)||!date(row.submitted_at)||
+       Date.parse(row.submitted_at)>=Date.parse(expires)||Date.parse(row.submitted_at)<Date.parse(expires)-48*3600000||
+       (row.kind==="auto_recovery"?!testingId(row.recovery_evidence):row.recovery_evidence!==null))return null;
+    attempts.push({id:row.id,kind:row.kind as RecoveryKind,http_status:row.http_status,submitted_at:row.submitted_at,recovery_evidence:row.recovery_evidence as string|null});
+  }
+  const retries=attempts.filter(a=>a.kind==="retry").length,manual=attempts.filter(a=>a.kind==="manual").length;
+  const automatic=attempts.length-retries-manual;
+  const latest=v.latest_http_status,expected=latest<300?"simulated_delivered":retryable.includes(latest)&&retries<5?"simulated_retrying":"simulated_failed";
+  if(retries>5||manual>20||automatic>10||v.retry_count!==retries||v.manual_count!==manual||
+     new Set(attempts.map(a=>a.id)).size!==attempts.length||v.status!==expected||
+     (attempts.length?attempts.at(-1)?.http_status!==latest:initialStatus!==undefined&&initialStatus!==latest)||
+     attempts.some((a,i)=>i>0&&Date.parse(a.submitted_at)<Date.parse(attempts[i-1].submitted_at)))return null;
+  return {latest_http_status:latest,status:expected,retry_count:retries,manual_count:manual,attempts};
+}
+export function recoveryResult(v:unknown,project:string,delivery:string){
+  if(!record(v)||v.project_id!==project||v.delivery_id!==delivery||v.environment!=="testing"||
+     v.network_sent!==false||typeof v.already_recorded!=="boolean"||!date(v.expires_at))return null;
+  const state=recoveryState(v,v.expires_at);return state?{...state,project_id:project,delivery_id:delivery,environment:"testing",network_sent:false,already_recorded:v.already_recorded,expires_at:v.expires_at}:null;
+}
+export type Outcome={id:string;destination_id:string;destination_name:string;route_id:string|null;http_status:number;status:string;body_digest:string;body_size:number;recovery?:RecoveryState};
 export type Receipt={id:string;project_id:string;environment:"testing";status:"simulated";event_type:string;source_id:string|null;submitted_at:string;expires_at:string;deliveries:Outcome[]};
 export function receipt(v:unknown,project:string):Receipt|null{
   if(!record(v)||!testingId(v.id)||v.project_id!==project||v.environment!=="testing"||v.status!=="simulated"||
@@ -63,8 +100,10 @@ export function receipt(v:unknown,project:string):Receipt|null{
       !str(d.body_digest,64)||!/^[a-f0-9]{64}$/.test(d.body_digest)||typeof d.body_size!=="number"||!Number.isInteger(d.body_size)||d.body_size<0||d.body_size>65536)return null;
     const expected=d.http_status<300?"simulated_delivered":[429,500,503].includes(d.http_status)?"simulated_retrying":"simulated_failed";
     if(d.status!==expected)return null;
+    const recovery=d.recovery===undefined?undefined:recoveryState(d.recovery,String(v.expires_at),d.http_status);
+    if(recovery===null)return null;
     return {id:d.id,destination_id:d.destination_id,destination_name:d.destination_name,route_id:d.route_id,
-      http_status:d.http_status,status:expected,body_digest:d.body_digest,body_size:d.body_size};
+      http_status:d.http_status,status:expected,body_digest:d.body_digest,body_size:d.body_size,...(recovery?{recovery}:{})};
   });
   if(outcomes.some(d=>!d)||new Set(outcomes.map(d=>d?.destination_id)).size!==outcomes.length)return null;
   return {id:v.id,project_id:project,environment:"testing",status:"simulated",event_type:v.event_type,source_id:v.source_id,
