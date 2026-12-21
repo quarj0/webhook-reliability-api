@@ -6,6 +6,15 @@ on:
       - .github/workflows/disposable-go-fleet-preparation.yml
       - apps/controlplane/go_fleet_preparation.py
       - apps/controlplane/go_project_sync.py
+      - apps/controlplane/go_inbound_sync.py
+      - apps/ingress/route_conditions.py
+      - apps/ingress/route_lifecycle.py
+      - apps/ingress/routing_preview.py
+      - apps/ingress/source_lifecycle.py
+      - apps/ingress/control_api.py
+      - tests/test_route_lifecycle.py
+      - tests/test_routing_preview.py
+      - tests/test_native_advanced_routing.py
       - apps/controlplane/go_fleet_commission.py
       - apps/webhooks/migrations/**
       - tests/test_go_project_sync.py
@@ -96,7 +105,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -124,11 +133,45 @@ jobs:
               "TestInboundMTLSBoundTransactionRechecksGrant",
               "TestInboundMTLSRealTLSDatabaseBoundary",
               "TestScopedEventKeyProductionFence",
+              "TestManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites",
           }
           passed = {event.get("Test") for event in events if event["Action"] == "pass"}
           assert expected <= passed, "A required PostgreSQL test did not pass"
           assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
           PY
+      - name: Verify scoped routing and native publishability on PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/route-lifecycle.xml" tests/test_route_lifecycle.py tests/test_routing_preview.py tests/test_native_advanced_routing.py
+          uv run python - <<'PYTEST'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "route-lifecycle.xml").findall(".//testcase")
+          expected = {
+              "test_management_mutations_acknowledge_exact_projection_and_preserve_scope",
+              "test_plan_role_association_and_legacy_scope_are_enforced",
+              "test_existing_route_write_contract_advances_publication_revision",
+              "test_invalid_conditions_do_not_expose_exception_details",
+              "test_persisted_testing_denied_before_all_route_lifecycle_operations",
+              "test_saved_preview_uses_typed_semantics_no_side_effects_and_scope",
+              "test_go_preview_requires_exact_response_scope",
+              "test_persisted_testing_project_is_denied_before_any_preview_runtime",
+              "test_verified_native_projections_keep_scoped_paid_conditions",
+              "test_last_native_route_respects_actual_publishability_after_plan_downgrade",
+              "test_pilot_never_expands_to_another_project_or_catalog_only_provider",
+          }
+          passed = {case.get("name") for case in cases if not any(
+              case.find(tag) is not None for tag in ("failure", "error", "skipped")
+          )}
+          assert expected <= passed, "A mandatory routing regression did not pass"
+          assert not any(case.find("skipped") is not None for case in cases)
+          PYTEST
       - name: Verify managed native signed conditional delivery
         working-directory: dataplane
         env:

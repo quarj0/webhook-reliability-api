@@ -682,6 +682,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                         match_path=data.get("match_path", ""),
                         match_value=data.get("match_value", ""),
                     )
+                source.save(update_fields=["updated_at"])
         except DjangoValidationError as exc:
             raise ValidationError({"conditions": exc.messages}) from None
         except IntegrityError:
@@ -722,6 +723,7 @@ class IncomingConditionRoutesView(ControlPlaneAuthenticatedView):
                     source=source, endpoint=endpoint, event_pattern="",
                     condition_pattern=data["event_pattern"], conditions=data["conditions"],
                 )
+                source.save(update_fields=["updated_at"])
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
         except DjangoValidationError as exc:
@@ -782,6 +784,7 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                     ])
                 else:
                     raise ValidationError({"conditions": "A typed Django route needs conditions."})
+                source.save(update_fields=["updated_at"])
         except DjangoValidationError as exc:
             raise ValidationError({"conditions": exc.messages}) from None
         except IntegrityError:
