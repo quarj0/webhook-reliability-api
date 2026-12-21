@@ -129,24 +129,34 @@ test("paid or unknown runtime and permission-denied controls are not mislabeled 
 test("authenticated managed Testing remains API-backed and does not upsell uncommissioned features",async({page,context})=>{
   const writes=await liveFixture(page,context,{plan:"free",role:"owner",catalog:true});
   const testProject="44444444-4444-4444-4444-444444444444";
-  let testingReads=0;
+  let testingReads=0,resourceReads=0;
   await page.route("**/api/dashboard/testing**",route=>{
     expect(route.request().method()).toBe("GET");
-    const query=new URL(route.request().url()).searchParams;
+    const url=new URL(route.request().url()),query=url.searchParams;
+    if(url.pathname.endsWith("/resources")){
+      expect(query.get("workspace")).toBe(workspace);
+      expect(query.get("project")).toBe(testProject);
+      resourceReads++;
+      return route.fulfill({json:{project_id:testProject,account_id:workspace,environment:"testing",providers:["custom"],key_scopes:["events:read","events:write"],can_manage:true,can_manage_keys:true,sources:[],routes:[],keys:[],destinations:[{id:destination,project_id:testProject,environment:"testing",is_active:true,updated_at:new Date().toISOString(),name:"Managed Testing receiver",url:"https://receiver.invalid",signing_protocol:"legacy"}]}});
+    }
     if(query.get("section")==="workspaces")return route.fulfill({json:{user:{id:12,email:"fixture@example.invalid"},memberships:[{account_id:workspace,account_name:"Fixture Workspace",role:"owner"}],projects:[],capabilities:{}}});
     expect(query.get("workspace")).toBe(workspace);
     testingReads++;
     return route.fulfill({json:{projects:[{id:testProject,name:"Managed Testing fixture",account_id:workspace,role:"owner",environment:"testing",is_active:true}],limit:5}});
   });
   await page.goto("/dashboard?mode=testing&section=projects");
-  await expect(page.getByRole("button",{name:/Managed Testing fixture/})).toBeVisible();
+  await expect(page.getByRole("button",{name:/^Managed Testing fixture(?:\s*Active)?$/})).toBeVisible();
   await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
   await navigate(page,"Destinations",false);
+  await expect(page.getByRole("heading",{name:"Managed Testing receiver",exact:true})).toBeVisible();
+  await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
+  await navigate(page,"Alerts & Issues",false);
   await expect(page.getByText("This feature is unavailable in Testing.",{exact:true})).toBeVisible();
   await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("This feature is unavailable in Testing.",{exact:true})).toBeVisible();
   await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
   expect(testingReads).toBeGreaterThan(0);
+  expect(resourceReads).toBeGreaterThan(0);
   expect(writes()).toBe(0);
 });

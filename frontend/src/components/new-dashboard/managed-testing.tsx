@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LiveAccountMfa } from "./live-account-mfa";
 import { liveRequest } from "./live-dashboard-api";
+import { TestingResourceExperience } from "./testing-resource-experience";
 
 type Workspace = {account_id: string; account_name: string; role: string};
 type Project = {id: string; name: string; account_id: string; role: string; environment: "testing"; is_active: true};
@@ -258,18 +259,21 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
         {state.memberships.map(row => <option key={row.account_id} value={row.account_id}>{row.account_name}</option>)}
       </select>
     </label>}
-    {nav === "security" ? <section className={card}><h2 className="text-sm font-semibold">Account Security</h2><p className="text-xs text-zinc-400">Authenticator settings apply to your account in both modes. Testing API keys and network security are unavailable until commissioned.</p><LiveAccountMfa /></section> :
-      nav !== "projects" && !["overview", "logs", "test-studio"].includes(nav) ?
-      <section className={card}><h2 className="text-sm font-semibold">{navTitle}</h2>
-        <p className="text-xs text-zinc-400">This feature is unavailable in Testing.</p></section> :
-      inventoryLoading || state.status === "loading" ? <p className={card} role="status">Loading Testing projects…</p> :
+    {nav === "security" && <section className={card}><h2 className="text-sm font-semibold">Account Security</h2><p className="text-xs text-zinc-400">Authenticator settings apply to your account in both modes. Testing API keys are isolated from Production.</p><LiveAccountMfa /></section>}
+    {inventoryLoading || state.status === "loading" ? <p className={card} role="status">Loading Testing projects…</p> :
       state.status !== "ready" ? <div className={card} role="status">
         <p>Testing is unavailable for this workspace.</p>
         {state.workspace && <button type="button" className="text-xs text-indigo-300" onClick={state.refresh}>Retry</button>}
       </div> :
       nav === "projects" ? <ProjectEditor key={state.workspace?.account_id} state={state}/> :
-      state.project && state.workspace ? <Simulations key={state.project.id} workspace={state.workspace.account_id}
-        project={state.project} studio={nav === "test-studio"}/> :
+      state.project && state.workspace ? <TestingResourceExperience key={state.project.id}
+        workspace={state.workspace.account_id} project={state.project.id} nav={nav}
+        fallback={["overview", "logs", "test-studio"].includes(nav) ?
+          <Simulations key={state.project.id} workspace={state.workspace.account_id}
+            project={state.project} studio={nav === "test-studio"}/> :
+          <section className={card}><h2 className="text-sm font-semibold">{navTitle}</h2>
+            <p className="text-xs text-zinc-400">This feature is unavailable in Testing.</p></section>}
+      /> :
       <section className={card}><p>No Testing projects yet.</p>
         <button type="button" className={primary} onClick={() => onNavigate("projects")}>Open Projects Settings</button>
       </section>}
