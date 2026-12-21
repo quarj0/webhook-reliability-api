@@ -515,3 +515,74 @@ def test_testing_metadata_auto_rehearsal_plan_caps_and_recovery_evidence(workspa
         ).status_code
         == 409
     )
+
+
+def test_testing_recovery_denies_viewer_revoked_membership_and_token_even_for_duplicate(
+    workspace,  # noqa: F811
+    settings,
+):
+    from django.utils import timezone
+
+    from apps.controlplane.models import ControlToken
+    from apps.ingress.models import TestingWorkspaceSimulationAttempt
+
+    owner, _, root = setup_workspace(workspace, settings)
+    receiver = create(
+        owner,
+        root,
+        "destinations",
+        {
+            "name": "Recovery receiver",
+            "url": "https://fixture.invalid",
+        },
+    )["resource"]
+    simulation = owner.post(
+        root + "events/",
+        {
+            "request_id": str(uuid4()),
+            "destination_id": receiver["id"],
+            "event_type": "test.event",
+            "payload": {},
+            "http_status": 400,
+        },
+        format="json",
+    )
+    assert simulation.status_code == 201
+    delivery = simulation.json()["receipt"]["deliveries"][0]["id"]
+    endpoint = root + "recovery/" + delivery + "/"
+    payload = {"request_id": str(uuid4()), "kind": "manual", "http_status": 400}
+    dev, membership, _ = client(workspace, AccountMembership.Role.DEVELOPER)
+    viewer, _, _ = client(workspace, AccountMembership.Role.VIEWER)
+    other, token_member, _ = client(workspace, AccountMembership.Role.DEVELOPER)
+
+    def deny(actor, body, status, count):
+        response = actor.post(endpoint, body, format="json")
+        assert response.status_code == status, response.data
+        assert "attempts" not in response.json()
+        assert (
+            TestingWorkspaceSimulationAttempt.objects.filter(delivery_id=delivery).count() == count
+        )
+
+    # The actual viewer cannot create or retrieve an attempt, even knowing an exact ID.
+    deny(viewer, payload, 403, 0)
+    assert dev.post(endpoint, payload, format="json").status_code == 201
+    assert dev.post(endpoint, payload, format="json").json()["already_recorded"] is True
+    deny(viewer, payload, 403, 1)
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+    deny(dev, payload, 404, 1)
+    deny(dev, {**payload, "request_id": str(uuid4())}, 404, 1)
+
+    # Another active developer legitimately records a second attempt, then loses the token.
+    next_payload = {**payload, "request_id": str(uuid4())}
+    assert other.post(endpoint, next_payload, format="json").status_code == 201
+    assert other.post(endpoint, next_payload, format="json").json()["already_recorded"] is True
+    assert (
+        ControlToken.objects.filter(user_id=token_member.user_id, is_active=True).update(
+            is_active=False,
+            revoked_at=timezone.now(),
+        )
+        == 1
+    )
+    deny(other, next_payload, 401, 2)
+    deny(other, {**payload, "request_id": str(uuid4())}, 401, 2)

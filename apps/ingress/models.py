@@ -710,7 +710,9 @@ class TestingWorkspaceSimulationAttempt(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=("delivery", "request_id"), name="testing_attempt_request_uniq"),
+            models.UniqueConstraint(
+                fields=("delivery", "request_id"), name="testing_attempt_request_uniq",
+            ),
             models.CheckConstraint(
                 condition=models.Q(kind__in=("retry", "manual", "auto_recovery", "auto_sweep")),
                 name="testing_attempt_kind_valid",
