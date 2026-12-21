@@ -186,6 +186,10 @@ func main() {
 	if !idleSelection {
 		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
+	var dashboardReplayAuthorization func(context.Context, [32]byte, dashboardReplayScope, bool) (string, error)
+	if fleet && publicV2 && admission != nil {
+		dashboardReplayAuthorization = (postgresStore{ingressReader}).resolveDashboardReplayProject
+	}
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
@@ -202,6 +206,7 @@ func main() {
 			destinationObservabilityReader: postgresStore{metrics},
 			throughputReader:               postgresStore{metrics},
 			recoveryNoticeReader:           postgresStore{metrics},
+			dashboardReplayAuthorization:   dashboardReplayAuthorization,
 			ready: func(ctx context.Context) error {
 				if err := writer.Ping(ctx); err != nil {
 					return err

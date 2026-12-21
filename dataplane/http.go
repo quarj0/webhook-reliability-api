@@ -40,6 +40,7 @@ type api struct {
 	admission                      *projectAdmission
 	ready                          func(context.Context) error
 	previewAuthorization           func(context.Context, [32]byte, string) error
+	dashboardReplayAuthorization   func(context.Context, [32]byte, dashboardReplayScope, bool) (string, error)
 }
 
 func (a api) routes() http.Handler {
@@ -82,6 +83,13 @@ func (a api) routes() http.Handler {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+	}
+	// Distinct private routes only. Do not register with projectRoute, which
+	// creates public aliases and accepts ordinary customer API credentials.
+	if a.dashboardReplayAuthorization != nil && a.admission != nil {
+		mux.HandleFunc("GET /api/v1/dashboard/replay-capability/{$}", bounded(make(chan struct{}, 2), a.dashboardReplayCapability))
+		mux.HandleFunc("POST /api/v1/dashboard/replay/{$}", bounded(make(chan struct{}, 4), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, false) }))
+		mux.HandleFunc("POST /api/v1/dashboard/bulk-replay/{$}", bounded(make(chan struct{}, 2), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, true) }))
 	}
 	if a.inboundVolumeReader != nil {
 		mux.HandleFunc("GET /api/v1/inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))
