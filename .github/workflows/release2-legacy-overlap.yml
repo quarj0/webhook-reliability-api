@@ -1,0 +1,84 @@
+name: Release 2 exact legacy overlap rehearsal
+
+on:
+  push:
+    branches: [review/release2-legacy-overlap-defaults]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  old-to-candidate:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/release2-legacy-overlap-defaults'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: synthetic-only-legacy-overlap
+          POSTGRES_DB: r2_legacy_synthetic
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U fixture -d r2_legacy_synthetic"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      DJANGO_SETTINGS_MODULE: config.settings
+      DJANGO_ALLOWED_HOSTS: testserver
+      HOOKSTRIDE_API_DEV: '0'
+      HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED: '1'
+      HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED: '1'
+      R2_LOCAL_SYNTHETIC: '1'
+      WEBHOOK_SIGNING_KEYS: '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
+      WEBHOOK_SIGNING_ACTIVE_KEY_ID: k1
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Require isolated hosted fixture
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$FIXTURE_PORT" =~ ^[0-9]+$ && "$FIXTURE_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          test "$(docker exec "$FIXTURE_CONTAINER" psql -U fixture -d r2_legacy_synthetic -At -c 'SHOW server_version_num')" = 180007
+          echo "DATABASE_URL=postgresql://fixture:synthetic-only-legacy-overlap@127.0.0.1:$FIXTURE_PORT/r2_legacy_synthetic?sslmode=disable" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - name: Install frozen test environment
+        run: uv sync --frozen --all-groups
+      - name: Exact live legacy application and historical fixture
+        run: |
+          set -euo pipefail
+          legacy=4552257e5bde3a27531fddf874589ad0f4b36532
+          git cat-file -e "$legacy^{commit}"
+          mkdir "$RUNNER_TEMP/legacy"
+          git archive "$legacy" apps config manage.py | tar -x -C "$RUNNER_TEMP/legacy"
+          cd "$RUNNER_TEMP/legacy"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -B manage.py migrate --noinput
+          R2_PHASE=seed "$GITHUB_WORKSPACE/.venv/bin/python" -B manage.py shell -c "exec(open('$GITHUB_WORKSPACE/scripts/ci/legacy_overlap_prior_fixture.py').read())"
+      - name: Apply only reviewed 51 plus four forward defaults atomically
+        run: |
+          set -euo pipefail
+          uv run --frozen python manage.py shell -c "exec(open('scripts/ci/legacy_overlap_atomic_rehearsal.py').read())"
+          uv run --frozen python manage.py migrate --check --noinput
+          uv run --frozen python manage.py makemigrations --check --dry-run --noinput
+      - name: Verify old technical overlap and archive preservation
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/legacy"
+          R2_PHASE=bridge "$GITHUB_WORKSPACE/.venv/bin/python" -B manage.py shell -c "exec(open('$GITHUB_WORKSPACE/scripts/ci/legacy_overlap_prior_fixture.py').read())"
+      - name: Verify candidate keeps authenticated legacy v1 and callback semantics before Go handoff
+        env:
+          R2_CANDIDATE_LABEL: '1'
+        run: uv run --frozen python manage.py shell -c "exec(open('scripts/ci/legacy_overlap_candidate_fixture.py').read())"
+
