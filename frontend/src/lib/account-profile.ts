@@ -1,4 +1,4 @@
-export type AuthenticationMethod = "email_code" | "google" | "password";
+export type AuthenticationMethod = "email_code" | "google" | "password" | "saml";
 
 export type AccountProfile = {
   id: string | number;
@@ -10,7 +10,7 @@ export type AccountProfile = {
 };
 
 function primaryMethod(value: unknown): AuthenticationMethod | null {
-  return value === "email_code" || value === "google" || value === "password" ? value : null;
+  return value === "email_code" || value === "google" || value === "password" || value === "saml" ? value : null;
 }
 
 function joinedAt(value: unknown): string | null {
@@ -38,7 +38,7 @@ export function accountProfileDisplay(profile: AccountProfile | null) {
   const joined = joinedAt(profile?.date_joined);
   return {
     authProvider: !profile ? "—" : method === "email_code" ? "Email code" :
-      method === "google" ? "Google OAuth" : method === "password" ? "Password" : "Unknown",
+      method === "google" ? "Google OAuth" : method === "password" ? "Password" : method === "saml" ? "SAML SSO" : "Unknown",
     createdAt: joined?.slice(0, 10) ?? "—",
   };
 }
