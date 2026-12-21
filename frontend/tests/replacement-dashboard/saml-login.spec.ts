@@ -30,6 +30,10 @@ test("SAML handoff removes the fragment and submits only challenge and MFA code"
   await page.goto("/login/saml/complete#challenge=" + challenge);
   await expect(page.getByLabel("Authenticator or recovery code")).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
+  const recoveryHelp = page.getByRole("link", { name: "Get account recovery help" });
+  await expect(recoveryHelp).toHaveAttribute("href", "/support?topic=account#send-message");
+  await expect(page.getByText("Support requires independent identity review.", { exact: false })).toBeVisible();
+  expect(sent).toBeNull();
   await page.getByLabel("Authenticator or recovery code").fill("123456");
   await page.getByRole("button", { name: "Verify and continue" }).click();
   await expect(page.getByText("Test denial", { exact: true })).toBeVisible();

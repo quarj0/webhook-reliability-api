@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createCipheriv,createHash,randomBytes } from "node:crypto";
-import {parseReplayCapabilities,parseReplayBatch} from "../../src/lib/dashboard-manual-replay";
+import {parseReplayCapabilities,parseReplayBatch,canonicalPendingReplay,replayStorageScope,storePendingReplay} from "../../src/lib/dashboard-manual-replay";
 const project="11111111-1111-1111-1111-111111111111";
 const workspace="22222222-2222-2222-2222-222222222222";
 const destination="33333333-3333-3333-3333-333333333333";
@@ -20,6 +20,16 @@ test("only canonical Go capabilities and exact per-item receipts authorize dashb
   expect(parseReplayCapabilities(capabilities)).toEqual(capabilities);
   expect(parseReplayCapabilities({...capabilities,runtime:"django"})).toBeNull();
   expect(parseReplayCapabilities({...capabilities,manual_available:false})).toBeNull();
+  const storageKey=replayStorageScope("12:"+workspace,project,"Production:"+project);
+  expect(storageKey).toBe("hookstride:manual-replay:v1:12:"+workspace+":Production:"+project);
+  expect(replayStorageScope("fixture@example.invalid:"+workspace,project,"Production:"+project)).toBe("");
+  expect(replayStorageScope("12:"+workspace,project,"Testing:"+project)).toBe("");
+  const candidate={key:accepted,ids:[failed1,failed2],payload:{secret:"not-for-storage"},billing:{email:"not-for-storage"}};
+  expect(canonicalPendingReplay(candidate)).toEqual({key:accepted,ids:[failed1,failed2]});
+  expect(canonicalPendingReplay({key:accepted,ids:[failed1,failed1]})).toBeNull();
+  const saved=new Map<string,string>();
+  storePendingReplay({setItem:(key:string,value:string)=>saved.set(key,value)} as unknown as Storage,storageKey+":bulk",candidate);
+  expect(JSON.parse(saved.get(storageKey+":bulk")!)).toEqual({key:accepted,ids:[failed1,failed2]});
   const partial={queued:1,results:[{source_id:failed1,id:accepted,status:201},{source_id:failed2,status:429,code:"EVENT_QUOTA_EXCEEDED"}]};
   expect(parseReplayBatch(partial,[failed1,failed2])).toEqual(partial.results);
   expect(parseReplayBatch({...partial,queued:2},[failed1,failed2])).toBeNull();

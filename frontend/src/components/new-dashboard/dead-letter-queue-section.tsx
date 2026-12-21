@@ -4,6 +4,7 @@
 
 import { RotateCcw } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
+import { PlanUpgradeNotice } from './plan-upgrade';
 export function DeadLetterQueueSection({
   dlqEvents, autoReplayEnabledCount, endpoints, setActiveNav, handleBulkReplay,
   replayAccess, isSandboxEnv, setSelectedEventId, live, handleReplayEvent, liveResources,
@@ -50,6 +51,7 @@ export function DeadLetterQueueSection({
               </div>
             </div>
 
+            <PlanUpgradeNotice feature="bulk_replay" included={live ? liveResources.replayCapabilities?.included : undefined} runtimeNote={live && liveResources.replayCapabilities?.manual_available !== true ? "Live bulk replay activation is not currently confirmed." : undefined} />
             {live && <p className="text-xs text-zinc-400">Manual replay creates a new metered event. Bulk replay selects up to 25 loaded failed events, not retrying events.</p>}
             {live && pendingBulkRetry && <p role="status" className="text-xs text-amber-300">A bulk request has unconfirmed or unsuccessful items. Retry the same request to avoid charging accepted items again.</p>}
             {live && bulkReplayReceipts && (

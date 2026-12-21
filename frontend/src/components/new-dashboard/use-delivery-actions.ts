@@ -5,7 +5,7 @@
 import { canReplay, recoverPreviewEvents } from './replay-policy';
 import { useEffect, useRef, useState } from 'react';
 import { isDeliveryID } from '@/lib/activity-read';
-import { parseReplayReceipt, parseReplayBatch } from '@/lib/dashboard-manual-replay';
+import { parseReplayReceipt, parseReplayBatch, canonicalPendingReplay, replayStorageScope, storePendingReplay } from '@/lib/dashboard-manual-replay';
 
 
 export function useDeliveryActions({
@@ -23,8 +23,7 @@ export function useDeliveryActions({
   const [hydratedScope,setHydratedScope] = useState("");
   // Only opaque request/source UUIDs, isolated to this signed-in user/workspace/project.
   // Keep uncertain requests through reload and environment switches in this browser tab.
-  const durableScope = live && replayIdentity && activeProjectId
-    ? "hookstride:manual-replay:v1:" + replayIdentity + ":" + scope : "";
+  const durableScope = live ? replayStorageScope(replayIdentity,activeProjectId,scope) : "";
   const bulkStorageKey = durableScope + ":bulk";
   useEffect(()=>{
     if(!durableScope)return;
@@ -36,9 +35,8 @@ export function useDeliveryActions({
       try {
         const raw=sessionStorage.getItem(bulkStorageKey);
         if(raw) {
-          const prior=JSON.parse(raw);
-          if(!isDeliveryID(prior.key)||!Array.isArray(prior.ids)||prior.ids.length<1||prior.ids.length>25||
-             new Set(prior.ids).size!==prior.ids.length||prior.ids.some(id=>!isDeliveryID(id))) return;
+          const prior=canonicalPendingReplay(JSON.parse(raw));
+          if(!prior)return;
           bulkRequests.current.set(durableScope,prior);
           setBulkPendingState(prev=>({...prev,[durableScope]:prior}));
         }
@@ -245,7 +243,7 @@ export function useDeliveryActions({
       const pending=bulkRequests.current.get(durableScope) ?? {key:crypto.randomUUID(),
         ids:events.filter(ev=>ev.status==="Failed / DLQ" && isDeliveryID(ev.id)).map(ev=>ev.id).slice(0,25).sort()};
       if(!pending.ids.length)return;
-      try {sessionStorage.setItem(bulkStorageKey,JSON.stringify(pending));} catch {
+      try {storePendingReplay(sessionStorage,bulkStorageKey,pending);} catch {
         triggerToast("Replay unavailable","Cannot preserve the bulk replay request in this browser tab.");
         return;
       }

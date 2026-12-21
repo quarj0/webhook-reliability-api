@@ -32,3 +32,26 @@ export function parseReplayBatch(value:unknown,sources:string[]):ReplayReceipt[]
   if(!("queued" in value)||value.queued!==receipts.filter(r=>r.id).length)return null;
   return receipts;
 }
+
+
+// Browser persistence is limited to validated opaque replay UUIDs, never event
+// objects, billing records, payloads, recipient details, or credentials.
+type PendingReplay = {key:string; ids:string[]};
+export function canonicalPendingReplay(value:unknown):PendingReplay|null {
+  if(!value || typeof value!=="object") return null;
+  const row=value as Partial<PendingReplay>;
+  if(!isDeliveryID(row.key)||!Array.isArray(row.ids)||row.ids.length<1||row.ids.length>25||
+      new Set(row.ids).size!==row.ids.length||!row.ids.every(isDeliveryID)) return null;
+  return {key:row.key,ids:[...row.ids]};
+}
+export function replayStorageScope(identity:unknown, project:unknown, scope:unknown):string {
+  if(typeof identity!=="string" || !isDeliveryID(project) || scope!=="Production:"+project) return "";
+  const [user,workspace,extra]=identity.split(":");
+  if(extra!==undefined || !/^[1-9][0-9]{0,19}$/.test(user) || !isDeliveryID(workspace))return "";
+  return "hookstride:manual-replay:v1:"+user+":"+workspace+":Production:"+project;
+}
+export function storePendingReplay(storage:Storage, key:string, candidate:unknown):void {
+  const pending=canonicalPendingReplay(candidate);
+  if(!pending)throw Error("Invalid pending replay request");
+  storage.setItem(key,JSON.stringify({key:pending.key,ids:pending.ids}));
+}

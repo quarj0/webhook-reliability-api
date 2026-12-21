@@ -7,7 +7,7 @@ import { LiveKeys } from './live-dashboard-api';
 import { LiveAccountMfa } from './live-account-mfa';
 
 export function SecuritySection({
-  live, scope, activeProjectId, activeEnvironment, apiKeys, setApiKeys,
+  live, authenticated, scope, activeProjectId, activeEnvironment, apiKeys, setApiKeys,
   mfaEnabled, setMfaEnabled, ssrfProtection, setSsrfProtection,
   payloadRedaction, setPayloadRedaction,
 }) {
@@ -30,7 +30,7 @@ export function SecuritySection({
                         <h3 className="text-sm font-semibold text-zinc-100">
                           Authentication & MFA
                         </h3>
-                        {live ? <LiveAccountMfa /> : (
+                        {authenticated ? <LiveAccountMfa /> : (
                         <div className="flex items-center justify-between py-2 border-b border-zinc-800/70">
                           <span className="text-zinc-300">
                             TOTP Authenticator App

@@ -3,6 +3,7 @@
 'use client';
 
 import { useState } from 'react';
+import { PlanUpgradeNotice, usePlanRestriction } from './plan-upgrade';
 import { SignedDestinationTest } from './signed-destination-test';
 import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
@@ -18,6 +19,10 @@ export function DestinationsSection({
   testRequestIds,
 }) {
   const [policyDrafts, setPolicyDrafts] = useState({});
+  const recoveryMetricsLocked = usePlanRestriction("advanced_recovery");
+  const capacityFeature = isSandboxEnv && ["free","flex"].includes(currentPlan.id) && endpoints.length >= currentPlan.destinationLimit
+    ? (currentPlan.id === "free" ? "destination_capacity" : "team_destination_capacity") : null;
+  const sweepsLocked = usePlanRestriction("scheduled_replay", false);
   const [testDestination, setTestDestination] = useState(null);
   const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
   return (
@@ -38,7 +43,7 @@ export function DestinationsSection({
                       </p>
                     </div>
                     <button
-                      disabled={!canDestination("create")}
+                      disabled={!canDestination("create") || !!capacityFeature}
                       onClick={() => setShowAddDestModal(true)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                     >
@@ -60,7 +65,7 @@ export function DestinationsSection({
                       </p>
                       <button
                         type="button"
-                        disabled={!canDestination("create")}
+                        disabled={!canDestination("create") || !!capacityFeature}
                         onClick={() => setShowAddDestModal(true)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer mt-1"
                       >
@@ -69,6 +74,8 @@ export function DestinationsSection({
                       </button>
                     </div>
                   )}
+
+                  {capacityFeature && <PlanUpgradeNotice feature={capacityFeature} />}
 
                   <div className="space-y-3">
                     {endpoints.map((ep) => {
@@ -220,7 +227,7 @@ export function DestinationsSection({
                                 Rate & Concurrency
                               </span>
                               <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {ep.rateLimit} • {ep.concurrency}
+                                {recoveryMetricsLocked ? "—" : ep.rateLimit} • {recoveryMetricsLocked ? "—" : ep.concurrency}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
@@ -228,7 +235,7 @@ export function DestinationsSection({
                                 Queue / Oldest Age
                               </span>
                               <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {formatQueueDepth(ep.queueDepth)} • {ep.oldestPending}
+                                {recoveryMetricsLocked ? "—" : formatQueueDepth(ep.queueDepth)} • {recoveryMetricsLocked ? "—" : ep.oldestPending}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
@@ -304,6 +311,8 @@ export function DestinationsSection({
                             </div>
                           </div>
 
+                          <PlanUpgradeNotice feature="advanced_recovery" />
+
                           {/* Optional Per-Destination Auto-Replay Policy Strip */}
                           <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 text-xs">
                             <div className="flex items-center gap-2.5">
@@ -340,7 +349,7 @@ export function DestinationsSection({
                                   ? ep.autoReplayAvailable ||
                                     autoPolicy.enabled
                                   : replayAccess.automatic)
-                                  ? "Auto-Replay: Flex / Team"
+                                  ? (live && autoPolicy.included !== false ? "Auto-Replay: Unavailable" : "Auto-Replay: Flex / Team")
                                   : autoPolicy.enabled
                                     ? "Auto-Replay: Enabled"
                                     : "Auto-Replay: Off (Opt-in)"}
@@ -424,6 +433,8 @@ export function DestinationsSection({
                               </div>
                             )}
                           </div>
+                          <PlanUpgradeNotice feature="automatic_replay" included={live ? autoPolicy.included : undefined} />
+                          {sweepsLocked && live && autoPolicy.configurable && <PlanUpgradeNotice feature="scheduled_replay" included={false} />}
                         </div>
                       );
                     })}

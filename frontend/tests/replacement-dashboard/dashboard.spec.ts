@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { NATIVE_SOURCE_GROUPS } from "../../src/components/new-dashboard/native-source-catalog";
 
+test.use({ baseURL: 'http://127.0.0.1:3214' });
+
 const sourceCatalogPath = '/api/public-source-catalog';
 const isCatalogRead = (request: import('@playwright/test').Request) =>
   request.method() === 'GET' && new URL(request.url()).pathname === sourceCatalogPath;
@@ -147,7 +149,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
 });
 
 test('project IDs and masked preview signing secrets can be copied without revealing or rotating',async({page,context})=>{
-  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3214'});
   await page.setViewportSize({width:390,height:844});
   await page.goto('/dashboard');
   await navigate(page,'Projects',true);
