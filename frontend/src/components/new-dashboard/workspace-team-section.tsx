@@ -179,7 +179,7 @@ export function WorkspaceTeamSection({
                     </fieldset>
                   </form>
                   <PlanUpgradeNotice feature="team_invitations" included={live && roster.team ? roster.team.canInvite : undefined} />
-                  {live && !inviteLocked && !roster.team?.canInvite && <p className="text-xs text-zinc-400">{roster.loading ? "Checking invitation access…" : "Workspace invitation access is not available."}</p>}
+                  {live && !inviteLocked && !roster.team?.canInvite && <p className="text-xs text-zinc-400">{roster.loading ? "Checking invitation access…" : roster.team ? "Workspace invitations require an active Flex or Team plan." : "Workspace invitation access is not available."}</p>}
                 </div>
               </div>
 
@@ -338,6 +338,7 @@ function WorkspaceLifecycle({inventory, workspaceId, busy, onChange}) {
   return <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
     <h2 className="text-sm font-semibold">Workspace management</h2>
     <p className="text-xs text-zinc-400">Workspace membership and settings apply to both environments; projects and delivery data remain separate.</p>
+    {canCreate && <p className="text-xs text-zinc-400">Creating a workspace also creates its default Production project. Testing projects are created separately.</p>}
     {canCreate && <form onSubmit={create} className="flex flex-wrap gap-2"><input aria-label="New workspace name" value={name} onChange={e=>setName(e.target.value)} maxLength={120} required disabled={saving||busy} className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-xs"/><button disabled={saving||busy||!name.trim()} className="rounded-lg bg-indigo-600 text-white px-3 py-2 text-xs">Create workspace</button></form>}
     {canDelete && <button type="button" disabled={saving||busy} onClick={()=>{setDeleting(true);setConfirmation('');setMessage('');}} className="rounded-lg border border-rose-800 text-rose-300 px-3 py-2 text-xs">Delete workspace</button>}
     {deleting && canDelete && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Delete workspace" onSubmit={retire} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold">Delete workspace?</h3><p className="text-xs text-zinc-400">This retires the workspace in both environments, not your account. Pending payments, refunds or delivery allocations must be settled first.</p><label className="text-xs">Type the exact workspace name: {membership.account_name}<input value={confirmation} onChange={e=>setConfirmation(e.target.value)} maxLength={120} required disabled={saving||busy} className="block w-full bg-[#09090b] border border-zinc-800 rounded-lg p-2"/></label>{message && <p role="alert" className="text-xs text-rose-300">{message}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={saving} onClick={()=>{setDeleting(false);setMessage('');}}>Cancel</button><button disabled={saving||busy||confirmation!==membership.account_name} className="rounded-lg bg-rose-600 text-white px-3 py-2 text-xs">Confirm workspace deletion</button></div></form></div>}

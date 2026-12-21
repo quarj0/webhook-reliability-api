@@ -1266,6 +1266,7 @@ test('Workspace & Team uses scoped writes for role change, removal, and invitati
         ...(member?[{id:memberId,email:'member@example.invalid',role:memberRole}]:[]),
       ],invitations:invitation?[{id:inviteId,email:'pending@example.invalid',role:'developer'}]:[],
     }});
+    if (req.method()==='GET' && path===root+'/saml') return route.fulfill({status:404,json:{}});
     const body=req.postDataJSON();
     writes.push({path,method:req.method(),body});
     if (path===root+'/members/'+memberId) {
@@ -1370,7 +1371,7 @@ test('Workspace lifecycle requires exact name and preserves backend settlement d
   });
   await page.getByLabel('New workspace name').fill('Fixture Workspace');
   await page.getByRole('button',{name:'Create workspace',exact:true}).click();
-  await expect(page.getByRole('alert')).toHaveText('Unconfirmed request.');
+  await expect(page.getByRole('alert').filter({hasText:'Unconfirmed request.'})).toBeVisible();
   await page.getByRole('button',{name:'Create workspace',exact:true}).click();
   await expect(page.getByRole('button',{name:'Delete workspace',exact:true})).toBeVisible();
   expect(writes[2]).toEqual(writes[1]);

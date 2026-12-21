@@ -486,7 +486,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
-          {live && activeNav !== 'account' &&
+          {(live || (testing && activeNav === 'workspace')) && activeNav !== 'account' &&
             (liveInventory.status !== "ready" ? (
               <div
                 role="status"
