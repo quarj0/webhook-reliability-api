@@ -61,6 +61,9 @@ jobs:
         run: node tests/destination-mtls/check.mjs
       - name: Verify scoped delivery SSE relay and revocation
         run: node tests/delivery-stream/check.mjs
+      - name: Verify actual authenticated manual replay BFF
+        working-directory: frontend
+        run: node tests/manual-replay/check.mjs
       - name: Install Chromium for replacement dashboard tests
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify replacement dashboard in desktop and mobile browsers

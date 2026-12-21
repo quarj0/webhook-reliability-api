@@ -67,7 +67,7 @@ for(const width of [1366,390]){
     await expect(page.getByRole("heading",{name:"Billing, Prepaid Credits & Plan Quota"})).toBeVisible();
     await navigate(page,"DLQ & Auto-Replay",mobile);
     await expect(page.locator('[data-plan-upgrade="bulk_replay"]')).toContainText("Requires Flex or Team");
-    await expect(page.getByRole("button",{name:/Bulk Replay All/})).toBeDisabled();
+    await expect(page.getByRole("button",{name:/Bulk Replay Failed/})).toBeDisabled();
     await navigate(page,"Workspace & Team",mobile);
     await expect(page.locator('[data-plan-upgrade="team_invitations"]')).toContainText("Requires Flex or Team");
     await expect(page.getByRole("button",{name:"Send Workspace Invite"})).toBeDisabled();

@@ -1,0 +1,57 @@
+import { isDeliveryID } from "./activity-read";
+export type ReplayCapabilities = {manual_available:boolean;available:boolean;included:boolean;max_batch:number;runtime:"go"};
+export type ReplayReceipt = {source_id:string;status:number;id?:string;code?:string};
+export function parseReplayCapabilities(value:unknown):ReplayCapabilities|null {
+  if (!value || typeof value!=="object") return null;
+  const row=value as Partial<ReplayCapabilities>;
+  if(row.runtime!=="go" || typeof row.manual_available!=="boolean" ||
+     typeof row.available!=="boolean" || typeof row.included!=="boolean" ||
+     row.max_batch!==25 || (row.available && (!row.included || !row.manual_available))) return null;
+  return {runtime:"go",manual_available:row.manual_available,available:row.available,
+    included:row.included,max_batch:row.max_batch};
+}
+const failures = new Set(["EVENT_NOT_FOUND","EVENT_NOT_REPLAYABLE","EVENT_QUOTA_EXCEEDED","UNAUTHORIZED","IDEMPOTENCY_KEY_CONFLICT","DESTINATION_UNAVAILABLE","REPLAY_UNCONFIRMED"]);
+export function parseReplayReceipt(value:unknown, source:string):ReplayReceipt|null {
+  if (!value || typeof value!=="object") return null;
+  const row=value as Partial<ReplayReceipt>;
+  if(row.source_id!==source || !isDeliveryID(source) || !Number.isInteger(row.status)) return null;
+  if(row.status===200||row.status===201) {
+    if(!isDeliveryID(row.id)||row.id===source) return null;
+    return {source_id:source,id:row.id,status:row.status};
+  }
+  if(![400,401,404,409,429,503].includes(row.status??0)||typeof row.code!=="string"||
+      !failures.has(row.code)||row.id!==undefined) return null;
+  return {source_id:source,status:row.status!,code:row.code};
+}
+export function parseReplayBatch(value:unknown,sources:string[]):ReplayReceipt[]|null {
+  if(!value||typeof value!=="object" || !("results" in value) || !Array.isArray(value.results) ||
+    value.results.length!==sources.length) return null;
+  const rows=value.results.map((entry,i)=>parseReplayReceipt(entry,sources[i]));
+  if(rows.some(row=>!row))return null;
+  const receipts=rows as ReplayReceipt[];
+  if(!("queued" in value)||value.queued!==receipts.filter(r=>r.id).length)return null;
+  return receipts;
+}
+
+
+// Browser persistence is limited to validated opaque replay UUIDs, never event
+// objects, billing records, payloads, recipient details, or credentials.
+type PendingReplay = {key:string; ids:string[]};
+export function canonicalPendingReplay(value:unknown):PendingReplay|null {
+  if(!value || typeof value!=="object") return null;
+  const row=value as Partial<PendingReplay>;
+  if(!isDeliveryID(row.key)||!Array.isArray(row.ids)||row.ids.length<1||row.ids.length>25||
+      new Set(row.ids).size!==row.ids.length||!row.ids.every(isDeliveryID)) return null;
+  return {key:row.key,ids:[...row.ids]};
+}
+export function replayStorageScope(identity:unknown, project:unknown, scope:unknown):string {
+  if(typeof identity!=="string" || !isDeliveryID(project) || scope!=="Production:"+project) return "";
+  const [user,workspace,extra]=identity.split(":");
+  if(extra!==undefined || !/^[1-9][0-9]{0,19}$/.test(user) || !isDeliveryID(workspace))return "";
+  return "hookstride:manual-replay:v1:"+user+":"+workspace+":Production:"+project;
+}
+export function storePendingReplay(storage:Storage, key:string, candidate:unknown):void {
+  const pending=canonicalPendingReplay(candidate);
+  if(!pending)throw Error("Invalid pending replay request");
+  storage.setItem(key,JSON.stringify({key:pending.key,ids:pending.ids}));
+}

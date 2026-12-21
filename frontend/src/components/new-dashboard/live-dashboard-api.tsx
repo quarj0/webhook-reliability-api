@@ -11,6 +11,7 @@ import { destinationObservationDisplay } from "@/lib/destination-observability";
 import { ApiKeysSection } from "./api-keys-section";
 import { dashboardRecoveryDisplay, parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { InboundMTLS } from "./inbound-mtls";
+import { parseReplayCapabilities } from "@/lib/dashboard-manual-replay";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
 import { LiveInspector } from "./live-inspector";
@@ -554,7 +555,7 @@ export function liveEventRecord(event, detail) {
     destinationId: event.endpoint,
     destinationName: event.destination_name ?? "—",
     destinationUrl: detail?.endpoint_url ?? "—",
-    transport: event.transport === "polling" ? "polling" : "http",
+    transport: event.transport === "polling" || event.transport === "http" ? event.transport : null,
     polling: event.transport === "polling" ? event.polling : null,
     status: event.transport === "polling" ? (pollingStatus(event) ?? "Polling · Unavailable") :
       {
@@ -588,6 +589,7 @@ const noResources = Object.freeze({
   eventCount: null,
   overview: null,
   destinationCapabilities: {},
+  replayCapabilities: null,
   sourceCapabilities: {},
   nativeSetupProviders: [],
   customSetupAvailable: false,
@@ -632,9 +634,10 @@ export function useLiveResources(enabled, projectId) {
       get("logs"),
       get("overview"),
       get("recovery-settings"),
+      get("replay-capabilities").catch(()=>null),
     ]).then((results) => {
       if (controller.signal.aborted) return;
-      const [d, ingress, logs, overview, recovery] = results.map((x) =>
+      const [d, ingress, logs, overview, recovery, replay] = results.map((x) =>
         x.status === "fulfilled" ? x.value : null,
       );
       const sources = (
@@ -696,6 +699,7 @@ export function useLiveResources(enabled, projectId) {
         eventCount: typeof logs?.count === "number" ? logs.count : null,
         overview,
         destinationCapabilities: d?.capabilities ?? {},
+        replayCapabilities: replay?.project === projectId ? parseReplayCapabilities(replay.capabilities) : null,
         sourceCapabilities: ingress?.capabilities ?? {},
         customSetupAvailable: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) && ingress.customSetupAvailable === true,
         nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],

@@ -8,6 +8,7 @@ import { PlanUpgradeNotice } from './plan-upgrade';
 export function DeadLetterQueueSection({
   dlqEvents, autoReplayEnabledCount, endpoints, setActiveNav, handleBulkReplay,
   replayAccess, isSandboxEnv, setSelectedEventId, live, handleReplayEvent, liveResources,
+  canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
 }) {
   return (
           <div className="space-y-4">
@@ -41,17 +42,28 @@ export function DeadLetterQueueSection({
                 <button
                   type="button"
                   onClick={handleBulkReplay}
-                  disabled={dlqEvents.length === 0 || !replayAccess.bulk || !isSandboxEnv}
+                  disabled={live ? !canLiveBulk : dlqEvents.length === 0 || !replayAccess.bulk || !isSandboxEnv}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Bulk Replay All ({dlqEvents.length})
+                  {live ? (pendingBulkRetry ? "Retry Bulk Request" : "Bulk Replay Failed") + " (" + bulkCount + ")" : "Bulk Replay All (" + dlqEvents.length + ")"}
                 </button>
               </div>
             </div>
 
-            <PlanUpgradeNotice feature="bulk_replay" runtimeNote={live && liveResources.replayCapabilities?.manual_available !== true ? "Live bulk replay activation is not currently confirmed." : undefined} />
-                        <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+            <PlanUpgradeNotice feature="bulk_replay" included={live ? liveResources.replayCapabilities?.included : undefined} runtimeNote={live && liveResources.replayCapabilities?.manual_available !== true ? "Live bulk replay activation is not currently confirmed." : undefined} />
+            {live && <p className="text-xs text-zinc-400">Manual replay creates a new metered event. Bulk replay selects up to 25 loaded failed HTTP deliveries, not polling or retrying events.</p>}
+            {live && pendingBulkRetry && <p role="status" className="text-xs text-amber-300">A bulk request has unconfirmed or unsuccessful items. Retry the same request to avoid charging accepted items again.</p>}
+            {live && bulkReplayReceipts && (
+              <div className="p-3 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-2 text-xs">
+                <h3 className="font-semibold">Bulk Replay Receipts</h3>
+                {bulkReplayReceipts.map(item=><p key={item.source_id} className="font-mono break-all">
+                  {item.source_id}: {item.id ? "Accepted — new event "+item.id : "Not accepted or unconfirmed ("+item.code+")"}
+                </p>)}
+                {pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1">Clear receipt and start new request (may charge again)</button>}
+              </div>
+            )}
+            <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
@@ -93,7 +105,7 @@ export function DeadLetterQueueSection({
                         <td className="py-3 px-4 text-right">
                           <button
                             type="button"
-                            disabled={live}
+                            disabled={live && !canLiveReplay?.(ev.id)}
                             onClick={(e) => {
                               e.stopPropagation();
                               handleReplayEvent(ev.id);

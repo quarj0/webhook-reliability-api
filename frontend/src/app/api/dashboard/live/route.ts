@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { parseDestinationMTLS } from "@/lib/destination-mtls";
+import { parseReplayCapabilities, parseReplayReceipt, parseReplayBatch } from "@/lib/dashboard-manual-replay";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
@@ -116,7 +117,7 @@ export async function GET(request: NextRequest) {
   const page = query.get("page");
   if ((page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
       !projectId || !uuid.test(projectId) || !section ||
-      !["overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings"].includes(section) ||
+      !["overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings", "replay-capabilities"].includes(section) ||
       query.getAll("section").length !== 1 || query.getAll("project").length !== 1 || query.size !== (page === null ? 2 : 3))
     return failure(400);
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
@@ -126,6 +127,13 @@ export async function GET(request: NextRequest) {
   if (!projects) return failure(502);
   if (!projects.some(p => p.id === projectId)) return failure(404);
   const root = "/control/v2/projects/" + projectId + "/";
+  if (section === "replay-capabilities") {
+    if (!projects.some(p=>p.id===projectId && ["owner","admin","developer"].includes(String(p.role)))) return failure(403);
+    const result = await read(token, root + "events/bulk-replay/");
+    if (result.status !== 200) return failure(result.status);
+    const capabilities = parseReplayCapabilities(result.data);
+    return capabilities ? reply({project:projectId,capabilities}) : failure(409);
+  }
   if (section === "recovery-settings") {
     const response = await read(token, root + "recovery-settings/");
     if (response.status !== 200) return failure(response.status);
@@ -221,6 +229,7 @@ export async function POST(request: NextRequest) {
   if (!token) return failure(401);
   const body: unknown = await request.json().catch(() => null);
   if (record(body) && typeof body.key_action === "string") return keyMutation(token, body);
+  if (record(body) && typeof body.replay_action === "string") return dashboardManualReplay(token, body);
   if (record(body) && body.recovery_action === "configure") return configureRecovery(token, body);
   if (record(body) && typeof body.destination_action === "string") return destinationMutation(token, body);
   if (record(body) && typeof body.ingress_action === "string") return ingressMutation(token, body);
@@ -381,6 +390,48 @@ function destinationUrl(value: unknown): value is string {
     return parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.hash;
   } catch { return false; }
 }
+async function dashboardManualReplay(token:string,body:Row) {
+  const {replay_action:action,project_id:projectId,request_id:requestId,event_ids:eventIDs} = body;
+  if (Object.keys(body).some(k=>!["replay_action","project_id","request_id","event_ids"].includes(k)) ||
+      (action!=="single"&&action!=="bulk") || typeof projectId!=="string" || !uuid.test(projectId) ||
+      typeof requestId!=="string" || !uuid.test(requestId) || !Array.isArray(eventIDs) ||
+      eventIDs.length<1 || eventIDs.length>25 || (action==="single"&&eventIDs.length!==1) ||
+      !eventIDs.every((id:unknown)=>typeof id==="string"&&uuid.test(id)&&id===id.toLowerCase()) ||
+      new Set(eventIDs).size!==eventIDs.length) return failure(400);
+  const gate=await environmentGate(token);
+  if(gate)return gate;
+  const inventory=await read(token,"/control/v2/projects/?environment=production");
+  if(inventory.status!==200)return failure(inventory.status);
+  const projects=productionProjects(inventory.data);
+  if(!projects)return failure(502);
+  const project=projects.find(p=>p.id===projectId);
+  if(!project)return failure(404);
+  if(!["owner","admin","developer"].includes(String(project.role)))return failure(403);
+  const prefix="/control/v2/projects/"+projectId+"/events/";
+  const capability=await read(token,prefix+"bulk-replay/");
+  if(capability.status!==200)return failure(capability.status);
+  const policy=parseReplayCapabilities(capability.data);
+  if(!policy || !policy.manual_available || (action==="bulk" && !policy.available))return failure(403);
+  const ids=(eventIDs as string[]).toSorted();
+  try{
+    const response=await djangoFetch(prefix+(action==="single"?ids[0]+"/replay/":"bulk-replay/"),{
+      method:"POST",signal:AbortSignal.timeout(12000),body:JSON.stringify({
+        request_id:requestId,...(action==="bulk"?{event_ids:ids}:{})
+      }),
+    },token);
+    if(!response.ok)return failure(response.status);
+    const data:unknown=await response.json();
+    if(action==="single"){
+      const receipt=parseReplayReceipt(data,ids[0]);
+      if(!receipt||!receipt.id||receipt.status!==response.status)return failure(502);
+      return reply({project:projectId,request_id:requestId,results:[receipt],queued:1},response.status);
+    }
+    const rows=parseReplayBatch(data,ids);
+    if(response.status!==200||!rows)return failure(502);
+    return reply({project:projectId,request_id:requestId,results:rows,queued:rows.filter(row=>row.id).length});
+  }catch{return failure(503);}
+}
+
 async function configureRecovery(token: string, body: Row) {
   const {project_id: projectId, destination_id: destinationId, trigger, max_replays_per_event: cap} = body;
   if (Object.keys(body).some(k => !["recovery_action","project_id","destination_id","trigger","max_replays_per_event"].includes(k)) ||

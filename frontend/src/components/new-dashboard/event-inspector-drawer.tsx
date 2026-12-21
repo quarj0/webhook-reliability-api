@@ -21,7 +21,7 @@ export interface InspectorEvent {
   headers: Record<string, unknown>;
   payload: unknown;
   payloadIsRaw?: boolean;
-  transport?: "http"|"polling";
+  transport?: "http"|"polling"|null;
   polling?: {position:string;consumer_groups:number;polled_groups:number;acknowledged_groups:number} | null;
   timing?: { dnsMs: number; tcpMs: number; tlsMs: number; receiverMs: number };
   attempts?: InspectorAttempt[];
@@ -32,6 +32,7 @@ export interface EventInspectorDrawerProps {
   copiedId: string | null;
   onCopy: (text: string, id: string) => void;
   onReplay: (id: string) => void;
+  canLiveReplay?: (id:string)=>boolean;
   onClose: () => void;
   live?: boolean;
 }
@@ -41,6 +42,7 @@ export function EventInspectorDrawer({
   copiedId,
   onCopy,
   onReplay,
+  canLiveReplay,
   onClose,
   live = false,
 }: EventInspectorDrawerProps) {
@@ -90,7 +92,7 @@ export function EventInspectorDrawer({
           <div className="flex items-center gap-2">
             {selectedEvent.transport !== "polling" && <button
               type="button"
-              disabled={live}
+              disabled={live && !canLiveReplay?.(selectedEvent.id)}
               onClick={() => onReplay(selectedEvent.id)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
             >
