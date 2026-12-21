@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LiveAccountMfa } from "./live-account-mfa";
+import { DeliverySecurityCard } from "./security-section";
 import { liveRequest } from "./live-dashboard-api";
 import { TestingResourceExperience } from "./testing-resource-experience";
 
@@ -260,7 +261,10 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
         {state.memberships.map(row => <option key={row.account_id} value={row.account_id}>{row.account_name}</option>)}
       </select>
     </label>}
-    {nav === "security" && <section className={card}><h2 className="text-sm font-semibold">Account Security</h2><p className="text-xs text-zinc-400">Authenticator settings apply to your account in both modes. Testing API keys are isolated from Production.</p><LiveAccountMfa /></section>}
+    {nav === "security" && <>
+      <section className={card}><h2 className="text-sm font-semibold">Account Security</h2><p className="text-xs text-zinc-400">Authenticator settings apply to your account in both modes. Testing API keys are isolated from Production.</p><LiveAccountMfa /></section>
+      <DeliverySecurityCard live={false} authenticated={true} projectId={null} />
+    </>}
     {inventoryLoading || state.status === "loading" ? <p className={card} role="status">Loading Testing projects…</p> :
       state.status !== "ready" ? <div className={card} role="status">
         <p>Testing is unavailable for this workspace.</p>

@@ -64,7 +64,7 @@ export function SecuritySection({
   );
 }
 
-function DeliverySecurityCard({ projectId, live, authenticated }) {
+export function DeliverySecurityCard({ projectId, live, authenticated }: { projectId: string | null; live: boolean; authenticated: boolean }) {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(Boolean(live && authenticated && projectId));
   useEffect(() => {
