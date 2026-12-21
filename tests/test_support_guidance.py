@@ -100,7 +100,12 @@ class GuidanceTests(TestCase):
         self.assertIn("ecommerce", str(model.call_args.kwargs["messages"]))
         self.ask("What if my server goes offline?", chat)
         self.assertIn("retries", model.call_args.kwargs["references"][0]["title"])
-        self.ask("Talk to a human", chat)
+        guest = self.client.post(
+            "/control/v2/support/ai/", {"message": "Talk to a human"},
+            content_type="application/json",
+        )
+        self.assertEqual(guest.status_code, 403)
+        self.assertIn("contact form", guest.json()["detail"])
         self.assertFalse(SupportTicket.objects.exists())
 
     def test_provider_and_private_topics_remain_distinct(self):
@@ -131,7 +136,8 @@ class GuidanceTests(TestCase):
                 response.iter_lines.return_value = [prefix, *end]
                 answer = self.ask("How do I diagnose a timeout on my endpoint?")
                 self.assertNotIn("Unfinished claim", answer.content)
-                self.assertIn("Talk to a human", answer.content)
+                self.assertIn("open a support request", answer.content)
+                self.assertFalse(SupportTicket.objects.exists())
         response.iter_lines.return_value = [
             prefix, 'data: {"choices":[{"finish_reason":"stop"}]}', "data: [DONE]",
         ]

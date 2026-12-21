@@ -14,12 +14,22 @@ class SupportConversation(models.Model):
     )
     account = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL)
     project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.SET_NULL)
+    first_handoff_request_id = models.UUIDField(null=True, blank=True)
     prompt_tokens = models.PositiveIntegerField(default=0)
     completion_tokens = models.PositiveIntegerField(default=0)
     # Stable, non-secret candidate IDs for a pending Support selection.
     lookup_context = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "first_handoff_request_id"],
+                name="support_first_handoff_per_user",
+            )
+        ]
 
 
 class SupportMessage(models.Model):
@@ -84,6 +94,7 @@ class SupportTicket(models.Model):
         related_name="assigned_support_tickets",
     )
     in_app = models.BooleanField(default=False)
+    transcript_shared = models.BooleanField(default=True)
     email_required = models.BooleanField(default=False)
     # Keep tenant authorization provenance if the attached chat is deleted.
     attached_project_ids = models.JSONField(default=list, null=True, blank=True)

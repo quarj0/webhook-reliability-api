@@ -125,6 +125,28 @@ def usage_policy_answer(question, previous_user_question=""):
     return _USAGE_POLICY_REPLY
 
 
+_HUMAN_TARGET = r"(?:a |an )?(?:real )?(?:person|human(?: agent)?|support agent)"
+_HUMAN_REQUEST = re.compile(
+    r"(?:please )?(?:"
+    r"(?:(?:let me|i (?:want|need|would like) to|can i) )?"
+    r"(?:talk|speak|chat) (?:to|with) "
+    r"|(?:(?:can|could|would) you )?(?:connect|transfer|route) me (?:to|with) "
+    r"|i (?:want|need|would like) )"
+    + _HUMAN_TARGET + r"(?: please)?"
+)
+
+def requests_human_support(question):
+    # Whole utterance: do not interpret instructions, incidental language,
+    # diagnostic advice, or quoting another person's request as consent.
+    if "\n" in question or "\r" in question:
+        return False
+    text = " ".join(question.casefold().strip().rstrip("?.!").split())
+    return _HUMAN_REQUEST.fullmatch(text) is not None or re.fullmatch(
+        r"(?:please )?(?:open|create|file) (?:a )?(?:support ticket|support request)(?: please)?",
+        text,
+    ) is not None
+
+
 def canned_answer(question):
     text = question.casefold().strip().rstrip("?! .")
     if (
@@ -146,7 +168,8 @@ def canned_answer(question):
     ):
         return (
             "I can help here now. I can't verify whether a human agent is online "
-            "or promise a response time. Choose **Talk to a human** to send a request."
+            "or promise a response time. If you’d like to reach the team, "
+            "ask me to help open a support request."
         )
     if re.fullmatch(
         r"(?:hi|hello|hey|good (?:morning|afternoon|evening)|help|"
