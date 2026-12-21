@@ -30,7 +30,7 @@ test("docs workbench is local, safe, and does not replace canonical guides", asy
   await expect(workbench.locator("pre code")).toContainText('"endpoint": "DESTINATION_UUID"');
   await expect(workbench.getByRole("button", { name: "Copy", exact: true })).toBeEnabled();
 
-  await workbench.getByRole("button", { name: "HMAC Calculator" }).click();
+  await workbench.getByRole("button", { name: "HMAC Verifier" }).click();
   const secret = "local-example";
   const timestamp = "1766304000";
   const raw = '{"test":true}';
@@ -38,7 +38,14 @@ test("docs workbench is local, safe, and does not replace canonical guides", asy
   await workbench.getByLabel("Signing secret").fill(secret);
   await workbench.getByLabel("Timestamp header").fill(timestamp);
   await workbench.getByLabel("Raw JSON body").fill(raw);
-  await expect(workbench.getByText("v1=" + createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex"))).toBeVisible();
+  const tag = "v1=" + createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex");
+  await expect(workbench.getByText(tag)).toBeVisible();
+  await workbench.getByLabel("Sample signature header").fill(tag);
+  await workbench.getByRole("button", { name: "Verify sample signature" }).click();
+  await expect(workbench.getByRole("status")).toHaveText("Signature matches the sample.");
+  await workbench.getByLabel("Sample signature header").fill("v1=" + "0".repeat(64));
+  await workbench.getByRole("button", { name: "Verify sample signature" }).click();
+  await expect(workbench.getByRole("status")).toHaveText("Signature does not match the sample.");
 
   await workbench.getByRole("button", { name: "Retry & DLQ Sim" }).click();
   const replay = workbench.getByRole("button", { name: "Replay event" });
@@ -121,4 +128,36 @@ test("light theme canonical code examples retain readable dark foreground", asyn
   await page.goto("/docs/reference");
   await page.locator(".endpoint-card").first().locator("summary").click();
   await expect(page.locator(".snippet-preview").first()).toHaveCSS("color", "rgb(23, 37, 50)");
+});
+
+
+test("dark docs match the supplied canvas, chip, and workbench geometry at screenshot dimensions", async ({ page }) => {
+  await page.route("**/*", (route) => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1361, height: 647 });
+  await page.goto("/docs");
+  const canvas = page.locator(".docs-redesign");
+  const chip = page.locator("#base-url").locator("..");
+  const workbench = page.locator("#interactive-workbench");
+  await expect(canvas).toHaveAttribute("data-theme", "dark");
+  await expect(canvas).toHaveCSS("background-color", "rgb(9, 9, 11)");
+  await expect(canvas).toHaveCSS("background-image", "none");
+  await expect(chip.getByRole("button")).toHaveCount(0);
+  await expect(page.locator("#docs-navigation-sidebar").getByRole("link", { name: "Interactive examples", exact: true })).toHaveCount(0);
+  await expect(workbench.getByRole("button", { name: "HMAC Verifier" })).toBeVisible();
+  const positions = await page.evaluate(() => {
+    const demo = document.getElementById("interactive-workbench")!.getBoundingClientRect();
+    const hero = document.getElementById("overview")!.getBoundingClientRect();
+    const baseUrl = document.getElementById("base-url")!.parentElement!.getBoundingClientRect();
+    return { left: demo.left, top: demo.top, gap: demo.top - hero.bottom, chipHeight: baseUrl.height };
+  });
+  expect(positions.left).toBeCloseTo(336, 0);
+  expect(positions.gap).toBeCloseTo(64, 0);
+  expect(positions.chipHeight).toBeLessThan(42);
+  expect(positions.top).toBeLessThanOrEqual(501);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(canvas).toHaveCSS("background-color", "rgb(9, 9, 11)");
+  await expect(workbench.getByRole("button", { name: "HMAC Verifier" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
 });

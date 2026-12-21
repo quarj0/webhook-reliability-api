@@ -327,7 +327,7 @@
   color: #a1a1aa;
 }
 
-html:not([data-theme="dark"]) .hs-auth-shell {
+html:not([data-theme="dark"]) .hs-auth-shell:not([data-auth-view="signup"]) {
   background:
     radial-gradient(820px 460px at 12% -8%, rgba(255, 139, 101, 0.12), transparent 60%),
     radial-gradient(640px 380px at 92% 8%, rgba(16, 185, 129, 0.08), transparent 55%),
@@ -335,88 +335,88 @@ html:not([data-theme="dark"]) .hs-auth-shell {
   color: #172532;
 }
 
-html:not([data-theme="dark"]) .hs-auth-kicker {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-kicker {
   border-color: rgba(169, 78, 53, 0.32);
   background: rgba(169, 78, 53, 0.08);
   color: #8e3e29;
 }
 
-html:not([data-theme="dark"]) .hs-auth-brand,
-html:not([data-theme="dark"]) .hs-auth-title,
-html:not([data-theme="dark"]) .hs-auth-panel h2 {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-brand,
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-title,
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-panel h2 {
   color: #172532;
 }
 
-html:not([data-theme="dark"]) .hs-auth-copy,
-html:not([data-theme="dark"]) .hs-auth-label,
-html:not([data-theme="dark"]) .hs-auth-sub {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-copy,
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-label,
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-sub {
   color: #52616a;
 }
 
-html:not([data-theme="dark"]) .hs-auth-pills span {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-pills span {
   border-color: #e2ded9;
   background: rgba(255, 255, 255, 0.72);
   color: #46545c;
 }
 
-html:not([data-theme="dark"]) .hs-auth-panel {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-panel {
   border-color: #e1ddd8;
   background: #fff;
   box-shadow: 0 24px 60px rgba(42, 36, 31, 0.12);
 }
 
-html:not([data-theme="dark"]) :is(.hs-auth-input, .hs-auth-digit) {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) :is(.hs-auth-input, .hs-auth-digit) {
   border-color: #d6d2cd;
   background: #fff;
   color: #172532;
 }
 
-html:not([data-theme="dark"]) .hs-auth-input::placeholder {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-input::placeholder {
   color: #52616a;
   opacity: 1;
 }
 
-html:not([data-theme="dark"]) .hs-auth-divider::before,
-html:not([data-theme="dark"]) .hs-auth-divider::after {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-divider::before,
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-divider::after {
   background: #e1ddd8;
 }
 
-html:not([data-theme="dark"]) .hs-auth-oauth {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-oauth {
   border-color: #e1ddd8;
   background: #f8f7f5;
   color: #25343d;
 }
 
-html:not([data-theme="dark"]) .hs-auth-oauth:hover {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-oauth:hover {
   border-color: #cbc4bd;
   background: #f0eeeb;
 }
 
-html:not([data-theme="dark"]) .hs-auth-saml-box {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-saml-box {
   border-color: #e1ddd8;
   background: #f8f7f5;
 }
 
-html:not([data-theme="dark"]) .hs-auth-meta {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-meta {
   border-color: #e1ddd8;
   color: #52616a;
 }
 
-html:not([data-theme="dark"]) .hs-auth-meta a,
-html:not([data-theme="dark"]) .hs-auth-linkbtn {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-meta a,
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-linkbtn {
   color: #a94e35;
 }
 
-html:not([data-theme="dark"]) .hs-auth-meta a:hover,
-html:not([data-theme="dark"]) .hs-auth-linkbtn:hover {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-meta a:hover,
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-linkbtn:hover {
   color: #873b27;
 }
 
-html:not([data-theme="dark"]) .hs-auth-legal {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-legal {
   color: #68757c;
 }
 
-html:not([data-theme="dark"]) .hs-auth-legal a {
+html:not([data-theme="dark"]) :where(.hs-auth-shell:not([data-auth-view="signup"])) .hs-auth-legal a {
   color: #52616a;
 }
 
@@ -427,7 +427,7 @@ html:not([data-theme="dark"]) .hs-auth-legal a {
 }
 .hs-auth-shell .hs-auth-theme-toggle { margin-inline-start: auto; }
 .hs-auth-shell .hs-auth-title em { overflow-wrap: anywhere; }
-html:not([data-theme="dark"]) .hs-auth-shell .hs-auth-title em { color: #a94e35; }
+html:not([data-theme="dark"]) .hs-auth-shell:not([data-auth-view="signup"]) .hs-auth-title em { color: #a94e35; }
 .hs-auth-shell .hs-auth-submit { background: #a34d35; }
 .hs-auth-shell .hs-auth-submit:hover:not(:disabled) { background: #93422d; }
 
@@ -436,4 +436,38 @@ html:not([data-theme="dark"]) .hs-auth-shell .hs-auth-title em { color: #a94e35;
   font-size: 13px;
   margin-top: 8px;
 }
-html:not([data-theme="dark"]) .hs-auth-shell .hs-auth-alert { color: #a52f37; }
+html:not([data-theme="dark"]) .hs-auth-shell:not([data-auth-view="signup"]) .hs-auth-alert { color: #a52f37; }
+
+/* The pushed signup preview pairs a fixed dark surface with white fields.
+   Scope this palette so a saved theme cannot restyle signup or affect sign-in. */
+.hs-auth-shell[data-auth-view="signup"] { color-scheme: dark; }
+.hs-auth-shell[data-auth-view="signup"] .hs-auth-form {
+  display: flex;
+  gap: 14px;
+}
+.hs-auth-shell[data-auth-view="signup"] .hs-auth-input {
+  color-scheme: light;
+  background: #fff;
+  color: #172532;
+  border: 1px solid #d7e1e5;
+  border-radius: 8px;
+}
+.hs-auth-shell[data-auth-view="signup"] .hs-auth-input::placeholder {
+  color: #52616a;
+  opacity: 1;
+}
+.hs-auth-shell[data-auth-view="signup"] .hs-auth-input:focus-visible {
+  border-color: #238e83;
+  box-shadow: 0 0 0 3px #dbf0e9;
+}
+.hs-auth-shell[data-auth-view="signup"] .hs-auth-submit {
+  background: #b95b44;
+}
+.hs-auth-shell[data-auth-view="signup"] .hs-auth-submit:hover:not(:disabled) {
+  background: #b05a40;
+}
+.hs-auth-shell[data-auth-view="signup"] .hs-auth-submit:focus-visible {
+  outline: 2px solid #ffad91;
+  outline-offset: 2px;
+}
+.hs-auth-shell[data-auth-view="signup"] .hs-auth-legal { color: #8f8f99; }

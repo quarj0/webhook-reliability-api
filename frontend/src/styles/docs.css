@@ -1549,7 +1549,8 @@
 .docs-app .docs-copy-icon:focus-visible {outline:2px solid currentColor;outline-offset:2px;}
 
 /* Reuse the source design palette for the retained canonical guide content. */
-.docs-app.docs-redesign {
+.docs-app.docs-redesign,
+.docs-app.docs-redesign[data-theme="dark"] {
   --paper: #09090b;
   --panel: #111113;
   --ink: #fafafa;
@@ -1561,6 +1562,10 @@
   --blue: #6ee7b7;
   --code: #09090b;
   --shadow: none;
+}
+.docs-app.docs-redesign[data-theme="dark"] {
+  background: #09090b;
+  color: #e4e4e7;
 }
 /* The current source layout owns the visible cards. Legacy class hooks survive
  * only inside optional guides or for the established copy/deep-link handlers. */

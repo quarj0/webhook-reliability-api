@@ -67,6 +67,26 @@ export function DocsWorkbench({ baseUrl }: { baseUrl: string }) {
   );
   const [computed, setComputed] = useState<{ secret: string; timestamp: string; rawBody: string; value: string } | null>(null);
   const computedSig = computed?.secret === secret && computed.timestamp === timestamp && computed.rawBody === rawBody ? computed.value : "";
+  const [providedSig, setProvidedSig] = useState("");
+  const [verification, setVerification] = useState<{ secret: string; timestamp: string; rawBody: string; signature: string; result: string } | null>(null);
+  const result = verification?.secret === secret && verification.timestamp === timestamp &&
+    verification.rawBody === rawBody && verification.signature === providedSig ? verification.result : "";
+  const signatureSyntaxValid = /^v1=[0-9a-f]{64}$/i.test(providedSig);
+
+  async function verifySample() {
+    if (!signatureSyntaxValid) return;
+    const snapshot = { secret, timestamp, rawBody, signature: providedSig };
+    try {
+      const encoder = new TextEncoder();
+      const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+      const tag = Uint8Array.from(providedSig.slice(3).match(/../g) ?? [], (octet) => Number.parseInt(octet, 16));
+      const matches = await crypto.subtle.verify("HMAC", key, tag, encoder.encode(`${timestamp}.${rawBody}`));
+      setVerification({ ...snapshot, result: matches ? "Signature matches the sample." : "Signature does not match the sample." });
+    } catch {
+      setVerification({ ...snapshot, result: "Signature verification is unavailable in this browser." });
+    }
+  }
+
 
   // Replay simulator state
   const [simStep, setSimStep] = useState(0);
@@ -160,7 +180,7 @@ res.raise_for_status()`,
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Interactive docs workbench">
           {[
             { id: "send", label: "Send Event", icon: Send },
-            { id: "verify", label: "HMAC Calculator", icon: ShieldCheck },
+            { id: "verify", label: "HMAC Verifier", icon: ShieldCheck },
             { id: "replay", label: "Retry & DLQ Sim", icon: RotateCcw },
           ].map(({ id, label, icon: Icon }) => {
             const active = tab === id;
@@ -278,10 +298,10 @@ res.raise_for_status()`,
           <div className="space-y-3">
             <div>
               <h3 className="text-sm font-semibold text-zinc-100">
-                Compute a sample legacy HMAC-SHA256 signature
+                Verify a sample legacy HMAC-SHA256 signature
               </h3>
               <p className="mt-1 text-xs text-zinc-400">
-                This local-only calculator uses sample data. Never paste production signing keys or customer payloads.
+                This local-only verifier uses sample data. Never paste production signing keys or customer payloads.
                 Legacy Hookstride HMAC signs <code className="font-mono text-orange-300">{`{timestamp}.{raw_body}`}</code>;
                 this is not the Standard Webhooks signature format. Verify the actual raw request bytes and timestamp in your receiver.
               </p>
@@ -337,10 +357,20 @@ res.raise_for_status()`,
                   {computedSig || "Calculating…"}
                 </div>
               </div>
+              <label className="block space-y-1">
+                <span className="font-mono text-[10px] uppercase text-zinc-500">Sample signature header</span>
+                <input value={providedSig} maxLength={67} autoComplete="off"
+                  placeholder="v1=…" onChange={(event) => setProvidedSig(event.target.value)}
+                  className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-100" />
+              </label>
+              <button type="button" disabled={!signatureSyntaxValid} onClick={() => void verifySample()}
+                className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">Verify sample signature</button>
+              <p role="status" className="text-xs text-zinc-300">{result}</p>
             </div>
             <button
               type="button"
-              onClick={() => copySnippet(computedSig)}
+              disabled={!/^v1=[0-9a-f]{64}$/.test(computedSig)}
+              onClick={() => void copySnippet(computedSig)}
               className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-200 hover:bg-zinc-800 cursor-pointer"
             >
               <Copy className="h-3.5 w-3.5" />
