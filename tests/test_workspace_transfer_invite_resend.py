@@ -246,3 +246,44 @@ class OwnershipAndInvitationsTests(TestCase):
             ).count(),
             1,
         )
+
+    @patch("apps.security.passwordless._mail")
+    def test_admin_cannot_revoke_owner_admin_invitation(self, mail):
+        grant_test_team(self.account)
+        self.member.role = AccountMembership.Role.ADMIN
+        self.member.save(update_fields=["role"])
+        self.enable_mfa(self.new_owner)
+        admin_token = self.issue_token(self.new_owner)
+        invitation = send_invitation(
+            account=self.account, email="pending-admin@example.com",
+            role=AccountMembership.Role.ADMIN, invited_by=self.owner,
+            base_url="https://hookstride.com",
+        )
+        path = self.url + f"/invitations/{invitation.pk}/revoke/"
+        self.assertEqual(self.post(path, {}, token=admin_token).status_code, 403)
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.revoked_at)
+        self.assertEqual(self.post(path, {}).status_code, 200)
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.revoked_at)
+
+    def test_actor_demoted_after_initial_check_cannot_remove_member(self):
+        from apps.workspaces.api_views import _admin
+        from apps.billing.workspace_entitlements import lock_workspace
+        self.member.role = AccountMembership.Role.ADMIN
+        self.member.save(update_fields=["role"])
+        self.enable_mfa(self.new_owner)
+        admin_token = self.issue_token(self.new_owner)
+        target = get_user_model().objects.create_user(
+            username="target@example.com", email="target@example.com"
+        )
+        target_member = AccountMembership.objects.create(account=self.account, user=target,
+            role=AccountMembership.Role.VIEWER)
+        def demote_on_lock(account_id, **kwargs):
+            lock_workspace(account_id, **kwargs)
+            AccountMembership.objects.filter(pk=self.member.pk).update(role=AccountMembership.Role.VIEWER)
+        with patch("apps.workspaces.api_views.lock_workspace", side_effect=demote_on_lock):
+            response = self.post(self.url + f"/members/{target_member.pk}/", {"action":"remove"}, token=admin_token)
+        self.assertEqual(response.status_code, 403)
+        target_member.refresh_from_db()
+        self.assertTrue(target_member.is_active)
