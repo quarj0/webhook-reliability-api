@@ -39,9 +39,19 @@ on:
       - apps/billing/migrations/**
       - tests/test_enterprise_contract_policy.py
       - tests/test_saml_workspace_login.py
+      - apps/security/saml_scope.py
+      - apps/ingress/testing_workspace_api.py
+      - tests/test_saml_testing_workspace_scope.py
       - tests/test_saml_domain_discovery.py
       - apps/controlplane/management/commands/prepare_go_fleet.py
       - tests/test_go_fleet_preparation.py
+      - apps/destinations/mtls*.py
+      - apps/destinations/inbound_mtls*.py
+      - apps/destinations/migrations/**
+      - apps/controlplane/go_mtls_sync.py
+      - tests/test_destination_mtls_*.py
+      - tests/test_inbound_mtls_credential_api.py
+      - tests/test_mtls_fleet_projection.py
       - apps/destinations/polling*.py
       - apps/destinations/api_views.py
       - apps/destinations/observability.py
@@ -243,6 +253,26 @@ jobs:
           # Match the signed Ubuntu source-only dependency installation used by backend CI.
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
+      - name: Verify canonical mTLS entitlement and agreement replacement
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/mtls-entitlement.xml" \
+            tests/test_destination_mtls_preparation.py::DestinationMTLSPreparationTests::test_same_enterprise_plan_is_not_restricted_to_selected_workspace_or_project \
+            tests/test_destination_mtls_preparation.py::DestinationMTLSPreparationTests::test_replaced_contract_cannot_reuse_earlier_or_legacy_credential \
+            tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_same_canonical_contract_allows_sibling_but_not_foreign_project \
+            tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_replaced_contract_cannot_republish_prior_token
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "mtls-entitlement.xml").findall(".//testcase")
+          assert len(cases) == 4 and all(len(case) == 0 for case in cases), "canonical mTLS entitlement fixture did not pass"
+          PY
       - name: Rehearse legacy credential and project synchronization
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}
@@ -267,11 +297,13 @@ jobs:
             tests/test_mtls_fleet_projection.py::test_mtls_scoped_fleet_projection_and_revoke \
             tests/test_enterprise_contract_policy.py::test_all_approved_active_enterprise_workspaces_receive_same_features \
             tests/test_enterprise_contract_policy.py::test_commercial_reference_unique_and_revocation_exact_workspace \
-            tests/test_saml_workspace_login.py::test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session
+            tests/test_saml_workspace_login.py::test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session \
+            tests/test_saml_testing_workspace_scope.py::test_signed_saml_exact_testing_workspace_and_no_production_or_global_escape \
+            tests/test_saml_testing_workspace_scope.py::test_testing_rechecks_exact_contract_after_authentication_before_mutation
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 13 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML domain and mTLS fixtures did not pass"
+          assert len(cases) == 15 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing and mTLS fixtures did not pass"
           PY

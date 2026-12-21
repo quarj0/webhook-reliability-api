@@ -26,6 +26,15 @@ class GoEscrowConflict(ValueError):
     """The requested grant cannot be reconciled with authoritative state."""
 
 
+def require_direct_billing_scope(workspace_id):
+    """Reject external provider metering before reserving or publishing a fleet grant."""
+    if ProjectSubscription.objects.filter(
+        project__account_id=workspace_id, project__environment=Project.Environment.PRODUCTION,
+        provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
+    ).exists():
+        raise GoEscrowConflict("External billing requires a separate metering handoff.")
+
+
 def _next_month(now):
     if now.month == 12:
         return now.date().replace(year=now.year + 1, month=1, day=1)
@@ -140,11 +149,7 @@ def reserve_remaining_paid(*, workspace_id, target_id):
     subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
     if len(subscriptions) != 1:
         raise GoEscrowConflict("Fleet grants require exactly one active paid subscription.")
-    if ProjectSubscription.objects.filter(
-        project__account_id=workspace_id, project__environment=Project.Environment.PRODUCTION,
-        provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
-    ).exists():
-        raise GoEscrowConflict("External billing requires a separate metering handoff.")
+    require_direct_billing_scope(workspace_id)
     subscription = subscriptions[0]
     available, period_start, expiry = _paid_balance(subscription, now)
     active = {
@@ -188,11 +193,7 @@ def _free_balance(workspace_id, now):
     entitlement = workspace_entitlement(project)
     if entitlement.plan != "free" or entitlement.has_paid_plan or entitlement.flex_suspended:
         raise GoEscrowConflict("The workspace is not eligible for Free allowance.")
-    if ProjectSubscription.objects.filter(
-        project__account_id=workspace_id, project__environment=Project.Environment.PRODUCTION,
-        provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
-    ).exists():
-        raise GoEscrowConflict("External billing requires a separate metering handoff.")
+    require_direct_billing_scope(workspace_id)
     if timezone.localdate() != now.date():
         raise GoEscrowConflict("Free workspace and Go metering calendars differ.")
     used = workspace_monthly_used(workspace_id, now.date().replace(day=1))
@@ -245,6 +246,10 @@ def allocation_plan_current(allocation, now):
             return _free_balance(allocation.workspace_id, now) >= allocation.units
         except GoEscrowConflict:
             return False
+    try:
+        require_direct_billing_scope(allocation.workspace_id)
+    except GoEscrowConflict:
+        return False
     return active_paid_subscriptions(allocation.workspace_id, now=now).filter(
         pk=allocation.subscription_id, plan_code=allocation.source,
     ).exists()
@@ -429,6 +434,7 @@ def extend_flex_allowance(target, *, workspace_id, allocation_id):
                 or allocation.month != now.date().replace(day=1) or allocation.expires_at <= now
             ):
                 raise GoEscrowConflict("Flex extension requires the current open fleet allocation.")
+            require_direct_billing_scope(workspace_id)
             subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
             if len(subscriptions) != 1 or subscriptions[0].pk != allocation.subscription_id:
                 raise GoEscrowConflict("Flex extension requires the same paid subscription.")

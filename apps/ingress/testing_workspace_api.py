@@ -20,6 +20,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.ingress.models import TestingWorkspaceProject, TestingWorkspaceSimulation
 from apps.ingress.testing_simulation import MAX_READ_PAGE, MAX_RETAINED_PER_PROJECT, RETENTION
+from apps.security.saml_scope import lock_testing_saml_scope
 from apps.webhooks.models import Account
 
 Role = AccountMembership.Role
@@ -115,9 +116,7 @@ def _workspace(request, workspace_id, roles=None):
     if token is None or not token.is_usable():
         raise AuthenticationFailed("Session expired or revoked.")
     if token.login_method == ControlToken.LoginMethod.SAML:
-        # This separately staged project namespace is not covered by the
-        # Production SAML project allowlist. No identity-only fallback.
-        raise PermissionDenied("Testing is not commissioned for scoped SAML sessions.")
+        lock_testing_saml_scope(request, token, workspace.pk, member.pk)
     return workspace, member.role
 
 

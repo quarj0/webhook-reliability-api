@@ -24,7 +24,7 @@ from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
-from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlement
+from apps.destinations.models import EndpointMTLSCredential
 from apps.destinations.mtls_credentials import (
     CERTIFICATE_LIMIT,
     INVALID_CREDENTIAL,
@@ -34,6 +34,7 @@ from apps.destinations.mtls_credentials import (
     require_https_receiver,
     validate_client_identity,
 )
+from apps.destinations.mtls_entitlement import mtls_contract
 from apps.security.models import WorkspaceSAMLSession
 from apps.security.passwordless import require_secure_transport
 from apps.security.saml_identity import binding_is_current
@@ -167,33 +168,29 @@ def _scope(request, project_id, destination_id, *, write):
         project_id=project.pk,
         transport=Endpoint.Transport.HTTP,
     )
-    grants = ProjectMTLSEntitlement.objects.filter(
-        project_id=project.pk,
-        account_id=project.account_id,
-        environment=project.environment,
-    )
     if write:
         destinations = destinations.select_for_update()
-        grants = grants.select_for_update()
     endpoint = get_object_or_404(destinations)
-    grant = grants.first()
-    entitled = grant is not None and grant.revoked_at is None and grant.expires_at > timezone.now()
-    return project, endpoint, entitled
+    return project, endpoint, mtls_contract(project)
 
 
-def _status(endpoint, credential, entitled):
+def _status(endpoint, credential, contract):
     state = "not_configured"
     if credential is not None:
         if credential.revoked_at is not None:
             state = "revoked"
         elif credential.receiver_url_digest != receiver_url_digest(endpoint.url):
             state = "receiver_changed"
-        elif not credential.valid_from <= timezone.now() < credential.valid_until:
+        elif (
+            contract is None
+            or credential.enterprise_contract_id != contract.pk
+            or not credential.valid_from <= timezone.now() < credential.valid_until
+        ):
             state = "expired"
         else:
             state = "prepared"
     data = {
-        "entitled": entitled,
+        "entitled": contract is not None,
         "state": state,
         # Sticky requirement is not evidence of successful delivery.
         "required": bool(credential and credential.required_at),
@@ -221,7 +218,7 @@ class DestinationMTLSPreparationView(ControlPlaneAuthenticatedView):
     @sensitive_variables("serializer", "ciphertext")
     def put(self, request, project_id, destination_id):
         project, endpoint, entitled = _scope(request, project_id, destination_id, write=True)
-        if not entitled:
+        if entitled is None:
             raise PermissionDenied("An approved custom-contract mTLS entitlement is required.")
         try:
             require_https_receiver(endpoint.url)
@@ -237,6 +234,7 @@ class DestinationMTLSPreparationView(ControlPlaneAuthenticatedView):
             ciphertext = encrypt_client_identity(
                 endpoint,
                 generation,
+                enterprise_contract_id=entitled.pk,
                 **serializer.validated_data,
             )
         except ImproperlyConfigured:
@@ -245,6 +243,7 @@ class DestinationMTLSPreparationView(ControlPlaneAuthenticatedView):
             endpoint=endpoint,
             defaults={
                 "generation": generation,
+                "enterprise_contract": entitled,
                 "credential_ciphertext": ciphertext,
                 "certificate_fingerprint": metadata.fingerprint,
                 "receiver_url_digest": receiver_url_digest(endpoint.url),

@@ -12,6 +12,7 @@ from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.destinations.inbound_mtls_projection import read_inbound_mtls_projection
 from apps.destinations.models import InboundMTLSCredential, ProjectMTLSEntitlement
 from apps.webhooks.models import Account, Project
+from tests.enterprise_fixtures import enterprise_contract
 from tests.test_destination_mtls_preparation import identity
 
 
@@ -63,12 +64,7 @@ class InboundMTLSCredentialTests(TestCase):
         }
 
     def grant(self):
-        return ProjectMTLSEntitlement.objects.create(
-            project=self.project,
-            account=self.account,
-            environment="production",
-            expires_at=timezone.now() + timedelta(hours=1),
-        )
+        return enterprise_contract(self.account, expires_at=timezone.now() + timedelta(hours=1))
 
     def test_preparation_one_time_token_and_bounded_projection(self):
         grant = self.grant()
@@ -81,7 +77,7 @@ class InboundMTLSCredentialTests(TestCase):
         row = InboundMTLSCredential.objects.get(project=self.project)
         self.assertEqual(row.external_digest, hashlib.sha256(token.encode()).hexdigest())
         self.assertNotEqual(row.internal_digest, row.external_digest)
-        self.assertLessEqual(row.expires_at, grant.expires_at)
+        self.assertLessEqual(row.expires_at, grant.valid_until)
         summary = self.client.get(self.url(), secure=True)
         self.assertEqual(summary.status_code, 200)
         self.assertNotIn(token.encode(), summary.content)
@@ -117,12 +113,6 @@ class InboundMTLSCredentialTests(TestCase):
             self.client.post(self.url(self.other), sample, format="json", secure=True).status_code,
             404,
         )
-        self.assertEqual(
-            self.client.post(
-                self.url(self.sibling), sample, format="json", secure=True
-            ).status_code,
-            403,
-        )
         invalid = {**sample, "certificate_pem": identity(client=False)["certificate_pem"]}
         self.assertEqual(
             self.client.post(self.url(), invalid, format="json", secure=True).status_code, 400
@@ -140,9 +130,38 @@ class InboundMTLSCredentialTests(TestCase):
             self.client.post(self.url(), sample, format="json", secure=True).status_code, [401, 403]
         )
         self.login(self.admin)
-        grant.revoked_at = timezone.now()
-        grant.save()
+        grant.status = grant.Status.REVOKED
+        grant.save(update_fields=["status"])
         self.assertEqual(
             self.client.post(self.url(), sample, format="json", secure=True).status_code, 403
         )
         self.assertFalse(InboundMTLSCredential.objects.exists())
+
+    def test_same_canonical_contract_allows_sibling_but_not_foreign_project(self):
+        self.grant()
+        for project in (self.project, self.sibling):
+            result = self.client.post(self.url(project), self.input(), format="json", secure=True)
+            self.assertEqual(result.status_code, 201)
+        enterprise_contract(self.other_account)
+        self.assertEqual(
+            self.client.post(
+                self.url(self.other), self.input(), format="json", secure=True
+            ).status_code,
+            404,
+        )
+        self.assertFalse(ProjectMTLSEntitlement.objects.exists())
+
+    def test_replaced_contract_cannot_republish_prior_token(self):
+        first = self.grant()
+        self.assertEqual(
+            self.client.post(self.url(), self.input(), format="json", secure=True).status_code, 201
+        )
+        first.status = first.Status.SUPERSEDED
+        first.save(update_fields=["status"])
+        replacement = self.grant()
+        self.assertEqual(read_inbound_mtls_projection(self.project, now=timezone.now()), ())
+        result = self.client.post(self.url(), self.input(), format="json", secure=True)
+        self.assertEqual(result.status_code, 201)
+        row = InboundMTLSCredential.objects.get(pk=result.data["credential"]["id"])
+        self.assertEqual(row.enterprise_contract_id, replacement.pk)
+        self.assertEqual(len(read_inbound_mtls_projection(self.project, now=timezone.now())), 1)

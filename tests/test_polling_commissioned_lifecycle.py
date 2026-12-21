@@ -288,6 +288,24 @@ def _assert_global_plan_matrix(
                 sibling.refresh_from_db()
                 assert sibling.django_admission_epoch is None
                 go.execute("DELETE FROM hookstride_data.projects WHERE id=%s", (sibling.pk,))
+                sibling_subscription = ProjectSubscription.objects.get(project=sibling)
+                for external in (
+                    ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI,
+                ):
+                    sibling_subscription.provider = external
+                    sibling_subscription.save(update_fields=["provider"])
+                    with pytest.raises(GoEscrowConflict, match="External billing"):
+                        commission_workspace(go, **tenant_args)
+                    sibling.refresh_from_db()
+                    allocation.refresh_from_db()
+                    assert sibling.django_admission_epoch is None
+                    assert allocation.project_ids == [str(child.pk)]
+                    assert go.execute(statement, (allocation.pk,)).fetchone() == before
+                    assert go.execute(
+                        "SELECT id FROM hookstride_data.projects WHERE id=%s", (sibling.pk,),
+                    ).fetchone() is None
+                sibling_subscription.provider = ProjectSubscription.Provider.DIRECT
+                sibling_subscription.save(update_fields=["provider"])
                 paid = ProjectSubscription.objects.get(project=child)
                 paid.status = ProjectSubscription.Status.CANCELLED
                 paid.save(update_fields=["status"])
