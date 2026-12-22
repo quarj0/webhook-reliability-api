@@ -11,13 +11,14 @@ const foreignId = "44444444-4444-4444-4444-444444444444";
 const receipt = "whr_a15b700facade0000000000000000001";
 const callback = (project = billingId) => `/dashboard/projects/${project}/billing?reference=${receipt}&trxref=${receipt}`;
 
-async function dashboardSession(context: BrowserContext) {
+async function dashboardSession(context: BrowserContext, token = "whrctl_fixture_not_a_real_token") {
   const env = process.env.HOOKSTRIDE_SESSION_SECRET || "replacement-dashboard-test-only-session-secret-123456789";
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", createHash("sha256").update(env).digest(), iv);
   const data = Buffer.concat([cipher.update(JSON.stringify({
-    version: 1, token: "whrctl_fixture_not_a_real_token", expiresAt: Date.now() + 600_000,
+    version: 1, token, expiresAt: Date.now() + 600_000,
   })), cipher.final()]);
+  await context.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
   await context.addCookies([{
     name: "hookstride_web_session", value: Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64url"),
     url: site, httpOnly: true,
@@ -93,12 +94,11 @@ test("signed owner sees backend offers and opens only confirmed mocked checkout"
     contentType: "text/html", body: "<title>Mock checkout</title><h1>Synthetic checkout only</h1>",
   }));
   await page.goto("/dashboard?mode=production&section=billing");
-  await expect(page.getByRole("button", { name: "Plans & credits" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Billing plans" })).toBeVisible();
   await expect(page.getByText("41,990", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Payment history" }).click();
+  await expect(page.getByRole("heading", { name: "Prepaid & Subscription Payment History" })).toBeVisible();
   await expect(page.getByText(receipt, { exact: true })).toBeVisible();
   await expect(page.getByText(/PREVIEW_FLEX|\$2\.99 per 25,000/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Plans & credits" }).click();
   const checkout = page.getByRole("button", { name: /Upgrade to Team/ });
   await expect(checkout).toBeEnabled();
   page.once("dialog", dialog => {
@@ -121,6 +121,7 @@ test("payment return verifies only the matching receipt and project", async ({pa
   await dashboardSession(context);
   await mountApis(page);
   const scope: string[] = [];
+  const verifications: string[] = [];
   let verified = false;
   await page.route("**/api/control/projects/**/billing**", async route => {
     const req = route.request();
@@ -129,6 +130,7 @@ test("payment return verifies only the matching receipt and project", async ({pa
     if (path.endsWith("/usd-quote")) return route.fulfill({ status: 404, json: {} });
     if (req.method() === "GET") return route.fulfill({ json: billingFixture({ paid: verified }) });
     expect(path).toBe(`/api/control/projects/${billingId}/billing/verify`);
+    verifications.push(path);
     expect(req.postDataJSON()).toEqual({ reference: receipt });
     verified = true;
     return route.fulfill({ json: { status: "succeeded" } });
@@ -138,10 +140,13 @@ test("payment return verifies only the matching receipt and project", async ({pa
   await expect.poll(() => verified).toBe(true);
   await expect(page.getByText("Payment confirmed. Your billing has been updated.")).toBeVisible();
   expect(scope.every(path => path.startsWith(`/api/control/projects/${billingId}/billing`))).toBe(true);
-  scope.length = 0;
   await page.goto(callback(foreignId));
   await expect(page.getByText(/Billing is unavailable for this project/)).toBeVisible();
-  expect(scope).toEqual([]);
+  // A previous authorized refresh can still finish during navigation, but a
+  // foreign receipt must never fetch or verify against any other project.
+  expect(scope.every(path => path.startsWith(`/api/control/projects/${billingId}/billing`))).toBe(true);
+  expect(verifications.length).toBeGreaterThan(0);
+  expect(verifications.every(path => path === `/api/control/projects/${billingId}/billing/verify`)).toBe(true);
 });
 
 test("owner renewal uses the scoped DELETE and Testing exposes no payment controls", async ({page, context}) => {
@@ -187,6 +192,88 @@ test("viewer sees verified usage but neither owner checkout nor payment history"
   await page.goto("/dashboard?mode=production&section=billing");
   await expect(page.getByText(/Only workspace owners can view payment history/)).toBeVisible();
   await expect(page.getByText(/41,990/)).toBeVisible();
-  await expect(page.getByRole("button", {name:/Buy credits|Plans & credits|Payment history/})).toHaveCount(0);
+  await expect(page.getByRole("button", {name:/Buy Flex credits|Upgrade to Team|Payment history/})).toHaveCount(0);
   expect(financeRequests).toBe(0);
+});
+
+
+for (const viewport of [{width: 1366, height: 768}, {width: 390, height: 844}, {width: 320, height: 740}]) {
+  test(`verified Billing keeps the dashboard plan cards and Flex builder at ${viewport.width}px`, async ({page, context}) => {
+    await page.setViewportSize(viewport);
+    await dashboardSession(context);
+    await mountApis(page);
+    const posts: unknown[] = [];
+    await page.route("**/api/control/projects/**/billing**", async route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path.endsWith("/usd-quote")) return route.fulfill({ status: 404, json: {} });
+      if (req.method() !== "GET") {
+        posts.push(req.postDataJSON());
+        return route.fulfill({ status: 409, json: {detail: "Fixture price changed."} });
+      }
+      return route.fulfill({json: {
+        ...billingFixture(), flex_max_bundles_per_checkout: 4, free_monthly_event_quota: 50000,
+        workspace_allowance: {effective_plan: "free", allowance_type: "monthly", allowance_window: "calendar_month",
+          workspace_monthly_events: 0, event_quota: 50000, events_remaining: 50000, flex_credits_remaining: null,
+          workspace_events_accepted: 0, workspace_go_events_reconciled: 0, workspace_go_events_reserved: 1000},
+      }});
+    });
+    await page.goto("/dashboard?mode=production&section=billing");
+    const plans = page.getByRole("region", {name: "Billing plans"});
+    await expect(plans.getByRole("heading")).toHaveText(["Free", "Flex", "Team"]);
+    const boxes = await plans.getByRole("article").evaluateAll(articles =>
+      articles.map(article => { const {x, y, width} = article.getBoundingClientRect(); return {x, y, width}; }));
+    expect(boxes.every(box => box.width > 100)).toBe(true);
+    if (viewport.width > 768) {
+      expect(boxes[0].y).toBe(boxes[2].y);
+      expect(boxes[0].x).toBeLessThan(boxes[2].x);
+    } else {
+      expect(boxes[0].x).toBe(boxes[2].x);
+      expect(boxes[0].y).toBeLessThan(boxes[2].y);
+    }
+    await expect(page.getByRole("navigation", {name: "Billing sections"})).toHaveCount(0);
+    const builder = page.getByRole("region", {name: "Purchase Prepaid Credits of Choice"});
+    const history = page.getByRole("region", {name: "Payment history table"});
+    await expect(builder).toBeVisible();
+    await expect(history.getByText(receipt, {exact:true})).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width + 1);
+    if (viewport.width <= 390) expect(await history.evaluate(node => node.scrollWidth)).toBeGreaterThan(await history.evaluate(node => node.clientWidth));
+    const allowance = page.getByRole("region", {name: "Workspace allowance"});
+    await expect(allowance).toContainText("50,000 of 50,000 events remaining");
+    await expect(allowance).toContainText("1,000 events of processing capacity allocated to Go");
+    await expect(allowance).not.toContainText(/already excluded|49,000/);
+    await builder.getByRole("button", {name:"50,000", exact:true}).click();
+    await expect(builder.getByLabel("Credits to buy")).toHaveValue("2");
+    const purchase = builder.getByRole("button", {name:/Purchase 50,000 credits/});
+    await expect(purchase).toBeEnabled();
+    page.once("dialog", dialog => {
+      expect(dialog.message()).toMatch(/118/);
+      void dialog.accept();
+    });
+    await purchase.click();
+    await expect(builder.getByText("The current price has not been verified.", {exact:false})).toBeVisible();
+    await expect(purchase).toBeDisabled();
+    expect(posts).toEqual([{plan_code:"flex", auto_renew:false, expected_plan_amount_minor:11800,
+      expected_plan_currency:"GHS", flex_bundles:2, expected_flex_credits:50000}]);
+  });
+}
+
+test("signed Billing uses the real BFF and scoped TLS upstream for a fixture-only checkout", async ({page, context}) => {
+  await dashboardSession(context, "whrctl_billing_owner_fixture_only");
+  // The signed session, inventory and billing routes go through Next's real
+  // BFF. Only this final third-party navigation is intercepted.
+  await page.route("https://checkout.paystack.com/**", route => {
+    expect(route.request().url()).toBe("https://checkout.paystack.com/synthetic-billing-bff-only");
+    return route.fulfill({contentType:"text/html", body:"<h1>Signed BFF checkout fixture only</h1>"});
+  });
+  await page.goto("/dashboard?mode=production&section=billing");
+  await expect(page.getByText("Billing BFF fixture project", {exact:false}).last()).toBeVisible();
+  const builder = page.getByRole("region", {name:"Purchase Prepaid Credits of Choice"});
+  await builder.getByLabel("Credits to buy").selectOption("2");
+  page.once("dialog", dialog => {
+    expect(dialog.message()).toMatch(/118/);
+    void dialog.accept();
+  });
+  await builder.getByRole("button", {name:/Purchase 50,000 credits/}).click();
+  await expect(page.getByRole("heading", {name:"Signed BFF checkout fixture only"})).toBeVisible();
 });

@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:https";
+import { billingFixture } from "./billing-upstream-fixture.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "hookstride-dashboard-auth-"));
 const key = join(dir, "key.pem"), cert = join(dir, "cert.pem");
@@ -18,9 +19,10 @@ const fixtureTokens = new Set([
   "Bearer whrctl_fixture_not_a_real_token",
   "Bearer whrctl_fixture_not_real",
 ]);
-const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (request, response) => {
+const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, async (request, response) => {
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "private, no-store");
+  if (await billingFixture(request, response)) return;
   if (request.method === "GET" && request.url === "/control/v2/me/" && fixtureTokens.has(request.headers.authorization)) {
     response.end(JSON.stringify({ user: { id: 12, email: "fixture@example.invalid", first_name: "Fixture", last_name: "User" } }));
     return;
