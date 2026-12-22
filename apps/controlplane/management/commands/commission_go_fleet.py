@@ -15,6 +15,7 @@ from apps.controlplane.go_fleet_commission import _require_guards, commission_wo
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
+from apps.destinations.mtls_activation import reconcile_workspace_mtls_requests
 from apps.events.django_admission import AdmissionFreezeConflict
 from apps.webhooks.models import Account, Project
 
@@ -171,6 +172,11 @@ class Command(BaseCommand):
                         delivery_key=delivery, inbound_key=inbound,
                         polling_publisher=polling_publisher, **roles,
                     )
+                    if mtls_mode == "1" and state in {"activated", "refreshed"}:
+                        reconcile_workspace_mtls_requests(
+                            target, workspace,
+                            os.environ["HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN"],
+                        )
                     if publisher is not None and state in {"activated", "refreshed"}:
                         publish_workspace_replay(target, publisher, workspace, delivery)
                     counts[state] += 1

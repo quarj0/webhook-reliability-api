@@ -186,3 +186,10 @@ fails. A matching HTTP success alone is not proof of mutual authentication.
 Until the live edge and authoritative generation/readback are separately
 verified, continue to report preparation only. This procedure grants no
 workspace commercial entitlement and introduces no workspace rollout allowlist.
+
+The current fleet snapshot already derives inbound authority and certificate
+bindings for every eligible Enterprise project under the global commissioned
+runtime. The legacy `prepare_mtls_staging_runtime --inbound` marker is not a
+prerequisite for any new project; no per-project inbound enable command is
+required. Existing marker rows are retained for expiration/revocation
+compatibility.

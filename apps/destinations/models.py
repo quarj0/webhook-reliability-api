@@ -46,6 +46,7 @@ class ProjectMTLSEntitlement(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     runtime_inbound = models.BooleanField(default=False)
     runtime_outbound = models.BooleanField(default=False)
+    outbound_verified_until = models.DateTimeField(null=True, blank=True, editable=False)
 
 
 class EndpointMTLSCredential(models.Model):
@@ -71,6 +72,7 @@ class EndpointMTLSCredential(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     # Never clear on rotation, revocation or entitlement expiry.
     required_at = models.DateTimeField(null=True, blank=True, editable=False)
+    activation_requested_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [

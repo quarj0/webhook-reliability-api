@@ -14,6 +14,7 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.core.management.base import CommandError
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -32,6 +33,7 @@ from apps.destinations.models import (
     InboundMTLSCredential,
     ProjectMTLSEntitlement,
 )
+from apps.destinations.mtls_activation import _reconcile_verified_workspace
 from apps.destinations.mtls_credentials import (
     encrypt_client_identity,
     receiver_url_digest,
@@ -267,11 +269,23 @@ def test_mtls_scoped_fleet_projection_and_revoke(
             "UPDATE hookstride_data.destinations SET active=false WHERE project_id=%s AND id=%s",
             (project.pk, endpoint.pk),
         )
-        command._prepare(target, role, options)
+        # A customer request is durable while Go is paused but not yet
+        # drained. A stale snapshot must never acknowledge another generation.
+        cred.activation_requested_at = timezone.now()
+        cred.save(update_fields=["activation_requested_at"])
+        with pytest.raises(CommandError, match="pending credential request changed"):
+            command._prepare(target, role, {**options, "requested_generation": uuid4()})
+        if connection.vendor == "postgresql":
+            with pytest.raises(IntegrityError), transaction.atomic():
+                Endpoint.objects.filter(pk=endpoint.pk).update(is_active=True)
+            with pytest.raises(IntegrityError), transaction.atomic():
+                Endpoint.objects.filter(pk=endpoint.pk).update(url="https://other.example.org")
+        _reconcile_verified_workspace(target, project.account_id, role)
         command._prepare(target, role, {**options, "destination": None, "inbound": True})
         cred.refresh_from_db()
         grant = ProjectMTLSEntitlement.objects.get(project=project)
         assert cred.required_at and grant.runtime_inbound and grant.runtime_outbound
+        assert grant.outbound_verified_until > timezone.now()
         assert target.execute(
             "SELECT mtls_required,octet_length(config) FROM "
             "hookstride_data.destination_delivery "

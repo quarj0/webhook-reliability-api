@@ -146,6 +146,12 @@ class Command(BaseCommand):
                 )
                 if credential is None:
                     raise CommandError("The paused destination needs a valid prepared credential.")
+                if opts.get("requested_generation") is not None and (
+                    credential.generation != opts["requested_generation"]
+                    or credential.activation_requested_at is None
+                    or credential.required_at is not None
+                ):
+                    raise CommandError("The exact pending credential request changed.")
                 cursor.execute(
                     """SELECT 1 FROM hookstride_data.destinations d WHERE d.project_id=%s
                        AND d.id=%s AND d.transport='http' AND NOT d.active

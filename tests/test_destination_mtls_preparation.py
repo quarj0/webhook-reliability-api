@@ -121,6 +121,78 @@ class DestinationMTLSPreparationTests(TestCase):
     def grant(self):
         return enterprise_contract(self.account)
 
+    def test_self_service_request_requires_verified_scope_and_paused_destination(self):
+        contract = self.grant()
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code,
+            400,
+        )
+        self.endpoint.is_active = False
+        self.endpoint.save(update_fields=["is_active"])
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code,
+            503,
+        )
+        # A trusted fixture exercises status without contacting or granting a
+        # real runtime. Exact workspace, environment and expiry still apply.
+        ProjectMTLSEntitlement.objects.create(
+            project=self.project, account=self.account, environment=self.project.environment,
+            expires_at=contract.valid_until,
+            outbound_verified_until=timezone.now()+timedelta(minutes=2),
+        )
+        self.authenticate(self.developer)
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code,
+            403,
+        )
+        self.authenticate(self.admin)
+        self.assertEqual(
+            self.client.post(
+                self.url(self.other_project, self.other_endpoint), {}, format="json", secure=True,
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url(), {"generation": str(uuid4())}, format="json", secure=True,
+            ).status_code,
+            400,
+        )
+        response = self.client.post(self.url(), {}, format="json", secure=True)
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertTrue(response.data["activation_pending"])
+        self.assertFalse(response.data["required"])
+        self.assertFalse(response.data["delivery_authentication_enforced"])
+        credential = EndpointMTLSCredential.objects.get(endpoint=self.endpoint)
+        requested_at = credential.activation_requested_at
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code,
+            202,
+        )
+        credential.refresh_from_db()
+        self.assertEqual(credential.activation_requested_at, requested_at)
+        # The shared endpoint serializer guards control, console and scoped
+        # project/resource key updates, independently of caller identity.
+        from rest_framework.exceptions import ValidationError
+
+        from apps.webhooks.serializers import EndpointSerializer
+        serializer = EndpointSerializer(self.endpoint, data={"is_active": True}, partial=True)
+        serializer.is_valid(raise_exception=True)
+        with self.assertRaises(ValidationError):
+            serializer.save()
+        self.assertFalse(Endpoint.objects.get(pk=self.endpoint.pk).is_active)
+        self.assertEqual(self.client.delete(self.url(), secure=True).status_code, 200)
+        credential.refresh_from_db()
+        self.assertEqual(credential.activation_requested_at, requested_at)
+        self.assertIsNone(credential.required_at)
+        self.assertTrue(self.client.get(self.url(), secure=True).data["activation_pending"])
+
     def test_prepare_rotate_revoke_and_redact(self):
         self.grant()
         first = identity()

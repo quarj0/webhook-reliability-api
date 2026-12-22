@@ -222,6 +222,18 @@ class EndpointSerializer(serializers.ModelSerializer):
         current = get_object_or_404(
             Endpoint.objects.select_for_update(), pk=instance.pk, project_id=instance.project_id
         )
+        from apps.destinations.models import EndpointMTLSCredential
+
+        if (
+            (validated_data.get("is_active", current.is_active)
+             or validated_data.get("url", current.url) != current.url)
+            and EndpointMTLSCredential.objects.filter(
+                endpoint=current, activation_requested_at__isnull=False, required_at__isnull=True,
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                "mTLS activation is pending; keep the destination paused and unchanged."
+            )
         self._validate_auto_replay(current.project, validated_data)
         if current.auto_replay_enabled and validated_data.get("url", current.url) != current.url:
             current.rotate_auto_replay_epoch()
