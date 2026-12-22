@@ -346,6 +346,34 @@ def _lock_shopify_credentials(project, secret, *, origin, exclude=None):
         raise ValidationError({"signing_secret": "This Shopify signing secret is already in use."})
 
 
+# Expose the configured validation method without decrypting signing secrets or
+# implying a successful receipt. Deduplication is intrinsic to the accepted
+# receipt path, not a user-toggle or a measured delivery result.
+_DJANGO_SOURCE_VERIFICATION = {
+    "custom": "timestamp_hmac_sha256",
+    "github": "hmac_sha256",
+    "stripe": "timestamp_hmac_sha256",
+    "paystack": "paystack_hmac_sha512",
+}
+_GO_SOURCE_VERIFICATION = {
+    "custom": "timestamp_hmac_sha256",
+    "shopify": "hmac_sha256",
+    "checkout": "hmac_sha256",
+    "sumsub": "sumsub_digest",
+    "standard_webhooks": "standard_webhooks",
+    "gitbucket": "hmac_sha256",
+}
+
+
+def _source_verification(source):
+    methods = _GO_SOURCE_VERIFICATION if source.uses_go else _DJANGO_SOURCE_VERIFICATION
+    scheme = methods.get(source.provider)
+    return {
+        "verification_scheme": scheme,
+        "deduplication_enabled": True if scheme else None,
+    }
+
+
 def _source_dict(source, go_origin=""):
     if go_origin and source.provider in NATIVE_SETUP_PROVIDERS:
         go_origin = urlsplit(go_origin)._replace(path="").geturl()
@@ -358,6 +386,7 @@ def _source_dict(source, go_origin=""):
         "is_active": source.is_active,
         "created_at": source.created_at,
         "advanced_conditions": advanced_route_available(source),
+        **_source_verification(source),
         **({"ingest_origin": go_origin, "runtime": "go"} if source.uses_go else {}),
     }
 
