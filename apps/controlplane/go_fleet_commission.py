@@ -614,6 +614,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 if not sync_inbound_sources(
                     cursor, project_id, config.inbound, revisions=config.inbound_revisions,
                     trusted_reference_ids=config.trusted_reference_ids,
+                    trusted_reference_inert_ids=config.trusted_reference_inert_ids,
                 ):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
                 mark_scoped_event_key_projection(cursor, project_id)

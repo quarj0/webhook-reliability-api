@@ -147,7 +147,7 @@ jobs:
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "fleet.xml").findall(".//testcase")
           assert len(cases) == 2 and all(len(case) == 0 for case in cases), "fleet fixture did not pass"
           PY
-      - name: Verify reference bindings preserve cold paused destinations
+      - name: Verify reference binding lifecycle on the disposable fleet
         env:
           GO_PORT: ${{ job.services.go.ports[5432] }}
         run: |
@@ -159,7 +159,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           checks = parse(Path(os.environ["RUNNER_TEMP"]) / "reference-projection.xml").findall(".//testcase")
-          assert len(checks) == 1 and all(len(check) == 0 for check in checks), "reference fixture did not pass"
+          assert len(checks) == 2 and all(len(check) == 0 for check in checks), "reference fixture did not pass"
           PY
       - name: Verify database-enforced environment and scope boundaries
         working-directory: dataplane

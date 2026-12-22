@@ -83,8 +83,10 @@ def seal_managed_sources(project_id, key, *, fleet=False):
     return seal_managed_source_projection(project_id, key, fleet=fleet)[0]
 
 
-def seal_managed_source_projection(project_id, key, *, fleet=False, trusted_reference_ids=None):
-    """Return sealed live configurations and exact source revisions, including pauses."""
+def seal_managed_source_projection(
+    project_id, key, *, fleet=False, trusted_reference_ids=None, trusted_reference_inert_ids=None,
+):
+    """Return sealed live configurations and exact source revisions, including tombstones."""
     cipher = AESGCM(key)
     sealed = []
     managed_filter = Q(provider=IncomingSource.Provider.SHOPIFY) | Q(
@@ -110,15 +112,18 @@ def seal_managed_source_projection(project_id, key, *, fleet=False, trusted_refe
         if source.is_active and source.routing == IncomingSource.Routing.RULES
         and not source.reference_path
     ]
+    reference_inventory = {
+        source.id: source for source in managed
+        if fleet and source.go_managed
+        and source.provider == IncomingSource.Provider.CUSTOM
+        and source.routing == IncomingSource.Routing.REFERENCE
+        and source.project.environment == Project.Environment.PRODUCTION
+    }
     reference_sources = []
-    if fleet and settings.GO_TRUSTED_REFERENCE_ROLLOUT and trusted_reference_ids is not None:
+    if settings.GO_TRUSTED_REFERENCE_ROLLOUT and trusted_reference_ids is not None:
         reference_sources = [
-            source for source in managed
-            if source.is_active and source.go_managed
-            and source.provider == IncomingSource.Provider.CUSTOM
-            and source.routing == IncomingSource.Routing.REFERENCE
-            and source.project.environment == Project.Environment.PRODUCTION
-            and source.project.django_admission_epoch is not None
+            source for source in reference_inventory.values()
+            if source.is_active and source.project.django_admission_epoch is not None
             and (not source.reference_path or valid_match_path(source.reference_path))
         ]
     sources = rule_sources + reference_sources
@@ -162,10 +167,21 @@ def seal_managed_source_projection(project_id, key, *, fleet=False, trusted_refe
         revisions[source.id] = source.updated_at
         if source.id in references:
             trusted_reference_ids.add(source.id)
+    if trusted_reference_inert_ids is not None:
+        live = {source_id for source_id, _ in sealed}
+        for source_id in reference_inventory.keys() - live:
+            # Keep authoritative project/source identity while the encrypted
+            # config is disabled; the restricted binding writer still needs
+            # this row to retire an old binding without widening its scope.
+            revisions[source_id] = reference_inventory[source_id].updated_at
+            trusted_reference_inert_ids.add(source_id)
     return tuple(sealed), revisions
 
 
-def sync_inbound_sources(cursor, project_id, configs, *, revisions=None, trusted_reference_ids=()):
+def sync_inbound_sources(
+    cursor, project_id, configs, *, revisions=None, trusted_reference_ids=(),
+    trusted_reference_inert_ids=(),
+):
     revisions = revisions or {}
     if configs:
         cursor.executemany(
@@ -185,6 +201,9 @@ def sync_inbound_sources(cursor, project_id, configs, *, revisions=None, trusted
             # A source can never be reassigned across project boundaries.
             return False
     live = {source_id for source_id, _ in configs}
+    inert = set(trusted_reference_inert_ids)
+    if inert & live or not inert <= revisions.keys():
+        return False
     if trusted_reference_ids:
         if not set(trusted_reference_ids) <= live:
             return False
@@ -215,6 +234,22 @@ def sync_inbound_sources(cursor, project_id, configs, *, revisions=None, trusted
         )
         if cursor.rowcount != len(paused):
             return False
+    if inert:
+        # This also runs with rollout disabled, including Django-before-Go
+        # deploys. The generic expired tombstone works on the old schema.
+        cursor.execute(
+            """SELECT count(*) = 2 FROM pg_catalog.pg_attribute
+               WHERE attrelid = to_regclass('hookstride_data.inbound_source_configs')
+                 AND attnum > 0 AND NOT attisdropped
+                 AND attname IN ('trusted_reference_mode', 'trusted_reference_published_epoch')""",
+        )
+        if cursor.fetchone()[0]:
+            cursor.execute(
+                """UPDATE hookstride_data.inbound_source_configs
+                   SET trusted_reference_mode=false, trusted_reference_published_epoch=NULL
+                   WHERE project_id=%s AND id=ANY(%s::uuid[])""",
+                (project_id, sorted(inert)),
+            )
     cursor.execute(
         """DELETE FROM hookstride_data.inbound_source_configs
            WHERE project_id = %s AND NOT (id = ANY(%s::uuid[]))""",
@@ -255,6 +290,18 @@ def sync_trusted_reference_generation(cursor, project_id, live, references):
             # The highest approved plan cap is 10,000. Do not partly publish,
             # report a usable source, or scan an unexpected unbounded dataset.
             return False
+        if bindings:
+            # The source rows have already been locked by the configuration
+            # upsert. Omit known same-scope retirements without treating them
+            # as assignment conflicts that block the other live mappings.
+            cursor.execute(
+                """SELECT source_id,binding_id FROM hookstride_data.inbound_reference_tombstones
+                   WHERE project_id=%s AND source_id=ANY(%s::uuid[])
+                     AND binding_id=ANY(%s::uuid[])""",
+                (project_id, refresh, [binding[3] for binding in bindings]),
+            )
+            retired = set(cursor.fetchall())
+            bindings = [binding for binding in bindings if (binding[0], binding[3]) not in retired]
         if bindings:
             # The normal destination publisher only knows active destinations.
             # A paused target may not exist in a newly commissioned database
