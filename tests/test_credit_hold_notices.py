@@ -150,6 +150,7 @@ class CreditHoldNoticeTests(TestCase):
         identity = _provider_identity()
         _record_tick(now, identity=identity, provider_outage=True)
         _record_tick(now - timedelta(seconds=1), identity=identity, provider_outage=False)
+        _record_tick(now, identity=identity, provider_outage=False)
         self.assertFalse(notification_ready())
         _record_tick(now + timedelta(seconds=1), identity=identity, provider_outage=False)
         _record_tick(now - timedelta(seconds=2), identity=identity, provider_outage=True)

@@ -71,7 +71,9 @@ def _record_tick(started_at, *, identity, provider_outage=None):
             health.ready_at = started_at
             changes.append("ready_at")
         if provider_outage is not None and (
-            health.provider_observed_at is None or health.provider_observed_at <= started_at
+            health.provider_observed_at is None
+            or health.provider_observed_at < started_at
+            or (health.provider_observed_at == started_at and provider_outage)
         ):
             health.provider_observed_at = started_at
             health.provider_outage = provider_outage
