@@ -17,6 +17,8 @@ type recoveryNotice struct {
 	Kind        string    `json:"kind"`
 	ObservedAt  time.Time `json:"observed_at"`
 	EventID     *string   `json:"event_id,omitempty"`
+	Generation  *int64    `json:"generation,omitempty"`
+	HTTPStatus  *int16    `json:"http_status,omitempty"`
 }
 type recoveryNoticePage struct {
 	Project   string           `json:"project"`
@@ -88,11 +90,11 @@ func (s postgresStore) recoveryNotices(ctx context.Context, digest [32]byte, aft
    WHERE k.digest=$1 AND p.active
      AND (p.config_expires_at IS NULL OR p.config_expires_at>statement_timestamp())
  )
- SELECT p.id::text,COALESCE(s.last_sequence,0),n.sequence,n.destination_id::text,n.kind,n.observed_at,n.event_id::text
+ SELECT p.id::text,COALESCE(s.last_sequence,0),n.sequence,n.destination_id::text,n.kind,n.observed_at,n.event_id::text,n.generation,n.terminal_http_status
  FROM authorized p
  LEFT JOIN hookstride_data.recovery_notice_sequences s ON s.project_id=p.id
  LEFT JOIN LATERAL (
-   SELECT sequence,destination_id,kind,observed_at,event_id
+   SELECT sequence,destination_id,kind,observed_at,event_id,generation,terminal_http_status
    FROM hookstride_data.recovery_notices
    WHERE project_id=p.id AND sequence>$2
    ORDER BY sequence LIMIT $3
@@ -103,14 +105,18 @@ func (s postgresStore) recoveryNotices(ctx context.Context, digest [32]byte, aft
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var sequence *int64
+		var sequence, generation *int64
+		var httpStatus *int16
 		var destination, kind, eventID *string
 		var observed *time.Time
-		if err := rows.Scan(&result.Project, &result.HighWater, &sequence, &destination, &kind, &observed, &eventID); err != nil {
+		if err := rows.Scan(&result.Project, &result.HighWater, &sequence, &destination, &kind, &observed, &eventID, &generation, &httpStatus); err != nil {
 			return recoveryNoticePage{}, err
 		}
 		if sequence != nil {
-			result.Results = append(result.Results, recoveryNotice{*sequence, *destination, *kind, observed.UTC(), eventID})
+			result.Results = append(result.Results, recoveryNotice{
+				Sequence: *sequence, Destination: *destination, Kind: *kind,
+				ObservedAt: observed.UTC(), EventID: eventID, Generation: generation, HTTPStatus: httpStatus,
+			})
 		}
 	}
 	if err := rows.Err(); err != nil {

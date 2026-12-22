@@ -19,6 +19,7 @@ from apps.webhooks.models import Endpoint
 from .channels import FANOUT, active_channel, channel_defaults, send_external
 from .entitlements import paid_alert_plan
 from .fanout_worker import dispatch_due, reserve_alert
+from .issues import is_muted
 from .models import (
     FailureAlertOutbox,
     FailureAlertPreference,
@@ -73,11 +74,25 @@ def validate_page(value, project_id, after, now):
             if str(destination) != row["destination"] or row["kind"] not in KINDS:
                 raise ValueError
             event_id = None
+            # New Go exposes its persisted transition generation. Old images
+            # omit it; their sequence identity remains authoritative during
+            # the rolling upgrade. A present malformed generation never falls
+            # back to sequence-only processing.
+            generation = row.get("generation")
+            if "generation" in row and (
+                type(generation) is not int or not 0 < generation <= 2**63 - 1
+                or row["kind"] == "terminal_failure"
+            ):
+                raise ValueError
             if row["kind"] == "terminal_failure":
                 event_id = uuid.UUID(row["event_id"])
                 if str(event_id) != row["event_id"]:
                     raise ValueError
             elif row.get("event_id") is not None:
+                raise ValueError
+            http_status = row.get("http_status")
+            if "http_status" in row and (row["kind"] != "terminal_failure"
+                    or type(http_status) is not int or not 300 <= http_status <= 599):
                 raise ValueError
             raw = row["observed_at"]
             if not isinstance(raw, str) or len(raw) > 64:
@@ -88,7 +103,9 @@ def validate_page(value, project_id, after, now):
                 or observed > now + timedelta(minutes=5)
             ):
                 raise ValueError
-            result.append((sequence, destination, row["kind"], observed, event_id))
+            result.append((
+                sequence, destination, row["kind"], observed, event_id, generation, http_status,
+            ))
             after = sequence
         except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
             raise go_history.GoHistoryUnavailable from None
@@ -121,7 +138,7 @@ def reconcile_preference(preference):
             id__in=[row[1] for row in rows],
         ).values_list("id", flat=True))
         counter = None
-        for sequence, destination, kind, observed, _ in rows:
+        for sequence, destination, kind, observed, _, generation, _ in rows:
             if sequence != current.last_sequence + 1:
                 current.history_gap = True
             current.last_sequence = sequence
@@ -129,6 +146,17 @@ def reconcile_preference(preference):
                     or current.enabled_at is None or observed < current.enabled_at
                     or observed < now - MAX_NOTICE_AGE):
                 continue
+            if generation is not None:
+                occurrence = RecoveryAlertOutbox.objects.filter(
+                    project_id=current.project_id, destination_id=destination,
+                    go_generation=generation,
+                ).first()
+                if occurrence is not None:
+                    if occurrence.kind != kind:
+                        # The source has exactly one transition per generation.
+                        # A conflicting receipt is not a new alert or cursor.
+                        raise go_history.GoHistoryUnavailable
+                    continue
             if counter is None:
                 counter, limit = locked_window(current.project_id)
             suppressed = counter.reserved_count >= limit
@@ -138,11 +166,20 @@ def reconcile_preference(preference):
                     "owner": current.owner, "recipient_email": current.owner.email.strip(),
                     **channel_defaults(current.project_id, current.owner_id),
                     "destination_id": destination, "kind": kind, "observed_at": observed,
+                    "go_generation": generation,
                     "status": Status.SUPPRESSED if suppressed else Status.PENDING,
                 },
             )
             if created:
                 reserve_alert(counter, outbox, suppressed=suppressed)
+            elif (outbox.destination_id != destination or outbox.kind != kind
+                    or outbox.go_generation not in (None, generation)):
+                raise go_history.GoHistoryUnavailable
+            elif generation is not None and outbox.go_generation is None:
+                # A previously processed legacy sequence can be enriched from
+                # its exact receipt without re-reserving or sending.
+                outbox.go_generation = generation
+                outbox.save(update_fields=["go_generation"])
         # A short page exhausts the retained snapshot. The committed high-water
         # mark exposes gaps even if every notice has already expired.
         if len(rows) < 100 and current.last_sequence < high_water:
@@ -360,10 +397,10 @@ def reconcile_terminal_preference(preference):
         now = timezone.now()
         eligible_destinations = set(Endpoint.objects.filter(
             project_id=current.project_id, is_active=True,
-            id__in=[destination for _, destination, _, _, event_id in rows if event_id],
+            id__in=[destination for _, destination, _, _, event_id, _, _ in rows if event_id],
         ).values_list("id", flat=True))
         counter = None
-        for sequence, destination, _, observed, event_id in rows:
+        for sequence, destination, _, observed, event_id, _, http_status in rows:
             if sequence != current.go_last_sequence + 1:
                 current.go_history_gap = True
             current.go_last_sequence = sequence
@@ -372,18 +409,23 @@ def reconcile_terminal_preference(preference):
                 or observed < max(current.updated_at, now - MAX_NOTICE_AGE)
             ):
                 continue
-            if counter is None:
-                counter, limit = locked_window(current.project_id)
-            suppressed = counter.reserved_count >= limit
+            muted = is_muted(current.project_id, destination, http_status)
+            if not muted:
+                if counter is None:
+                    counter, limit = locked_window(current.project_id)
+                suppressed = counter.reserved_count >= limit
+            else:
+                suppressed = True
             outbox, created = FailureAlertOutbox.objects.get_or_create(
                 project_id=current.project_id, go_event_id=event_id,
                 defaults={
                     "owner": current.owner, "recipient_email": current.owner.email.strip(),
+                    "go_destination_id": destination, "go_issue_http_status": http_status,
                     **channel_defaults(current.project_id, current.owner_id),
                     "status": Status.SUPPRESSED if suppressed else Status.PENDING,
                 },
             )
-            if created:
+            if created and not muted:
                 reserve_alert(counter, outbox, suppressed=suppressed)
         if len(rows) < 100 and current.go_last_sequence < high_water:
             current.go_history_gap = True
