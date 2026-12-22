@@ -33,6 +33,8 @@ def test_send_uses_delivery_key_not_control_token(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "_request", fake_request)
     result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send", DESTINATION])
     assert result.exit_code == 0, result.output
+    generated_key = requests[0][2]["submission_key"]
+    assert uuid.UUID(hex=generated_key).hex == generated_key
     assert requests == [("production", "/api/v2/events/", {
         "method": "POST",
         "json_body": {
@@ -41,6 +43,7 @@ def test_send_uses_delivery_key_not_control_token(monkeypatch, tmp_path):
             "payload": {"message": "Hookstride CLI delivery test", "source": "cli"},
         },
         "auth_token": KEY,
+        "submission_key": generated_key,
     })]
     assert EVENT in result.output
     assert KEY not in result.output
@@ -172,3 +175,60 @@ def test_401_delivery_auth_error_does_not_reveal_key(monkeypatch):
         assert KEY not in str(exc)
     else:
         raise AssertionError("Expected authentication failure")
+
+
+def test_credit_hold_negotiation_http_202(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    original = httpx.Client
+    calls = []
+    expires_at = "2026-12-22T12:00:00Z"
+
+    def handler(request):
+        calls.append(request)
+        assert request.headers["Idempotency-Key"] == "order-42"
+        assert request.headers["X-Hookstride-Accept-Held-Events"] == "1"
+        return httpx.Response(202, json={"id": EVENT, "status": "held_for_credits",
+                                         "credit_hold_expires_at": expires_at})
+
+    monkeypatch.setattr(cli.httpx, "Client",
+                        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    result = runner.invoke(cli.app, ["--project", PROJECT, "--json", "events", "send",
+                                    DESTINATION, "--idempotency-key", "order-42"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"id": EVENT, "status": "held_for_credits",
+                                        "attempt_count": None, "credit_hold_expires_at": expires_at}
+    assert len(calls) == 1
+
+
+def test_hold_expiry_is_terminal_and_never_resends(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_request(_session, path, **kwargs):
+        calls.append(path)
+        return {"id": EVENT, "status": "held_for_credits" if len(calls) == 1 else "expired_for_credits",
+                "credit_hold_expires_at": "2026-12-22T12:00:00Z"}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send", DESTINATION, "--wait"])
+    assert result.exit_code != 0
+    assert "not delivered or charged" in str(result.exception)
+    assert calls == ["/api/v2/events/", f"/api/v2/events/{EVENT}/"]
+
+
+def test_uncertain_submission_reports_generated_retry_key(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_request(_session, _path, **kwargs):
+        calls.append(kwargs["submission_key"])
+        raise cli.CLIError("Unable to reach the Hookstride API.")
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send", DESTINATION])
+    assert result.exit_code != 0
+    assert calls[0] in str(result.exception) and "identical data" in str(result.exception)
+    invalid = runner.invoke(cli.app, ["--project", PROJECT, "events", "send", DESTINATION,
+                                     "--idempotency-key", "invalid key"])
+    assert invalid.exit_code != 0
+    assert len(calls) == 1

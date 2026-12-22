@@ -202,10 +202,16 @@ def _request(
     method: str = "GET",
     json_body: dict[str, Any] | None = None,
     auth_token: str | None = None,
+    submission_key: str | None = None,
 ) -> Any:
     if method not in {"GET", "POST", "PATCH"}:
         raise CLIError("Unsupported API request method.")
     headers = {"Accept": "application/json"}
+    if submission_key is not None:
+        if method != "POST" or path != "/api/v2/events/":
+            raise CLIError("Idempotency is only available for event submission.")
+        headers["Idempotency-Key"] = submission_key
+        headers["X-Hookstride-Accept-Held-Events"] = "1"
     if authenticate:
         headers["Authorization"] = "Bearer " + (auth_token if auth_token is not None else _token())
     try:
@@ -237,7 +243,18 @@ def _request(
     if not 200 <= response.status_code < 300:
         raise CLIError(f"API request failed (HTTP {response.status_code}).")
     try:
-        return response.json()
+        data = response.json()
+        if submission_key is not None and (
+            response.status_code not in {200, 201, 202}
+            or not isinstance(data, dict)
+            or (response.status_code == 202 and data.get("status") != "held_for_credits")
+            or (
+                data.get("status") in {"held_for_credits", "expired_for_credits"}
+                and not (isinstance(data.get("credit_hold_expires_at"), str) and data["credit_hold_expires_at"].strip())
+            )
+        ):
+            raise CLIError("Unexpected event acceptance response.")
+        return data
     except ValueError as exc:
         raise CLIError("API returned a non-JSON response.") from exc
 
@@ -295,7 +312,11 @@ def _colored_status(value: Any) -> Text:
         "abandoned": "yellow",
         "pending": "yellow",
         "delivering": "cyan",
+        "held_for_credits": "yellow",
+        "expired_for_credits": "red",
     }.get(label.lower(), "white")
+    if label in {"held_for_credits", "expired_for_credits"}:
+        label = label.replace("_", " ")
     return Text(label.upper(), style=style)
 
 
@@ -773,7 +794,7 @@ def events_list(
     ctx: typer.Context,
     page: int = typer.Option(1, min=1),
     status_filter: str | None = typer.Option(
-        None, "--status", help="delivered, failed, pending..."
+        None, "--status", help="delivered, failed, pending, held_for_credits, expired_for_credits..."
     ),
     origin: str | None = typer.Option(
         None, "--origin", help="api, incoming or replay."
@@ -860,6 +881,8 @@ def events_show(ctx: typer.Context, event_id: str = typer.Argument(...)) -> None
             border_style="cyan",
         )
     )
+    if data.get("credit_hold_expires_at"):
+        session.console.print("Credit hold deadline:", Text(_safe_terminal_text(data["credit_hold_expires_at"])))
     _table(
         ctx,
         "Delivery attempts",
@@ -908,7 +931,8 @@ def events_send(
     payload_file: Path | None = typer.Option(
         None, "--payload-file", help="Optional JSON object file, never passed on the command line."
     ),
-    wait: bool = typer.Option(False, "--wait", help="Wait for delivered or failed status."),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse the same key and data after an uncertain submission."),
+    wait: bool = typer.Option(False, "--wait", help="Wait for delivery, failure or credit hold expiry."),
     timeout: int = typer.Option(120, "--timeout", min=5, max=600, help="Maximum wait in seconds."),
 ) -> None:
     """Send one real event through Hookstride using a project delivery API key."""
@@ -928,21 +952,61 @@ def events_send(
         if not isinstance(value, dict):
             raise CLIError("Payload file must contain a JSON object.")
         payload = value
+    if idempotency_key is not None and (
+        not idempotency_key or len(idempotency_key) > 255
+        or any(ord(ch) < 33 or ord(ch) > 126 for ch in idempotency_key)
+    ):
+        raise CLIError("Idempotency key must contain 1–255 visible ASCII characters without spaces.")
+    submission_key = idempotency_key if idempotency_key is not None else uuid.uuid4().hex
     session = _session(ctx)
     token = _delivery_key(session)
-    data = _request(
-        session,
-        "/api/v2/events/",
-        method="POST",
-        json_body={"endpoint": destination_id, "event_type": event_type, "payload": payload},
-        auth_token=token,
+    retry_hint = (
+        f"Retry with --idempotency-key {submission_key} and identical data."
+        if idempotency_key is None
+        else "Retry with your original --idempotency-key and identical data."
     )
+    try:
+        data = _request(
+            session,
+            "/api/v2/events/",
+            method="POST",
+            json_body={"endpoint": destination_id, "event_type": event_type, "payload": payload},
+            auth_token=token,
+            submission_key=submission_key,
+        )
+    except CLIError as exc:
+        raise CLIError(f"{exc} {retry_hint}") from None
     if not isinstance(data, dict) or not isinstance(data.get("id"), str):
-        raise CLIError("Unexpected event creation response.")
+        raise CLIError(f"Unexpected event creation response. {retry_hint}")
     event_id = _uuid(data["id"])
     if not session.json_output:
         session.console.print(f"[green]✓[/green] Event accepted: {_escaped(event_id)}")
-    if wait:
+    hold_statuses = {"held_for_credits", "expired_for_credits"}
+
+    def output_data(*, timed_out: bool = False) -> dict[str, Any]:
+        result = {"id": event_id, "status": data.get("status")}
+        if timed_out:
+            result["timed_out"] = True
+        else:
+            result["attempt_count"] = data.get("attempt_count")
+        if data.get("status") in hold_statuses:
+            result["credit_hold_expires_at"] = data.get("credit_hold_expires_at")
+            if idempotency_key is None:
+                result["idempotency_key"] = submission_key
+        return result
+
+    def describe_hold() -> None:
+        session.console.print(
+            "Waiting for credits until:" if data.get("status") == "held_for_credits"
+            else "Expired without delivery or additional charge at:",
+            Text(_safe_terminal_text(data.get("credit_hold_expires_at"))),
+        )
+        if idempotency_key is None:
+            session.console.print("Idempotency key:", Text(submission_key))
+
+    if not session.json_output and data.get("status") in hold_statuses:
+        describe_hold()
+    if wait and data.get("status") != "expired_for_credits":
         deadline = time.monotonic() + timeout
         previous = None
         while True:
@@ -953,15 +1017,17 @@ def events_send(
             if not session.json_output and status != previous:
                 session.console.print("  Status:", _colored_status(status))
                 previous = status
-            if status in {"delivered", "failed"}:
+                if status in hold_statuses:
+                    describe_hold()
+            if status in {"delivered", "failed", "expired_for_credits"}:
                 break
             if time.monotonic() >= deadline:
                 if session.json_output:
-                    _print(ctx, {"id": event_id, "status": status, "timed_out": True})
+                    _print(ctx, output_data(timed_out=True))
                 raise CLIError(f"Delivery is still {status or 'pending'} for event {event_id}; inspect it with 'events show'.")
             time.sleep(min(2, max(0, deadline - time.monotonic())))
     if session.json_output:
-        _print(ctx, {"id": event_id, "status": data.get("status"), "attempt_count": data.get("attempt_count")})
+        _print(ctx, output_data())
     elif data.get("status") == "delivered":
         session.console.print(f"[green]✓[/green] Delivered: {_escaped(event_id)}")
     elif data.get("status") == "failed":
@@ -972,6 +1038,8 @@ def events_send(
                 f"  Attempt {_escaped(attempt.get('attempt_number', '?'))}: "
                 f"HTTP {_escaped(attempt.get('status_code') or 'no response')}"
             )
+    if data.get("status") == "expired_for_credits":
+        raise CLIError(f"Event {event_id} expired waiting for credits; it was not delivered or charged.")
     if data.get("status") == "failed":
         raise CLIError(f"Event {event_id} failed. Inspect 'events show {event_id}'.")
 
@@ -1143,6 +1211,13 @@ def delivery_stats(ctx: typer.Context) -> None:
             ]
         ],
     )
+    if "held_for_credits" in counts or "expired_for_credits" in counts:
+        _table(
+            ctx,
+            "Credit continuity (separate from funded deliveries)",
+            ["Held for credits", "Expired for credits"],
+            [[counts.get("held_for_credits"), counts.get("expired_for_credits")]],
+        )
     _session(ctx).console.print(
         "Delivered / all includes pending events. Use 'metrics' for completed "
         "delivery success and current queue health."

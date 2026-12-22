@@ -100,7 +100,7 @@ To submit your own JSON object, save it in a file:
 hookstride events send DESTINATION_UUID --type order.paid --payload-file order.json --wait
 ```
 
-Use `--payload-file` for a UTF-8 JSON object up to 64 KiB. The default event type is `webhook.test`; change it with `--type`. Without `--wait`, an accepted event is queued, not necessarily delivered. With `--wait`, a failure or timeout returns a nonzero exit code. A timeout doesn't cancel delivery. If an event ID was returned, inspect it with `events show` before sending again.
+Use `--payload-file` for a UTF-8 JSON object up to 64 KiB. The default event type is `webhook.test`; change it with `--type`. Without `--wait`, an accepted event is queued or durably held for credits, not necessarily delivered. A held receipt includes its expiry; replenish credits before that deadline. Expired held events are not delivered or charged. The CLI negotiates the held-event contract and creates a unique idempotency key unless you supply `--idempotency-key`. Retry an uncertain submission with the same key and unchanged data; HTTP 429 is non-acceptance. With `--wait`, a failure or timeout returns a nonzero exit code. A timeout doesn't cancel delivery. If an event ID was returned, inspect it with `events show` before sending again.
 
 For non-interactive sends, inject `HOOKSTRIDE_PRODUCTION_API_KEY` from your secret manager. For `--env dev`, use `HOOKSTRIDE_DEV_API_KEY` for that environment.
 

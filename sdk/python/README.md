@@ -62,3 +62,13 @@ async def receive_hookstride(request: Request) -> Response:
 The verifier accepts timestamps within five minutes by default. Use the destination signing secret on the receiver, not the project delivery API key. For raw or mapped payloads, use `verify_signature` to authenticate the bytes. If your handler needs an event ID for deduplication, include `event.id` in the signed payload mapping; the ID header alone is not authenticated for raw or mapped payloads.
 
 Read the [receiving guide](https://hookstride.com/docs#receive-webhooks) for header details and payload formats. The Python SDK is licensed under MIT.
+
+### Credit exhaustion receipts
+
+The SDK advertises `X-Hookstride-Accept-Held-Events: 1`. A new HTTP 202 receipt
+is accepted but not queued: its status is `held_for_credits` and it includes the
+immutable `credit_hold_expires_at` deadline. Replenish existing credits before
+expiry; ordinary retries of the same ID are not newly charged. A repeated
+idempotency key returns the original receipt. HTTP 429 remains retryable
+non-acceptance; never generate a different key merely because the request was
+uncertain. `created` is true for new 201/202 receipts, not proof of delivery.
