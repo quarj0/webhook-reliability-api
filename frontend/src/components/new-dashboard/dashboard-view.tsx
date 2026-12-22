@@ -11,6 +11,7 @@ import { DashboardSidebar } from "./dashboard-sidebar";
 import { DeliveryOverviewSection } from "./delivery-overview-section";
 import { SearchableLogsSection } from "./searchable-logs-section";
 import { DeadLetterQueueSection } from "./dead-letter-queue-section";
+import { LiveTestStudio } from "./live-test-studio";
 import { TestStudioSection } from "./test-studio-section";
 import { SourcesSection } from "./sources-section";
 import { DestinationsSection } from "./destinations-section";
@@ -382,6 +383,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         }
         live={live || Boolean(testing)}
         allowance={testing ? null : allowance}
+        allowancePhase={testing ? "unavailable" : liveResources.usagePhase}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
@@ -628,6 +630,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "account",
                     "billing",
                     "workspace",
+                    "test-studio",
                   ].includes(activeNav)
                 }
               >
@@ -733,7 +736,29 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     liveResources={liveResources}
                   />
                 )}
-                {!showNoProjectEmptyState && activeNav === "test-studio" && (
+                {!showNoProjectEmptyState && activeNav === "test-studio" && live && (
+                  <LiveTestStudio
+                    key={liveResources.scopeKey}
+                    identity={liveResources.durableIdentity}
+                    project={activeProjectId}
+                    role={liveInventory.projects.find(p => p.id === activeProjectId)?.role ?? ""}
+                    phase={liveResources.destinationPhase}
+                    targets={endpoints}
+                    available={liveResources.destinationCapabilities.testStudio === true}
+                    canAdd={canDestination("create")}
+                    onAdd={() => setShowAddDestModal(true)}
+                    onSources={() => setActiveNav("sources")}
+                    onAccepted={liveResources.refresh}
+                    onInspect={eventId => {
+                      setActiveNav("logs");
+                      if (eventId) {
+                        setLogQuery(eventId);
+                        setSelectedEventId(eventId);
+                      }
+                    }}
+                  />
+                )}
+                {!showNoProjectEmptyState && activeNav === "test-studio" && !live && (
                   <TestStudioSection
                     previewProviderGroups={previewProviders.groups}
                     isSandboxEnv={isSandboxEnv}

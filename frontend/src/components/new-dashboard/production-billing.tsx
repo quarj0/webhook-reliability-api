@@ -72,17 +72,17 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
   }, [owner, projectId, version]);
 
   const data = snapshot?.projectId === projectId ? snapshot.data : null;
-  return <section className="hookstride-production-billing min-w-0" aria-label="Workspace payments">
-    {returnMode && <div className="workspace-actions">
+  return <section className="min-w-0 space-y-4 text-xs" aria-label="Workspace payments">
+    {returnMode && <div className="flex flex-wrap items-center gap-3">
       <p>Payment return{visibleProject ? " for " + project?.name : ""}.</p>
-      <button type="button" onClick={onDismissReturn}>Return to selected project</button>
+      <button type="button" className="text-indigo-300 underline" onClick={onDismissReturn}>Return to selected project</button>
     </div>}
     {!visibleProject ? <p role="status">Billing is unavailable for this project in your workspace. No payment was verified.</p>
       : !owner ? <>
         <p role="status">Only workspace owners can view payment history, make purchases, or manage renewals.</p>
         <LiveDashboardContent section="billing" projectId={projectId} account={null} memberships={[]} onNavigate={() => {}} />
       </> : failedProject === projectId ? <p role="status">
-        Payment history and offers are temporarily unavailable. <button type="button" onClick={refresh}>Retry</button>
+        Payment history and offers are temporarily unavailable. <button type="button" className="text-indigo-300 underline" onClick={refresh}>Retry</button>
       </p> : !data ? <p role="status">Loading payment history and offers…</p>
       : <BillingManager key={projectId + ":" + (reference ?? "")} projectId={projectId}
         initial={data} allowance={snapshot?.allowance} onRefresh={refresh} projectLabel={project?.name}

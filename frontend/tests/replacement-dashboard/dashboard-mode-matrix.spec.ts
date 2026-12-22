@@ -46,7 +46,7 @@ for (const screen of [{name:"desktop",width:1366,height:768},{name:"small phone"
     const scopeErrors:string[]=[];
     const pageErrors:string[]=[];
     let mode:"production"|"testing"="production";
-    const identity={user:{id:12,email:"matrix@example.invalid",first_name:"Mode",last_name:"Fixture"},
+    const identity={user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"matrix@example.invalid",first_name:"Mode",last_name:"Fixture"},
       memberships:[{account_id:workspaceId,account_name:"Matrix fixture workspace",role:"owner"}],capabilities:{}};
     const prod={id:production,name:"Production fixture",slug:"matrix-production",role:"owner",account_id:workspaceId,environment:"production",is_active:true};
     const created=new Date().toISOString();

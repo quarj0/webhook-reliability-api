@@ -23,12 +23,12 @@ async function dashboardSession(context: BrowserContext) {
 const second="44444444-4444-4444-4444-444444444444";
 const firstDestination="55555555-5555-5555-5555-555555555555";
 const secondDestination="66666666-6666-6666-6666-666666666666";
-const identity={user:{id:12,email:"matrix@example.invalid"},
+const identity={user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"matrix@example.invalid"},
   memberships:[{account_id:workspaceId,account_name:"Resource fixture workspace",role:"owner"}],capabilities:{}};
 const project=(id:string,name:string,environment="production")=>({
   id,name,slug:name.toLowerCase().replaceAll(" ","-"),environment,account_id:workspaceId,role:"owner",is_active:true,
 });
-const usage={allowance:{effective_plan:"free",event_quota:50000,events_remaining:49983,events_used:17}};
+const usage={allowance:{effective_plan:"free",event_quota:50000,events_remaining:49950,allowance_window:"calendar_month",workspace_monthly_events:17}};
 const overview={usage,metrics:{events:{total:17,terminal_success_rate:100}}};
 const receiver=(id:string,name:string)=>({id,name,url:"https://receiver.example.invalid",is_active:true});
 const receipt=(id:string,name:string)=>({results:[receiver(id,name)],hasNext:false,count:1,capabilities:{}});
@@ -96,7 +96,7 @@ test("account and billing panels do not eagerly fetch delivery inventories", asy
   const reads:string[]=[];
   await page.route("**/api/dashboard/live**", route=>{
     const part=new URL(route.request().url()).searchParams.get("section");
-    if(part){reads.push(part);return route.fulfill({json:{}});}
+    if(part){reads.push(part);return route.fulfill({json:part==="billing"?usage:{}});}
     return route.fulfill({json:{...identity,projects:[project(production,"Scoped project")]}});
   });
   await page.route("**/api/dashboard/account?**",route=>route.fulfill({
@@ -107,7 +107,8 @@ test("account and billing panels do not eagerly fetch delivery inventories", asy
   await expect(page.getByRole("heading",{name:"Personal Profile",exact:true})).toBeVisible();
   await navigate(page,/^Billing & Quota/);
   await expect(page.getByText(/Payment history and offers are temporarily unavailable/)).toBeVisible();
-  expect(reads).toEqual([]);
+  await expect(page.getByTestId("account-usage")).toHaveText("17 used");
+  expect(reads).toEqual(["billing"]);
 });
 
 test("Testing on a phone avoids a burst on unavailable pages and reuses the exact sandbox inventory", async ({page,context})=>{
@@ -142,13 +143,13 @@ test("Testing on a phone avoids a burst on unavailable pages and reuses the exac
   expect(productionReads).toBe(0);
 });
 
-test("an explicit Testing inventory denial does not run the legacy simulator", async ({page,context})=>{
+for (const deniedStatus of [403, 410]) test(`Testing inventory ${deniedStatus} does not run the legacy simulator`, async ({page,context})=>{
   await dashboardSession(context);
   const legacySimulations:string[]=[];
   await page.route("**/api/dashboard/testing**",route=>{
     const url=new URL(route.request().url()),part=url.searchParams.get("section");
     if(part==="workspaces")return route.fulfill({json:{...identity,projects:[]}});
-    if(url.pathname.endsWith("/resources"))return route.fulfill({status:403,json:{detail:"Denied."}});
+    if(url.pathname.endsWith("/resources"))return route.fulfill({status:deniedStatus,json:{detail:"Denied."}});
     if(part==="simulations")legacySimulations.push(url.href);
     return route.fulfill({json:{projects:[project(testing,"Denied sandbox","testing")],limit:2}});
   });
@@ -156,4 +157,26 @@ test("an explicit Testing inventory denial does not run the legacy simulator", a
   await expect(page.getByText("Testing resources could not be refreshed.",{exact:false})).toBeVisible();
   await expect(page.getByRole("button",{name:/Record simulation|Dispatch signed simulation/})).toHaveCount(0);
   expect(legacySimulations).toEqual([]);
+});
+
+
+test("authenticated legacy account can read quota and destinations without durable actor", async ({page,context})=>{
+  await dashboardSession(context);
+  const reads:string[]=[];
+  await page.route("**/api/dashboard/live**", route=>{
+    const part=new URL(route.request().url()).searchParams.get("section");
+    if(!part)return route.fulfill({json:{...identity,user:{id:null,public_id:null,email:"matrix@example.invalid"},projects:[project(production,"Scoped project")]}});
+    reads.push(part);
+    if(part==="billing")return route.fulfill({json:usage});
+    if(part==="destinations")return route.fulfill({json:{...receipt(firstDestination,"Authorized receiver"),results:[{...receiver(firstDestination,"Authorized receiver"),transport:"http"}],capabilities:{testStudio:true}}});
+    return route.fulfill({json:{}});
+  });
+  await page.goto("/dashboard?mode=production&section=test-studio");
+  await expect(page.getByRole("combobox",{name:"Target Destination"})).toBeVisible();
+  await page.getByRole("combobox",{name:"Target Destination"}).selectOption(firstDestination);
+  await expect(page.getByRole("button",{name:"Dispatch Signed Test Event"})).toBeDisabled();
+  await expect(page.getByText(/verified account identifier is not available/)).toBeVisible();
+  await expect(page.getByTestId("account-usage")).toHaveText("17 used");
+  expect(reads).toContain("billing");
+  expect(reads).toContain("destinations");
 });

@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
-import { publicAccountId } from '@/lib/account-profile';
 import { pollingStatus } from "@/lib/activity-read";
+import { publicAccountId } from "@/lib/account-profile";
 
 import { availableEventScopes } from "@/lib/scoped-event-keys";
 
@@ -94,7 +94,7 @@ export function useLiveInventory(enabled, testing = false) {
           status: "ready",
           error: "",
           account: {
-            id: user.id,
+            id: publicAccountId(user),
             public_id: publicAccountId(user),
             email: user.email,
             fullName:
@@ -412,7 +412,7 @@ export function LiveKeys({ projectId, initial }) {
       .then((data) => {
         if (!controller.signal.aborted) {
           setSnapshot(data);
-          setError("");
+          setError(Array.isArray(data?.keys) ? "" : "API key inventory could not be verified.");
         }
       })
       .catch((e) => {
@@ -500,6 +500,7 @@ export function LiveKeys({ projectId, initial }) {
             canCreate: false,
             canEdit: false,
             canDelete: false,
+            inventoryState: error ? "unavailable" : "loading",
             mutate,
           }}
         />
@@ -586,6 +587,7 @@ const noResources = Object.freeze({
   events: [],
   eventCount: null,
   overview: null,
+  usage: null,
   destinationCapabilities: {},
   replayCapabilities: null,
   sourceCapabilities: {},
@@ -595,16 +597,17 @@ const noResources = Object.freeze({
 });
 const resourceSets = Object.freeze({
   overview: ["overview", "logs", "destinations", "recovery-settings"],
-  logs: ["logs", "replay-capabilities", "destinations", "overview"],
-  dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "overview"],
-  sources: ["sources", "destinations", "overview"], // Native source setup needs active receiver choices.
-  destinations: ["destinations", "recovery-settings", "overview"],
-  "test-studio": ["destinations", "overview"],
-  routing: ["overview"], // The mounted routing panel owns its scoped inventory.
-  projects: ["overview"],
-  security: ["overview"],
-  workspace: ["overview"],
+  logs: ["logs", "replay-capabilities", "destinations", "usage"],
+  dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "usage"],
+  sources: ["sources", "destinations", "usage"], // Native source setup needs active receiver choices.
+  destinations: ["destinations", "recovery-settings", "usage"],
+  "test-studio": ["destinations", "usage"],
+  routing: ["usage"], // The mounted routing panel owns its scoped inventory.
+  projects: ["usage"],
+  security: ["usage"],
+  workspace: ["usage"],
 });
+const quotaOnly = Object.freeze(["usage"]);
 const primaryResource = Object.freeze({
   overview: "overview", logs: "logs", dlq: "logs",
   sources: "sources", destinations: "destinations", "test-studio": "destinations",
@@ -613,11 +616,13 @@ const softExpiryMs = 30_000;
 
 async function readProjectPart(section, project, signal) {
   const get = (page) => liveRequest(root + "?" + new URLSearchParams({
-    section, project, ...(page ? { page: String(page) } : {}),
+    section: section === "usage" ? "billing" : section, project, ...(page ? { page: String(page) } : {}),
   }), { signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) });
   const first = await get();
   if (section === "overview" && (!first || typeof first.usage !== "object" || first.usage === null))
     throw new Error("Invalid project usage.");
+  if (section === "usage" && (!first || typeof first.allowance !== "object" || first.allowance === null))
+    throw new Error("Invalid project allowance.");
   if (section === "logs" && (!Array.isArray(first?.results) || typeof first.count !== "number"))
     throw new Error("Invalid delivery history.");
   if (section === "sources" && !Array.isArray(first?.sources))
@@ -696,6 +701,8 @@ function projectResourceDisplay(projectId, entries) {
     ),
     eventCount: typeof logs?.count === "number" ? logs.count : null,
     overview,
+    usage: entries.usage && (!entries.overview || entries.usage.fetchedAt >= entries.overview.fetchedAt)
+      ? entries.usage.data : overview?.usage,
     destinationCapabilities: d?.capabilities ?? {},
     replayCapabilities: replay?.project === projectId ? parseReplayCapabilities(replay.capabilities) : null,
     sourceCapabilities: ingress?.capabilities ?? {},
@@ -707,9 +714,9 @@ function projectResourceDisplay(projectId, entries) {
 // Only the mounted, authenticated scope can use these short-lived in-memory
 // reads. A project/account/workspace/role change aborts and discards the data;
 // nothing writes session/local storage or permits an operation at the backend.
-export function useLiveResources(enabled, projectId, nav, identity) {
+export function useLiveResources(enabled, projectId, nav, identity, durableIdentity) {
   const scope = enabled && projectId && identity ? identity + ":" + projectId : "";
-  const needed = resourceSets[nav] ?? empty;
+  const needed = resourceSets[nav] ?? quotaOnly;
   const primary = primaryResource[nav];
   const runtime = useRef(null);
   const [snapshot, setSnapshot] = useState(null);
@@ -759,6 +766,8 @@ export function useLiveResources(enabled, projectId, nav, identity) {
     const publish = () => setSnapshot({ scope, entries: {...context.parts} });
     for (const section of needed) {
       const cached = context.parts[section];
+      if (section === "usage" && !forced && !cached && context.parts.overview?.data?.usage &&
+          Date.now() - context.parts.overview.fetchedAt < softExpiryMs) continue;
       if (context.inflight.has(section) || (!forced && cached && Date.now() - cached.fetchedAt < softExpiryMs)) continue;
       const request = new AbortController();
       context.inflight.set(section, request);
@@ -824,7 +833,10 @@ export function useLiveResources(enabled, projectId, nav, identity) {
     ...data,
     destinationPhase: phase("destinations"),
     historyPhase: phase("logs"),
-    loading: Boolean(scope && needed.some(section => !entries?.[section])),
+    loading: Boolean(scope && needed.some(section => section !== "usage" && !entries?.[section])),
+    scopeKey: scope,
+    durableIdentity: durableIdentity && projectId ? durableIdentity + ':' + projectId : '',
+    usagePhase: !entries?.usage && !entries?.overview ? "loading" : data.usage ? "ready" : "unavailable",
     firstRead: Boolean(scope && primary && !entries?.[primary]),
     missingPrimary: Boolean(scope && primary && entries?.[primary]?.failed && !entries[primary].data),
     failed: needed.some(section => ["overview","logs","sources","destinations"].includes(section) && entries?.[section]?.failed),

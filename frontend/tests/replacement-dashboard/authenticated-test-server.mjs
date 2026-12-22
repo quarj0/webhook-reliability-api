@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:https";
+import { request as httpRequest } from "node:http";
+import { billingFixture } from "./billing-upstream-fixture.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "hookstride-dashboard-auth-"));
 const key = join(dir, "key.pem"), cert = join(dir, "cert.pem");
@@ -18,9 +20,10 @@ const fixtureTokens = new Set([
   "Bearer whrctl_fixture_not_a_real_token",
   "Bearer whrctl_fixture_not_real",
 ]);
-const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (request, response) => {
+const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, async (request, response) => {
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "private, no-store");
+  if (await billingFixture(request, response)) return;
   if (request.method === "GET" && request.url === "/control/v2/me/" && fixtureTokens.has(request.headers.authorization)) {
     response.end(JSON.stringify({ user: { id: 12, email: "fixture@example.invalid", first_name: "Fixture", last_name: "User" } }));
     return;
@@ -71,6 +74,24 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   response.end(JSON.stringify({ detail: "Invalid fixture session" }));
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+// Production enforces a real same-origin HTTPS browser request. Keep the older
+// HTTP browser fixtures, expose a separate loopback TLS listener for tests
+// that intentionally travel through the production mutation guards.
+const browserTls = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (request, response) => {
+  const upstream = httpRequest({
+    hostname:"127.0.0.1", port:3213, path:request.url, method:request.method,
+    headers:{...request.headers, "x-forwarded-proto":"https"},
+  }, result => {
+    response.writeHead(result.statusCode ?? 502, result.headers);
+    result.pipe(response);
+  });
+  upstream.on("error", () => {
+    if (!response.headersSent) response.writeHead(502);
+    response.end();
+  });
+  request.pipe(upstream);
+});
+await new Promise(resolve => browserTls.listen(3215, "127.0.0.1", resolve));
 const child = spawn(process.execPath, [
   "node_modules/next/dist/bin/next",
   process.env.HOOKSTRIDE_LOCAL_TEST_NEXT_DEV === "1" ? "dev" : "start",
@@ -80,6 +101,6 @@ const child = spawn(process.execPath, [
   HOOKSTRIDE_BACKEND_ORIGIN: "https://127.0.0.1:" + server.address().port,
   NODE_EXTRA_CA_CERTS: cert,
 } });
-const cleanup = () => { server.close(); rmSync(dir, { recursive: true, force: true }); };
+const cleanup = () => { browserTls.close(); server.close(); rmSync(dir, { recursive: true, force: true }); };
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
 child.on("exit", code => { cleanup(); process.exitCode = code ?? 0; });

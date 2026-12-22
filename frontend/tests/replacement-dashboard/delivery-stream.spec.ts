@@ -36,7 +36,7 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
     if(section==='destinations')return r.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
     if(section==='sources')return r.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:100}},metrics:null}});
-    return r.fulfill({json:{user:{id:1,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:account,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:project,account_id:account,account_name:'Fixture Workspace',name:'Fixture Project',slug:'fixture-project',environment:'production',role:'owner',is_active:true}]}});
+    return r.fulfill({json:{user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:account,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:project,account_id:account,account_name:'Fixture Workspace',name:'Fixture Project',slug:'fixture-project',environment:'production',role:'owner',is_active:true}]}});
   });
   const streams=()=>page.evaluate(()=>(window as any).__deliveryStreams.map((s:any)=>({closed:s.closed,url:s.url})));
   const emit=(index:number,name:string)=>page.evaluate(({index,name})=>{(window as any).__deliveryStreams[index].dispatchEvent(new MessageEvent(name,{data:'{}'}));},{index,name});

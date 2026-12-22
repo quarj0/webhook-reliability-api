@@ -2,7 +2,7 @@
 // @ts-nocheck
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLiveInventory, useLiveResources, liveRequest, liveEventRecord } from './live-dashboard-api';
 import { useDeliveryStream } from './use-delivery-stream';
 import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS,
@@ -121,10 +121,16 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   // Per-project, per-environment resources; no shared event or destination arrays.
   const scope = activeEnvironment + ":" + activeProjectId;
   const resourceProject = liveInventory.projects.find(p => p.id === activeProjectId);
-  const resourceIdentity = liveInventory.status === "ready" && liveInventory.account.id && resourceProject?.accountId
-    ? JSON.stringify([liveInventory.account.id, resourceProject.accountId, activeEnvironment, resourceProject.role])
-    : "";
-  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity);
+  const volatileView = useId();
+  const actor = publicAccountId(liveInventory.account);
+  const projectBoundary = liveInventory.status === "ready" && resourceProject?.accountId
+    ? [resourceProject.accountId, activeEnvironment, resourceProject.role] : null;
+  // A pre-cutover server can still authorize scoped reads. Its missing public
+  // actor must never become a durable retry identity or share a page cache.
+  const durableIdentity = actor && projectBoundary ? JSON.stringify([actor, ...projectBoundary]) : "";
+  const resourceIdentity = durableIdentity || (projectBoundary
+    ? JSON.stringify(["view-only", volatileView, activeNav, ...projectBoundary]) : "");
+  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity, durableIdentity);
   const [previewSources, setSources, clearSources, sourceRecords] =
     useScopedList(
       scope,
