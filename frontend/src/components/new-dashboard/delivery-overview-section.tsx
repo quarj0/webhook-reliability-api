@@ -5,6 +5,7 @@ import { PlanUpgradeNotice, usePlanRestriction } from "./plan-upgrade";
 import React from "react";
 import { ArrowDownRight, ArrowUpRight, Check, Copy, Plus } from "lucide-react";
 import { summarizeDeliveries } from "./delivery-telemetry";
+import { DashboardTimestamp } from "./dashboard-timestamp";
 import { StatusPill } from "./ui-primitives";
 import { useCurrentTime } from "./use-current-time";
 import { formatSuccessLatency } from "@/lib/destination-observability";
@@ -364,7 +365,7 @@ export function DeliveryOverviewSection({
                     {ev.eventType}
                   </span>
                   <span className="font-mono text-[10px] text-zinc-500 shrink-0">
-                    {ev.relativeTime}
+                    <DashboardTimestamp value={ev.timestamp} relative={ev.relativeTime}/>
                   </span>
                 </div>
                 <div className="flex items-center justify-between mt-1 text-[11px]">

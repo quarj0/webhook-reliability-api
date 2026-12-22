@@ -913,7 +913,7 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       const summary=eventSummary(data);
       if(!summary)return failure(502);
       const fields=["attempt_number","status_code","duration_ms","internal_pre_dispatch_ms","receiver_response_ms","due_wait_ms",
-        "created_at","request_method","request_url","request_headers","request_body","response_headers","response_body","error","request_signing_protocol","observed_dns_ms","observed_connect_ms","observed_tls_ms"];
+        "created_at","request_method","request_url","request_headers","request_body","response_headers","response_body","error","request_signing_protocol","observed_dns_ms","observed_connect_ms","observed_tls_ms","observed_network_path","observed_tls_peer","observed_connection_reused"];
       const attempts=data.attempts.map(a=>Object.fromEntries(fields.filter(k=>Object.hasOwn(a,k)).map(k=>[k,a[k]])));
       // The backend's SafeEventDetail serializer already redacts payload and trace data.
       // Preserve the exact returned JSON for display instead of rounding numeric IDs.

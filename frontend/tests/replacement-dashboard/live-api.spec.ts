@@ -409,6 +409,7 @@ test('original API key action layout does not introduce Production-only edit or 
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
   await expect(page.getByText('Receiver key',{exact:true})).toBeVisible();
   const row=page.getByRole('row').filter({hasText:'Receiver key'});
+  await expect(row.locator('time[datetime="2099-01-01T00:00:00Z"]')).toHaveText('01 Jan 2099, 00:00:00 UTC');
   await expect(row.getByRole('button',{name:'Rotate',exact:true})).toBeEnabled();
   await expect(row.getByRole('button',{name:'Revoke',exact:true})).toBeEnabled();
   await expect(row.getByRole('button',{name:'Edit',exact:true})).toHaveCount(0);
@@ -457,7 +458,7 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
  const sourceId='66666666-6666-6666-6666-666666666666',destinationId='77777777-7777-7777-7777-777777777777';
  const eventId='88888888-8888-8888-8888-888888888888';
- const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:2,idempotency_key:'idem-fixture',last_http_status:200,last_receiver_response_ms:230.5,payload_preview:'{"token":"[REDACTED]","type":"fixture.payment"}',created_at:'2026-12-16T12:00:00Z'};
+ const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:3,idempotency_key:'idem-fixture',last_http_status:200,last_receiver_response_ms:230.5,payload_preview:'{"token":"[REDACTED]","type":"fixture.payment"}',created_at:'2026-12-16T12:00:00Z'};
  const heldId='99999999-9999-4999-8999-999999999999',expiredId='99999999-9999-4999-8999-999999999998';
  const expiry='2026-12-17T12:00:00Z';
  const held={id:heldId,event_type:event.event_type,endpoint:destinationId,destination_name:event.destination_name,origin:event.origin,created_at:event.created_at,delivered_at:null,status:'held_for_credits',transport:'http',attempt_count:0,credit_hold_expires_at:expiry};
@@ -478,7 +479,7 @@ test('Production uses the original dashboard layout with live reads and no mock 
    const receipt=url.searchParams.get('event')===heldId?held:expired;
    return route.fulfill({json:{event:receipt,attempts:[],payload_json:null}});
   }
-  if(section==='event-detail')return route.fulfill({json:{event,endpoint_url:'https://receiver.example.invalid',payload_json:'{"id":9007199254740993,"token":"[REDACTED]"}',attempts:[{attempt_number:2,status_code:200,duration_ms:null,receiver_response_ms:230.5,created_at:'2026-12-16T12:00:10Z',request_headers:{'Content-Type':'application/json'}},{attempt_number:1,status_code:503,duration_ms:null,receiver_response_ms:17,created_at:'2026-12-16T12:00:00Z',request_headers:{}}]}});
+  if(section==='event-detail')return route.fulfill({json:{event,endpoint_url:'https://receiver.example.invalid',payload_json:'{"id":9007199254740993,"token":"[REDACTED]"}',inbound:{source_id:sourceId,provider:'custom',received_at:'2026-12-16T11:59:58Z'},attempts:[{attempt_number:3,status_code:200,duration_ms:null,receiver_response_ms:230.5,created_at:'2026-12-16T13:00:10+01:00',observed_network_path:'egress_proxy',observed_connection_reused:true,request_headers:{'Content-Type':'application/json'}},{attempt_number:2,status_code:503,duration_ms:null,receiver_response_ms:17,created_at:'2026-12-16T12:00:05Z',observed_network_path:'egress_proxy',observed_connection_reused:false,observed_dns_ms:0.25,observed_connect_ms:0.5,observed_tls_ms:2.75,observed_tls_peer:'receiver',request_headers:{}},{attempt_number:1,status_code:503,duration_ms:null,receiver_response_ms:18,created_at:'2026-12-16T12:00:00Z',request_headers:{}}]}});
   if(section==='overview')return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_used:3,event_quota:250000}},metrics:{events:{total:17,terminal_success_rate:100}}}});
   if(section==='security')return route.fulfill({json:{keys:[],canManage:false,create:false}});
   return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
@@ -497,6 +498,7 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await expect(page.getByRole('button',{name:'Add Connection',exact:true})).toBeDisabled();
  await nav.getByRole('button',{name:/Delivery Inspector/}).click();
  await expect(page.getByText(/230.5ms/)).toBeVisible();
+ await expect(page.locator('time[datetime="2026-12-16T12:00:00Z"]').first()).toHaveText('16 Dec 2026, 12:00:00 UTC');
  await expect(page.getByText('{"token":"[REDACTED]","type":"fixture.payment"}',{exact:true})).toBeVisible();
  const queryRequest=page.waitForRequest(req=>new URL(req.url()).searchParams.get('q')==='200');
  await page.getByRole('button',{name:'200',exact:true}).click();
@@ -509,6 +511,16 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await page.getByText(eventId,{exact:true}).click();
  await expect(page.getByText('idem-fixture',{exact:true})).toBeVisible();
  await expect(page.getByText(/Receiver 230.5ms/)).toBeVisible();
+ await expect(page.getByText('Reused connection',{exact:true}).first()).toBeVisible();
+ await expect(page.getByText('Receiver DNS/TCP not visible via proxy.',{exact:true}).first()).toBeVisible();
+ await expect(page.getByText('DNS (proxy): 0.25 ms',{exact:true})).toBeVisible();
+ await expect(page.getByText('TCP (proxy): 0.5 ms',{exact:true})).toBeVisible();
+ await expect(page.getByText('TLS (receiver): 2.75 ms',{exact:true})).toBeVisible();
+ await expect(page.getByText('DNS (client): Not recorded',{exact:true})).toBeVisible();
+ await expect(page.locator('time[datetime="2026-12-16T13:00:10+01:00"]')).toHaveText('16 Dec 2026, 12:00:10 UTC');
+ await expect(page.locator('time[datetime="2026-12-16T13:00:10+01:00"]')).toHaveAttribute('title','2026-12-16T12:00:10.000Z');
+ await expect(page.locator('time[datetime="2026-12-16T11:59:58Z"]')).toHaveText('16 Dec 2026, 11:59:58 UTC');
+
  await expect(page.getByText('{"id":9007199254740993,"token":"[REDACTED]"}',{exact:true})).toBeVisible();
  await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'Clear',exact:true}).click();
@@ -526,7 +538,8 @@ test('Production uses the original dashboard layout with live reads and no mock 
   await expect(row.getByText(id===heldId?'Payload not shown while held':'Payload removed',{exact:true})).toBeVisible();
   await row.click();
   await expect(page.getByText(caption,{exact:true})).toBeVisible();
-  await expect(page.locator('time').filter({hasText:expiry})).toBeVisible();
+  await expect(page.locator(`time[datetime="${expiry}"]`)).toHaveText('17 Dec 2026, 12:00:00 UTC');
+  await expect(page.locator(`time[datetime="${expiry}"]`)).toHaveAttribute('title','2026-12-17T12:00:00.000Z');
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Copy Payload',exact:true})).toHaveCount(0);
   await page.keyboard.press('Escape');
