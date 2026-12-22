@@ -109,6 +109,66 @@ def public_scoped_event_edge_available(*, project_scopes=False, resource_scopes=
         return False
 
 
+_PRIVATE_SCOPED_RECEIPT_MARKER = "X-Hookstride-Private-Scoped-Key-V2"
+_PRIVATE_SCOPED_RECEIPTS = {
+    "event": ("scoped-event-key-capability/", "whrks-v1"),
+    "project": ("scoped-project-key-capability/", "whrks-v2"),
+    "resource": ("scoped-resource-key-capability/", "whrks-v3"),
+}
+
+
+def _unique_receipt_object(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("Duplicate scoped key receipt field.")
+        value[key] = item
+    return value
+
+
+def _private_scoped_receipt(project, kind):
+    from apps.events.go_history import go_api_url, project_history_token
+
+    legacy_path, protocol = _PRIVATE_SCOPED_RECEIPTS[kind]
+    legacy = go_api_url(legacy_path)
+    # go_api_url validates the configured private origin. The canonical
+    # operation is fixed by the issuer, not a request-controlled path or URL.
+    origin = legacy.removesuffix("/api/v1/" + legacy_path)
+    canonical = origin + "/internal/v2/scoped-key-capabilities/" + kind + "/"
+    headers = {
+        "Authorization": f"Bearer {project_history_token(project)}",
+        "X-Hookstride-Project": str(project.pk),
+    }
+    for url, current in ((canonical, True), (legacy, False)):
+        with _client.stream("GET", url, headers=headers) as response:
+            if response.headers.get("X-Hookstride-Data-Plane") != "go":
+                return False
+            marker = response.headers.get(_PRIVATE_SCOPED_RECEIPT_MARKER)
+            # The Django image deploys before the Go image. Only a genuine
+            # missing-route response from older Go allows the read-only
+            # legacy receipt. Never downgrade a denial or malformed receipt.
+            if current and response.status_code == 404 and marker is None:
+                continue
+            if response.status_code != 200 or (
+                current and marker != "1" or not current and marker is not None
+            ):
+                return False
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                if len(body) + len(chunk) > 1024:
+                    return False
+                body.extend(chunk)
+            value = json.loads(body, object_pairs_hook=_unique_receipt_object)
+            return (
+                isinstance(value, dict)
+                and set(value) == {"available", "project", "protocol"}
+                and value["available"] is True
+                and value["project"] == str(project.pk)
+                and value["protocol"] == protocol
+            )
+    return False
+
+
 def _scoped_keys_available(project, *, project_scopes=False, resource_scopes=False):
     origin = scoped_public_api_origin()
     if origin is None or not _private_receipt_scope_matches(origin) or not (
@@ -116,34 +176,10 @@ def _scoped_keys_available(project, *, project_scopes=False, resource_scopes=Fal
         and project.environment == "production" and project.django_admission_epoch
     ):
         return False
-    from apps.events.go_history import go_api_url, project_history_token
 
     try:
-        with _client.stream(
-            "GET", go_api_url(
-                "scoped-resource-key-capability/" if resource_scopes
-                else "scoped-project-key-capability/" if project_scopes
-                else "scoped-event-key-capability/"
-            ),
-            headers={
-                "Authorization": f"Bearer {project_history_token(project)}",
-                "X-Hookstride-Project": str(project.pk),
-            },
-        ) as response:
-            if (response.status_code != 200
-                    or response.headers.get("X-Hookstride-Data-Plane") != "go"):
-                return False
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                if len(body) + len(chunk) > 1024:
-                    return False
-                body.extend(chunk)
-            private_available = json.loads(body) == {
-                "available": True, "project": str(project.pk),
-                "protocol": ("whrks-v3" if resource_scopes else "whrks-v2"
-                             if project_scopes else _PROTOCOL),
-            }
-        return private_available and public_scoped_event_edge_available(
+        kind = "resource" if resource_scopes else "project" if project_scopes else "event"
+        return _private_scoped_receipt(project, kind) and public_scoped_event_edge_available(
             project_scopes=project_scopes, resource_scopes=resource_scopes,
         ) and (not resource_scopes or public_resource_edge_available())
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):

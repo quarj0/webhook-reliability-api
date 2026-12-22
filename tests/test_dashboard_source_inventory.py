@@ -89,6 +89,12 @@ class DashboardSourceInventoryTests(TestCase):
         self.assertEqual(rows[str(self.alpha.pk)]["accepted_24h"], 0)
         self.assertEqual(rows[str(self.gamma.pk)]["connected_destinations"], 0)
         self.assertNotIn("signing_secret", rows[str(self.alpha.pk)])
+        self.assertEqual(rows[str(self.alpha.pk)]["verification_scheme"], "timestamp_hmac_sha256")
+        self.assertIs(rows[str(self.alpha.pk)]["deduplication_enabled"], True)
+        self.assertEqual(rows[str(self.beta.pk)]["verification_scheme"], "hmac_sha256")
+        # Paused is a lifecycle state, not a change to the configured verifier.
+        self.assertIs(rows[str(self.beta.pk)]["deduplication_enabled"], True)
+        self.assertFalse(rows[str(self.beta.pk)]["is_active"])
 
     def test_filters_apply_before_count_and_pagination(self):
         first = self.client.get(self.path(), {"sort": "name", "limit": 1, "offset": 0})

@@ -54,7 +54,7 @@ class ScopedEventKeyIssuanceTests(TestCase):
 
     def _mock_capability(self, available=True, project=None, project_scopes=False,
                          resource_scopes=False, public_host="api-dev.hookstride.com",
-                         private_host="go-dashboard.internal", observed=None):
+                         private_host="go-dashboard.internal", observed=None, legacy_only=False):
         project = project or self.project
         value = {"available": available, "project": str(project.pk), "protocol": "whrks-v1"}
 
@@ -76,23 +76,30 @@ class ScopedEventKeyIssuanceTests(TestCase):
                                       if resource_scopes else {})},
                 )
             self.assertEqual(request.url.host, private_host)
-            if request.url.path == "/api/v1/scoped-resource-key-capability/":
-                if not resource_scopes:
-                    return httpx.Response(404)
-                self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
-                return httpx.Response(200, json={**value, "protocol": "whrks-v3"},
-                                      headers={"X-Hookstride-Data-Plane": "go"})
-            if request.url.path == "/api/v1/scoped-project-key-capability/":
-                if not (project_scopes or resource_scopes):
-                    return httpx.Response(404)
-                self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
-                self.assertTrue(request.headers["Authorization"].startswith("Bearer whdr_"))
-                return httpx.Response(200, json={**value, "protocol": "whrks-v2"},
-                                      headers={"X-Hookstride-Data-Plane": "go"})
-            self.assertEqual(request.url.path, "/api/v1/scoped-event-key-capability/")
+            private_path = request.url.path
+            receipt_headers = {"X-Hookstride-Data-Plane": "go"}
+            prefix = "/internal/v2/scoped-key-capabilities/"
+            if private_path.startswith(prefix):
+                if legacy_only:
+                    return httpx.Response(404, headers=receipt_headers)
+                receipt_headers["X-Hookstride-Private-Scoped-Key-V2"] = "1"
+                kind = private_path.removeprefix(prefix).removesuffix("/")
+                self.assertEqual(kind in {"event", "project", "resource"}, True)
+                private_path = "/api/v1/scoped-" + kind + "-key-capability/"
             self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
             self.assertTrue(request.headers["Authorization"].startswith("Bearer whdr_"))
-            return httpx.Response(200, json=value, headers={"X-Hookstride-Data-Plane": "go"})
+            if private_path == "/api/v1/scoped-resource-key-capability/":
+                if not resource_scopes:
+                    return httpx.Response(404, headers=receipt_headers)
+                return httpx.Response(200, json={**value, "protocol": "whrks-v3"},
+                                      headers=receipt_headers)
+            if private_path == "/api/v1/scoped-project-key-capability/":
+                if not (project_scopes or resource_scopes):
+                    return httpx.Response(404, headers=receipt_headers)
+                return httpx.Response(200, json={**value, "protocol": "whrks-v2"},
+                                      headers=receipt_headers)
+            self.assertEqual(private_path, "/api/v1/scoped-event-key-capability/")
+            return httpx.Response(200, json=value, headers=receipt_headers)
 
         return patch(
             "apps.api_keys.capabilities._client",
@@ -319,3 +326,67 @@ class ScopedEventKeyIssuanceTests(TestCase):
         with patch("apps.api_keys.capabilities._client") as client:
             self.assertFalse(scoped_resource_keys_available(self.project))
             client.stream.assert_not_called()
+
+
+    def test_scoped_receipts_use_canonical_private_v2_and_exact_old_go_fallback(self):
+        from apps.api_keys.capabilities import scoped_project_keys_available
+
+        for kind, method in (
+            ("event", scoped_event_keys_available),
+            ("project", scoped_project_keys_available),
+            ("resource", scoped_resource_keys_available),
+        ):
+            for legacy_only in (False, True):
+                observed = []
+                with self.subTest(kind=kind, legacy_only=legacy_only), self._mock_capability(
+                    project_scopes=True, resource_scopes=True, observed=observed,
+                    legacy_only=legacy_only,
+                ):
+                    self.assertTrue(method(self.project))
+                private_paths = [
+                    path for host, path in observed if host == "go-dashboard.internal"
+                ]
+                expected = ["/internal/v2/scoped-key-capabilities/" + kind + "/"]
+                if legacy_only:
+                    expected.append("/api/v1/scoped-" + kind + "-key-capability/")
+                self.assertEqual(private_paths, expected)
+
+    def test_canonical_receipt_denial_and_malformed_response_never_downgrade(self):
+        marker = {"X-Hookstride-Data-Plane": "go",
+                  "X-Hookstride-Private-Scoped-Key-V2": "1"}
+        receipt = {"available": True, "project": str(self.project.pk), "protocol": "whrks-v1"}
+        canonical = "/internal/v2/scoped-key-capabilities/event/"
+        cases = (
+            (401, marker, receipt),
+            (403, marker, receipt),
+            (404, marker, receipt),
+            (410, marker, receipt),
+            (503, marker, receipt),
+            (404, {}, receipt),
+            (200, {"X-Hookstride-Data-Plane": "go"}, receipt),
+            (200, marker, {**receipt, "available": 1}),
+            (200, marker, {**receipt, "project": str(self.foreign.pk)}),
+            (200, marker, {**receipt, "protocol": "whrks-v2"}),
+            (200, marker, {**receipt, "unexpected": True}),
+            (200, marker, {**receipt, "available": False}),
+            (200, marker, "malformed JSON"),
+            (200, marker, '{"available":true,"available":true}'),
+            (200, marker, "x" * 1025),
+        )
+        for status, headers, body in cases:
+            observed = []
+
+            def deliver(request, status=status, headers=headers, body=body, observed=observed):
+                observed.append((request.url.host, request.url.path))
+                self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
+                self.assertTrue(request.headers["Authorization"].startswith("Bearer whdr_"))
+                if isinstance(body, str):
+                    return httpx.Response(status, headers=headers, content=body)
+                return httpx.Response(status, headers=headers, json=body)
+
+            with self.subTest(status=status, headers=headers, body_length=len(body)), patch(
+                "apps.api_keys.capabilities._client",
+                httpx.Client(transport=httpx.MockTransport(deliver), trust_env=False),
+            ):
+                self.assertFalse(scoped_event_keys_available(self.project))
+            self.assertEqual(observed, [("go-dashboard.internal", canonical)])

@@ -171,7 +171,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|DashboardStudioSignaturesAndPublicRouteIsolation|DashboardStudioCanonicalScopedAdmissionAndSignedRetry)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|DashboardStudioSignaturesAndPublicRouteIsolation|DashboardStudioCanonicalScopedAdmissionAndSignedRetry)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -200,6 +200,8 @@ jobs:
               "TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort",
               "TestEventListScopesFiltersAndPaginatesDeliveryHistory",
               "TestDashboardListPayloadProjectionPrivateBoundedAndScoped",
+              "TestPrivateHistoryV2ExactDashboardScope",
+              "TestPrivateHistoryV2SharesAliasCapacity",
               "TestDestinationObservabilityBatchScopeAndRecovery",
               "TestDashboardReplayPrivateCommissionedScopeAndMetering",
               "TestDashboardStudioSignaturesAndPublicRouteIsolation",
@@ -234,7 +236,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           result = parse(Path(os.environ["RUNNER_TEMP"]) / "studio-django.xml")
-          assert len(result.findall(".//testcase")) == 5
+          assert len(result.findall(".//testcase")) == 6
           assert not result.findall(".//skipped")
           PYTEST
       - name: Verify project delivery security posture and Testing isolation on PostgreSQL

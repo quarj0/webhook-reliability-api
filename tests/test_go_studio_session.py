@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -30,6 +31,15 @@ PUBLIC = Ed25519PrivateKey.from_private_bytes(FIXTURE_SEED).public_key()
 )
 class GoStudioSessionTests(TestCase):
     def setUp(self):
+        # Database rollback may reuse a user PK, but it does not roll back DRF's
+        # application cache. Use a fresh in-process rate-limit bucket per case.
+        self.enterContext(override_settings(CACHES={
+            **settings.CACHES,
+            "default": {
+                "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                "LOCATION": f"go-studio-session-test-{uuid4()}",
+            },
+        }))
         self.user = get_user_model().objects.create_user(username="session-studio-developer")
         self.workspace = Account.objects.create(name="Studio fixture", slug="studio-fixture")
         self.member = AccountMembership.objects.create(
@@ -241,6 +251,24 @@ class GoStudioSessionTests(TestCase):
                 self.client.post(self.studio, self.draft, format="json").status_code, 503
             )
         self.assertEqual([row["action"] for row in self.calls], ["capability"])
+
+    @patch("apps.destinations.go_test.uses_go_history", return_value=True)
+    def test_keyed_and_session_requests_share_the_bounded_studio_budget(self, _history):
+        keyed = self.quick.removesuffix("session/")
+        with self.mock_go():
+            for _ in range(14):
+                response = self.client.get(self.studio)
+                self.assertEqual(response.status_code, 200)
+            # The key is deliberately absent: even rejected attempts use the
+            # same bounded user budget on both dashboard entry points.
+            self.assertEqual(
+                self.client.post(keyed, {"request_id": self.request_id}, format="json").status_code,
+                400,
+            )
+            limited = self.client.post(self.studio, self.draft, format="json")
+        self.assertEqual(limited.status_code, 429)
+        self.assertGreater(int(limited["Retry-After"]), 0)
+        self.assertEqual([call["action"] for call in self.calls], ["capability"] * 14)
 
     @override_settings(CONTROL_V1_COMPAT_ENABLED=True)
     def test_v2_only_and_account_management_credentials_cannot_dispatch(self):
