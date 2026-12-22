@@ -1,5 +1,6 @@
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { authenticatedReturnDestination } from "../../src/lib/support-ticket";
 import { billingReturnDestination, billingSignInDestination } from "../../src/lib/dashboard-billing-return";
 
 const site = "http://127.0.0.1:3213";
@@ -44,7 +45,7 @@ function billingFixture({ active = false, paid = false } = {}) {
 }
 
 async function mountApis(page: Page, role = "owner") {
-  const allowance = { effective_plan: "free", events_remaining: 41990, event_quota: 42000, flex_credits_remaining: 0 };
+  const allowance = { allowance_type: "monthly", effective_plan: "free", events_remaining: 41990, event_quota: 42000, flex_credits_remaining: 0 };
   await page.route("**/api/dashboard/live**", route => {
     const section = new URL(route.request().url()).searchParams.get("section");
     if (section === "billing") return route.fulfill({ json: { allowance } });
@@ -62,6 +63,8 @@ async function mountApis(page: Page, role = "owner") {
 test("billing return parser preserves only a canonical project and valid receipt", () => {
   const destination = billingReturnDestination(billingId, receipt);
   expect(billingSignInDestination(destination)).toBe(destination);
+  expect(authenticatedReturnDestination(destination)).toBe(destination);
+  expect(authenticatedReturnDestination("https://example.invalid/" + destination)).toBeNull();
   for (const bad of [
     "https://example.invalid/dashboard?mode=production&section=billing",
     "/dashboard?mode=testing&section=billing&billing_project=" + billingId,
@@ -91,6 +94,7 @@ test("signed owner sees backend offers and opens only confirmed mocked checkout"
   }));
   await page.goto("/dashboard?mode=production&section=billing");
   await expect(page.getByRole("button", { name: "Plans & credits" })).toBeVisible();
+  await expect(page.getByText("41,990", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Payment history" }).click();
   await expect(page.getByText(receipt, { exact: true })).toBeVisible();
   await expect(page.getByText(/PREVIEW_FLEX|\$2\.99 per 25,000/)).toHaveCount(0);

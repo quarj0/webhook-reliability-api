@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BillingManager } from "@/components/billing-manager";
 import { billingProject, checkoutReference } from "@/lib/dashboard-billing-return";
 import type { BillingResponse } from "@/lib/console-entities";
+import { loadBillingAllowance } from "@/lib/workspace-allowance";
 import { LiveDashboardContent } from "./live-dashboard-api";
 
 function currency(value: unknown): value is string {
@@ -26,7 +27,7 @@ function validSnapshot(input: unknown): input is BillingResponse {
 }
 
 type ProductionProject = { id: string; name: string; role?: string };
-type Snapshot = { projectId: string; data: BillingResponse } | null;
+type Snapshot = { projectId: string; data: BillingResponse; allowance: BillingResponse["workspace_allowance"] } | null;
 
 export function ProductionBilling({ projectId, project, reference, returnMode, onDismissReturn }: {
   projectId: string;
@@ -52,8 +53,13 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
       if (!response.ok) throw new Error();
       const data: unknown = await response.json();
       if (!validSnapshot(data)) throw new Error();
+      const allowance = await loadBillingAllowance(data, signal => fetch(
+        "/api/dashboard/live?" + new URLSearchParams({ section: "billing", project: projectId }), {
+          signal: AbortSignal.any([controller.signal, signal]), cache: "no-store",
+        },
+      ));
       if (!controller.signal.aborted) {
-        setSnapshot({ projectId, data });
+        setSnapshot({ projectId, data, allowance });
         setFailedProject(null);
       }
     }).catch(() => {
@@ -79,7 +85,7 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
         Payment history and offers are temporarily unavailable. <button type="button" onClick={refresh}>Retry</button>
       </p> : !data ? <p role="status">Loading payment history and offers…</p>
       : <BillingManager key={projectId + ":" + (reference ?? "")} projectId={projectId}
-        initial={data} allowance={data.workspace_allowance} onRefresh={refresh} projectLabel={project?.name}
+        initial={data} allowance={snapshot?.allowance} onRefresh={refresh} projectLabel={project?.name}
         reference={checkoutReference(reference) ?? undefined} />}
   </section>;
 }

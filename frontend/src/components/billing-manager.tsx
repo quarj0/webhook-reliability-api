@@ -610,7 +610,7 @@ function BillingManagerContent({
             checkoutReturnKey={checkoutReturnKey}
           />
         ) : <>
-        {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">Plan checkout is unavailable until the current price can be verified. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
+        {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">This billing service has not verified the current price. No payment can start until verification is available. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
         <div
           className="workspace-plan-grid billing-plan-options"
           aria-label="Upgrade and renewal options"

@@ -104,32 +104,6 @@ async function writeJson(
   }
 }
 
-// Renewal cancellation is the only DELETE operation exposed by this proxy.
-export async function DELETE(
-  request: NextRequest,
-  context: { params: Promise<{ parts: string[] }> },
-) {
-  if (!validRequestOrigin(request)) {
-    return NextResponse.json({ detail: "Invalid origin." }, { status: 403 });
-  }
-  const { parts } = await context.params;
-  const route = parts.join("/") + "/";
-  if (!new RegExp("^projects/" + uuid + "/billing/(?:renewal|workspace-team-renewal)/$", "i").test(route)) {
-    return NextResponse.json({ detail: "Unsupported operation." }, { status: 404 });
-  }
-  const token = await sessionToken();
-  if (!token) return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
-  try {
-    const response = await djangoFetch("/control/v2/" + route, { method: "DELETE" }, token);
-    return NextResponse.json(await readResponse(response), {
-      status: response.status === 204 ? 200 : response.status,
-      headers: { "Cache-Control": "no-store" },
-    });
-  } catch {
-    return NextResponse.json({ detail: "Operation unavailable." }, { status: 503 });
-  }
-}
-
 // Only the two authoritative renewal cancellation routes support DELETE here.
 export async function DELETE(
   request: NextRequest, context: ControlRouteContext,
