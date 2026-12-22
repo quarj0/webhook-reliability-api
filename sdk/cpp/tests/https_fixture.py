@@ -35,7 +35,8 @@ def main() -> None:
                             b'"credit_hold_expires_at":"2026-12-22T00:00:00Z"}')
             else:
                 response = (
-                    b'{"id":"event","status":"PENDING"}' if code in (200, 201) else b"private response"
+                    b'{"id":"event","status":"PENDING"}'
+                    if code in (200, 201) else b"private response"
                 )
             self.send_response(code)
             if code == 302:
@@ -84,7 +85,9 @@ def main() -> None:
     }
     assert records == [
         ("/api/v2/events/", "Bearer test-api-key", idempotency, "application/json", "1", expected)
-        for idempotency in ("payment-order-123", "payment-order-123", "hold", "hold", "conflict", "redirect")
+        for idempotency in (
+            "payment-order-123", "payment-order-123", "hold", "hold", "conflict", "redirect",
+        )
     ], "HTTPS fixture received an unexpected request"
 
 
