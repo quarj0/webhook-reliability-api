@@ -19,7 +19,7 @@ polling-stream acknowledgments.
 
 Kinds and customer-chosen integer units:
 
-- `failure_rate_bps`: actual failed-delivery sample rate in basis points
+- `failure_rate_bps`: non-2xx confirmed final HTTP responses / all confirmed final HTTP responses in the exact attempt-completion window, floored in basis points (not all event failures or transport outages)
 - `backlog_depth`: queued delivery count
 - `backlog_age_seconds`: oldest queued delivery age in seconds
 - `receiver_p95_ms`: measured receiver response latency, excluding queue time
@@ -57,3 +57,41 @@ grant/period, not again after replenishment or refund. The future adapter must
 prove current complete settled usage and retain the state; there is no
 end-to-end quota notification or automatic purchase. No commercial threshold
 is configured by this draft.
+
+
+## Private committed-attempt observation adapter
+
+The internal-only canonical history route
+`GET /internal/v2/history/destinations/{destination}/incident-observation/?end=...&window_seconds=...`
+requires the existing exact-project private dashboard capability; neither
+public aliases nor customer project API keys can access it. End is the canonical
+UTC Unix-second boundary; a requested 1–60 minute window must align exactly,
+close at least 30 seconds before the database snapshot (conservative settlement
+lag above the normal delivery result transaction timeout), remain within
+current log retention and be at most two window lengths old. This is actual
+committed evidence visible in the database snapshot, not a guarantee about
+unusual later commits. The authorized current HTTP destination and project
+configuration lease are mandatory. Scope before all measurement; both event
+candidates and per-event/overall attempt reads are bounded. Any cap exceeded
+returns unavailable rather than a biased partial ratio.
+
+The private receipt reports a fixed `http_response_attempt_outcomes_v1` kind,
+exact project/destination, UTC bounds, actual DB observation and serve time,
+freshness and completion, actual HTTP response denominator, non-2xx response
+count, measured receiver response sample count, and p95 microseconds **only**
+when every confirmed HTTP response has valid measured receiver duration.
+Unconfirmed transport failures and policy/infrastructure deferrals have no
+HTTP response and are not part of this denominator; the existing circuit
+notices retain those semantics separately. Empty denominator and missing
+latency stay null. Current queue gauges cannot prove an earlier closed-window
+queue depth/age, so backlog rules have no observation adapter until prospective
+boundary capture exists.
+
+The internal Django adapter validates the exact receipt, duplicate JSON
+fields, fresh scope, bounds, known observation kind and complete counts. It
+reads only already enabled, verified owner/configured-channel rules, and
+revalidates authorization and revision in the locked evaluator after reading.
+No public observation POST, scheduled task, provider sends or notification
+billing is wired; a future operator must first verify closed-window evidence
+and an approved dispatch policy. New occurrence rows are logical transitions
+only, not delivery or charge receipts.
