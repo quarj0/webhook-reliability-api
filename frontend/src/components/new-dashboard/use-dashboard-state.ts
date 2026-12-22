@@ -119,7 +119,11 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
 
   // Per-project, per-environment resources; no shared event or destination arrays.
   const scope = activeEnvironment + ":" + activeProjectId;
-  const liveResources = useLiveResources(live, activeProjectId);
+  const resourceProject = liveInventory.projects.find(p => p.id === activeProjectId);
+  const resourceIdentity = liveInventory.status === "ready" && liveInventory.account.id && resourceProject?.accountId
+    ? JSON.stringify([liveInventory.account.id, resourceProject.accountId, activeEnvironment, resourceProject.role])
+    : "";
+  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity);
   const [previewSources, setSources, clearSources, sourceRecords] =
     useScopedList(
       scope,
@@ -297,8 +301,8 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     setProductionStreams(prev=>({...prev,[scope]:typeof update==='function'?update(prev[scope]??true):update}));
   };
   const deliveryStreamStatus=useDeliveryStream(
-    live && liveStreamActive && !liveResources.loading && (activeNav==='overview'||activeNav==='logs'),
-    activeProjectId,liveResources.refreshEvents,
+    live && liveStreamActive && liveResources.historySettled && (activeNav==='overview'||activeNav==='logs'),
+    activeProjectId,liveResources.refreshEvents,liveResources.discardHistory,
   );
 
   // Interactive Test Webhook Studio State
