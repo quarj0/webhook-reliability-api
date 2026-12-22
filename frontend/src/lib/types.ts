@@ -108,7 +108,8 @@ export type DeliveryEvent = {
   api_key_name: string;
   api_key_identifier: string;
   client_user_agent: string;
-  status: "pending" | "delivering" | "delivered" | "failed";
+  status: "pending" | "delivering" | "delivered" | "failed" | "held_for_credits" | "expired_for_credits";
+  credit_hold_expires_at?: string;
   transport?: "http" | "polling" | null;
   polling?: {
     position:string;

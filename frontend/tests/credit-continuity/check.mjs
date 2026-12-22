@@ -1,0 +1,71 @@
+// Actual Next BFF on loopback, synthetic backend fixture (no live credentials).
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createCipheriv,createHash,randomBytes} from 'node:crypto';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {setTimeout as wait} from 'node:timers/promises';
+const project='11111111-1111-1111-1111-111111111111';
+const account='22222222-2222-2222-2222-222222222222';
+const destination='33333333-3333-3333-3333-333333333333';
+const consumer='44444444-4444-4444-4444-444444444444';
+const token='whrctl_fixture_only_local_session_token';
+const eventId='66666666-6666-6666-6666-666666666666';
+const expires='2026-01-02T00:00:00Z';
+const event={id:eventId,endpoint:destination,event_type:'fixture.event',destination_name:'Synthetic receiver',created_at:'2026-01-01T00:00:00Z',delivered_at:null,status:'pending',attempt_count:0,transport:'polling',polling:{position:'1',consumer_groups:0,polled_groups:0,acknowledged_groups:0,state:'no_consumers'}};
+const historyRoot='/control/v2/projects/'+project+'/events/';
+let creditStatus=null, fakeAttempts=false;
+const fixture=createServer((req,res)=>{
+  assert.equal(req.method,'GET');
+  assert.equal(req.headers.authorization,'Bearer '+token);
+  const url=new URL(req.url,'http://127.0.0.1');
+  const send=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
+  if(url.pathname==='/control/v2/projects/') return url.searchParams.get('environment')==='production'
+    ?send(200,[{id:project,account_id:account,name:'Fixture',slug:'fixture',role:'viewer',environment:'production',is_active:true}])
+    :send(400,{environment:['Invalid']});
+  const heldEvent={...event,status:creditStatus,polling:undefined,credit_hold_expires_at:expires};
+  if(url.pathname===historyRoot){
+    const filter=url.searchParams.get('status');
+    return send(200,{count:filter?1:2,next:null,previous:null,results:filter?[heldEvent]:[{...event,id:consumer},heldEvent]});
+  }
+  if(url.pathname===historyRoot+eventId+'/')return send(200,{...heldEvent,attempts:fakeAttempts?[{attempt_number:1}]:[],payload:{fixture:true}});
+  return send(404,{});
+});
+const reserve=createServer().listen(0,'127.0.0.1');fixture.listen(0,'127.0.0.1');
+await Promise.all([once(reserve,'listening'),once(fixture,'listening')]);
+const port=reserve.address().port;reserve.close();
+const origin='http://127.0.0.1:'+port, sessionKey=randomBytes(32).toString('hex'),iv=randomBytes(12);
+const cipher=createCipheriv('aes-256-gcm',createHash('sha256').update(sessionKey).digest(),iv);
+const session=Buffer.concat([cipher.update(JSON.stringify({version:1,token,expiresAt:Date.now()+3600000})),cipher.final()]);
+const headers={Origin:origin,Cookie:'hookstride_web_session='+Buffer.concat([iv,cipher.getAuthTag(),session]).toString('base64url'),'Content-Type':'application/json'};
+const server=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','--webpack','--hostname','127.0.0.1','--port',String(port)],{
+ env:{...process.env,NEXT_TELEMETRY_DISABLED:'1',HOOKSTRIDE_SESSION_SECRET:sessionKey,HOOKSTRIDE_BACKEND_ORIGIN:'http://127.0.0.1:'+fixture.address().port},stdio:'inherit'
+});
+try{
+  for(let i=0;;i++){
+    if(i===120||server.exitCode!==null)throw Error('Next fixture did not start');
+    if(await fetch(origin+'/login').then(r=>r.ok,()=>false)) break;
+    await wait(250);
+  }
+  const live=origin+'/api/dashboard/live';
+  const logs=live+'?section=logs&project='+project;
+  const detail=live+'?section=event-detail&project='+project+'&event='+eventId;
+  assert.equal((await fetch(logs)).status,401);
+  assert.equal((await fetch(logs.replace(project,account),{headers})).status,404);
+  for(const state of ['held_for_credits','expired_for_credits']){
+    creditStatus=state;
+    const filtered=await fetch(logs+'&status='+state,{headers});assert.equal(filtered.status,200);
+    assert.equal((await filtered.json()).results.length,1);
+    const mixed=await fetch(logs,{headers});assert.equal(mixed.status,200);
+    const rows=(await mixed.json()).results;assert.equal(rows.length,2);
+    assert.equal(rows[1].status,state);assert.equal(rows[1].credit_hold_expires_at,expires);
+    assert.equal(rows[1].polling,undefined);
+    const current=await fetch(detail,{headers});assert.equal(current.status,200);
+    const receipt=await current.json();assert.deepEqual(receipt.attempts,[]);
+    assert.equal(receipt.payload_json,state==='expired_for_credits'?null:'{"fixture":true}');
+    fakeAttempts=true;assert.equal((await fetch(detail,{headers})).status,503);fakeAttempts=false;
+  }
+  creditStatus='arbitrary_unknown_status';assert.equal((await fetch(logs,{headers})).status,503);
+  assert.equal((await fetch(logs+'&status=unknown',{headers})).status,400);
+  console.log('Credit continuity signed-in BFF fixture passed.');
+}finally{server.kill('SIGTERM');fixture.close();await once(server,'exit').catch(()=>{});}

@@ -20,6 +20,7 @@ export interface SearchableEvent {
   destinationName: string;
   destinationUrl: string;
   httpCode: number;
+  creditHold?: { state: "held_for_credits" | "expired_for_credits"; expiresAt: string } | null;
   latencyMs: number | string;
   attemptCount?: number;
   transport?: "http"|"polling"|null;
@@ -285,6 +286,7 @@ export function SearchableLogsSection({
                 ["Delivered", "Delivered"],
                 ["Retrying", "Retrying"],
                 ["Failed / DLQ", "Failed / DLQ"],
+                ...(live ? [["Held for credits", "Held for credits"], ["Expired awaiting credits", "Expired awaiting credits"]] as [string,string][] : []),
               ]}
               className="w-[7.5rem]"
             />
@@ -412,7 +414,7 @@ export function SearchableLogsSection({
                       </div>
                     </td>
                     <td className="py-3 px-4 align-top font-mono">
-                      {ev.transport === "polling" ? <span className="text-zinc-400 text-xs">
+                      {ev.creditHold ? <span className="text-zinc-400 text-xs">Not attempted</span> : ev.transport === "polling" ? <span className="text-zinc-400 text-xs">
                         {ev.polling?.acknowledged_groups ?? "—"} / {ev.polling?.consumer_groups ?? "—"} groups acknowledged
                       </span> : <>
                       <span
@@ -435,7 +437,7 @@ export function SearchableLogsSection({
                       </div></>}
                     </td>
                     <td className="py-3 px-4 align-top text-right">
-                      {ev.transport !== "polling" && <button
+                      {!ev.creditHold && ev.transport !== "polling" && <button
                         disabled={live && !canLiveReplay?.(ev.id)}
                         onClick={(e) => {
                           e.stopPropagation();

@@ -21,6 +21,7 @@ export interface InspectorEvent {
   headers: Record<string, unknown>;
   payload: unknown;
   payloadIsRaw?: boolean;
+  creditHold?: { state: "held_for_credits" | "expired_for_credits"; expiresAt: string } | null;
   transport?: "http"|"polling"|null;
   polling?: {position:string;consumer_groups:number;polled_groups:number;acknowledged_groups:number} | null;
   timing?: { dnsMs: number; tcpMs: number; tlsMs: number; receiverMs: number };
@@ -57,6 +58,7 @@ export function EventInspectorDrawer({
 
   if (!selectedEvent) return null;
 
+  const hold = selectedEvent.creditHold;
   const timing = selectedEvent.timing || {
     dnsMs: 0,
     tcpMs: 0,
@@ -90,7 +92,7 @@ export function EventInspectorDrawer({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {selectedEvent.transport !== "polling" && <button
+            {!hold && selectedEvent.transport !== "polling" && <button
               type="button"
               disabled={live && !canLiveReplay?.(selectedEvent.id)}
               onClick={() => onReplay(selectedEvent.id)}
@@ -109,6 +111,10 @@ export function EventInspectorDrawer({
           </div>
         </div>
 
+        {hold && <div className="mx-4 mt-4 p-3 rounded-lg border border-zinc-800 text-xs text-zinc-300 space-y-1">
+          <p>{hold.state === "held_for_credits" ? "Accepted and waiting for credits. No delivery has been attempted." : "Expired without delivery or charge. The payload was removed; the receipt is kept."}</p>
+          <p>{hold.state === "held_for_credits" ? "Expires" : "Expired"}: <time dateTime={hold.expiresAt}>{hold.expiresAt}</time></p>
+        </div>}
         {selectedEvent.transport === "polling" && selectedEvent.polling && (
           <div className="m-4 p-3 rounded-lg border border-zinc-800 text-xs text-zinc-300 space-y-1">
             <p className="font-semibold text-zinc-100">Polling progress</p>
@@ -119,7 +125,7 @@ export function EventInspectorDrawer({
           </div>
         )}
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-          {selectedEvent.transport !== "polling" && <>
+          {!hold && selectedEvent.transport !== "polling" && <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">

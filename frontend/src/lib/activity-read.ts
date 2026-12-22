@@ -9,8 +9,22 @@ export function isDeliveryID(value: unknown): value is string {
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+export const eventStates = ["pending", "delivering", "delivered", "failed", "held_for_credits", "expired_for_credits"] as const;
+export function creditHoldStatus(status: unknown) {
+  if (status === "held_for_credits") return "Held for credits";
+  if (status === "expired_for_credits") return "Expired awaiting credits";
+  return null;
+}
+export function validCreditHold(v: Record<string, unknown>) {
+  if (v.credit_hold_expires_at !== undefined &&
+      (typeof v.credit_hold_expires_at !== "string" || !Number.isFinite(Date.parse(v.credit_hold_expires_at)))) return false;
+  return creditHoldStatus(v.status) === null ||
+    (typeof v.credit_hold_expires_at === "string" && v.attempt_count === 0 &&
+      v.delivered_at === null && v.next_attempt_at == null && v.polling == null);
+}
 export function pollingProgress(v:Record<string,unknown>) {
   if (v.transport === undefined || v.transport === "http") return v.polling === undefined || v.polling === null;
+  if (v.transport === "polling" && creditHoldStatus(v.status)) return v.polling == null && validCreditHold(v);
   if (v.transport !== "polling" || !object(v.polling) || v.status !== "pending" ||
       v.attempt_count !== 0 || v.delivered_at !== null) return false;
   const p=v.polling;
@@ -33,7 +47,7 @@ function eventRow(v: unknown): v is DeliveryEvent {
     typeof v.destination_name === "string" && typeof v.created_at === "string" &&
     Number.isFinite(Date.parse(v.created_at)) &&
     (v.delivered_at === null || (typeof v.delivered_at === "string" && Number.isFinite(Date.parse(v.delivered_at)))) &&
-    typeof v.status === "string" && ["pending", "delivering", "delivered", "failed"].includes(v.status) && count(v.attempt_count) && pollingProgress(v);
+    typeof v.status === "string" && eventStates.some(state => state === v.status) && count(v.attempt_count) && validCreditHold(v) && pollingProgress(v);
 }
 export function parseEventPage(v: unknown): PageResult<DeliveryEvent> | null {
   if (!object(v) || !count(v.count) || !Array.isArray(v.results) || v.results.length > 100 ||
@@ -46,7 +60,7 @@ export function parseEventPage(v: unknown): PageResult<DeliveryEvent> | null {
 export function parseEventDetail(v: unknown, id: string): DeliveryEventDetail | null {
   if (!eventRow(v) || v.id !== id) return null;
   const d = v as unknown as Record<string, unknown>;
-  if (!Array.isArray(d.attempts) || (v.transport==="polling" && d.attempts.length>0) || !d.attempts.every(a => object(a) &&
+  if (!Array.isArray(d.attempts) || ((v.transport==="polling" || creditHoldStatus(v.status)) && d.attempts.length>0) || !d.attempts.every(a => object(a) &&
       count(a.attempt_number) && a.attempt_number > 0 && typeof a.created_at === "string" &&
       Number.isFinite(Date.parse(a.created_at)))) return null;
   return v as DeliveryEventDetail;

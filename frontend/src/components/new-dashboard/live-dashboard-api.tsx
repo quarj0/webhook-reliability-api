@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
-import { pollingStatus } from "@/lib/activity-read";
+import { creditHoldStatus, pollingStatus } from "@/lib/activity-read";
 
 import { availableEventScopes } from "@/lib/scoped-event-keys";
 
@@ -548,6 +548,7 @@ export function liveEventRecord(event, detail) {
     note: a.error || "",
   }));
   const last = detail?.attempts?.at(-1);
+  const creditHold = creditHoldStatus(event.status) ? { state: event.status, expiresAt: event.credit_hold_expires_at } : null;
   return {
     id: event.id,
     eventType: event.event_type,
@@ -557,18 +558,19 @@ export function liveEventRecord(event, detail) {
     destinationUrl: detail?.endpoint_url ?? "—",
     transport: event.transport === "polling" || event.transport === "http" ? event.transport : null,
     polling: event.transport === "polling" ? event.polling : null,
-    status: event.transport === "polling" ? (pollingStatus(event) ?? "Polling · Unavailable") :
+    creditHold,
+    status: creditHoldStatus(event.status) ?? (event.transport === "polling" ? (pollingStatus(event) ?? "Polling · Unavailable") :
       {
         delivered: "Delivered",
         failed: "Failed / DLQ",
         pending: "Pending",
         delivering: "Delivering",
-      }[event.status] ?? event.status,
+      }[event.status] ?? event.status),
     httpCode: shown(last?.status_code),
     latencyMs: shown(last?.duration_ms),
     timestamp: event.created_at,
     idempotencyKey: "—",
-    payload: detail?.payload_json ?? "—",
+    payload: event.status === "expired_for_credits" ? "Payload removed" : (detail?.payload_json ?? "—"),
     payloadIsRaw: typeof detail?.payload_json === "string",
     headers: last?.request_headers ?? {},
     attempts,
