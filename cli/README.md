@@ -185,3 +185,5 @@ Run `hookstride --help` for all commands or append `--help` to a command for its
 - [Documentation](https://hookstride.com/docs)
 - [Service status](https://status.hookstride.com)
 - [Support](https://hookstride.com/support)
+
+If `events send --wait` cannot read the result after acceptance (for example, because the key has only event-write scope), the CLI exits nonzero but retains the accepted event ID and any generated idempotency key. `--json` emits one receipt with `accepted: true` and `poll_failed: true` or `timed_out: true`. Check that event with a read-authorized credential instead of starting a new send.

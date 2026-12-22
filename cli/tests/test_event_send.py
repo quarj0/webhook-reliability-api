@@ -232,3 +232,75 @@ def test_uncertain_submission_reports_generated_retry_key(monkeypatch, tmp_path)
                                      "--idempotency-key", "invalid key"])
     assert invalid.exit_code != 0
     assert len(calls) == 1
+
+
+def test_write_only_after_held_acceptance_preserves_receipt(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    original = httpx.Client
+    requests = []
+    expires_at = "2026-12-22T12:00:00Z"
+
+    def fixture(request):
+        requests.append(request)
+        if request.method == "POST":
+            return httpx.Response(202, json={
+                "id": EVENT, "status": "held_for_credits", "credit_hold_expires_at": expires_at,
+            })
+        return httpx.Response(401, json={"detail": "events:read not granted"})
+
+    monkeypatch.setattr(cli.httpx, "Client",
+                        lambda **kwargs: original(transport=httpx.MockTransport(fixture), **kwargs))
+    result = runner.invoke(cli.app, ["--project", PROJECT, "--json", "events",
+                                    "send", DESTINATION, "--wait"])
+    assert [r.method for r in requests] == ["POST", "GET"]
+    assert result.exit_code != 0
+    retry_key = requests[0].headers["Idempotency-Key"]
+    assert json.loads(result.stdout) == {
+        "id": EVENT, "status": "held_for_credits", "attempt_count": None,
+        "credit_hold_expires_at": expires_at, "idempotency_key": retry_key,
+        "poll_failed": True, "accepted": True,
+    }
+    assert EVENT in str(result.exception)
+    assert retry_key in str(result.exception)
+    assert KEY not in str(result.exception)
+
+
+def test_funded_poll_timeout_preserves_last_verified_status_and_key(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    requests = []
+
+    def fake_request(_session, path, **kwargs):
+        requests.append((path, kwargs))
+        return {"id": EVENT, "status": "pending"} if len(requests) == 1 else {
+            "id": EVENT, "status": "delivering", "attempt_count": 1,
+        }
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    times = iter([0.0, 121.0])
+    monkeypatch.setattr(cli.time, "monotonic", lambda: next(times))
+    result = runner.invoke(cli.app, ["--project", PROJECT, "--json", "events", "send",
+                                    DESTINATION, "--wait"])
+    assert result.exit_code != 0
+    assert [path for path, _ in requests] == ["/api/v2/events/", f"/api/v2/events/{EVENT}/"]
+    assert json.loads(result.stdout) == {
+        "id": EVENT, "status": "delivering", "timed_out": True, "accepted": True,
+        "idempotency_key": requests[0][1]["submission_key"],
+    }
+
+
+def test_bad_creation_uuid_preserves_recovery_hint_without_polling(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    requests = []
+
+    def fake_request(_session, path, **kwargs):
+        requests.append((path, kwargs))
+        return {"id": "unverified-response-id", "status": "pending"}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    result = runner.invoke(cli.app, ["--project", PROJECT, "--json", "events", "send",
+                                    DESTINATION, "--wait"])
+    assert result.exit_code != 0
+    assert len(requests) == 1
+    assert requests[0][1]["submission_key"] in str(result.exception)
+    assert result.stdout == ""
+    assert "unverified-response-id" not in str(result.exception)

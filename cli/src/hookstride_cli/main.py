@@ -974,26 +974,45 @@ def events_send(
             auth_token=token,
             submission_key=submission_key,
         )
+        if not isinstance(data, dict) or not isinstance(data.get("id"), str):
+            raise CLIError("Unexpected event creation response.")
+        try:
+            event_id = _uuid(data["id"])
+        except CLIError:
+            raise CLIError("Unexpected event creation response.") from None
     except CLIError as exc:
         raise CLIError(f"{exc} {retry_hint}") from None
-    if not isinstance(data, dict) or not isinstance(data.get("id"), str):
-        raise CLIError(f"Unexpected event creation response. {retry_hint}")
-    event_id = _uuid(data["id"])
     if not session.json_output:
         session.console.print(f"[green]✓[/green] Event accepted: {_escaped(event_id)}")
     hold_statuses = {"held_for_credits", "expired_for_credits"}
 
-    def output_data(*, timed_out: bool = False) -> dict[str, Any]:
-        result = {"id": event_id, "status": data.get("status")}
+    def output_data(*, timed_out: bool = False, poll_failed: bool = False) -> dict[str, Any]:
+        result: dict[str, Any] = {"id": event_id, "status": data.get("status")}
         if timed_out:
             result["timed_out"] = True
         else:
             result["attempt_count"] = data.get("attempt_count")
+        if poll_failed:
+            result["poll_failed"] = True
+        if poll_failed or timed_out:
+            result["accepted"] = True
         if data.get("status") in hold_statuses:
             result["credit_hold_expires_at"] = data.get("credit_hold_expires_at")
-            if idempotency_key is None:
-                result["idempotency_key"] = submission_key
+        if idempotency_key is None and (
+            poll_failed or timed_out or data.get("status") in hold_statuses
+        ):
+            result["idempotency_key"] = submission_key
         return result
+
+    def fail_wait(reason: str, *, timed_out: bool = False) -> None:
+        if session.json_output:
+            _print(ctx, output_data(timed_out=timed_out, poll_failed=not timed_out))
+        elif idempotency_key is None and data.get("status") not in hold_statuses:
+            session.console.print("Idempotency key:", Text(submission_key))
+        raise CLIError(
+            f"Event {event_id} was accepted. {reason} "
+            f"Inspect it with 'events show {event_id}' rather than sending it again. {retry_hint}"
+        )
 
     def describe_hold() -> None:
         session.console.print(
@@ -1010,9 +1029,18 @@ def events_send(
         deadline = time.monotonic() + timeout
         previous = None
         while True:
-            data = _request(session, f"/api/v2/events/{event_id}/", auth_token=token)
-            if not isinstance(data, dict):
-                raise CLIError("Unexpected event status response.")
+            try:
+                polled = _request(session, f"/api/v2/events/{event_id}/", auth_token=token)
+                if (
+                    not isinstance(polled, dict)
+                    or not isinstance(polled.get("status"), str)
+                    or not polled["status"]
+                    or ("id" in polled and polled["id"] != event_id)
+                ):
+                    raise CLIError("Unexpected event status response.")
+            except CLIError as exc:
+                fail_wait(f"Could not check delivery status. {exc}")
+            data = polled
             status = data.get("status")
             if not session.json_output and status != previous:
                 session.console.print("  Status:", _colored_status(status))
@@ -1022,9 +1050,7 @@ def events_send(
             if status in {"delivered", "failed", "expired_for_credits"}:
                 break
             if time.monotonic() >= deadline:
-                if session.json_output:
-                    _print(ctx, output_data(timed_out=True))
-                raise CLIError(f"Delivery is still {status or 'pending'} for event {event_id}; inspect it with 'events show'.")
+                fail_wait("The requested wait expired before delivery finished.", timed_out=True)
             time.sleep(min(2, max(0, deadline - time.monotonic())))
     if session.json_output:
         _print(ctx, output_data())

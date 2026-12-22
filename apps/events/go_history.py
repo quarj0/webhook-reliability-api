@@ -64,7 +64,9 @@ def uses_go_history(project):
     )
 
 
-def go_api_url(path, *, base_origin=None):
+def go_api_url(path, *, base_origin=None, version="v1"):
+    if version not in {"v1", "v2"}:
+        raise ValueError("Invalid private Go API version")
     base_origin = settings.GO_DASHBOARD_ORIGIN if base_origin is None else base_origin
     origin = urlsplit(base_origin)
     if (
@@ -77,7 +79,7 @@ def go_api_url(path, *, base_origin=None):
         or origin.path not in ("", "/")
     ):
         raise ValueError("Invalid private Go API origin")
-    return base_origin.rstrip("/") + "/api/v1/" + path
+    return base_origin.rstrip("/") + f"/api/{version}/" + path
 
 
 def project_history_token(project):
