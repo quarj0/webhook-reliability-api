@@ -536,14 +536,16 @@ const providerNames = {
 };
 const shown = (v) => (typeof v === "number" || typeof v === "string" ? v : "—");
 export function liveEventRecord(event, detail) {
-  const attempts = (detail?.attempts ?? []).map((a) => ({
+  const ordered = [...(detail?.attempts ?? [])].sort((a,b)=>a.attempt_number-b.attempt_number);
+  const attempts = ordered.map((a) => ({
     attempt: a.attempt_number,
     timestamp: a.created_at,
     status: shown(a.status_code),
     durationMs: shown(a.duration_ms),
+    receiverMs: shown(a.receiver_response_ms),
     note: a.error || "",
   }));
-  const last = detail?.attempts?.at(-1);
+  const last = ordered.at(-1);
   return {
     id: event.id,
     eventType: event.event_type,
@@ -560,20 +562,21 @@ export function liveEventRecord(event, detail) {
         pending: "Pending",
         delivering: "Delivering",
       }[event.status] ?? event.status,
-    httpCode: shown(last?.status_code),
-    latencyMs: shown(last?.duration_ms),
+    httpCode: shown(last ? last.status_code : event.last_http_status),
+    latencyMs: shown(last ? last.receiver_response_ms : event.last_receiver_response_ms),
     timestamp: event.created_at,
-    idempotencyKey: "—",
+    idempotencyKey: typeof event.idempotency_key === "string" && event.idempotency_key ? event.idempotency_key : "—",
     payload: detail?.payload_json ?? "—",
     payloadIsRaw: typeof detail?.payload_json === "string",
     headers: last?.request_headers ?? {},
+    detailsAvailable: Boolean(detail),
     attempts,
     attemptCount: event.attempt_count,
     timing: {
       dnsMs: "—",
       tcpMs: "—",
       tlsMs: "—",
-      receiverMs: shown(last?.receiver_response_ms),
+      receiverMs: shown(last ? last.receiver_response_ms : event.last_receiver_response_ms),
     },
   };
 }

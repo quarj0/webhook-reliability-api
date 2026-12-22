@@ -457,7 +457,7 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
  const sourceId='66666666-6666-6666-6666-666666666666',destinationId='77777777-7777-7777-7777-777777777777';
  const eventId='88888888-8888-8888-8888-888888888888';
- const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:1,created_at:'2026-12-16T12:00:00Z'};
+ const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:2,idempotency_key:'idem-fixture',last_http_status:200,last_receiver_response_ms:230.5,created_at:'2026-12-16T12:00:00Z'};
  const writes:unknown[]=[];
  await page.route('**/api/dashboard/live**',async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -466,7 +466,7 @@ test('Production uses the original dashboard layout with live reads and no mock 
   if(section==='sources')return route.fulfill({json:{sources:[{id:sourceId,name:'Live source',provider:'shopify',routing:'rules',is_active:true,ingest_url:'https://api.example.invalid/ingest/v2/'+sourceId+'/'}],routes:[{id:'route-fixture',source:sourceId,endpoint:destinationId,event_pattern:'*',is_active:true}],destinations:[],destinationPage:1,hasNext:false,hasPrevious:false}});
   if(section==='destinations')return route.fulfill({json:{results:[{id:destinationId,name:'Live receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_enabled:false}],count:1,hasNext:false,capabilities:{}}});
   if(section==='logs')return route.fulfill({json:{results:[event],count:1,hasNext:false}});
-  if(section==='event-detail')return route.fulfill({json:{event,endpoint_url:'https://receiver.example.invalid',payload_json:'{"id":9007199254740993,"token":"[REDACTED]"}',attempts:[{attempt_number:1,status_code:200,duration_ms:42,created_at:'2026-12-16T12:00:00Z',request_headers:{}}]}});
+  if(section==='event-detail')return route.fulfill({json:{event,endpoint_url:'https://receiver.example.invalid',payload_json:'{"id":9007199254740993,"token":"[REDACTED]"}',attempts:[{attempt_number:2,status_code:200,duration_ms:null,receiver_response_ms:230.5,created_at:'2026-12-16T12:00:10Z',request_headers:{'Content-Type':'application/json'}},{attempt_number:1,status_code:503,duration_ms:null,receiver_response_ms:17,created_at:'2026-12-16T12:00:00Z',request_headers:{}}]}});
   if(section==='overview')return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_used:3,event_quota:250000}},metrics:{events:{total:17,terminal_success_rate:100}}}});
   if(section==='security')return route.fulfill({json:{keys:[],canManage:false,create:false}});
   return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
@@ -484,7 +484,10 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await expect(page.getByRole('heading',{name:'Routing Rule Preview'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Add Connection',exact:true})).toBeDisabled();
  await nav.getByRole('button',{name:/Delivery Inspector/}).click();
+ await expect(page.getByText(/230.5ms/)).toBeVisible();
  await page.getByText(eventId,{exact:true}).click();
+ await expect(page.getByText('idem-fixture',{exact:true})).toBeVisible();
+ await expect(page.getByText(/Receiver 230.5ms/)).toBeVisible();
  await expect(page.getByText('{"id":9007199254740993,"token":"[REDACTED]"}',{exact:true})).toBeVisible();
  await page.keyboard.press('Escape');
  await nav.getByRole('button',{name:/DLQ & Auto-Replay/}).click();

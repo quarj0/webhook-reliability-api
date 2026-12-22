@@ -362,7 +362,7 @@ export function SearchableLogsSection({
                 <th className="py-2.5 px-4">Delivery State</th>
                 <th className="py-2.5 px-4">Event & Payload Preview</th>
                 <th className="py-2.5 px-4">Destination</th>
-                <th className="py-2.5 px-4">HTTP / Latency</th>
+                <th className="py-2.5 px-4">HTTP / Receiver time</th>
                 <th className="py-2.5 px-4 text-right">Actions</th>
               </tr>
             </thead>

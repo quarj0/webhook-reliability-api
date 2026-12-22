@@ -867,7 +867,7 @@ function eventSummary(value:unknown) {
   if(!record(value)||typeof value.id!=="string"||!uuid.test(value.id)||
     typeof value.event_type!=="string"||!eventStates.includes(String(value.status))||!pollingProgress(value))return null;
   const keys=["id","endpoint","destination_name","replayed_from","event_type","status","attempt_count","last_error",
-    "next_attempt_at","created_at","delivered_at","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at","transport","polling"];
+    "next_attempt_at","created_at","delivered_at","idempotency_key","last_http_status","last_receiver_response_ms","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at","transport","polling"];
   return Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
 }
 async function inspectorRead(token:string,projectId:string,section:string,query:URLSearchParams){

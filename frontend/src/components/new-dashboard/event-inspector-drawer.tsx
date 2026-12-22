@@ -8,7 +8,8 @@ export interface InspectorAttempt {
   attempt: number;
   timestamp: string;
   status: number;
-  durationMs: number;
+  durationMs: number | string;
+  receiverMs?: number | string;
   note: string;
 }
 
@@ -21,6 +22,7 @@ export interface InspectorEvent {
   headers: Record<string, unknown>;
   payload: unknown;
   payloadIsRaw?: boolean;
+  detailsAvailable?: boolean;
   transport?: "http"|"polling"|null;
   polling?: {position:string;consumer_groups:number;polled_groups:number;acknowledged_groups:number} | null;
   timing?: { dnsMs: number; tcpMs: number; tlsMs: number; receiverMs: number };
@@ -172,7 +174,7 @@ export function EventInspectorDrawer({
                     <p className="text-zinc-400 mt-0.5">{att.note}</p>
                   </div>
                   <span className="font-mono text-[11px] text-zinc-500 shrink-0">
-                    {att.timestamp} ({att.durationMs}ms)
+                    {att.timestamp} · {live ? (typeof att.durationMs === "number" ? `Total ${att.durationMs}ms` : typeof att.receiverMs === "number" ? `Receiver ${att.receiverMs}ms` : "Duration unavailable") : `${att.durationMs}ms`}
                   </span>
                 </div>
               ))}
@@ -195,7 +197,7 @@ export function EventInspectorDrawer({
               </button>
             </div>
             <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
-              {JSON.stringify(selectedEvent.headers, null, 2)}
+              {live && !Object.keys(selectedEvent.headers).length ? "Headers were not retained for this attempt." : JSON.stringify(selectedEvent.headers, null, 2)}
             </pre>
           </div>
 
@@ -214,7 +216,7 @@ export function EventInspectorDrawer({
               </button>
             </div>
             <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
-              {payloadText}
+              {live && selectedEvent.detailsAvailable === false ? "Event detail unavailable or loading." : payloadText}
             </pre>
           </div>
         </div>
