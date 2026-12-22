@@ -51,8 +51,9 @@ func TestManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites(t *testing.
 		exec("INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest) VALUES($1,$2)", project, digest[:])
 	}
 	exec("INSERT INTO hookstride_data.inbound_source_configs(id,project_id,config,expires_at) VALUES($1,$2,$3,clock_timestamp()+interval '5 min')", source.ID, source.Project, snapshot)
-	handler := (api{publicV2API: true, managedSources: managed, previewAuthorization: (postgresStore{pool}).authorizeDeliveryPreview}).routes()
-	path := "/api/v1/inbound-sources/" + source.ID + "/routing-preview/"
+	handler := (api{publicV2API: true, publicProjectAPI: true, managedSources: managed, previewAuthorization: (postgresStore{pool}).authorizeDeliveryPreview}).routes()
+	suffix := "/inbound-sources/" + source.ID + "/routing-preview/"
+	path := "/internal/v2" + suffix
 	token := "whdr_" + strings.Repeat("a", 64)
 	send := func(path, project, token, raw string, want int, destinations int) {
 		t.Helper()
@@ -63,6 +64,10 @@ func TestManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites(t *testing.
 		handler.ServeHTTP(res, req)
 		if res.Code != want {
 			t.Fatalf("status %d != %d: %s", res.Code, want, res.Body.String())
+		}
+		marker := res.Header().Get("X-Hookstride-Private-Routing-Preview-V2")
+		if (path == "/internal/v2"+suffix) != (marker == "1") {
+			t.Fatalf("unexpected canonical marker %q for %s", marker, path)
 		}
 		if want != 200 {
 			return
@@ -85,8 +90,13 @@ func TestManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites(t *testing.
 	send(path, tenant.project, token, `{"event_type":"other","payload":{}}`, 200, 0)
 	send(path, other.project, token, matching, 404, 0)
 	send(path, tenant.project, tenant.key, matching, 401, 0)
-	send(strings.Replace(path, "/v1/", "/v2/", 1), tenant.project, token, matching, 404, 0)
+	send("/api/v1"+suffix, tenant.project, token, matching, 200, 2)
+	send("/api/v2"+suffix, tenant.project, token, matching, 404, 0)
+	send("/go/api/v2"+suffix, tenant.project, token, matching, 404, 0)
+	send("/go/internal/v2"+suffix, tenant.project, token, matching, 404, 0)
 	send(path, tenant.project, token, `{"event_type":"order.paid","payload":null}`, 400, 0)
+	exec("UPDATE hookstride_data.managed_inbound_authority SET expires_at=clock_timestamp()-interval '1 second' WHERE project_id=$1", tenant.project)
+	send(path, tenant.project, token, matching, 404, 0)
 	for _, table := range []string{"events", "inbound_receipts", "monthly_usage"} {
 		var count int
 		if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data."+table+" WHERE project_id=$1", tenant.project).Scan(&count); err != nil || count != 0 {

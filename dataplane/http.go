@@ -102,8 +102,13 @@ func (a api) routes() http.Handler {
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
 		if a.managedSources != nil {
-			mux.HandleFunc("POST /api/v1/inbound-sources/{source}/routing-preview/{$}",
-				bounded(make(chan struct{}, 2), a.inboundRoutingPreview))
+			routingPreview := bounded(make(chan struct{}, 2), a.inboundRoutingPreview)
+			mux.HandleFunc("POST /api/v1/inbound-sources/{source}/routing-preview/{$}", routingPreview)
+			mux.HandleFunc("POST /internal/v2/inbound-sources/{source}/routing-preview/{$}",
+				func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("X-Hookstride-Private-Routing-Preview-V2", "1")
+					routingPreview(w, r)
+				})
 		}
 	}
 	// Distinct private routes only. Do not register with projectRoute, which
