@@ -90,3 +90,36 @@ test("viewer and Testing do not load or modify Production alert settings",async 
   await expect(page.getByRole("link",{name:"Open Production Alerts"})).toHaveAttribute("href","/dashboard?mode=production&section=alerts");
   expect(alerts).toEqual([]);
 });
+
+test("legacy email-only snapshot works but invalid explicit entitlements do not enable controls",async ({page,context})=>{
+  await dashboardSession(context);
+  await mountAlerts(page);
+  let malformed=false;
+  let writes=0;
+  function legacy(enabled:boolean){
+    return {enabled,recipient_email:"fixture@example.invalid",recipient_policy:"verified_workspace_owner_only",
+      max_alerts_per_hour:1,pending_last_24h:0,suppressed_last_24h:0,
+      ...(malformed?{alert_entitlements:{tier:"arbitrary"}}:{})};
+  }
+  await page.route("**/api/projects/**",route=>{
+    const req=route.request();
+    if(new URL(req.url()).pathname!=="/api/projects/"+firstId+"/alerts")return route.fulfill({status:404,json:{}});
+    if(req.method()==="GET")return route.fulfill({json:legacy(false)});
+    expect(req.method()).toBe("PUT");
+    expect(req.postDataJSON()).toEqual({enabled:true});
+    writes++;
+    return route.fulfill({json:legacy(true)});
+  });
+  await page.goto("/dashboard?mode=production&section=alerts");
+  const toggle=page.getByRole("switch",{name:"Failure alerts"});
+  await expect(toggle).toBeEnabled();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked","true");
+  await expect(page.getByRole("button",{name:"Send test email"})).toBeEnabled();
+  await expect(page.getByRole("link",{name:"See plans"})).toHaveCount(0);
+  malformed=true;
+  await page.reload();
+  await expect(page.getByText("Notification settings unavailable.")).toBeVisible();
+  await expect(toggle).toHaveCount(0);
+  expect(writes).toBe(1);
+});

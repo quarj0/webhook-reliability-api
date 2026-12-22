@@ -5,7 +5,7 @@ import {NotificationChannelSettings} from "@/components/notification-channel-set
 import {NotificationActivityCard} from "@/components/notification-activity";
 import {MutedAlertIssues} from "@/components/muted-alert-issues";
 import {includedAlertLimit} from "@/lib/alert-allowance";
-import {parseAlertEntitlements} from "@/lib/alert-rule-policy";
+import {legacyFailureEmailSnapshot,parseAlertEntitlements} from "@/lib/alert-rule-policy";
 import {parseChannelState} from "@/lib/notification-channel";
 import {parseNotificationActivity} from "@/lib/notification-activity";
 import {parseMutedAlertPage} from "@/lib/alert-issue";
@@ -24,6 +24,7 @@ async function get(url:string,signal:AbortSignal):Promise<Snapshot> {
 function settings(data:unknown):FailureAlertState|null {
   if (!data || typeof data!=="object") return null;
   const row=data as FailureAlertState;
+  if (legacyFailureEmailSnapshot(row)) return row;
   const policy=parseAlertEntitlements(row.alert_entitlements);
   return policy && typeof row.enabled==="boolean" && typeof row.recipient_email==="string" &&
     row.recipient_policy==="verified_workspace_owner_only" && row.max_alerts_per_hour===policy.max_alerts_per_hour &&

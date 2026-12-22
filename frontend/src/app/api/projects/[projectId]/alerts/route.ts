@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { parseAlertEntitlements } from "@/lib/alert-rule-policy";
+import { legacyFailureEmailSnapshot, parseAlertEntitlements } from "@/lib/alert-rule-policy";
 import { parseNotificationCredits } from "@/lib/notification-credits";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { includedAlertLimit, alertLimitConfirmed, parseWorkspaceNotificationBudget } from "@/lib/alert-allowance";
@@ -128,6 +128,7 @@ export async function GET(
     return reply({ detail: "Notification credits unavailable." }, 503);
   const entitlement = parseAlertEntitlements(result.data.alert_entitlements);
   const cap = includedAlertLimit(result.data.alerts_per_hour, result.data.max_alerts_per_hour);
+  const legacy = legacyFailureEmailSnapshot(result.data);
   const nonnegativeCount = (value: unknown): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   return reply({
@@ -144,6 +145,6 @@ export async function GET(
       alert_entitlements: entitlement,
       alerts_per_hour: cap,
       max_alerts_per_hour: entitlement.max_alerts_per_hour,
-    } : {}),
+    } : legacy ? { enabled: result.data.enabled, max_alerts_per_hour: result.data.max_alerts_per_hour } : {}),
   }, 200);
 }
