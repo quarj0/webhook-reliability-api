@@ -3,11 +3,13 @@
 import json
 import re
 from contextlib import suppress
+from datetime import UTC
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
@@ -407,6 +409,54 @@ def _inbound_sources(project, events):
     }
 
 
+_receipt_verification_schemes = frozenset({
+    "hmac_body", "hmac_prefixed_ts", "kv_timestamp_hmac", "standard_webhooks",
+    "hmac_sha1", "hmac_sha256", "hmac_sha512", "timestamp_hmac_sha1",
+    "timestamp_hmac_sha256", "timestamp_hmac_sha512",
+    "shared_secret_header", "ed25519_timestamp", "versioned_list_hmac",
+    "hmac_concat_ts", "hmac_url_body", "paypal_rsa", "hmac_body_suffix_ts",
+    "sendgrid_ecdsa", "mercadopago_manifest", "mailgun_body", "hubspot_v3",
+    "twilio_hmac", "adyen_header", "netlify_jws", "hmac_body_url", "figma_passcode",
+    "recurly_signature", "telnyx_ed25519", "persona_signature", "sumsub_digest",
+    "sumsub_digest_sha1", "sumsub_digest_sha256", "sumsub_digest_sha512",
+    "cloudinary_signature", "jwt_hs256", "dropbox_sign_event_hash", "paystack_v2",
+})
+_receipt_provider = re.compile(r"[a-z0-9_-]{1,40}\Z")
+
+
+def _observed_inbound_receipt(event, message_id):
+    receipt = event.get("inbound_receipt")
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("id") != message_id
+        or receipt.get("source_id") != event.get("source_id")
+        or type(receipt.get("route_count")) is not int
+        or receipt["route_count"] < 1
+    ):
+        return {}
+    received = None
+    raw_time = receipt.get("received_at")
+    if isinstance(raw_time, str) and len(raw_time) <= 64:
+        with suppress(ValueError, OverflowError):
+            parsed = parse_datetime(raw_time)
+            if parsed is not None and parsed.utcoffset() is not None:
+                received = parsed.astimezone(UTC).isoformat()
+    provider, scheme = receipt.get("verified_provider"), receipt.get("verification_scheme")
+    verified = (
+        isinstance(provider, str) and _receipt_provider.fullmatch(provider) is not None
+        and isinstance(scheme, str) and scheme in _receipt_verification_schemes
+    )
+    # A retained receipt is the deduplication anchor, not evidence of a
+    # duplicate request. Historical authentication can remain unknown.
+    return {
+        "receipt_recorded": True,
+        "received_at": received,
+        "route_count": receipt["route_count"],
+        "verified_provider": provider if verified else None,
+        "verification_scheme": scheme if verified else None,
+    }
+
+
 def _event_detail(event, endpoint, inbound_sources=None):
     if not isinstance(event.get("attempts"), list) or (
         event.get("transport") == "polling" and event["attempts"]
@@ -443,12 +493,13 @@ def _event_detail(event, endpoint, inbound_sources=None):
         inbound = {"source_id": event["source_id"]}
         if source:
             inbound.update(source_name=safe_text(source.name, limit=120), provider=source.provider)
-        # Go acceptance keys bind the resulting deliveries to the original
-        # verified receipt ID; its timing/count may not have been retained.
+        # The acceptance key links a delivery to a receipt ID. Only an actual
+        # scope-matched receipt returned by Go supplies timing/count/auth proof.
         key = event.get("idempotency_key") or ""
         if isinstance(key, str) and key.startswith("inbound:"):
             with suppress(ValueError):
                 inbound["message_id"] = str(UUID(key.removeprefix("inbound:")))
+                inbound.update(_observed_inbound_receipt(event, inbound["message_id"]))
     return {
         **_event_summary(event, endpoint),
         "payload": safe_value(event.get("payload")),

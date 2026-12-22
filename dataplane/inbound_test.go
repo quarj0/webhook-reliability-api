@@ -372,4 +372,7 @@ func TestInboundReceiptAcceptanceTimestamp(t *testing.T) {
 	if !readTime().Equal(accepted) {
 		t.Fatal("schema restart changed receipt acceptance")
 	}
+	t.Run("scoped-history", testInboundReceiptEvidenceV2Scopes)
+	t.Run("fanout-and-batch-history", testInboundReceiptEvidenceFanoutAndBatch)
+	t.Run("held-history", testInboundReceiptEvidenceHeld)
 }

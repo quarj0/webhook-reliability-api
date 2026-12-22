@@ -58,3 +58,54 @@ def test_observed_http_evidence_redacts_credential_values_and_preserves_unknowns
     assert len(safe_payload_preview({"visible": "x" * 500})) <= 321
     supplied["status"] = "expired_for_credits"
     assert _event_summary(supplied, endpoint)["payload_preview"] is None
+
+
+def test_inbound_receipt_evidence_requires_exact_link_and_preserves_unknown_history():
+    source_id, receipt_id, destination_id, event_id = (str(uuid4()) for _ in range(4))
+    event = {
+        "id": event_id, "endpoint": destination_id, "source_id": source_id,
+        "event_type": "order.paid", "status": "pending", "replayed_from": None,
+        "idempotency_key": "inbound:" + receipt_id, "attempt_count": 0,
+        "created_at": "2026-12-22T12:00:00Z", "delivered_at": None,
+        "next_attempt_at": None, "payload": {}, "attempts": [],
+    }
+    endpoint = SimpleNamespace(name="Receiver", url="https://example.test", transport="http")
+    source = SimpleNamespace(name="Renamed source", provider="shopify")
+    receipt = {
+        "id": receipt_id, "source_id": source_id, "route_count": 2,
+        "received_at": "2026-12-22T13:00:00+01:00",
+        "verified_provider": "custom", "verification_scheme": "timestamp_hmac_sha256",
+        "foreign_secret": "not-for-dashboard", "external_id": "not-for-dashboard",
+    }
+
+    def inspect(value):
+        return _event_detail({**event, "inbound_receipt": value}, endpoint, {source_id: source})[
+            "inbound"
+        ]
+
+    actual = inspect(receipt)
+    assert actual == {
+        "source_id": source_id, "source_name": "Renamed source", "provider": "shopify",
+        "message_id": receipt_id, "receipt_recorded": True,
+        "received_at": "2026-12-22T12:00:00+00:00",
+        "route_count": 2, "verified_provider": "custom",
+        "verification_scheme": "timestamp_hmac_sha256",
+    }
+    for mismatched in (
+        None, {**receipt, "id": str(uuid4())}, {**receipt, "source_id": str(uuid4())},
+        {**receipt, "route_count": False}, {**receipt, "route_count": 0},
+    ):
+        assert "receipt_recorded" not in inspect(mismatched)
+        assert "received_at" not in inspect(mismatched)
+    historic = inspect({
+        **receipt, "received_at": None, "verified_provider": None,
+        "verification_scheme": None,
+    })
+    assert historic["receipt_recorded"] and historic["route_count"] == 2
+    assert historic["received_at"] is historic["verification_scheme"] is None
+    malformed = inspect({
+        **receipt, "received_at": "2026-12-22T12:00:00",
+        "verified_provider": "contains secret", "verification_scheme": "not-real",
+    })
+    assert malformed["received_at"] is None
+    assert malformed["verified_provider"] is malformed["verification_scheme"] is None

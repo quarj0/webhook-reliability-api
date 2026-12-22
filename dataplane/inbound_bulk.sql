@@ -8,12 +8,12 @@ WITH route AS MATERIALIZED (
     FOR SHARE OF p, c, d
 ), input AS MATERIALIZED (
     SELECT i.*, gen_random_uuid() AS event_id, gen_random_uuid() AS receipt_id
-    FROM unnest($5::text[], $6::bytea[], $7::text[], $8::text[])
-        WITH ORDINALITY AS i(receipt_key, fingerprint, event_type, payload, ord)
+    FROM unnest($5::text[], $6::bytea[], $7::text[], $8::text[], $9::text[], $10::text[])
+        WITH ORDINALITY AS i(receipt_key, fingerprint, event_type, payload, verified_provider, verification_scheme, ord)
 ), receipts AS (
     INSERT INTO hookstride_data.inbound_receipts
-        (project_id, source_id, external_id, fingerprint, routed, id)
-    SELECT r.project, r.source, i.receipt_key, i.fingerprint, 1, i.receipt_id
+        (project_id, source_id, external_id, fingerprint, routed, id, verified_provider, verification_scheme)
+    SELECT r.project, r.source, i.receipt_key, i.fingerprint, 1, i.receipt_id, NULLIF(i.verified_provider,''), NULLIF(i.verification_scheme,'')
     FROM input i CROSS JOIN route r
     ORDER BY i.receipt_key ON CONFLICT DO NOTHING RETURNING id
 ), accepted AS (

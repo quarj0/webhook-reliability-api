@@ -365,6 +365,14 @@ ALTER TABLE hookstride_data.inbound_receipts
 ALTER TABLE hookstride_data.inbound_receipts
     ALTER COLUMN accepted_at SET DEFAULT transaction_timestamp();
 
+-- Actual successful verifier evidence is written only by the authenticated
+-- HTTP receive path. Existing receipts and older writers remain nullable.
+ALTER TABLE hookstride_data.inbound_receipts
+    ADD COLUMN IF NOT EXISTS verified_provider text CHECK (verified_provider ~ '^[a-z0-9_-]{1,40}$'),
+    ADD COLUMN IF NOT EXISTS verification_scheme text CHECK (verification_scheme ~ '^[a-z0-9_]{1,40}$');
+CREATE INDEX IF NOT EXISTS inbound_receipts_scoped_id_idx
+    ON hookstride_data.inbound_receipts(project_id,source_id,id);
+
 -- Scope the rolling source-volume read by project and source before time.
 CREATE INDEX IF NOT EXISTS inbound_receipts_source_accepted_idx
     ON hookstride_data.inbound_receipts(project_id,source_id,accepted_at)

@@ -29,6 +29,7 @@ SELECT e.id, e.created_at, jsonb_build_object(
     'replayed_from', e.replayed_from,
     'auto_replayed_at', e.recovery_replayed_at,
     'idempotency_key', e.idempotency_key,
+    'inbound_receipt', inbound.receipt,
     'payload', CASE WHEN e.status='held_for_credits' AND e.credit_hold_expires_at<=clock_timestamp() THEN 'null'::jsonb ELSE e.payload END,
     'attempt_count', COALESCE(history.attempt_count, 0),
     'last_http_status', (history.attempts -> 0 -> 'status_code'),
@@ -42,6 +43,20 @@ SELECT e.id, e.created_at, jsonb_build_object(
 FROM owned_event e
 JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
 LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
+-- An inbound receipt ID is not an authority by itself. Join both project and
+-- source, canonical UUID only, and require exactly one matching receipt.
+LEFT JOIN LATERAL (
+    SELECT jsonb_agg(jsonb_build_object(
+        'id', r.id, 'source_id', r.source_id, 'received_at', r.accepted_at,
+        'route_count', r.routed, 'verified_provider', r.verified_provider,
+        'verification_scheme', r.verification_scheme
+    )) -> 0 AS receipt
+    FROM hookstride_data.inbound_receipts r
+    WHERE r.project_id=e.project_id AND r.source_id=e.source_id
+      AND r.id=CASE WHEN e.idempotency_key ~ '^inbound:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          THEN substring(e.idempotency_key FROM 9)::uuid END
+    HAVING count(*)=1 AND min(r.routed)>0
+) inbound ON true
 LEFT JOIN LATERAL (
     SELECT max(a.attempt_number) AS attempt_count,
            max(a.finished_at) FILTER (WHERE a.outcome = 'delivered') AS delivered_at,
