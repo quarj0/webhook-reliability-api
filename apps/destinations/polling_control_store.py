@@ -48,6 +48,11 @@ def management_connection():
             ))
         ):
             raise PollingControlUnavailable
+        if params["dbname"] == "hookstride" and (
+            params["user"] != "hookstride_go_polling_control"
+            or params.get("sslmode") != "verify-full"
+        ):
+            raise PollingControlUnavailable
         with psycopg.connect(
             dsn, connect_timeout=3, options="-c statement_timeout=3000 -c lock_timeout=2000",
         ) as conn:

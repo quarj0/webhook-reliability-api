@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import subprocess
 from contextlib import nullcontext
 from datetime import timedelta
 from pathlib import Path
@@ -29,7 +30,7 @@ from apps.controlplane.go_fleet_commission import commission_workspace
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.ingress.models import TestingWorkspaceProject as IsolatedTestingProject
 from apps.projects.creation import create_project
-from apps.webhooks.models import Account, APIKey, Project, UsageMonthly
+from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
 from apps.webhooks.standard_webhooks import decode_secret
 from tests.test_polling_control_api import FUNCTIONS
 
@@ -666,3 +667,163 @@ def test_actual_polling_destination_lifecycle_across_django_and_go(settings):
                 cleanup.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(database)))
             for name in reversed(created_roles):
                 cleanup.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_production_polling_requires_separate_transport_receipt_and_exact_roles():
+    dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL")
+    if not dsn or connection.vendor != "postgresql":
+        pytest.skip("Requires two PostgreSQL disposable fixtures.")
+    params = conninfo_to_dict(dsn)
+    assert params["host"] == "127.0.0.1" and params["dbname"] == "hookstride_data_plane_test"
+    root = Path(__file__).resolve().parents[1]
+    worker, legacy, publisher = (
+        "hookstride_go_fleet_worker", "hookstride_go_fleet_legacy", "hookstride_go_fleet_publisher",
+    )
+    control, runtime = "hookstride_go_polling_control", "hookstride_go_polling_runtime"
+    password = "polling-production-shape-disposable-fixture"
+    created = []
+    with psycopg.connect(dsn, autocommit=True) as admin:
+        admin.execute("CREATE DATABASE hookstride TEMPLATE template0 ENCODING 'UTF8'")
+        try:
+            fixture = make_conninfo(dsn, dbname="hookstride")
+
+            def render(filename, identity, *, production=True):
+                args = ["bash", str(root / "deploy" / "go-staging" / filename)]
+                if production:
+                    args.append("--production")
+                raw = subprocess.check_output([*args, str(identity)], text=True, timeout=15)
+                return "\n".join(line for line in raw.splitlines() if not line.startswith("\\"))
+
+            with psycopg.connect(fixture, autocommit=True) as owner:
+                for filename in SCHEMA:
+                    owner.execute((root / "dataplane" / filename).read_text(), prepare=False)
+                for name in (worker, legacy, publisher, control, runtime):
+                    admin.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                        sql.Identifier(name), sql.Literal(password),
+                    ))
+                    created.append(name)
+                owner.execute(
+                    "GRANT EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid)"
+                    " TO hookstride_go_fleet_worker",
+                )
+                owner.execute(
+                    "INSERT INTO hookstride_data.compatible_delivery_logins VALUES"
+                    " ('hookstride_go_fleet_worker'::regrole::oid)",
+                )
+                identity, = owner.execute(
+                    "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+                ).fetchone()
+                install = "render-polling-role-install.sh"
+                activate = "render-polling-transport-activate.sh"
+                # The default staging renderer refuses this production-named DB.
+                with pytest.raises(psycopg.Error, match="unverified fleet target"):
+                    owner.execute(render(install, identity, production=False), prepare=False)
+                owner.execute("ROLLBACK")
+                owner.execute(render(install, identity), prepare=False)
+
+                def login(name):
+                    return psycopg.connect(
+                        make_conninfo(fixture, user=name, password=password), autocommit=True,
+                    )
+
+                with (
+                    login(runtime) as pull,
+                    login(publisher) as projection,
+                    login(control) as manager,
+                ):
+                    prepared = "SELECT hookstride_data.polling_lease_runtime_ready(%s)"
+                    public = "SELECT hookstride_data.polling_lease_public_ready(%s)"
+                    publish_ready = "SELECT hookstride_data.polling_publisher_ready(%s)"
+                    assert pull.execute(prepared, (uuid4(),)).fetchone() == (False,)
+                    assert pull.execute(prepared, (identity,)).fetchone() == (True,)
+                    assert pull.execute(public, (identity,)).fetchone() == (False,)
+                    assert projection.execute(publish_ready, (identity,)).fetchone() == (False,)
+                    # Wrong operator pin does not alter schema or create the installation receipt.
+                    with pytest.raises(psycopg.Error, match="unverified fleet target"):
+                        owner.execute(render(activate, uuid4()), prepare=False)
+                    owner.execute("ROLLBACK")
+                    owner.execute(render(activate, identity), prepare=False)
+                    assert pull.execute(public, (identity,)).fetchone() == (True,)
+                    assert pull.execute(public, (uuid4(),)).fetchone() == (False,)
+                    assert projection.execute(publish_ready, (identity,)).fetchone() == (True,)
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        manager.execute(public, (identity,))
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        pull.execute("SELECT * FROM hookstride_data.events")
+                    owner.execute("DELETE FROM hookstride_data.polling_transport_install_receipt")
+                    assert pull.execute(public, (identity,)).fetchone() == (False,)
+                    assert projection.execute(publish_ready, (identity,)).fetchone() == (False,)
+                    owner.execute(render(activate, identity), prepare=False)
+                    owner.execute(
+                        "UPDATE hookstride_data.polling_transport_install_receipt "
+                        "SET retention_digest=decode(repeat('00',32),'hex')",
+                    )
+                    assert pull.execute(public, (identity,)).fetchone() == (False,)
+                    owner.execute(render(activate, identity), prepare=False)
+                    owner.execute(
+                        "ALTER TABLE hookstride_data.delivery_outbox "
+                        "DISABLE TRIGGER http_outbox_transport_guard",
+                    )
+                    assert pull.execute(public, (identity,)).fetchone() == (False,)
+                    owner.execute(
+                        "ALTER TABLE hookstride_data.delivery_outbox "
+                        "ENABLE TRIGGER http_outbox_transport_guard",
+                    )
+                    owner.execute(
+                        "GRANT SELECT(position) ON hookstride_data.polling_items "
+                        "TO hookstride_go_fleet_publisher",
+                    )
+                    assert projection.execute(publish_ready, (identity,)).fetchone() == (False,)
+                    owner.execute(
+                        "REVOKE SELECT(position) ON hookstride_data.polling_items "
+                        "FROM hookstride_go_fleet_publisher",
+                    )
+
+                    suffix = uuid4().hex[:10]
+                    account = Account.objects.create(name="Verified", slug=f"poll-prod-{suffix}")
+                    project = Project.objects.create(
+                        account=account, name="Pull", slug=f"pull-{suffix}",
+                    )
+                    args = dict(
+                        workspace_id=account.pk, expected_target_id=identity, worker_login=worker,
+                        legacy_login=legacy, publisher_login=publisher, delivery_key=b"d" * 32,
+                        inbound_key=b"i" * 32, polling_publisher=projection,
+                    )
+                    assert commission_workspace(owner, **args) == "activated"
+                    project.refresh_from_db()
+                    capability = "SELECT hookstride_data.polling_project_capability(%s,%s,%s,%s)"
+                    assert manager.execute(capability, (
+                        identity, account.pk, project.pk, project.django_admission_epoch,
+                    )).fetchone() == (1,)
+                    assert manager.execute(capability, (
+                        identity, uuid4(), project.pk, project.django_admission_epoch,
+                    )).fetchone() == (0,)
+                    endpoint = Endpoint.objects.create(
+                        project=project, name="Production pull", url="", transport="polling",
+                        auto_replay_epoch=None, auto_replay_preference=False,
+                    )
+                    assert commission_workspace(owner, **args) == "refreshed"
+                    inventory = manager.execute(
+                        "SELECT hookstride_data.polling_control_inventory(%s,%s)",
+                        (project.pk, endpoint.pk),
+                    ).fetchone()[0]
+                    assert inventory["groups"][0]["name"] == "default"
+                    assert owner.execute(
+                        "SELECT count(*) FROM hookstride_data.destination_delivery "
+                        "WHERE project_id=%s AND destination_id=%s",
+                        (project.pk, endpoint.pk),
+                    ).fetchone() == (0,)
+                    owner.execute(
+                        "UPDATE hookstride_data.polling_runtime_receipts SET "
+                        "expires_at=clock_timestamp() WHERE target_id=%s",
+                        (identity,),
+                    )
+                    assert pull.execute(public, (identity,)).fetchone() == (False,)
+                    assert manager.execute(capability, (
+                        identity, account.pk, project.pk, project.django_admission_epoch,
+                    )).fetchone() == (0,)
+        finally:
+            admin.execute("DROP DATABASE hookstride WITH (FORCE)")
+            for name in reversed(created):
+                admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))
