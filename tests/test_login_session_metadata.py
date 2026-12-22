@@ -73,8 +73,12 @@ def test_reject_stale_forged_missing_and_invalid_metadata(session):
     client = client_for(raw)
     assert client.post(ATTEST, {}, format="json").status_code == 403
     assert signed_post(client, token.token_hash, secret="incorrect").status_code == 403
-    assert signed_post(client, token.token_hash, age=121).status_code == 403
-    assert signed_post(client, token.token_hash, age=-31).status_code == 403
+    # Timestamp signing truncates to seconds. Freeze both the issuer and
+    # verifier clock so crossing a wall-clock second cannot legitimize +31.
+    now = timezone.now()
+    with patch("django.utils.timezone.now", return_value=now):
+        assert signed_post(client, token.token_hash, age=121).status_code == 403
+        assert signed_post(client, token.token_hash, age=-31).status_code == 403
     assert signed_post(client, token.token_hash, ip="fe80::1%eth0").status_code == 400
     assert signed_post(client, token.token_hash, ua="hello\nworld").status_code == 400
     token.refresh_from_db()

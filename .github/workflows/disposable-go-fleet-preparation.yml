@@ -17,6 +17,12 @@ on:
       - tests/test_dashboard_source_lifecycle.py
       - tests/test_incoming_sources_capability_contract.py
       - apps/ingress/control_api.py
+      - apps/ingress/reference_store.py
+      - apps/ingress/registration.py
+      - config/control_urls.py
+      - tests/test_dashboard_control_resources.py
+      - tests/test_universal_ingress.py
+      - docs/TRUSTED_REFERENCE_V2_ROLLOUT.md
       - tests/test_route_lifecycle.py
       - tests/test_routing_preview.py
       - tests/test_native_advanced_routing.py
