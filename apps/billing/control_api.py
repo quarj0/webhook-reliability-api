@@ -200,6 +200,8 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     ),
                 },
                 "plans": plans,
+                # Standard offer, independent of the currently purchased allowance.
+                "free_monthly_event_quota": settings.CONTROL_DEFAULT_EVENT_QUOTA,
                 **({"staging_catalog_preview": preview} if preview is not None else {}),
                 "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
                 "resource_limits": _resource_limits_catalog(),
@@ -210,6 +212,13 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                             for feature, included in FEATURE_PLANS.items()
                         },
                         "automatic_replay": plan in AUTO_REPLAY_PLANS,
+                        "team_invitations": plan in {"flex", "team"},
+                        "manual_replay": True,
+                        "automatic_retries": True,
+                        "signed_delivery": True,
+                        "delivery_logs": True,
+                        "email_alerts": True,
+                        "automatic_renewal": plan == "team",
                     }
                     for plan in ("free", "flex", "team")
                 },
