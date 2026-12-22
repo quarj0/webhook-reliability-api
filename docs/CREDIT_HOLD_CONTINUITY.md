@@ -45,7 +45,10 @@ without requiring a sender configuration header. Their retries still deduplicate
 - If the buffer cannot accept the entire request, the service returns HTTP 429
   `CREDIT_HOLD_BUFFER_FULL` with Retry-After and no new receipt or event. A
   stale or uncommissioned accounting/runtime authority does not return 202.
-  Ordinary 429 quota rejection remains when a safe hold cannot be provided.
+  When the hold-only writer lane or its short capacity lock budget is busy,
+  the service returns HTTP 429 `CREDIT_HOLD_BUSY` and `Retry-After: 1`. The
+  event was not accepted; retry it with the same Idempotency-Key. Ordinary
+  quota rejection remains when a safe hold or compatible response is unavailable.
 - At the immutable deadline an unfunded item cannot be charged or dispatched.
   Its state becomes `expired_for_credits`, payload is scrubbed, and a compact
   receipt preserves exact deduplication and expiry metadata. It is not replayable.
@@ -70,8 +73,15 @@ within the database's checked hard ceilings after measured staging acceptance.
 These are not free emergency delivery units, new prices, or per-plan benefits.
 The global row is serialized **only for exhausted admission and hold transition**;
 funded ordinary admissions retain the existing grant accounting, plus an indexed
-workspace lookup for ready holds. Benchmark exhausted traffic and replenishment
-under representative load before production activation.
+workspace lookup for ready holds. A serving process allocates up to two
+nonwaiting hold writers from its actual writer pool; PostgreSQL's short
+reservation lock budget is only used by exhausted admission and does not
+change funding, expiry, or ordinary funded intake lock timeouts. This bounds
+hold contention but does not guarantee fairness under unbounded input.
+Verify the deployed admission profile, both skewed and evenly distributed
+load, funded tail/5xx, storage headroom, expiry scrub and notification backlog
+before automatically recording a ready runtime. The hard ceilings alone are
+not an accepted operating envelope.
 
 ## Safe deployment / rollback
 

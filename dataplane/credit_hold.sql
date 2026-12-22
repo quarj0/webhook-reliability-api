@@ -112,6 +112,7 @@ DECLARE
     capacity hookstride_data.credit_hold_runtime%ROWTYPE;
     totals record;
     now_at timestamptz;
+    previous_lock_timeout text;
 BEGIN
     IF quantity NOT BETWEEN 1 AND 1000 OR requested_items NOT BETWEEN quantity AND 1000
        OR routed NOT BETWEEN 0 AND requested_items OR payload_bytes NOT BETWEEN 0 AND 16777216 THEN
@@ -140,7 +141,21 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='credit hold requires a current exhausted workspace grant';
     END IF;
 
-    SELECT * INTO capacity FROM hookstride_data.credit_hold_runtime WHERE singleton FOR UPDATE;
+    -- An exhausted hold must not queue behind the fleet ledger long enough
+    -- to starve shared writers doing funded work. Apply this budget to this
+    -- capacity lock alone, never lengthening a stricter caller budget. No
+    -- hold or receipt from this request can commit on the exception path.
+    previous_lock_timeout:=current_setting('lock_timeout');
+    BEGIN
+        IF previous_lock_timeout::interval=interval '0' OR
+           previous_lock_timeout::interval>interval '15 milliseconds' THEN
+            PERFORM set_config('lock_timeout','15ms',true);
+        END IF;
+        SELECT * INTO capacity FROM hookstride_data.credit_hold_runtime WHERE singleton FOR UPDATE;
+        PERFORM set_config('lock_timeout',previous_lock_timeout,true);
+    EXCEPTION WHEN lock_not_available THEN
+        RAISE EXCEPTION USING ERRCODE='HS432',MESSAGE='credit hold capacity is busy';
+    END;
     now_at:=clock_timestamp();
     IF capacity.admission_contract_version<>1 OR capacity.worker_until IS NULL OR capacity.worker_until<=now_at THEN
         RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='credit hold worker unavailable';
