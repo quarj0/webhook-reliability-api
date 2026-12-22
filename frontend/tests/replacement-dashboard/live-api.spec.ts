@@ -554,6 +554,12 @@ test('authenticated account controls use scoped backend data in both environment
     ip:isCurrent?'1.1.1.1':null, metadata_source:isCurrent?'frontend_edge':null, last_active:null,
     created_at:'2026-12-16T00:00:00Z', expires_at:'2026-12-18T00:00:00Z',
   });
+  await page.route('**/api/dashboard/testing**', route => {
+    const query = new URL(route.request().url()).searchParams;
+    return route.fulfill({json:query.get("section")==="workspaces"
+      ? {user,memberships:[],projects:[],capabilities:{}}
+      : {projects:[],limit:1}});
+  });
   await page.route('**/api/dashboard/account**', route => {
     const req = route.request();
     if (req.method() === 'PATCH') {

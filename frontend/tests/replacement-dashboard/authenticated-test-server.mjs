@@ -27,10 +27,14 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   if (dashboardPreflightFixture(request, response)) return;
   if (await billingFixture(request, response)) return;
   if (request.method === "GET" && request.url === "/control/v2/me/" && fixtureTokens.has(request.headers.authorization)) {
-    response.end(JSON.stringify({ user: { id: 12, email: "fixture@example.invalid", first_name: "Fixture", last_name: "User" } }));
+    response.end(JSON.stringify({ user: { id: 12, public_id: "70ab5928-40d4-4d30-8f20-9f75851fc912", email: "fixture@example.invalid", first_name: "Fixture", last_name: "User" } }));
     return;
   }
   if (request.method === "GET" && fixtureTokens.has(request.headers.authorization)) {
+    if (request.url === "/control/v2/security/sessions/?page=1&page_size=50") {
+      response.end(JSON.stringify({sessions:[],has_more:false,next_page:null}));
+      return;
+    }
     const id = "c01a0000-0000-4000-8000-000000000001";
     const ticket = {
       id, reference: "FIXTURE-ACCOUNT-1", subject: "Account delivery request", status: "open",
