@@ -229,10 +229,7 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 
 	sentAt := time.Now()
 	result.internalPreDispatchUS = sentAt.Sub(started).Microseconds()
-	var trace *deliveryHTTPTrace
-	if w.observeHTTP != nil {
-		req, trace = startDeliveryHTTPTrace(req, sentAt)
-	}
+	req, trace := startDeliveryHTTPTrace(req, sentAt)
 	var response *http.Response
 	if target.mtls != nil {
 		material := target.mtls
@@ -267,14 +264,21 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		}
 	}
 	headersAt := time.Now()
-	if trace != nil {
-		w.observeHTTP(trace.snapshot(headersAt, err == nil))
+	observation := trace.snapshot(headersAt, err == nil)
+	if w.observeHTTP != nil {
+		w.observeHTTP(observation)
+	}
+	result.observedDNSUS, result.observedConnectUS, result.observedTLSUS = observation.DNSUS, observation.ConnectUS, observation.TLSUS
+	// A successful response or a completed HTTP write proves dispatch, not receiver verification.
+	if response != nil || observation.RequestWrittenUS != nil {
+		result.requestSigningProtocol, result.requestHeaderEvidence = deliveryHeaderEvidence(req)
 	}
 	var retryAfter string
 	if err == nil {
 		elapsed := headersAt.Sub(sentAt).Microseconds()
 		result.receiverResponseUS = &elapsed
 		result.status = &response.StatusCode
+		result.responseHeaderEvidence = deliveryResponseEvidence(response)
 		retryAfter = response.Header.Get("Retry-After")
 		// Reuse connections for small responses without retaining receiver data.
 		_, _ = io.CopyN(io.Discard, response.Body, 4096)
@@ -291,6 +295,8 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 			result.failureType = "destination_config_unavailable"
 		}
 	}
+	duration := time.Since(sentAt).Microseconds()
+	result.dispatchDurationUS = &duration
 	result.receiverRetryAfter = max(0, requestedDelay(retryAfter, headersAt))
 	if w.extendedRecovery {
 		result.classifyExtended(job.attempt, retryAfter, headersAt, job.createdAt)

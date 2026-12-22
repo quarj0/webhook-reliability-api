@@ -33,6 +33,8 @@ WITH authorized AS MATERIALIZED (
       AND (
           ($6::text = '' AND $7::text = '')
           OR e.idempotency_key = $6
+          OR EXISTS (SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id=e.id
+                     AND a.http_status=CASE WHEN $6 ~ '^[1-5][0-9]{2}$' THEN $6::int END)
           OR ($7::text <> '' AND (
               e.id = NULLIF($7, '')::uuid
               OR e.destination_id = NULLIF($7, '')::uuid
@@ -47,7 +49,9 @@ WITH authorized AS MATERIALIZED (
           ))
       )
       AND ($8::int = 0 OR EXISTS (
-          SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id AND a.http_status = $8
+          SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id AND (a.http_status = $8
+          OR ($8=-2 AND a.http_status BETWEEN 200 AND 299)
+          OR ($8=-5 AND a.http_status BETWEEN 500 AND 599))
       ))
       AND ($9::timestamptz IS NULL OR e.created_at >= $9)
       AND ($10::timestamptz IS NULL OR e.created_at < $10)

@@ -56,6 +56,7 @@ type deliveryMetricsEvents struct {
 	Pending             int64    `json:"pending"`
 	RecoveredAfterRetry int64    `json:"recovered_after_retry"`
 	TerminalSuccessRate *float64 `json:"terminal_success_rate"`
+	EndToEndP95MS       *float64 `json:"end_to_end_p95_ms"`
 }
 
 type deliveryAttemptMetrics struct {
@@ -72,6 +73,8 @@ type deliveryAttemptMetrics struct {
 }
 
 type deliveryQueueMetrics struct {
+	Retrying                  int64    `json:"retrying"`
+	Failed                    int64    `json:"failed"`
 	Pending                   int64    `json:"pending"`
 	DuePending                int64    `json:"due_pending"`
 	ScheduledPending          int64    `json:"scheduled_pending"`
@@ -143,10 +146,10 @@ func (s postgresStore) projectDeliveryMetrics(ctx context.Context, project strin
 	err := s.db.QueryRow(ctx, deliveryMetricsQuery, project, days).Scan(
 		&snapshot.Project, &snapshot.Window.Start, &snapshot.Window.End,
 		&events.Total, &events.Delivered, &events.Failed, &events.Pending, &events.RecoveredAfterRetry,
-		&attempts.Total, &attempts.Succeeded, &attempts.WithReceiverResponse, &attempts.WithDueWait,
-		&attempts.MeanInternalPreDispatchMS, &attempts.MeanReceiverResponseMS, &attempts.MeanDueWaitMS,
+		&attempts.Total, &attempts.Succeeded, &attempts.WithReceiverResponse, &attempts.WithDueWait, &attempts.WithDuration, &attempts.MeanDurationMS,
+		&attempts.MeanInternalPreDispatchMS, &attempts.MeanReceiverResponseMS, &attempts.MeanDueWaitMS, &events.EndToEndP95MS,
 		&queue.Pending, &queue.DuePending, &queue.Delivering, &queue.ExpiredLeases,
-		&oldestPending, &oldestDue, &oldestExpired, &snapshot.Trend.Buckets,
+		&oldestPending, &oldestDue, &oldestExpired, &queue.Retrying, &queue.Failed, &snapshot.Trend.Buckets,
 	)
 	if err != nil {
 		return deliveryMetricsSnapshot{}, err

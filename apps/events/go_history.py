@@ -11,7 +11,8 @@ from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
 from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
-from apps.webhooks.log_redaction import safe_text, safe_url, safe_value
+from apps.ingress.models import IncomingSource
+from apps.webhooks.log_redaction import safe_headers, safe_text, safe_url, safe_value
 from apps.webhooks.models import Endpoint
 
 _client = httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False)
@@ -41,6 +42,7 @@ _filters = (
     "endpoint",
     "origin",
     "http_status",
+    "http_class",
     "idempotency_key",
     "q",
     "from_date",
@@ -64,7 +66,9 @@ def uses_go_history(project):
     )
 
 
-def go_api_url(path, *, base_origin=None):
+def go_api_url(path, *, base_origin=None, version="v1"):
+    if version not in {"v1", "v2"}:
+        raise ValueError("Invalid private Go API version")
     base_origin = settings.GO_DASHBOARD_ORIGIN if base_origin is None else base_origin
     origin = urlsplit(base_origin)
     if (
@@ -77,7 +81,7 @@ def go_api_url(path, *, base_origin=None):
         or origin.path not in ("", "/")
     ):
         raise ValueError("Invalid private Go API origin")
-    return base_origin.rstrip("/") + "/api/v1/" + path
+    return base_origin.rstrip("/") + f"/api/{version}/" + path
 
 
 def project_history_token(project):
@@ -282,7 +286,7 @@ def event_detail(project, event_id):
     if event.get("id") != str(event_id):
         raise GoHistoryUnavailable
     endpoint = _destinations(project, [event]).get(event["endpoint"])
-    return _event_detail(event, endpoint)
+    return _event_detail(event, endpoint, _inbound_sources(project, [event]))
 
 
 def support_delivery_evidence(project, event_id=None):
@@ -334,7 +338,23 @@ def support_delivery_evidence(project, event_id=None):
     return evidence
 
 
-def _event_detail(event, endpoint):
+def _inbound_sources(project, events):
+    ids = set()
+    for event in events:
+        if event.get("source_id"):
+            try:
+                ids.add(UUID(event["source_id"]))
+            except (ValueError, TypeError, AttributeError):
+                raise GoHistoryUnavailable from None
+    return {
+        str(source.pk): source
+        for source in IncomingSource.objects.filter(project=project, pk__in=ids).only(
+            "name", "provider",
+        )
+    }
+
+
+def _event_detail(event, endpoint, inbound_sources=None):
     if not isinstance(event.get("attempts"), list) or (
         event.get("transport") == "polling" and event["attempts"]
     ):
@@ -351,19 +371,37 @@ def _event_detail(event, endpoint):
                 "due_wait_ms": item.get("due_wait_ms"),
                 "request_method": "POST",
                 "request_url": "",
-                "request_headers": {},
+                "request_headers": safe_headers(item.get("request_headers") or {}),
+                "request_signing_protocol": item.get("request_signing_protocol")
+                if item.get("request_signing_protocol") in ("hookstride_hmac", "standard_webhooks")
+                else None,
+                "observed_dns_ms": item.get("observed_dns_ms"),
+                "observed_connect_ms": item.get("observed_connect_ms"),
+                "observed_tls_ms": item.get("observed_tls_ms"),
                 "request_body": "",
-                "response_headers": {},
+                "response_headers": safe_headers(item.get("response_headers") or {}, response=True),
                 "response_body": "",
                 "error": safe_text(item.get("error", "")),
             }
         )
+    inbound = None
+    if event.get("source_id"):
+        source = (inbound_sources or {}).get(event["source_id"])
+        inbound = {"source_id": event["source_id"]}
+        if source:
+            inbound.update(source_name=safe_text(source.name, limit=120), provider=source.provider)
+        # Go acceptance keys bind the resulting deliveries to the original
+        # verified receipt ID; its timing/count may not have been retained.
+        key = event.get("idempotency_key") or ""
+        if isinstance(key, str) and key.startswith("inbound:"):
+            with suppress(ValueError):
+                inbound["message_id"] = str(UUID(key.removeprefix("inbound:")))
     return {
         **_event_summary(event, endpoint),
         "payload": safe_value(event.get("payload")),
         "endpoint_url": safe_url(endpoint.url) if endpoint else "",
         "attempts": attempts,
-        "inbound": None,
+        "inbound": inbound,
     }
 
 
@@ -373,8 +411,12 @@ def event_export(request, project, export_type, limit):
     if not isinstance(events, list) or len(events) > limit or type(truncated) is not bool:
         raise GoHistoryUnavailable
     endpoints = _destinations(project, events)
-    format_event = _event_detail if export_type == "json" else _event_summary
-    return [format_event(event, endpoints.get(event["endpoint"])) for event in events], truncated
+    if export_type == "json":
+        sources = _inbound_sources(project, events)
+        return [
+            _event_detail(event, endpoints.get(event["endpoint"]), sources) for event in events
+        ], truncated
+    return [_event_summary(event, endpoints.get(event["endpoint"])) for event in events], truncated
 
 
 def delivery_stats(project):

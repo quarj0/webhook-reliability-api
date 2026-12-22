@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -91,4 +92,50 @@ func decodeStandardDeliverySecret(secret string) ([]byte, error) {
 		return nil, errors.New("invalid Standard Webhooks signing secret")
 	}
 	return key, nil
+}
+
+// Only server-generated metadata and presence markers are persisted. Never
+// retain signature bytes, authentication values, arbitrary headers, or URLs.
+func deliveryHeaderEvidence(req *http.Request) (string, map[string]string) {
+	evidence := map[string]string{}
+	for _, name := range []string{"Content-Type", "User-Agent", "X-Webhook-Id", "X-Webhook-Destination", "X-Webhook-Timestamp", "Webhook-Id", "Webhook-Timestamp"} {
+		if value := req.Header.Get(name); value != "" && len(value) <= 160 {
+			evidence[name] = value
+		}
+	}
+	protocol := ""
+	if req.Header.Get("X-Webhook-Signature") != "" {
+		protocol = "hookstride_hmac"
+		evidence["X-Webhook-Signature"] = "[REDACTED]"
+	}
+	if req.Header.Get("Webhook-Signature") != "" {
+		protocol = "standard_webhooks"
+		evidence["Webhook-Signature"] = "[REDACTED]"
+	}
+	for _, name := range []string{"Authorization", "X-Api-Key"} {
+		if req.Header.Get(name) != "" {
+			evidence[name] = "[REDACTED]"
+		}
+	}
+	return protocol, evidence
+}
+
+// A receiver controls its headers. Persist only bounded protocol metadata with
+// recognized values, never arbitrary receiver text or credential headers.
+func deliveryResponseEvidence(response *http.Response) map[string]string {
+	result := map[string]string{}
+	if response.ContentLength >= 0 && response.Header.Get("Content-Length") != "" {
+		result["Content-Length"] = strconv.FormatInt(response.ContentLength, 10)
+	}
+	media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if err == nil {
+		switch media {
+		case "application/json", "application/problem+json", "text/plain", "text/html", "application/octet-stream":
+			result["Content-Type"] = media
+		}
+	}
+	if n, err := strconv.ParseUint(response.Header.Get("Retry-After"), 10, 31); err == nil {
+		result["Retry-After"] = strconv.FormatUint(n, 10)
+	}
+	return result
 }

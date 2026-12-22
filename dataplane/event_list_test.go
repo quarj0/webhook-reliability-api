@@ -113,6 +113,10 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 		failedRows[0]["last_http_status"] != float64(404) || failedRows[0]["last_receiver_response_ms"] != 230.5 {
 		t.Fatalf("filtered failed delivery lost its recorded attempt: %+v", failedRows)
 	}
+	byHTTP := readPage(owner.key, eventsPath+"?q=404")
+	if byHTTP.Count != 1 || decodeRows(byHTTP)[0]["id"] != source {
+		t.Fatal("HTTP quick search omitted the actual retained attempt")
+	}
 	replayPage := readPage(owner.key, eventsPath+"?origin=replay&q=BOOKING&endpoint="+owner.endpoints[0])
 	replayRows := decodeRows(replayPage)
 	if replayPage.Count != 1 || len(replayRows) != 1 || replayRows[0]["replayed_from"] != source ||

@@ -106,6 +106,16 @@ func parseEventList(query url.Values) (eventListOptions, map[string]string) {
 		}
 		options.httpStatus = code
 	}
+	if raw := query.Get("http_class"); raw != "" {
+		if options.httpStatus != 0 || (raw != "2xx" && raw != "5xx") {
+			return options, map[string]string{"http_class": "Choose 2xx or 5xx without an exact status."}
+		}
+		if raw == "2xx" {
+			options.httpStatus = -2
+		} else {
+			options.httpStatus = -5
+		}
+	}
 	if raw := query.Get("from_date"); raw != "" {
 		day, err := time.Parse(time.DateOnly, raw)
 		if err != nil || day.Year() < 1 {

@@ -90,6 +90,13 @@ def _filtered_events(request, project):
                 {"http_status": "Use an HTTP status between 100 and 599."}
             )
         query = query.filter(attempts__status_code=int(code)).distinct()
+    http_class = request.query_params.get("http_class", "")
+    if http_class:
+        if code or http_class not in {"2xx", "5xx"}:
+            raise ValidationError({"http_class": "Choose 2xx or 5xx without an exact status."})
+        floor = 200 if http_class == "2xx" else 500
+        query = query.filter(attempts__status_code__gte=floor,
+                             attempts__status_code__lte=floor + 99).distinct()
     idempotency_key = request.query_params.get("idempotency_key", "")
     if idempotency_key:
         if len(idempotency_key) > 255 or "\x00" in idempotency_key:
@@ -102,11 +109,11 @@ def _filtered_events(request, project):
         try:
             event_id = uuid.UUID(q)
         except ValueError:
-            query = query.filter(
-                Q(event_type__icontains=q)
-                | Q(endpoint__name__icontains=q)
-                | Q(idempotency_key=q)
-            )
+            predicate = Q(event_type__icontains=q) | Q(endpoint__name__icontains=q)
+            predicate |= Q(idempotency_key=q)
+            if q.isascii() and q.isdecimal() and len(q) == 3 and 100 <= int(q) <= 599:
+                predicate |= Q(attempts__status_code=int(q))
+            query = query.filter(predicate).distinct()
         else:
             query = query.filter(
                 Q(id=event_id) | Q(idempotency_key=q)
@@ -136,6 +143,7 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
                 "origin",
                 "source_id",
                 "http_status",
+                "http_class",
                 "idempotency_key",
                 "q",
                 "from_date",
