@@ -95,6 +95,20 @@ class HumanHandoffTest(TestCase):
         self.assertEqual(retry["status"], "closed")
         self.assertEqual(SupportTicket.objects.count(), 1)
 
+    def test_explicit_engineer_and_human_support_requests_queue_without_ai(self):
+        for message in (
+            "Talk to an engineer",
+            "I need human support",
+            "Please connect me with a support engineer",
+        ):
+            self.assertTrue(requests_human_support(message))
+            action = events(post(self.client, self.auth, message=message,
+                                 handoff_request_id=str(uuid4())))["action"]
+            self.assertEqual(action["kind"], "human_handoff")
+            self.assertFalse(action["assigned"])
+        self.assertEqual(SupportTicket.objects.count(), 3)
+        self.assertFalse(SupportEmailOutbox.objects.exists())
+
     def test_scope_revocation_foreign_user_and_unstructured_context(self):
         chat = SupportConversation.objects.create(
             user=self.user, account=self.account, project=self.project,
@@ -221,6 +235,8 @@ class HumanHandoffTest(TestCase):
             'The site says "talk to a person".',
             "I do not want to talk to a person",
             "Please explain how others can talk to a human.",
+            "I do not need human support",
+            "My engineer says to talk to a support engineer.",
         ):
             self.assertFalse(requests_human_support(message))
             self.assertEqual(post(self.client, self.auth, message=message,

@@ -31,7 +31,7 @@ from apps.support.api import (
     safe_text,
 )
 from apps.support.diagnostics import classify_delivery_attempt
-from apps.support.lifecycle import conflicting_handover, lock_staff_ticket
+from apps.support.lifecycle import conflicting_handover, is_automatic_handoff, lock_staff_ticket
 from apps.support.models import SupportTicket, SupportTicketNote
 from apps.support.tasks import enqueue_notifications, new_notification, reply_notification_body
 from apps.webhooks.models import Account, DeliveryAttempt, Event, Project
@@ -324,6 +324,16 @@ class TicketView(StaffOpsView):
                 ticket.recovery_state = next_state
                 changes.append("recovery_state")
                 audit(request.user, ticket, "recovery.triage:" + ticket.recovery_state)
+            # Check the currently locked ticket rather than the caller's last
+            # queue snapshot. A combined claim+reply is valid only when this
+            # actor can actually win that claim; release/transfer cannot reply.
+            if is_automatic_handoff(ticket) and data["reply"] and (
+                assignment in ("release", "transfer")
+                or (ticket.assigned_to_id != request.user.pk and not (
+                    assignment == "claim" and ticket.assigned_to_id is None
+                ))
+            ):
+                raise PermissionDenied("Claim this support ticket before replying.")
             if assignment == "claim" and ticket.assigned_to_id not in (None, request.user.pk):
                 return Response({"detail": "Ticket is already assigned."}, status=409)
             if assignment == "release" and ticket.assigned_to_id != request.user.pk:
