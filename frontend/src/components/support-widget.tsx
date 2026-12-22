@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
@@ -19,6 +19,7 @@ import {
 } from "@/components/support-markdown";
 import { SupportProjectPicker } from "@/components/support-project-picker";
 import { HumanSupportThread } from "@/components/human-support-thread";
+import { accountSupportHeader, accountSupportValue } from "@/lib/dashboard-support-scope";
 import { HUMAN_HANDOFF_MESSAGE, explicitHumanRequest, extractHandoffContext, formatHandoffContext, handoffHref, handoffTicketId, handoffTopic, parseQueuedHandoff, stageSupportHandoff, type HandoffContext, type HandoffTopic, type QueuedHandoff } from "@/lib/support-handoff";
 
 type Handoff = { scope: string; topic: HandoffTopic; context: HandoffContext };
@@ -79,15 +80,28 @@ export function SupportWidget() {
     : <LiveSupportWidget />;
 }
 
-function LiveSupportWidget() {
+export function DashboardSupportWidget({ accountId }: { accountId: number }) {
+  if (!Number.isSafeInteger(accountId) || accountId <= 0) return null;
+  return <LiveSupportWidget key={accountId} dashboardAccountId={accountId} />;
+}
+
+function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number } = {}) {
+  const accountOnly = dashboardAccountId !== undefined;
+  const requestSupport = useCallback((path: string, options?: RequestInit) => {
+    if (!accountOnly) return fetch(path, options);
+    const headers = new Headers(options?.headers);
+    headers.set(accountSupportHeader, accountSupportValue);
+    return fetch(path, { ...options, headers });
+  }, [accountOnly]);
   const pathname = usePathname();
-  const projectOnPage = pathname?.match(
+  const projectOnPage = accountOnly ? undefined : pathname?.match(
     /^\/dashboard\/projects\/([a-f0-9-]{36})(?:\/|$)/i,
   )?.[1];
   const [linkedProject, setLinkedProject] = useState<string | undefined>();
   // A project-scoped documentation link can keep Support in context. This
   // client-side value never grants permission: the API revalidates membership.
   useEffect(() => {
+    if (accountOnly) return;
     const candidate = new URLSearchParams(window.location.search).get(
       "support_project_id",
     );
@@ -95,14 +109,15 @@ function LiveSupportWidget() {
     setLinkedProject(
       candidate && /^[a-f0-9-]{36}$/i.test(candidate) ? candidate : undefined,
     );
-  }, [pathname]);
+  }, [pathname, accountOnly]);
   const [selectedProject, setSelectedProject] = useState<string | undefined>();
   const savedProjectVersionRef = useRef(0);
   // Do not start a public conversation while validating a saved project.
   const [savedProjectStatus, setSavedProjectStatus] = useState<
     "loading" | "ready" | "error"
-  >("loading");
+  >(accountOnly ? "ready" : "loading");
   useEffect(() => {
+    if (accountOnly) return;
     const key = "hookstride:support:selected-project";
     const saved = sessionStorage.getItem(key);
     const restoreVersion = savedProjectVersionRef.current;
@@ -156,10 +171,11 @@ function LiveSupportWidget() {
         }
       });
     return () => controller.abort();
-  }, []);
-  const projectId = projectOnPage || linkedProject || selectedProject;
-  const scope = projectId || "public";
+  }, [accountOnly]);
+  const projectId = accountOnly ? undefined : projectOnPage || linkedProject || selectedProject;
+  const scope = accountOnly ? "account:" + dashboardAccountId : projectId || "public";
   const [open, setOpen] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const ticketTitleRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -192,7 +208,7 @@ function LiveSupportWidget() {
     let controller: AbortController | undefined;
     const refresh = async () => {
       if (cancelled) return;
-      if ((dashboardPage || open) && !document.hidden) {
+      if (((dashboardPage && !accountOnly) || open) && !document.hidden) {
         controller = new AbortController();
         try {
           const response = await fetch("/api/support/human?unread=1", {
@@ -232,13 +248,13 @@ function LiveSupportWidget() {
       }
       if (!cancelled) timer = setTimeout(refresh, 30000);
     };
-    if (dashboardPage || open) void refresh();
+    if ((dashboardPage && !accountOnly) || open) void refresh();
     else {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear private badge outside the authenticated dashboard.
       setUnreadCount(null);
     }
     return () => { cancelled = true; controller?.abort(); clearTimeout(timer); };
-  }, [dashboardPage, open, pathname]);
+  }, [accountOnly, dashboardPage, open, pathname]);
   const [showProjectPicker, setShowProjectPicker] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
@@ -300,7 +316,7 @@ function LiveSupportWidget() {
   }, [open]);
 
   useEffect(() => {
-    if (appliedScopeRef.current === scope) return;
+    if ((accountOnly && !hasOpened) || appliedScopeRef.current === scope) return;
     appliedScopeRef.current = scope;
     let cancelled = false;
     const requestVersion = ++historyRequestVersion.current;
@@ -328,7 +344,7 @@ function LiveSupportWidget() {
     if (saved) query.set("conversation", saved);
     else if (projectId) query.set("project_id", projectId);
     if (fresh) return;
-    fetch("/api/support/ai?" + query.toString(), { cache: "no-store" })
+    requestSupport("/api/support/ai?" + query.toString(), { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) {
           const gone = [401, 403, 404].includes(response.status);
@@ -365,9 +381,10 @@ function LiveSupportWidget() {
     return () => {
       cancelled = true;
     };
-  }, [scope, projectId]);
+  }, [scope, projectId, accountOnly, hasOpened, requestSupport]);
 
   function openSupport() {
+    if (accountOnly) setHasOpened(true);
     setOpen(true);
   }
 
@@ -394,7 +411,7 @@ function LiveSupportWidget() {
   }, []);
 
   function openSuggestedAction(action: SupportAction) {
-    if (action === "select_project" && savedProjectStatus === "ready")
+    if (!accountOnly && action === "select_project" && savedProjectStatus === "ready")
       setShowProjectPicker(true);
   }
 
@@ -459,7 +476,7 @@ function LiveSupportWidget() {
     setHistoryDeleting(true);
     setHistoryError("");
     try {
-      const response = await fetch("/api/support/ai", {
+      const response = await requestSupport("/api/support/ai", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -481,7 +498,7 @@ function LiveSupportWidget() {
       // active token still exists rather than comparing opaque token encodings.
       if (active && !activeDeleted) {
         try {
-          const current = await fetch(
+          const current = await requestSupport(
             "/api/support/ai?conversation=" + encodeURIComponent(active),
             { cache: "no-store" },
           );
@@ -534,7 +551,7 @@ function LiveSupportWidget() {
     try {
       const query = new URLSearchParams({ history: "1" });
       if (projectId) query.set("project_id", projectId);
-      const response = await fetch("/api/support/ai?" + query.toString(), {
+      const response = await requestSupport("/api/support/ai?" + query.toString(), {
         cache: "no-store",
       });
       if (!response.ok) throw new Error("Could not load history.");
@@ -563,7 +580,7 @@ function LiveSupportWidget() {
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const response = await fetch(
+      const response = await requestSupport(
         "/api/support/ai?conversation=" + encodeURIComponent(item.conversation),
         { cache: "no-store" },
       );
@@ -612,7 +629,7 @@ function LiveSupportWidget() {
     const requestContext = handoffRequest.current;
     setAutoHandoff({ scope: requestScope, requestId, stage: "queuing" });
     try {
-      const response = await fetch("/api/support/ai", {
+      const response = await requestSupport("/api/support/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -703,7 +720,7 @@ function LiveSupportWidget() {
       { id, role: "assistant", content: "" },
     ]);
     try {
-      const response = await fetch("/api/support/ai", {
+      const response = await requestSupport("/api/support/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -840,7 +857,7 @@ function LiveSupportWidget() {
   async function feedback(messageId: string, helpful: boolean) {
     if (!conversation) return;
     try {
-      const response = await fetch("/api/support/feedback", {
+      const response = await requestSupport("/api/support/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ conversation, message_id: messageId, helpful }),
@@ -862,6 +879,10 @@ function LiveSupportWidget() {
   async function createTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (supportSending.current || !inboxProbeComplete) return;
+    if (accountOnly && !(acceptsInboxTickets && humanSupportAvailable)) {
+      setTicketError("The signed-in inbox could not be confirmed. Reopen support to check it again.");
+      return;
+    }
     supportSending.current = true;
     setTicketError("");
     setTicketBusy(true);
@@ -875,7 +896,7 @@ function LiveSupportWidget() {
     if (replyEmail) fields.email = replyEmail;
     else delete fields.email;
     try {
-      const response = await fetch("/api/support/tickets", {
+      const response = await requestSupport("/api/support/tickets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1044,7 +1065,7 @@ function LiveSupportWidget() {
               {!historyLoading &&
                 !historyError &&
                 historyItems.length === 0 && (
-                  <p>No previous conversations for this project.</p>
+                  <p>{accountOnly ? "No previous conversations for this account." : "No previous conversations for this project."}</p>
                 )}
               {historyItems.length > 0 && (
                 <button
@@ -1094,7 +1115,7 @@ function LiveSupportWidget() {
                   </div>
                 ))}
             </div>
-          ) : showProjectPicker ? (
+          ) : !accountOnly && showProjectPicker ? (
             <SupportProjectPicker
 
               onBack={() => setShowProjectPicker(false)}
@@ -1153,7 +1174,7 @@ function LiveSupportWidget() {
                   {inboxProbeComplete && (
                     acceptsInboxTickets && humanSupportAvailable
                       ? <p>Our team will reply here when available.</p>
-                      : <p>Our team can reply by email. Enter your email if you’re not signed in.</p>
+                      : <p>{accountOnly ? "The signed-in inbox is currently unavailable." : "Our team can reply by email. Enter your email if you’re not signed in."}</p>
                   )}
                   <p>
                     Tell our team what happened and what you expected. Leave out
@@ -1165,7 +1186,7 @@ function LiveSupportWidget() {
                       <span>Attach this conversation for the support agent to review.</span>
                     </label>
                   )}
-                  {!(acceptsInboxTickets && humanSupportAvailable) && <label>
+                  {!accountOnly && !(acceptsInboxTickets && humanSupportAvailable) && <label>
                     Reply email
                     <input
                       name="email"
@@ -1195,7 +1216,7 @@ function LiveSupportWidget() {
                   <button
                     type="submit"
                     className="hs-support-primary"
-                    disabled={ticketBusy || !inboxProbeComplete}
+                    disabled={ticketBusy || !inboxProbeComplete || (accountOnly && !(acceptsInboxTickets && humanSupportAvailable))}
                   >
                     {ticketBusy ? "Sending…" : "Send to support"}
                   </button>
@@ -1231,7 +1252,7 @@ function LiveSupportWidget() {
                     ) : (
                       <p>{message.content}</p>
                     )}
-                    {message.role === "assistant" && message.action === "select_project" && (
+                    {!accountOnly && message.role === "assistant" && message.action === "select_project" && (
                       <div className="hs-support-quick-actions">
                         <button
                           type="button"
