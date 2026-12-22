@@ -250,3 +250,20 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.record_mtls_listener_presence(text,text,timestamptz) FROM PUBLIC;
+
+-- Execute-only, read-only pin for the dedicated listener and intake writer.
+-- It exposes no database identifier, tenant material, or broader relation access.
+CREATE OR REPLACE FUNCTION hookstride_data.mtls_service_target_ready(expected_target uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $function$
+    SELECT expected_target IS NOT NULL AND current_database()='hookstride'
+        AND EXISTS (SELECT FROM hookstride_data.workspace_escrow_authority
+            WHERE singleton AND id=expected_target)
+        AND EXISTS (SELECT FROM pg_roles r WHERE r.rolname=session_user AND r.rolcanlogin
+            AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls)
+            AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid))
+        AND current_setting('role',true)='none'
+        AND has_function_privilege(session_user,
+            'hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)',
+            'EXECUTE')
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.mtls_service_target_ready(uuid) FROM PUBLIC;

@@ -4,7 +4,6 @@ A required destination is sticky even with disabled commissioning, expired
 credentials, or failed publication. It is never projected as ordinary HTTP.
 """
 
-import os
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -46,12 +45,9 @@ class MTLSConfiguration:
     contract_expires_at: datetime | None = None
 
 
-def staging_mtls_enabled():
-    return os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS") == "1"
-
-
 def mtls_snapshot(
-    project, active_destinations, ordinary_configs, delivery_key, *, fleet, authority_deadline=None
+    project, active_destinations, ordinary_configs, delivery_key, *, fleet,
+    authority_deadline=None, runtime_profile=None,
 ):
     now = timezone.now()
     grant = mtls_contract(project, now=now)
@@ -60,11 +56,13 @@ def mtls_snapshot(
         account_id=project.account_id,
         environment=project.environment,
     ).first()
-    commissioned = fleet and staging_mtls_enabled() and project.django_admission_epoch is not None
+    commissioned = bool(
+        fleet and runtime_profile is not None and project.django_admission_epoch is not None
+    )
     # A runtime-inbound setting remains persisted during expiry/revocation so
     # the publisher can revoke prior bindings, rather than forgetting them.
     inbound_runtime = bool(
-        commissioned
+        commissioned and runtime_profile.inbound
         and (
             grant is not None
             or (runtime and runtime.runtime_inbound)
@@ -140,22 +138,27 @@ _PROOF = "lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,u
 _WORKER_PROOF = "verify_mtls_delivery_claim(uuid,uuid,uuid,uuid,uuid,uuid,bytea)"
 
 
-def _role_can_execute(cursor, login, procedures, *, restricted=False):
+def _role_can_execute(cursor, login, procedures, *, restricted=False, require_login=False):
     if not login:
         return False
     cursor.execute(
         """SELECT r.oid, NOT r.rolsuper AND NOT r.rolbypassrls
            AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolreplication
+           AND (NOT %s OR r.rolcanlogin)
+           AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
            AND (NOT %s OR NOT EXISTS (
                SELECT 1 FROM unnest(ARRAY[
                  'hookstride_data.mtls_runtime_authority','hookstride_data.destination_delivery',
-                 'hookstride_data.inbound_mtls_keys','hookstride_data.api_keys'
+                 'hookstride_data.inbound_mtls_keys','hookstride_data.api_keys',
+                 'hookstride_data.projects','hookstride_data.events'
                ]) AS protected(name)
-               WHERE has_table_privilege(r.oid, protected.name,
+               WHERE has_table_privilege(r.oid, to_regclass(protected.name),
                    'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                 OR has_any_column_privilege(r.oid, to_regclass(protected.name),
+                   'SELECT,INSERT,UPDATE,REFERENCES')
            ))
            FROM pg_roles r WHERE r.rolname=%s""",
-        (restricted, login),
+        (require_login, restricted, login),
     )
     role = cursor.fetchone()
     if not role or not role[1]:
@@ -300,7 +303,7 @@ def commission_mtls_scope(
 
 
 def publish_mtls_snapshot(cursor, config, *, publisher_login):
-    """Called only in the already serialized owner transaction on staging.
+    """Called only in the already serialized owner transaction with a verified runtime profile.
 
     SET LOCAL ROLE narrows the owner session to the separately commissioned
     function-only role for this operation. Neither a foreign project nor a
@@ -308,7 +311,7 @@ def publish_mtls_snapshot(cursor, config, *, publisher_login):
     """
     if not config.inbound_runtime and not config.required:
         return
-    if not staging_mtls_enabled() or not publisher_login:
+    if not publisher_login:
         raise ValueError("Scoped mTLS publisher is not commissioned.")
     cursor.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(publisher_login)))
     try:

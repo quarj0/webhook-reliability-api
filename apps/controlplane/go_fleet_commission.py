@@ -1,10 +1,11 @@
 """Activate a prepared workspace only after the existing database fences prove readiness."""
 
 import json
-import os
+import logging
 from datetime import UTC
 from uuid import UUID, uuid5
 
+import psycopg
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
 from django.db import transaction
@@ -44,7 +45,6 @@ from apps.controlplane.go_inbound_sync import sync_inbound_sources
 from apps.controlplane.go_mtls_sync import (
     commission_mtls_scope,
     publish_mtls_snapshot,
-    staging_mtls_enabled,
 )
 from apps.controlplane.go_paid_pending_publisher import (
     _require_dormant_guard,
@@ -57,6 +57,7 @@ from apps.controlplane.go_project_sync import (
     sync_api_keys,
     sync_destinations,
 )
+from apps.controlplane.mtls_fleet_profile import verify_mtls_fleet_profile
 from apps.events.django_admission import (
     _locked_workspace_scope,
     _workspace_drain_counts,
@@ -73,6 +74,8 @@ from apps.ingress.models import (
     LocalForwardingSession,
 )
 from apps.webhooks.models import AcceptanceReceipt, Event, Project, UsageMonthly
+
+logger = logging.getLogger(__name__)
 
 
 def _require_guards(cursor, worker_login):
@@ -128,10 +131,11 @@ def _require_guards(cursor, worker_login):
         raise GoEscrowConflict("Go ownership guards or compatible worker credentials are missing.")
 
 
-def _configuration(project_id, delivery_key, inbound_key, *, initial, mtls_authority_deadline=None):
+def _configuration(project_id, delivery_key, inbound_key, *, initial,
+                   mtls_authority_deadline=None, mtls_runtime_profile=None):
     config = read_locked_configuration(
         project_id, delivery_key, inbound_key, fleet=True,
-        mtls_authority_deadline=mtls_authority_deadline,
+        mtls_authority_deadline=mtls_authority_deadline, mtls_runtime_profile=mtls_runtime_profile,
     )
     if config.disabled_reason:
         raise GoEscrowConflict(config.disabled_reason)
@@ -181,7 +185,7 @@ def _active_scope(workspace_id):
 
 def commission_workspace(
     target, *, workspace_id, expected_target_id, worker_login, legacy_login, publisher_login,
-    delivery_key, inbound_key, polling_publisher=None,
+    delivery_key, inbound_key, polling_publisher=None, mtls_runtime_profile=None,
 ):
     """Retry the existing prepare, freeze, drain, receipt and activation steps.
 
@@ -196,6 +200,12 @@ def commission_workspace(
         (worker_login, legacy_login, publisher_login)
     ) or len(delivery_key) != 32 or len(inbound_key) != 32:
         raise GoEscrowConflict("Distinct roles and both configuration keys are required.")
+    if mtls_runtime_profile is None:
+        mtls_runtime_profile = verify_mtls_fleet_profile(
+            target, expected_target_id=expected, worker_login=worker_login,
+        )
+    if mtls_runtime_profile and not mtls_runtime_profile.matches(target, expected, worker_login):
+        mtls_runtime_profile = None
     scope = _active_scope(workspace_id)
     if not 0 < len(scope) <= 200:
         raise GoEscrowConflict("Expected between 1 and 200 active projects.")
@@ -225,6 +235,7 @@ def commission_workspace(
             return _expand_paid_scope(
                 target, allocation, scope, additions, epoch, worker_login, legacy_login,
                 publisher_login, delivery_key, inbound_key, polling_publisher=polling_publisher,
+                mtls_runtime_profile=mtls_runtime_profile,
             )
         if allocation is None:
             allocation = renew_workspace_allowance(
@@ -235,7 +246,8 @@ def commission_workspace(
                 target, workspace_id=workspace_id, allocation_id=allocation.pk,
             )
         _publish(target, allocation, scope, epoch, worker_login, publisher_login,
-                 delivery_key, inbound_key, initial=False, polling_publisher=polling_publisher)
+                 delivery_key, inbound_key, initial=False, polling_publisher=polling_publisher,
+                 mtls_runtime_profile=mtls_runtime_profile)
         return "refreshed"
 
     # Validate configurations before reserving balances or freezing a workspace.
@@ -259,7 +271,8 @@ def commission_workspace(
         expected_target_id=expected,
     )
     _publish(target, allocation, scope, epoch, worker_login, publisher_login,
-             delivery_key, inbound_key, initial=True, polling_publisher=polling_publisher)
+             delivery_key, inbound_key, initial=True, polling_publisher=polling_publisher,
+             mtls_runtime_profile=mtls_runtime_profile)
     return "activated"
 
 
@@ -314,7 +327,7 @@ def _require_pristine_additions(additions):
 
 def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login,
                        legacy_login, publisher_login, delivery_key, inbound_key,
-                       *, polling_publisher=None):
+                       *, polling_publisher=None, mtls_runtime_profile=None):
     """Monotonically add pristine projects to the same open paid fleet grant.
 
     This is the narrow expansion path prepared in #871, reconciled with the
@@ -444,7 +457,7 @@ def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login
     _publish(
         target, allocation, scope, epoch, worker_login, publisher_login,
         delivery_key, inbound_key, initial=False, additions=additions,
-        polling_publisher=polling_publisher,
+        polling_publisher=polling_publisher, mtls_runtime_profile=mtls_runtime_profile,
     )
     return "activated"
 
@@ -485,8 +498,10 @@ def _polling_snapshot_unchanged(cursor, allocation, project_id, epoch, destinati
     return cursor.fetchone() is not None
 
 
-def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
-             delivery_key, inbound_key, *, initial, polling_publisher=None, additions=()):
+def _publish(
+    target, allocation, scope, epoch, worker_login, publisher_login, delivery_key, inbound_key,
+    *, initial, polling_publisher=None, additions=(), mtls_runtime_profile=None,
+):
     polling_projections = []
     workspace_id = allocation.workspace_id
     with target.transaction(), target.cursor() as cursor:
@@ -523,6 +538,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 config = _configuration(
                     project_id, delivery_key, inbound_key, initial=project_initial,
                     mtls_authority_deadline=allocation.expires_at,
+                    mtls_runtime_profile=mtls_runtime_profile,
                 )
                 preserve_polling = polling_publisher is not None and _polling_snapshot_unchanged(
                     cursor, allocation, project_id, epoch, config.polling_destinations,
@@ -594,23 +610,46 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 sync_destinations(cursor, project_id, config.destinations)
                 # Ordinary publication may expire a required config but
                 # it must never overwrite it or refresh its TLS credentials.
-                mtls_enabled = (
-                    staging_mtls_enabled() and target.info.dbname == "hookstride_go_staging"
-                )
-                mtls_publisher = os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN")
-                mtls = commission_mtls_scope(
-                    cursor, config.mtls, publisher_login=mtls_publisher, worker_login=worker_login,
-                    allocation_expires_at=allocation.expires_at,
-                    listener_login=os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN"),
-                    writer_login=os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN"),
-                ) if mtls_enabled else None
+                mtls = None
+                if mtls_runtime_profile:
+                    try:
+                        with target.transaction():
+                            mtls = commission_mtls_scope(
+                                cursor, config.mtls,
+                                publisher_login=mtls_runtime_profile.publisher_login,
+                                worker_login=mtls_runtime_profile.worker_login,
+                                allocation_expires_at=allocation.expires_at,
+                                listener_login=mtls_runtime_profile.listener_login,
+                                writer_login=mtls_runtime_profile.writer_login,
+                            )
+                    except (ValueError, psycopg.Error):
+                        logger.warning("Scoped mTLS authority unavailable.")
+
                 required = tuple(record.destination for record in mtls.required) if mtls else ()
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,
                     preserve_required=required,
                 )
                 if mtls:
-                    publish_mtls_snapshot(cursor, mtls, publisher_login=mtls_publisher)
+                    try:
+                        with target.transaction():
+                            publish_mtls_snapshot(
+                                cursor, mtls, publisher_login=mtls_runtime_profile.publisher_login,
+                            )
+                    except (ValueError, psycopg.Error):
+                        # Expire required material without ever signing it as ordinary HTTP.
+                        sync_destination_delivery(
+                            cursor, project_id, config.delivery, config.delivery_replay_policies,
+                        )
+                        cursor.execute(
+                            """UPDATE hookstride_data.mtls_runtime_authority
+                               SET expires_at=LEAST(expires_at,statement_timestamp()),
+                                   inbound_enabled=false,outbound_enabled=false
+                               WHERE project_id=%s AND workspace_id=%s
+                                 AND publisher_login=to_regrole(%s)::oid""",
+                            (project_id, workspace_id, mtls_runtime_profile.publisher_login),
+                        )
+                        logger.warning("Scoped mTLS projection unconfirmed.")
                 if not sync_inbound_sources(
                     cursor, project_id, config.inbound, revisions=config.inbound_revisions,
                 ):

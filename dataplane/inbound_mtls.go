@@ -14,6 +14,8 @@ import (
 	"os"
 	"regexp"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var (
@@ -116,6 +118,19 @@ func inboundMTLSTLSConfig(host string, pair tls.Certificate, roots *x509.CertPoo
 	}, nil
 }
 
+func productionMTLSDBTLS(cfg *pgxpool.Config) bool {
+	connection := cfg.ConnConfig
+	tls := connection.TLSConfig
+	return tls != nil && !tls.InsecureSkipVerify && tls.ServerName == connection.Host &&
+		tls.ServerName != "" && len(connection.Fallbacks) == 0
+}
+
+func inboundMTLSServiceTargetReady(ctx context.Context, pool *pgxpool.Pool, target string) bool {
+	var ready bool
+	return pool.QueryRow(ctx, "SELECT hookstride_data.mtls_service_target_ready($1::uuid)", target).
+		Scan(&ready) == nil && ready
+}
+
 func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	host := os.Getenv("HOOKSTRIDE_GO_MTLS_HOSTNAME")
 	listen := os.Getenv("HOOKSTRIDE_GO_MTLS_LISTEN_ADDR")
@@ -154,9 +169,29 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	if authDSN == "" || authDSN == dsn {
 		log.Fatal(errMTLSInboundConfig)
 	}
-	writer := openPool(startup, dsn, 12)
+	writePool, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		log.Fatal(errMTLSInboundConfig)
+	}
+	readPool, err := pgxpool.ParseConfig(authDSN)
+	if err != nil {
+		log.Fatal(errMTLSInboundConfig)
+	}
+	writeCfg, readCfg := writePool.ConnConfig, readPool.ConnConfig
+	if writeCfg.User == readCfg.User || writeCfg.Database != readCfg.Database ||
+		writeCfg.Host != readCfg.Host || writeCfg.Port != readCfg.Port {
+		log.Fatal(errMTLSInboundConfig)
+	}
+	if writeCfg.Database == "hookstride" {
+		if !productionMTLSDBTLS(writePool) || !productionMTLSDBTLS(readPool) {
+			log.Fatal(errMTLSInboundConfig)
+		}
+	} else if writeCfg.Database != "hookstride_go_staging" {
+		log.Fatal(errMTLSInboundConfig)
+	}
+	writer := newRuntimePool(startup, writePool, 12, "")
 	defer writer.Close()
-	reader := openPool(startup, authDSN, 8)
+	reader := newRuntimePool(startup, readPool, 8, "")
 	defer reader.Close()
 	if err := writer.Ping(startup); err != nil {
 		log.Fatal("mutual TLS intake database unavailable")
@@ -164,10 +199,15 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	if err := reader.Ping(startup); err != nil {
 		log.Fatal("mutual TLS authorization database unavailable")
 	}
-	writeCfg, readCfg := writer.Config().ConnConfig, reader.Config().ConnConfig
-	if writeCfg.User == readCfg.User || writeCfg.Database != readCfg.Database ||
-		writeCfg.Host != readCfg.Host || writeCfg.Port != readCfg.Port {
-		log.Fatal(errMTLSInboundConfig)
+	// The production service must prove each actual scoped connection sees
+	// the same pinned database; configuration strings alone cannot do so.
+	if writeCfg.Database == "hookstride" {
+		target := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
+		if host != "mtls.hookstride.com" || !uuidPattern.MatchString(target) ||
+			!inboundMTLSServiceTargetReady(startup, reader, target) ||
+			!inboundMTLSServiceTargetReady(startup, writer, target) {
+			log.Fatal(errMTLSInboundConfig)
+		}
 	}
 	const lookupSignature = "hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)"
 	var restricted bool

@@ -59,7 +59,8 @@ class Command(BaseCommand):
             raise CommandError("The exact staging authority could not be verified.") from None
         self.stdout.write("Staging runtime preparation recorded. Destination remains paused.")
 
-    def _prepare(self, target, publisher, opts):
+    def _prepare(self, target, publisher, opts, *, worker_login=None):
+        # Production callers arrive only through a verified runtime profile.
         with transaction.atomic(durable=True), target.transaction(), target.cursor() as cursor:
             _lock_target_workspace(cursor, opts["workspace"])
             if opts.get("requested_generation") is not None:
@@ -94,6 +95,9 @@ class Command(BaseCommand):
                    WHERE a.project_id=%s AND a.workspace_id=%s AND w.workspace_id=a.workspace_id
                    AND a.publisher_login=to_regrole(%s)::oid AND a.expires_at>statement_timestamp()
                    AND p.environment='production' AND p.active
+                   AND p.config_expires_at>statement_timestamp()
+                   AND a.worker_login=p.delivery_authority_login
+                   AND (%s::text IS NULL OR a.worker_login=to_regrole(%s)::oid)
                    AND CASE WHEN %s THEN a.inbound_enabled AND a.listener_login IS NOT NULL
                             AND a.ingress_writer_login IS NOT NULL
                             AND a.listener_login<>a.ingress_writer_login
@@ -101,7 +105,10 @@ class Command(BaseCommand):
                             AND a.ingress_writer_login<>a.publisher_login
                             ELSE a.outbound_enabled END
                    FOR SHARE OF a,p,w""",
-                (project.pk, project.account_id, publisher, opts["inbound"]),
+                (
+                    project.pk, project.account_id, publisher,
+                    worker_login, worker_login, opts["inbound"],
+                ),
             )
             if cursor.fetchone() is None:
                 raise CommandError("No exact staging operator authority has been commissioned.")

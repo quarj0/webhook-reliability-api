@@ -15,6 +15,7 @@ from apps.controlplane.go_fleet_commission import _require_guards, commission_wo
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
+from apps.controlplane.mtls_fleet_profile import verify_mtls_fleet_profile
 from apps.destinations.mtls_activation import reconcile_workspace_mtls_requests
 from apps.events.django_admission import AdmissionFreezeConflict
 from apps.webhooks.models import Account, Project
@@ -94,16 +95,6 @@ class Command(BaseCommand):
                         raise CommandError("The polling publisher identity does not match staging.")
                 except (ValueError, TypeError, psycopg.Error):
                     raise CommandError("Polling publisher preflight failed.") from None
-            mtls_mode = os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS", "")
-            if mtls_mode not in {"", "0", "1"}:
-                raise CommandError("Invalid staging mTLS setting.")
-            if mtls_mode == "1" and (
-                target.info.dbname != "hookstride_go_staging"
-                or not os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN")
-            ):
-                raise CommandError(
-                    "Staging mTLS requires its pinned target and restricted publisher."
-                )
             if replay_mode == "1":
                 publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN", "")
                 if not publisher_dsn or target.info.dbname != "hookstride_go_staging":
@@ -157,6 +148,10 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Fleet database preflight failed (SQLSTATE {exc.sqlstate or 'unknown'})."
                 ) from None
+            mtls_profile = verify_mtls_fleet_profile(
+                target, expected_target_id=options["expected_target_id"],
+                worker_login=roles["worker_login"],
+            )
             if options["check"]:
                 self.stdout.write("Fleet target identity, roles and database guards verified.")
                 return
@@ -170,13 +165,14 @@ class Command(BaseCommand):
                         target, workspace_id=workspace,
                         expected_target_id=options["expected_target_id"],
                         delivery_key=delivery, inbound_key=inbound,
-                        polling_publisher=polling_publisher, **roles,
+                        polling_publisher=polling_publisher,
+                        mtls_runtime_profile=mtls_profile, **roles,
                     )
-                    if mtls_mode == "1" and state in {"activated", "refreshed"}:
-                        reconcile_workspace_mtls_requests(
-                            target, workspace,
-                            os.environ["HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN"],
-                        )
+                    if mtls_profile and state in {"activated", "refreshed"}:
+                        try:
+                            reconcile_workspace_mtls_requests(target, workspace, mtls_profile)
+                        except (DatabaseError, psycopg.Error):
+                            self.stderr.write("mTLS readback unconfirmed; ordinary fleet retained.")
                     if publisher is not None and state in {"activated", "refreshed"}:
                         publish_workspace_replay(target, publisher, workspace, delivery)
                     counts[state] += 1

@@ -16,7 +16,27 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func TestInboundMTLSProductionDatabaseRequiresVerifiedTLS(t *testing.T) {
+	for _, tc := range []struct {
+		dsn  string
+		want bool
+	}{
+		{"host=verified.example.test dbname=hookstride sslmode=verify-full", true},
+		{"host=verified.example.test dbname=hookstride sslmode=verify-ca", false},
+		{"host=verified.example.test dbname=hookstride sslmode=require", false},
+		{"host=verified.example.test dbname=hookstride sslmode=disable", false},
+		{"host=verified.example.test,other.example.test dbname=hookstride sslmode=verify-full", false},
+	} {
+		config, err := pgxpool.ParseConfig(tc.dsn)
+		if err != nil || productionMTLSDBTLS(config) != tc.want {
+			t.Fatalf("unexpected production connection policy for %q: %v", tc.dsn, err)
+		}
+	}
+}
 
 const inboundFixtureHost = "mtls-dev.example.com"
 const inboundFixtureProject = "10000000-0000-4000-8000-000000000001"

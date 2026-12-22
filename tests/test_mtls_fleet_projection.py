@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from queue import Queue
+from types import SimpleNamespace
 from uuid import uuid4
 
 import psycopg
@@ -29,6 +30,7 @@ from apps.controlplane.go_project_sync import (
     sync_api_keys,
     sync_destinations,
 )
+from apps.controlplane.mtls_fleet_profile import verify_mtls_fleet_profile
 from apps.destinations.management.commands.prepare_mtls_staging_runtime import Command
 from apps.destinations.management.commands.verify_mtls_staging_projection import checked_projection
 from apps.destinations.models import (
@@ -36,7 +38,10 @@ from apps.destinations.models import (
     InboundMTLSCredential,
     ProjectMTLSEntitlement,
 )
-from apps.destinations.mtls_activation import _reconcile_verified_workspace
+from apps.destinations.mtls_activation import (
+    _reconcile_verified_workspace,
+    reconcile_workspace_mtls_requests,
+)
 from apps.destinations.mtls_credentials import (
     encrypt_client_identity,
     receiver_url_digest,
@@ -49,11 +54,11 @@ from tests.test_go_project_sync import go_intake, staging_project  # noqa: F401
 
 
 @pytest.fixture
-def mtls_go_target(go_intake):  # noqa: F811
+def mtls_go_target(go_intake, request):  # noqa: F811
     # The common Go fixture intentionally starts without gated owner DDL.
     # Isolate the genuine delivery-authority install to its own database.
     _, root_dsn = go_intake
-    db = "hookstride_mtls_scope_" + uuid4().hex[:16]
+    db = getattr(request, "param", None) or "hookstride_mtls_scope_" + uuid4().hex[:16]
     with psycopg.connect(root_dsn, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db)))
         try:
@@ -137,8 +142,18 @@ def test_mtls_scoped_fleet_projection_and_revoke(
     )
     key = b"x" * 32
 
+    def legacy_fixture_profile():
+        # This older scope test deliberately uses NOLOGIN SQL fixture roles.
+        # The separate production test below uses verified actual logins.
+        return (
+            SimpleNamespace(inbound=True) if os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS") == "1"
+            else None
+        )
+
     def snapshot():
-        return read_locked_configuration(project.pk, key, None, fleet=True)
+        return read_locked_configuration(
+            project.pk, key, None, fleet=True, mtls_runtime_profile=legacy_fixture_profile(),
+        )
 
     role = f"mtls_fixture_{uuid4().hex[:14]}"
     auth_role = f"mtls_auth_fixture_{uuid4().hex[:14]}"
@@ -235,7 +250,9 @@ def test_mtls_scoped_fleet_projection_and_revoke(
             "VALUES(%s,%s)",
             (other.pk, other.account_id),
         )
-        other_snapshot = read_locked_configuration(other.pk, key, None, fleet=True).mtls
+        other_snapshot = read_locked_configuration(
+            other.pk, key, None, fleet=True, mtls_runtime_profile=legacy_fixture_profile(),
+        ).mtls
         assert auto_scope(other_snapshot)
         assert auto_scope(replace(other_snapshot, workspace=project.account_id)) is None
         assert cursor.execute(
@@ -483,6 +500,7 @@ def test_mtls_scoped_fleet_projection_and_revoke(
             None,
             fleet=True,
             mtls_authority_deadline=rollover,
+            mtls_runtime_profile=legacy_fixture_profile(),
         )
         assert short.mtls.required[0].ciphertext and short.mtls.required[0].expires_at <= rollover
         publish(short, allocation_expiry=rollover)
@@ -576,3 +594,185 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         target.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(auth_role)))
         target.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(worker_role)))
         target.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(worker_role)))
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("mtls_go_target", ["hookstride"], indirect=True)
+def test_production_mtls_profile_and_scoped_self_service(
+    staging_project,  # noqa: F811
+    mtls_go_target, monkeypatch, settings,
+):
+    target = mtls_go_target
+    assert target.info.dbname == "hookstride" and target.info.host == "127.0.0.1"
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"m" * 32).decode()
+    suffix = uuid4().hex[:9]
+    publisher, worker, listener, writer = [f"mtls_{name}_{suffix}" for name in "pwhi"]
+    roles = (publisher, worker, listener, writer)
+    password = "mtls-disposable-fixture-only"
+    scope = (
+        "publish_mtls_delivery_projection(uuid,uuid,uuid,uuid,bytea,timestamptz,bytea)",
+        "tombstone_required_mtls_delivery(uuid,uuid,uuid,uuid)",
+        "publish_inbound_mtls_binding(uuid,uuid,bytea,bytea,bytea,uuid,timestamptz)",
+        "revoke_missing_inbound_mtls_bindings(uuid,uuid,bytea[])",
+    )
+    proof = "lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)"
+    ready = "mtls_service_target_ready(uuid)"
+
+    def grant(login, functions):
+        for fn in functions:
+            target.execute(sql.SQL(
+                f"GRANT EXECUTE ON FUNCTION hookstride_data.{fn} TO {{}}",
+            ).format(sql.Identifier(login)))
+
+    try:
+        for role in roles:
+            target.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                sql.Identifier(role), sql.Literal(password),
+            ))
+            target.execute(sql.SQL("GRANT USAGE ON SCHEMA hookstride_data TO {}").format(
+                sql.Identifier(role),
+            ))
+        grant(publisher, scope)
+        grant(worker, ("verify_mtls_delivery_claim(uuid,uuid,uuid,uuid,uuid,uuid,bytea)",))
+        grant(listener, (proof, ready, "record_mtls_listener_presence(text,text,timestamptz)"))
+        grant(writer, (proof, ready))
+        target_id, = target.execute(
+            "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+        ).fetchone()
+        monkeypatch.setenv("HOOKSTRIDE_GO_FLEET_TARGET_ID", str(target_id))
+        monkeypatch.setenv("HOOKSTRIDE_GO_MTLS_PUBLISHER_LOGIN", publisher)
+        monkeypatch.setenv("HOOKSTRIDE_GO_MTLS_LISTENER_LOGIN", listener)
+        monkeypatch.setenv("HOOKSTRIDE_GO_MTLS_INGRESS_WRITER_LOGIN", writer)
+        monkeypatch.delenv("HOOKSTRIDE_GO_STAGING_MTLS", raising=False)
+
+        def verify(*, pin=target_id, login=worker):
+            return verify_mtls_fleet_profile(target, expected_target_id=pin, worker_login=login)
+
+        profile = verify()
+        assert profile and profile.inbound and profile.listener_hostname == "mtls.hookstride.com"
+        assert verify(pin=uuid4()) is None
+        assert verify(login=writer) is None
+        monkeypatch.setenv("HOOKSTRIDE_GO_MTLS_INGRESS_WRITER_LOGIN", worker)
+        invalid_pair = verify()
+        assert invalid_pair and not invalid_pair.inbound
+        monkeypatch.setenv("HOOKSTRIDE_GO_MTLS_INGRESS_WRITER_LOGIN", writer)
+        target.execute(sql.SQL("GRANT SELECT(id) ON hookstride_data.projects TO {}").format(
+            sql.Identifier(listener),
+        ))
+        overgranted = verify()
+        assert overgranted and not overgranted.inbound
+        target.execute(sql.SQL("REVOKE SELECT(id) ON hookstride_data.projects FROM {}").format(
+            sql.Identifier(listener),
+        ))
+        target.execute(
+            "ALTER TABLE hookstride_data.mtls_runtime_authority RENAME TO old_mtls_fixture",
+        )
+        try:
+            assert verify() is None
+        finally:
+            target.execute(
+                "ALTER TABLE hookstride_data.old_mtls_fixture RENAME TO mtls_runtime_authority",
+            )
+
+        project = staging_project()
+        now = timezone.now()
+        project.django_admission_epoch = uuid4()
+        project.save(update_fields=["django_admission_epoch"])
+        endpoint = Endpoint.objects.create(
+            project=project, name="Production MTLS",
+            url="https://example.com/mtls", is_active=False,
+        )
+        contract = enterprise_contract(project.account, expires_at=now + timedelta(hours=1))
+        material = identity()
+        meta = validate_client_identity(**material, now=now)
+        generation = uuid4()
+        credential = EndpointMTLSCredential.objects.create(
+            endpoint=endpoint, enterprise_contract=contract, generation=generation,
+            certificate_fingerprint=meta.fingerprint,
+            receiver_url_digest=receiver_url_digest(endpoint.url),
+            valid_from=meta.valid_from, valid_until=meta.valid_until, activation_requested_at=now,
+            credential_ciphertext=encrypt_client_identity(
+                endpoint, generation, enterprise_contract_id=contract.pk, **material,
+            ),
+        )
+        target.execute(
+            "INSERT INTO hookstride_data.projects"
+            "(id,active,config_expires_at,delivery_authority_login)"
+            " VALUES(%s,true,now()+interval '5 minutes',to_regrole(%s)::oid)",
+            (project.pk, worker),
+        )
+        target.execute(
+            "INSERT INTO hookstride_data.workspace_intake_projects"
+            "(project_id,workspace_id) VALUES(%s,%s)",
+            (project.pk, project.account_id),
+        )
+        target.execute(
+            "INSERT INTO hookstride_data.destinations(id,project_id,active) VALUES(%s,%s,false)",
+            (endpoint.pk, project.pk),
+        )
+        config = read_locked_configuration(
+            project.pk, b"x" * 32, None, fleet=True, mtls_runtime_profile=profile,
+        )
+        assert config.mtls.contract_expires_at == contract.valid_until
+        assert config.mtls.inbound_runtime
+        with target.transaction(), target.cursor() as cursor:
+            verified = commission_mtls_scope(
+                cursor, config.mtls, publisher_login=profile.publisher_login,
+                worker_login=profile.worker_login, listener_login=profile.listener_login,
+                writer_login=profile.writer_login, allocation_expires_at=now + timedelta(minutes=5),
+            )
+            assert verified is not None
+        with psycopg.connect(
+            host=target.info.host, port=target.info.port, dbname="hookstride",
+            user=listener, password=password, autocommit=True,
+        ) as scoped:
+            assert scoped.execute(
+                "SELECT hookstride_data.mtls_service_target_ready(%s)", (target_id,),
+            ).fetchone() == (True,)
+            assert scoped.execute(
+                "SELECT hookstride_data.mtls_service_target_ready(%s)", (uuid4(),),
+            ).fetchone() == (False,)
+            assert scoped.execute(
+                "SELECT hookstride_data.record_mtls_listener_presence(%s,%s,%s)",
+                (writer, "mtls-dev.hookstride.com", now + timedelta(hours=1)),
+            ).fetchone() == (True,)
+        reconcile_workspace_mtls_requests(target, project.account_id, profile)
+        credential.refresh_from_db()
+        assert credential.required_at
+        runtime = ProjectMTLSEntitlement.objects.get(project=project)
+        assert runtime.inbound_verified_until and runtime.outbound_verified_until
+        assert not runtime.listener_hostname  # Correct role, wrong production SNI.
+        target.execute(
+            "UPDATE hookstride_data.mtls_listener_presence SET hostname='mtls.hookstride.com'",
+        )
+        reconcile_workspace_mtls_requests(target, project.account_id, profile)
+        runtime.refresh_from_db()
+        assert runtime.listener_hostname == profile.listener_hostname
+        assert runtime.listener_verified_until > now
+        target.execute(
+            "UPDATE hookstride_data.mtls_listener_presence SET expires_at=clock_timestamp()",
+        )
+        reconcile_workspace_mtls_requests(target, project.account_id, profile)
+        runtime.refresh_from_db()
+        assert not runtime.listener_hostname
+        assert runtime.listener_verified_until is None
+        assert target.execute(
+            "SELECT mtls_required,octet_length(config) FROM hookstride_data.destination_delivery"
+            " WHERE project_id=%s AND destination_id=%s",
+            (project.pk, endpoint.pk),
+        ).fetchone() == (True, 0)
+        assert not Endpoint.objects.get(pk=endpoint.pk).is_active
+        # Contract loss clears both real scoped receipts, never the sticky
+        # required designation. A mismatched profile cannot acknowledge more.
+        contract.status = contract.Status.REVOKED
+        contract.save(update_fields=["status"])
+        reconcile_workspace_mtls_requests(target, project.account_id, profile)
+        runtime.refresh_from_db()
+        credential.refresh_from_db()
+        assert runtime.inbound_verified_until is None
+        assert runtime.outbound_verified_until is None
+        assert credential.required_at
+    finally:
+        for role in roles:
+            target.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
+            target.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
