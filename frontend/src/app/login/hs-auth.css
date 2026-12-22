@@ -1,6 +1,10 @@
 .hs-auth-shell {
   min-height: 100dvh;
   color-scheme: dark;
+  --hs-auth-field-surface: #09090b;
+  --hs-auth-field-text: #fafafa;
+  --hs-auth-field-border: #27272a;
+  --hs-auth-field-hint: #a1a1aa;
   background:
     radial-gradient(820px 460px at 12% -8%, rgba(255, 139, 101, 0.12), transparent 60%),
     radial-gradient(640px 380px at 92% 8%, rgba(16, 185, 129, 0.1), transparent 55%),
@@ -140,19 +144,22 @@
   color: #a1a1aa;
 }
 
+/* Resolve the input, real text, and hint from one palette for every theme. */
+.hs-auth-shell :is(.hs-auth-input, .hs-auth-digit) {
+  border: 1px solid var(--hs-auth-field-border);
+  background-color: var(--hs-auth-field-surface);
+  color: var(--hs-auth-field-text);
+}
+
 .hs-auth-input {
-  --hs-auth-placeholder: #a1a1aa;
   width: 100%;
   height: 44px;
   border-radius: 10px;
-  border: 1px solid #27272a;
-  background: #09090b;
   padding: 0 13px;
   font-size: 14px;
-  color: #fafafa;
 }
 
-.hs-auth-input::placeholder { color: var(--hs-auth-placeholder); opacity: 1; }
+.hs-auth-shell .hs-auth-input::placeholder { color: var(--hs-auth-field-hint); opacity: 1; }
 
 .hs-auth-input:focus {
   outline: none;
@@ -170,9 +177,6 @@
   width: 100%;
   height: 46px;
   border-radius: 9px;
-  border: 1px solid #27272a;
-  background: #09090b;
-  color: #fafafa;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 16px;
   font-weight: 600;
@@ -346,17 +350,19 @@
   margin-top: 8px;
 }
 
-/* Preserve the source signup form’s white fields and density in either mode. */
+/* Preserve the source signup form's white fields and density in either mode. */
+.hs-auth-shell[data-auth-view="signup"] {
+  --hs-auth-field-surface: #fff;
+  --hs-auth-field-text: #172532;
+  --hs-auth-field-border: #d7e1e5;
+  --hs-auth-field-hint: #52616a;
+}
 .hs-auth-shell[data-auth-view="signup"] .hs-auth-form {
   display: flex;
   gap: 14px;
 }
 .hs-auth-shell[data-auth-view="signup"] .hs-auth-input {
-  --hs-auth-placeholder: #52616a;
   color-scheme: light;
-  background: #fff;
-  color: #172532;
-  border: 1px solid #d7e1e5;
   border-radius: 8px;
 }
 .hs-auth-shell[data-auth-view="signup"] .hs-auth-input:focus-visible {
@@ -379,6 +385,10 @@
 @media (prefers-color-scheme: light) {
   .hs-auth-shell {
     color-scheme: light;
+    --hs-auth-field-surface: #fff;
+    --hs-auth-field-text: #172532;
+    --hs-auth-field-border: #d6d2cd;
+    --hs-auth-field-hint: #52616a;
     background:
       radial-gradient(820px 460px at 12% -8%, rgba(255, 139, 101, 0.12), transparent 60%),
       radial-gradient(640px 380px at 92% 8%, rgba(16, 185, 129, 0.08), transparent 55%),
@@ -414,13 +424,6 @@
     border-color: #e1ddd8;
     background: #fff;
     box-shadow: 0 24px 60px rgba(42, 36, 31, 0.12);
-  }
-
-  .hs-auth-shell :is(.hs-auth-input, .hs-auth-digit) {
-    --hs-auth-placeholder: #52616a;
-    border-color: #d6d2cd;
-    background: #fff;
-    color: #172532;
   }
 
   .hs-auth-shell .hs-auth-divider { color: #52616a; }

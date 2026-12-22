@@ -124,16 +124,16 @@ test("sign-in, signup and SSO use OS changes at 320px without a manual toggle or
     const field = shell.locator("input").first();
     await expect(shell).toHaveCSS("background-color", "rgb(247, 246, 244)");
     await expect(shell.locator("[data-hs-theme-toggle]")).toHaveCount(0);
-    expect((await contrast(field)).rate).toBeGreaterThanOrEqual(4.5);
+    await expect.poll(async () => (await contrast(field)).rate, { message: `${path}: readable input` }).toBeGreaterThanOrEqual(4.5);
     if (await field.getAttribute("placeholder")) {
-      expect((await contrast(field, "::placeholder")).rate, `${path} placeholder on ${await field.evaluate(node => getComputedStyle(node).backgroundColor)}`).toBeGreaterThanOrEqual(4.5);
+      await expect.poll(async () => (await contrast(field, "::placeholder")).rate, { message: `${path}: readable input placeholder` }).toBeGreaterThanOrEqual(4.5);
     }
     await noViewportOverflow(page);
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(shell).toHaveCSS("background-color", "rgb(9, 9, 11)");
-    expect((await contrast(field)).rate).toBeGreaterThanOrEqual(4.5);
+    await expect.poll(async () => (await contrast(field)).rate, { message: `${path}: readable input` }).toBeGreaterThanOrEqual(4.5);
     if (await field.getAttribute("placeholder")) {
-      expect((await contrast(field, "::placeholder")).rate, `${path} placeholder on ${await field.evaluate(node => getComputedStyle(node).backgroundColor)}`).toBeGreaterThanOrEqual(4.5);
+      await expect.poll(async () => (await contrast(field, "::placeholder")).rate, { message: `${path}: readable input placeholder` }).toBeGreaterThanOrEqual(4.5);
     }
     await noViewportOverflow(page);
   }
