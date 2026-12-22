@@ -2,6 +2,8 @@
 // @ts-nocheck
 "use client";
 
+import { allowanceUsed } from "@/lib/dashboard-allowance";
+
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 
 import { hookstrideApi } from "./preview-client";
@@ -304,7 +306,7 @@ function EnvironmentDashboard({
     ["owner", "admin"].includes(liveMembership?.role) &&
     liveMembership?.can_create_project !== false;
 
-  const allowance = liveResources.overview?.usage?.allowance;
+  const allowance = liveResources.usage?.allowance;
   const currentPlanId = live
     ? allowance?.effective_plan || "unknown"
     : previewPlanId;
@@ -313,11 +315,7 @@ function EnvironmentDashboard({
       ? allowance.flex_credits_remaining
       : 0
     : previewFlexBalance;
-  const accountUsage = live
-    ? typeof allowance?.events_used === "number"
-      ? allowance.events_used
-      : 0
-    : previewAccountUsage;
+  const accountUsage = live ? allowanceUsed(allowance) ?? 0 : previewAccountUsage;
   const currentPlan = useMemo(
     () =>
       PLAN_TIERS.find((p) => p.id === currentPlanId) ||
