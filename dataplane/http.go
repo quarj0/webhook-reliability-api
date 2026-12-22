@@ -26,6 +26,7 @@ type api struct {
 	publicManagedIngress           bool
 	publicProjectAPI               bool
 	publicV2API                    bool
+	retireLegacyV1                 bool
 	polling                        *pollingEndpoint
 	pollingLease                   *pollingLeaseEndpoint
 	scopedKeyCapability            func(context.Context, [32]byte, string) (bool, error)
@@ -49,10 +50,15 @@ type api struct {
 
 func (a api) routes() http.Handler {
 	mux := http.NewServeMux()
+	legacy := func(pattern string, handler http.HandlerFunc) {
+		if !a.retireLegacyV1 {
+			mux.HandleFunc(pattern, handler)
+		}
+	}
 	health := runtimeHealth()
 	if len(a.sources) > 0 || a.managedSources != nil {
 		receive := bounded(make(chan struct{}, 8), a.receiveInbound)
-		mux.HandleFunc("POST /ingest/v1/{source}/{$}", receive)
+		legacy("POST /ingest/v1/{source}/{$}", receive)
 		if a.publicManagedIngress && a.managedSources != nil && len(a.sources) == 0 {
 			publicReceive := func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
@@ -65,7 +71,7 @@ func (a api) routes() http.Handler {
 				}
 				receive(w, r)
 			}
-			mux.HandleFunc("POST /go/ingest/v1/{source}/{$}", publicReceive)
+			legacy("POST /go/ingest/v1/{source}/{$}", publicReceive)
 			if a.publicV2API {
 				mux.HandleFunc("POST /ingest/v2/{source}/{$}", publicReceive)
 			}
@@ -77,7 +83,7 @@ func (a api) routes() http.Handler {
 	mux.HandleFunc("GET /health/{$}", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, health)
 	})
-	mux.HandleFunc("GET /api/v1/sources/catalog/{$}", a.sourceCatalog)
+	legacy("GET /api/v1/sources/catalog/{$}", a.sourceCatalog)
 	if a.publicV2API {
 		mux.HandleFunc("GET /api/v2/sources/catalog/{$}", a.sourceCatalog)
 	}
@@ -90,9 +96,9 @@ func (a api) routes() http.Handler {
 	// Private scoped-key receipts: preserve old callers during Django-first
 	// rollout without registering either public /api/v2 or /go aliases.
 	// Both spellings share one bounded handler, so rotation cannot double capacity.
-	scopedReceiptRoute := func(legacy, canonical string, view http.HandlerFunc) {
+	scopedReceiptRoute := func(oldPath, canonical string, view http.HandlerFunc) {
 		handler := bounded(make(chan struct{}, 2), view)
-		mux.HandleFunc("GET /api/v1/"+legacy+"/{$}", handler)
+		legacy("GET /api/v1/"+oldPath+"/{$}", handler)
 		mux.HandleFunc("GET /internal/v2/scoped-key-capabilities/"+canonical+"/{$}",
 			func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("X-Hookstride-Private-Scoped-Key-V2", "1")
@@ -110,13 +116,13 @@ func (a api) routes() http.Handler {
 	}
 	if a.previewAuthorization != nil {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
-		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
-		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+		legacy("GET /api/v1/delivery-preview/{$}", preview)
+		legacy("POST /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("GET "+privateDestinationToolsV2Base+"payload-preview/{$}", privateDestinationToolsV2(preview))
 		mux.HandleFunc("POST "+privateDestinationToolsV2Base+"payload-preview/{$}", privateDestinationToolsV2(preview))
 		if a.managedSources != nil {
 			routingPreview := bounded(make(chan struct{}, 2), a.inboundRoutingPreview)
-			mux.HandleFunc("POST /api/v1/inbound-sources/{source}/routing-preview/{$}", routingPreview)
+			legacy("POST /api/v1/inbound-sources/{source}/routing-preview/{$}", routingPreview)
 			mux.HandleFunc("POST /internal/v2/inbound-sources/{source}/routing-preview/{$}",
 				func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("X-Hookstride-Private-Routing-Preview-V2", "1")
@@ -130,7 +136,7 @@ func (a api) routes() http.Handler {
 		a.registerDashboardReplayRoutes(mux)
 	}
 	privateHistoryRoute := func(path string, handler http.HandlerFunc) {
-		mux.HandleFunc("GET /api/v1/"+path, handler)
+		legacy("GET /api/v1/"+path, handler)
 		registerPrivateHistoryV2(mux, path, handler)
 	}
 	if a.inboundVolumeReader != nil {
@@ -154,7 +160,7 @@ func (a api) routes() http.Handler {
 		if method == http.MethodPost && a.admission != nil {
 			handler = a.admission.wrap(scope, handler)
 		}
-		mux.HandleFunc(method+" "+path, handler)
+		legacy(method+" "+path, handler)
 		publicHandler := func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			if _, ok := keyDigest(r); !ok {
@@ -164,7 +170,7 @@ func (a api) routes() http.Handler {
 			handler(w, r)
 		}
 		if a.publicProjectAPI {
-			mux.HandleFunc(method+" /go"+path, publicHandler)
+			legacy(method+" /go"+path, publicHandler)
 		}
 		if a.publicV2API {
 			mux.HandleFunc(method+" "+strings.Replace(path, "/api/v1/", "/api/v2/", 1), publicHandler)

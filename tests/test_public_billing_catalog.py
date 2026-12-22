@@ -49,6 +49,23 @@ class PublicBillingCatalogTests(SimpleTestCase):
                     },
                 )
 
+    @override_settings(CONTROL_DEFAULT_EVENT_QUOTA=50_000)
+    def test_canonical_v2_catalog_matches_existing_offer_without_checkout(self):
+        for urlconf in ("config.urls", "config.api_urls"):
+            with (
+                self.subTest(urlconf=urlconf),
+                override_settings(ROOT_URLCONF=urlconf),
+                patch.dict(os.environ, {"BILLING_PLANS_JSON": json.dumps(self.catalog)}),
+            ):
+                old = self.client.get(self.url, secure=True)
+                new = self.client.get("/control/v2/billing/catalog/", secure=True)
+                self.assertEqual(new.status_code, 200)
+                self.assertEqual(new.json(), old.json())
+                self.assertIn("no-store", new.headers["Cache-Control"])
+                self.assertEqual(
+                    self.client.post("/control/v2/billing/catalog/", secure=True).status_code, 405,
+                )
+
     def test_invalid_missing_or_unsupported_catalog_does_not_advertise_prices(self):
         disallowed = {
             **self.catalog,

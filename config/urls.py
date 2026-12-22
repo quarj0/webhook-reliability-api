@@ -2,7 +2,6 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
-from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
 from apps.operator_dashboard import desk as operator_desk
 from apps.operator_dashboard.commercial import CommercialPolicyView
@@ -171,9 +170,6 @@ urlpatterns = [
     path("ready/", readiness, name="readiness"),
     path("status/", operational_status, name="operational-status"),
     path("docs/", documentation, name="docs"),
-    path(
-        "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
-    ),
     *legacy_webhook_urlpatterns(),
     *control_urlpatterns(),
 ]

@@ -190,3 +190,24 @@ control, real-time collaboration, regulated personal-data processing, or
 unreviewed high-trust provider-credential custody.
 
 No automatic production merge or deployment is authorized by this report.
+
+### Complete API v1 route retirement (review-only)
+
+Existing `HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED=0` now unmounts the legacy
+webhook routes and the v1 public billing-catalog alias in Django, and both direct
+and `/go` v1 API/ingress spellings in Go, including old private aliases. Existing
+`HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED=0` unmounts the Django control v1 routes.
+All v2 public, control and exact internal v2 authorities keep their existing
+handlers, authorization and admission budgets. No credentialed request is
+redirected. The Go configuration rejects invalid explicit compatibility values.
+
+This is a retirement mechanism, not approval to switch it on in a running
+environment. The compatibility defaults remain unchanged in this review draft.
+Before a coordinated retirement: verify all deployed clients, signed provider
+callbacks, SDKs/CLI, private Go callers and the public billing catalog have moved
+to canonical v2; verify old-client usage, signed acceptance, tenant/role scope,
+receipt/usage reconciliation, and zero outstanding Django delivery ownership
+or leased work. Both Django and Go images and the verified edge routing must be
+compatible before retiring any alias. The existing dedicated mTLS listener only
+exposes v2 writes regardless of the shared compatibility setting. Health and
+unversioned provider payment callbacks are separate operational contracts.
