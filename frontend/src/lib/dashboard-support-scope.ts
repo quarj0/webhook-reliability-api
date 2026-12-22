@@ -15,22 +15,26 @@ export function accountSupportDenied(status: 401 | 403) {
   });
 }
 
-type AccountHandoff = { id: string; conversation?: string };
+type AccountHandoff = { id: string; conversation?: string; ticketId?: string };
+const supportUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const accountHandoffKey = (accountId: number) => "hookstride:support:pending-account-handoff:" + accountId;
 
 export function readAccountHandoff(accountId: number): AccountHandoff | null {
   try {
     const value = JSON.parse(sessionStorage.getItem(accountHandoffKey(accountId)) ?? "null") as AccountHandoff | null;
-    if (!value || typeof value.id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.id) ||
+    if (!value || typeof value.id !== "string" || !supportUuid.test(value.id) ||
         (value.conversation !== undefined && (typeof value.conversation !== "string" || !value.conversation || value.conversation.length > 500))) return null;
-    return value.conversation ? {id:value.id, conversation:value.conversation} : {id:value.id};
+    return { id: value.id, ...(value.conversation ? { conversation: value.conversation } : {}),
+      ...(typeof value.ticketId === "string" && supportUuid.test(value.ticketId) ? { ticketId: value.ticketId } : {}),
+    };
   } catch { return null; }
 }
 
 export function rememberAccountHandoff(accountId: number, value: AccountHandoff) {
   try {
     sessionStorage.setItem(accountHandoffKey(accountId), JSON.stringify(value));
-    return readAccountHandoff(accountId)?.id === value.id;
+    const saved = readAccountHandoff(accountId);
+    return saved?.id === value.id && saved.conversation === value.conversation && saved.ticketId === value.ticketId;
   } catch { return false; }
 }
 

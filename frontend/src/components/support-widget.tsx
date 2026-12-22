@@ -683,8 +683,13 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
             if (message?.event !== "action") continue;
             const receipt = parseQueuedHandoff(message.data);
             if (receipt) {
-              if (dashboardAccountId !== undefined && (receipt.status === "resolved" || receipt.status === "closed"))
-                clearAccountHandoff(dashboardAccountId, requestId);
+              if (dashboardAccountId !== undefined) {
+                const bound = readAccountHandoff(dashboardAccountId);
+                if (bound?.id === requestId) {
+                  if (receipt.status === "resolved" || receipt.status === "closed") clearAccountHandoff(dashboardAccountId, requestId);
+                  else rememberAccountHandoff(dashboardAccountId, { ...bound, ticketId: receipt.ticket_id });
+                }
+              }
               setAutoHandoff({ scope: requestScope, requestId, stage: "queued", receipt });
               // A committed receipt can open the real inbox thread; its scoped
               // polling reflects staff assignment without claiming an agent joined.
@@ -1068,9 +1073,10 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
               canReturn={!activeTicketState || activeAutoHandoff?.stage !== "queued" || activeAutoHandoff.receipt.ticket_id !== humanTicket}
               onStatus={({ id, status, assigned }) => {
                 if (status !== "open" && status !== "in_progress" && status !== "resolved" && status !== "closed") return;
-                if (dashboardAccountId !== undefined && (status === "resolved" || status === "closed") &&
-                    activeAutoHandoff?.stage === "queued" && activeAutoHandoff.receipt.ticket_id === id)
-                  clearAccountHandoff(dashboardAccountId, activeAutoHandoff.requestId);
+                if (dashboardAccountId !== undefined && (status === "resolved" || status === "closed")) {
+                  const bound = readAccountHandoff(dashboardAccountId);
+                  if (bound?.ticketId === id) clearAccountHandoff(dashboardAccountId, bound.id);
+                }
                 setAutoHandoff(previous => previous?.scope === scope && previous.stage === "queued" &&
                   previous.receipt.ticket_id === id &&
                   (previous.receipt.status !== status || previous.receipt.assigned !== assigned)

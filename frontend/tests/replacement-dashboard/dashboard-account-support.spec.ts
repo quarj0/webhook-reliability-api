@@ -26,9 +26,9 @@ const accountHeader="x-hookstride-support-context";
 const ticket={id:ticketId,reference,subject:"Queued account request",status:"open",assigned:false,
   updated_at:"2026-12-21T01:00:00Z",email_required:false,unread:false,satisfaction:null,description:"",
   transcript:[],messages:[],next_page:null,last_staff_message_id:null};
-function queuedStream() {
+function queuedStream(queuedId = ticketId) {
   return {contentType:"text/event-stream",body:"event: action\ndata: "+JSON.stringify({
-    kind:"human_handoff",ticket_id:ticketId,reference,status:"open",assigned:false,
+    kind:"human_handoff",ticket_id:queuedId,reference,status:"open",assigned:false,
   })+"\n\n"};
 }
 const identity={user:{id:12,email:"fixture@example.invalid"},capabilities:{},
@@ -115,21 +115,27 @@ test("account requests reject an explicitly supplied project instead of relaying
   expect(await ticket.json()).toEqual({detail:"Account support does not include project context."});
 });
 
-test("a lost account receipt retries the same request and conversation after dashboard navigation",async ({page,context})=>{
+test("navigation preserves a lost handoff request and clears only the verified closed ticket",async ({page,context})=>{
   await dashboardSession(context);
   await page.route("**/api/dashboard/live**",r=>r.fulfill({json:identity}));
   const attempts:{handoff_request_id:string;conversation:string}[]=[];
+  let closed=false;
+  const nextTicketId="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   await page.route("**/api/support/**", r=>{
     const req=r.request(),u=new URL(req.url());
-    if(u.pathname==="/api/support/human")return r.fulfill({
-      json:u.searchParams.has("ticket")?ticket:{unread_count:0},
-    });
+    if(u.pathname==="/api/support/human"){
+      const selected=u.searchParams.get("ticket");
+      return r.fulfill({json:selected===ticketId?{...ticket,status:closed?"closed":"open"}:
+        selected===nextTicketId?{...ticket,id:nextTicketId}:{unread_count:0}});
+    }
     if(req.method()==="GET")return r.fulfill({json:{
       conversation:attempts.length ? "another-account-conversation" : "bound-account-conversation",
       messages:[{id:"prior",role:"user",content:"Prior account message"}],
+      ...(closed ? {human_ticket_id:ticketId} : {}),
     }});
     attempts.push(req.postDataJSON());
-    return attempts.length===1?r.fulfill({status:503,json:{detail:"Receipt interrupted."}}):r.fulfill(queuedStream());
+    return attempts.length===1?r.fulfill({status:503,json:{detail:"Receipt interrupted."}}):
+      r.fulfill(queuedStream(attempts.length===3?nextTicketId:ticketId));
   });
   for(const initial of [true,false]){
     await page.goto("/dashboard?mode=production&section=support");
@@ -140,7 +146,7 @@ test("a lost account receipt retries the same request and conversation after das
     await chat.getByRole("button",{name:"Send question"}).click();
     if(initial) {
       await expect(chat.getByRole("button",{name:"Retry handoff"})).toBeVisible();
-      await page.goto("/dashboard?mode=production&section=account");
+      await page.goto("/dashboard?mode=production&section=projects");
     } else {
       await expect(chat.getByText("Waiting for a support agent.",{exact:true})).toBeVisible();
     }
@@ -148,4 +154,16 @@ test("a lost account receipt retries the same request and conversation after das
   expect(attempts).toHaveLength(2);
   expect(attempts[0].conversation).toBe("bound-account-conversation");
   expect(attempts[1]).toEqual(attempts[0]);
+  closed=true;
+  await page.goto("/dashboard?mode=production&section=projects");
+  await page.goto("/dashboard?mode=production&section=support");
+  await page.getByRole("button",{name:"Contact support",exact:true}).click();
+  const chat=page.getByRole("dialog",{name:"Hookstride Support"});
+  await expect(chat.getByText("This support request is closed or resolved.",{exact:true})).toBeVisible();
+  await chat.getByRole("button",{name:"Back to AI support",exact:false}).click();
+  await chat.getByLabel("Your support question").fill("Talk to a human");
+  await chat.getByRole("button",{name:"Send question"}).click();
+  await expect(chat.getByText("Waiting for a support agent.",{exact:true})).toBeVisible();
+  expect(attempts).toHaveLength(3);
+  expect(attempts[2].handoff_request_id).not.toBe(attempts[0].handoff_request_id);
 });
