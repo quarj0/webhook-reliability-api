@@ -18,6 +18,23 @@ def generate_control_token_material() -> tuple[str, str, str]:
     return raw_token, prefix, digest
 
 
+class UserPublicIdentity(models.Model):
+    """An opaque, account-wide customer identifier distinct from the login PK."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        primary_key=True, related_name="public_identity",
+    )
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+
+    @classmethod
+    def for_user(cls, user):
+        # The uniqueness of the OneToOneField serializes concurrent first reads.
+        # New accounts and rows created during the backfill get the same stable ID.
+        row, _ = cls.objects.get_or_create(user=user)
+        return row.public_id
+
+
 class AccountMembership(models.Model):
     class Role(models.TextChoices):
         OWNER = "owner", "Owner"

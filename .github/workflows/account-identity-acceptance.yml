@@ -12,6 +12,8 @@ on:
       - apps/security/passkey_recovery.py
       - apps/security/tasks.py
       - apps/controlplane/models.py
+      - apps/controlplane/serializers.py
+      - tests/test_public_account_identity.py
       - apps/controlplane/migrations/**
       - apps/security/models.py
       - apps/security/migrations/**
@@ -54,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_account_fixture?sslmode=disable"
-          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/account-identity.xml" tests/test_account_email_change_api.py
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/account-identity.xml" tests/test_account_email_change_api.py tests/test_public_account_identity.py
           uv run python - <<'PY'
           import os
           from pathlib import Path
@@ -64,7 +66,11 @@ jobs:
               "test_concurrent_distinct_accounts_claim_same_email_once",
               "test_concurrent_cancellation_and_confirmation_are_linearized",
               "test_stale_generation_cannot_confirm_or_cancel_replacement",
+              "test_opaque_identity_stable_across_login_profile_and_workspace_changes",
+              "test_peer_has_distinct_identity_and_cannot_select_another_account",
+              "test_database_prevents_reassigning_or_rotating_public_id",
+              "test_forward_backfill_populates_existing_users_and_new_users_get_stable_ids",
           }
           assert expected <= {case.attrib["name"] for case in cases}
-          assert len(cases) == 16 and all(len(case) == 0 for case in cases)
+          assert len(cases) == 20 and all(len(case) == 0 for case in cases)
           PY
