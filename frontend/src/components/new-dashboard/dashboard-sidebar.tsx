@@ -1,5 +1,7 @@
 "use client";
 
+import { allowanceUsed, validUnits, type SidebarAllowance } from "@/lib/dashboard-allowance";
+
 import { X, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
@@ -24,11 +26,6 @@ export interface SidebarUserAccount {
   email: string;
 }
 
-export interface SidebarAllowance {
-  events_used?: number;
-  event_quota?: number;
-}
-
 export interface DashboardSidebarProps {
   workspaceDisplayName: string;
   currentPlan: { id: string; name: string };
@@ -47,6 +44,7 @@ export interface DashboardSidebarProps {
   userAccount: SidebarUserAccount;
   live?: boolean;
   allowance?: SidebarAllowance | null;
+  allowancePhase?: "loading" | "ready" | "unavailable";
 }
 
 export function DashboardSidebar({
@@ -67,6 +65,7 @@ export function DashboardSidebar({
   userAccount,
   live = false,
   allowance,
+  allowancePhase,
 }: DashboardSidebarProps) {
   const workspaceInitials = workspaceDisplayName
     .split(/\s+/u)
@@ -76,14 +75,13 @@ export function DashboardSidebar({
     .toUpperCase();
   const quotaCap = effectiveQuotaLimit;
   const isFlex = currentPlan.id === "flex";
-  const usagePct =
-    live && (!allowance || typeof allowance.events_used !== "number")
-      ? 0
-      : quotaCap > 0
-        ? Math.min(100, Math.round((accountUsage / quotaCap) * 100))
-        : accountUsage > 0
-          ? 100
-          : 0;
+  const used = live ? allowanceUsed(allowance) : accountUsage;
+  const balance = live
+    ? validUnits(allowance?.flex_credits_remaining) ? allowance.flex_credits_remaining : null
+    : quotaCap;
+  const cap = live ? validUnits(allowance?.event_quota) ? allowance.event_quota : null : quotaCap;
+  const usagePct = used !== null && cap !== null && cap > 0
+    ? Math.min(100, Math.round(used / cap * 100)) : 0;
 
   const sidebarContent = (
     <aside className="w-64 h-full bg-[#0c0c0e] border-r border-zinc-800/90 flex flex-col justify-between overflow-hidden">
@@ -245,47 +243,33 @@ export function DashboardSidebar({
           </div>
         </button>
 
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-medium text-zinc-300">
-              {isFlex
-                ? "Flex credits remaining"
-                : `${currentPlan.name} Allowance`}
-            </span>
-            <span className="font-mono text-zinc-400">
-              {live &&
-              (!allowance ||
-                (!isFlex && typeof allowance.events_used !== "number"))
-                ? "—"
-                : isFlex
-                  ? quotaCap.toLocaleString()
-                  : `${usagePct}%`}
-            </span>
-          </div>
-          <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
-            <div
-              className="h-full bg-indigo-500 rounded-full"
-              style={{
-                width: `${isFlex ? (quotaCap > 0 ? 100 : 0) : usagePct}%`,
-              }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
-            <span data-testid="account-usage">
-              {live && typeof allowance?.events_used !== "number"
-                ? "—"
-                : accountUsage.toLocaleString()}{" "}
-              used
-            </span>
-            {!isFlex && (
-              <span>
-                {live && typeof allowance?.event_quota !== "number"
-                  ? "—"
-                  : quotaCap.toLocaleString()}
+        {currentPlan.id === "testing" ? (
+          <p className="text-[11px] text-zinc-400">Testing does not use Production allowance.</p>
+        ) : live && !allowance ? (
+          <p className="text-[11px] text-zinc-400" role="status">
+            {allowancePhase === "loading" ? "Checking allowance…" : "Usage allowance unavailable."}
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-zinc-300">
+                {isFlex ? "Flex credits remaining" : (currentPlan.id === "unknown" ? "Event" : currentPlan.name) + " Allowance"}
               </span>
-            )}
+              <span className="font-mono text-zinc-400">
+                {isFlex ? balance?.toLocaleString() ?? "—" : used === null || cap === null ? "—" : usagePct + "%"}
+              </span>
+            </div>
+            {!isFlex && <>
+              <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden" aria-hidden="true">
+                <div className="h-full bg-indigo-500 rounded-full" style={{width: usagePct + "%"}} />
+              </div>
+              <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
+                <span data-testid="account-usage">{used === null ? "Usage unavailable" : used.toLocaleString() + " used"}</span>
+                {cap !== null && <span>{cap.toLocaleString()}</span>}
+              </div>
+            </>}
           </div>
-        </div>
+        )}
       </div>
     </aside>
   );

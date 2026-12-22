@@ -237,7 +237,65 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     previewSandbox ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {},
   );
 
-  const events = live ? liveResources.events : previewEvents;
+  // Delivery Inspector State
+  const [logQuery, setLogQuery] = useState("");
+  const [logSearchScope, setLogSearchScope] = useState("all");
+  const [logStatusFilter, setLogStatusFilter] = useState("All");
+  const [logHttpClassFilter, setLogHttpClassFilter] = useState("All");
+  const [logSourceFilter, setLogSourceFilter] = useState("All");
+  const [logDestinationFilter, setLogDestinationFilter] = useState("All");
+
+  // Keep every query in the exact authenticated project/environment/actor.
+  // A filter or scope change never presents previous-query data, and an
+  // unsupported raw-content scope is not treated as "no matching records".
+  const searchParams = new URLSearchParams({section:"logs", project:activeProjectId});
+  const query = logQuery.trim();
+  const status = {"Delivered":"delivered","Failed / DLQ":"failed","Pending":"pending","Delivering":"delivering"}[logStatusFilter];
+  const unsupportedSearch = live && Boolean(query) && (
+    logSearchScope === "payload" || logSearchScope === "headers" ||
+    (logSearchScope === "response" && !/^[1-5]\d\d$/.test(query))
+  );
+  if (query) searchParams.set("q", query);
+  if(status) searchParams.set("status",status);
+  if(["api","incoming","replay"].includes(logSourceFilter))searchParams.set("origin",logSourceFilter);
+  if(logDestinationFilter!=="All")searchParams.set("endpoint",logDestinationFilter);
+  if(logHttpClassFilter==="429")searchParams.set("http_status","429");
+  else if(["2xx","5xx"].includes(logHttpClassFilter))searchParams.set("http_class",logHttpClassFilter);
+  const searchKey = JSON.stringify([resourceIdentity,searchParams.toString(),logSearchScope]);
+  const [savedLogPage,setSavedLogPage]=useState({key:"",page:1});
+  const logPage=savedLogPage.key===searchKey?savedLogPage.page:1;
+  const setLogPage=(value:number)=>setSavedLogPage({key:searchKey,page:Math.max(1,value)});
+  const useServerHistory=Boolean(live && activeNav==="logs" && resourceIdentity && activeProjectId && (searchParams.size>2 || logPage>1));
+  const historyKey=searchKey+":"+logPage;
+  searchParams.set("page",String(logPage));
+  const searchURL="/api/dashboard/live?"+searchParams.toString();
+  const [retainedSearch,setRetainedSearch]=useState(null);
+  useEffect(()=>{
+    if(!useServerHistory || unsupportedSearch)return;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>{
+      liveRequest(searchURL,{signal:controller.signal}).then(data=>{
+        if(controller.signal.aborted)return;
+        if(!Array.isArray(data?.results)||!Number.isSafeInteger(data.count)||data.count<0)throw Error("Invalid history receipt");
+        setRetainedSearch({key:historyKey,events:data.results.map(ev=>liveEventRecord(ev)),count:data.count,hasNext:data.hasNext===true,hasPrevious:data.hasPrevious===true});
+      }).catch(error=>{
+        if(controller.signal.aborted)return;
+        if(error?.status===401)window.location.replace("/login");
+        setRetainedSearch({key:historyKey,error:true,events:[],count:null});
+      });
+    },250);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveResources.events]);
+  const matchedHistory=retainedSearch?.key===historyKey?retainedSearch:null;
+  const liveSearchState=live&&activeNav==="logs"?{
+    page:logPage, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
+    hasNext:useServerHistory?matchedHistory?.hasNext===true:(liveResources.eventCount??0)>liveResources.events.length,
+    hasPrevious:useServerHistory&&matchedHistory?.hasPrevious===true,
+    notice:unsupportedSearch?"This content scope is not searchable safely yet. Choose event metadata or an exact HTTP status.":
+      useServerHistory&&!matchedHistory?"Searching retained events…":matchedHistory?.error&&useServerHistory?"Could not read retained events. Try again.":null,
+  }:null;
+  const events = live ? useServerHistory ? (unsupportedSearch?[]:matchedHistory?.events??[]) : liveResources.events : previewEvents;
+
   const [selectedEventId, setSelectedEventId] = useState(null);
   const [liveEventDetail, setLiveEventDetail] = useState(null);
   useEffect(() => {
@@ -280,13 +338,6 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [newSourceProvider, setNewSourceProvider] = useState("Stripe");
   const SOURCES_PER_PAGE = 12;
 
-  // Delivery Inspector State
-  const [logQuery, setLogQuery] = useState("");
-  const [logSearchScope, setLogSearchScope] = useState("all");
-  const [logStatusFilter, setLogStatusFilter] = useState("All");
-  const [logHttpClassFilter, setLogHttpClassFilter] = useState("All");
-  const [logSourceFilter, setLogSourceFilter] = useState("All");
-  const [logDestinationFilter, setLogDestinationFilter] = useState("All");
 
   // Overview Telemetry Window & Stream
   const [timeWindow, setTimeWindow] = useState("24h");
@@ -644,6 +695,8 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     newSourceProvider,
     setNewSourceProvider,
     SOURCES_PER_PAGE,
+    liveSearchState,
+    setLogPage,
     logQuery,
     setLogQuery,
     logSearchScope,

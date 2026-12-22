@@ -485,6 +485,10 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await expect(page.getByRole('button',{name:'Add Connection',exact:true})).toBeDisabled();
  await nav.getByRole('button',{name:/Delivery Inspector/}).click();
  await expect(page.getByText(/230.5ms/)).toBeVisible();
+ const queryRequest=page.waitForRequest(req=>new URL(req.url()).searchParams.get('q')==='200');
+ await page.getByRole('button',{name:'200',exact:true}).click();
+ await queryRequest;
+ await expect(page.getByText(eventId,{exact:true})).toBeVisible();
  await page.getByText(eventId,{exact:true}).click();
  await expect(page.getByText('idem-fixture',{exact:true})).toBeVisible();
  await expect(page.getByText(/Receiver 230.5ms/)).toBeVisible();

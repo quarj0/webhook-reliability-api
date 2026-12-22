@@ -28,7 +28,7 @@ const identity={user:{id:12,email:"matrix@example.invalid"},
 const project=(id:string,name:string,environment="production")=>({
   id,name,slug:name.toLowerCase().replaceAll(" ","-"),environment,account_id:workspaceId,role:"owner",is_active:true,
 });
-const usage={allowance:{effective_plan:"free",event_quota:50000,events_remaining:49983,events_used:17}};
+const usage={allowance:{effective_plan:"free",event_quota:50000,events_remaining:49950,allowance_window:"calendar_month",workspace_monthly_events:17}};
 const overview={usage,metrics:{events:{total:17,terminal_success_rate:100}}};
 const receiver=(id:string,name:string)=>({id,name,url:"https://receiver.example.invalid",is_active:true});
 const receipt=(id:string,name:string)=>({results:[receiver(id,name)],hasNext:false,count:1,capabilities:{}});
@@ -96,7 +96,7 @@ test("account and billing panels do not eagerly fetch delivery inventories", asy
   const reads:string[]=[];
   await page.route("**/api/dashboard/live**", route=>{
     const part=new URL(route.request().url()).searchParams.get("section");
-    if(part){reads.push(part);return route.fulfill({json:{}});}
+    if(part){reads.push(part);return route.fulfill({json:part==="billing"?usage:{}});}
     return route.fulfill({json:{...identity,projects:[project(production,"Scoped project")]}});
   });
   await page.route("**/api/dashboard/account?**",route=>route.fulfill({
@@ -107,7 +107,8 @@ test("account and billing panels do not eagerly fetch delivery inventories", asy
   await expect(page.getByRole("heading",{name:"Personal Profile",exact:true})).toBeVisible();
   await navigate(page,/^Billing & Quota/);
   await expect(page.getByText(/Payment history and offers are temporarily unavailable/)).toBeVisible();
-  expect(reads).toEqual([]);
+  await expect(page.getByTestId("account-usage")).toHaveText("17 used");
+  expect(reads).toEqual(["billing"]);
 });
 
 test("Testing on a phone avoids a burst on unavailable pages and reuses the exact sandbox inventory", async ({page,context})=>{
@@ -142,13 +143,13 @@ test("Testing on a phone avoids a burst on unavailable pages and reuses the exac
   expect(productionReads).toBe(0);
 });
 
-test("an explicit Testing inventory denial does not run the legacy simulator", async ({page,context})=>{
+for (const deniedStatus of [403, 410]) test(`Testing inventory ${deniedStatus} does not run the legacy simulator`, async ({page,context})=>{
   await dashboardSession(context);
   const legacySimulations:string[]=[];
   await page.route("**/api/dashboard/testing**",route=>{
     const url=new URL(route.request().url()),part=url.searchParams.get("section");
     if(part==="workspaces")return route.fulfill({json:{...identity,projects:[]}});
-    if(url.pathname.endsWith("/resources"))return route.fulfill({status:403,json:{detail:"Denied."}});
+    if(url.pathname.endsWith("/resources"))return route.fulfill({status:deniedStatus,json:{detail:"Denied."}});
     if(part==="simulations")legacySimulations.push(url.href);
     return route.fulfill({json:{projects:[project(testing,"Denied sandbox","testing")],limit:2}});
   });

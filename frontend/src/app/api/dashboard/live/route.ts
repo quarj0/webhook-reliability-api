@@ -19,12 +19,12 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 type Row = Record<string, unknown>;
 const record = (v: unknown): v is Row => !!v && typeof v === "object" && !Array.isArray(v);
 const reply = (data: unknown, status = 200) => NextResponse.json(data, { status, headers });
-const failure = (status: number) => reply({ detail: status === 401 ? "Session expired. Sign in again." : status === 403 ? "Permission denied." : status === 404 ? "Resource unavailable." : status === 405 ? "This backend operation is not available." : "Backend request failed." }, [400, 401, 403, 404, 405, 409, 429].includes(status) ? status : 503);
+const failure = (status: number) => reply({ detail: status === 401 ? "Session expired. Sign in again." : status === 403 ? "Permission denied." : status === 404 || status === 410 ? "Resource unavailable." : status === 405 ? "This backend operation is not available." : "Backend request failed." }, [400, 401, 403, 404, 405, 409, 410, 429].includes(status) ? status : 503);
 
 async function read(token: string, path: string) {
   try {
     const response = await djangoFetch(path, { signal: AbortSignal.timeout(5000) }, token);
-    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
+    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
       pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
         ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
   } catch { return { status: 503, data: null }; }
@@ -224,7 +224,7 @@ export async function GET(request: NextRequest) {
       ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
     })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, testStudio: canManage && result.studioTest === true, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
@@ -889,15 +889,15 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       const summary=eventSummary(data);
       if(!summary)return failure(502);
       const fields=["attempt_number","status_code","duration_ms","internal_pre_dispatch_ms","receiver_response_ms","due_wait_ms",
-        "created_at","request_method","request_url","request_headers","request_body","response_headers","response_body","error"];
+        "created_at","request_method","request_url","request_headers","request_body","response_headers","response_body","error","request_signing_protocol","observed_dns_ms","observed_connect_ms","observed_tls_ms"];
       const attempts=data.attempts.map(a=>Object.fromEntries(fields.filter(k=>Object.hasOwn(a,k)).map(k=>[k,a[k]])));
       // The backend's SafeEventDetail serializer already redacts payload and trace data.
       // Preserve the exact returned JSON for display instead of rounding numeric IDs.
       return reply({event:summary,endpoint_url:data.endpoint_url,payload_json:rawObjectMember(raw,"payload"),
-        attempts,inbound:record(data.inbound)?Object.fromEntries(["message_id","source_name","provider","received_at","route_count"].filter(k=>Object.hasOwn(data.inbound as Row,k)).map(k=>[k,(data.inbound as Row)[k]])):null});
+        attempts,inbound:record(data.inbound)?Object.fromEntries(["message_id","source_id","source_name","provider","received_at","route_count"].filter(k=>Object.hasOwn(data.inbound as Row,k)).map(k=>[k,(data.inbound as Row)[k]])):null});
     }catch{return failure(503);}
   }
-  const permitted=["section","project","page","q","status","origin","event_type","http_status","from_date","to_date"];
+  const permitted=["section","project","page","q","status","origin","event_type","http_status","http_class","endpoint","from_date","to_date"];
   if([...query.keys()].some(k=>!permitted.includes(k)||query.getAll(k).length!==1))return failure(400);
   const page=query.get("page")??"1";
   if(!/^[1-9]\d{0,5}$/.test(page))return failure(400);
@@ -909,6 +909,8 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
     if(key==="status"&&!eventStates.includes(value))return failure(400);
     if(key==="origin"&&!["api","incoming","replay"].includes(value))return failure(400);
     if(key==="http_status"&&!/^[1-5]\d\d$/.test(value))return failure(400);
+    if(key==="http_class"&&(!["2xx","5xx"].includes(value)||query.has("http_status")))return failure(400);
+    if(key==="endpoint"&&!uuid.test(value))return failure(400);
     if((key==="from_date"||key==="to_date")&&!/^\d{4}-\d{2}-\d{2}$/.test(value))return failure(400);
     params.set(key,value);
   }

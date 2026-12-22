@@ -42,7 +42,9 @@ export interface LiveMetrics {
   events?: {
     total?: number;
     terminal_success_rate?: number;
+    end_to_end_p95_ms?: number | null;
   };
+  queue?: {retrying?:number;failed?:number};
 }
 
 export interface DeliveryOverviewSectionProps {
@@ -166,8 +168,11 @@ export function DeliveryOverviewSection({
       delta: "",
       positive: false,
     };
-    kpis[2] = { ...kpis[2], value: "—", delta: "", positive: false };
-    kpis[3] = { ...kpis[3], value: "—", delta: "", positive: false };
+    const p95 = actual?.end_to_end_p95_ms;
+    const retrying = liveMetrics?.queue?.retrying;
+    const failed = liveMetrics?.queue?.failed;
+    kpis[2] = { ...kpis[2], value: typeof p95==="number" ? `${p95.toFixed(2)}ms` : "—", delta: "", positive: false };
+    kpis[3] = { ...kpis[3], value: typeof retrying==="number" && typeof failed==="number" ? `${retrying.toLocaleString()} / ${failed.toLocaleString()}` : "—", delta: "", positive: false };
   }
 
   const analyticsLocked = usePlanRestriction("advanced_analytics", trafficStatus === "This time range is unavailable on your current plan." ? false : undefined);
@@ -371,7 +376,7 @@ export function DeliveryOverviewSection({
                       ev.httpCode < 300 ? "text-emerald-400" : "text-amber-300"
                     }`}
                   >
-                    {ev.httpCode} • {ev.latencyMs}ms
+                    {ev.httpCode} • {typeof ev.latencyMs==="number" ? `${ev.latencyMs}ms` : "—"}
                   </span>
                 </div>
               </button>
