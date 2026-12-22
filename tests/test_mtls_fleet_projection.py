@@ -26,6 +26,7 @@ from apps.controlplane.go_project_sync import (
     sync_destinations,
 )
 from apps.destinations.management.commands.prepare_mtls_staging_runtime import Command
+from apps.destinations.management.commands.verify_mtls_staging_projection import checked_projection
 from apps.destinations.models import (
     EndpointMTLSCredential,
     InboundMTLSCredential,
@@ -332,6 +333,17 @@ def test_mtls_scoped_fleet_projection_and_revoke(
                 publish_mtls_snapshot(cursor, commissioned, publisher_login=role)
 
         publish(prepared)
+        projection = {
+            "workspace": project.account_id,
+            "project": project.pk,
+            "destination": endpoint.pk,
+            "generation": generation,
+        }
+        assert checked_projection(target, **projection)
+        assert not checked_projection(target, **{**projection, "workspace": other.account_id})
+        assert not checked_projection(target, **{**projection, "project": other.pk})
+        assert not checked_projection(target, **{**projection, "destination": normal.pk})
+        assert not checked_projection(target, **{**projection, "generation": uuid4()})
         delivery = target.execute(
             "SELECT mtls_required,octet_length(config) FROM "
             "hookstride_data.destination_delivery "
@@ -401,6 +413,7 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         assert revoked.mtls.required[0].ciphertext == b""
         assert revoked.mtls.inbound_runtime and not revoked.mtls.inbound
         publish(revoked)
+        assert not checked_projection(target, **projection)
         assert target.execute(
             "SELECT inbound_enabled,outbound_enabled,expires_at<=now() "
             "FROM hookstride_data.mtls_runtime_authority WHERE project_id=%s",

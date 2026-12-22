@@ -9,21 +9,26 @@ import (
 )
 
 type deliveryResult struct {
-	status                *int
-	internalPreDispatchUS int64
-	receiverResponseUS    *int64
-	outcome               string
-	failureType           string
-	retryDelay            time.Duration
-	receiverRetryAfter    time.Duration
-	circuit               *circuitPermit
-	destinationPermit     bool
-	adaptivePermit        bool
-	terminalNotice        bool
-	autoReplayPolicy      []byte
-	commissionedReplay    bool
-	commissioned          bool
-	securityPolicyVersion int
+	status                                          *int
+	internalPreDispatchUS                           int64
+	receiverResponseUS                              *int64
+	dispatchDurationUS                              *int64
+	observedDNSUS, observedConnectUS, observedTLSUS *int64
+	requestSigningProtocol                          string
+	requestHeaderEvidence                           map[string]string
+	responseHeaderEvidence                          map[string]string
+	outcome                                         string
+	failureType                                     string
+	retryDelay                                      time.Duration
+	receiverRetryAfter                              time.Duration
+	circuit                                         *circuitPermit
+	destinationPermit                               bool
+	adaptivePermit                                  bool
+	terminalNotice                                  bool
+	autoReplayPolicy                                []byte
+	commissionedReplay                              bool
+	commissioned                                    bool
+	securityPolicyVersion                           int
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -114,11 +119,15 @@ func recordDeliveryAttempt(ctx context.Context, tx pgx.Tx, job deliveryJob, resu
 	_, err := tx.Exec(ctx, `
 		INSERT INTO hookstride_data.delivery_attempts (
 		    event_id, attempt_number, http_status, outcome, event_age_ms,
-		    internal_pre_dispatch_us, receiver_response_us, due_wait_ms, failure_type, security_policy_version
+		    internal_pre_dispatch_us, receiver_response_us, due_wait_ms, failure_type, security_policy_version,
+            dispatch_duration_us, observed_dns_us, observed_connect_us, observed_tls_us,
+            request_signing_protocol, request_header_evidence, response_header_evidence
 		)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, 0))`,
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, 0), $11, $12, $13, $14, NULLIF($15, ''), $16, $17)`,
 		job.id, job.attempt, result.status, result.outcome, job.eventAgeMS,
 		result.internalPreDispatchUS, result.receiverResponseUS, job.dueWaitMS, result.failureType, result.securityPolicyVersion,
+		result.dispatchDurationUS, result.observedDNSUS, result.observedConnectUS, result.observedTLSUS,
+		result.requestSigningProtocol, result.requestHeaderEvidence, result.responseHeaderEvidence,
 	)
 	return err
 }

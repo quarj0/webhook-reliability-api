@@ -218,7 +218,7 @@ class TicketView(StaffOpsView):
         notes = list(ticket.notes.order_by("-created_at", "-pk")[:51])
         messages = (
             list(ticket.conversation.messages.order_by("-created_at", "-pk")[:41])
-            if ticket.conversation_id else []
+            if ticket.transcript_shared and ticket.conversation_id else []
         )
         audit(request.user, ticket, "ticket.view")
         return Response({

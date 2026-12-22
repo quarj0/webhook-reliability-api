@@ -10,6 +10,9 @@ on:
       - 'tests/test_testing_workspace_resources.py'
       - 'tests/test_testing_workspace_deployment.py'
       - 'config/testing_workspace_*.py'
+      - 'config/settings.py'
+      - 'config/urls.py'
+      - 'apps/ingress/tasks.py'
       - 'docker-compose.coolify.staging*.yml'
       - '.github/workflows/testing-simulation-postgres.yml'
 permissions:
@@ -50,6 +53,6 @@ jobs:
           import sys
           from xml.etree import ElementTree
           report = ElementTree.parse(sys.argv[1])
-          assert len(report.findall(".//testcase")) == 20
+          assert len(report.findall(".//testcase")) == 21
           assert not report.findall(".//skipped")
           PY

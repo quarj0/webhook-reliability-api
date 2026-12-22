@@ -168,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -193,6 +193,10 @@ jobs:
               "TestDashboardDeliveryThroughputWindowsAndScope",
               "TestDashboardDeliverySecurityPostureScopeAndReceipt",
               "TestDeliveryHistoryRevisionScopeAndChanges",
+              "TestDeliveryAttemptEvidenceRealHTTPS",
+              "TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort",
+              "TestEventListScopesFiltersAndPaginatesDeliveryHistory",
+              "TestDashboardListPayloadProjectionPrivateBoundedAndScoped",
               "TestDestinationObservabilityBatchScopeAndRecovery",
               "TestDashboardReplayPrivateCommissionedScopeAndMetering",
               "TestInboundMTLSBoundTransactionRechecksGrant",

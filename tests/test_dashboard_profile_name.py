@@ -8,7 +8,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
 
 from apps.controlplane.base import User
-from apps.controlplane.models import ControlToken
+from apps.controlplane.models import ControlToken, UserPublicIdentity
 
 URL = "/control/v2/me/"
 
@@ -39,7 +39,8 @@ def test_name_edit_is_account_scoped_and_persisted(customer):
     assert parse_datetime(profile.pop("date_joined")) == user.date_joined
     assert profile.pop("authentication_method") is None
     assert profile == {
-        "id": user.pk, "email": "profile@example.test",
+        "id": user.pk, "public_id": str(UserPublicIdentity.for_user(user)),
+        "email": "profile@example.test",
         "first_name": "Kofi", "last_name": "Mensah Boateng",
     }
     assert "no-store" in response["Cache-Control"]

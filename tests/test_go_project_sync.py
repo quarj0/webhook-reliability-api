@@ -1727,3 +1727,109 @@ def test_customer_auto_replay_is_plan_wide_and_not_pilot_selected(
         config = read_locked_configuration(project.pk, b"x" * 32, None, fleet=True)
         assert config.disabled_reason is None
         assert config.delivery_replay_policies == {}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_test_studio_accepts_only_one_scoped_signed_event(
+    staging_project, go_intake, monkeypatch, settings, tmp_path,
+):
+    go, dsn = go_intake
+    project, foreign = staging_project(), staging_project()
+    endpoint = Endpoint.objects.create(
+        project=project, name="Studio fixture", url=f"https://{RECEIVER_HOST}/hookstride",
+    )
+    other = Endpoint.objects.create(
+        project=foreign, name="Other scope fixture", url=f"https://{RECEIVER_HOST}/hookstride",
+    )
+    _, key = APIKey.issue(project=project, name="Studio fixture")
+    _, other_key = APIKey.issue(project=foreign, name="Other scope fixture")
+    monkeypatch.setenv(
+        "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", base64.b64encode(bytes(range(32))).decode(),
+    )
+    read_token = "whdr_" + "3b" * 32
+    monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", read_token)
+    call_command("sync_go_project", project=project.id, enable_delivery=True)
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    settings.GO_DASHBOARD_ORIGIN = str(go.base_url)
+    settings.GO_DASHBOARD_READ_TOKEN = read_token
+
+    user = get_user_model().objects.create_user(username="studio-disposable-member")
+    member = AccountMembership.objects.create(
+        account=project.account, user=user, role=AccountMembership.Role.VIEWER,
+    )
+    _, token = ControlToken.issue(
+        user=user, name="Studio", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    control = APIClient()
+    control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    root = f"/control/v2/projects/{project.pk}/"
+    test_route = root + f"destinations/{endpoint.pk}/go-test/"
+    studio_route = test_route + "studio/"
+    request_id = str(uuid4())
+    probe_id = uuid4().hex
+    payload_json = '{"probe_id":"' + probe_id + '","number":9007199254740993}'
+    draft = {
+        "request_id": request_id, "workflow": "test_studio_v1",
+        "event_type": PROBE_EVENT, "payload_json": payload_json,
+    }
+
+    def send(url=studio_route, credential=key, body=draft):
+        return control.post(url, body, format="json", HTTP_X_HOOKSTRIDE_DELIVERY_KEY=credential)
+
+    assert send().status_code == 403
+    assert control.get(root + "destinations/")["X-Hookstride-Test-Studio"] == "0"
+    member.role = AccountMembership.Role.DEVELOPER
+    member.save(update_fields=["role"])
+    assert control.get(root + "destinations/")["X-Hookstride-Test-Studio"] == "v1"
+    assert send(root + f"destinations/{other.pk}/go-test/studio/").status_code == 404
+    assert send(credential=other_key).status_code == 400
+    assert send(test_route).status_code == 400
+    assert send(body={"request_id": request_id}).status_code == 400
+    assert send(body={**draft, "payload_json": '{"x":NaN}'}).status_code == 400
+    assert send(body={**draft, "event_type": "fixture\nnewline"}).status_code == 400
+
+    accepted = send()
+    assert accepted.status_code == 202, accepted.data
+    event_id = accepted.data["id"]
+    assert accepted.data == {
+        "id": event_id, "project": str(project.id), "destination": str(endpoint.id),
+        "workflow": "test_studio_v1", "request_id": request_id,
+    }
+    assert "no-store" in accepted["Cache-Control"]
+    assert send().data == accepted.data
+    changed = send(body={**draft, "payload_json": "{}"})
+    assert changed.status_code == 409 and changed.data["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+
+    detail = root + f"events/{event_id}/"
+    queued = control.get(detail)
+    assert queued.status_code == 200, queued.data
+    assert queued.data["payload"] == {"probe_id": probe_id, "number": 9007199254740993}
+    assert queued.data["event_type"] == PROBE_EVENT
+    assert not UsageMonthly.objects.filter(project=project).exists()  # Not Django intake.
+    with signed_receiver_proxy(tmp_path, endpoint.signing_secret) as (proxy, ca, receipts):
+        with subprocess.Popen(
+            [os.environ["HOOKSTRIDE_DATA_PLANE_TEST_BINARY"], "deliver-project"],
+            env={
+                **os.environ,
+                "HOOKSTRIDE_DATA_PLANE_DATABASE_URL": dsn,
+                "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID": str(project.id),
+                "HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY": proxy,
+                "SSL_CERT_FILE": str(ca),
+            },
+        ) as worker:
+            try:
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and worker.poll() is None:
+                    delivered = control.get(detail)
+                    if delivered.data.get("status") == "delivered":
+                        break
+                    time.sleep(0.05)
+                else:
+                    pytest.fail("The scoped Studio event never reached the signed receiver.")
+            finally:
+                worker.terminate()
+        with sqlite3.connect(receipts) as receiver:
+            assert receiver.execute("SELECT probe_id, event_id FROM receipts").fetchall() == [
+                (probe_id, event_id),
+            ]
+    assert control.get(root + "events/").data["count"] == 1

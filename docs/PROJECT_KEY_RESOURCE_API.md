@@ -58,3 +58,18 @@ revoke resource-scope keys and wait for the revocation projection to complete.
 The reverse Django migration deliberately refuses surviving incompatible grant
 sets rather than broadening their permissions; after revocation, remove expired
 or revoked incompatible rows according to the ordinary retention policy.
+
+
+## Environment-bound production readiness
+
+The private production controller already pins public Go origins to
+`https://api.hookstride.com` and the private dashboard origin to its exact
+managed Go generation (`http://hookstride-prod-managed-go-api-<revision>:8088`).
+Carry the canonical production inbound origin into the production publisher
+configuration as part of the existing Go authority setup. Scoped issuance can
+then become available only when both public production origins agree, the
+private dashboard alias is production-bound, the project publication is
+current, and the production Go and Django public v3 receipts match. The
+development flag and development edge are not prerequisites for production
+issuance. No customer workspace allowlist or separate production feature
+toggle is necessary; missing or mixed-environment receipts deny issuance.

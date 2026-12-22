@@ -25,8 +25,9 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 		t.Fatalf("could not claim source: %v", err)
 	}
 	notFound := 404
+	receiverResponse := int64(230500)
 	if ok, err := store.finishDelivery(ctx, *job, deliveryResult{
-		status: &notFound, outcome: "failed", failureType: "receiver_http",
+		status: &notFound, outcome: "failed", failureType: "receiver_http", receiverResponseUS: &receiverResponse,
 	}); err != nil || !ok {
 		t.Fatalf("could not record failed delivery: %v", err)
 	}
@@ -108,8 +109,13 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 	failed := readPage(owner.key, eventsPath+"?status=failed&http_status=404&from_date=2022-02-03&to_date=2022-02-03")
 	failedRows := decodeRows(failed)
 	if failed.Count != 1 || len(failedRows) != 1 || failedRows[0]["id"] != source ||
-		failedRows[0]["attempt_count"] != float64(1) || failedRows[0]["last_error"] != "receiver_http" {
+		failedRows[0]["attempt_count"] != float64(1) || failedRows[0]["last_error"] != "receiver_http" ||
+		failedRows[0]["last_http_status"] != float64(404) || failedRows[0]["last_receiver_response_ms"] != 230.5 {
 		t.Fatalf("filtered failed delivery lost its recorded attempt: %+v", failedRows)
+	}
+	byHTTP := readPage(owner.key, eventsPath+"?q=404")
+	if byHTTP.Count != 1 || decodeRows(byHTTP)[0]["id"] != source {
+		t.Fatal("HTTP quick search omitted the actual retained attempt")
 	}
 	replayPage := readPage(owner.key, eventsPath+"?origin=replay&q=BOOKING&endpoint="+owner.endpoints[0])
 	replayRows := decodeRows(replayPage)
@@ -141,7 +147,7 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 	if response := request("whrk_invalid", eventsPath); response.Code != 401 {
 		t.Fatalf("invalid bearer token returned %d", response.Code)
 	}
-	for _, query := range []string{"status=ready", "endpoint=bad", "http_status=999", "to_date=wrong", "idempotency_key="+strings.Repeat("x", 256)} {
+	for _, query := range []string{"status=ready", "endpoint=bad", "http_status=999", "to_date=wrong", "idempotency_key=" + strings.Repeat("x", 256)} {
 		if response := request(owner.key, eventsPath+"?"+query); response.Code != 400 {
 			t.Fatalf("invalid filter %q returned %d", query, response.Code)
 		}
@@ -161,5 +167,78 @@ func TestEventListBoundsPagination(t *testing.T) {
 	options, invalid := parseEventList(url.Values{"limit": {"500"}, "offset": {"-4"}})
 	if invalid != nil || options.limit != 200 || options.offset != 0 {
 		t.Fatalf("unexpected pagination bounds: %+v, %v", options, invalid)
+	}
+}
+
+func TestDashboardListPayloadProjectionPrivateBoundedAndScoped(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	owner := seedTenant(t, ctx, pool, 10)
+	other := seedTenant(t, ctx, pool, 10)
+	small := seedDelivery(t, ctx, store, owner)
+	large := seedDelivery(t, ctx, store, owner)
+	expired := seedDelivery(t, ctx, store, owner)
+	foreign := seedDelivery(t, ctx, store, other)
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events SET payload=jsonb_build_object('secret','fixture','visible','receipt') WHERE id=$1::uuid`, small); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events SET payload=jsonb_build_object('large',repeat('x',5000)) WHERE id=$1::uuid`, large); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events SET status='held_for_credits',credit_hold_expires_at=statement_timestamp()-interval '1 second' WHERE id=$1::uuid`, expired); err != nil {
+		t.Fatal(err)
+	}
+	token := "whdr_" + strings.Repeat("a", 64)
+	digest := sha256.Sum256([]byte(token + "\x00" + owner.project))
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest) VALUES($1::uuid,$2)`, owner.project, digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	handler := api{reads: store, publicProjectAPI: true}.routes()
+	req := func(key, project, path string, want int) map[string]map[string]any {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("X-Hookstride-Project", project)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("HTTP %d want %d (%s)", w.Code, want, w.Body.String())
+		}
+		if want != 200 {
+			return nil
+		}
+		var page eventListPage
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		var rows []map[string]any
+		if err := json.Unmarshal(page.Results, &rows); err != nil {
+			t.Fatal(err)
+		}
+		result := map[string]map[string]any{}
+		for _, row := range rows {
+			result[row["id"].(string)] = row
+		}
+		return result
+	}
+	base := "/api/v1/events/"
+	normal := req(owner.key, owner.project, base, 200)
+	if _, ok := normal[small]["payload_preview"]; ok {
+		t.Fatal("public event list included payload preview")
+	}
+	req(owner.key, owner.project, base+"?preview=1", 401)
+	req(token, other.project, base+"?preview=1", 401)
+	req(token, owner.project, "/go"+base+"?preview=1", 401)
+	valid := req(token, owner.project, base+"?preview=1", 200)
+	if valid[foreign] != nil {
+		t.Fatal("foreign payload exposed")
+	}
+	if preview, ok := valid[small]["payload_preview"].(map[string]any); !ok || preview["visible"] != "receipt" {
+		t.Fatal("private bounded preview missing")
+	}
+	for _, id := range []string{large, expired} {
+		if _, ok := valid[id]["payload_preview"]; ok {
+			t.Fatal("oversized or expired payload exposed")
+		}
 	}
 }

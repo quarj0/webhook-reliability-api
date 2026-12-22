@@ -109,3 +109,25 @@ Current local acceptance includes actual Django/PostgreSQL projection to the
 restricted Go publisher, v4 scope and signing, revocation tombstone, ordinary
 receiver isolation, and actual TLS receiver delivery. This document is not
 authorizing a production deployment, grants, or customer certificate creation.
+
+
+### Read-only development projection verification
+
+After preparing a paused, drained destination, deliberately resuming the disposable
+receiver, and waiting for normal config sync, run the new command from the configured
+development sync environment:
+
+```sh
+python manage.py verify_mtls_staging_projection \\
+  --workspace "$WORKSPACE" --project "$PROJECT" --destination "$DESTINATION" \\
+  --expected-target-id "$STAGING_TARGET_ID"
+```
+
+The command requires the already configured staging sync connection and the pinned
+staging database identity. It reads only a boolean from Go, checks the exact active
+workspace/project/destination, current credential generation, worker authority and
+bounded expiry, and does not expose encrypted credentials. A successful result
+means the current projection is present, not that a receiver accepted a TLS client
+certificate. Complete the disposable signed delivery, receiver identity, retry and
+revocation acceptance separately; do not infer success from a conventional HTTP health
+check or from Django credential preparation alone.
