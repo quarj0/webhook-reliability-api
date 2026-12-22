@@ -8,7 +8,7 @@ import httpx
 from django.conf import settings
 from rest_framework.exceptions import PermissionDenied
 
-from apps.api_keys.scopes import issuable_event_scopes, issuable_project_scopes
+from apps.api_keys.scopes import issuable_event_scopes, issuable_project_scopes, issuable_v2_scopes
 
 _PROTOCOL = "whrks-v1"
 _DOMAIN = b"hookstride:scoped-event-key:v1\x00"
@@ -40,7 +40,7 @@ def scoped_issuance_configured():
         return False
 
 
-def public_scoped_event_edge_available(*, project_scopes=False):
+def public_scoped_event_edge_available(*, project_scopes=False, resource_scopes=False):
     """Check exact public dev edge independently of the private publisher receipt."""
     try:
         with _client.stream("GET", "https://api-dev.hookstride.com/api/v2/health/") as response:
@@ -51,12 +51,15 @@ def public_scoped_event_edge_available(*, project_scopes=False):
                 and (not project_scopes or response.headers.get(
                     "X-Hookstride-Scoped-Project-Keys"
                 ) == "whrks-v2")
+                and (not resource_scopes or response.headers.get(
+                    "X-Hookstride-Scoped-Resource-Keys"
+                ) == "whrks-v3")
             )
     except (httpx.HTTPError, ValueError):
         return False
 
 
-def _scoped_keys_available(project, *, project_scopes=False):
+def _scoped_keys_available(project, *, project_scopes=False, resource_scopes=False):
     if not scoped_issuance_configured() or not (
         project and project.is_active and project.account.is_active
         and project.environment == "production" and project.django_admission_epoch
@@ -67,7 +70,8 @@ def _scoped_keys_available(project, *, project_scopes=False):
     try:
         with _client.stream(
             "GET", go_api_url(
-                "scoped-project-key-capability/" if project_scopes
+                "scoped-resource-key-capability/" if resource_scopes
+                else "scoped-project-key-capability/" if project_scopes
                 else "scoped-event-key-capability/"
             ),
             headers={
@@ -85,12 +89,12 @@ def _scoped_keys_available(project, *, project_scopes=False):
                 body.extend(chunk)
             private_available = json.loads(body) == {
                 "available": True, "project": str(project.pk),
-                "protocol": "whrks-v2" if project_scopes else _PROTOCOL,
+                "protocol": ("whrks-v3" if resource_scopes else "whrks-v2"
+                             if project_scopes else _PROTOCOL),
             }
-        return private_available and (
-            public_scoped_event_edge_available(project_scopes=True) if project_scopes
-            else public_scoped_event_edge_available()
-        )
+        return private_available and public_scoped_event_edge_available(
+            project_scopes=project_scopes, resource_scopes=resource_scopes,
+        ) and (not resource_scopes or public_resource_edge_available())
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
         return False
 
@@ -103,12 +107,32 @@ def scoped_project_keys_available(project):
     return _scoped_keys_available(project, project_scopes=True)
 
 
+def public_resource_edge_available():
+    try:
+        with _client.stream(
+            "GET", "https://api-dev.hookstride.com/control/v2/project-api/capability/",
+        ) as response:
+            return (
+                response.status_code == 200 and response.headers.get(
+                    "X-Hookstride-Scoped-Resource-Keys",
+                ) == "whrks-v3"
+            )
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+def scoped_resource_keys_available(project):
+    return _scoped_keys_available(project, project_scopes=True, resource_scopes=True)
+
+
 def requested_scopes_available(project, scopes):
     if not issuable_project_scopes(scopes):
         return False
     if issuable_event_scopes(scopes):
         return scoped_event_keys_available(project)
-    return scoped_project_keys_available(project)
+    if issuable_v2_scopes(scopes):
+        return scoped_project_keys_available(project)
+    return scoped_resource_keys_available(project)
 
 
 def require_scoped_event_keys(project, scopes):

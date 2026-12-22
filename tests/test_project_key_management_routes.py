@@ -1,21 +1,26 @@
 """Dedicated project-key resource routes exercise real authentication and tenant binding."""
 
+from base64 import b64encode
 from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.alerts.models import FailureAlertPreference
 from apps.controlplane.models import AccountMembership, ControlToken
+from apps.ingress.models import EventRoute, IncomingSource
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, generate_api_key_material
 
 
-@override_settings(WEBHOOK_INGRESS_ENABLED=True)
+@override_settings(
+    WEBHOOK_INGRESS_ENABLED=True,
+    WEBHOOK_INGRESS_ENCRYPTION_KEY=b64encode(b'r' * 32).decode(),
+)
 class ProjectKeyManagementRoutesTests(TestCase):
     def setUp(self):
         self.account = Account.objects.create(name="Owner", slug="resource-owner")
@@ -34,29 +39,7 @@ class ProjectKeyManagementRoutesTests(TestCase):
         )
         self.root = f"/control/v2/project-api/{self.project.pk}/"
         self.client = APIClient()
-        if connection.vendor == "sqlite":
-            with connection.cursor() as cursor:
-                cursor.execute("PRAGMA ignore_check_constraints = ON")
-            self.addCleanup(self._restore_sqlite_constraints)
-        elif connection.vendor == "postgresql":
-            with connection.cursor() as cursor:
-                cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
-                cursor.execute(
-                    "ALTER TABLE webhooks_apikey DROP CONSTRAINT IF EXISTS "
-                    "wh_api_key_event_scopes_only"
-                )
-        else:
-            self.skipTest("Resource admission fixture requires PostgreSQL or SQLite")
-
-    @staticmethod
-    def _restore_sqlite_constraints():
-        with connection.cursor() as cursor:
-            cursor.execute("PRAGMA ignore_check_constraints = OFF")
-
     def key(self, scope):
-        # Route foundation runs before these grants are issuable. On PostgreSQL
-        # the test transaction rolls back this temporary DDL automatically;
-        # SQLite's test connection restores constraint checking immediately.
         scopes = [scope] if scope else None
         raw, prefix, digest = generate_api_key_material(scoped=scopes is not None)
         key = APIKey.objects.create(
@@ -72,6 +55,7 @@ class ProjectKeyManagementRoutesTests(TestCase):
             ("destinations", "destinations:read"), ("sources", "sources:read"),
             ("routes", "routes:read"), ("bindings", "routes:read"),
             ("alerts", "alerts:read"), ("usage", "usage:read"),
+            ("source-metrics", "metrics:read"),
         ):
             with self.subTest(resource=resource):
                 self.key("events:read")
@@ -103,7 +87,10 @@ class ProjectKeyManagementRoutesTests(TestCase):
         self.endpoint.refresh_from_db()
         self.assertEqual(self.endpoint.name, "Renamed")
         self.assertEqual(set(response.data), {"id", "updated"})
-        with patch("apps.api_keys.project_views.require_reachable_destination"):
+        with patch("apps.api_keys.project_views.require_reachable_destination"), patch(
+            "apps.webhooks.security.socket.getaddrinfo",
+            return_value=[(0, 0, 0, "", ("93.184.216.34", 443))],
+        ):
             response = self.client.post(
                 self.root + "destinations/",
                 {"name": "Created", "url": "https://example.com/hook"}, format="json",
@@ -166,3 +153,73 @@ class ProjectKeyManagementRoutesTests(TestCase):
         key = self.key("usage:read")
         key.revoke()
         self.assertEqual(self.client.get(self.root + "usage/").status_code, 401)
+
+
+    def test_database_rejects_unknown_duplicate_unsorted_or_empty_grants(self):
+        for grants in ([], ["*"], ["secrets:rotate"], ["usage:read", "usage:read"],
+                       ["usage:read", "alerts:read"], ["alerts:read", None]):
+            with self.subTest(grants=grants):
+                raw, prefix, digest = generate_api_key_material(scoped=True)
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    APIKey.objects.create(
+                        project=self.project, name="Invalid", prefix=prefix, key_hash=digest,
+                        last_four=raw[-4:], scopes=grants,
+                        expires_at=timezone.now() + timedelta(hours=1),
+                    )
+        self.key("alerts:read")
+        self.assertEqual(self.client.get(self.root + "alerts/").status_code, 200)
+
+
+    def test_managed_source_and_route_mutations_use_real_scoped_records(self):
+        with patch("apps.api_keys.project_views.shopify_ingest_origin",
+                   return_value="https://api-dev.hookstride.com"), patch(
+                       "apps.ingress.control_api.shopify_ingest_origin",
+                       return_value="https://api-dev.hookstride.com",
+                   ):
+            self.key("sources:write")
+            created = self.client.post(self.root + "sources/", {
+                "provider": "custom", "name": "Managed", "routing": "rules",
+            }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        source = IncomingSource.objects.get(pk=created.data["id"], project=self.project)
+        self.assertTrue(source.uses_go)
+        source_url = self.root + f"sources/{source.pk}/"
+        self.assertEqual(self.client.patch(
+            source_url, {"name": "Renamed"}, format="json",
+        ).status_code, 200)
+        self.key("sources:read")
+        records = self.client.get(self.root + "sources/")
+        self.assertEqual(records.status_code, 200)
+        self.assertNotIn("signing_secret", str(records.data))
+        self.key("routes:write")
+        route_data = {"source": str(source.pk), "endpoint": str(self.endpoint.pk),
+                      "event_pattern": "*", "conditions": {}}
+        with patch("apps.ingress.route_lifecycle.uses_go_history", return_value=True), patch(
+            "apps.ingress.source_lifecycle._observe", return_value=("active", False),
+        ):
+            self.assertEqual(self.client.post(
+                self.root + "routes/", {**route_data, "endpoint": str(self.foreign.pk)},
+                format="json",
+            ).status_code, 404)
+            result = self.client.post(self.root + "routes/", route_data, format="json")
+            self.assertEqual(result.status_code, 201, result.data)
+            self.assertTrue(EventRoute.objects.filter(
+                pk=result.data["id"], source__project=self.project,
+                endpoint__project=self.project,
+            ).exists())
+            route_url = self.root + f"routes/{result.data['id']}/"
+            edited = self.client.patch(route_url, {
+                "expected_revision": result.data["publication"]["revision"],
+                "event_pattern": "order.*", "conditions": {}, "is_active": True,
+            }, format="json")
+            self.assertIn(edited.status_code, (200, 202), edited.data)
+            # Write grants acknowledge an operation and its revision, but do
+            # not disclose a read-only resource representation.
+            self.assertNotIn("route", edited.data)
+            self.assertEqual(edited.data["id"], result.data["id"])
+            self.assertEqual(self.client.get(self.root + "routes/").status_code, 403)
+        self.key("routes:read")
+        routes = self.client.get(self.root + "routes/")
+        self.assertEqual(routes.status_code, 200)
+        self.assertEqual(routes.data["routes"][0]["event_pattern"], "order.*")
+        self.assertEqual(self.client.patch(route_url, {}, format="json").status_code, 403)

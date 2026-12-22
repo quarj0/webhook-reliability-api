@@ -2,11 +2,11 @@
 
 from rest_framework.exceptions import PermissionDenied
 
-SCOPE_CATALOG_VERSION = 1
+SCOPE_CATALOG_VERSION = 2
 SCOPE_DESCRIPTIONS = {
     "events:write": "Submit outgoing events and fan-out deliveries.",
-    "events:read": "Read event and inbound-message history.",
-    "events:replay": "Replay or redispatch eligible events.",
+    "events:read": "Read event and delivery history.",
+    "events:replay": "Replay eligible events.",
     "destinations:read": "Read destination configuration.",
     "destinations:write": "Create or update destination configuration.",
     "sources:read": "Read incoming source configuration.",
@@ -60,6 +60,7 @@ DJANGO_ROUTE_SCOPES = {
     "project-key-binding": {"DELETE": "routes:write"},
     "project-key-alerts": {"GET": "alerts:read", "PUT": "alerts:write"},
     "project-key-usage": {"GET": "usage:read"},
+    "project-key-source-metrics": {"GET": "metrics:read"},
 
     "project-detail": {"GET": "usage:read"},
     "usage": {"GET": "usage:read"},
@@ -126,24 +127,34 @@ def require_django_key_scope(scopes, *, route_name, method):
 
 ISSUABLE_EVENT_SCOPES = frozenset({"events:read", "events:write"})
 ISSUABLE_PROJECT_SCOPES_V2 = ISSUABLE_EVENT_SCOPES | {"events:replay", "metrics:read"}
+ISSUABLE_PROJECT_SCOPES_V3 = frozenset(SCOPE_DESCRIPTIONS)
+OWNER_ONLY_PROJECT_SCOPES = frozenset({"alerts:read", "alerts:write"})
 
 
 def issuable_event_scopes(scopes):
     return valid_explicit_scopes(scopes) and set(scopes) <= ISSUABLE_EVENT_SCOPES
 
 
-def issuable_project_scopes(scopes):
+def issuable_v2_scopes(scopes):
     return valid_explicit_scopes(scopes) and set(scopes) <= ISSUABLE_PROJECT_SCOPES_V2
 
 
-def scope_catalog(*, scoped_events_available=False, scoped_project_available=False):
+def issuable_project_scopes(scopes):
+    return valid_explicit_scopes(scopes) and set(scopes) <= ISSUABLE_PROJECT_SCOPES_V3
+
+
+def scope_catalog(*, scoped_events_available=False, scoped_project_available=False,
+                  scoped_resources_available=False, owner=False):
     django_supported = {
         scope for methods in DJANGO_ROUTE_SCOPES.values() for scope in methods.values()
     }
     available = (
-        ISSUABLE_PROJECT_SCOPES_V2 if scoped_project_available
+        ISSUABLE_PROJECT_SCOPES_V3 if scoped_resources_available
+        else ISSUABLE_PROJECT_SCOPES_V2 if scoped_project_available
         else ISSUABLE_EVENT_SCOPES if scoped_events_available else frozenset()
     )
+    if not owner:
+        available = available - OWNER_ONLY_PROJECT_SCOPES
     return {
         "version": SCOPE_CATALOG_VERSION,
         "scoped_issuance_available": bool(available),

@@ -5,6 +5,8 @@ from django.urls import path
 from . import project_views as views
 
 urlpatterns = [
+    path("capability/", views.ProjectKeyResourceCapabilityView.as_view(),
+         name="project-key-resource-capability"),
     path(
         "<uuid:project_id>/destinations/",
         views.ProjectKeyDestinationsView.as_view(),
@@ -54,6 +56,10 @@ urlpatterns = [
         "<uuid:project_id>/alerts/",
         views.ProjectKeyAlertsView.as_view(),
         name="project-key-alerts",
+    ),
+    path(
+        "<uuid:project_id>/source-metrics/",
+        views.ProjectKeySourceMetricsView.as_view(), name="project-key-source-metrics",
     ),
     path(
         "<uuid:project_id>/usage/",

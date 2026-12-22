@@ -29,6 +29,7 @@ The dedicated path prefix is `/control/v2/project-api/{project_id}/`.
 | GET | alerts/ | alerts:read |
 | PUT | alerts/ | alerts:write |
 | GET | usage/ | usage:read |
+| GET | source-metrics/ | metrics:read |
 
 All existing project, workspace, plan, runtime and lifecycle restrictions
 continue to apply. Destination writes manage HTTP destinations only; creating
@@ -42,7 +43,18 @@ cannot create/change recipients, opt into paid notification purchases, or
 impersonate an account. Historical v1 resource routes are not a fallback for
 explicit management grants.
 
-**Rollout fence:** this route foundation does not extend credential issuance.
-The existing narrow scoped-key catalog remains authoritative until the
-database scope constraint, Go projection, capability protocol and issuance
-policy have been extended and independently verified.
+**Rollout fence:** issuance of all 13 normal project scopes requires the v3
+validated database guard, current Go publication generation, public Go
+capability header and dedicated Django v2 public edge receipt. Until then the
+API catalog reports only the verified earlier subsets. Only workspace owners
+may issue, extend or rotate alerts grants. No workspace allowlist is used.
+
+## Rollback safety
+
+The v3 publisher preserves the distinct scoped credential digest and exact sorted
+grants. A downgrade to a publisher that predates resource-scope projection
+cannot silently treat such keys as legacy full-access keys. Before downgrading,
+revoke resource-scope keys and wait for the revocation projection to complete.
+The reverse Django migration deliberately refuses surviving incompatible grant
+sets rather than broadening their permissions; after revocation, remove expired
+or revoked incompatible rows according to the ordinary retention policy.
