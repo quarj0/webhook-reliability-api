@@ -140,22 +140,42 @@ class ReceiverDispositionAPITests(TestCase):
         self.assertEqual(self.client.post(self.url, reused, format="json").status_code, 409)
 
 
-@pytest.mark.django_db(transaction=True)
-def test_publisher_rechecks_role_and_reconciles_real_commit(go_intake):  # noqa: F811
+@pytest.fixture
+def target_with_receiver_handoff(go_intake):  # noqa: F811
     _, dsn = go_intake
+    with psycopg.connect(dsn, autocommit=True) as target, target.cursor() as cursor:
+        # The shared ordinary fixture does not normally have this operator
+        # bootstrap field. Restore that schema even if this test fails.
+        exists = cursor.execute(
+            """SELECT EXISTS(SELECT FROM pg_attribute
+                WHERE attrelid='hookstride_data.projects'::regclass
+                  AND attname='delivery_authority_handoff_epoch' AND NOT attisdropped)"""
+        ).fetchone()[0]
+        if not exists:
+            cursor.execute(
+                "ALTER TABLE hookstride_data.projects ADD COLUMN "
+                "delivery_authority_handoff_epoch uuid"
+            )
+        try:
+            yield target
+        finally:
+            if not exists:
+                cursor.execute(
+                    "ALTER TABLE hookstride_data.projects DROP COLUMN "
+                    "delivery_authority_handoff_epoch"
+                )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_publisher_rechecks_role_and_reconciles_real_commit(target_with_receiver_handoff):
+    target = target_with_receiver_handoff
     project, endpoint, member, token, client = setup_disposition()
     workspace = project.account_id
     handoff = project.django_admission_epoch
     eligible, revoked = uuid4(), uuid4()
     current_digest = destination_receiver_fingerprint(endpoint)
     p, d = project.pk, endpoint.pk
-    with psycopg.connect(dsn, autocommit=True) as target, target.cursor() as cursor:
-        # The test uses the exact Go schema and a disposable owner. Minimal
-        # handoff fields are otherwise installed by the operator bootstrap.
-        cursor.execute(
-            "ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS "
-            "delivery_authority_handoff_epoch uuid"
-        )
+    with target.cursor() as cursor:
         cursor.execute(
             """INSERT INTO hookstride_data.projects
                    (id,active,config_expires_at,delivery_authority_handoff_epoch)
