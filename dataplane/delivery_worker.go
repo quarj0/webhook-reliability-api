@@ -33,6 +33,7 @@ type deliveryWorker struct {
 	circuit                 bool
 	limitDestination        bool
 	adaptiveDestination     bool
+	managedDispatchPolicy   bool
 	commissioned            bool
 	networkIsolationChecked bool
 	commissionedReplay      bool
@@ -85,7 +86,7 @@ func (w deliveryWorker) runClaims(ctx context.Context, concurrency int, claim fu
 func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	started := time.Now()
 	claimCtx, cancelClaim := context.WithTimeout(ctx, deliveryDBTimeout)
-	job, err := w.store.claimDeliveryWithAdaptiveLimits(claimCtx, w.target.scope, deliveryLease, w.circuit, w.limitDestination, w.adaptiveDestination)
+	job, err := w.store.claimWithDispatchPolicy(claimCtx, w.target.scope, deliveryLease, w.circuit, w.limitDestination, w.adaptiveDestination, w.managedDispatchPolicy)
 	cancelClaim()
 	claimElapsed := time.Since(started)
 	if err != nil {
@@ -107,7 +108,14 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	var result deliveryResult
 	var permit *circuitPermit
 	allowed := true
-	if w.limitDestination || w.adaptiveDestination {
+	var managedDenial managedDispatch
+	if w.managedDispatchPolicy {
+		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
+		managedDenial, err = w.store.reserveManagedDispatch(gateCtx, w.target.scope.project, *job)
+		cancelGate()
+		permit = managedDenial.circuit
+		allowed = permit != nil
+	} else if w.limitDestination || w.adaptiveDestination {
 		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
 		if w.adaptiveDestination {
 			allowed, err = w.store.acquireAdaptivePermit(gateCtx, w.target.scope.project, *job)
@@ -118,13 +126,15 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 		}
 		cancelGate()
 	}
-	if err == nil && allowed && w.circuit {
+	if err == nil && allowed && w.circuit && !w.managedDispatchPolicy {
 		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
 		permit, err = w.store.acquireCircuit(gateCtx, w.target.scope.project, *job)
 		cancelGate()
 	}
 	if err == nil {
-		if !allowed {
+		if !allowed && w.managedDispatchPolicy {
+			result = deliveryResult{outcome: "deferred", failureType: managedDenial.reason, retryDelay: managedDenial.delay + 17*time.Millisecond}
+		} else if !allowed {
 			result = deliveryResult{outcome: "deferred", failureType: "destination_concurrency", retryDelay: deliveryPollInterval}
 		} else if w.circuit && permit == nil {
 			result = deliveryResult{outcome: "deferred", failureType: "circuit_open", retryDelay: circuitCooldown}
@@ -134,7 +144,7 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 		}
 	}
 	result.destinationPermit = w.limitDestination && allowed
-	result.adaptivePermit = w.adaptiveDestination && allowed
+	result.adaptivePermit = (w.adaptiveDestination || w.managedDispatchPolicy) && allowed
 	result.terminalNotice = w.terminalNotices
 	result.commissionedReplay = w.commissionedReplay
 	result.commissioned = w.commissioned

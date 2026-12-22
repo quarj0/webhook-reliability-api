@@ -64,10 +64,13 @@ CREATE ROLE hookstride_go_fleet_legacy LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
 CREATE ROLE hookstride_go_fleet_publisher LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
     NOINHERIT NOREPLICATION NOBYPASSRLS;
 GRANT USAGE ON SCHEMA hookstride_data TO hookstride_go_fleet_worker;
+GRANT EXECUTE ON FUNCTION hookstride_data.lock_destination_dispatch_authority(uuid)
+    TO hookstride_go_fleet_worker;
 GRANT EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid)
     TO hookstride_go_fleet_worker;
 GRANT SELECT ON hookstride_data.projects, hookstride_data.destinations,
     hookstride_data.destination_delivery, hookstride_data.delivery_outbox,
+    hookstride_data.destination_delivery_policies,
     hookstride_data.events TO hookstride_go_fleet_worker;
 GRANT UPDATE (lease_token, available_at, payload_contract_snapshot, completed_attempts),
     DELETE ON hookstride_data.delivery_outbox TO hookstride_go_fleet_worker;

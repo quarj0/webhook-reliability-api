@@ -24,6 +24,7 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-delivery-payload-preview",
         "control-delivery-security",
         "control-destination-delivery",
+        "control-v2-destination-dispatch-policy",
         "control-destination-detail",
         "control-destination-go-test",
         "control-destination-list",

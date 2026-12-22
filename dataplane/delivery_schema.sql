@@ -202,3 +202,85 @@ CREATE INDEX IF NOT EXISTS events_auto_replay_candidate_idx
     WHERE recovery_replayed_at IS NULL AND recovery_failed_at IS NOT NULL AND status='failed';
 CREATE INDEX IF NOT EXISTS events_project_replayed_from_idx
     ON hookstride_data.events(project_id,replayed_from) WHERE replayed_from IS NOT NULL;
+
+-- Customer settings are published separately from the mutable operational row.
+-- No backfill: destinations without a policy inherit the default protections.
+CREATE TABLE IF NOT EXISTS hookstride_data.destination_delivery_policies (
+    project_id uuid NOT NULL,
+    destination_id uuid NOT NULL,
+    handoff_epoch uuid NOT NULL,
+    revision bigint NOT NULL CHECK (revision > 0),
+    mode text,
+    max_concurrency integer,
+    requests integer,
+    period_seconds integer,
+    burst integer,
+    applied_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(project_id,destination_id),
+    FOREIGN KEY(project_id,destination_id)
+        REFERENCES hookstride_data.destinations(project_id,id) ON DELETE CASCADE,
+    CHECK ((mode IS NULL AND max_concurrency IS NULL) OR
+           (mode IS NOT NULL AND mode IN ('fixed','adaptive') AND
+            max_concurrency IS NOT NULL AND max_concurrency BETWEEN 1 AND 8)),
+    CHECK ((requests IS NULL AND period_seconds IS NULL AND burst IS NULL) OR
+           (requests IS NOT NULL AND period_seconds IS NOT NULL AND burst IS NOT NULL AND
+            period_seconds IN (1,60) AND requests BETWEEN 1 AND period_seconds * 1000 AND
+            burst BETWEEN 1 AND LEAST(8, requests)))
+);
+ALTER TABLE hookstride_data.destination_dispatch_limits
+    ADD COLUMN IF NOT EXISTS next_send_at timestamptz,
+    ADD COLUMN IF NOT EXISTS rate_interval_us bigint,
+    ADD COLUMN IF NOT EXISTS policy_revision bigint NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS policy_handoff uuid;
+
+-- Fail closed on an old binary after publishing a custom policy. Ordinary
+-- inherited queues are compatible. This guards only new claims, not finishing
+-- or releasing existing work or any ingestion/quota transaction.
+CREATE OR REPLACE FUNCTION hookstride_data.check_dispatch_policy_claim_version()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog
+AS $dispatch$
+BEGIN
+    IF NEW.lease_token IS NOT NULL
+       AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
+       AND COALESCE(current_setting('hookstride.dispatch_policy_contract', true), '') <> '1'
+       AND EXISTS (
+          SELECT 1 FROM hookstride_data.destination_delivery_policies pol
+          WHERE (pol.project_id,pol.destination_id)=(OLD.scope_project,OLD.scope_destination)
+            AND (pol.mode IS NOT NULL OR pol.requests IS NOT NULL)
+       ) THEN
+        RAISE EXCEPTION 'Delivery policy requires a compatible worker' USING ERRCODE='55000';
+    END IF;
+    RETURN NEW;
+END;
+$dispatch$;
+REVOKE ALL ON FUNCTION hookstride_data.check_dispatch_policy_claim_version() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER outbox_dispatch_policy_claim_version
+BEFORE UPDATE OF lease_token ON hookstride_data.delivery_outbox
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_dispatch_policy_claim_version();
+
+-- Restricted delivery workers already need the project authority lock for
+-- normal claim mutation triggers. Take the same lock before a policy read
+-- without granting write privileges on projects or delivery policy records.
+CREATE OR REPLACE FUNCTION hookstride_data.lock_destination_dispatch_authority(scoped_project uuid)
+RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog
+AS $dispatch$
+DECLARE
+    election uuid;
+BEGIN
+    SELECT p.delivery_authority_handoff_epoch INTO election
+    FROM hookstride_data.projects p
+    WHERE p.id=scoped_project AND p.active AND p.environment='production'
+      AND p.config_expires_at>clock_timestamp() AND p.delivery_authority_handoff_epoch IS NOT NULL
+      AND ((p.delivery_authority_login=session_user::regrole::oid
+            AND current_setting('hookstride.delivery_epoch', true)=p.delivery_authority_epoch::text)
+           OR session_user::regrole::oid=(
+               SELECT relowner FROM pg_class WHERE oid='hookstride_data.delivery_outbox'::regclass))
+    FOR SHARE;
+    RETURN election;
+END;
+$dispatch$;
+REVOKE ALL ON FUNCTION hookstride_data.lock_destination_dispatch_authority(uuid) FROM PUBLIC;

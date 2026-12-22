@@ -34,7 +34,12 @@ from apps.billing.workspace_entitlements import (
     workspace_project_allowance,
 )
 from apps.controlplane.go_dashboard_replay_key import publish_dashboard_replay_key
-from apps.controlplane.go_delivery_sync import sync_destination_delivery
+from apps.controlplane.go_delivery_sync import (
+    read_dispatch_projection_receipts,
+    record_dispatch_projection_receipts,
+    sync_destination_delivery,
+    sync_destination_dispatch_policies,
+)
 from apps.controlplane.go_history_key import (
     fleet_history_token,
     history_key_digest,
@@ -488,6 +493,7 @@ def _polling_snapshot_unchanged(cursor, allocation, project_id, epoch, destinati
 def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
              delivery_key, inbound_key, *, initial, polling_publisher=None, additions=()):
     polling_projections = []
+    dispatch_receipts = []
     workspace_id = allocation.workspace_id
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
@@ -592,6 +598,9 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 )
                 sync_api_keys(cursor, project_id, config.keys, key_scopes=config.key_scopes)
                 sync_destinations(cursor, project_id, config.destinations)
+                sync_destination_dispatch_policies(
+                    cursor, project_id, epoch, config.dispatch_policies,
+                )
                 # Ordinary publication may expire a required config but
                 # it must never overwrite it or refresh its TLS credentials.
                 mtls_enabled = (
@@ -618,6 +627,13 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 ):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
                 mark_scoped_event_key_projection(cursor, project_id)
+                dispatch_receipts.extend(read_dispatch_projection_receipts(
+                    cursor, project_id, epoch, config.dispatch_policies,
+                ))
+
+    # A Django receipt is written only after the exact scoped Go commit.
+    # If acknowledgement fails, the next idempotent projection repairs it.
+    record_dispatch_projection_receipts(dispatch_receipts)
 
     # The privileged fleet commit is complete before the restricted publisher
     # connects. Its exact generation gate rejects superseded snapshots. The
