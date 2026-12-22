@@ -113,6 +113,7 @@ class UsdQuoteView(SandboxBillingView):
             "settlement_currency": "GHS",
             "rates_attribution_url": FX_ATTRIBUTION_URL,
             "auto_renew": False,
+            "test_mode": True,
         })
 
     @extend_schema(request=QuoteSerializer, responses={201: dict, 503: dict})
@@ -154,6 +155,7 @@ class UsdQuoteView(SandboxBillingView):
             "currency": settlement.currency,
             "expires_at": expiry,
             "rates_attribution_url": FX_ATTRIBUTION_URL,
+            "test_mode": True,
         }, status=201)
 
 
