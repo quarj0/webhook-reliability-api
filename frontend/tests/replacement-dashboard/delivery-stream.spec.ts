@@ -136,7 +136,10 @@ test('a direct retained query denial clears an open drawer while the stream is p
   // or fresh session bootstrap can signal the denial in this paused fixture.
   await page.getByPlaceholder(/Search event IDs, types, destination, idempotency or HTTP status/).fill('invoice.denied',{force:true});
   await request;
-  await expect(page.getByText('Live access expired or unavailable.',{exact:true})).toBeVisible();
+  // The shared primary-resource gate hides the denied Inspector section and
+  // presents the visible retry status instead; assert both states and no data.
+  await expect(page.getByRole('status').filter({hasText:'Project data is temporarily unavailable.'})).toBeVisible();
+  await expect(page.getByText('Live access expired or unavailable.',{exact:true})).toHaveCount(1);
   await expect(page.getByText('{"fixture":"private"}',{exact:true})).toHaveCount(0);
   await expect(page.getByText(event,{exact:true})).toHaveCount(0);
 });
