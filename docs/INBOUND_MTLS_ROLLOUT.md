@@ -137,3 +137,52 @@ prepare a public client leaf, one-time token, worker/receiver configuration
 and exact stage command; verify accepted signed test event, missing/wrong
 certificate and token denial, foreign project denial, revocation and no
 ordinary ingress regression. Never enable this profile on the main release.
+
+
+### Non-event public edge acceptance
+
+After (and only after) the approved dedicated DNS, TCP passthrough, actual
+server certificate, client trust roots and restricted database roles are
+installed, run the following from an independent TLS client. Use a disposable
+dev Enterprise fixture with a projected active credential, a second valid leaf
+from the **same trusted CA** which is not bound to that token, and a leaf signed
+by an unrelated, deliberately untrusted test CA. Do not use customer certificates
+or tokens. Keep all private key and token files mode 0600 and never place them in
+a command argument, repository, build artifact or log.
+
+```sh
+python scripts/ops/mtls_staging_edge_probe.py --confirm-disposable-dev \
+  --token-file /private/dev-fixture/token \
+  --correct-cert /private/dev-fixture/client.pem \
+  --correct-key /private/dev-fixture/client.key \
+  --trusted-wrong-cert /private/dev-fixture/wrong.pem \
+  --trusted-wrong-key /private/dev-fixture/wrong.key \
+  --untrusted-cert /private/dev-fixture/untrusted.pem \
+  --untrusted-key /private/dev-fixture/untrusted.key
+```
+
+The host and request path are fixed to the dedicated dev edge. The client
+verifies the server DNS identity using its normal TLS trust roots. It requires
+the exact Go JSON parser denial for an authenticated malformed request, the
+exact API-key authorization denial for a wrong token or a separately trusted
+but unbound certificate, actual TLS client-certificate handshake denials for
+untrusted and missing certificates, and an unaffected ordinary dev Go health
+endpoint. It leaves event intake/dispatch untouched (the attempted request
+cannot parse), does not alter configuration or enable any flag, and does not
+persist evidence or print secrets. Admission checks may make a bounded rate
+counter observation. Network errors, generic HTTP failures or invalid server
+identity are not positive client-certificate denial evidence.
+
+A successful probe demonstrates the prepared edge and fixture binding, **not**
+end-to-end accepted delivery or customer-facing runtime readiness. Separately
+submit and verify an authorized signed disposable event and replay/idempotency
+behavior, check cross-project denial, rotate a second credential, revoke the
+first and verify that the old pair—including a reused TLS connection—is
+rejected after the bounded projection window. For outbound, use the existing
+filtered CONNECT topology and a disposable receiver with independent strict
+client CA and server/DNS trust, verifying both signing protocols, certificate
+replacement/expiry/revocation and no HTTP request body when TLS authentication
+fails. A matching HTTP success alone is not proof of mutual authentication.
+Until the live edge and authoritative generation/readback are separately
+verified, continue to report preparation only. This procedure grants no
+workspace commercial entitlement and introduces no workspace rollout allowlist.
