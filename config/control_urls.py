@@ -13,6 +13,7 @@ def control_urlpatterns():
             "control/v1/",
             include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
         ))
+    from apps.alerts.incident_api import ProjectIncidentAlertRuleView
     from apps.ingress.control_api import IncomingBindingDetailView, IncomingRegistrationRotateView
     from apps.ingress.registration import V2RegisterReferenceView
 
@@ -29,6 +30,15 @@ def control_urlpatterns():
         "control/v2/projects/<uuid:project_id>/incoming/bindings/<uuid:binding_id>/",
         IncomingBindingDetailView.as_view(),
         name="control-v2-incoming-binding-detail",
+    ))
+    routes.append(path(
+        "control/v2/projects/<uuid:project_id>/destinations/<uuid:destination_id>/incident-alert-rules/",
+        ProjectIncidentAlertRuleView.as_view(), name="control-project-incident-alert-rules",
+    ))
+    routes.append(path(
+        "control/v2/projects/<uuid:project_id>/destinations/<uuid:destination_id>/"
+        "incident-alert-rules/<str:kind>/",
+        ProjectIncidentAlertRuleView.as_view(), name="control-project-incident-alert-rule",
     ))
     routes.append(path("control/v2/project-api/", include("apps.api_keys.project_urls")))
     routes.append(path("control/v2/", include("apps.destinations.polling_urls")))
