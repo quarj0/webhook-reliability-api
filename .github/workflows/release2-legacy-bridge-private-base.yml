@@ -19,7 +19,10 @@ jobs:
       RECIPE_REV: 7664b0fde995856835c5ee3c2163a901cccc5b3d
       PLATFORM: linux/amd64
       BASE: ghcr.io/quarj0/hookstride-production-django@sha256:8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d
-      SERVING_CONFIG: sha256:8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d
+      SERVING_IMAGE_ID: sha256:8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d
+      SERVING_DRIVER_TYPE: io.containerd.snapshotter.v1
+      SERVING_DIFF_IDS_SHA256: 417c562df8535efc0371d4c0312072c741d554be93a2d66de311ac72e05022b3
+      REGISTRY_CONFIG: sha256:e93c973377c3d9dd0a0ec1838a0081b60ec4db7b657ba04647073381d5468626
       RECIPE_HASH: 4dfb2f874585553cb295812b77217cc6962c0450465c2d8f09f87ae8a25d660a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -38,13 +41,81 @@ jobs:
           printf '%s' "$PACKAGE_READ_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
           unset PACKAGE_READ_TOKEN
           docker pull --platform "$PLATFORM" "$BASE" >/dev/null
-          observed=$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$BASE")
-          printf 'Registry-derived image config/platform/revision: %q\n' "$observed"
-          if [[ "$observed" != "$SERVING_CONFIG $PLATFORM $LEGACY" ]]; then
-            docker buildx imagetools inspect --raw "$BASE" | jq -c '{mediaType, config_digest: .config.digest, manifests: [.manifests[]? | {digest, platform: .platform}]}' || true
-            echo 'BLOCKED: Registry-derived image identity differs from the reported serving Docker identity.'
-            exit 1
-          fi
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          docker buildx imagetools inspect --raw "$BASE" > "$work/base.manifest.json"
+          docker image save -o "$work/base.tar" "$BASE"
+          python3 -B -P - "$work" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import tarfile
+
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          def sha256(raw):
+              return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+          work = Path(sys.argv[1])
+          ref = os.environ["BASE"]
+          registry_config = os.environ["REGISTRY_CONFIG"]
+          expected_manifest = ref.rsplit("@", 1)[1]
+          raw = (work / "base.manifest.json").read_bytes()
+          require(len(raw) <= 1 << 20, "Oversized raw image manifest")
+          if raw.endswith(b"\n") and sha256(raw) != expected_manifest:
+              # Some display wrappers append a newline. Accept only if the exact
+              # preceding bytes hash to the already approved descriptor.
+              raw = raw[:-1]
+          require(sha256(raw) == expected_manifest, "Raw registry manifest digest mismatch")
+          doc = json.loads(raw)
+          require(doc.get("mediaType") == "application/vnd.docker.distribution.manifest.v2+json"
+                  and doc.get("schemaVersion") == 2 and "manifests" not in doc,
+                  "Require the exact single-platform Docker v2 manifest")
+          require(doc.get("config", {}).get("digest") == registry_config,
+                  "Registry config descriptor mismatch")
+          with tarfile.open(work / "base.tar", "r:") as archive:
+              saved_manifest = json.load(archive.extractfile("manifest.json"))
+              require(len(saved_manifest) == 1, "Expected one saved platform manifest")
+              config_node = archive.getmember(saved_manifest[0]["Config"])
+              require(config_node.isfile() and 0 < config_node.size <= 1 << 20,
+                      "Unexpected saved image config")
+              config_bytes = archive.extractfile(config_node).read()
+          require(sha256(config_bytes) == registry_config
+                  and len(config_bytes) == doc["config"]["size"],
+                  "Retrieved config did not match the raw registry config descriptor")
+          config = json.loads(config_bytes)
+          platform = config.get("os", "") + "/" + config.get("architecture", "")
+          require(platform == os.environ["PLATFORM"]
+                  and config.get("config", {}).get("Labels", {}).get("org.opencontainers.image.revision") == os.environ["LEGACY"],
+                  "Wrong registry platform or release revision")
+          layers = config["rootfs"]["diff_ids"]
+          require(config["rootfs"]["type"] == "layers"
+                  and isinstance(layers, list) and 0 < len(layers) == len(doc["layers"])
+                  and all(isinstance(layer, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", layer) for layer in layers),
+                  "Malformed config layer order")
+          inspect = json.loads(subprocess.check_output(["docker", "image", "inspect", ref]))[0]
+          require(inspect["Id"] == registry_config and inspect["RootFS"]["Layers"] == layers
+                  and ref in (inspect.get("RepoDigests") or []),
+                  "Hosted classic Docker image evidence mismatched verified raw config")
+          ordered_hash = sha256((json.dumps(layers, separators=(",", ":")) + "\n").encode())
+          print(json.dumps({"image_manifest_digest": expected_manifest,
+                            "registry_platform_config_id": registry_config,
+                            "platform": platform,
+                            "ordered_diff_ids_sha256": ordered_hash.removeprefix("sha256:"),
+                            "layer_count": len(layers)}, sort_keys=True))
+          require(os.environ["SERVING_DRIVER_TYPE"] == "io.containerd.snapshotter.v1"
+                  and os.environ["SERVING_IMAGE_ID"] == expected_manifest,
+                  "Serving ID can denote a manifest only for the confirmed containerd image store")
+          require(os.environ["SERVING_DIFF_IDS_SHA256"] == ordered_hash.removeprefix("sha256:"),
+                  "Serving containerd rootfs layer order does not match the exact registry config")
+          print("PASS: Serving manifest identity and hosted platform config independently reconciled")
+          PY
       - name: Build locally and verify the exact overlay without publishing
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/historical-base-registry-read-auth
@@ -81,7 +152,7 @@ jobs:
           base, bridge = inspect(os.environ["BASE"]), inspect(image)
           legacy, revision = os.environ["LEGACY"], os.environ["RECIPE_REV"]
           recipe = os.environ["RECIPE_HASH"]
-          require(base["Id"] == os.environ["SERVING_CONFIG"])
+          require(base["Id"] == os.environ["REGISTRY_CONFIG"])
           require(bridge["Id"] == image and bridge["Id"] != base["Id"])
           require({k: base[k] for k in ("Os", "Architecture")} == {k: bridge[k] for k in ("Os", "Architecture")})
           require(bridge["RootFS"]["Layers"][:-2] == base["RootFS"]["Layers"])
@@ -130,6 +201,9 @@ jobs:
               "legacy_revision": legacy,
               "base": os.environ["BASE"],
               "base_config_id": base["Id"],
+              "serving_image_id": os.environ["SERVING_IMAGE_ID"],
+              "serving_driver_type": os.environ["SERVING_DRIVER_TYPE"],
+              "serving_ordered_diff_ids_sha256": os.environ["SERVING_DIFF_IDS_SHA256"],
               "bridge_config_id": image,
               "recipe_revision": revision,
               "recipe_sha256": recipe,
