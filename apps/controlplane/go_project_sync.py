@@ -83,6 +83,7 @@ def read_configuration(
 
 def read_locked_configuration(
     project_id, delivery_key, inbound_key, *, fleet=False, mtls_authority_deadline=None,
+    mtls_runtime_profile=None,
 ):
     """Read within the caller's source transaction; a fleet grant supplies its own quota."""
     project = (
@@ -215,7 +216,7 @@ def read_locked_configuration(
             continue
     mtls = mtls_snapshot(
         project, destinations, required_configs, delivery_key, fleet=fleet,
-        authority_deadline=mtls_authority_deadline,
+        authority_deadline=mtls_authority_deadline, runtime_profile=mtls_runtime_profile,
     )
     inbound, revisions = (
         seal_managed_source_projection(project_id, inbound_key, fleet=fleet)

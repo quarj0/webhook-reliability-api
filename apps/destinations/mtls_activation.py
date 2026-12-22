@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.billing.go_escrow import _lock_target_workspace
 from apps.billing.workspace_entitlements import lock_workspace
+from apps.controlplane.mtls_fleet_profile import verify_mtls_fleet_profile
 from apps.destinations.management.commands.prepare_mtls_staging_runtime import Command
 from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlement
 from apps.destinations.mtls_credentials import receiver_url_digest
@@ -28,20 +29,17 @@ def _short_source_transaction():
             cursor.execute("SET LOCAL statement_timeout = '2s'")
 
 
-def reconcile_workspace_mtls_requests(target, workspace, publisher):
-    """Use only the already verified, pinned dev target in the owner connection.
-
-    This runs after the fleet commit, never in its outer target transaction.
-    The existing preparation transaction commits the Go sticky fence before
-    the source database acknowledges the requirement. Failed/ambiguous
-    attempts leave the request pending; no cancellation or ordinary fallback.
-    """
-    if target.info.dbname != "hookstride_go_staging":
+def reconcile_workspace_mtls_requests(target, workspace, profile):
+    """Read back only a freshly reverified fleet profile after ordinary commit."""
+    current = verify_mtls_fleet_profile(
+        target, expected_target_id=profile.target_id, worker_login=profile.worker_login,
+    )
+    if current != profile:
         return
-    _reconcile_verified_workspace(target, workspace, publisher)
+    _reconcile_verified_workspace(target, workspace, profile.publisher_login, profile=profile)
 
 
-def _reconcile_verified_workspace(target, workspace, publisher):
+def _reconcile_verified_workspace(target, workspace, publisher, *, profile=None):
     now = timezone.now()
     with target.transaction(), target.cursor() as cursor, transaction.atomic(durable=True):
         _lock_target_workspace(cursor, workspace)
@@ -67,16 +65,26 @@ def _reconcile_verified_workspace(target, workspace, publisher):
                         AND a.ingress_writer_login IS NOT NULL
                         AND a.listener_login<>a.ingress_writer_login
                         AND a.listener_login<>a.publisher_login
-                        AND a.ingress_writer_login<>a.publisher_login)
+                        AND a.ingress_writer_login<>a.publisher_login
+                        AND (NOT %s OR (
+                            a.listener_login=to_regrole(%s)::oid
+                            AND a.ingress_writer_login=to_regrole(%s)::oid)))
                 FROM hookstride_data.mtls_runtime_authority a
                 JOIN hookstride_data.projects p ON p.id=a.project_id
                 JOIN hookstride_data.workspace_intake_projects w ON w.project_id=p.id
                 WHERE a.project_id=%s AND a.workspace_id=%s AND w.workspace_id=a.workspace_id
                   AND a.publisher_login=to_regrole(%s)::oid
                   AND a.worker_login=p.delivery_authority_login
+                  AND (%s::text IS NULL OR a.worker_login=to_regrole(%s)::oid)
                   AND a.expires_at>statement_timestamp() AND p.active
                   AND p.environment='production' AND p.config_expires_at>statement_timestamp()
-            """, (project.pk, workspace, publisher))
+            """, (
+                profile is not None, profile.listener_login if profile else None,
+                profile.writer_login if profile else None,
+                project.pk, workspace, publisher,
+                profile.worker_login if profile else None,
+                profile.worker_login if profile else None,
+            ))
             authority = cursor.fetchone()
             outbound = inbound = listener_deadline = None
             listener_hostname = ""
@@ -87,6 +95,7 @@ def _reconcile_verified_workspace(target, workspace, publisher):
                 if inbound:
                     listener_hostname, listener_deadline = _listener_presence(
                         cursor, project, publisher, inbound,
+                        expected_hostname=profile.listener_hostname if profile else "",
                     )
                 ProjectMTLSEntitlement.objects.update_or_create(
                     project=project,
@@ -112,10 +121,13 @@ def _reconcile_verified_workspace(target, workspace, publisher):
                     listener_hostname="", listener_verified_until=None,
                 )
             _record_delivery_projections(cursor, project, contract, outbound, now)
-    _attempt_pending_requests(target, workspace, publisher, now=now)
+    _attempt_pending_requests(
+        target, workspace, publisher, now=now,
+        worker_login=profile.worker_login if profile else None,
+    )
 
 
-def _listener_presence(cursor, project, publisher, authority_deadline):
+def _listener_presence(cursor, project, publisher, authority_deadline, *, expected_hostname=''):
     # A mixed Go schema or old listener must not poison ordinary fleet sync.
     cursor.execute("SELECT to_regclass('hookstride_data.mtls_listener_presence') IS NOT NULL")
     if cursor.fetchone() != (True,):
@@ -128,7 +140,8 @@ def _listener_presence(cursor, project, publisher, authority_deadline):
         WHERE a.project_id=%s AND a.workspace_id=%s AND a.inbound_enabled
           AND a.publisher_login=to_regrole(%s)::oid
           AND a.expires_at>statement_timestamp() AND h.expires_at>statement_timestamp()
-    """, (project.pk, project.account_id, publisher))
+          AND (%s='' OR h.hostname=%s)
+    """, (project.pk, project.account_id, publisher, expected_hostname, expected_hostname))
     row = cursor.fetchone()
     return (row[0], min(authority_deadline, row[1])) if row else ("", None)
 
@@ -170,7 +183,7 @@ def _record_delivery_projections(cursor, project, contract, deadline, now):
             row.save(update_fields=["projection_verified_generation", "projection_verified_until"])
 
 
-def _attempt_pending_requests(target, workspace, publisher, *, now):
+def _attempt_pending_requests(target, workspace, publisher, *, now, worker_login=None):
     pending = EndpointMTLSCredential.objects.filter(
         endpoint__project__account_id=workspace,
         endpoint__project__environment=Project.Environment.PRODUCTION,
@@ -205,7 +218,7 @@ def _attempt_pending_requests(target, workspace, publisher, *, now):
             Command()._prepare(target, publisher, {
                 "workspace": workspace, "project": project, "destination": endpoint,
                 "inbound": False, "requested_generation": generation,
-            })
+            }, worker_login=worker_login)
         except (CommandError, DatabaseError, psycopg.Error):
             # A paused destination may still have outstanding leases or its
             # prerequisite may have changed. Leave the pending fence intact.

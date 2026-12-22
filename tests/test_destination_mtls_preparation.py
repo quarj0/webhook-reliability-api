@@ -294,6 +294,8 @@ class DestinationMTLSPreparationTests(TestCase):
         agreement = self.grant()
         now = timezone.now()
         candidates = []
+        generations = {}
+        expected_worker = "fixture_mtls_worker"
         for index in range(6):
             endpoint = Endpoint.objects.create(
                 project=self.project, name=f"Pending {index}",
@@ -307,18 +309,28 @@ class DestinationMTLSPreparationTests(TestCase):
             credential.activation_requested_at = now + timedelta(seconds=index)
             credential.save(update_fields=["activation_requested_at"])
             candidates.append(endpoint.pk)
+            generations[endpoint.pk] = credential.generation
         attempted = []
-        def unavailable(_command, _target, _publisher, opts):
+        def unavailable(_command, _target, publisher, opts, *, worker_login):
+            self.assertEqual(publisher, "fixture")
+            self.assertEqual(worker_login, expected_worker)
+            self.assertEqual(opts["workspace"], self.account.pk)
+            self.assertEqual(opts["project"], self.project.pk)
+            self.assertEqual(opts["requested_generation"], generations[opts["destination"]])
             attempted.append(opts["destination"])
             raise CommandError("fixture receiver still draining")
         with patch(
             "apps.destinations.mtls_activation.Command._prepare", autospec=True,
             side_effect=unavailable,
         ):
-            _attempt_pending_requests(None, self.account.pk, "fixture", now=timezone.now())
+            _attempt_pending_requests(
+                None, self.account.pk, "fixture", now=timezone.now(), worker_login=expected_worker,
+            )
             self.assertEqual(attempted, candidates[:4])
             attempted.clear()
-            _attempt_pending_requests(None, self.account.pk, "fixture", now=timezone.now())
+            _attempt_pending_requests(
+                None, self.account.pk, "fixture", now=timezone.now(), worker_login=expected_worker,
+            )
             self.assertEqual(attempted[:2], candidates[-2:])
         self.assertEqual(
             EndpointMTLSCredential.objects.filter(
