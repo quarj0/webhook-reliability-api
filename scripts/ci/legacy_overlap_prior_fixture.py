@@ -17,6 +17,7 @@ from apps.controlplane.models import (
 from apps.ingress.models import IncomingSource
 from apps.webhooks.models import Account, Endpoint, Project, UsageMonthly
 
+
 def require_loopback_fixture():
     """Refuse before opening a database connection; do not echo its settings."""
     cfg = connection.settings_dict
