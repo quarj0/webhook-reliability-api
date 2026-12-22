@@ -10,7 +10,7 @@ WITH authorized AS MATERIALIZED (
           SELECT 1 FROM hookstride_data.api_keys project_key
           WHERE project_key.digest = k.digest AND project_key.project_id = p.id
       )))
-      AND (NOT $13::boolean OR EXISTS (
+      AND (NOT ($13::boolean OR $17::boolean) OR EXISTS (
           SELECT 1 FROM hookstride_data.dashboard_read_keys d
           WHERE d.digest = k.digest AND d.project_id = p.id
       ))
@@ -78,10 +78,14 @@ WITH authorized AS MATERIALIZED (
             'next_attempt_at', CASE WHEN e.status = 'pending' AND o.available_at > e.created_at THEN o.available_at END,
             'created_at', e.created_at,
             'delivered_at', CASE WHEN last_attempt.outcome = 'delivered' THEN last_attempt.finished_at END
-        )
+        ) || CASE WHEN $17::boolean AND e.status NOT IN ('expired_for_credits','held_for_credits')
+              AND preview.id IS NOT NULL AND octet_length(preview.payload::text)<=4096
+              THEN jsonb_build_object('payload_preview',preview.payload)
+              ELSE '{}'::jsonb END
         ORDER BY e.created_at DESC, e.id DESC
     ) AS items
     FROM page e
+    LEFT JOIN hookstride_data.events preview ON $17::boolean AND (preview.project_id,preview.id)=(e.project_id,e.id)
     JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
     LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
     LEFT JOIN LATERAL (

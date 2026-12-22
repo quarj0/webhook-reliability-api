@@ -12,7 +12,13 @@ from rest_framework.utils.urls import remove_query_param, replace_query_param
 
 from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
 from apps.ingress.models import IncomingSource
-from apps.webhooks.log_redaction import safe_headers, safe_text, safe_url, safe_value
+from apps.webhooks.log_redaction import (
+    safe_headers,
+    safe_payload_preview,
+    safe_text,
+    safe_url,
+    safe_value,
+)
 from apps.webhooks.models import Endpoint
 
 _client = httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False)
@@ -192,6 +198,9 @@ def _event_summary(event, endpoint):
         "idempotency_key": safe_text(event.get("idempotency_key") or "", limit=255),
         "last_http_status": event.get("last_http_status"),
         "last_receiver_response_ms": event.get("last_receiver_response_ms"),
+        "payload_preview": (safe_payload_preview(event["payload_preview"])
+                            if "payload_preview" in event and event.get("status")
+                            not in {"held_for_credits", "expired_for_credits"} else None),
         "destination_name": safe_text(endpoint.name, limit=120) if endpoint else "",
         "origin": (
             "incoming" if event.get("source_id") else "replay" if event["replayed_from"] else "api"
@@ -244,7 +253,9 @@ def event_page(request, project, page_size):
         raise NotFound("Invalid page.") from None
 
     def read_page(start):
-        data = _read(project, "events/", {**filters, "limit": page_size, "offset": start})
+        data = _read(project, "events/", {
+            **filters, "limit": page_size, "offset": start, "preview": "1",
+        })
         count, events = data.get("count"), data.get("results")
         if (
             type(count) is not int

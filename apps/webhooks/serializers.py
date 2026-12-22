@@ -8,7 +8,14 @@ from rest_framework import serializers
 from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
 
 from .allowances import usage_snapshot
-from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
+from .log_redaction import (
+    safe_body,
+    safe_headers,
+    safe_payload_preview,
+    safe_text,
+    safe_url,
+    safe_value,
+)
 from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .payloads import validate_event_payload, validate_event_type
 from .security import validate_public_webhook_url
@@ -361,6 +368,7 @@ def event_origin(event):
 
 
 class SafeEventListSerializer(serializers.ModelSerializer):
+    payload_preview = serializers.SerializerMethodField()
     idempotency_key = serializers.SerializerMethodField()
     last_http_status = serializers.SerializerMethodField()
     last_receiver_response_ms = serializers.SerializerMethodField()
@@ -391,7 +399,13 @@ class SafeEventListSerializer(serializers.ModelSerializer):
             "idempotency_key",
             "last_http_status",
             "last_receiver_response_ms",
+            "payload_preview",
         ]
+
+    def get_payload_preview(self, obj) -> str | None:
+        if obj.status in {"held_for_credits", "expired_for_credits"}:
+            return None
+        return safe_payload_preview(obj.payload)
 
     def get_idempotency_key(self, obj) -> str:
         return safe_text(obj.idempotency_key or "", limit=255)

@@ -169,3 +169,76 @@ func TestEventListBoundsPagination(t *testing.T) {
 		t.Fatalf("unexpected pagination bounds: %+v, %v", options, invalid)
 	}
 }
+
+func TestDashboardListPayloadProjectionPrivateBoundedAndScoped(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	owner := seedTenant(t, ctx, pool, 10)
+	other := seedTenant(t, ctx, pool, 10)
+	small := seedDelivery(t, ctx, store, owner)
+	large := seedDelivery(t, ctx, store, owner)
+	expired := seedDelivery(t, ctx, store, owner)
+	foreign := seedDelivery(t, ctx, store, other)
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events SET payload=jsonb_build_object('secret','fixture','visible','receipt') WHERE id=$1::uuid`, small); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events SET payload=jsonb_build_object('large',repeat('x',5000)) WHERE id=$1::uuid`, large); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events SET status='held_for_credits',credit_hold_expires_at=statement_timestamp()-interval '1 second' WHERE id=$1::uuid`, expired); err != nil {
+		t.Fatal(err)
+	}
+	token := "whdr_" + strings.Repeat("a", 64)
+	digest := sha256.Sum256([]byte(token + "\x00" + owner.project))
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest) VALUES($1::uuid,$2)`, owner.project, digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	handler := api{reads: store, publicProjectAPI: true}.routes()
+	req := func(key, project, path string, want int) map[string]map[string]any {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("X-Hookstride-Project", project)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("HTTP %d want %d (%s)", w.Code, want, w.Body.String())
+		}
+		if want != 200 {
+			return nil
+		}
+		var page eventListPage
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		var rows []map[string]any
+		if err := json.Unmarshal(page.Results, &rows); err != nil {
+			t.Fatal(err)
+		}
+		result := map[string]map[string]any{}
+		for _, row := range rows {
+			result[row["id"].(string)] = row
+		}
+		return result
+	}
+	base := "/api/v1/events/"
+	normal := req(owner.key, owner.project, base, 200)
+	if _, ok := normal[small]["payload_preview"]; ok {
+		t.Fatal("public event list included payload preview")
+	}
+	req(owner.key, owner.project, base+"?preview=1", 401)
+	req(token, other.project, base+"?preview=1", 401)
+	req(token, owner.project, "/go"+base+"?preview=1", 401)
+	valid := req(token, owner.project, base+"?preview=1", 200)
+	if valid[foreign] != nil {
+		t.Fatal("foreign payload exposed")
+	}
+	if preview, ok := valid[small]["payload_preview"].(map[string]any); !ok || preview["visible"] != "receipt" {
+		t.Fatal("private bounded preview missing")
+	}
+	for _, id := range []string{large, expired} {
+		if _, ok := valid[id]["payload_preview"]; ok {
+			t.Fatal("oversized or expired payload exposed")
+		}
+	}
+}

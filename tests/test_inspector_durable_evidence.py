@@ -1,7 +1,8 @@
 from types import SimpleNamespace
 from uuid import uuid4
 
-from apps.events.go_history import _event_detail
+from apps.events.go_history import _event_detail, _event_summary
+from apps.webhooks.log_redaction import safe_payload_preview
 
 
 def test_observed_http_evidence_redacts_credential_values_and_preserves_unknowns():
@@ -19,6 +20,7 @@ def test_observed_http_evidence_redacts_credential_values_and_preserves_unknowns
         "delivered_at": "2026-12-22T12:00:01Z",
         "next_attempt_at": None,
         "payload": {"api_key": "fixture"},
+        "payload_preview": {"api_key": "fixture", "name": "order.received"},
         "last_http_status": 200,
         "last_receiver_response_ms": 230.5,
         "attempts": [{
@@ -50,3 +52,9 @@ def test_observed_http_evidence_redacts_credential_values_and_preserves_unknowns
     assert attempt["observed_tls_ms"] == 17.3
     assert attempt["request_signing_protocol"] == "hookstride_hmac"
     assert data["payload"]["api_key"] == "[REDACTED]"
+    assert "fixture" not in data["payload_preview"]
+    assert "[REDACTED]" in data["payload_preview"] and "order.received" in data["payload_preview"]
+    assert safe_payload_preview({"large": "x" * 5000}) is None
+    assert len(safe_payload_preview({"visible": "x" * 500})) <= 321
+    supplied["status"] = "expired_for_credits"
+    assert _event_summary(supplied, endpoint)["payload_preview"] is None
