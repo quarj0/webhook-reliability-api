@@ -600,6 +600,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 disabled={
                   live &&
                   ![
+                    "alerts",
                     "overview",
                     "projects",
                     "security",

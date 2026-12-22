@@ -141,7 +141,7 @@ test("paid or unknown runtime and permission-denied controls are not mislabeled 
   await expect(page.locator('[data-plan-upgrade="automatic_replay"]')).toHaveCount(0);
   await expect(page.locator('[data-plan-upgrade="advanced_recovery"]')).toHaveCount(0);
   await navigate(page,"Alerts & Issues",false);
-  await expect(page.getByText("Notification configuration is not yet connected in Production.",{exact:false})).toBeVisible();
+  await expect(page.getByText("Only the workspace owner can configure alerts for an available project.",{exact:false})).toBeVisible();
   await expect(page.locator('[data-plan-upgrade="slack_alerts"]')).toHaveCount(0);
 });
 
@@ -170,10 +170,10 @@ test("authenticated managed Testing remains API-backed and does not upsell uncom
   await expect(page.getByRole("heading",{name:"Managed Testing receiver",exact:true})).toBeVisible();
   await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
   await navigate(page,"Alerts & Issues",false);
-  await expect(page.getByText("This feature is unavailable in Testing.",{exact:true})).toBeVisible();
+  await expect(page.getByText(/Testing does not send notifications./)).toBeVisible();
   await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByText("This feature is unavailable in Testing.",{exact:true})).toBeVisible();
+  await expect(page.getByText(/Testing does not send notifications/)).toBeVisible();
   await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
   expect(testingReads).toBeGreaterThan(0);
   expect(resourceReads).toBeGreaterThan(0);
