@@ -14,11 +14,12 @@ import (
 )
 
 type managedInboundSources struct {
-	db               *pgxpool.Pool
-	project          string
-	cipher           cipher.AEAD
-	commissioned     bool
-	gitbucketPreview bool
+	db                    *pgxpool.Pool
+	project               string
+	cipher                cipher.AEAD
+	commissioned          bool
+	gitbucketPreview      bool
+	trustedReferenceReady bool
 }
 
 // Keep the rollout set narrower than the public verifier registry.
@@ -172,6 +173,7 @@ func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedP
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
 		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
+		!source.validReferenceMode(s.commissioned && s.trustedReferenceReady) ||
 		!s.acceptsProvider(source, project) {
 		return inboundSource{}, false, invalid
 	}

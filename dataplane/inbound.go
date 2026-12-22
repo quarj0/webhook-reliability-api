@@ -22,6 +22,7 @@ import (
 
 type inboundMessage struct {
 	Key, Type    string
+	Reference    string
 	Fingerprint  [32]byte
 	Body         []byte
 	Destinations []string
@@ -276,6 +277,10 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 func routeInboundMessage(src inboundSource, msg inboundMessage, data map[string]json.RawMessage) (inboundMessage, error) {
 	if len(msg.Type) == 0 || len(msg.Type) > 160 || strings.ContainsFunc(msg.Type, func(r rune) bool { return r < 32 || r > 126 }) {
 		return msg, errors.New("invalid event type")
+	}
+	if src.ReferenceRouting {
+		msg.Reference = signedInboundReference(data, src.ReferencePath)
+		return msg, nil
 	}
 	ref := signedStringAt(data, "data", "reference")
 	if ref == "" {

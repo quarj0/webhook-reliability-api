@@ -21,9 +21,9 @@ from apps.ingress.control_api import (
     IncomingSourceDetailView,
     IncomingSourcesView,
     SourceInput,
+    delete_workspace_reference_binding,
     shopify_ingest_origin,
 )
-from apps.ingress.models import ReferenceBinding
 from apps.ingress.route_lifecycle import (
     IncomingRouteLifecycleCollectionView,
     IncomingRouteLifecycleDetailView,
@@ -140,12 +140,7 @@ class ProjectKeyBindingView(ProjectResourceMixin, ControlPlaneAuthenticatedView)
     @extend_schema(request=None, responses={204: None})
     def delete(self, request, project_id, binding_id):
         project = resource_project(request, project_id)
-        binding = get_object_or_404(
-            ReferenceBinding.objects.select_for_update(), pk=binding_id,
-            source__project=project, endpoint__project=project,
-        )
-        binding.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        return delete_workspace_reference_binding(project, binding_id)
 
 
 class ProjectKeyAlertsView(ProjectResourceMixin, ControlPlaneAuthenticatedView):

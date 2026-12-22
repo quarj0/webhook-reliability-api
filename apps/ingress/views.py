@@ -204,6 +204,11 @@ class BindingListCreateView(IngressEnabledMixin, ListCreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         attrs = serializer.validated_data
+        if attrs["source"].uses_go:
+            return Response(
+                {"detail": "Use the v2 binding API for Go reference routing."},
+                status=status.HTTP_409_CONFLICT,
+            )
         with transaction.atomic():
             binding, created = get_or_create_binding(
                 source=attrs["source"],
@@ -235,6 +240,11 @@ class BindingDetailView(IngressEnabledMixin, RetrieveAPIView):
     @extend_schema(request=None, responses={204: None})
     def delete(self, request, id):
         binding = self.get_object()
+        if binding.source.uses_go:
+            return Response(
+                {"detail": "Pause the source to stop routing. Go bindings cannot be deleted here."},
+                status=status.HTTP_409_CONFLICT,
+            )
         binding.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
