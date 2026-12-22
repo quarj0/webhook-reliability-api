@@ -15,6 +15,9 @@ on:
       - tests/test_go_key_scope_projection.py
       - apps/controlplane/go_inbound_sync.py
       - apps/events/history_revision.py
+      - apps/events/api_views.py
+      - apps/events/go_dashboard_replay.py
+      - tests/test_legacy_v2_manual_replay.py
       - tests/test_delivery_history_revision.py
       - apps/ingress/route_conditions.py
       - apps/ingress/route_lifecycle.py
@@ -217,6 +220,22 @@ jobs:
           assert expected <= passed, "A required PostgreSQL test did not pass"
           assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
           PY
+      - name: Verify canonical control-v2 replay identity across the PostgreSQL handoff
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q --junitxml="$RUNNER_TEMP/legacy-replay.xml" tests/test_legacy_v2_manual_replay.py
+          uv run python - <<'PYTEST'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "legacy-replay.xml").findall(".//testcase")
+          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "Canonical replay handoff cases did not pass"
+          PYTEST
       - name: Verify project delivery security posture and Testing isolation on PostgreSQL
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}
