@@ -80,7 +80,7 @@ for (const screen of [{name:"desktop",width:1366,height:768},{name:"small phone"
       }
       const id=path.match(/^\/api\/(?:control\/)?projects\/([^/]+)/)?.[1];
       if (id && (mode==="testing" || id!==production)) scopeErrors.push("Wrong direct project scope: "+url);
-      if (path==="/api/dashboard/account") return route.fulfill({json:{...identity.user,full_name:"Mode Fixture",sessions:[]}});
+      if (path==="/api/dashboard/account") return route.fulfill({json:{user:{...identity.user,full_name:"Mode Fixture"},session_page:{sessions:[],has_more:false,next_page:null},capabilities:{profile:true,deletion:false,emailChange:false}}});
       return route.fulfill({status:404,json:{}});
     });
     for (const currentMode of ["production","testing"] as const) {
