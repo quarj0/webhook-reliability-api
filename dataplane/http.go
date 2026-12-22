@@ -49,6 +49,7 @@ type api struct {
 
 func (a api) routes() http.Handler {
 	mux := http.NewServeMux()
+	a.registerPrivateHistoryV2(mux)
 	health := runtimeHealth()
 	if len(a.sources) > 0 || a.managedSources != nil {
 		receive := bounded(make(chan struct{}, 8), a.receiveInbound)
