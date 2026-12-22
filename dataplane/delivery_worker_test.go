@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -289,4 +290,67 @@ func TestDeliveryProxyOutageLeavesRetryBudgetIntact(t *testing.T) {
 	makeDue(t, ctx, pool, id)
 	runClaim(t, ctx, worker, true)
 	checkAttempt(t, ctx, pool, id, 1, http.StatusNoContent, "delivered", "delivered")
+}
+
+func TestDeliveryAttemptEvidenceRealHTTPS(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 10)
+	id := seedDelivery(t, ctx, store, tenant)
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verifyReceiverSignature(t, r, "fixture-only-hmac", id, tenant.endpoints[0])
+		if r.Header.Get("Authorization") != "Bearer fixture-only-auth" {
+			t.Error("missing auth")
+		}
+		w.Header().Set("Set-Cookie", "private=do-not-retain")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer receiver.Close()
+	worker := deliveryWorker{store: store, target: deliveryTarget{
+		scope: destinationScope{tenant.project, tenant.endpoints[0]}, url: receiver.URL,
+		secret: []byte("fixture-only-hmac"), authMode: "bearer", credential: "fixture-only-auth",
+	}, client: receiver.Client()}
+	runClaim(t, ctx, worker, true)
+	var duration, connect, tls int64
+	var protocol, evidence, responseEvidence string
+	err := pool.QueryRow(ctx, `SELECT dispatch_duration_us,observed_connect_us,observed_tls_us,request_signing_protocol,request_header_evidence::text,response_header_evidence::text FROM hookstride_data.delivery_attempts WHERE event_id=$1::uuid`, id).Scan(&duration, &connect, &tls, &protocol, &evidence, &responseEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duration < 0 || connect < 0 || tls < 0 || protocol != "hookstride_hmac" {
+		t.Fatalf("invalid observed evidence %d/%d/%d %s", duration, connect, tls, protocol)
+	}
+	var headers, receiverHeaders map[string]string
+	if err = json.Unmarshal([]byte(evidence), &headers); err != nil {
+		t.Fatal(err)
+	}
+	if headers["Authorization"] != "[REDACTED]" || headers["X-Webhook-Signature"] != "[REDACTED]" || headers["X-Webhook-Id"] != id {
+		t.Fatalf("incorrect safe headers %v", headers)
+	}
+	if err = json.Unmarshal([]byte(responseEvidence), &receiverHeaders); err != nil || receiverHeaders["Content-Type"] != "application/json" {
+		t.Fatalf("wrong receiver metadata %v %v", receiverHeaders, err)
+	}
+	for _, secret := range []string{"fixture-only-hmac", "fixture-only-auth", "do-not-retain"} {
+		if strings.Contains(evidence+responseEvidence, secret) {
+			t.Fatal("secret in attempt evidence")
+		}
+	}
+	raw, err := store.lookup(ctx, sha256.Sum256([]byte(tenant.key)), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail map[string]any
+	if err = json.Unmarshal(raw, &detail); err != nil {
+		t.Fatal(err)
+	}
+	attempts := detail["attempts"].([]any)
+	attempt := attempts[0].(map[string]any)
+	if attempt["request_signing_protocol"] != "hookstride_hmac" || attempt["observed_tls_ms"] == nil || attempt["duration_ms"] == nil {
+		t.Fatalf("missing durable detail evidence %+v", attempt)
+	}
+	if strings.Contains(string(raw), "fixture-only-auth") || strings.Contains(string(raw), "do-not-retain") {
+		t.Fatal("secret in event detail")
+	}
 }

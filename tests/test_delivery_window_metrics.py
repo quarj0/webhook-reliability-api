@@ -60,6 +60,7 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertEqual(response.data["events"]["total"], 0)
         self.assertEqual(response.data["attempts"]["total"], 0)
         self.assertIsNone(response.data["events"]["terminal_success_rate"])
+        self.assertIsNone(response.data["events"]["end_to_end_p95_ms"])
         self.assertIsNone(response.data["attempts"]["mean_duration_ms"])
         self.assertIsNone(response.data["attempts"]["mean_internal_pre_dispatch_ms"])
         self.assertIsNone(response.data["attempts"]["mean_receiver_response_ms"])
@@ -67,6 +68,9 @@ class DeliveryWindowMetricsTests(APITestCase):
 
     def test_retries_do_not_increase_accepted_event_count(self):
         delivered = self.event(status=Event.Status.DELIVERED, attempts=3)
+        Event.objects.filter(pk=delivered.pk).update(
+            delivered_at=delivered.created_at + timedelta(milliseconds=230),
+        )
         failed = self.event(status=Event.Status.FAILED, attempts=1)
         self.event(status=Event.Status.PENDING)
         DeliveryAttempt.objects.create(
@@ -91,6 +95,8 @@ class DeliveryWindowMetricsTests(APITestCase):
         )
         self.assertEqual(events["recovered_after_retry"], 1)
         self.assertEqual(events["terminal_success_rate"], 50.0)
+        self.assertEqual(events["end_to_end_p95_ms"], 230.0)
+        self.assertEqual(response.data["queue"]["failed"], 1)
         attempts = response.data["attempts"]
         self.assertEqual(attempts["total"], 4)
         self.assertEqual(attempts["succeeded"], 1)
@@ -200,6 +206,7 @@ class DeliveryWindowMetricsTests(APITestCase):
             response = self.client.get("/api/v1/delivery-metrics/?days=1", **self.auth)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["queue"], {
+            "retrying": 0, "failed": 0,
             "pending": 3, "due_pending": 2, "scheduled_pending": 1,
             "delivering": 2, "active_leases": 1, "expired_leases": 1,
             "blocked_credentials": 0,
