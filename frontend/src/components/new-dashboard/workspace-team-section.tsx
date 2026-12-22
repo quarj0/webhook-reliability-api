@@ -8,21 +8,30 @@ import { StatusPill } from './ui-primitives';
 import { PlanUpgradeNotice, usePlanRestriction } from './plan-upgrade';
 import { useLiveWorkspaceTeam } from './use-live-workspace-team';
 import { WorkspaceSAMLSettings } from './workspace-saml-settings';
+import { useProjectDeliveryPosture } from './use-project-delivery-posture';
 
 export function WorkspaceTeamSection({
   workspaceNameInput, setWorkspaceNameInput, triggerToast, onSaveWorkspace,
   canRenameWorkspace, workspaceSaving, activeWorkspaceTeamId, inventory, onWorkspaceChanged,
+  deliveryProjectId, deliveryInTesting,
   live, workspace, inviteEmail, setInviteEmail, userAccount, teamMembers,
   setTeamMembers, inviteRole, setInviteRole, setMemberToRemove,
 }) {
   const roster = useLiveWorkspaceTeam(live ? activeWorkspaceTeamId : null);
+  const deliveryProject = live && deliveryProjectId
+    ? inventory.projects.find(project => project.id === deliveryProjectId && project.accountId === activeWorkspaceTeamId)
+    : null;
+  const delivery = useProjectDeliveryPosture(deliveryProject?.id ?? null);
+  const count = roster.team?.productionProjectCount;
+  const access = typeof count === 'number' ? count + (count === 1 ? ' Production project' : ' Production projects')
+    : 'Not reported';
   const inviteLocked = usePlanRestriction("team_invitations", live && roster.team ? roster.team.canInvite : undefined);
   const rows = live ? [...(roster.team?.members ?? []).map((row) => ({ ...row, status: 'Active' })),
     ...(roster.team?.invitations ?? []).map((row) => ({ ...row, status: 'Pending Invite' }))].map((row) => ({
     ...row,
     role: row.role[0].toUpperCase() + row.role.slice(1),
     name: row.email,
-    projectAccess: '—',
+    projectAccess: row.status === 'Pending Invite' ? 'After acceptance' : access,
   })) : teamMembers;
   const [removal, setRemoval] = useState(null);
   const currentRemoval = live && removal?.workspaceId === activeWorkspaceTeamId ? removal : null;
@@ -100,18 +109,19 @@ export function WorkspaceTeamSection({
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Webhook Delivery</span>
                         <span className="font-mono text-emerald-400">
-                          {live?'—':workspace.dataPlaneStatus}
+                          {!live ? workspace.dataPlaneStatus : !deliveryProject ? deliveryInTesting ? 'Open Production to verify delivery' : 'Select a Production project' : delivery.loading ? 'Checking selected project…' : delivery.data?.observed_at ? 'Worker recently observed' : delivery.data ? 'No recent observation' : 'Not reported'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Tenant Isolation</span>
-                        <span className="font-mono text-zinc-200">{live?'—':workspace.tenantIsolation}</span>
+                        <span className="font-mono text-zinc-200">{!live ? workspace.tenantIsolation : roster.team ? 'Workspace membership' : 'Not reported'}</span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Default Protection</span>
-                        <span className="font-mono text-indigo-300">{live?'—':'Durable Outbox + Optional Auto-Replay'}</span>
+                        <span className="font-mono text-indigo-300">{!live ? 'Durable Outbox + Optional Auto-Replay' : delivery.data ? 'Public receivers · diagnostic redaction' : 'Not reported'}</span>
                       </div>
                     </div>
+                    {deliveryProject && <p className="text-zinc-500">Delivery and protection describe the selected project ({deliveryProject.name}), not the whole workspace.</p>}
                   </div>
                 </div>
 
@@ -235,7 +245,9 @@ export function WorkspaceTeamSection({
                         </td>
                         <td className="py-3 px-4 text-zinc-400">{m.projectAccess}</td>
                         <td className="py-3 px-4 font-mono">
-                          {live ? '—' : m.mfaEnabled ? (
+                          {live ? (m.id === roster.team?.selfMembershipId && typeof roster.team?.selfAuthenticatorEnabled === 'boolean'
+                            ? roster.team.selfAuthenticatorEnabled ? 'TOTP enabled (you)' : 'Not enrolled (you)'
+                            : m.status === 'Pending Invite' ? 'After acceptance' : 'Private') : m.mfaEnabled ? (
                             <span className="text-emerald-400">TOTP Enabled</span>
                           ) : (
                             <span className="text-zinc-500">Not Enrolled</span>

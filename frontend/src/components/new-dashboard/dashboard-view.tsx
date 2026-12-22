@@ -536,6 +536,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     setWorkspaceNameInput={setWorkspaceNameInput}
                     triggerToast={triggerToast}
                     activeWorkspaceTeamId={activeWorkspaceTeamId}
+                    deliveryProjectId={live && !testing ? activeProjectId : null}
+                    deliveryInTesting={!!testing}
                     onSaveWorkspace={handleSaveWorkspace}
                     canRenameWorkspace={canRenameWorkspace}
                     workspaceSaving={workspaceSaving}

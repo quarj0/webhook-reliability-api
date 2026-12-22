@@ -3,9 +3,8 @@
 'use client';
 
 import { ApiKeysSection } from './api-keys-section';
-import { useEffect, useState } from 'react';
-import { parseDeliverySecurityPosture } from '@/lib/delivery-security-posture';
-import { LiveKeys, liveRequest } from './live-dashboard-api';
+import { LiveKeys } from './live-dashboard-api';
+import { useProjectDeliveryPosture } from './use-project-delivery-posture';
 import { LiveAccountMfa } from './live-account-mfa';
 
 export function SecuritySection({
@@ -65,26 +64,7 @@ export function SecuritySection({
 }
 
 export function DeliverySecurityCard({ projectId, live, authenticated }: { projectId: string | null; live: boolean; authenticated: boolean }) {
-  const [state, setState] = useState(null);
-  const [loading, setLoading] = useState(Boolean(live && authenticated && projectId));
-  useEffect(() => {
-    if (!live || !authenticated || !projectId) return;
-    const controller = new AbortController();
-    let active = true;
-    liveRequest('/api/dashboard/live?section=security-posture&project=' + encodeURIComponent(projectId), { signal: controller.signal })
-      .then(value => { if (active) setState(parseDeliverySecurityPosture(value, projectId)); })
-      .catch(() => { if (active) setState(null); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; controller.abort(); };
-  }, [projectId, live, authenticated]);
-  // Expire the recent-only claim even when a dashboard is left open.
-  useEffect(() => {
-    if (!state?.observed_at) return;
-    const timer = setTimeout(() => setState(value => value?.observed_at === state.observed_at
-      ? { ...value, observed_at: null, runtime_verification: 'not_attested' } : value),
-      Math.max(0, Date.parse(state.observed_at) + 930_000 - Date.now()));
-    return () => clearTimeout(timer);
-  }, [state]);
+  const {data:state, loading} = useProjectDeliveryPosture(live && authenticated ? projectId : null);
   const status = !live || !authenticated ? 'Simulation only' : loading ? 'Checking…' : state ? 'Required policy' : 'Unavailable';
   return (
     <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs" data-testid="delivery-security-posture">
