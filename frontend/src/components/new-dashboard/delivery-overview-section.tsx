@@ -394,9 +394,11 @@ export function DeliveryOverviewSection({
           <button
             type="button"
             onClick={() => onNavigate("test-studio")}
-            className="w-full py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
+            className={isSandboxEnv
+              ? "w-full py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
+              : "w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"}
           >
-            Dispatch Synthetic Event
+            {isSandboxEnv ? "Dispatch Synthetic Event" : "Send Test Event"}
           </button>
         </div>
       </div>
