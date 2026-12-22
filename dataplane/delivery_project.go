@@ -78,6 +78,9 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if fleet && !(postgresStore{pool}).dispatchPolicyReady(startup) {
 		log.Fatal("commissioned destination dispatch policy schema is unavailable")
 	}
+	if fleet && !(postgresStore{pool}).retrySnapshotReady(startup) {
+		log.Fatal("commissioned delivery retry snapshot schema is unavailable")
+	}
 	if epoch != "" {
 		if err := (postgresStore{pool}).checkDeliveryAuthority(startup, projects, fleet); err != nil {
 			log.Fatal(err)

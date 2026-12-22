@@ -8,6 +8,7 @@ from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.core.exceptions import ImproperlyConfigured, ValidationError
+from psycopg.types.json import Jsonb
 
 from apps.ingress.delivery_contracts import validate_field_map
 from apps.webhooks.security import validate_public_webhook_url
@@ -156,10 +157,12 @@ def sync_destination_dispatch_policies(cursor, project_id, handoff, policies):
     # project, current workspace and handoff epoch in its target transaction.
     for destination_id, revision, policy in policies:
         concurrency, rate = policy["concurrency"] or {}, policy["rate"] or {}
+        retry = Jsonb(policy["retry"]) if policy.get("retry") is not None else None
         cursor.execute(
             """INSERT INTO hookstride_data.destination_delivery_policies AS old
-                   (project_id,destination_id,handoff_epoch,revision,mode,max_concurrency,requests,period_seconds,burst)
-               SELECT p.id,d.id,%s,%s,%s,%s,%s,%s,%s
+                   (project_id,destination_id,handoff_epoch,revision,mode,max_concurrency,
+                    requests,period_seconds,burst,retry_policy)
+               SELECT p.id,d.id,%s,%s,%s,%s,%s,%s,%s,%s
                FROM hookstride_data.projects p
                JOIN hookstride_data.destinations d ON d.project_id=p.id
                WHERE p.id=%s AND p.delivery_authority_handoff_epoch=%s AND p.active
@@ -167,12 +170,14 @@ def sync_destination_dispatch_policies(cursor, project_id, handoff, policies):
                ON CONFLICT(project_id,destination_id) DO UPDATE SET
                  handoff_epoch=excluded.handoff_epoch,revision=excluded.revision,mode=excluded.mode,
                  max_concurrency=excluded.max_concurrency,requests=excluded.requests,
-                 period_seconds=excluded.period_seconds,burst=excluded.burst,applied_at=clock_timestamp()
+                 period_seconds=excluded.period_seconds,burst=excluded.burst,
+                 retry_policy=excluded.retry_policy,applied_at=clock_timestamp()
                WHERE old.handoff_epoch<>excluded.handoff_epoch OR old.revision<excluded.revision""",
             (
                 handoff, revision, concurrency.get("mode"), concurrency.get("max"),
                 rate.get("requests"),
-                rate.get("period_seconds"), rate.get("burst"), project_id, handoff, destination_id,
+                rate.get("period_seconds"), rate.get("burst"), retry,
+                project_id, handoff, destination_id,
             ),
         )
         if cursor.rowcount == 0:
@@ -180,19 +185,42 @@ def sync_destination_dispatch_policies(cursor, project_id, handoff, policies):
                 """SELECT 1 FROM hookstride_data.destination_delivery_policies
                    WHERE project_id=%s AND destination_id=%s AND handoff_epoch=%s
                      AND revision=%s
-                     AND (mode,max_concurrency,requests,period_seconds,burst)
+                     AND (mode,max_concurrency,requests,period_seconds,burst,retry_policy)
                          IS NOT DISTINCT FROM
-                             (%s::text,%s::integer,%s::integer,%s::integer,%s::integer)""",
+                             (%s::text,%s::integer,%s::integer,%s::integer,%s::integer,%s::jsonb)""",
                 (
                     project_id, destination_id, handoff, revision, concurrency.get("mode"),
                     concurrency.get("max"), rate.get("requests"), rate.get("period_seconds"),
-                    rate.get("burst"),
+                    rate.get("burst"), retry,
                 ),
             )
             if cursor.fetchone() is None:
                 raise RuntimeError(
                     "Destination dispatch policy projection lost its scope or revision."
                 )
+
+
+def sync_retry_receiver_identities(cursor, project_id, handoff, identities):
+    if not identities:
+        return
+    ids, fingerprints = zip(*identities, strict=True)
+    cursor.execute(
+        """WITH scoped AS MATERIALIZED (
+               SELECT d.id, entry.digest FROM unnest(%s::uuid[],%s::bytea[]) entry(id,digest)
+               JOIN hookstride_data.destinations d ON d.id=entry.id AND d.project_id=%s
+               JOIN hookstride_data.projects p ON p.id=d.project_id
+               WHERE d.active AND d.transport='http' AND p.active
+                 AND p.delivery_authority_handoff_epoch=%s
+           ), changed AS (
+               UPDATE hookstride_data.destinations d SET retry_receiver_sha256=s.digest
+               FROM scoped s WHERE d.project_id=%s AND d.id=s.id
+                 AND d.retry_receiver_sha256 IS DISTINCT FROM s.digest
+           )
+           SELECT count(*) FROM scoped""",
+        (list(ids), list(fingerprints), project_id, handoff, project_id),
+    )
+    if cursor.fetchone()[0] != len(ids):
+        raise RuntimeError("Destination retry receiver projection lost its scope.")
 
 
 def read_dispatch_projection_receipts(cursor, project_id, handoff, policies):

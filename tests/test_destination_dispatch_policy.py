@@ -13,6 +13,7 @@ from apps.controlplane.go_delivery_sync import (
     record_dispatch_projection_receipts,
     sync_destination_delivery,
     sync_destination_dispatch_policies,
+    sync_retry_receiver_identities,
 )
 from apps.controlplane.go_project_sync import read_locked_configuration, sync_destinations
 from apps.controlplane.models import AccountMembership, ControlToken
@@ -52,6 +53,7 @@ class DestinationDispatchPolicyTests(TestCase):
             "version": 1,
             "concurrency": {"mode": "fixed", "max": 3},
             "rate": {"requests": 60, "period_seconds": 60, "burst": 2},
+            "retry": None,
         }
 
     def check_save(self, desired=None):
@@ -87,6 +89,46 @@ class DestinationDispatchPolicyTests(TestCase):
             412,
         )
         self.assertEqual(DestinationDispatchPolicy.objects.count(), 1)
+
+    def test_retry_presets_custom_limits_and_explicit_clear(self):
+        retry = {
+            "mode": "custom",
+            "delays_seconds": [2, 3],
+            "max_attempts": 3,
+            "max_age_seconds": 60,
+        }
+        custom = {**self.desired, "retry": retry}
+        tag = self.client.get(self.route)["ETag"]
+        for invalid in (
+            {"mode": "extended", "max_attempts": 2},
+            {"mode": "unknown"},
+            {**retry, "max_attempts": True},
+            {**retry, "max_attempts": 4},
+            {**retry, "delays_seconds": [4, 3]},
+            {**retry, "delays_seconds": [1.1, 3]},
+            {**retry, "delays_seconds": [1, 86401]},
+            {**retry, "max_age_seconds": 4},
+            {**retry, "max_age_seconds": 604801},
+        ):
+            with self.subTest(invalid=invalid):
+                response = self.client.put(
+                    self.route,
+                    {**self.desired, "retry": invalid},
+                    format="json",
+                    HTTP_IF_MATCH=tag,
+                )
+                self.assertEqual(response.status_code, 400, response.data)
+        saved = self.check_save(custom)
+        legacy = {key: val for key, val in custom.items() if key != "retry"}
+        response = self.client.put(
+            self.route,
+            legacy,
+            format="json",
+            HTTP_IF_MATCH=saved["ETag"],
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.client.get(self.route).data["desired"]["retry"], retry)
+        self.assertIsNone(self.check_save(self.desired).data["desired"]["retry"])
 
     @override_settings(CONTROL_V1_COMPAT_ENABLED=True)
     def test_plan_neutral_role_tenant_and_v2_fences(self):
@@ -187,6 +229,12 @@ def test_api_desired_configuration_projects_to_the_exact_go_handoff(staging_proj
         "version": 1,
         "concurrency": {"mode": "adaptive", "max": 4},
         "rate": {"requests": 8, "period_seconds": 1, "burst": 3},
+        "retry": {
+            "mode": "custom",
+            "delays_seconds": [2, 3],
+            "max_attempts": 3,
+            "max_age_seconds": 60,
+        },
     }
     DestinationDispatchPolicy.objects.create(endpoint=endpoint, desired=desired, revision=3)
     DestinationDispatchPolicy.objects.create(endpoint=other, desired=desired, revision=1)
@@ -211,6 +259,13 @@ def test_api_desired_configuration_projects_to_the_exact_go_handoff(staging_proj
         sync_destination_delivery(
             cursor, project.pk, config.delivery, config.delivery_replay_policies
         )
+        sync_retry_receiver_identities(cursor, project.pk, handoff, config.dispatch_receivers)
+        cursor.execute(
+            """SELECT retry_receiver_sha256 FROM hookstride_data.destinations
+               WHERE project_id=%s AND id=%s""",
+            (project.pk, endpoint.pk),
+        )
+        assert bytes(cursor.fetchone()[0]) == config.dispatch_receivers[0][1]
         sync_destination_dispatch_policies(cursor, project.pk, handoff, config.dispatch_policies)
         sync_destination_dispatch_policies(cursor, project.pk, handoff, config.dispatch_policies)
         receipts = read_dispatch_projection_receipts(

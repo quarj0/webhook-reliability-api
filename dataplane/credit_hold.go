@@ -45,9 +45,21 @@ func reserveCreditHold(ctx context.Context, tx pgx.Tx, project string, units, sl
 		raw = []byte("[]")
 	}
 	var stored int64
+	// Each managed HTTP child also retains a bounded immutable retry snapshot,
+	// receiver digest and revision before funding. Reserve physical bytes for
+	// these fields in addition to existing payload metadata, not paid units.
 	err = tx.QueryRow(ctx, `
-		SELECT COALESCE(sum(pg_column_size(item)+octet_length(item::text)+256),0)::bigint
-		FROM jsonb_array_elements($1::jsonb) item`, raw).Scan(&stored)
+		SELECT COALESCE(sum(pg_column_size(item)+octet_length(item::text)+256
+		    + CASE WHEN d.retry_receiver_sha256 IS NOT NULL THEN
+		        pg_column_size(jsonb_build_object('version',1,'mode','standard')
+		            || COALESCE(q.retry_policy,'{}'::jsonb)) + octet_length(d.retry_receiver_sha256) + 64
+		        ELSE 0 END),0)::bigint
+		FROM jsonb_array_elements($1::jsonb) item
+		LEFT JOIN hookstride_data.destinations d
+		  ON d.project_id=$2::uuid AND d.id=(item->>'endpoint')::uuid AND d.transport='http'
+		LEFT JOIN hookstride_data.destination_delivery_policies q
+		  ON (q.project_id,q.destination_id)=(d.project_id,d.id)`,
+		raw, project).Scan(&stored)
 	if err != nil {
 		return hold, err
 	}

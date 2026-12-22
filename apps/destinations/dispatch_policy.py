@@ -13,12 +13,17 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.destinations.models import DestinationDispatchPolicy
 from apps.webhooks.models import Endpoint, Project
 
-INHERITED = {"version": 1, "concurrency": None, "rate": None}
+INHERITED = {"version": 1, "concurrency": None, "rate": None, "retry": None}
+MAX_RETRY_AGE_SECONDS = 7 * 24 * 60 * 60
+MAX_RETRY_DELAY_SECONDS = 24 * 60 * 60
 CAPABILITIES = {
     "max_concurrency": 8,
     "period_seconds": [1, 60],
     "max_requests_per_second": 1000,
     "max_burst": 8,
+    "retry_modes": ["standard", "extended", "custom"],
+    "max_retry_attempts": 32,
+    "max_retry_age_seconds": MAX_RETRY_AGE_SECONDS,
 }
 
 
@@ -26,7 +31,7 @@ def parse_dispatch_policy(value):
     """Reject coercion, unknown fields and impossible rates at both boundaries."""
     if (
         not isinstance(value, dict)
-        or set(value) != {"version", "concurrency", "rate"}
+        or set(value) not in ({"version", "concurrency", "rate"}, set(INHERITED))
         or type(value["version"]) is not int
         or value["version"] != 1
     ):
@@ -54,7 +59,39 @@ def parse_dispatch_policy(value):
         raise serializers.ValidationError(
             {"rate": "Choose a bounded rate per second or minute and burst 1–8."}
         )
-    return value
+    return {**value, "retry": parse_retry_policy(value.get("retry"))}
+
+
+def parse_retry_policy(retry):
+    if retry is None:
+        return None
+    if not isinstance(retry, dict) or retry.get("mode") not in ("standard", "extended", "custom"):
+        raise serializers.ValidationError({"retry": "Choose standard, extended, custom or null."})
+    if retry["mode"] != "custom":
+        if set(retry) != {"mode"}:
+            raise serializers.ValidationError(
+                {"retry": "Preset retries do not accept extra fields."}
+            )
+        return retry
+    if set(retry) != {"mode", "delays_seconds", "max_attempts", "max_age_seconds"}:
+        raise serializers.ValidationError({"retry": "A custom retry policy requires all limits."})
+    delays, attempts, age = retry["delays_seconds"], retry["max_attempts"], retry["max_age_seconds"]
+    if (
+        not isinstance(delays, list)
+        or not 1 <= len(delays) <= 31
+        or any(
+            type(delay) is not int or not 1 <= delay <= MAX_RETRY_DELAY_SECONDS for delay in delays
+        )
+        or delays != sorted(delays)
+        or type(attempts) is not int
+        or attempts != len(delays) + 1
+        or type(age) is not int
+        or not sum(delays) <= age <= MAX_RETRY_AGE_SECONDS
+    ):
+        raise serializers.ValidationError(
+            {"retry": "Use nondecreasing bounded delays and an age covering the full schedule."}
+        )
+    return retry
 
 
 def _policy_target(request, project_id, destination_id, *, lock=False):
@@ -98,10 +135,10 @@ def _receipt(endpoint, row, status):
     return Response(
         {
             "destination": str(endpoint.pk),
-            "desired": row.desired if row else INHERITED,
+            "desired": parse_dispatch_policy(row.desired) if row else INHERITED,
             "revision": revision,
             "capabilities": CAPABILITIES,
-            "effective": row.applied_policy if projected else None,
+            "effective": parse_dispatch_policy(row.applied_policy) if projected else None,
             "applied_revision": row.applied_revision if projected else None,
             "sync_state": state,
         },
@@ -128,13 +165,22 @@ class DestinationDispatchPolicyView(ControlPlaneAuthenticatedView):
             return Response(
                 {"detail": "Read the current dispatch policy before replacing it."}, status=428
             )
-        desired = parse_dispatch_policy(request.data)
         row = DestinationDispatchPolicy.objects.filter(endpoint=endpoint).first()
         if observed != _etag(endpoint, row.revision if row else 0):
             return Response(
                 {"detail": "Dispatch policy changed; reload and try again."}, status=412
             )
-        if desired == (row.desired if row else INHERITED):
+        previous = parse_dispatch_policy(row.desired) if row else INHERITED
+        if (
+            isinstance(request.data, dict)
+            and "retry" not in request.data
+            and previous["retry"] is not None
+        ):
+            raise serializers.ValidationError(
+                {"retry": "Include the retry policy or explicitly clear it."}
+            )
+        desired = parse_dispatch_policy(request.data)
+        if desired == previous:
             return _receipt(endpoint, row, 200)
         row, _ = DestinationDispatchPolicy.objects.update_or_create(
             endpoint=endpoint,

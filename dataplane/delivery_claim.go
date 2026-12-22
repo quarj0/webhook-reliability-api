@@ -33,6 +33,11 @@ type deliveryJob struct {
 	eventAgeMS              int64
 	dueWaitMS               int64
 	reclaimed               bool
+	retrySnapshot           json.RawMessage
+	retryRevision           *int64
+	retryReceiver           []byte
+	frozenRetry             *frozenDeliveryRetry
+	claimClock              time.Time
 }
 
 // Once leased, available_at is the expiry and the job is invisible to other
@@ -75,7 +80,7 @@ func (s postgresStore) claimWithDispatchPolicy(ctx context.Context, scope destin
 	if managed {
 		// Compatibility marker is transaction-local and only emitted by the
 		// writer whose next operation reserves the new durable policy.
-		prelude = "dispatch_contract AS MATERIALIZED (SELECT set_config('hookstride.dispatch_policy_contract','1',true)), "
+		prelude = "dispatch_contract AS MATERIALIZED (SELECT set_config('hookstride.dispatch_policy_contract','1',true), set_config('hookstride.retry_snapshot_contract','1',true)), "
 		join = `CROSS JOIN dispatch_contract
 		    LEFT JOIN hookstride_data.destination_delivery_policies q
 		       ON (q.project_id,q.destination_id)=(d.project_id,d.id)
@@ -143,9 +148,11 @@ func (s postgresStore) claimWithDispatchPolicy(ctx context.Context, scope destin
                   c.mtls_required,c.mtls_workspace,c.mtls_generation,
 		          COALESCE(e.recovery_failed_at + $4::interval <= statement_timestamp(), false)
 		          OR (c.auto_replay_policy IS NOT NULL AND (c.auto_replay_activated_at IS NULL
-		              OR e.created_at < c.auto_replay_activated_at))`,
+		              OR e.created_at < c.auto_replay_activated_at)),
+                  e.retry_snapshot,e.retry_policy_revision,e.retry_receiver_sha256,statement_timestamp()`,
 		scope.project, destination, leaseDuration, autoReplayWindow,
-	).Scan(&job.id, &job.destination, &job.config, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed, &job.payloadContractSnapshot, &job.autoReplayPolicy, &job.mtlsRequired, &job.mtlsWorkspace, &job.mtlsGeneration, &job.autoReplayExpired)
+	).Scan(&job.id, &job.destination, &job.config, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed, &job.payloadContractSnapshot, &job.autoReplayPolicy, &job.mtlsRequired, &job.mtlsWorkspace, &job.mtlsGeneration, &job.autoReplayExpired,
+		&job.retrySnapshot, &job.retryRevision, &job.retryReceiver, &job.claimClock)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

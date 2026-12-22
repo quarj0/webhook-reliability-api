@@ -284,3 +284,148 @@ BEGIN
 END;
 $dispatch$;
 REVOKE ALL ON FUNCTION hookstride_data.lock_destination_dispatch_authority(uuid) FROM PUBLIC;
+
+-- The event is the durable acceptance record, including unfunded holds that
+-- have no outbox row yet. Lease claims and same-ID recovery always read these
+-- original arguments rather than resolving a new policy while requeueing.
+ALTER TABLE hookstride_data.destinations ADD COLUMN IF NOT EXISTS retry_receiver_sha256 bytea
+    CHECK (retry_receiver_sha256 IS NULL OR octet_length(retry_receiver_sha256)=32);
+ALTER TABLE hookstride_data.destination_delivery_policies ADD COLUMN IF NOT EXISTS retry_policy jsonb;
+ALTER TABLE hookstride_data.events
+    ADD COLUMN IF NOT EXISTS retry_snapshot jsonb,
+    ADD COLUMN IF NOT EXISTS retry_policy_revision bigint CHECK (retry_policy_revision>=0),
+    ADD COLUMN IF NOT EXISTS retry_receiver_sha256 bytea
+        CHECK (retry_receiver_sha256 IS NULL OR octet_length(retry_receiver_sha256)=32),
+    ADD COLUMN IF NOT EXISTS terminal_reason text
+        CHECK (terminal_reason IN ('permanent_receiver_response','retry_exhausted','retry_age_exhausted','egress_policy')),
+    ADD COLUMN IF NOT EXISTS dispatch_block_reason text
+        CHECK (dispatch_block_reason IN ('retry_policy_unavailable','receiver_identity_changed'));
+
+CREATE OR REPLACE FUNCTION hookstride_data.valid_destination_retry_policy(value jsonb)
+RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog
+AS $retry$
+DECLARE
+    mode text;
+    keys int;
+    delay jsonb;
+    seconds int;
+    previous int := 0;
+    total int := 0;
+BEGIN
+    IF value IS NULL THEN RETURN true; END IF;
+    IF jsonb_typeof(value) IS DISTINCT FROM 'object' THEN RETURN false; END IF;
+    mode := value->>'mode';
+    SELECT count(*) INTO keys FROM jsonb_object_keys(value);
+    IF mode IN ('standard','extended') THEN RETURN keys=1; END IF;
+    IF mode IS DISTINCT FROM 'custom' OR keys<>4
+        OR jsonb_typeof(value->'max_attempts') IS DISTINCT FROM 'number'
+        OR jsonb_typeof(value->'max_age_seconds') IS DISTINCT FROM 'number'
+        OR jsonb_typeof(value->'delays_seconds') IS DISTINCT FROM 'array'
+        OR value->>'max_attempts' !~ '^[0-9]{1,2}$'
+        OR value->>'max_age_seconds' !~ '^[0-9]{1,6}$'
+    THEN RETURN false; END IF;
+    IF jsonb_array_length(value->'delays_seconds') NOT BETWEEN 1 AND 31
+       OR (value->>'max_attempts')::int <> 1+jsonb_array_length(value->'delays_seconds')
+    THEN RETURN false; END IF;
+    FOR delay IN SELECT jsonb_array_elements(value->'delays_seconds') LOOP
+        IF jsonb_typeof(delay) <> 'number' OR delay::text !~ '^[0-9]{1,5}$'
+        THEN RETURN false; END IF;
+        seconds := delay::text::int;
+        IF seconds NOT BETWEEN 1 AND 86400 OR seconds<previous THEN RETURN false; END IF;
+        previous := seconds;
+        total := total+seconds;
+    END LOOP;
+    RETURN (value->>'max_age_seconds')::int BETWEEN total AND 604800;
+END;
+$retry$;
+DO $retry_constraints$
+BEGIN
+    IF NOT EXISTS (
+       SELECT 1 FROM pg_constraint WHERE conrelid='hookstride_data.destination_delivery_policies'::regclass
+         AND conname='destination_retry_policy_v1'
+    ) THEN
+        ALTER TABLE hookstride_data.destination_delivery_policies
+            ADD CONSTRAINT destination_retry_policy_v1
+            CHECK (hookstride_data.valid_destination_retry_policy(retry_policy));
+    END IF;
+END;
+$retry_constraints$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.capture_event_retry_snapshot()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
+AS $retry$
+DECLARE
+    outbound record;
+BEGIN
+    NEW.retry_snapshot := NULL;
+    NEW.retry_policy_revision := NULL;
+    NEW.retry_receiver_sha256 := NULL;
+    NEW.terminal_reason := NULL;
+    NEW.dispatch_block_reason := NULL;
+    SELECT d.retry_receiver_sha256 AS receiver, q.retry_policy AS retry, q.revision,
+           q.handoff_epoch::text AS policy_handoff, to_jsonb(p)->>'delivery_authority_handoff_epoch' AS handoff
+      INTO outbound
+    FROM hookstride_data.destinations d
+    JOIN hookstride_data.projects p ON p.id=d.project_id
+    LEFT JOIN hookstride_data.destination_delivery_policies q
+           ON (q.project_id,q.destination_id)=(d.project_id,d.id)
+    WHERE (d.project_id,d.id)=(NEW.project_id,NEW.destination_id) AND d.transport='http';
+    IF NOT FOUND THEN RETURN NEW; END IF;
+    IF outbound.retry IS NOT NULL AND (
+        outbound.receiver IS NULL OR outbound.handoff IS NULL
+        OR outbound.policy_handoff IS DISTINCT FROM outbound.handoff
+    ) THEN
+        RAISE EXCEPTION 'Destination retry policy authority unavailable' USING ERRCODE='55000';
+    END IF;
+    -- A rolled-forward scoped receiver is required before sealing new policy.
+    -- Unprovisioned legacy fixtures/queues retain their R2 deployment profile.
+    IF outbound.receiver IS NOT NULL THEN
+        NEW.retry_snapshot := jsonb_build_object('version',1,'mode','standard')
+            || COALESCE(outbound.retry,'{}'::jsonb);
+        NEW.retry_policy_revision := CASE WHEN outbound.policy_handoff=outbound.handoff
+            THEN COALESCE(outbound.revision,0) ELSE 0 END;
+        NEW.retry_receiver_sha256 := outbound.receiver;
+    END IF;
+    RETURN NEW;
+END;
+$retry$;
+REVOKE ALL ON FUNCTION hookstride_data.capture_event_retry_snapshot() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER event_capture_retry_snapshot
+BEFORE INSERT ON hookstride_data.events FOR EACH ROW
+EXECUTE FUNCTION hookstride_data.capture_event_retry_snapshot();
+
+CREATE OR REPLACE FUNCTION hookstride_data.retain_event_retry_snapshot()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog
+AS $retry$
+BEGIN
+    IF (NEW.retry_snapshot, NEW.retry_policy_revision, NEW.retry_receiver_sha256)
+       IS DISTINCT FROM (OLD.retry_snapshot, OLD.retry_policy_revision, OLD.retry_receiver_sha256) THEN
+        RAISE EXCEPTION 'Accepted retry snapshot is immutable' USING ERRCODE='55000';
+    END IF;
+    RETURN NEW;
+END;
+$retry$;
+CREATE OR REPLACE TRIGGER event_retain_retry_snapshot
+BEFORE UPDATE OF retry_snapshot,retry_policy_revision,retry_receiver_sha256 ON hookstride_data.events
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.retain_event_retry_snapshot();
+
+-- A previous binary must not send a row whose exact retry contract and
+-- receiver it cannot honor, even after the customer clears an override.
+CREATE OR REPLACE FUNCTION hookstride_data.require_retry_snapshot_worker()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
+AS $retry$
+BEGIN
+    IF NEW.lease_token IS NOT NULL AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
+       AND COALESCE(current_setting('hookstride.retry_snapshot_contract', true),'')<>'1'
+       AND EXISTS (SELECT 1 FROM hookstride_data.events
+         WHERE id=OLD.event_id AND project_id=OLD.scope_project
+           AND destination_id=OLD.scope_destination AND retry_snapshot IS NOT NULL) THEN
+        RAISE EXCEPTION 'Delivery retry snapshot requires a compatible worker' USING ERRCODE='55000';
+    END IF;
+    RETURN NEW;
+END;
+$retry$;
+REVOKE ALL ON FUNCTION hookstride_data.require_retry_snapshot_worker() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER outbox_retry_snapshot_compatibility
+BEFORE UPDATE OF lease_token ON hookstride_data.delivery_outbox
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.require_retry_snapshot_worker();

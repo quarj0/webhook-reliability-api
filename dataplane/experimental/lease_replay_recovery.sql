@@ -105,7 +105,7 @@ BEGIN
         AND last_result.http_status BETWEEN 500 AND 599
         AND last_result.finished_at < job.available_at - interval '30 seconds'
     WHERE e.project_id=job.scope_project AND e.destination_id=job.scope_destination
-      AND e.id<>finishing_event AND e.status='failed' AND e.replayed_from IS NULL
+      AND e.id<>finishing_event AND e.status='failed' AND e.terminal_reason IS NULL AND e.replayed_from IS NULL
       AND e.created_at >= m.auto_replay_activated_at AND e.recovery_policy=policy.policy
       AND e.recovery_due_at <= at_time AND e.recovery_failed_at > at_time - interval '48 hours'
       AND e.recovery_failed_at < job.available_at - interval '30 seconds'
@@ -119,7 +119,7 @@ BEGIN
         SET status='pending', recovery_replayed_at=clock_timestamp(),
             recovery_replay_count=greatest(e.recovery_replay_count,(e.recovery_replayed_at IS NOT NULL)::integer)+1
         WHERE e.id=source AND e.project_id=job.scope_project AND e.destination_id=job.scope_destination
-          AND e.status='failed'
+          AND e.status='failed' AND e.terminal_reason IS NULL
           AND e.recovery_failed_at > clock_timestamp() - interval '48 hours'
           AND least(job.available_at,a.config_expires_at,m.expires_at,policy.expires_at) > clock_timestamp()
           AND hookstride_data.replay_grant_valid(a.id)
