@@ -27,6 +27,9 @@ ALTER TABLE hookstride_data.projects
 ALTER TABLE hookstride_data.projects
     ADD COLUMN IF NOT EXISTS scoped_project_key_generation bigint
     CHECK (scoped_project_key_generation IS NULL OR scoped_project_key_generation <= config_generation);
+ALTER TABLE hookstride_data.projects
+    ADD COLUMN IF NOT EXISTS scoped_resource_key_generation bigint
+    CHECK (scoped_resource_key_generation IS NULL OR scoped_resource_key_generation <= config_generation);
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS log_retention_days integer NOT NULL DEFAULT 7
     CHECK (log_retention_days > 0);
 
@@ -122,6 +125,44 @@ BEGIN
     ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT IF EXISTS go_api_key_legacy_scope_only;
 END;
 $scope_constraint$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.valid_project_scope_set(grants text[])
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $function$
+    SELECT CASE WHEN grants IS NULL THEN true
+        WHEN array_ndims(grants) IS DISTINCT FROM 1 THEN false
+        ELSE COALESCE(
+            cardinality(grants) > 0 AND array_position(grants, NULL::text) IS NULL
+            AND grants <@ ARRAY[
+                'alerts:read', 'alerts:write', 'destinations:read', 'destinations:write',
+                'events:read', 'events:replay', 'events:write', 'metrics:read', 'routes:read',
+                'routes:write', 'sources:read', 'sources:write', 'usage:read'
+            ]::text[]
+            AND grants = (SELECT array_agg(DISTINCT item COLLATE "C" ORDER BY item COLLATE "C")
+                          FROM unnest(grants) AS g(item)),
+            false
+        ) END;
+$function$;
+
+DO $resource_scope_constraint$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM pg_constraint WHERE conrelid='hookstride_data.api_keys'::regclass
+          AND conname='go_api_key_project_scopes_v3' AND convalidated
+    ) THEN
+        -- Retain the previous marker names with the same widened exact guard
+        -- so older readers can still issue only their own supported subset.
+        ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT IF EXISTS go_api_key_event_scopes_only;
+        ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT IF EXISTS go_api_key_project_scopes_v2;
+        ALTER TABLE hookstride_data.api_keys
+            ADD CONSTRAINT go_api_key_event_scopes_only
+                CHECK (hookstride_data.valid_project_scope_set(scopes)),
+            ADD CONSTRAINT go_api_key_project_scopes_v2
+                CHECK (hookstride_data.valid_project_scope_set(scopes)),
+            ADD CONSTRAINT go_api_key_project_scopes_v3
+                CHECK (hookstride_data.valid_project_scope_set(scopes));
+    END IF;
+END;
+$resource_scope_constraint$;
 
 CREATE OR REPLACE FUNCTION hookstride_data.immutable_project_key_grants()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$

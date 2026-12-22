@@ -195,6 +195,10 @@ def _project(request, project_id, *, write=False):
         from django.http import Http404
 
         raise Http404
+    from apps.api_keys.project_access import is_resource_request, resource_project
+
+    if is_resource_request(request):
+        return resource_project(request, project_id)
     project, member = get_project_membership(request.user, project_id)
     if write:
         require_role(member, AccountMembership.Role.DEVELOPER)

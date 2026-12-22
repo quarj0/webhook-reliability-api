@@ -105,31 +105,6 @@ class APIKey(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        constraints = [
-            models.CheckConstraint(
-                condition=(
-                    models.Q(scopes__isnull=True)
-                    | models.Q(scopes=["events:read"])
-                    | models.Q(scopes=["events:replay"])
-                    | models.Q(scopes=["events:write"])
-                    | models.Q(scopes=["metrics:read"])
-                    | models.Q(scopes=["events:read", "events:replay"])
-                    | models.Q(scopes=["events:read", "events:write"])
-                    | models.Q(scopes=["events:read", "metrics:read"])
-                    | models.Q(scopes=["events:replay", "events:write"])
-                    | models.Q(scopes=["events:replay", "metrics:read"])
-                    | models.Q(scopes=["events:write", "metrics:read"])
-                    | models.Q(scopes=["events:read", "events:replay", "events:write"])
-                    | models.Q(scopes=["events:read", "events:replay", "metrics:read"])
-                    | models.Q(scopes=["events:read", "events:write", "metrics:read"])
-                    | models.Q(scopes=["events:replay", "events:write", "metrics:read"])
-                    | models.Q(scopes=[
-                        "events:read", "events:replay", "events:write", "metrics:read",
-                    ])
-                ),
-                name="wh_api_key_event_scopes_only",
-            ),
-        ]
 
     @classmethod
     @transaction.atomic
