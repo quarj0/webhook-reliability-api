@@ -254,3 +254,51 @@ test("conflicting opaque account receipts discard old profile and session data",
   await expect(page.getByRole("button",{name:"Save",exact:true})).toBeDisabled();
   expect(accountReads).toBe(2);
 });
+
+
+test("pagination actor change discards old and page-two sessions before fresh account page", async ({page,context})=>{
+  await dashboardSession(context);
+  const firstUser={...identity.user,first_name:"First",last_name:"Account"};
+  const otherId="10000000-0000-4000-8000-000000000003";
+  const nextUser={id:otherId,public_id:otherId,email:"other@example.invalid",first_name:"Other",last_name:"Account"};
+  const delayed=hold();
+  let switched=false, pageOneReads=0;
+  const session=(id:string,device:string)=>({id,device,current:true,ip:null,last_active:null});
+  const response=(user:typeof firstUser,sessions:ReturnType<typeof session>[],more:boolean)=>({
+    user,session_page:{sessions,has_more:more,next_page:more?2:null},capabilities:{profile:true,deletion:true},
+  });
+  await page.route("**/api/dashboard/live**",route=>{
+    const part=new URL(route.request().url()).searchParams.get("section");
+    return route.fulfill({json:part?{}:{...identity,user:switched?nextUser:firstUser,projects:[]}});
+  });
+  await page.route("**/api/dashboard/testing**",route=>{
+    const section=new URL(route.request().url()).searchParams.get("section");
+    return route.fulfill({json:section==="workspaces"?{...identity,user:nextUser,projects:[]}:{projects:[],limit:1}});
+  });
+  await page.route("**/api/dashboard/account?**",async route=>{
+    const number=new URL(route.request().url()).searchParams.get("page");
+    if(number==="2"){
+      switched=true;
+      return route.fulfill({json:response(nextUser,[session("66666666-6666-6666-6666-666666666666","Other actor page two")],false)});
+    }
+    if(++pageOneReads===1)return route.fulfill({json:response(firstUser,[session("55555555-5555-5555-5555-555555555555","First actor device")],true)});
+    await delayed.pending;
+    return route.fulfill({json:response(nextUser,[session("77777777-7777-7777-7777-777777777777","Other actor first page")],false)});
+  });
+  try {
+    await page.goto("/dashboard?mode=production&section=account");
+    await expect(page.getByText("First actor device",{exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Load more"}).click();
+    await expect.poll(()=>pageOneReads).toBeGreaterThan(1);
+    await page.locator("aside").getByRole("button",{name:"Testing",exact:true}).click();
+    await expect(page.getByText("Loading account sessions…",{exact:true})).toBeVisible();
+    await expect(page.getByText("First actor device",{exact:true})).toHaveCount(0);
+    await expect(page.getByText("Other actor page two",{exact:true})).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"Save",exact:true})).toBeDisabled();
+    delayed.release();
+    await expect(page.getByText("Other actor first page",{exact:true})).toBeVisible();
+    await expect(page.getByText(otherId,{exact:true})).toBeVisible();
+    await expect(page.getByText("First actor device",{exact:true})).toHaveCount(0);
+    await expect(page.getByText("Other actor page two",{exact:true})).toHaveCount(0);
+  } finally {delayed.release();}
+});

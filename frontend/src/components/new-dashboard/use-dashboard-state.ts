@@ -52,14 +52,17 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const inventoryActor = publicAccountId(liveInventory.account);
   const detailActor = publicAccountId(accountRead.user);
   const inventoryVerified = liveInventory.status === "ready";
-  const mismatchedAccount = Boolean(inventoryVerified && accountRead.user &&
+  const mismatchedAccount = Boolean(activeNav === "account" && inventoryVerified && accountRead.user &&
     (inventoryActor || detailActor) && inventoryActor !== detailActor);
   const mismatchKey = mismatchedAccount ? inventoryActor + ":" + detailActor : "";
   const [unverifiedActor, setUnverifiedActor] = useState("");
   // A later inventory receipt can reveal a changed account. Never keep profile
   // or active-session data from the previous actor visible while it refreshes.
   useEffect(() => {
-    if (!authenticated || activeNav !== "account") return;
+    if (!authenticated || activeNav !== "account") {
+      if (unverifiedActor) setUnverifiedActor("");
+      return;
+    }
     if (mismatchedAccount && unverifiedActor !== mismatchKey) {
       setUnverifiedActor(mismatchKey);
       liveInventory.refresh();
@@ -69,7 +72,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     }
   }, [authenticated, activeNav, mismatchedAccount, mismatchKey, inventoryActor, detailActor,
     unverifiedActor, accountRead.refresh, liveInventory.refresh]);
-  const identityConflict = mismatchedAccount || Boolean(unverifiedActor);
+  const identityConflict = activeNav === "account" && (mismatchedAccount || Boolean(unverifiedActor));
   const accountAwaitingInventory = authenticated && activeNav === "account" && !inventoryVerified;
   const liveAccount = identityConflict || accountAwaitingInventory ? { ...accountRead, user: null, sessions: null,
     nextPage: null, capabilities: { profile: false, deletion: false, emailChange: false },
@@ -78,8 +81,9 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
       ? liveInventory.status === "loading" : (!mismatchedAccount || unverifiedActor !== mismatchKey || accountRead.loading)),
     error: accountRead.identityDenied ? accountRead.error : accountAwaitingInventory
       ? liveInventory.error || "Verifying account identity." : "Account identity changed. Refresh to verify this session." } : accountRead;
-  const accountUser = liveAccount.identityDenied ? null : liveAccount.user;
-  const verifiedInventoryAccount = identityConflict || accountAwaitingInventory || liveAccount.identityDenied
+  const accountIdentityDenied = activeNav === "account" && liveAccount.identityDenied;
+  const accountUser = activeNav === "account" && !accountIdentityDenied ? liveAccount.user : null;
+  const verifiedInventoryAccount = identityConflict || accountAwaitingInventory || accountIdentityDenied
     ? { id: null, public_id: null, fullName: "Account", email: "", authProvider: "—", createdAt: "—" }
     : liveInventory.account;
   const userAccount = authenticated
@@ -90,7 +94,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
           fullName: [accountUser.first_name, accountUser.last_name].filter(Boolean).join(' ') || accountUser.email,
         } : {}),
         id: publicAccountId(accountUser) || publicAccountId(verifiedInventoryAccount),
-        activeSessions: (identityConflict || liveAccount.identityDenied ? [] : liveAccount.sessions ?? []).map(sessionDisplay),
+        activeSessions: (activeNav !== "account" || identityConflict || accountIdentityDenied ? [] : liveAccount.sessions ?? []).map(sessionDisplay),
         pendingEmail: "",
         ...(accountUser ? accountProfileDisplay(accountUser) : {}),
       }
