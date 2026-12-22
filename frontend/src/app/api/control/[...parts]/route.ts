@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { billingProject } from "@/lib/dashboard-billing-return";
 import { parseDeliveryContract } from "@/lib/delivery-contract";
 import { readIngressCapacity } from "@/lib/ingress-capacity";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
@@ -129,6 +130,32 @@ export async function DELETE(
   }
 }
 
+// Only the two authoritative renewal cancellation routes support DELETE here.
+export async function DELETE(
+  request: NextRequest, context: ControlRouteContext,
+) {
+  const reply = (data: unknown, status: number) => NextResponse.json(data, {
+    status, headers: { "Cache-Control": "private, no-store" },
+  });
+  if (!validRequestOrigin(request)) return reply({ detail: "Invalid origin." }, 403);
+  const { parts } = await context.params;
+  const project = billingProject(parts[1]);
+  if (parts.length !== 4 || parts[0] !== "projects" || !project ||
+      parts[2] !== "billing" || !["renewal", "workspace-team-renewal"].includes(parts[3])) {
+    return reply({ detail: "Unsupported operation." }, 404);
+  }
+  const token = await sessionToken();
+  if (!token) return reply({ detail: "Not authenticated." }, 401);
+  try {
+    const response = await djangoFetch(`/control/v2/projects/${project}/billing/${parts[3]}/`, {
+      method: "DELETE", signal: AbortSignal.timeout(7000),
+    }, token);
+    return reply(await readResponse(response), response.status === 204 ? 200 : response.status);
+  } catch {
+    return reply({ detail: "Renewal cancellation could not be confirmed." }, 503);
+  }
+}
+
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ parts: string[] }> },
@@ -150,6 +177,18 @@ export async function GET(
       result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
     const team = parseWorkspaceTeam(result.data, id);
     return team ? reply(team, 200) : reply({ detail: "Workspace team unavailable." }, 503);
+  }
+  if (parts.length === 3 && parts[0] === "projects" && validId(parts[1]) && parts[2] === "billing") {
+    const token = await sessionToken();
+    if (!token) return reply({ detail: "Not authenticated." }, 401);
+    const project = parts[1].toLowerCase();
+    const result = await boundedBackendRead(
+      signal => djangoFetch(`/control/v2/projects/${project}/billing/`, { signal }, token),
+      response => response.json(), 6000,
+    );
+    if (!result?.ok) return reply({ detail: "Payment history and offers unavailable." },
+      result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+    return reply(result.data, 200);
   }
   if (parts.length === 4 && parts[0] === "projects" && validId(parts[1]) &&
       parts[2] === "billing" && parts[3] === "usd-quote") {

@@ -265,7 +265,12 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
       <section className={card}><h2 className="text-sm font-semibold">Account Security</h2><p className="text-xs text-zinc-400">Authenticator settings apply to your account in both modes. Testing API keys are isolated from Production.</p><LiveAccountMfa /></section>
       <DeliverySecurityCard live={false} authenticated={true} projectId={null} />
     </>}
-    {inventoryLoading || state.status === "loading" ? <p className={card} role="status">Loading Testing projects…</p> :
+    {nav === "billing" && <section className={card}>
+      <h2 className="text-sm font-semibold">Billing in Testing</h2>
+      <p className="text-xs text-zinc-400">Testing does not initiate payments or consume Production event credits.</p>
+      <a className="text-xs text-indigo-300 underline" href="/dashboard?mode=production&section=billing">Open Production Billing</a>
+    </section>}
+    {nav !== "billing" && (inventoryLoading || state.status === "loading" ? <p className={card} role="status">Loading Testing projects…</p> :
       state.status !== "ready" ? <div className={card} role="status">
         <p>Testing is unavailable for this workspace.</p>
         {state.workspace && <button type="button" className="text-xs text-indigo-300" onClick={state.refresh}>Retry</button>}
@@ -281,6 +286,6 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
       /> :
       <section className={card}><p>No Testing projects yet.</p>
         <button type="button" className={primary} onClick={() => onNavigate("projects")}>Open Projects Settings</button>
-      </section>}
+      </section>)}
   </>;
 }

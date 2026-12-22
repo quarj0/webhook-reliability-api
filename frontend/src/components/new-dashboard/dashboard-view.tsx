@@ -22,6 +22,7 @@ import { ProjectsSection } from "./projects-section";
 import { WorkspaceTeamSection } from "./workspace-team-section";
 import { SecuritySection } from "./security-section";
 import { BillingSection } from "./billing-section";
+import { ProductionBilling } from "./production-billing";
 import { AccountSection } from "./account-section";
 import { DashboardOverlays } from "./dashboard-overlays";
 import { ManagedTestingContent } from "./managed-testing";
@@ -75,6 +76,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     saveResourceEdit,
     confirmResourceDeletion,
     handlePopulateScaleSources,
+    billingReturn,
+    clearBillingReturn,
     activeEnvironment,
     setActiveEnvironment,
     activeNav,
@@ -913,7 +916,16 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
                 {/* Plans, prepaid credits and payment history */}
-                {activeNav === "billing" && (
+                {activeNav === "billing" && (live ? (
+                  <ProductionBilling
+                    key={billingReturn?.project ?? activeProjectId}
+                    projectId={billingReturn?.project ?? activeProjectId}
+                    project={liveInventory.projects.find(p => p.id === (billingReturn?.project ?? activeProjectId))}
+                    reference={billingReturn?.reference ?? undefined}
+                    returnMode={Boolean(billingReturn)}
+                    onDismissReturn={clearBillingReturn}
+                  />
+                ) : (
                   <BillingSection
                     currentPlanId={currentPlanId}
                     flexPurchasedBalance={flexPurchasedBalance}
@@ -928,7 +940,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     live={live}
                     billingRecords={billingRecords}
                   />
-                )}
+                ))}
 
                 {/* Personal profile, email and session settings */}
                 {activeNav === "account" && (
