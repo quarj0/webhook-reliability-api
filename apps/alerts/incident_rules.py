@@ -242,6 +242,7 @@ def evaluate_verified_window(rule_id, observation, *, now=None):
     occurrence, created = IncidentAlertOccurrence.objects.get_or_create(
         rule=rule, revision=rule.revision, generation=state.generation, phase=phase,
         defaults={"window_end": end, "observed_at": observation.observed_at,
+                  "authority_stamp": state.authority_stamp,
                   "observed_value": observation.value, "sample_count": observation.sample_count,
                   "threshold": threshold},
     )

@@ -79,6 +79,7 @@ class Migration(migrations.Migration):
                                             on_delete=models.DB_CASCADE)),
                 ("revision", models.PositiveBigIntegerField()),
                 ("generation", models.PositiveBigIntegerField()),
+                ("authority_stamp", models.CharField(max_length=64, editable=False)),
                 ("phase", models.CharField(max_length=8,
                                            choices=[("opened", "Opened"), ("closed", "Closed")])),
                 ("window_end", models.DateTimeField()),

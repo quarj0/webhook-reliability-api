@@ -190,8 +190,10 @@ class IncidentAlertRuleTests(TestCase):
         rule = configured(self.client, self.path)
         base = start_after_now()
         self.assertIsNone(observe(rule, window(rule, base, 9000)))
-        self.assertEqual(observe(rule, window(rule, base + timedelta(minutes=1), 9000)).phase,
-                         "opened")
+        first_open = observe(rule, window(rule, base + timedelta(minutes=1), 9000))
+        self.assertEqual(first_open.phase, "opened")
+        self.assertEqual(first_open.authority_stamp,
+                         IncidentAlertState.objects.get(rule=rule).authority_stamp)
         ProjectAlertChannelMode.objects.create(project=self.project)
         self.assertIsNone(observe(rule, window(rule, base + timedelta(minutes=2), 100)))
         state = IncidentAlertState.objects.get(rule=rule)
@@ -205,6 +207,7 @@ class IncidentAlertRuleTests(TestCase):
         self.assertIsNone(observe(rule, window(rule, base + timedelta(minutes=5), 9000)))
         fresh = observe(rule, window(rule, base + timedelta(minutes=6), 9000))
         self.assertEqual((fresh.generation, fresh.phase), (2, "opened"))
+        self.assertNotEqual(first_open.authority_stamp, fresh.authority_stamp)
         self.assertFalse(FailureAlertOutbox.objects.exists())
 
 
