@@ -292,13 +292,21 @@ def _handoff_context(project, event_id):
         return "\n".join(lines)
     if go_history.uses_go_history(project):
         try:
-            evidence = go_history.support_delivery_evidence(project, event_id)
+            evidence = go_history.support_delivery_evidence(project, event_id, handoff=True)
         except go_history.GoHistoryUnavailable:
             return "\n".join(lines)
         recent = evidence.get("recent_event")
         event_status = recent.get("status") if isinstance(recent, dict) else None
         if isinstance(event_status, str) and event_status in _EVENT_STATES:
             lines.extend((f"Event reference: {event_id}", f"Status at handoff: {event_status}"))
+            if recent.get("destination_id"):
+                lines.append(f"Destination reference: {recent['destination_id']}")
+            if recent.get("created_at"):
+                lines.append("Event created (UTC): " + recent["created_at"])
+            attempt = evidence.get("last_attempt")
+            code = attempt.get("http_status") if isinstance(attempt, dict) else None
+            if type(code) is int and 100 <= code <= 599:
+                lines.append(f"Last HTTP status: {code}")
         return "\n".join(lines)
     event = Event.objects.filter(pk=event_id, endpoint__project=project).values(
         "endpoint_id", "status", "created_at",
@@ -310,6 +318,11 @@ def _handoff_context(project, event_id):
             f"Status at handoff: {event['status']}",
             "Event created (UTC): " + event["created_at"].astimezone(UTC).isoformat(),
         ))
+        code = DeliveryAttempt.objects.filter(event_id=event_id).order_by(
+            "-attempt_number",
+        ).values_list("status_code", flat=True).first()
+        if type(code) is int and 100 <= code <= 599:
+            lines.append(f"Last HTTP status: {code}")
     return "\n".join(lines)
 
 
