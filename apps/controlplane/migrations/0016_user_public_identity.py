@@ -40,7 +40,7 @@ def protect_public_ids(apps, editor):
                 BEFORE UPDATE ON controlplane_userpublicidentity FOR EACH ROW
                 EXECUTE FUNCTION hookstride_immutable_user_public_identity();
             CREATE FUNCTION hookstride_preserve_user_public_identity()
-            RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $
+            RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $identity_guard$
             DECLARE parent_exists boolean;
             BEGIN
                 EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.auth_user WHERE id = $1)', TG_TABLE_SCHEMA)
@@ -51,7 +51,7 @@ def protect_public_ids(apps, editor):
                 END IF;
                 RETURN NULL;
             END;
-            $;
+            $identity_guard$;
             CREATE CONSTRAINT TRIGGER wh_preserve_user_public_identity
                 AFTER DELETE ON controlplane_userpublicidentity
                 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
