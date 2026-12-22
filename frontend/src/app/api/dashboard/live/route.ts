@@ -344,7 +344,7 @@ async function keyMutation(token: string, body: Row) {
     const catalog = await read(token, root + "scopes/");
     if (catalog.status !== 200) return failure(catalog.status);
     if (!allowedEventScopes(expectedScopes, catalog.data))
-      return reply({detail:"The selected event permissions are not available for this project."}, 409);
+      return reply({detail:"The selected project permissions are not available for this project."}, 409);
   }
   const path = action === "create" ? root : root + keyId + (action === "rotate" ? "/rotate/" : action === "delete" ? "/delete/" : "/");
   const method = action === "revoke" ? "DELETE" : action === "edit" ? "PATCH" : "POST";

@@ -1,5 +1,12 @@
 // Capability and exact one-time credential receipt validation for the existing dashboard.
-const supported = new Set(["events:read", "events:write"]);
+// V1 includes the commissioned event/read/write/replay/metrics subset.
+// V2 adds resource permissions; availability always comes from the backend.
+const legacySupported = new Set(["events:read", "events:write", "events:replay", "metrics:read"]);
+const supported = new Set([
+  ...legacySupported,
+  "destinations:read", "destinations:write", "sources:read", "sources:write",
+  "routes:read", "routes:write", "alerts:read", "alerts:write", "usage:read",
+]);
 type Dict = Record<string, unknown>;
 const object = (value: unknown): value is Dict =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -12,15 +19,16 @@ export function requestedEventScopes(value: unknown): string[] | null {
 }
 
 export function availableEventScopes(catalog: unknown): string[] {
-  if (!object(catalog) || catalog.version !== 1 ||
+  if (!object(catalog) || (catalog.version !== 1 && catalog.version !== 2) ||
       catalog.scoped_issuance_available !== true || !Array.isArray(catalog.scopes)) return [];
+  const known = catalog.version === 1 ? legacySupported : supported;
   const ids: string[] = [];
   for (const scope of catalog.scopes) {
     if (!object(scope) || typeof scope.id !== "string" || ids.includes(scope.id)) return [];
     ids.push(scope.id);
   }
   return catalog.scopes.filter(scope =>
-    object(scope) && typeof scope.id === "string" && supported.has(scope.id) &&
+    object(scope) && typeof scope.id === "string" && known.has(scope.id) &&
     scope.available === true,
   ).map(scope => (scope as Dict).id as string).sort();
 }
@@ -29,7 +37,7 @@ export function scopeCatalogMetadata(catalog: unknown) {
   if (!object(catalog) || !Array.isArray(catalog.scopes)) return null;
   const available = availableEventScopes(catalog);
   return {
-    version: catalog.version === 1 ? 1 : null,
+    version: catalog.version === 1 || catalog.version === 2 ? catalog.version : null,
     scoped_issuance_available: available.length > 0,
     scopes: catalog.scopes.filter(scope => object(scope) && typeof scope.id === "string").map(scope => ({
       id: scope.id,
@@ -42,8 +50,9 @@ export function scopeCatalogMetadata(catalog: unknown) {
 }
 
 export function allowedEventScopes(scopes: string[], catalog: unknown): boolean {
+  const exact = requestedEventScopes(scopes);
   const available = availableEventScopes(catalog);
-  return scopes.every(scope => available.includes(scope));
+  return exact !== null && exact.every(scope => available.includes(scope));
 }
 
 export function issuedKeyMatches(expected: string[] | null, actual: unknown, key: unknown): boolean {

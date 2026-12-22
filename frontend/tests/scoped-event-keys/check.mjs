@@ -14,7 +14,13 @@ const token = 'whrctl_fixture_test_only_session_token';
 const scopedKey = 'whrks_' + 'a'.repeat(16) + '_' + 'b'.repeat(43);
 const legacyKey = 'whrk_' + 'c'.repeat(16) + '_' + 'd'.repeat(43);
 const root = '/control/v2/projects/' + project + '/api-keys/';
-let enabled = false, role = 'developer', mismatch = false, writes = [], keys = [];
+const allScopes = [
+  'alerts:read','alerts:write','destinations:read','destinations:write',
+  'events:read','events:replay','events:write','metrics:read','routes:read',
+  'routes:write','sources:read','sources:write','usage:read',
+];
+let enabled = false, catalogVersion = 1, duplicateCatalog = false;
+let role = 'developer', mismatch = false, writes = [], keys = [];
 const fixture = createServer(async (req, res) => {
   assert.equal(req.headers.authorization, 'Bearer ' + token);
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -28,14 +34,20 @@ const fixture = createServer(async (req, res) => {
       : send(400, {environment:['Invalid']});
   }
   if (req.method === 'OPTIONS') return send(200, {}, { Allow:'GET, POST, DELETE, OPTIONS' });
-  if (url.pathname === root + 'scopes/') return send(200,{
-    version:1, scoped_issuance_available:enabled, secret: scopedKey,
-    scopes: [
-      {id:'events:read',description:'read',available:enabled},
-      {id:'events:write',description:'write',available:enabled},
-      {id:'events:replay',description:'replay',available:true}, // never allow unsupported
-    ],
-  });
+  if (url.pathname === root + 'scopes/') {
+    const scopes = catalogVersion === 2
+      ? allScopes.map(scope=>({id:scope,description:scope,
+          available:enabled && (!scope.startsWith('alerts:') || role==='owner')}))
+      : [
+          {id:'events:read',description:'read',available:enabled},
+          {id:'events:write',description:'write',available:enabled},
+          {id:'events:replay',description:'replay',available:false},
+          {id:'alerts:write',description:'alerts',available:true},
+        ];
+    if (duplicateCatalog) scopes.push(scopes[0]);
+    return send(200,{version:catalogVersion, scoped_issuance_available:enabled, secret:scopedKey,
+      scopes:[...scopes,{id:'secrets:rotate',description:'unknown',available:true}]});
+  }
   if (url.pathname === root && req.method === 'GET') return send(200, keys,{'X-Hookstride-API-Key-Edit':'1'});
   if (url.pathname === root && req.method === 'POST') {
     let raw=''; for await(const chunk of req) raw+=chunk;
@@ -89,8 +101,10 @@ try {
   enabled=true;
   snapshot=await scopeInventory();
   assert.deepEqual(snapshot.catalog.scopes.filter(s=>s.available).map(s=>s.id),['events:read','events:write']);
-  for(const scopes of [[],['events:replay'],['events:read','events:read'],null,['unknown']])
+  for(const scopes of [[],['events:read','events:read'],null,['unknown'],['secrets:rotate']])
     assert.equal((await create({scopes})).status,400);
+  assert.equal((await create({scopes:['events:replay']})).status,409);
+  assert.equal((await create({scopes:['alerts:write']})).status,409);
   assert.equal((await create({project_id:account,scopes:['events:read']})).status,404);
   role='viewer';
   assert.equal((await create({scopes:['events:read']})).status,403);
@@ -113,5 +127,33 @@ try {
   assert.equal(response.status,201);
   assert.deepEqual(await response.json(),{id,key:legacyKey});
   assert.equal('scopes' in writes.at(-1),false);
-  console.log('Scoped key adapter: exact catalog/role/project/receipt and rotate, no fallback, legacy preserved.');
+  catalogVersion=2; role='developer';
+  snapshot=await scopeInventory();
+  assert.equal(snapshot.catalog.version,2);
+  assert.equal(snapshot.catalog.scopes.find(s=>s.id==='alerts:write').available,false);
+  assert.equal((await create({scopes:['alerts:write']})).status,409);
+  role='owner';
+  snapshot=await scopeInventory();
+  assert.deepEqual(snapshot.catalog.scopes.filter(s=>s.available).map(s=>s.id),allScopes);
+  assert.equal(snapshot.catalog.scopes.find(s=>s.id==='secrets:rotate').available,false);
+  duplicateCatalog=true;
+  assert.equal((await scopeInventory()).catalog.scoped_issuance_available,false);
+  assert.equal((await create({scopes:['destinations:read']})).status,409);
+  duplicateCatalog=false;
+  response=await create({scopes:[...allScopes].reverse()});
+  assert.equal(response.status,201);
+  assert.deepEqual(writes.at(-1).scopes,allScopes);
+  assert.deepEqual(await response.json(),{id,key:scopedKey});
+  response=await post({key_action:'rotate',project_id:project,key_id:id});
+  assert.equal(response.status,201);
+  assert.deepEqual(await response.json(),{id:rotatedId,key:scopedKey});
+  mismatch=true;
+  response=await create({scopes:['destinations:read','usage:read']});
+  assert.equal(response.status,503);
+  assert.doesNotMatch(await response.text(),new RegExp(legacyKey));
+  mismatch=false;
+  catalogVersion=99;
+  assert.equal((await scopeInventory()).catalog.scoped_issuance_available,false);
+  assert.equal((await create({scopes:['usage:read']})).status,409);
+  console.log('Scoped key adapter: v1/v2 exact catalog, thirteen permissions, tenant/role/receipt and rotation.');
 } finally { server.kill(); fixture.close(); }
