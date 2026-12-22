@@ -10,7 +10,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
-from apps.api_keys.capabilities import scoped_event_keys_available
+from apps.api_keys.capabilities import scoped_event_keys_available, scoped_project_keys_available
 from apps.api_keys.scopes import scope_catalog
 from apps.billing.resource_limits import active_api_key_limit, lock_api_key_capacity
 from apps.controlplane.access import get_project_membership, require_role
@@ -30,7 +30,10 @@ class ProjectAPIKeyScopeCatalogView(ControlPlaneAuthenticatedView):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         return Response(
-            scope_catalog(scoped_events_available=scoped_event_keys_available(project)),
+            scope_catalog(
+                scoped_events_available=scoped_event_keys_available(project),
+                scoped_project_available=scoped_project_keys_available(project),
+            ),
             headers={"Cache-Control": "private, no-store"},
         )
 

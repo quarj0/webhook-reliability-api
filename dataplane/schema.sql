@@ -23,6 +23,10 @@ ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_generation 
 ALTER TABLE hookstride_data.projects
     ADD COLUMN IF NOT EXISTS scoped_event_key_generation bigint
     CHECK (scoped_event_key_generation IS NULL OR scoped_event_key_generation <= config_generation);
+-- Separate generation: an older publisher cannot attest the wider capability.
+ALTER TABLE hookstride_data.projects
+    ADD COLUMN IF NOT EXISTS scoped_project_key_generation bigint
+    CHECK (scoped_project_key_generation IS NULL OR scoped_project_key_generation <= config_generation);
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS log_retention_days integer NOT NULL DEFAULT 7
     CHECK (log_retention_days > 0);
 
@@ -69,13 +73,49 @@ DO $scope_constraint$
 BEGIN
     IF NOT EXISTS (
         SELECT FROM pg_constraint WHERE conrelid='hookstride_data.api_keys'::regclass
-          AND conname='go_api_key_event_scopes_only'
+          AND conname='go_api_key_project_scopes_v2' AND convalidated
     ) THEN
+        -- Keep the historical constraint name for old schema initializers.
+        -- The second validated constraint attests this exact widened schema.
+        ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT IF EXISTS go_api_key_event_scopes_only;
         ALTER TABLE hookstride_data.api_keys
             ADD CONSTRAINT go_api_key_event_scopes_only CHECK (
                scopes IS NULL OR scopes IN (
-                   ARRAY['events:read']::text[], ARRAY['events:write']::text[],
-                   ARRAY['events:read','events:write']::text[]
+                   ARRAY['events:read']::text[],
+                   ARRAY['events:replay']::text[],
+                   ARRAY['events:write']::text[],
+                   ARRAY['metrics:read']::text[],
+                   ARRAY['events:read','events:replay']::text[],
+                   ARRAY['events:read','events:write']::text[],
+                   ARRAY['events:read','metrics:read']::text[],
+                   ARRAY['events:replay','events:write']::text[],
+                   ARRAY['events:replay','metrics:read']::text[],
+                   ARRAY['events:write','metrics:read']::text[],
+                   ARRAY['events:read','events:replay','events:write']::text[],
+                   ARRAY['events:read','events:replay','metrics:read']::text[],
+                   ARRAY['events:read','events:write','metrics:read']::text[],
+                   ARRAY['events:replay','events:write','metrics:read']::text[],
+                   ARRAY['events:read','events:replay','events:write','metrics:read']::text[]
+               )
+            );
+        ALTER TABLE hookstride_data.api_keys
+            ADD CONSTRAINT go_api_key_project_scopes_v2 CHECK (
+               scopes IS NULL OR scopes IN (
+                   ARRAY['events:read']::text[],
+                   ARRAY['events:replay']::text[],
+                   ARRAY['events:write']::text[],
+                   ARRAY['metrics:read']::text[],
+                   ARRAY['events:read','events:replay']::text[],
+                   ARRAY['events:read','events:write']::text[],
+                   ARRAY['events:read','metrics:read']::text[],
+                   ARRAY['events:replay','events:write']::text[],
+                   ARRAY['events:replay','metrics:read']::text[],
+                   ARRAY['events:write','metrics:read']::text[],
+                   ARRAY['events:read','events:replay','events:write']::text[],
+                   ARRAY['events:read','events:replay','metrics:read']::text[],
+                   ARRAY['events:read','events:write','metrics:read']::text[],
+                   ARRAY['events:replay','events:write','metrics:read']::text[],
+                   ARRAY['events:read','events:replay','events:write','metrics:read']::text[]
                )
             );
     END IF;

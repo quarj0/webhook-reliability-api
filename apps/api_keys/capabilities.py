@@ -8,7 +8,7 @@ import httpx
 from django.conf import settings
 from rest_framework.exceptions import PermissionDenied
 
-from apps.api_keys.scopes import issuable_event_scopes
+from apps.api_keys.scopes import issuable_event_scopes, issuable_project_scopes
 
 _PROTOCOL = "whrks-v1"
 _DOMAIN = b"hookstride:scoped-event-key:v1\x00"
@@ -40,7 +40,7 @@ def scoped_issuance_configured():
         return False
 
 
-def public_scoped_event_edge_available():
+def public_scoped_event_edge_available(*, project_scopes=False):
     """Check exact public dev edge independently of the private publisher receipt."""
     try:
         with _client.stream("GET", "https://api-dev.hookstride.com/api/v2/health/") as response:
@@ -48,12 +48,15 @@ def public_scoped_event_edge_available():
                 response.status_code == 200
                 and response.headers.get("X-Hookstride-Data-Plane") == "go"
                 and response.headers.get("X-Hookstride-Scoped-Event-Keys") == _PROTOCOL
+                and (not project_scopes or response.headers.get(
+                    "X-Hookstride-Scoped-Project-Keys"
+                ) == "whrks-v2")
             )
     except (httpx.HTTPError, ValueError):
         return False
 
 
-def scoped_event_keys_available(project):
+def _scoped_keys_available(project, *, project_scopes=False):
     if not scoped_issuance_configured() or not (
         project and project.is_active and project.account.is_active
         and project.environment == "production" and project.django_admission_epoch
@@ -63,7 +66,10 @@ def scoped_event_keys_available(project):
 
     try:
         with _client.stream(
-            "GET", go_api_url("scoped-event-key-capability/"),
+            "GET", go_api_url(
+                "scoped-project-key-capability/" if project_scopes
+                else "scoped-event-key-capability/"
+            ),
             headers={
                 "Authorization": f"Bearer {project_history_token(project)}",
                 "X-Hookstride-Project": str(project.pk),
@@ -78,17 +84,37 @@ def scoped_event_keys_available(project):
                     return False
                 body.extend(chunk)
             private_available = json.loads(body) == {
-                "available": True, "project": str(project.pk), "protocol": _PROTOCOL,
+                "available": True, "project": str(project.pk),
+                "protocol": "whrks-v2" if project_scopes else _PROTOCOL,
             }
-        return private_available and public_scoped_event_edge_available()
+        return private_available and (
+            public_scoped_event_edge_available(project_scopes=True) if project_scopes
+            else public_scoped_event_edge_available()
+        )
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
         return False
 
 
+def scoped_event_keys_available(project):
+    return _scoped_keys_available(project)
+
+
+def scoped_project_keys_available(project):
+    return _scoped_keys_available(project, project_scopes=True)
+
+
+def requested_scopes_available(project, scopes):
+    if not issuable_project_scopes(scopes):
+        return False
+    if issuable_event_scopes(scopes):
+        return scoped_event_keys_available(project)
+    return scoped_project_keys_available(project)
+
+
 def require_scoped_event_keys(project, scopes):
-    if not issuable_event_scopes(scopes) or not scoped_event_keys_available(project):
+    if not requested_scopes_available(project, scopes):
         raise PermissionDenied({
-            "detail": "Scoped event API keys require a commissioned compatible dev project.",
+            "detail": "Scoped API keys require a commissioned compatible dev project.",
             "code": "SCOPED_API_KEYS_UNAVAILABLE",
         })
     return sorted(scopes)

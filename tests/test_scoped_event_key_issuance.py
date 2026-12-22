@@ -46,7 +46,7 @@ class ScopedEventKeyIssuanceTests(TestCase):
         self.control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
         self.root = f"/control/v2/projects/{self.project.pk}/api-keys/"
 
-    def _mock_capability(self, available=True, project=None):
+    def _mock_capability(self, available=True, project=None, project_scopes=False):
         project = project or self.project
         value = {"available": available, "project": str(project.pk), "protocol": "whrks-v1"}
 
@@ -55,8 +55,17 @@ class ScopedEventKeyIssuanceTests(TestCase):
                 self.assertEqual(request.url.path, "/api/v2/health/")
                 return httpx.Response(
                     200, headers={"X-Hookstride-Data-Plane": "go",
-                                  "X-Hookstride-Scoped-Event-Keys": "whrks-v1"},
+                                  "X-Hookstride-Scoped-Event-Keys": "whrks-v1",
+                                  **({"X-Hookstride-Scoped-Project-Keys": "whrks-v2"}
+                                      if project_scopes else {})},
                 )
+            if request.url.path == "/api/v1/scoped-project-key-capability/":
+                if not project_scopes:
+                    return httpx.Response(404)
+                self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
+                self.assertTrue(request.headers["Authorization"].startswith("Bearer whdr_"))
+                return httpx.Response(200, json={**value, "protocol": "whrks-v2"},
+                                      headers={"X-Hookstride-Data-Plane": "go"})
             self.assertEqual(request.url.path, "/api/v1/scoped-event-key-capability/")
             self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
             self.assertTrue(request.headers["Authorization"].startswith("Bearer whdr_"))
@@ -132,6 +141,32 @@ class ScopedEventKeyIssuanceTests(TestCase):
             )
             self.assertEqual(bad.status_code, 400)
         self.assertFalse(APIKey.objects.filter(project=self.project).exists())
+
+    def test_v2_catalog_issue_rotate_replay_and_metrics_credentials(self):
+        with self._mock_capability(project_scopes=True):
+            response = self.control.get(self.root + "scopes/")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                {scope["id"] for scope in response.data["scopes"] if scope["available"]},
+                {"events:read", "events:write", "events:replay", "metrics:read"},
+            )
+            for grants in (["metrics:read"], ["events:replay"], ["events:write", "metrics:read"]):
+                response = self.control.post(
+                    self.root, {"name": "Explicit", "scopes": grants}, format="json",
+                )
+                self.assertEqual(response.status_code, 201, response.data)
+                key = APIKey.objects.get(pk=response.data["api_key"]["id"])
+                self.assertEqual(key.scopes, sorted(grants))
+                rotation = self.control.post(self.root + f"{key.pk}/rotate/", {}, format="json")
+                self.assertEqual(rotation.status_code, 201, rotation.data)
+                new = APIKey.objects.get(pk=rotation.data["api_key"]["id"])
+                self.assertEqual(new.scopes, sorted(grants))
+                self.assertEqual(self.control.delete(self.root + f"{new.pk}/").status_code, 204)
+            for forbidden in ("alerts:read", "destinations:write", "events:export"):
+                response = self.control.post(
+                    self.root, {"name": "Denied", "scopes": [forbidden]}, format="json",
+                )
+                self.assertEqual(response.status_code, 400, response.data)
 
     def test_grants_are_immutable_on_direct_db_update(self):
         with self._mock_capability():
