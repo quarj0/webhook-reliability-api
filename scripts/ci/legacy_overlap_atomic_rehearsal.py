@@ -73,8 +73,27 @@ def plan():
     return [migration.app_label + "." + migration.name for migration, _ in actions]
 
 
+def require_loopback_fixture():
+    """Refuse before opening a database connection; do not echo its settings."""
+    cfg = connection.settings_dict
+    port = str(cfg.get("PORT", ""))
+    if not (
+        __debug__
+        and os.environ.get("R2_LOCAL_SYNTHETIC") == "1"
+        and cfg.get("ENGINE") == "django.db.backends.postgresql"
+        and cfg.get("NAME") == "r2_legacy_synthetic"
+        and cfg.get("USER") == "fixture"
+        and cfg.get("HOST") == "127.0.0.1"
+        and cfg.get("OPTIONS") == {"sslmode": "disable"}
+        and port == os.environ.get("R2_LEGACY_FIXTURE_PORT")
+        and port.isascii() and port.isdecimal() and 1024 < int(port) <= 65535
+        and not any(key.startswith("PG") for key in os.environ)
+    ):
+        raise RuntimeError("Run only against the explicitly bound disposable loopback fixture")
+
+
 def main():
-    assert connection.vendor == "postgresql"
+    require_loopback_fixture()
     with transaction.atomic(durable=True):
         with connection.cursor() as cur:
             cur.execute("SET LOCAL lock_timeout='5s'")
@@ -86,13 +105,15 @@ def main():
                    current_user=session_user,
                    current_user=(SELECT pg_get_userbyid(relowner) FROM pg_class
                      WHERE oid='public.webhooks_project'::regclass),
-                   current_setting('session_replication_role')='origin'
+                   current_setting('session_replication_role')='origin',
+                   (SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole
+                      AND NOT rolcreatedb AND NOT rolreplication
+                      FROM pg_roles WHERE rolname=current_user)
             """)
-            database, version, same_session, owner, origin = cur.fetchone()
-            assert same_session and owner and origin
+            database, version, same_session, owner, origin, restricted = cur.fetchone()
+            assert same_session and owner and origin and restricted
             assert database == "r2_legacy_synthetic"
-            assert connection.settings_dict["HOST"] == "127.0.0.1"
-            assert os.environ["R2_LOCAL_SYNTHETIC"] == "1"
+            assert connection.connection.info.hostaddr == "127.0.0.1"
             # Local fixture guard, not the production shared host writer lock.
             cur.execute("SELECT pg_try_advisory_xact_lock(1213417296, 77)")
             assert cur.fetchone() == (True,)

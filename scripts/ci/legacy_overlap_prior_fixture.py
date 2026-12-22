@@ -17,10 +17,31 @@ from apps.controlplane.models import (
 from apps.ingress.models import IncomingSource
 from apps.webhooks.models import Account, Endpoint, Project, UsageMonthly
 
+def require_loopback_fixture():
+    """Refuse before opening a database connection; do not echo its settings."""
+    cfg = connection.settings_dict
+    port = str(cfg.get("PORT", ""))
+    if not (
+        __debug__
+        and os.environ.get("R2_LOCAL_SYNTHETIC") == "1"
+        and cfg.get("ENGINE") == "django.db.backends.postgresql"
+        and cfg.get("NAME") == "r2_legacy_synthetic"
+        and cfg.get("USER") == "fixture"
+        and cfg.get("HOST") == "127.0.0.1"
+        and cfg.get("OPTIONS") == {"sslmode": "disable"}
+        and port == os.environ.get("R2_LEGACY_FIXTURE_PORT")
+        and port.isascii() and port.isdecimal() and 1024 < int(port) <= 65535
+        and not any(key.startswith("PG") for key in os.environ)
+    ):
+        raise RuntimeError("Run only against the explicitly bound disposable loopback fixture")
+
+
+require_loopback_fixture()
+with connection.cursor() as cursor:
+    cursor.execute("SELECT current_database(), current_user")
+    assert cursor.fetchone() == ("r2_legacy_synthetic", "fixture")
+    assert connection.connection.info.hostaddr == "127.0.0.1"
 phase = os.environ["R2_PHASE"]
-assert connection.settings_dict["NAME"] == "r2_legacy_synthetic"
-assert connection.settings_dict["HOST"] == "127.0.0.1"
-assert os.environ["R2_LOCAL_SYNTHETIC"] == "1"
 p = Project.objects.filter(slug="sample").first()
 if phase == "seed":
     a = Account.objects.create(name="R2", slug="synthetic")

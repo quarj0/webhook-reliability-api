@@ -17,13 +17,13 @@ jobs:
       postgres:
         image: postgres:18.7
         env:
-          POSTGRES_USER: fixture
-          POSTGRES_PASSWORD: synthetic-only-legacy-overlap
+          POSTGRES_USER: fixture_bootstrap
+          POSTGRES_PASSWORD: synthetic-only-legacy-overlap-bootstrap
           POSTGRES_DB: r2_legacy_synthetic
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U fixture -d r2_legacy_synthetic"
+          --health-cmd "pg_isready -U fixture_bootstrap -d r2_legacy_synthetic"
           --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       DJANGO_DEBUG: '1'
@@ -46,7 +46,13 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           [[ "$FIXTURE_PORT" =~ ^[0-9]+$ && "$FIXTURE_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
-          test "$(docker exec "$FIXTURE_CONTAINER" psql -U fixture -d r2_legacy_synthetic -At -c 'SHOW server_version_num')" = 180007
+          test "$(docker exec "$FIXTURE_CONTAINER" psql -U fixture_bootstrap -d r2_legacy_synthetic -At -c 'SHOW server_version_num')" = 180007
+          docker exec -i "$FIXTURE_CONTAINER" psql -U fixture_bootstrap -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE fixture LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION
+              NOBYPASSRLS PASSWORD 'synthetic-only-legacy-overlap';
+          ALTER DATABASE r2_legacy_synthetic OWNER TO fixture;
+          SQL
+          echo "R2_LEGACY_FIXTURE_PORT=$FIXTURE_PORT" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgresql://fixture:synthetic-only-legacy-overlap@127.0.0.1:$FIXTURE_PORT/r2_legacy_synthetic?sslmode=disable" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -81,4 +87,3 @@ jobs:
         env:
           R2_CANDIDATE_LABEL: '1'
         run: uv run --frozen python manage.py shell -c "exec(open('scripts/ci/legacy_overlap_candidate_fixture.py').read())"
-
