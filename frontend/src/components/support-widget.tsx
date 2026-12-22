@@ -19,6 +19,7 @@ import {
 } from "@/components/support-markdown";
 import { SupportProjectPicker } from "@/components/support-project-picker";
 import { HumanSupportThread } from "@/components/human-support-thread";
+import { isPublicAccountId } from "@/lib/account-profile";
 import { accountSupportHeader, accountSupportValue, clearAccountHandoff, readAccountHandoff, rememberAccountHandoff } from "@/lib/dashboard-support-scope";
 import { HUMAN_HANDOFF_MESSAGE, explicitHumanRequest, extractHandoffContext, formatHandoffContext, handoffHref, handoffTicketId, handoffTopic, parseQueuedHandoff, stageSupportHandoff, type HandoffContext, type HandoffTopic, type QueuedHandoff } from "@/lib/support-handoff";
 
@@ -80,12 +81,12 @@ export function SupportWidget() {
     : <LiveSupportWidget />;
 }
 
-export function DashboardSupportWidget({ accountId }: { accountId: number }) {
-  if (!Number.isSafeInteger(accountId) || accountId <= 0) return null;
+export function DashboardSupportWidget({ accountId }: { accountId: string | null }) {
+  if (!isPublicAccountId(accountId)) return null;
   return <LiveSupportWidget key={accountId} dashboardAccountId={accountId} />;
 }
 
-function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number } = {}) {
+function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string } = {}) {
   const accountOnly = dashboardAccountId !== undefined;
   const requestSupport = useCallback((path: string, options?: RequestInit) => {
     if (!accountOnly) return fetch(path, options);

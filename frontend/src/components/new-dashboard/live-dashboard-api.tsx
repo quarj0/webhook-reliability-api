@@ -2,6 +2,7 @@
 // @ts-nocheck
 "use client";
 import { pollingStatus } from "@/lib/activity-read";
+import { accountProfileDisplay, publicAccountId } from "@/lib/account-profile";
 
 import { availableEventScopes } from "@/lib/scoped-event-keys";
 
@@ -93,7 +94,10 @@ export function useLiveInventory(enabled, testing = false) {
           status: "ready",
           error: "",
           account: {
-            id: user.id,
+            id: publicAccountId(user),
+            public_id: publicAccountId(user),
+            ...("authentication_method" in user || "date_joined" in user
+              ? accountProfileDisplay(user) : { authProvider: "—", createdAt: "—" }),
             email: user.email,
             fullName:
               [user.first_name, user.last_name].filter(Boolean).join(" ") ||
@@ -410,7 +414,7 @@ export function LiveKeys({ projectId, initial }) {
       .then((data) => {
         if (!controller.signal.aborted) {
           setSnapshot(data);
-          setError("");
+          setError(Array.isArray(data?.keys) ? "" : "API key inventory could not be verified.");
         }
       })
       .catch((e) => {
@@ -498,6 +502,7 @@ export function LiveKeys({ projectId, initial }) {
             canCreate: false,
             canEdit: false,
             canDelete: false,
+            inventoryState: error || initial !== undefined ? "unavailable" : "loading",
             mutate,
           }}
         />
@@ -718,7 +723,7 @@ function projectResourceDisplay(projectId, entries) {
 // Only the mounted, authenticated scope can use these short-lived in-memory
 // reads. A project/account/workspace/role change aborts and discards the data;
 // nothing writes session/local storage or permits an operation at the backend.
-export function useLiveResources(enabled, projectId, nav, identity) {
+export function useLiveResources(enabled, projectId, nav, identity, durableIdentity) {
   const scope = enabled && projectId && identity ? identity + ":" + projectId : "";
   const needed = resourceSets[nav] ?? quotaOnly;
   const primary = primaryResource[nav];
@@ -839,6 +844,7 @@ export function useLiveResources(enabled, projectId, nav, identity) {
     historyPhase: phase("logs"),
     loading: Boolean(scope && needed.some(section => section !== "usage" && !entries?.[section])),
     scopeKey: scope,
+    durableIdentity: durableIdentity && projectId ? durableIdentity + ':' + projectId : '',
     usagePhase: !entries?.usage && !entries?.overview ? "loading" : data.usage ? "ready" : "unavailable",
     firstRead: Boolean(scope && primary && !entries?.[primary]),
     missingPrimary: Boolean(scope && primary && entries?.[primary]?.failed && !entries[primary].data),

@@ -3,6 +3,7 @@
 "use client";
 
 import { allowanceUsed } from "@/lib/dashboard-allowance";
+import { publicAccountId } from "@/lib/account-profile";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 
@@ -681,9 +682,9 @@ function EnvironmentDashboard({
     events,
     replayAccess,
     live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest,
-    replayIdentity: liveInventory.status==="ready" && liveInventory.account.id &&
+    replayIdentity: liveResources.durableIdentity && liveInventory.status==="ready" && publicAccountId(liveInventory.account) &&
       projects.find(p=>p.id===activeProjectId)?.accountId
-      ? String(liveInventory.account.id)+":"+projects.find(p=>p.id===activeProjectId).accountId : "",
+      ? publicAccountId(liveInventory.account)+":"+projects.find(p=>p.id===activeProjectId).accountId : "",
   });
 
   const {

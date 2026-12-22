@@ -31,14 +31,20 @@ function queuedStream(queuedId = ticketId) {
     kind:"human_handoff",ticket_id:queuedId,reference,status:"open",assigned:false,
   })+"\n\n"};
 }
-const identity={user:{id:12,email:"fixture@example.invalid"},capabilities:{},
+const identity={user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"fixture@example.invalid"},capabilities:{},
   memberships:[{account_id:workspaceId,account_name:"Support fixture workspace",role:"viewer"}],projects:[]};
 
 for(const mode of ["production","testing"] as const){
   test("signed "+mode+" Support uses one real account widget with no project context",async ({page,context})=>{
     if(mode==="testing")await page.setViewportSize({width:390,height:844});
     await dashboardSession(context);
-    await page.addInitScript(id=>sessionStorage.setItem("hookstride:support:selected-project",id),production);
+    const oldRequest="10000000-0000-4000-8000-000000000001";
+    const foreignRequest="10000000-0000-4000-8000-000000000002";
+    await page.addInitScript(({project,oldRequest,foreignRequest})=>{
+      sessionStorage.setItem("hookstride:support:selected-project",project);
+      sessionStorage.setItem("hookstride:support:pending-account-handoff:12",JSON.stringify({id:oldRequest}));
+      sessionStorage.setItem("hookstride:support:pending-account-handoff:v2:10000000-0000-4000-8000-000000000003",JSON.stringify({id:foreignRequest}));
+    },{project:production,oldRequest,foreignRequest});
     const supportReads:string[]=[];
     const handoffs:unknown[]=[];
     await page.route("**/api/dashboard/live**",r=>r.fulfill({json:identity}));
@@ -63,6 +69,8 @@ for(const mode of ["production","testing"] as const){
       expect(u.pathname).toBe("/api/support/ai");
       const body=req.postDataJSON();
       expect(body).toEqual({message:"Talk to a person",handoff_request_id:expect.any(String)});
+      expect(body.handoff_request_id).not.toBe(oldRequest);
+      expect(body.handoff_request_id).not.toBe(foreignRequest);
       handoffs.push(body);
       return r.fulfill(queuedStream());
     });
@@ -167,4 +175,16 @@ test("navigation preserves a lost handoff request and clears only the verified c
   await expect(chat.getByText("Waiting for a support agent.",{exact:true})).toBeVisible();
   expect(attempts).toHaveLength(3);
   expect(attempts[2].handoff_request_id).not.toBe(attempts[0].handoff_request_id);
+});
+
+
+test("missing public account actor cannot open or reuse account handoff storage",async({page,context})=>{
+  await dashboardSession(context);
+  await page.route("**/api/dashboard/live**",r=>r.fulfill({json:{...identity,user:{id:null,public_id:null,email:"fixture@example.invalid"}}}));
+  let requests=0;
+  await page.route("**/api/support/**",r=>{requests++;return r.fulfill({status:500,json:{}});});
+  await page.goto("/dashboard?mode=production&section=support");
+  await expect(page.getByText("Account support could not verify this session.")).toBeVisible();
+  await expect(page.getByRole("button",{name:"Contact support",exact:true})).toHaveCount(0);
+  expect(requests).toBe(0);
 });

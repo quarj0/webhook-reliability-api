@@ -30,7 +30,7 @@ async function mockStudio(page: Page, role: string, secondActive = () => true) {
   await page.route("**/api/dashboard/live**", route => {
     const section = new URL(route.request().url()).searchParams.get("section");
     if (!section) return route.fulfill({ json: {
-      user: {id: 12, email: "fixture@example.invalid"},
+      user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912", email: "fixture@example.invalid"},
       memberships: [{account_id: workspace, account_name: "Studio workspace", role}],
       projects: [{id: project, account_id: workspace, name: "Studio project", slug: "studio",
         role, is_active: true, environment: "production"}], capabilities: {},

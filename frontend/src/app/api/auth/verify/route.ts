@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { publicAccountSummary } from "@/lib/account-profile";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { attestLoginMetadata } from "@/lib/login-metadata";
 import { browserLoginHeaders } from "@/lib/login-metadata-values";
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
       );
     }
     const result = NextResponse.json(
-      { user: data.user },
+      { user: publicAccountSummary(data.user) },
       { headers: { "Cache-Control": "no-store" } },
     );
     result.cookies.set(

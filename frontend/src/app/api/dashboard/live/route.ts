@@ -1,4 +1,5 @@
 import { parseDeliverySecurityPosture } from "@/lib/delivery-security-posture";
+import { publicAccountSummary } from "@/lib/account-profile";
 import { parseInboundMTLS } from "@/lib/inbound-mtls";
 import { pollingProgress } from "@/lib/activity-read";
 import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalogMetadata } from "@/lib/scoped-event-keys";
@@ -123,7 +124,9 @@ export async function GET(request: NextRequest) {
       !projects || !projects.every(p => (profile.data as Row).memberships instanceof Array &&
         ((profile.data as Row).memberships as Row[]).some(m => m.account_id === p.account_id)))
       return failure(502);
-    const { user, memberships } = profile.data;
+    const user = publicAccountSummary(profile.data.user);
+    if (!user) return failure(502);
+    const { memberships } = profile.data;
     const ownerProject = projects.find(p => p.role === "owner");
     const [create, deletion] = await Promise.all([
       supportsMethod(token, "/control/v2/projects/", "POST"),

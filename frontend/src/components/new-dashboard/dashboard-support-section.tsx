@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { isPublicAccountId } from "@/lib/account-profile";
 import { DashboardSupportWidget } from "@/components/support-widget";
 
-export function DashboardSupportSection({ accountId }: { accountId: number }) {
-  if (!Number.isSafeInteger(accountId) || accountId <= 0)
+export function DashboardSupportSection({ accountId }: { accountId: string | null }) {
+  if (!isPublicAccountId(accountId))
     return <p role="status" className="text-xs text-zinc-400">Account support could not verify this session.</p>;
   return <section aria-labelledby="dashboard-support-heading" className="space-y-3 rounded-xl border border-zinc-800 bg-[#111113] p-4">
     <h2 id="dashboard-support-heading" className="text-sm font-semibold text-zinc-100">Account support</h2>

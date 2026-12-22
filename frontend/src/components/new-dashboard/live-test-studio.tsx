@@ -132,6 +132,7 @@ export function LiveTestStudio({
         <span>Use an active key for this project with Events: Write. A real test uses one event from your allowance.</span>
       </label>}
       {phase === "ready" && !canManage && <p className="text-zinc-400">Your project role can view destinations but cannot dispatch a test.</p>}
+      {phase === "ready" && canManage && available && !identity && <p className="text-zinc-400">Your verified account identifier is not available yet. Destinations can be viewed, but dispatch is disabled until the account refreshes.</p>}
       {phase === "ready" && canManage && !available && <p className="text-zinc-400">Production test dispatch is not available from this project’s current delivery runtime.</p>}
       {error && <p role="alert" className="text-rose-300">{error}</p>}
       {canReset && <div className="flex flex-wrap gap-3">

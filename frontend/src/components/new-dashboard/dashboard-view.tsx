@@ -553,7 +553,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
           {authenticated && activeNav === "support" && liveInventory.status === "ready" &&
-            <DashboardSupport accountId={liveInventory.account.id} />}
+            <DashboardSupport accountId={userAccount.id} />}
           {testing && activeNav === "alerts" && <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-2">
             <h2 className="text-sm font-semibold text-zinc-100">Alerts in Testing</h2>
             <p className="text-xs text-zinc-400">Testing does not send notifications. No Production recipients or delivery issues are copied here.</p>
@@ -751,7 +751,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {!showNoProjectEmptyState && activeNav === "test-studio" && live && (
                   <LiveTestStudio
                     key={liveResources.scopeKey}
-                    identity={liveResources.scopeKey}
+                    identity={liveResources.durableIdentity}
                     project={activeProjectId}
                     role={liveInventory.projects.find(p => p.id === activeProjectId)?.role ?? ""}
                     phase={liveResources.destinationPhase}

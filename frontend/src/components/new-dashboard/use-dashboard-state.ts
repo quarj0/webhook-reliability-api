@@ -2,7 +2,7 @@
 // @ts-nocheck
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLiveInventory, useLiveResources, liveRequest, liveEventRecord } from './live-dashboard-api';
 import { useDeliveryStream } from './use-delivery-stream';
 import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS,
@@ -11,12 +11,12 @@ import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDP
 } from './dashboard-preview-data';
 import { usePersistentState, useScopedList, useScopedValue } from './use-preview-state';
 import { useLiveAccount, sessionDisplay } from './use-live-account';
-import { accountProfileDisplay } from '@/lib/account-profile';
+import { accountProfileDisplay, publicAccountId } from '@/lib/account-profile';
 
 export function useDashboardState({ activeEnvironment, authenticated, live, activeNav }) {
   const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
   const liveInventory = useLiveInventory(authenticated, authenticated && activeEnvironment === "Testing");
-  const liveAccount = useLiveAccount(authenticated && activeNav === 'account');
+  const accountRead = useLiveAccount(authenticated && activeNav === 'account');
   const [projectSaving, setProjectSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [probingRoute, setProbingRoute] = useState(false);
@@ -49,16 +49,54 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
           activeSessions: [],
         },
   );
+  const inventoryActor = publicAccountId(liveInventory.account);
+  const detailActor = publicAccountId(accountRead.user);
+  const inventoryVerified = liveInventory.status === "ready";
+  const mismatchedAccount = Boolean(activeNav === "account" && inventoryVerified && accountRead.user &&
+    (inventoryActor || detailActor) && inventoryActor !== detailActor);
+  const mismatchKey = mismatchedAccount ? inventoryActor + ":" + detailActor : "";
+  const [unverifiedActor, setUnverifiedActor] = useState("");
+  // A later inventory receipt can reveal a changed account. Never keep profile
+  // or active-session data from the previous actor visible while it refreshes.
+  useEffect(() => {
+    if (!authenticated || activeNav !== "account") {
+      if (unverifiedActor) setUnverifiedActor("");
+      return;
+    }
+    if (mismatchedAccount && unverifiedActor !== mismatchKey) {
+      setUnverifiedActor(mismatchKey);
+      liveInventory.refresh();
+      accountRead.refresh();
+    } else if (inventoryActor && inventoryActor === detailActor && unverifiedActor) {
+      setUnverifiedActor("");
+    }
+  }, [authenticated, activeNav, mismatchedAccount, mismatchKey, inventoryActor, detailActor,
+    unverifiedActor, accountRead.refresh, liveInventory.refresh]);
+  const identityConflict = activeNav === "account" && (mismatchedAccount || Boolean(unverifiedActor));
+  const accountAwaitingInventory = authenticated && activeNav === "account" && !inventoryVerified;
+  const liveAccount = identityConflict || accountAwaitingInventory ? { ...accountRead, user: null, sessions: null,
+    nextPage: null, capabilities: { profile: false, deletion: false, emailChange: false },
+    refresh: () => { liveInventory.refresh(); accountRead.refresh(); },
+    loading: !accountRead.identityDenied && (accountAwaitingInventory
+      ? liveInventory.status === "loading" : (!mismatchedAccount || unverifiedActor !== mismatchKey || accountRead.loading)),
+    error: accountRead.identityDenied ? accountRead.error : accountAwaitingInventory
+      ? liveInventory.error || "Verifying account identity." : "Account identity changed. Refresh to verify this session." } : accountRead;
+  const accountIdentityDenied = activeNav === "account" && liveAccount.identityDenied;
+  const accountUser = activeNav === "account" && !accountIdentityDenied ? liveAccount.user : null;
+  const verifiedInventoryAccount = identityConflict || accountAwaitingInventory || accountIdentityDenied
+    ? { id: null, public_id: null, fullName: "Account", email: "", authProvider: "—", createdAt: "—" }
+    : liveInventory.account;
   const userAccount = authenticated
     ? {
-        ...liveInventory.account,
-        ...(liveAccount.user ? {
-          id: liveAccount.user.id, email: liveAccount.user.email,
-          fullName: [liveAccount.user.first_name, liveAccount.user.last_name].filter(Boolean).join(' ') || liveAccount.user.email,
+        ...verifiedInventoryAccount,
+        ...(accountUser ? {
+          email: accountUser.email,
+          fullName: [accountUser.first_name, accountUser.last_name].filter(Boolean).join(' ') || accountUser.email,
         } : {}),
-        activeSessions: (liveAccount.sessions ?? []).map(sessionDisplay),
+        id: publicAccountId(accountUser) || publicAccountId(verifiedInventoryAccount),
+        activeSessions: (activeNav !== "account" || identityConflict || accountIdentityDenied ? [] : liveAccount.sessions ?? []).map(sessionDisplay),
         pendingEmail: "",
-        ...accountProfileDisplay(liveAccount.user),
+        ...(accountUser ? accountProfileDisplay(accountUser) : {}),
       }
     : previewUserAccount;
   const [profileNameInput, setProfileNameInput] = useState(
@@ -120,10 +158,16 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   // Per-project, per-environment resources; no shared event or destination arrays.
   const scope = activeEnvironment + ":" + activeProjectId;
   const resourceProject = liveInventory.projects.find(p => p.id === activeProjectId);
-  const resourceIdentity = liveInventory.status === "ready" && liveInventory.account.id && resourceProject?.accountId
-    ? JSON.stringify([liveInventory.account.id, resourceProject.accountId, activeEnvironment, resourceProject.role])
-    : "";
-  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity);
+  const volatileView = useId();
+  const actor = publicAccountId(liveInventory.account);
+  const projectBoundary = !identityConflict && liveInventory.status === "ready" && resourceProject?.accountId
+    ? [resourceProject.accountId, activeEnvironment, resourceProject.role] : null;
+  // A pre-cutover server can still authorize scoped reads. Its missing public
+  // actor must never become a durable retry identity or share a page cache.
+  const durableIdentity = actor && projectBoundary ? JSON.stringify([actor, ...projectBoundary]) : "";
+  const resourceIdentity = durableIdentity || (projectBoundary
+    ? JSON.stringify(["view-only", volatileView, activeNav, ...projectBoundary]) : "");
+  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity, durableIdentity);
   const [previewSources, setSources, clearSources, sourceRecords] =
     useScopedList(
       scope,
