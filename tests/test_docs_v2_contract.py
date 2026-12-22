@@ -7,6 +7,7 @@ from django.urls import resolve
 
 from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
+from apps.ingress.registration import V2RegisterReferenceView
 from config.docs import get_catalog
 
 
@@ -44,6 +45,10 @@ def test_v2_documentation_matches_current_control_and_go_routes():
         assert hasattr(view, method.lower()), (method, path)
         if auth == "control":
             assert ControlPlaneTokenAuthentication in view.authentication_classes, path
+        elif auth == "registration":
+            assert method == "POST" and path == "/control/v2/incoming/register-reference/"
+            assert view is V2RegisterReferenceView and tuple(view.authentication_classes) == ()
+            assert set(endpoint["body"]) == {"reference"}
         else:
             assert auth == "none" and path.startswith("/control/v2/auth/"), path
         if path.endswith("/destinations/{destination_id}/delivery/"):
@@ -56,7 +61,6 @@ def test_v2_documentation_matches_current_control_and_go_routes():
     assert ("POST", "/control/v2/projects/{project_id}/destinations/") in documented
     assert ("POST", "/api/v2/events/") in documented
     assert ("GET", "/control/v2/projects/{project_id}/incoming/route-lifecycle/") in documented
-    # No public v2 registration callback or standalone binding deletion exists.
-    assert not any(
-        "register-reference" in path or "bindings/{id}" in path for _, path in documented
-    )
+    assert ("POST", "/control/v2/incoming/register-reference/") in documented
+    detail = "/control/v2/projects/{project_id}/incoming/bindings/{binding_id}/"
+    assert ("DELETE", detail) in documented

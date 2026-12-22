@@ -20,7 +20,7 @@ payload = json.dumps(
     }
 ).encode()
 request = urllib.request.Request(
-    base + "/ingest/v1/register-reference/",
+    base + "/control/v2/incoming/register-reference/",
     data=payload,
     headers={
         "Authorization": "Bearer " + os.environ["WEBHOOK_REGISTRATION_KEY"],

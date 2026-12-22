@@ -64,6 +64,15 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 			return nil, err
 		}
 	}
+	if source.ReferenceRouting {
+		if source.activation == "" || source.snapshot == nil {
+			return nil, errDestination
+		}
+		messages, err = routeTrustedInbound(ctx, tx, source, messages)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// All inbound callers (including a single message) lock any polling
 	// streams in the same order before receipt reservation. A multi-message
 	// batch can hold more than one stream; acquiring them up front prevents

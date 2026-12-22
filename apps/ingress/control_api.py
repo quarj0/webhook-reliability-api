@@ -28,7 +28,7 @@ from apps.billing.ingress_capacity import (
     require_ingress_slot,
 )
 from apps.billing.reference_capacity import get_or_create_binding, reference_capacity
-from apps.billing.workspace_entitlements import workspace_entitlement
+from apps.billing.workspace_entitlements import lock_workspace, workspace_entitlement
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.go_project_sync import go_pilot_disabled_reason
@@ -45,6 +45,11 @@ from apps.ingress.native_setup import (
     NATIVE_SETUP_HEADER,
     NATIVE_SETUP_PROVIDERS,
     setup_providers_for_origin,
+)
+from apps.ingress.reference_store import (
+    publish_reference_binding,
+    reference_target,
+    retire_reference_binding,
 )
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.source_volume import source_volume_24h
@@ -183,11 +188,14 @@ class BindingInput(serializers.Serializer):
     reference = serializers.CharField(max_length=255)
 
 
-class RegistrationInput(serializers.Serializer):
+class RegistrationRotateInput(serializers.Serializer):
+    expires_days = serializers.IntegerField(min_value=1, max_value=365, default=90)
+
+
+class RegistrationInput(RegistrationRotateInput):
     source = serializers.UUIDField()
     endpoint = serializers.UUIDField()
     name = serializers.CharField(max_length=120)
-    expires_days = serializers.IntegerField(min_value=1, max_value=365, default=90)
 
 
 def _project(request, project_id, *, write=False):
@@ -267,6 +275,33 @@ def shopify_setup_available(project):
         and go_pilot_disabled_reason(project) is None
         and workspace_entitlement(project).monthly_limit is not None
     )
+
+
+def _go_reference_setup_available(project, origin):
+    if (
+        not origin or not settings.GO_TRUSTED_REFERENCE_ROLLOUT
+        or project.environment != Project.Environment.PRODUCTION
+        or not project.django_admission_epoch or reference_target() is None
+    ):
+        return False
+    base = urlsplit(origin)._replace(path="").geturl()
+    key = "go-trusted-reference:" + sha256(base.encode()).hexdigest()
+    ready = cache.get(key)
+    if ready is not None:
+        return ready
+    try:
+        probe = base + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+        with _ingress_edge.stream("POST", probe) as response:
+            ready = (
+                response.status_code == 404
+                and response.headers.get("X-Hookstride-Data-Plane") == "go"
+                and response.headers.get("X-Hookstride-Managed-Ingress") == "1"
+                and response.headers.get("X-Hookstride-Trusted-Reference") == "v1"
+            )
+    except (httpx.HTTPError, httpx.InvalidURL):
+        ready = False
+    cache.set(key, ready, timeout=30 if ready else 10)
+    return ready
 
 
 def _native_setup(project, origin):
@@ -448,6 +483,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             {
                 "shopify_ingest_origin": shopify_origin,
                 "go_custom_enabled": bool(go_origin),
+                "go_reference_enabled": _go_reference_setup_available(project, go_origin),
                 "native_setup_providers": list(native_providers),
                 "sources": [
                     {
@@ -489,10 +525,11 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             ):
                 raise ValidationError({"routing": "Select a destination for this source."})
         go_custom = data["provider"] == "custom" and bool(go_origin)
-        if go_custom and (
-            data["routing"] != IncomingSource.Routing.RULES or data.get("reference_path")
-        ):
-            raise ValidationError({"routing": "Go Custom sources use event-rule routing."})
+        if go_custom and data["routing"] == IncomingSource.Routing.REFERENCE:
+            if not _go_reference_setup_available(project, go_origin):
+                raise ValidationError({"routing": "Trusted reference intake is not ready."})
+        elif go_custom and data.get("reference_path"):
+            raise ValidationError({"reference_path": "Use a reference-mode source for this field."})
         if data["provider"] == "shopify" and (
             data["routing"] != IncomingSource.Routing.RULES
             or not default_destination
@@ -796,6 +833,24 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
         return Response({"id": str(route.pk), "conditions": route.conditions})
 
 
+def _reference_destination_available(project, source, endpoint):
+    if not source.uses_go:
+        return True
+    return (
+        source.provider == IncomingSource.Provider.CUSTOM
+        and endpoint.transport == Endpoint.Transport.HTTP
+        and _go_reference_setup_available(project, shopify_ingest_origin(project))
+    )
+
+
+def _reference_unavailable():
+    return Response(
+        {"detail": "Reference routing is temporarily unavailable. Retry the same reference."},
+        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
 class IncomingBindingsView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
@@ -828,6 +883,7 @@ class IncomingBindingsView(ControlPlaneAuthenticatedView):
             pk=data["source"],
             project=project,
             routing="reference",
+            is_active=True,
         )
         endpoint = get_object_or_404(
             Endpoint,
@@ -835,7 +891,22 @@ class IncomingBindingsView(ControlPlaneAuthenticatedView):
             project=project,
             is_active=True,
         )
+        if not _reference_destination_available(project, source, endpoint):
+            return _reference_unavailable()
         with transaction.atomic():
+            lock_workspace(project.account_id, require_active=True)
+            # Use fresh locked source/destination rows, not the copies from
+            # before readiness checking and the workspace lock.
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(no_key=True),
+                pk=source.pk, project=project, routing="reference", is_active=True,
+            )
+            endpoint = get_object_or_404(
+                Endpoint.objects.select_for_update(no_key=True),
+                pk=endpoint.pk, project=project, is_active=True,
+            )
+            if source.uses_go and endpoint.transport != Endpoint.Transport.HTTP:
+                return _reference_unavailable()
             binding, created = get_or_create_binding(
                 source=source,
                 reference=data["reference"],
@@ -846,10 +917,43 @@ class IncomingBindingsView(ControlPlaneAuthenticatedView):
                     {"detail": "Reference already assigned to another endpoint."},
                     status=status.HTTP_409_CONFLICT,
                 )
+        if source.uses_go and not publish_reference_binding(
+            workspace=project.account_id, project=project.pk, source=source.pk,
+            destination=endpoint.pk, binding=binding.pk, reference=binding.reference,
+        ):
+            return _reference_unavailable()
         return Response(
             {"id": str(binding.pk), "created": created},
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+
+def delete_workspace_reference_binding(project, binding_id):
+    with transaction.atomic():
+        lock_workspace(project.account_id, require_active=True)
+        binding = get_object_or_404(
+            ReferenceBinding.objects.select_for_update(of=("self",)).select_related("source"),
+            pk=binding_id, source__project=project, endpoint__project=project,
+        )
+        if binding.source.uses_go and not retire_reference_binding(
+            workspace=project.account_id, project=project.pk, source=binding.source_id,
+            destination=binding.endpoint_id, binding=binding.pk, reference=binding.reference,
+        ):
+            # Never report deletions accepted by Django while Go can route on
+            # the old mapping. Retry is safe even if Go committed before a
+            # response was lost or before this transaction could commit.
+            return _reference_unavailable()
+        binding.delete()
+    return Response(
+        status=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "private, no-store"},
+    )
+
+
+class IncomingBindingDetailView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={204: None})
+    def delete(self, request, project_id, binding_id):
+        project = _project(request, project_id, write=True)
+        return delete_workspace_reference_binding(project, binding_id)
 
 
 class IncomingRegistrationKeysView(ControlPlaneAuthenticatedView):
@@ -887,6 +991,7 @@ class IncomingRegistrationKeysView(ControlPlaneAuthenticatedView):
             pk=data["source"],
             project=project,
             routing="reference",
+            is_active=True,
         )
         endpoint = get_object_or_404(
             Endpoint,
@@ -894,6 +999,8 @@ class IncomingRegistrationKeysView(ControlPlaneAuthenticatedView):
             project=project,
             is_active=True,
         )
+        if not _reference_destination_available(project, source, endpoint):
+            return _reference_unavailable()
         key, raw = ReferenceRegistrationKey.issue(
             source=source,
             endpoint=endpoint,
@@ -915,3 +1022,35 @@ class IncomingRegistrationRevokeView(ControlPlaneAuthenticatedView):
         key.is_active = False
         key.save(update_fields=["is_active"])
         return Response({"revoked": True})
+
+
+class IncomingRegistrationRotateView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=RegistrationRotateInput, responses={201: dict})
+    def post(self, request, project_id, key_id):
+        project = _project(request, project_id, write=True)
+        serializer = RegistrationRotateInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            lock_workspace(project.account_id, require_active=True)
+            old = get_object_or_404(
+                ReferenceRegistrationKey.objects.select_for_update(of=("self",))
+                .select_related("source__project__account", "endpoint"),
+                pk=key_id, source__project=project, endpoint__project=project,
+            )
+            if not old.is_usable() or old.source.routing != IncomingSource.Routing.REFERENCE:
+                return Response(
+                    {"detail": "This registration key is no longer active."},
+                    status=status.HTTP_409_CONFLICT,
+                    headers={"Cache-Control": "private, no-store"},
+                )
+            old.is_active = False
+            old.save(update_fields=["is_active"])
+            expiry = timezone.now() + timedelta(days=serializer.validated_data["expires_days"])
+            new, raw = ReferenceRegistrationKey.issue(
+                source=old.source, endpoint=old.endpoint, name=old.name,
+                expires_at=expiry,
+            )
+        return Response(
+            {"id": str(new.pk), "key": raw}, status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"},
+        )

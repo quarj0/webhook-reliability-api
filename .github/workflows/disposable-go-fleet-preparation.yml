@@ -24,6 +24,13 @@ on:
       - tests/test_dashboard_source_lifecycle.py
       - tests/test_incoming_sources_capability_contract.py
       - apps/ingress/control_api.py
+      - apps/ingress/reference_store.py
+      - apps/ingress/registration.py
+      - config/control_urls.py
+      - tests/test_dashboard_control_resources.py
+      - tests/test_universal_ingress.py
+      - tests/test_trusted_reference_projection.py
+      - docs/TRUSTED_REFERENCE_V2_ROLLOUT.md
       - tests/test_route_lifecycle.py
       - tests/test_routing_preview.py
       - tests/test_native_advanced_routing.py
@@ -140,6 +147,20 @@ jobs:
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "fleet.xml").findall(".//testcase")
           assert len(cases) == 2 and all(len(case) == 0 for case in cases), "fleet fixture did not pass"
           PY
+      - name: Verify reference binding lifecycle on the disposable fleet
+        env:
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          uv run pytest -q --junitxml="$RUNNER_TEMP/reference-projection.xml" tests/test_trusted_reference_projection.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          checks = parse(Path(os.environ["RUNNER_TEMP"]) / "reference-projection.xml").findall(".//testcase")
+          assert len(checks) == 2 and all(len(check) == 0 for check in checks), "reference fixture did not pass"
+          PY
       - name: Verify database-enforced environment and scope boundaries
         working-directory: dataplane
         env:
@@ -147,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -182,6 +203,8 @@ jobs:
               "TestInboundMTLSRealTLSDatabaseBoundary",
               "TestScopedEventKeyProductionFence",
               "TestManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites",
+              "TestTrustedReferenceStoreScopedDelivery",
+              "TestTrustedReferencePublisherExecuteOnly",
               "TestInboundMTLSExecuteOnlyPublisher",
               "TestRequiredMTLSDeliveryAuthorityNoDowngrade",
               "TestRequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody",

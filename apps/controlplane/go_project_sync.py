@@ -35,6 +35,8 @@ class IntakeConfiguration:
     delivery_replay_policies: dict[UUID, bytes] = field(default_factory=dict)
     inbound: tuple[tuple[UUID, bytes], ...] = ()
     inbound_revisions: dict[UUID, datetime] = field(default_factory=dict)
+    trusted_reference_ids: frozenset[UUID] = frozenset()
+    trusted_reference_inert_ids: frozenset[UUID] = frozenset()
     environment: str = Project.Environment.PRODUCTION
     key_scopes: dict[bytes, list[str] | None] = field(default_factory=dict)
     mtls: MTLSConfiguration = field(default_factory=MTLSConfiguration)
@@ -217,8 +219,13 @@ def read_locked_configuration(
         project, destinations, required_configs, delivery_key, fleet=fleet,
         authority_deadline=mtls_authority_deadline,
     )
+    trusted_reference_ids = set()
+    trusted_reference_inert_ids = set()
     inbound, revisions = (
-        seal_managed_source_projection(project_id, inbound_key, fleet=fleet)
+        seal_managed_source_projection(
+            project_id, inbound_key, fleet=fleet, trusted_reference_ids=trusted_reference_ids,
+            trusted_reference_inert_ids=trusted_reference_inert_ids,
+        )
         if inbound_key else ((), {})
     )
     return IntakeConfiguration(
@@ -230,6 +237,8 @@ def read_locked_configuration(
         delivery_replay_policies=replay_policies,
         inbound=inbound,
         inbound_revisions=revisions,
+        trusted_reference_ids=frozenset(trusted_reference_ids),
+        trusted_reference_inert_ids=frozenset(trusted_reference_inert_ids),
         mtls=mtls,
         environment=project.environment,
         key_scopes=key_scopes,
