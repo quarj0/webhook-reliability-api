@@ -53,7 +53,7 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   const stopped=logs;version=2;await emit(0,'invalidate');await page.waitForTimeout(350);expect(logs).toBe(stopped);
   const nav=page.locator('nav');await nav.getByRole('button',{name:/Delivery Inspector/}).click();
   await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
-  const search=page.getByPlaceholder(/Query event IDs/);await search.fill('invoice.paid');
+  const search=page.getByPlaceholder(/Search event IDs, types, destination, idempotency or HTTP status/);await search.fill('invoice.paid');
   await page.getByRole('button',{name:'Resume',exact:true}).click();
   await expect.poll(async()=>(await streams()).length).toBe(2);
   await emit(1,'ready');
