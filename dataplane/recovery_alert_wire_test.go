@@ -59,12 +59,12 @@ func TestRecoveryAlertWireFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := api{reads: store, writes: store, recoveryNoticeReader: store, publicProjectAPI: true}.routes()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/recovery-notices/?after=0", nil)
+	req := httptest.NewRequest(http.MethodGet, privateHistoryV2Base+"recovery-notices/?after=0", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-Hookstride-Project", tenant.project)
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, req)
-	if resp.Code != 200 || resp.Header().Get("X-Hookstride-Data-Plane") != "go" {
+	if resp.Code != 200 || resp.Header().Get("X-Hookstride-Data-Plane") != "go" || resp.Header().Get(privateHistoryV2Marker) != "1" {
 		t.Fatalf("private recovery feed status: %d", resp.Code)
 	}
 	var feed recoveryNoticePage

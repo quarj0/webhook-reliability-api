@@ -112,13 +112,15 @@ class GoRecoveryAlertWireTests(TestCase):
         got_cursors = []
 
         def private_feed(request):
-            self.assertEqual(request.url.path, "/api/v1/recovery-notices/")
+            self.assertEqual(request.url.path, "/internal/v2/history/recovery-notices/")
             self.assertEqual(request.headers["Authorization"], "Bearer "+TOKEN)
             self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
             after = int(request.url.params["after"])
             got_cursors.append(after)
             return httpx.Response(
-                200, headers={"X-Hookstride-Data-Plane": "go"},
+                200, headers={
+                    "X-Hookstride-Data-Plane": "go", "X-Hookstride-Private-History-V2": "1",
+                },
                 json={**self.feed, "results": [
                     row for row in self.feed["results"] if row["sequence"] > after
                 ]},

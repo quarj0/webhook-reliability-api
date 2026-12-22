@@ -117,6 +117,26 @@ func (a api) authorizeDashboardReplay(w http.ResponseWriter, r *http.Request, bu
 	return digest, scope, true
 }
 
+const privateReplayV2Base = "/internal/v2/dashboard-replay/"
+const privateReplayV2Marker = "X-Hookstride-Private-Replay-V2"
+
+// Legacy and canonical mounts share the same authorization, bounded admission
+// and persisted replay identity. The canonical marker distinguishes a real
+// missing event from a mixed-version route miss.
+func (a api) registerDashboardReplayRoutes(mux *http.ServeMux) {
+	register := func(method, legacy, canonical string, handler http.HandlerFunc) {
+		mux.HandleFunc(method+" /api/v1/dashboard/"+legacy, handler)
+		mux.HandleFunc(method+" "+privateReplayV2Base+canonical, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(privateReplayV2Marker, "1")
+			w.Header().Set("Cache-Control", "private, no-store")
+			handler(w, r)
+		})
+	}
+	register("GET", "replay-capability/{$}", "capability/{$}", bounded(make(chan struct{}, 2), a.dashboardReplayCapability))
+	register("POST", "replay/{$}", "single/{$}", bounded(make(chan struct{}, 4), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, false) }))
+	register("POST", "bulk-replay/{$}", "bulk/{$}", bounded(make(chan struct{}, 2), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, true) }))
+}
+
 func (a api) dashboardReplayCapability(w http.ResponseWriter, r *http.Request) {
 	digest, scope, ok := a.authorizeDashboardReplay(w, r, false)
 	if !ok {

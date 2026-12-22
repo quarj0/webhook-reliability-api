@@ -1,6 +1,7 @@
 """Read-only access to Go delivery history after Django checks project membership."""
 
 import json
+import re
 from contextlib import suppress
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -98,31 +99,72 @@ def project_history_token(project):
     return token
 
 
+_private_v2_marker = "X-Hookstride-Private-History-V2"
+_private_history_fixed_paths = frozenset({
+    "events/", "events/export/", "stats/", "delivery-metrics/", "delivery-throughput/",
+    "delivery-history-revision/", "delivery-security/", "destinations/observability/",
+    "recovery-notices/", "inbound-source-volume/",
+})
+_uuid_path = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_private_history_resource = re.compile(
+    rf"(?:events/{_uuid_path}/|destinations/{_uuid_path}/health/|"
+    rf"inbound-sources/{_uuid_path}/state/)\Z",
+)
+_old_history_version = object()
+
+
+def private_history_v2_url(path):
+    if path not in _private_history_fixed_paths and not _private_history_resource.fullmatch(path):
+        raise ValueError("Unknown private delivery history route")
+    legacy_url = go_api_url(path)
+    legacy_suffix = "/api/v1/" + path
+    return legacy_url.removesuffix(legacy_suffix) + "/internal/v2/history/" + path
+
+
+def _read_history_response(url, params, headers, *, event, canonical):
+    with _client.stream("GET", url, params=params, headers=headers) as response:
+        if response.headers.get("X-Hookstride-Data-Plane") != "go":
+            raise GoHistoryUnavailable
+        marker = response.headers.get(_private_v2_marker)
+        if not canonical and marker is not None:
+            raise GoHistoryUnavailable
+        if canonical and marker != "1":
+            # Only an authentic Go 404 without the implementation marker can
+            # mean an old binary. Never fallback on authorization, readiness,
+            # transport failure, malformed success or an explicit v2 404.
+            if response.status_code == 404 and marker is None:
+                return _old_history_version
+            raise GoHistoryUnavailable
+        if event and response.status_code == 404:
+            raise NotFound("Event not found.")
+        if response.status_code == 400 and params:
+            raise ValidationError("Invalid delivery history filters.")
+        response.raise_for_status()
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            if len(body) + len(chunk) > _max_response_bytes:
+                raise GoHistoryUnavailable
+            body.extend(chunk)
+        value = json.loads(body)
+        if not isinstance(value, dict):
+            raise GoHistoryUnavailable
+        return value
+
+
 def _read(project, path, params=None, *, event=False):
     try:
         token = project_history_token(project)
-        with _client.stream(
-            "GET",
-            go_api_url(path),
-            params=params,
-            headers={"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.id)},
-        ) as response:
-            if response.headers.get("X-Hookstride-Data-Plane") != "go":
-                raise GoHistoryUnavailable
-            if event and response.status_code == 404:
-                raise NotFound("Event not found.")
-            if response.status_code == 400 and params:
-                raise ValidationError("Invalid delivery history filters.")
-            response.raise_for_status()
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                if len(body) + len(chunk) > _max_response_bytes:
-                    raise GoHistoryUnavailable
-                body.extend(chunk)
-            value = json.loads(body)
-            if not isinstance(value, dict):
-                raise GoHistoryUnavailable
-            return value
+        headers = {"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.id)}
+        result = _read_history_response(
+            private_history_v2_url(path), params, headers, event=event, canonical=True,
+        )
+        if result is _old_history_version:
+            # Mixed-version deploy only: identical scoped GET against the
+            # already-authorized private bridge, never any public v2 alias.
+            return _read_history_response(
+                go_api_url(path), params, headers, event=event, canonical=False,
+            )
+        return result
     except httpx.HTTPError, httpx.InvalidURL, ValueError:
         raise GoHistoryUnavailable from None
 
