@@ -42,6 +42,7 @@ def _as_minor(value):
 def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, currency):
     """Fetch provider-confirmed refund state; record once, adjust only unused full grants."""
     from apps.alerts.credits import PLAN_CODE, freeze_refunded_pack
+    from apps.billing.commercial_offers import commercial_charge_anchor, is_commercial_reference
     from apps.billing.purchase_terms import record_plan
     from apps.billing.views import _paystack, _plan_catalog
 
@@ -51,6 +52,10 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     if charge is None:
         # Another application's Paystack payment must not touch Hookstride data.
         return "unknown"
+    if is_commercial_reference(reference) and commercial_charge_anchor(charge) is None:
+        # A provider/account change requires explicit reconciliation, rather
+        # than attributing a new-catalog refund to a different integration.
+        return "mismatch"
     amount_minor = _as_minor(amount_minor)
     if amount_minor is None or not isinstance(currency, str):
         return "invalid"

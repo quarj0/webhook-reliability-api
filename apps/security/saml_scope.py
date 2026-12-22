@@ -15,6 +15,9 @@ PROJECT_SCOPED_ROUTES = frozenset(
     {
         "control-api-key-scopes",
         "control-billing-checkout",
+        "control-billing-commercial-offer-quote",
+        "control-billing-commercial-quote",
+        "control-billing-commercial-quote-consent",
         "control-billing-flex-checkout",
         "control-billing-overview",
         "control-billing-renewal",

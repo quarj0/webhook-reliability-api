@@ -155,3 +155,86 @@ class CreditHoldExpiryNotice(models.Model):
                 condition=models.Q(sent_at__isnull=True, abandoned_at__isnull=True),
             ),
         ]
+
+
+class CommercialOfferVersion(models.Model):
+    """An independently approved fixed one-time offer; never updated after insert."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    plan_code = models.CharField(max_length=8, choices=[("flex", "Flex"), ("team", "Team")])
+    revision = models.PositiveIntegerField()
+    approval_reference = models.CharField(max_length=160, editable=False)
+    approved_at = models.DateTimeField()
+    effective_from = models.DateTimeField()
+    effective_until = models.DateTimeField()
+    consent_version = models.CharField(max_length=64)
+    offer_terms = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["plan_code", "revision"], name="unique_commercial_offer_revision",
+            ),
+            models.UniqueConstraint(
+                fields=["plan_code", "effective_from"], name="unique_commercial_offer_start",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(plan_code__in=["flex", "team"], revision__gt=0)
+                    & ~models.Q(approval_reference="")
+                    & ~models.Q(consent_version="")
+                    & models.Q(approved_at__lte=models.F("effective_from"))
+                    & models.Q(effective_from__lt=models.F("effective_until"))
+                ),
+                name="commercial_offer_approval_window",
+            ),
+        ]
+
+
+class CommercialQuoteConsent(models.Model):
+    """Owner confirmation only; a reserved BillingRecord is the sole charge authority."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    offer = models.ForeignKey(CommercialOfferVersion, on_delete=models.PROTECT)
+    project = models.ForeignKey("webhooks.Project", on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    terms_digest = models.CharField(max_length=64)
+    issued_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    consented_at = models.DateTimeField(null=True)
+    revoked_at = models.DateTimeField(null=True)
+    authorized_at = models.DateTimeField(null=True)
+    provider_identity = models.CharField(max_length=64, blank=True)
+    record = models.OneToOneField("controlplane.BillingRecord", null=True, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(issued_at__lt=models.F("expires_at")),
+                name="commercial_quote_expiry_window",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(record__isnull=True, authorized_at__isnull=True, provider_identity="")
+                    | models.Q(
+                        record__isnull=False,
+                        authorized_at__isnull=False,
+                        consented_at__isnull=False,
+                        authorized_at__gte=models.F("consented_at"),
+                        authorized_at__lt=models.F("expires_at"),
+                        revoked_at__isnull=True,
+                    ) & ~models.Q(provider_identity="")
+                ),
+                name="commercial_charge_requires_consent",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(consented_at__isnull=True)
+                    | models.Q(
+                        consented_at__gte=models.F("issued_at"),
+                        consented_at__lt=models.F("expires_at"),
+                    )
+                ),
+                name="commercial_consent_before_expiry",
+            ),
+        ]
