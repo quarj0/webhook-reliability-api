@@ -51,7 +51,7 @@ END;
 SQL
 cat "$root/dataplane/paid_pending_publisher_draft.sql" \
     "$root/dataplane/delivery_claim_authority_draft.sql" \
-    "$root/dataplane/delivery_retention_authority.sql"
+    "$root/dataplane/delivery_retention_authority.sql"     "$root/dataplane/delivery_fair_schedule.sql"     "$root/dataplane/delivery_fair_indexes.sql"
 cat <<'SQL'
 
 -- Login names alone confer no access. The legacy and publisher identities
@@ -64,7 +64,9 @@ CREATE ROLE hookstride_go_fleet_legacy LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
 CREATE ROLE hookstride_go_fleet_publisher LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
     NOINHERIT NOREPLICATION NOBYPASSRLS;
 GRANT USAGE ON SCHEMA hookstride_data TO hookstride_go_fleet_worker;
-GRANT EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid)
+GRANT EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid),
+    hookstride_data.fair_delivery_scheduler_ready(uuid),
+    hookstride_data.next_fair_delivery_scope(uuid,boolean)
     TO hookstride_go_fleet_worker;
 GRANT SELECT ON hookstride_data.projects, hookstride_data.destinations,
     hookstride_data.destination_delivery, hookstride_data.delivery_outbox,

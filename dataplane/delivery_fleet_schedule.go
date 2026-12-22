@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const fleetPageSize = 128
@@ -139,17 +142,67 @@ func (s *fleetPageSchedule) poll(ctx context.Context, worker deliveryWorker, key
 	}
 }
 
+func fairFleetReady(ctx context.Context, store postgresStore, target string) bool {
+	if !uuidPattern.MatchString(target) {
+		return false
+	}
+	check, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
+	defer cancel()
+	var ready bool
+	return store.db.QueryRow(check, "SELECT hookstride_data.fair_delivery_scheduler_ready($1::uuid)", target).
+		Scan(&ready) == nil && ready
+}
+
+func runFairFleetClaim(ctx context.Context, worker deliveryWorker, key []byte, target string) (bool, error) {
+	// Concurrent slots can observe a job disappearing between the advisory
+	// offer and the real claim. Try a few other scopes before the normal poll.
+	for range 4 {
+		queryCtx, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
+		var scope destinationScope
+		var recovery bool
+		err := worker.store.db.QueryRow(queryCtx, `
+			SELECT project_id::text,destination_id::text,prefer_recovery
+			FROM hookstride_data.next_fair_delivery_scope($1::uuid,$2)
+		`, target, worker.circuit).Scan(&scope.project, &scope.destination, &recovery)
+		cancel()
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		resolver, err := newProjectDeliveryResolver(scope.project, key)
+		if err != nil {
+			return false, err
+		}
+		scoped := worker
+		scoped.target.scope, scoped.resolveTarget = scope, resolver
+		scoped.fairRecoveryPreference = &recovery
+		if worked, err := scoped.runOne(ctx); worked || err != nil {
+			return worked, err
+		}
+	}
+	return false, nil
+}
+
 func runCommissionedFleet(ctx context.Context, worker deliveryWorker, key []byte, parallelism int) {
 	scheduler := &fleetPageSchedule{}
 	pollCtx, cancel := context.WithCancel(ctx)
 	var background sync.WaitGroup
-	background.Go(func() { scheduler.poll(pollCtx, worker, key) })
+	claim := scheduler.runNext
+	target := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
+	if fairFleetReady(ctx, worker.store, target) {
+		claim = func(ctx context.Context) (bool, error) { return runFairFleetClaim(ctx, worker, key, target) }
+	} else {
+		// Migration-safe compatibility; no new scheduler grant is assumed.
+		background.Go(func() { scheduler.poll(pollCtx, worker, key) })
+	}
 	background.Go(func() { runFleetRetention(pollCtx, worker.store) })
 	if worker.commissionedReplay {
 		background.Go(func() { runFleetScheduledReplay(pollCtx, worker.store) })
 		background.Go(func() { runReplayWorkerReceipt(pollCtx, worker.store.db) })
 	}
-	worker.runClaims(ctx, parallelism, scheduler.runNext)
+	worker.runClaims(ctx, parallelism, claim)
 	cancel()
 	background.Wait()
 }

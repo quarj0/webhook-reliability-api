@@ -44,7 +44,10 @@ var creditHoldSchema string
 //go:embed inbound_reference_bindings.sql
 var inboundReferenceBindingSchema string
 
+//go:embed delivery_fair_schedule.sql
+var deliveryFairScheduleSchema string
+
 func initializeSchema(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema+"\n"+pollingSchema+"\n"+pollingTransportSchema+"\n"+pollingLeaseSchema+"\n"+testingBudgetSchema+"\n"+testingReceiptSchema+"\n"+inboundMTLSBoundSchema+"\n"+inboundMTLSPublishSchema+"\n"+deliveryMTLSAuthoritySchema+"\n"+deliveryHistoryRevisionSchema+"\n"+deliverySecurityPostureSchema+"\n"+creditHoldSchema+"\n"+inboundReferenceBindingSchema, pgx.QueryExecModeSimpleProtocol)
+	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema+"\n"+pollingSchema+"\n"+pollingTransportSchema+"\n"+pollingLeaseSchema+"\n"+testingBudgetSchema+"\n"+testingReceiptSchema+"\n"+inboundMTLSBoundSchema+"\n"+inboundMTLSPublishSchema+"\n"+deliveryMTLSAuthoritySchema+"\n"+deliveryHistoryRevisionSchema+"\n"+deliverySecurityPostureSchema+"\n"+creditHoldSchema+"\n"+inboundReferenceBindingSchema+"\n"+deliveryFairScheduleSchema, pgx.QueryExecModeSimpleProtocol)
 	return err
 }

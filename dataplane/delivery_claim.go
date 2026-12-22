@@ -50,6 +50,20 @@ func (s postgresStore) claimDeliveryWithLimits(ctx context.Context, scope destin
 }
 
 func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited, adaptive bool) (*deliveryJob, error) {
+	return s.claimDeliveryLane(ctx, scope, leaseDuration, circuit, limited, adaptive, nil)
+}
+
+// Borrow the other lane only when the preferred lane has no claimable work.
+func (s postgresStore) claimFairDelivery(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited, adaptive bool, recovery bool) (*deliveryJob, error) {
+	job, err := s.claimDeliveryLane(ctx, scope, leaseDuration, circuit, limited, adaptive, &recovery)
+	if err != nil || job != nil {
+		return job, err
+	}
+	recovery = !recovery
+	return s.claimDeliveryLane(ctx, scope, leaseDuration, circuit, limited, adaptive, &recovery)
+}
+
+func (s postgresStore) claimDeliveryLane(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited, adaptive bool, recovery *bool) (*deliveryJob, error) {
 	var job deliveryJob
 	scopeFilter := `AND o.scope_destination = $2::uuid AND m.project_id IS NULL`
 	var destination *string
@@ -58,6 +72,15 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 		      AND m.expires_at > statement_timestamp()`
 	} else {
 		destination = &scope.destination
+		if recovery != nil {
+			scopeFilter = `AND o.scope_destination=$2::uuid AND p.config_expires_at IS NOT NULL
+			               AND m.expires_at>statement_timestamp()`
+			if *recovery {
+				scopeFilter += ` AND (o.completed_attempts<>0 OR o.lease_token IS NOT NULL OR o.auto_replay_policy IS NOT NULL)`
+			} else {
+				scopeFilter += ` AND o.completed_attempts=0 AND o.lease_token IS NULL AND o.auto_replay_policy IS NULL`
+			}
+		}
 	}
 	circuitFilter := ""
 	if circuit {
