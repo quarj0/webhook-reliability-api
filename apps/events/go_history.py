@@ -125,11 +125,14 @@ def _read_history_response(url, params, headers, *, event, canonical):
     with _client.stream("GET", url, params=params, headers=headers) as response:
         if response.headers.get("X-Hookstride-Data-Plane") != "go":
             raise GoHistoryUnavailable
-        if canonical and response.headers.get(_private_v2_marker) != "1":
+        marker = response.headers.get(_private_v2_marker)
+        if not canonical and marker is not None:
+            raise GoHistoryUnavailable
+        if canonical and marker != "1":
             # Only an authentic Go 404 without the implementation marker can
             # mean an old binary. Never fallback on authorization, readiness,
             # transport failure, malformed success or an explicit v2 404.
-            if response.status_code == 404:
+            if response.status_code == 404 and marker is None:
                 return _old_history_version
             raise GoHistoryUnavailable
         if event and response.status_code == 404:

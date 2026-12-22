@@ -21,23 +21,8 @@ func privateHistoryV2(handler http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (a api) registerPrivateHistoryV2(mux *http.ServeMux) {
-	register := func(path string, concurrency int, handler http.HandlerFunc) {
-		mux.HandleFunc("GET "+privateHistoryV2Base+path, privateHistoryV2(bounded(make(chan struct{}, concurrency), handler)))
-	}
-	register("events/{$}", 2, a.listEvents)
-	register("events/{id}/{$}", 32, a.lookup)
-	register("events/export/{$}", 1, a.exportHistory)
-	register("stats/{$}", 1, a.eventStats)
-	register("delivery-metrics/{$}", 2, a.deliveryMetrics)
-	register("delivery-throughput/{$}", 2, a.deliveryThroughput)
-	register("delivery-history-revision/{$}", 8, a.deliveryHistoryRevision)
-	register("delivery-security/{$}", 2, a.deliverySecurityPosture)
-	register("destinations/observability/{$}", 2, a.destinationObservability)
-	register("destinations/{id}/health/{$}", 2, a.destinationHealth)
-	register("recovery-notices/{$}", 2, a.recoveryNoticeHistory)
-	register("inbound-sources/{id}/state/{$}", 2, a.sourceState)
-	if a.inboundVolumeReader != nil {
-		register("inbound-source-volume/{$}", 1, a.inboundVolume)
-	}
+// The supplied handler is already bounded by the original operation's
+// shared capacity, including legacy/private/public aliases.
+func registerPrivateHistoryV2(mux *http.ServeMux, path string, handler http.HandlerFunc) {
+	mux.HandleFunc("GET "+privateHistoryV2Base+path, privateHistoryV2(handler))
 }

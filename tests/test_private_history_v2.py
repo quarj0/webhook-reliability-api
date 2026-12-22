@@ -44,6 +44,9 @@ def test_mixed_version_private_history_requires_exact_scope_and_only_read_fallba
 @override_settings(GO_DASHBOARD_ORIGIN=BASE, GO_DASHBOARD_READ_TOKEN=TOKEN)
 @pytest.mark.parametrize(("status", "headers", "expected"), [
     (404, V2, NotFound),
+    (404, {**GO, "X-Hookstride-Private-History-V2": "2"}, GoHistoryUnavailable),
+    (404, {**GO, "X-Hookstride-Private-History-V2": ""}, GoHistoryUnavailable),
+    (404, [*V2.items(), ("X-Hookstride-Private-History-V2", "1")], GoHistoryUnavailable),
     (401, V2, GoHistoryUnavailable),
     (403, GO, GoHistoryUnavailable),
     (503, GO, GoHistoryUnavailable),
@@ -73,3 +76,25 @@ def test_private_history_url_accepts_only_known_read_routes():
     for path in ("events/../replay/", "dashboard/replay/", "api/v2/events/", "//elsewhere/"):
         with pytest.raises(ValueError):
             private_history_v2_url(path)
+
+@override_settings(GO_DASHBOARD_ORIGIN=BASE, GO_DASHBOARD_READ_TOKEN=TOKEN)
+@pytest.mark.parametrize("marker", ["1", "2", ""])
+def test_legacy_fallback_rejects_any_unexpected_canonical_marker(marker):
+    project = SimpleNamespace(id=uuid4(), django_admission_epoch=None)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            return httpx.Response(404, headers=GO)
+        return httpx.Response(
+            200, headers={**GO, "X-Hookstride-Private-History-V2": marker}, json={},
+        )
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        patch("apps.events.go_history._client", client),
+        pytest.raises(GoHistoryUnavailable),
+    ):
+        _read(project, "events/")
+    assert calls == ["/internal/v2/history/events/", "/api/v1/events/"]
