@@ -642,6 +642,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     maxTrafficVal={maxTrafficVal}
                     endpoints={endpoints}
                     events={envScopedEvents}
+                    destinationPhase={live ? liveResources.destinationPhase : undefined}
+                    historyPhase={live ? liveResources.historyPhase : undefined}
                     liveStreamActive={liveStreamActive}
                     deliveryStreamStatus={live ? deliveryStreamStatus : undefined}
                     setLiveStreamActive={setLiveStreamActive}

@@ -595,7 +595,7 @@ const resourceSets = Object.freeze({
   overview: ["overview", "logs", "destinations", "recovery-settings"],
   logs: ["logs", "replay-capabilities", "destinations", "overview"],
   dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "overview"],
-  sources: ["sources", "overview"],
+  sources: ["sources", "destinations", "overview"], // Native source setup needs active receiver choices.
   destinations: ["destinations", "recovery-settings", "overview"],
   "test-studio": ["destinations", "overview"],
   routing: ["overview"], // The mounted routing panel owns its scoped inventory.
@@ -816,8 +816,12 @@ export function useLiveResources(enabled, projectId, nav, identity) {
 
   const entries = snapshot?.scope === scope ? snapshot.entries : null;
   const data = useMemo(() => entries ? projectResourceDisplay(projectId, entries) : noResources, [projectId, entries]);
+  const phase = (part) => !entries?.[part] ? "loading"
+    : entries[part].data ? "ready" : "unavailable";
   return {
     ...data,
+    destinationPhase: phase("destinations"),
+    historyPhase: phase("logs"),
     loading: Boolean(scope && needed.some(section => !entries?.[section])),
     firstRead: Boolean(scope && primary && !entries?.[primary]),
     missingPrimary: Boolean(scope && primary && entries?.[primary]?.failed && !entries[primary].data),

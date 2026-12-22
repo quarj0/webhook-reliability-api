@@ -41,7 +41,7 @@ async function navigate(page:Page,name:RegExp,mobile=false) {
 
 test("slow destinations no longer stop overview or fan out unrelated requests; late project data is discarded", async ({page,context})=>{
   await dashboardSession(context);
-  const slow=hold(), late=hold(), activeReads:string[]=[];
+  const slow=hold(), late=hold(), oldResponseFinished=hold(), activeReads:string[]=[];
   let firstRequests=0;
   await page.route("**/api/dashboard/delivery-stream**",route=>route.fulfill({status:204}));
   await page.route("**/api/dashboard/live**", async route=>{
@@ -52,9 +52,16 @@ test("slow destinations no longer stop overview or fan out unrelated requests; l
     if(part==="logs")return route.fulfill({json:{results:[],count:0,hasNext:false}});
     if(part==="destinations"){
       if(selected===production){
-        const barrier=++firstRequests===1?slow:late;
-        await barrier.pending;
-        return route.fulfill({json:receipt(firstDestination,"Old receiver")}).catch(()=>{});
+        const first=++firstRequests===1;
+        await (first?slow:late).pending;
+        try {
+          await route.fulfill({json:receipt(firstDestination,"Old receiver")});
+        } catch {
+          // Switching project may cancel this already obsolete browser request.
+        } finally {
+          if(first)oldResponseFinished.release();
+        }
+        return;
       }
       return route.fulfill({json:receipt(secondDestination,"New receiver")});
     }
@@ -65,6 +72,8 @@ test("slow destinations no longer stop overview or fan out unrelated requests; l
     await expect.poll(()=>firstRequests).toBe(1);
     await expect(page.getByText("Total Accepted (24h)",{exact:true})).toBeVisible();
     await expect(page.getByText("17",{exact:true})).toBeVisible();
+    await expect(page.getByText("Loading destinations…",{exact:true})).toBeVisible();
+    await expect(page.getByText(/No destination endpoints registered/)).toHaveCount(0);
     expect(activeReads).not.toContain("sources:"+production);
     expect(activeReads).not.toContain("replay-capabilities:"+production);
     await page.evaluate(()=>{document.documentElement.dataset.perfFixture="same document";});
@@ -74,6 +83,8 @@ test("slow destinations no longer stop overview or fan out unrelated requests; l
     await expect(page.getByRole("heading",{name:"New receiver",exact:true})).toBeVisible();
     slow.release();
     late.release();
+    await oldResponseFinished.pending;
+    await expect(page.getByRole("heading",{name:"New receiver",exact:true})).toBeVisible();
     await expect(page.getByRole("heading",{name:"Old receiver",exact:true})).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("data-perf-fixture","same document");
     await expect(page).toHaveURL(site+"/dashboard?mode=production&section=destinations");
@@ -129,4 +140,20 @@ test("Testing on a phone avoids a burst on unavailable pages and reuses the exac
   await expect(page.getByRole("heading",{name:"Sandbox receiver",exact:true})).toBeVisible();
   expect(inventoryReads).toBe(1);
   expect(productionReads).toBe(0);
+});
+
+test("an explicit Testing inventory denial does not run the legacy simulator", async ({page,context})=>{
+  await dashboardSession(context);
+  const legacySimulations:string[]=[];
+  await page.route("**/api/dashboard/testing**",route=>{
+    const url=new URL(route.request().url()),part=url.searchParams.get("section");
+    if(part==="workspaces")return route.fulfill({json:{...identity,projects:[]}});
+    if(url.pathname.endsWith("/resources"))return route.fulfill({status:403,json:{detail:"Denied."}});
+    if(part==="simulations")legacySimulations.push(url.href);
+    return route.fulfill({json:{projects:[project(testing,"Denied sandbox","testing")],limit:2}});
+  });
+  await page.goto("/dashboard?mode=testing&section=test-studio");
+  await expect(page.getByText("Testing resources could not be refreshed.",{exact:false})).toBeVisible();
+  await expect(page.getByRole("button",{name:/Record simulation|Dispatch signed simulation/})).toHaveCount(0);
+  expect(legacySimulations).toEqual([]);
 });
