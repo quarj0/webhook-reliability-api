@@ -21,6 +21,7 @@ export interface SearchableEvent {
   destinationName: string;
   destinationUrl: string;
   httpCode: number;
+  creditHold?: { state: "held_for_credits" | "expired_for_credits"; expiresAt: string } | null;
   latencyMs: number | string;
   attemptCount?: number;
   transport?: "http"|"polling"|null;
@@ -293,6 +294,7 @@ export function SearchableLogsSection({
                 ["Delivered", "Delivered"],
                 ...(live ? [["Pending","Pending"],["Delivering","Delivering"]] as [string,string][] : [["Retrying","Retrying"]] as [string,string][]),
                 ["Failed / DLQ", "Failed / DLQ"],
+                ...(live ? [["Held for credits", "Held for credits"], ["Expired awaiting credits", "Expired awaiting credits"]] as [string,string][] : []),
               ]}
               className="w-[7.5rem]"
             />
@@ -379,7 +381,9 @@ export function SearchableLogsSection({
             </thead>
             <tbody className="divide-y divide-zinc-800/70 text-xs">
               {filteredEvents.map((ev) => {
-                const snippet = live ? (ev.payloadPreview ?? "Open event to view payload") : JSON.stringify(ev.payload);
+                const snippet = ev.creditHold?.state === "expired_for_credits" ? "Payload removed" :
+                  ev.creditHold ? "Payload not shown while held" :
+                  live ? (ev.payloadPreview ?? "Open event to view payload") : JSON.stringify(ev.payload);
                 return (
                   <tr
                     key={ev.id}
@@ -423,7 +427,7 @@ export function SearchableLogsSection({
                       </div>
                     </td>
                     <td className="py-3 px-4 align-top font-mono">
-                      {ev.transport === "polling" ? <span className="text-zinc-400 text-xs">
+                      {ev.creditHold ? <span className="text-zinc-400 text-xs">Not attempted</span> : ev.transport === "polling" ? <span className="text-zinc-400 text-xs">
                         {ev.polling?.acknowledged_groups ?? "—"} / {ev.polling?.consumer_groups ?? "—"} groups acknowledged
                       </span> : <>
                       <span
@@ -446,7 +450,7 @@ export function SearchableLogsSection({
                       </div></>}
                     </td>
                     <td className="py-3 px-4 align-top text-right">
-                      {ev.transport !== "polling" && <button
+                      {!ev.creditHold && ev.transport !== "polling" && <button
                         disabled={live && !canLiveReplay?.(ev.id)}
                         onClick={(e) => {
                           e.stopPropagation();

@@ -458,6 +458,10 @@ test('Production uses the original dashboard layout with live reads and no mock 
  const sourceId='66666666-6666-6666-6666-666666666666',destinationId='77777777-7777-7777-7777-777777777777';
  const eventId='88888888-8888-8888-8888-888888888888';
  const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:2,idempotency_key:'idem-fixture',last_http_status:200,last_receiver_response_ms:230.5,payload_preview:'{"token":"[REDACTED]","type":"fixture.payment"}',created_at:'2026-12-16T12:00:00Z'};
+ const heldId='99999999-9999-4999-8999-999999999999',expiredId='99999999-9999-4999-8999-999999999998';
+ const expiry='2026-12-17T12:00:00Z';
+ const held={id:heldId,event_type:event.event_type,endpoint:destinationId,destination_name:event.destination_name,origin:event.origin,created_at:event.created_at,delivered_at:null,status:'held_for_credits',transport:'http',attempt_count:0,credit_hold_expires_at:expiry};
+ const expired={...held,id:expiredId,status:'expired_for_credits',transport:'polling'};
  const writes:unknown[]=[];
  await page.route('**/api/dashboard/live**',async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -465,7 +469,15 @@ test('Production uses the original dashboard layout with live reads and no mock 
   const section=url.searchParams.get('section');
   if(section==='sources')return route.fulfill({json:{sources:[{id:sourceId,name:'Live source',provider:'shopify',routing:'rules',is_active:true,ingest_url:'https://api.example.invalid/ingest/v2/'+sourceId+'/'}],routes:[{id:'route-fixture',source:sourceId,endpoint:destinationId,event_pattern:'*',is_active:true}],destinations:[],destinationPage:1,hasNext:false,hasPrevious:false}});
   if(section==='destinations')return route.fulfill({json:{results:[{id:destinationId,name:'Live receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_enabled:false}],count:1,hasNext:false,capabilities:{}}});
-  if(section==='logs')return route.fulfill({json:{results:[event],count:1,hasNext:false}});
+  if(section==='logs'){
+   const status=url.searchParams.get('status');
+   const rows=[event,held,expired].filter(item=>!status||item.status===status);
+   return route.fulfill({json:{results:rows,count:rows.length,hasNext:false}});
+  }
+  if(section==='event-detail'&&url.searchParams.get('event')!==eventId){
+   const receipt=url.searchParams.get('event')===heldId?held:expired;
+   return route.fulfill({json:{event:receipt,attempts:[],payload_json:null}});
+  }
   if(section==='event-detail')return route.fulfill({json:{event,endpoint_url:'https://receiver.example.invalid',payload_json:'{"id":9007199254740993,"token":"[REDACTED]"}',attempts:[{attempt_number:2,status_code:200,duration_ms:null,receiver_response_ms:230.5,created_at:'2026-12-16T12:00:10Z',request_headers:{'Content-Type':'application/json'}},{attempt_number:1,status_code:503,duration_ms:null,receiver_response_ms:17,created_at:'2026-12-16T12:00:00Z',request_headers:{}}]}});
   if(section==='overview')return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_used:3,event_quota:250000}},metrics:{events:{total:17,terminal_success_rate:100}}}});
   if(section==='security')return route.fulfill({json:{keys:[],canManage:false,create:false}});
@@ -499,6 +511,26 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await expect(page.getByText(/Receiver 230.5ms/)).toBeVisible();
  await expect(page.getByText('{"id":9007199254740993,"token":"[REDACTED]"}',{exact:true})).toBeVisible();
  await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Clear',exact:true}).click();
+ for(const [id,caption,label,backendStatus,other] of [[heldId,'Accepted and waiting for credits. No delivery has been attempted.','Held for credits','held_for_credits',expiredId],[expiredId,'Expired without delivery or charge. The payload was removed; the receipt is kept.','Expired awaiting credits','expired_for_credits',heldId]]){
+  const statusRequest=page.waitForRequest(req=>{const u=new URL(req.url());return u.searchParams.get('section')==='logs'&&u.searchParams.get('project')===projectId&&u.searchParams.get('status')===backendStatus});
+  await page.getByRole('button',{name:'Delivery status'}).click();
+  await page.getByRole('option',{name:label,exact:true}).click();
+  await statusRequest;
+  const row=page.getByRole('row').filter({hasText:id});
+  await expect(row).toBeVisible();
+  await expect(page.getByRole('row').filter({hasText:other})).toHaveCount(0);
+  await expect(page.getByRole('row').filter({hasText:eventId})).toHaveCount(0);
+  await expect(row.getByText('Not attempted',{exact:true})).toBeVisible();
+  await expect(row.getByRole('button',{name:'Replay',exact:true})).toHaveCount(0);
+  await expect(row.getByText(id===heldId?'Payload not shown while held':'Payload removed',{exact:true})).toBeVisible();
+  await row.click();
+  await expect(page.getByText(caption,{exact:true})).toBeVisible();
+  await expect(page.locator('time').filter({hasText:expiry})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Copy Payload',exact:true})).toHaveCount(0);
+  await page.keyboard.press('Escape');
+ }
  await nav.getByRole('button',{name:/DLQ & Auto-Replay/}).click();
  await expect(page.getByText('No failed or retrying events in the loaded history.',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Configure Policies',exact:true}).click();

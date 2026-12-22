@@ -1,7 +1,7 @@
 import { parseDeliverySecurityPosture } from "@/lib/delivery-security-posture";
 import { publicAccountSummary } from "@/lib/account-profile";
 import { parseInboundMTLS } from "@/lib/inbound-mtls";
-import { pollingProgress } from "@/lib/activity-read";
+import { creditHoldStatus, eventStates, pollingProgress, validCreditHold } from "@/lib/activity-read";
 import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalogMetadata } from "@/lib/scoped-event-keys";
 import { sourceMetric } from "@/lib/source-inventory-metrics";
 import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
@@ -882,15 +882,16 @@ async function readContract(token:string,path:string,destination:string){
   }catch{return {status:503,contract:null};}
 }
 
-const eventStates=["pending","delivering","delivered","failed"];
 function eventSummary(value:unknown) {
   if(!record(value)||typeof value.id!=="string"||!uuid.test(value.id)||
-    typeof value.event_type!=="string"||!eventStates.includes(String(value.status))||!pollingProgress(value))return null;
+    typeof value.event_type!=="string"||!eventStates.some(status=>status===value.status)||!validCreditHold(value)||!pollingProgress(value))return null;
   const keys=["id","endpoint","destination_name","replayed_from","event_type","status","attempt_count","last_error",
-    "next_attempt_at","created_at","delivered_at","idempotency_key","last_http_status","last_receiver_response_ms","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at","transport","polling"];
-  const summary=Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
+    "next_attempt_at","created_at","delivered_at","idempotency_key","last_http_status","last_receiver_response_ms","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at","transport","polling","credit_hold_expires_at"];
+  const hold=creditHoldStatus(value.status);
+  const summary=Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key) &&
+    (!hold || !["last_http_status","last_receiver_response_ms"].includes(key))).map(key=>[key,value[key]]));
   if (typeof value.payload_preview === "string" && value.payload_preview.length <= 321 &&
-      !["held_for_credits","expired_for_credits"].includes(String(value.status)))
+      !hold)
     summary.payload_preview=value.payload_preview;
   return summary;
 }
@@ -908,7 +909,7 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       if(response.status!==200)return failure(response.status);
       const raw=await response.text(), data:unknown=JSON.parse(raw);
       if(!record(data)||data.id!==event||!Array.isArray(data.attempts)||!data.attempts.every(record)||
-        (data.transport==="polling"&&data.attempts.length!==0))return failure(502);
+        ((data.transport==="polling"||creditHoldStatus(data.status))&&data.attempts.length!==0))return failure(502);
       const summary=eventSummary(data);
       if(!summary)return failure(502);
       const fields=["attempt_number","status_code","duration_ms","internal_pre_dispatch_ms","receiver_response_ms","due_wait_ms",
@@ -916,7 +917,7 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       const attempts=data.attempts.map(a=>Object.fromEntries(fields.filter(k=>Object.hasOwn(a,k)).map(k=>[k,a[k]])));
       // The backend's SafeEventDetail serializer already redacts payload and trace data.
       // Preserve the exact returned JSON for display instead of rounding numeric IDs.
-      return reply({event:summary,endpoint_url:data.endpoint_url,payload_json:rawObjectMember(raw,"payload"),
+      return reply({event:summary,endpoint_url:data.endpoint_url,payload_json:creditHoldStatus(data.status)?null:rawObjectMember(raw,"payload"),
         attempts,inbound:record(data.inbound)?Object.fromEntries(["message_id","source_id","source_name","provider","received_at","route_count"].filter(k=>Object.hasOwn(data.inbound as Row,k)).map(k=>[k,(data.inbound as Row)[k]])):null});
     }catch{return failure(503);}
   }
@@ -929,7 +930,7 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
     const value=query.get(key);
     if(!value)continue;
     if(value.includes("\u0000")||value.length>(key==="event_type"?160:120))return failure(400);
-    if(key==="status"&&!eventStates.includes(value))return failure(400);
+    if(key==="status"&&!eventStates.some(status=>status===value))return failure(400);
     if(key==="origin"&&!["api","incoming","replay"].includes(value))return failure(400);
     if(key==="http_status"&&!/^[1-5]\d\d$/.test(value))return failure(400);
     if(key==="http_class"&&(!["2xx","5xx"].includes(value)||query.has("http_status")))return failure(400);

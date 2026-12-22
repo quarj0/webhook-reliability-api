@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
-import { pollingStatus } from "@/lib/activity-read";
+import { creditHoldStatus, pollingStatus } from "@/lib/activity-read";
 import { accountProfileDisplay, publicAccountId } from "@/lib/account-profile";
 
 import { availableEventScopes } from "@/lib/scoped-event-keys";
@@ -541,7 +541,8 @@ const providerNames = {
 };
 const shown = (v) => (typeof v === "number" || typeof v === "string" ? v : "—");
 export function liveEventRecord(event, detail) {
-  const ordered = [...(detail?.attempts ?? [])].sort((a,b)=>a.attempt_number-b.attempt_number);
+  const creditHold = creditHoldStatus(event.status) ? { state: event.status, expiresAt: event.credit_hold_expires_at } : null;
+  const ordered = [...(creditHold ? [] : detail?.attempts ?? [])].sort((a,b)=>a.attempt_number-b.attempt_number);
   const attempts = ordered.map((a) => ({
     attempt: a.attempt_number,
     timestamp: a.created_at,
@@ -561,20 +562,21 @@ export function liveEventRecord(event, detail) {
     destinationUrl: detail?.endpoint_url ?? "—",
     transport: event.transport === "polling" || event.transport === "http" ? event.transport : null,
     polling: event.transport === "polling" ? event.polling : null,
-    status: event.transport === "polling" ? (pollingStatus(event) ?? "Polling · Unavailable") :
+    creditHold,
+    status: creditHoldStatus(event.status) ?? (event.transport === "polling" ? (pollingStatus(event) ?? "Polling · Unavailable") :
       {
         delivered: "Delivered",
         failed: "Failed / DLQ",
         pending: "Pending",
         delivering: "Delivering",
-      }[event.status] ?? event.status,
-    httpCode: shown(last ? last.status_code : event.last_http_status),
-    latencyMs: shown(last ? last.receiver_response_ms : event.last_receiver_response_ms),
+      }[event.status] ?? event.status),
+    httpCode: creditHold ? "—" : shown(last ? last.status_code : event.last_http_status),
+    latencyMs: creditHold ? "—" : shown(last ? last.receiver_response_ms : event.last_receiver_response_ms),
     timestamp: event.created_at,
     idempotencyKey: typeof event.idempotency_key === "string" && event.idempotency_key ? event.idempotency_key : "—",
-    payload: detail?.payload_json ?? "—",
-    payloadPreview: typeof event.payload_preview === "string" ? event.payload_preview : null,
-    payloadIsRaw: typeof detail?.payload_json === "string",
+    payload: creditHold ? null : (detail?.payload_json ?? "—"),
+    payloadPreview: !creditHold && typeof event.payload_preview === "string" ? event.payload_preview : null,
+    payloadIsRaw: !creditHold && typeof detail?.payload_json === "string",
     headers: last?.request_headers ?? {},
     responseHeaders: last?.response_headers ?? {},
     signingProtocol: last?.request_signing_protocol ?? null,
@@ -585,7 +587,7 @@ export function liveEventRecord(event, detail) {
       dnsMs: shown(last?.observed_dns_ms),
       tcpMs: shown(last?.observed_connect_ms),
       tlsMs: shown(last?.observed_tls_ms),
-      receiverMs: shown(last ? last.receiver_response_ms : event.last_receiver_response_ms),
+      receiverMs: creditHold ? "—" : shown(last ? last.receiver_response_ms : event.last_receiver_response_ms),
     },
   };
 }
