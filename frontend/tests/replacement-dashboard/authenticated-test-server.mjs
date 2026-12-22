@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:https";
+import { dashboardPreflightFixture } from "./dashboard-preflight-fixture.mjs";
 import { request as httpRequest } from "node:http";
 import { billingFixture } from "./billing-upstream-fixture.mjs";
 
@@ -23,6 +24,7 @@ const fixtureTokens = new Set([
 const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, async (request, response) => {
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "private, no-store");
+  if (dashboardPreflightFixture(request, response)) return;
   if (await billingFixture(request, response)) return;
   if (request.method === "GET" && request.url === "/control/v2/me/" && fixtureTokens.has(request.headers.authorization)) {
     response.end(JSON.stringify({ user: { id: 12, email: "fixture@example.invalid", first_name: "Fixture", last_name: "User" } }));
