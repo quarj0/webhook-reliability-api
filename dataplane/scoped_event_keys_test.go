@@ -13,6 +13,7 @@ import (
 )
 
 func TestScopedEventKeyProductionFence(t *testing.T) {
+	t.Run("aliases-share-capacity", TestScopedCapabilityAliasesShareCapacity)
 	ctx, pool := deliveryTestDatabase(t)
 	owner := seedTenant(t, ctx, pool, 20)
 	foreign := seedTenant(t, ctx, pool, 20)
