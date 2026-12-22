@@ -12,7 +12,12 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
-from apps.api_keys.capabilities import scoped_event_keys_available, scoped_go_digest
+from apps.api_keys.capabilities import (
+    scoped_event_keys_available,
+    scoped_go_digest,
+    scoped_issuance_configured,
+    scoped_resource_keys_available,
+)
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, APIKey, Project
 
@@ -20,6 +25,7 @@ from apps.webhooks.models import Account, APIKey, Project
 @override_settings(
     GO_SCOPED_EVENT_KEYS_ENABLED=True,
     GO_INBOUND_ORIGIN="https://api-dev.hookstride.com/go",
+    GO_EVENT_API_ORIGIN="https://api-dev.hookstride.com",
     GO_DASHBOARD_ORIGIN="http://go-dashboard.internal",
     GO_DASHBOARD_READ_TOKEN="whdr_" + "a" * 64,
 )
@@ -47,12 +53,15 @@ class ScopedEventKeyIssuanceTests(TestCase):
         self.root = f"/control/v2/projects/{self.project.pk}/api-keys/"
 
     def _mock_capability(self, available=True, project=None, project_scopes=False,
-                         resource_scopes=False):
+                         resource_scopes=False, public_host="api-dev.hookstride.com",
+                         private_host="go-dashboard.internal", observed=None):
         project = project or self.project
         value = {"available": available, "project": str(project.pk), "protocol": "whrks-v1"}
 
         def deliver(request):
-            if request.url.host == "api-dev.hookstride.com":
+            if observed is not None:
+                observed.append((request.url.host, request.url.path))
+            if request.url.host == public_host:
                 if request.url.path == "/control/v2/project-api/capability/":
                     return httpx.Response(200, headers={
                         "X-Hookstride-Scoped-Resource-Keys": "whrks-v3",
@@ -66,6 +75,7 @@ class ScopedEventKeyIssuanceTests(TestCase):
                                   **({"X-Hookstride-Scoped-Resource-Keys": "whrks-v3"}
                                       if resource_scopes else {})},
                 )
+            self.assertEqual(request.url.host, private_host)
             if request.url.path == "/api/v1/scoped-resource-key-capability/":
                 if not resource_scopes:
                     return httpx.Response(404)
@@ -243,3 +253,69 @@ class ScopedEventKeyIssuanceTests(TestCase):
             self.assertEqual(
                 client.post(self.root + f"{key_id}/rotate/", {}, format="json").status_code, 403,
             )
+
+
+    @override_settings(
+        GO_SCOPED_EVENT_KEYS_ENABLED=False,
+        GO_INBOUND_ORIGIN="https://api.hookstride.com/go",
+        GO_EVENT_API_ORIGIN="https://api.hookstride.com",
+        GO_DASHBOARD_ORIGIN="http://hookstride-prod-managed-go-api-1234abc:8088",
+    )
+    def test_production_all_scopes_use_only_production_public_and_private_receipts(self):
+        from apps.api_keys.scopes import SCOPE_DESCRIPTIONS
+
+        observed = []
+        grants = list(SCOPE_DESCRIPTIONS)
+        with self._mock_capability(
+            resource_scopes=True, public_host="api.hookstride.com",
+            private_host="hookstride-prod-managed-go-api-1234abc", observed=observed,
+        ):
+            self.assertTrue(scoped_issuance_configured())
+            self.assertTrue(scoped_resource_keys_available(self.project))
+            response = self.control.post(self.root, {
+                "name": "Production scopes", "scopes": grants, "expires_days": 30,
+            }, format="json")
+            self.assertEqual(response.status_code, 201, response.data)
+        self.assertTrue(observed)
+        self.assertNotIn("api-dev.hookstride.com", {host for host, _ in observed})
+        self.assertIn(("api.hookstride.com", "/api/v2/health/"), observed)
+        self.assertIn(("api.hookstride.com", "/control/v2/project-api/capability/"), observed)
+
+    @override_settings(
+        GO_SCOPED_EVENT_KEYS_ENABLED=True,
+        GO_INBOUND_ORIGIN="https://api.hookstride.com",
+        GO_EVENT_API_ORIGIN="https://api.hookstride.com",
+        GO_DASHBOARD_ORIGIN="http://hookstride-prod-managed-go-api-1234abc:8088",
+    )
+    def test_cross_environment_or_malformed_origins_deny_without_network(self):
+        for configuration in (
+            {"GO_EVENT_API_ORIGIN": "https://api-dev.hookstride.com"},
+            {"GO_EVENT_API_ORIGIN": "https://api.hookstride.com/go"},
+            {"GO_DASHBOARD_ORIGIN": "http://go-dashboard.internal"},
+            {"GO_DASHBOARD_ORIGIN": "http://hookstride-prod-managed-go-api-1234abc:8089"},
+            {"GO_DASHBOARD_ORIGIN": "http://token@hookstride-prod-managed-go-api-1234abc:8088"},
+            {"GO_INBOUND_ORIGIN": "https://api.hookstride.com.attacker.invalid"},
+            {"GO_INBOUND_ORIGIN": "https://user@api.hookstride.com"},
+            {"GO_INBOUND_ORIGIN": "https://api.hookstride.com/api/v2/health/"},
+            {
+                "GO_INBOUND_ORIGIN": "https://api-dev.hookstride.com/go",
+                "GO_EVENT_API_ORIGIN": "https://api-dev.hookstride.com",
+            },
+        ):
+            with self.subTest(configuration=configuration), self.settings(**configuration), patch(
+                "apps.api_keys.capabilities._client",
+            ) as client:
+                self.assertFalse(scoped_resource_keys_available(self.project))
+                client.stream.assert_not_called()
+
+    @override_settings(
+        GO_SCOPED_EVENT_KEYS_ENABLED=False,
+        GO_INBOUND_ORIGIN="https://api.hookstride.com/go",
+        GO_EVENT_API_ORIGIN="",
+        GO_DASHBOARD_ORIGIN="",
+    )
+    def test_production_publisher_may_attest_before_public_issuer_commissioning(self):
+        self.assertTrue(scoped_issuance_configured())
+        with patch("apps.api_keys.capabilities._client") as client:
+            self.assertFalse(scoped_resource_keys_available(self.project))
+            client.stream.assert_not_called()
