@@ -680,7 +680,9 @@ export default async function DocsPage() {
               <p>
                 Create a reference-mode Custom HMAC source if the dashboard offers
                 this routing method. Register each application reference before
-                creating the corresponding transaction at the provider.
+                creating the corresponding transaction at the provider. Existing
+                Paystack, GitHub, Stripe and legacy Custom HMAC connections
+                should keep their current ingestion URL until migrated.
               </p>
               <p className="muted-caption">
                 Use a source-and-destination registration key from your backend.

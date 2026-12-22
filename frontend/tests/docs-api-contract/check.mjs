@@ -12,7 +12,10 @@ for (const row of catalog.endpoints) {
   assert(!operations.has(key), `Duplicate documentation operation: ${key}`);
   operations.set(key, row);
   assert.match(row.path, /^\/(?:api|control)\/v2\//);
-  if (row.path.startsWith('/control/v2/')) {
+  if (key === 'POST /control/v2/incoming/register-reference/') {
+    assert.equal(row.auth, 'registration');
+    assert.deepEqual(Object.keys(row.body), ['reference']);
+  } else if (row.path.startsWith('/control/v2/')) {
     assert.equal(row.auth, (row.path === '/control/v2/billing/catalog/' || (row.path.startsWith('/control/v2/auth/') && row.method === 'POST' && !row.path.endsWith('/logout/'))) ? 'none' : 'control', key);
   } else {
     assert.equal(row.auth, ['/api/v2/health/', '/api/v2/sources/catalog/'].includes(row.path) ? 'none' : 'project', key);
@@ -39,7 +42,9 @@ for (const method of ['PATCH', 'DELETE']) {
   assert(operations.get(`${method} ${prefix}incoming/route-lifecycle/{route_id}/`).body.expected_revision);
 }
 verify('POST', 'incoming/registration-keys/{key_id}/revoke/');
-assert(!catalog.endpoints.some(row => row.path.includes('register-reference') || /bindings\/\{/.test(row.path)));
+verify('POST', 'incoming/registration-keys/{key_id}/rotate/');
+verify('DELETE', 'incoming/bindings/{binding_id}/');
+assert(operations.has('POST /control/v2/incoming/register-reference/'));
 assert(operations.has('POST /api/v2/events/'));
 assert(operations.has('GET /api/v2/health/'));
 const references = ['src/app/docs/page.tsx', 'src/app/docs/performance/page.tsx', 'src/app/how-it-works/page.tsx', 'src/app/integrations/page.tsx', 'src/components/docs-shell.tsx', 'src/components/docs-reference-content.tsx'];
