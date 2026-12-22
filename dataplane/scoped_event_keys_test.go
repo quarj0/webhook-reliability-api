@@ -177,6 +177,13 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 		t.Fatalf("exact v3 capability unavailable: %v", err)
 	}
 	send("GET", capV3, dashboardToken, foreign.project, "", "", 401)
+	send("GET", capV3, read, owner.project, "", "", 401)
+	if err := json.Unmarshal(send("GET", "/internal/v2/scoped-key-capabilities/resource/", dashboardToken, owner.project, "", "", 200), &available); err != nil || !available.Available {
+		t.Fatalf("canonical private resource capability unavailable: %v", err)
+	}
+	send("GET", "/internal/v2/scoped-key-capabilities/resource/", dashboardToken, foreign.project, "", "", 401)
+	send("GET", "/internal/v2/scoped-key-capabilities/resource/", read, owner.project, "", "", 401)
+	send("GET", "/go/api/v1/scoped-resource-key-capability/", dashboardToken, owner.project, "", "", 404)
 	send("GET", "/api/v2/scoped-resource-key-capability/", dashboardToken, owner.project, "", "", 404)
 	management := "whrks_" + strings.Repeat("e", 16) + "_" + strings.Repeat("f", 43)
 	insert(management, []string{"alerts:read", "destinations:write", "routes:read", "sources:write", "usage:read"})
