@@ -59,17 +59,14 @@ def _origin():
     raw = settings.GO_STUDIO_PRIVATE_ORIGIN
     parsed = urlsplit(raw)
     if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.hostname
+        parsed.scheme != "http"
+        or parsed.hostname != "hookstride-go-dashboard"
+        or parsed.port != 8092
         or parsed.username is not None
         or parsed.password is not None
         or parsed.path not in {"", "/"}
         or parsed.query
         or parsed.fragment
-        or (
-            parsed.scheme == "http"
-            and (parsed.hostname != "hookstride-go-dashboard" or parsed.port != 8092)
-        )
     ):
         raise ValueError("A private Studio origin is required.")
     return raw.rstrip("/")

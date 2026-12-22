@@ -232,6 +232,20 @@ class GoStudioSessionTests(TestCase):
         with self.mock_go():
             with override_settings(GO_STUDIO_SIGNING_SEED=""):
                 self.assertEqual(self.client.get(self.studio).status_code, 503)
+            for origin in (
+                "https://public.example.invalid/",
+                "https://hookstride-go-dashboard:8092",
+                "http://hookstride-go-dashboard:8093",
+                "http://other-private:8092",
+                "http://user@hookstride-go-dashboard:8092",
+                "http://hookstride-go-dashboard:8092/external",
+            ):
+                with self.subTest(origin=origin), override_settings(
+                    GO_STUDIO_PRIVATE_ORIGIN=origin,
+                ):
+                    self.assertEqual(
+                        self.client.post(self.studio, self.draft, format="json").status_code, 503,
+                    )
             self.assertEqual(self.calls, [])
             self.assertEqual(
                 self.client.post(
