@@ -32,7 +32,7 @@ def reply(data, status=200):
                     headers={"Cache-Control": "private, no-store"})
 
 
-class ProjectIncidentAlertRuleView(ControlPlaneAuthenticatedView):
+class _ProjectIncidentAlertScope(ControlPlaneAuthenticatedView):
     @staticmethod
     def _scope(request, project_id, destination_id):
         project, membership = get_project_membership(request.user, project_id)
@@ -44,23 +44,34 @@ class ProjectIncidentAlertRuleView(ControlPlaneAuthenticatedView):
         )
         return project, destination
 
-    @extend_schema(responses={200: dict})
-    def get(self, request, project_id, destination_id, kind=None):
+
+
+class ProjectIncidentAlertRulesView(_ProjectIncidentAlertScope):
+    @extend_schema(operation_id="control_v2_incident_alert_rules_list", responses={200: dict})
+    def get(self, request, project_id, destination_id):
         project, destination = self._scope(request, project_id, destination_id)
         rows = IncidentAlertRule.objects.filter(project=project, destination=destination)
-        if kind is None:
-            return reply({"rules": [snapshot(rule) for rule in rows.order_by("kind")]})
+        return reply({"rules": [snapshot(rule) for rule in rows.order_by("kind")]})
+
+
+class ProjectIncidentAlertRuleView(_ProjectIncidentAlertScope):
+    @extend_schema(operation_id="control_v2_incident_alert_rule_retrieve", responses={200: dict})
+    def get(self, request, project_id, destination_id, kind):
+        project, destination = self._scope(request, project_id, destination_id)
         if kind not in KIND_MAX:
             raise NotFound()
-        rule = rows.filter(kind=kind).first()
+        rule = IncidentAlertRule.objects.filter(
+            project=project, destination=destination, kind=kind,
+        ).first()
         return reply({"rule": snapshot(rule) if rule else None})
 
-    @extend_schema(request={"application/json": dict}, responses={200: dict, 201: dict, 409: dict})
+    @extend_schema(
+        operation_id="control_v2_incident_alert_rule_replace",
+        request={"application/json": dict}, responses={200: dict, 201: dict, 409: dict},
+    )
     @transaction.atomic
-    def put(self, request, project_id, destination_id, kind=None):
+    def put(self, request, project_id, destination_id, kind):
         self._scope(request, project_id, destination_id)
-        if kind is None:
-            return reply({"detail": "Choose an incident rule kind."}, status=405)
         if kind not in KIND_MAX:
             raise NotFound()
         if (

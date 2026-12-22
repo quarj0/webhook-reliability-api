@@ -7,8 +7,9 @@ from uuid import uuid4
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
+from drf_spectacular.generators import SchemaGenerator
 from rest_framework.test import APIClient
 
 from apps.alerts.incident_rules import VerifiedIncidentWindow, evaluate_verified_window
@@ -33,6 +34,7 @@ from apps.alerts.quota_crossings import (
 from apps.controlplane.account_erasure import purge_django
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, Endpoint, Project
+from config.control_urls import control_urlpatterns
 
 KIND = "failure_rate_bps"
 RULE = {
@@ -91,6 +93,28 @@ def observe(rule, observation, *, delay=1):
     )
 
 
+class IncidentAlertSchemaTests(SimpleTestCase):
+    def test_collection_and_detail_schema_have_distinct_supported_operations(self):
+        patterns = [
+            entry for entry in control_urlpatterns()
+            if getattr(entry, "name", "") in {
+                "control-project-incident-alert-rules", "control-project-incident-alert-rule",
+            }
+        ]
+        schema = SchemaGenerator(patterns=patterns).get_schema(public=True)
+        operations = {path: {
+            method: data["operationId"] for method, data in methods.items()
+        } for path, methods in schema["paths"].items()}
+        self.assertEqual(len(operations), 2)
+        collection = next(methods for path, methods in operations.items() if "{kind}" not in path)
+        detail = next(methods for path, methods in operations.items() if "{kind}" in path)
+        self.assertEqual(collection, {"get": "control_v2_incident_alert_rules_list"})
+        self.assertEqual(detail, {
+            "get": "control_v2_incident_alert_rule_retrieve",
+            "put": "control_v2_incident_alert_rule_replace",
+        })
+
+
 class IncidentAlertRuleTests(TestCase):
     def setUp(self):
         self.client, self.project, self.endpoint, self.member, self.path = fixture()
@@ -101,6 +125,9 @@ class IncidentAlertRuleTests(TestCase):
         self.assertIsNone(response.data["rule"])
         self.assertEqual(response.data["dispatch_state"], "configuration_only")
         self.assertEqual(self.client.get(self.path.replace("/v2/", "/v1/")).status_code, 404)
+        self.assertEqual(self.client.put(
+            self.path.removesuffix(KIND + "/"), {**RULE, "expected_revision": 0}, format="json",
+        ).status_code, 405)
         for patch in (
             {"enter_threshold": True}, {"enter_threshold": 10001}, {"exit_threshold": 8000},
             {"window_seconds": 61}, {"min_samples": 0}, {"open_windows": 1},
