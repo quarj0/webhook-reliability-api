@@ -1,5 +1,6 @@
 """Real signed workspace SAML proof cannot escape the persisted Testing namespace."""
 
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from django.utils import timezone
 
 from apps.billing.models import WorkspaceEnterpriseContract
 from apps.controlplane.models import AccountMembership, UserMFA
+from apps.destinations.models import ReceiverDispositionIntent
 from apps.ingress.models import TestingWorkspaceProject, TestingWorkspaceSimulation
 from apps.security import saml_scope
 from apps.security.models import WorkspaceSAMLBinding, WorkspaceSAMLConfiguration
@@ -202,3 +204,39 @@ def test_signed_enterprise_delivery_policy_stays_inside_workspace(configured, tm
     assert client.get(cross, secure=True).status_code == 403
     wrong = client.put(cross, data, format="json", secure=True, HTTP_IF_MATCH=current["ETag"])
     assert wrong.status_code == 403
+
+def test_signed_enterprise_receiver_disposition_stays_in_its_workspace(configured, tmp_path):  # noqa: F811
+    _, _, project, foreign, *_ = configured
+    for entry in (project, foreign):
+        entry.django_admission_epoch = uuid4()
+        entry.save(update_fields=["django_admission_epoch"])
+    endpoint = Endpoint.objects.create(project=project, name="Own", url="https://example.com")
+    opposite = Endpoint.objects.create(project=foreign, name="Foreign", url="https://example.net")
+    event_id = uuid4()
+    root = (
+        f"/control/v2/projects/{project.pk}/destinations/{endpoint.pk}/"
+        f"events/{event_id}/receiver-disposition/"
+    )
+    cross = (
+        f"/control/v2/projects/{foreign.pk}/destinations/{opposite.pk}/"
+        f"events/{event_id}/receiver-disposition/"
+    )
+    client = _signed_client(configured, tmp_path)
+    request = {
+        "event_id": str(event_id), "request_id": str(uuid4()), "receiver_generation": 4,
+        "action": "discard", "confirm": "discard_accepted_event",
+    }
+    proof = {
+        "receiver_generation": 4, "matches_configured_receiver": True,
+        "live_lease": False, "wire_contract_proven": False, "destination_active": True,
+    }
+    with patch(
+        "apps.destinations.receiver_disposition.read_disposition_hold", return_value=proof,
+    ):
+        local = client.post(root, request, format="json", secure=True)
+        assert local.status_code == 202, local.content
+        remote = client.post(cross, request, format="json", secure=True)
+        assert remote.status_code == 403, remote.content
+    own_receipts = ReceiverDispositionIntent.objects.filter(endpoint=endpoint, event_id=event_id)
+    assert own_receipts.count() == 1
+    assert not ReceiverDispositionIntent.objects.filter(endpoint=opposite).exists()

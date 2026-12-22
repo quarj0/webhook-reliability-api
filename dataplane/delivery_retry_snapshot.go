@@ -139,7 +139,7 @@ func (s postgresStore) verifyFrozenReceiver(ctx context.Context, job deliveryJob
 	var observed time.Time
 	err := s.db.QueryRow(ctx, `
 		WITH owned AS MATERIALIZED (
-		  SELECT d.retry_receiver_sha256 AS digest FROM hookstride_data.delivery_outbox o
+		  SELECT d.retry_receiver_sha256 AS digest,d.retry_receiver_generation AS generation FROM hookstride_data.delivery_outbox o
 		  JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(o.scope_project,o.scope_destination)
 		  JOIN hookstride_data.projects p ON p.id=d.project_id
 		  WHERE o.event_id=$1::uuid AND o.lease_token=$2::uuid
@@ -147,9 +147,9 @@ func (s postgresStore) verifyFrozenReceiver(ctx context.Context, job deliveryJob
 		    AND o.available_at>clock_timestamp()+$5::interval
 		    AND p.active AND p.config_expires_at>clock_timestamp() AND d.active AND d.transport='http'
 		)
-		SELECT EXISTS(SELECT 1 FROM owned),EXISTS(SELECT 1 FROM owned WHERE digest=$6::bytea),
+		SELECT EXISTS(SELECT 1 FROM owned),EXISTS(SELECT 1 FROM owned WHERE digest=$6::bytea AND ($7::bigint=0 OR generation=$7)),
 		       clock_timestamp()`, job.id, job.lease, scope.project, scope.destination,
-		deliveryHTTPTimeout+deliveryDBTimeout+time.Second, job.retryReceiver).Scan(&lease, &receiver, &observed)
+		deliveryHTTPTimeout+deliveryDBTimeout+time.Second, job.retryReceiver, job.receiverGeneration).Scan(&lease, &receiver, &observed)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -172,6 +172,11 @@ func (s postgresStore) retrySnapshotReady(ctx context.Context) bool {
 		        WHERE tgrelid='hookstride_data.delivery_outbox'::regclass
 		          AND tgname='outbox_retry_snapshot_compatibility'
 		          AND tgtype=19 AND tgenabled IN ('O','A')
-		          AND tgfoid='hookstride_data.require_retry_snapshot_worker()'::regprocedure)`).Scan(&ready)
+		          AND tgfoid='hookstride_data.require_retry_snapshot_worker()'::regprocedure)
+		  AND EXISTS(SELECT 1 FROM pg_trigger
+		        WHERE tgrelid='hookstride_data.delivery_outbox'::regclass
+		          AND tgname='outbox_receiver_revision_compatibility'
+		          AND tgtype=19 AND tgenabled IN ('O','A')
+		          AND tgfoid='hookstride_data.require_receiver_revision_worker()'::regprocedure)`).Scan(&ready)
 	return err == nil && ready
 }

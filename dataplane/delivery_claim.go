@@ -36,6 +36,7 @@ type deliveryJob struct {
 	retrySnapshot           json.RawMessage
 	retryRevision           *int64
 	retryReceiver           []byte
+	receiverGeneration      int64
 	frozenRetry             *frozenDeliveryRetry
 	claimClock              time.Time
 }
@@ -80,7 +81,7 @@ func (s postgresStore) claimWithDispatchPolicy(ctx context.Context, scope destin
 	if managed {
 		// Compatibility marker is transaction-local and only emitted by the
 		// writer whose next operation reserves the new durable policy.
-		prelude = "dispatch_contract AS MATERIALIZED (SELECT set_config('hookstride.dispatch_policy_contract','1',true), set_config('hookstride.retry_snapshot_contract','1',true)), "
+		prelude = "dispatch_contract AS MATERIALIZED (SELECT set_config('hookstride.dispatch_policy_contract','1',true), set_config('hookstride.retry_snapshot_contract','1',true), set_config('hookstride.receiver_revision_contract','1',true)), "
 		join = `CROSS JOIN dispatch_contract
 		    LEFT JOIN hookstride_data.destination_delivery_policies q
 		       ON (q.project_id,q.destination_id)=(d.project_id,d.id)
@@ -149,10 +150,11 @@ func (s postgresStore) claimWithDispatchPolicy(ctx context.Context, scope destin
 		          COALESCE(e.recovery_failed_at + $4::interval <= statement_timestamp(), false)
 		          OR (c.auto_replay_policy IS NOT NULL AND (c.auto_replay_activated_at IS NULL
 		              OR e.created_at < c.auto_replay_activated_at)),
-                  e.retry_snapshot,e.retry_policy_revision,e.retry_receiver_sha256,statement_timestamp()`,
+                  e.retry_snapshot,e.retry_policy_revision,coalesce(e.disposition_receiver_sha256,e.retry_receiver_sha256),
+                  coalesce(e.disposition_receiver_generation,e.retry_receiver_generation,0),statement_timestamp()`,
 		scope.project, destination, leaseDuration, autoReplayWindow,
 	).Scan(&job.id, &job.destination, &job.config, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed, &job.payloadContractSnapshot, &job.autoReplayPolicy, &job.mtlsRequired, &job.mtlsWorkspace, &job.mtlsGeneration, &job.autoReplayExpired,
-		&job.retrySnapshot, &job.retryRevision, &job.retryReceiver, &job.claimClock)
+		&job.retrySnapshot, &job.retryRevision, &job.retryReceiver, &job.receiverGeneration, &job.claimClock)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

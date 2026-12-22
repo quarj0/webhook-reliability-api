@@ -2,6 +2,7 @@
 
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 from apps.webhooks.models import Endpoint, Project
@@ -139,3 +140,45 @@ class DestinationDispatchPolicy(models.Model):
         constraints = [models.CheckConstraint(
             condition=models.Q(revision__gt=0), name="dispatch_policy_positive_revision",
         )]
+
+
+class ReceiverDispositionIntent(models.Model):
+    """Explicit disposition, waiting for the existing scoped Go publisher."""
+
+    endpoint = models.ForeignKey(Endpoint, on_delete=models.CASCADE, related_name="+")
+    event_id = models.UUIDField()
+    request_id = models.UUIDField()
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+",
+    )
+    token = models.ForeignKey(
+        "controlplane.ControlToken", on_delete=models.SET_NULL, null=True, related_name="+",
+    )
+    handoff_epoch = models.UUIDField()
+    receiver_generation = models.PositiveBigIntegerField()
+    receiver_digest = models.BinaryField(max_length=32, editable=False)
+    receiver_auth = models.CharField(max_length=8, editable=False)
+    action = models.CharField(
+        max_length=8, choices=[("retarget", "Retarget"), ("discard", "Discard")],
+    )
+    state = models.CharField(max_length=8, default="pending", editable=False)
+    reason = models.CharField(max_length=32, blank=True, default="", editable=False)
+    expires_at = models.DateTimeField()
+    check_after = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["endpoint", "event_id", "request_id"],
+                name="unique_receiver_disposition_intent",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(receiver_generation__gt=0, action__in=["retarget", "discard"],
+                                   state__in=["pending", "applied", "rejected"]),
+                name="valid_receiver_disposition_intent",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["state", "check_after"], name="receiver_disposition_due_idx"),
+        ]
