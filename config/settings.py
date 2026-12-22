@@ -72,6 +72,10 @@ DEBUG = env_bool("DJANGO_DEBUG", True)
 
 HOOKSTRIDE_OPS_ACCESS_ISSUER = os.getenv("HOOKSTRIDE_OPS_ACCESS_ISSUER", "").strip().rstrip("/")
 HOOKSTRIDE_OPS_ACCESS_AUD = os.getenv("HOOKSTRIDE_OPS_ACCESS_AUD", "").strip()
+HOOKSTRIDE_OPS_GO_FLEET_READ_DSN = os.getenv("HOOKSTRIDE_OPS_GO_FLEET_READ_DSN", "").strip()
+HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID = os.getenv(
+    "HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID", ""
+).strip()
 HOOKSTRIDE_OPS_OPERATOR_EMAILS = frozenset(
     email.strip().casefold()
     for email in os.getenv("HOOKSTRIDE_OPS_OPERATOR_EMAILS", "").split(",")

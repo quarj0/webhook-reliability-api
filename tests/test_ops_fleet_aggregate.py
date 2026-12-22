@@ -1,0 +1,238 @@
+"""Independent Ops aggregate contracts and disposable PG function-only scope."""
+
+from pathlib import Path
+from unittest import skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.db import DatabaseError, connection
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
+
+from apps.operator_dashboard.fleet_aggregate import read_django, validate_go
+from apps.operator_dashboard.go_diagnostics import HistoryUnavailable
+from apps.webhooks.models import Account, Endpoint, Event, Project
+
+_ROUTE = "/internal/operator/v2/aggregate/"
+
+
+@override_settings(HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS=frozenset())
+class FleetAggregateTests(TestCase):
+    def test_authorization_before_queries(self):
+        with (
+            patch(
+                "apps.operator_dashboard.fleet_aggregate.authorized_operator", return_value=False
+            ),
+            patch("apps.operator_dashboard.fleet_aggregate.read_go") as go,
+            patch("apps.operator_dashboard.fleet_aggregate.read_django") as django,
+        ):
+            self.assertEqual(self.client.get(_ROUTE).status_code, 403)
+            go.assert_not_called()
+            django.assert_not_called()
+
+    def test_legacy_source_excludes_handoff_but_includes_internal_queue(self):
+        account = Account.objects.create(name="Legacy", slug="legacy")
+        legacy = Project.objects.create(account=account, name="Legacy", slug="legacy")
+        handoff = Project.objects.create(account=account, name="Go", slug="go")
+        for project in (legacy, handoff):
+            endpoint = Endpoint.objects.create(
+                project=project, name="receiver", url="https://receiver.example.com"
+            )
+            Event.objects.create(endpoint=endpoint, event_type="invoice.paid", payload={})
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        handoff.django_admission_epoch = uuid4()
+        handoff.save(update_fields=["django_admission_epoch"])
+        result = read_django(timezone.now(), 7, [])
+        self.assertEqual(result["history"]["accepted"], 1)
+        self.assertEqual(result["queue"]["due"], 1)
+        excluded = read_django(timezone.now(), 7, [account.pk])
+        self.assertEqual(excluded["history"]["accepted"], 0)
+        self.assertEqual(excluded["queue"]["due"], 1)
+
+    def test_partial_report_is_not_zero_and_duplicate_period_denied(self):
+        with (
+            patch("apps.operator_dashboard.fleet_aggregate.authorized_operator", return_value=True),
+            patch(
+                "apps.operator_dashboard.fleet_aggregate.read_go", side_effect=HistoryUnavailable
+            ),
+        ):
+            response = self.client.get(_ROUTE + "?days=7")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertIsNone(response.json()["combined_totals"])
+            self.assertEqual(response.json()["sources"]["go"], {"available": False, "report": None})
+            self.assertEqual(self.client.get(_ROUTE + "?days=1&days=7").status_code, 400)
+            self.assertEqual(self.client.get(_ROUTE + "?days=7&project=anything").status_code, 400)
+
+    def test_go_receipt_rejects_wrong_target_and_bad_totals(self):
+        now = timezone.now()
+        target = uuid4()
+        record = {
+            "contractVersion": 2,
+            "target": str(target),
+            "days": 1,
+            "coverage": "active_commissioned_production_projects",
+            "asOf": now.isoformat(),
+            "start": now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(),
+            "projects": 1,
+            "activeProductionOutsideCoverage": 0,
+            "historyLowerBound": None,
+            "queueLowerBound": None,
+            "history": {
+                "accepted": 1,
+                "pending": 1,
+                "delivering": 0,
+                "delivered": 0,
+                "failed": 0,
+                "held_for_credits": 0,
+                "expired_for_credits": 0,
+                "other": 0,
+            },
+            "queue": {
+                "due": 1,
+                "scheduled": 0,
+                "delivering": 0,
+                "expired": 0,
+                "oldest_due_seconds": 1,
+            },
+        }
+        self.assertEqual(validate_go(record, target, 1)["history"]["accepted"], 1)
+        with self.assertRaises(HistoryUnavailable):
+            validate_go(record, uuid4(), 1)
+        record["history"]["accepted"] = 2
+        with self.assertRaises(HistoryUnavailable):
+            validate_go(record, target, 1)
+        record["history"] = None
+        record["historyLowerBound"] = 100001
+        self.assertEqual(validate_go(record, target, 1)["history_lower_bound"], 100001)
+
+
+@skipUnless(connection.vendor == "postgresql", "disposable PostgreSQL required")
+class FleetFunctionTests(TransactionTestCase):
+    def test_exact_role_target_scope_and_no_direct_table_grant(self):
+        # Deliberately execute only in a Django-created disposable test DB.
+        self.assertTrue(connection.settings_dict["NAME"].startswith("test_"))
+        self.assertIn(connection.settings_dict["HOST"], {"localhost", "127.0.0.1"})
+        target, workspace, excluded, project, internal, uncommissioned = (uuid4() for _ in range(6))
+        role = "hookstride_ops_fleet_reader"
+        with connection.cursor() as cursor:
+            cursor.execute("CREATE SCHEMA hookstride_data")
+            self.addCleanup(self.cleanup_fixture)
+            cursor.execute("CREATE ROLE hookstride_ops_fleet_reader LOGIN NOSUPERUSER NOBYPASSRLS")
+            cursor.execute("""
+                CREATE TABLE hookstride_data.workspace_escrow_authority(
+                    singleton bool PRIMARY KEY,id uuid);
+                CREATE TABLE hookstride_data.projects(
+                    id uuid PRIMARY KEY, environment text, active bool,
+                    config_expires_at timestamptz,
+                    delivery_authority_epoch bigint, delivery_authority_login oid,
+                    delivery_publisher_login oid, delivery_authority_handoff_epoch uuid);
+                CREATE TABLE hookstride_data.workspace_intake_projects(
+                    project_id uuid PRIMARY KEY,workspace_id uuid);
+                CREATE TABLE hookstride_data.events(
+                    id uuid PRIMARY KEY,project_id uuid,destination_id uuid,
+                    status text,created_at timestamptz);
+                CREATE TABLE hookstride_data.delivery_outbox(
+                    event_id uuid PRIMARY KEY,scope_project uuid,scope_destination uuid,
+                    available_at timestamptz,lease_token uuid);
+            """)
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_escrow_authority VALUES(true,%s)", [target]
+            )
+            for p, w, epoch in [
+                (project, workspace, 1),
+                (internal, excluded, 1),
+                (uncommissioned, workspace, 0),
+            ]:
+                cursor.execute(
+                    """
+                    INSERT INTO hookstride_data.projects VALUES(
+                       %s,'production',true,now()+interval '1 hour',%s,1,2,gen_random_uuid())
+                """,
+                    [p, epoch],
+                )
+                cursor.execute(
+                    "INSERT INTO hookstride_data.workspace_intake_projects VALUES(%s,%s)", [p, w]
+                )
+                event, destination = uuid4(), uuid4()
+                cursor.execute(
+                    "INSERT INTO hookstride_data.events VALUES(%s,%s,%s,'pending',now())",
+                    [event, p, destination],
+                )
+                cursor.execute(
+                    "INSERT INTO hookstride_data.delivery_outbox VALUES(%s,%s,%s,now(),NULL)",
+                    [event, p, destination],
+                )
+            cursor.execute(Path("dataplane/ops_fleet_aggregate_v2_draft.sql").read_text())
+            cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO hookstride_ops_fleet_reader")
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION "
+                "hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[]) "
+                "TO hookstride_ops_fleet_reader"
+            )
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                cursor.execute(
+                    "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,%s::uuid[])",
+                    [target, [excluded]],
+                )
+                import json
+
+                value = cursor.fetchone()[0]
+                value = json.loads(value) if isinstance(value, str) else value
+                self.assertEqual(value["projects"], 2)
+                self.assertEqual(value["activeProductionOutsideCoverage"], 1)
+                self.assertEqual(value["history"]["accepted"], 1)
+                self.assertEqual(value["queue"]["due"], 2)
+                with self.assertRaises(DatabaseError):
+                    cursor.execute("SELECT * FROM hookstride_data.events")
+                with self.assertRaises(DatabaseError):
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [uuid4()],
+                    )
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute(
+                """
+                INSERT INTO hookstride_data.events
+                SELECT gen_random_uuid(),%s,gen_random_uuid(),'delivered',now()
+                FROM generate_series(1,100001)
+            """,
+                [project],
+            )
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                cursor.execute(
+                    "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,%s::uuid[])",
+                    [target, [excluded]],
+                )
+                data = cursor.fetchone()[0]
+                data = json.loads(data) if isinstance(data, str) else data
+                self.assertIsNone(data["history"])
+                self.assertEqual(data["historyLowerBound"], 100001)
+                self.assertEqual(data["queue"]["due"], 2)
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute(
+                "GRANT SELECT (id) ON hookstride_data.events TO hookstride_ops_fleet_reader"
+            )
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+
+    @staticmethod
+    def cleanup_fixture():
+        with connection.cursor() as cursor:
+            cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
+            cursor.execute("DROP OWNED BY hookstride_ops_fleet_reader")
+            cursor.execute("DROP ROLE hookstride_ops_fleet_reader")
