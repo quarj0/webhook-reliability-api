@@ -340,7 +340,11 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
     const fresh =
       sessionStorage.getItem("hookstride:support:new:" + scope) === "1";
     const saved = fresh ? "" : (sessionStorage.getItem(key) ?? "");
-    setHumanTicket(null);
+    // Account history only lists active handoffs. A previously verified ID
+    // is a lookup hint for the scoped inbox, including after staff close it.
+    const restoredTicketId = dashboardAccountId === undefined
+      ? undefined : readAccountHandoff(dashboardAccountId)?.ticketId;
+    setHumanTicket(restoredTicketId ?? null);
     setConversation(saved);
     setMessages([]);
     // A person-to-person request is independent of the project used for AI help.
@@ -368,7 +372,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
             sessionStorage.setItem(key, data.conversation);
           }
           setMessages(Array.isArray(data.messages) ? data.messages : []);
-          if (data.human_ticket_id) setHumanTicket(data.human_ticket_id);
+          if (!restoredTicketId && data.human_ticket_id) setHumanTicket(data.human_ticket_id);
         }
       })
       .catch((error: unknown) => {
@@ -386,7 +390,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
     return () => {
       cancelled = true;
     };
-  }, [scope, projectId, accountOnly, hasOpened, requestSupport]);
+  }, [scope, projectId, accountOnly, dashboardAccountId, hasOpened, requestSupport]);
 
   function openSupport() {
     if (accountOnly) setHasOpened(true);

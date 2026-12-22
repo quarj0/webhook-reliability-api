@@ -131,7 +131,8 @@ test("navigation preserves a lost handoff request and clears only the verified c
     if(req.method()==="GET")return r.fulfill({json:{
       conversation:attempts.length ? "another-account-conversation" : "bound-account-conversation",
       messages:[{id:"prior",role:"user",content:"Prior account message"}],
-      ...(closed ? {human_ticket_id:ticketId} : {}),
+      // The deployed AI history receipt only reports an active ticket, never a closed one.
+      human_ticket_id:null,
     }});
     attempts.push(req.postDataJSON());
     return attempts.length===1?r.fulfill({status:503,json:{detail:"Receipt interrupted."}}):
