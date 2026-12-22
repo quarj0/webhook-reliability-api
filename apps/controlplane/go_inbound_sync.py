@@ -255,6 +255,19 @@ def sync_trusted_reference_generation(cursor, project_id, live, references):
             # The highest approved plan cap is 10,000. Do not partly publish,
             # report a usable source, or scan an unexpected unbounded dataset.
             return False
+        if bindings:
+            # The normal destination publisher only knows active destinations.
+            # A paused target may not exist in a newly commissioned database
+            # yet; preserve its binding without making delivery possible.
+            # The ordinary publisher will activate the same row on resume.
+            cursor.execute(
+                """INSERT INTO hookstride_data.destinations
+                       (project_id,id,name,active,transport)
+                   SELECT %s, endpoint_id, '', false, 'http'
+                   FROM unnest(%s::uuid[]) AS endpoint(endpoint_id)
+                   ON CONFLICT(project_id,id) DO NOTHING""",
+                (project_id, sorted({binding[2] for binding in bindings})),
+            )
         rows = ((project_id, *binding[:3], activation, binding[3])
                 for binding in bindings)
         cursor.executemany(
