@@ -363,6 +363,9 @@ SPECTACULAR_SETTINGS = {
     "PREPROCESSING_HOOKS": ["config.control_urls.exclude_legacy_control_schema"],
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
+        # The same plan/feature sets appear at several points in quote receipts.
+        "BillingResourcePlanEnum": ["free", "flex", "team"],
+        "CommercialEnterpriseFeatureEnum": ["mtls", "saml_sso"],
         # Isolated Testing metadata protocols have a distinct local API enum.
         "SigningProtocolEnum": [
             ("hookstride_hmac", "Hookstride HMAC SHA-256"),
