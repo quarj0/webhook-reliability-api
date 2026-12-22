@@ -252,11 +252,18 @@ func TestDeliveryMTLSScopedSignedRequestThroughProxy(t *testing.T) {
 	if connects.Load() != 0 {
 		t.Fatal("wrong scope or URL reached the proxy")
 	}
-	response, err := client.do(scope, makeRequest(t))
+	tracedRequest, trace := startDeliveryHTTPTrace(makeRequest(t), time.Now())
+	response, err := client.do(scope, tracedRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	response.Body.Close()
+	observation := trace.snapshot(time.Now(), true)
+	if !observation.HasConnection || observation.Reused || observation.NetworkPath != "egress_proxy" ||
+		observation.ConnectUS == nil || observation.TLSUS == nil || *observation.TLSUS <= 0 ||
+		observation.TLSPeer != "receiver" || !trace.manualTLS {
+		t.Fatalf("missing actual mTLS receiver handshake evidence: %+v", observation)
+	}
 	if response.StatusCode != http.StatusTemporaryRedirect || requests.Load() != 1 || connects.Load() != 1 {
 		t.Fatalf("expected one signed, mutually authenticated request and no redirect: %d requests=%d connects=%d", response.StatusCode, requests.Load(), connects.Load())
 	}

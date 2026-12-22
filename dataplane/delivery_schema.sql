@@ -49,6 +49,9 @@ ALTER TABLE hookstride_data.delivery_attempts
     ADD COLUMN IF NOT EXISTS observed_dns_us bigint CHECK (observed_dns_us >= 0),
     ADD COLUMN IF NOT EXISTS observed_connect_us bigint CHECK (observed_connect_us >= 0),
     ADD COLUMN IF NOT EXISTS observed_tls_us bigint CHECK (observed_tls_us >= 0),
+    ADD COLUMN IF NOT EXISTS observed_network_path text CHECK (observed_network_path IN ('direct','egress_proxy')),
+    ADD COLUMN IF NOT EXISTS observed_tls_peer text CHECK (observed_tls_peer IN ('receiver','proxy')),
+    ADD COLUMN IF NOT EXISTS observed_connection_reused boolean,
     ADD COLUMN IF NOT EXISTS request_signing_protocol text CHECK (request_signing_protocol IN ('hookstride_hmac','standard_webhooks')),
     ADD COLUMN IF NOT EXISTS request_header_evidence jsonb,
     ADD COLUMN IF NOT EXISTS response_header_evidence jsonb;

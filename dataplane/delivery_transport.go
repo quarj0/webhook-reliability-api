@@ -24,7 +24,10 @@ func deliveryReceiverClient(proxy *url.URL, parallelism int) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			// An explicit proxy prevents environment-based bypasses and direct fallback.
-			Proxy: http.ProxyURL(proxy),
+			Proxy: func(req *http.Request) (*url.URL, error) {
+				requestDeliveryTrace(req.Context()).selectPath(proxy)
+				return proxy, nil
+			},
 			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 				conn, err := dialer.DialContext(ctx, network, address)
 				if err != nil && proxy != nil {
@@ -32,9 +35,10 @@ func deliveryReceiverClient(proxy *url.URL, parallelism int) *http.Client {
 				}
 				return conn, err
 			},
-			OnProxyConnectResponse: func(_ context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
+			OnProxyConnectResponse: func(ctx context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
 				switch response.StatusCode {
 				case http.StatusOK:
+					requestDeliveryTrace(ctx).establishTunnel()
 					return nil
 				case http.StatusForbidden:
 					return errProxyPolicy

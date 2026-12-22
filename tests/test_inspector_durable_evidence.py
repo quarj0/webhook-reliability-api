@@ -33,6 +33,8 @@ def test_observed_http_evidence_redacts_credential_values_and_preserves_unknowns
             },
             "response_headers": {"Content-Type": "application/json", "Set-Cookie": "secret"},
             "observed_dns_ms": None, "observed_connect_ms": 2.5, "observed_tls_ms": 17.3,
+            "observed_network_path": "egress_proxy", "observed_tls_peer": "receiver",
+            "observed_connection_reused": False,
         }],
     }
     endpoint = SimpleNamespace(name="Receiver", url="https://example.test/hook", transport="http")
@@ -50,6 +52,19 @@ def test_observed_http_evidence_redacts_credential_values_and_preserves_unknowns
     assert attempt["response_headers"]["Set-Cookie"] == "[REDACTED]"
     assert attempt["observed_dns_ms"] is None
     assert attempt["observed_tls_ms"] == 17.3
+    assert attempt["observed_network_path"] == "egress_proxy"
+    assert attempt["observed_tls_peer"] == "receiver"
+    assert attempt["observed_connection_reused"] is False
+    for key in ("observed_network_path", "observed_tls_peer", "observed_connection_reused"):
+        supplied["attempts"][0][key] = "unexpected fixture value"
+    invalid = _event_detail(supplied, endpoint)["attempts"][0]
+    for key in ("observed_network_path", "observed_tls_peer", "observed_connection_reused"):
+        assert invalid[key] is None
+        supplied["attempts"][0].pop(key)
+    historic = _event_detail(supplied, endpoint)["attempts"][0]
+    assert historic["observed_network_path"] is None
+    assert historic["observed_tls_peer"] is None
+    assert historic["observed_connection_reused"] is None
     assert attempt["request_signing_protocol"] == "hookstride_hmac"
     assert data["payload"]["api_key"] == "[REDACTED]"
     assert "fixture" not in data["payload_preview"]
