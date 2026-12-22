@@ -86,6 +86,9 @@ class DestinationListView(ControlPlaneAuthenticatedView):
                 AccountMembership.Role.DEVELOPER,
             } else "0"
         )
+        response["X-Hookstride-Test-Studio"] = (
+            "v1" if response["X-Hookstride-Go-Destination-Test"] == "1" else "0"
+        )
         if project.django_admission_epoch and settings.WEBHOOK_SIGNING_WRITE_MODE == "encrypted":
             response["X-Hookstride-Standard-Webhooks"] = "1"
         if request.path.startswith("/control/v2/") and member.role in {
