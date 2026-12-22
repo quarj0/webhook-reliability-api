@@ -3,11 +3,13 @@
 import json
 import re
 from contextlib import suppress
+from datetime import UTC
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
@@ -342,7 +344,7 @@ def event_detail(project, event_id):
     return _event_detail(event, endpoint, _inbound_sources(project, [event]))
 
 
-def support_delivery_evidence(project, event_id=None):
+def support_delivery_evidence(project, event_id=None, *, handoff=False):
     """Return only allowlisted evidence to Support; do not relay the Go response."""
     from apps.support.diagnostics import classify_delivery_attempt
 
@@ -379,6 +381,27 @@ def support_delivery_evidence(project, event_id=None):
     ):
         raise GoHistoryUnavailable
     evidence = {"recent_event": {"status": status, "attempts": count}}
+    if handoff:
+        # The ticket retains identifiers after the conversation disappears. Do
+        # not store any from a malformed or unscoped data-plane response. A
+        # deleted/historical destination may be unavailable to verify; the
+        # human request still queues without that event evidence.
+        try:
+            endpoint_id = UUID(event["endpoint"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return {"recent_event": None}
+        if not Endpoint.objects.filter(pk=endpoint_id, project_id=project.pk).exists():
+            return {"recent_event": None}
+        recent = evidence["recent_event"]
+        recent["destination_id"] = str(endpoint_id)
+        created = event.get("created_at")
+        if isinstance(created, str) and 0 < len(created) <= 64:
+            try:
+                parsed = parse_datetime(created)
+                if parsed is not None and parsed.utcoffset() is not None:
+                    recent["created_at"] = parsed.astimezone(UTC).isoformat()
+            except (ValueError, OverflowError):
+                pass
     if attempts:
         last = max(attempts, key=lambda item: item["attempt_number"])
         code = last.get("status_code")

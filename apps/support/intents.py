@@ -125,7 +125,10 @@ def usage_policy_answer(question, previous_user_question=""):
     return _USAGE_POLICY_REPLY
 
 
-_HUMAN_TARGET = r"(?:a |an )?(?:real )?(?:person|human(?: agent)?|support agent)"
+_HUMAN_TARGET = (
+    r"(?:a |an )?(?:real )?(?:person|human(?: agent| support)?|"
+    r"support (?:agent|engineer)|engineer)"
+)
 _HUMAN_REQUEST = re.compile(
     r"(?:please )?(?:"
     r"(?:(?:let me|i (?:want|need|would like) to|can i) )?"

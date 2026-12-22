@@ -172,6 +172,14 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
     assert inspection["conversation"] == []
     assert inspection["assigned_to"] is None
 
+    # Staff identity is insufficient: even a currently authorized agent may
+    # not reply before winning an exact, versioned claim.
+    unclaimed_reply = {
+        "version": inspection["updated_at"], "note": "Before claim", "reply": True,
+    }
+    assert post(client, op, unclaimed_reply, staff[0]).status_code == 403
+    assert ticket.notes.count() == 0
+
     claim = {
         "version": inspection["updated_at"],
         "assignment": "claim",
@@ -205,6 +213,15 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
         "note": "We can help.",
         "reply": True,
     }
+    loser = staff[1 - winner_index]
+    assert post(client, op, reply, loser).status_code == 403
+    assert post(client, op, {**reply, "assignment": "release"}, winner).status_code == 403
+    legacy = f"/control/v2/support/admin/tickets/{ticket.pk}/"
+    # Even the real winning staff member cannot use an unversioned legacy
+    # Control API write to bypass claim/version checks.
+    assert post(client, legacy, {"note": "Legacy bypass", "reply": True},
+                customer_session((agent_a, agent_b)[winner_index])).status_code == 403
+    assert ticket.notes.count() == 1
     assert post(client, op, reply, winner).status_code == 200
     assert post(client, op, reply, winner).status_code == 409
     thread = client.get(customer_thread, headers=customer)

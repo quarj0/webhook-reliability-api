@@ -52,7 +52,7 @@ from .diagnostics import (
 from .followups import contextual_answer, followup_kind
 from .intents import canned_answer, requests_human_support, usage_policy_answer
 from .knowledge import PROVIDERS, STORE, direct_reviewed_reply, retrieve, reviewed_reply
-from .lifecycle import conflicting_handover, lock_staff_ticket
+from .lifecycle import conflicting_handover, is_automatic_handoff, lock_staff_ticket
 from .models import (
     SupportConversation,
     SupportHandoffReceipt,
@@ -292,13 +292,21 @@ def _handoff_context(project, event_id):
         return "\n".join(lines)
     if go_history.uses_go_history(project):
         try:
-            evidence = go_history.support_delivery_evidence(project, event_id)
+            evidence = go_history.support_delivery_evidence(project, event_id, handoff=True)
         except go_history.GoHistoryUnavailable:
             return "\n".join(lines)
         recent = evidence.get("recent_event")
         event_status = recent.get("status") if isinstance(recent, dict) else None
         if isinstance(event_status, str) and event_status in _EVENT_STATES:
             lines.extend((f"Event reference: {event_id}", f"Status at handoff: {event_status}"))
+            if recent.get("destination_id"):
+                lines.append(f"Destination reference: {recent['destination_id']}")
+            if recent.get("created_at"):
+                lines.append("Event created (UTC): " + recent["created_at"])
+            attempt = evidence.get("last_attempt")
+            code = attempt.get("http_status") if isinstance(attempt, dict) else None
+            if type(code) is int and 100 <= code <= 599:
+                lines.append(f"Last HTTP status: {code}")
         return "\n".join(lines)
     event = Event.objects.filter(pk=event_id, endpoint__project=project).values(
         "endpoint_id", "status", "created_at",
@@ -310,6 +318,11 @@ def _handoff_context(project, event_id):
             f"Status at handoff: {event['status']}",
             "Event created (UTC): " + event["created_at"].astimezone(UTC).isoformat(),
         ))
+        code = DeliveryAttempt.objects.filter(event_id=event_id).order_by(
+            "-attempt_number",
+        ).values_list("status_code", flat=True).first()
+        if type(code) is int and 100 <= code <= 599:
+            lines.append(f"Last HTTP status: {code}")
     return "\n".join(lines)
 
 
@@ -1056,6 +1069,11 @@ class StaffTicketDetailView(APIView):
             ticket = lock_staff_ticket(ticket.pk)
             if ticket is None:
                 raise PermissionDenied("Ticket unavailable.")
+            # Automatic handovers have one versioned Ops claim authority. Do not
+            # let an old control-token staff client bypass it with an unversioned
+            # write, even if that staff member currently owns the ticket.
+            if is_automatic_handoff(ticket):
+                raise PermissionDenied("Use the claimed ticket in the operator support desk.")
             if conflicting_handover(ticket, data.get("status")):
                 return Response({"detail": "Another active ticket handles this chat."}, status=409)
             if "status" in data and ticket.status != data["status"]:
