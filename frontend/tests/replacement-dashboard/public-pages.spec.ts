@@ -99,6 +99,12 @@ test("API reference uses canonical v2 paths and control-token configuration snip
   await expect(event.locator(".auth-badge")).toHaveText("Project key");
   await page.goto("/docs#inbound-routing", { waitUntil: "domcontentloaded" });
   const reference = page.getByRole("link", { name: "Register a trusted reference →", exact: true });
-  await expect(reference).toHaveAttribute("href", "#endpoint-post-control-v2-projects-project-id-incoming-bindings");
-  await expect(page.locator("#endpoint-post-control-v2-projects-project-id-incoming-bindings")).toHaveCount(1);
+  const registrationId = "#endpoint-post-control-v2-incoming-register-reference";
+  await expect(reference).toHaveAttribute("href", registrationId);
+  const registration = page.locator(registrationId);
+  await expect(registration).toHaveCount(1);
+  await registration.locator("summary").click();
+  await expect(registration.locator(".auth-badge")).toHaveText("Registration key");
+  await expect(registration.locator('[data-snippet="curl"]')).toContainText("/control/v2/incoming/register-reference/");
+  await expect(registration.locator('[data-snippet="curl"]')).not.toContainText("$HOOKSTRIDE_CONTROL_TOKEN");
 });

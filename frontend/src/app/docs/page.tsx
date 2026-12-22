@@ -678,16 +678,18 @@ export default async function DocsPage() {
             <div className="info-card">
               <h3>Trusted reference routing</h3>
               <p>
-                Existing reference-mode integrations can register a reference from
-                an authorized backend before the sender creates it.
-                Go-managed event-rule sources do not support this mode.
+                Create a reference-mode Custom HMAC source if the dashboard offers
+                this routing method. Register each application reference before
+                creating the corresponding transaction at the provider. Existing
+                Paystack, GitHub, Stripe and legacy Custom HMAC connections
+                should keep their current ingestion URL until migrated.
               </p>
               <p className="muted-caption">
-                Use a control token and explicit project ID for reference configuration.
-                No public v2 reference-registration callback or binding deletion
-                API is available; preserve existing integrations until migration.
+                Use a source-and-destination registration key from your backend.
+                A successful response confirms the binding; on 503, retry the
+                same reference. Unknown references are not broadcast.
               </p>
-              <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-bindings">
+              <a className="guide-link" href="#endpoint-post-control-v2-incoming-register-reference">
                 Register a trusted reference →
               </a>
             </div>

@@ -253,7 +253,9 @@ export async function ReferenceContent({
                                 : '  -H "Authorization: Bearer $' +
                                   (endpoint.auth === "project"
                                     ? "HOOKSTRIDE_API_KEY"
-                                    : "HOOKSTRIDE_CONTROL_TOKEN") +
+                                    : endpoint.auth === "registration"
+                                      ? "HOOKSTRIDE_REGISTRATION_KEY"
+                                      : "HOOKSTRIDE_CONTROL_TOKEN") +
                                   '"',
                               endpoint.body === null
                                 ? ""
@@ -289,7 +291,9 @@ export async function ReferenceContent({
                                           "Bearer " +
                                           (endpoint.auth === "project"
                                             ? "YOUR_PROJECT_API_KEY"
-                                            : "YOUR_CONTROL_TOKEN"),
+                                            : endpoint.auth === "registration"
+                                              ? "YOUR_REGISTRATION_KEY"
+                                              : "YOUR_CONTROL_TOKEN"),
                                         ...(endpoint.body === null
                                           ? {}
                                           : {
@@ -337,7 +341,9 @@ export async function ReferenceContent({
                                           "Bearer " +
                                           (endpoint.auth === "project"
                                             ? "YOUR_PROJECT_API_KEY"
-                                            : "YOUR_CONTROL_TOKEN"),
+                                            : endpoint.auth === "registration"
+                                              ? "YOUR_REGISTRATION_KEY"
+                                              : "YOUR_CONTROL_TOKEN"),
                                       },
                                 ) +
                                 ",",

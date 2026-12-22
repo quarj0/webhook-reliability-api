@@ -590,6 +590,7 @@ const noResources = Object.freeze({
   sourceCapabilities: {},
   nativeSetupProviders: [],
   customSetupAvailable: false,
+  referenceSetupAvailable: false,
   loading: false,
 });
 const resourceSets = Object.freeze({
@@ -704,6 +705,7 @@ function projectResourceDisplay(projectId, entries) {
     replayCapabilities: replay?.project === projectId ? parseReplayCapabilities(replay.capabilities) : null,
     sourceCapabilities: ingress?.capabilities ?? {},
     customSetupAvailable: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) && ingress.customSetupAvailable === true,
+    referenceSetupAvailable: ingress?.capabilities?.createSource === true && ingress.referenceSetupAvailable === true,
     nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],
   };
 }

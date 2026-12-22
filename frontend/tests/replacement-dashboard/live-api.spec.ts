@@ -507,6 +507,52 @@ test('Production uses the original dashboard layout with live reads and no mock 
 });
 
 
+test('Free routing makes loading, error and basic preview distinct and recoverable', async ({page, context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),
+    url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const source='66666666-6666-6666-6666-666666666666', endpoint='77777777-7777-7777-7777-777777777777';
+  const sample={action:'preview',project_id:projectId,source_id:source,event_type:'order.created',payload_json:'{}'};
+  let calls=0, submits=0;
+  let releaseFirst!:()=>void;
+  const first=new Promise<void>(resolve=>{releaseFirst=resolve;});
+  await page.route('**/api/dashboard/live**',route=>{
+    const section=new URL(route.request().url()).searchParams.get('section');
+    if(section)return route.fulfill({json:{usage:{allowance:{effective_plan:'free'}}}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},capabilities:{},
+      memberships:[{account_id:workspaceId,account_name:'Fixture',role:'owner'}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture',name:'Free project',slug:'fixture',
+        environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.route('**/api/dashboard/routing**',async route=>{
+    if(route.request().method()==='POST'){
+      expect(route.request().postDataJSON()).toEqual(sample);submits++;
+      return route.fulfill({json:{preview_only:true,basis:'published',destinations:[{id:endpoint,name:'Receiver'}]}});
+    }
+    expect(new URL(route.request().url()).searchParams.get('project')).toBe(projectId);
+    if(++calls===1){
+      await first;
+      return route.fulfill({status:503,json:{detail:'Routing backend unavailable.'}});
+    }
+    return route.fulfill({json:{sources:[{id:source,name:'Free source',provider:'custom',routing:'rules',
+      is_active:true,runtime:'go',advanced_conditions:false}],routes:[],destinations:[{id:endpoint,name:'Receiver',is_active:true}],
+      page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:false,remove:false,preview:true}}});
+  });
+  await page.goto('/dashboard?mode=production&section=routing');
+  await expect(page.getByText('Loading connection rules…',{exact:true})).toBeVisible();
+  await expect(page.getByText('Loading routing sources…',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Preview Routes',exact:true})).toBeDisabled();
+  releaseFirst();
+  await expect(page.getByRole('alert').getByText('Routing backend unavailable.')).toBeVisible();
+  await expect(page.getByText('Refresh the connection list to load routing sources.',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect(page.getByText('No connections configured.',{exact:true})).toBeVisible();
+  await page.getByLabel('Routing source',{exact:true}).selectOption(source);
+  await page.getByLabel('Routing event type',{exact:true}).fill('order.created');
+  await page.getByRole('button',{name:'Preview Routes',exact:true}).click();
+  await expect(page.getByText('Receiver · Matched',{exact:true})).toBeVisible();
+  expect(submits).toBe(1);
+});
+
 test('account route rejects anonymous reads and cross-origin writes', async ({ request }) => {
   const read = await request.get('/api/dashboard/account');
   expect(read.status()).toBe(401);
@@ -830,6 +876,43 @@ test('Custom HMAC requires the live Go capability and exposes a generated secret
   expect(writes).toEqual([{ingress_action:'create_source',project_id:projectId,name:'Custom fixture',provider:'custom',default_destination:destination}]);
   expect(await page.evaluate(secret=>JSON.stringify({...localStorage,...sessionStorage}).includes(secret),secret)).toBe(false);
   await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+});
+
+test('trusted reference setup follows live readiness and never sends a default destination', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const source = '44444444-4444-4444-4444-444444444444';
+  const ingress = 'https://ingress.example.test/ingest/v2/'+source+'/';
+  const writes: unknown[] = [];
+  let trusted = false;
+  await page.route('**/api/dashboard/live**', route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      writes.push(req.postDataJSON());
+      return route.fulfill({status:201,json:{source:{id:source,runtime:'go',routing:'reference',provider:'custom',ingest_url:ingress},signing_secret:'fixture-only-reference-hmac'}});
+    }
+    switch(new URL(req.url()).searchParams.get('section')) {
+      case 'sources': return route.fulfill({json:{sources:[],routes:[],capabilities:{createSource:true},nativeSetupProviders:[],customSetupAvailable:true,referenceSetupAvailable:trusted}});
+      case 'destinations': return route.fulfill({json:{results:[]}});
+      case null: return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[],capabilities:{},projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'developer',is_active:true}]}});
+      default: return route.fulfill({json:{results:[]}});
+    }
+  });
+  await page.goto('/dashboard?mode=production&section=sources');
+  const add = page.getByRole('button',{name:'New Source',exact:true});
+  const dialog = page.getByRole('dialog',{name:'Create Inbound Webhook Source'});
+  await add.click();
+  await expect(dialog.getByLabel('Routing method')).toHaveCount(0);
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  trusted = true;
+  await page.reload();
+  await add.click();
+  await dialog.getByLabel('Routing method').selectOption('reference');
+  await expect(dialog.getByLabel('Destination',{exact:true})).toHaveCount(0);
+  await dialog.getByLabel('Source Display Name').fill('Trusted reference fixture');
+  await dialog.getByLabel('Signed reference field (optional)').fill('data.external_ref');
+  await dialog.getByRole('button',{name:'Provision Source URL'}).click();
+  await expect(page.getByRole('dialog',{name:'Custom HMAC signing secret'})).toBeVisible();
+  expect(writes).toEqual([{ingress_action:'create_source',project_id:projectId,name:'Trusted reference fixture',provider:'custom',routing:'reference',reference_path:'data.external_ref'}]);
 });
 
 test('signed-in account confirms email with backend and refreshes the account', async ({page,context}) => {

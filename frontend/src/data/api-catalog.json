@@ -1231,7 +1231,7 @@
       "method": "POST",
       "path": "/control/v2/projects/{project_id}/incoming/bindings/",
       "title": "Register a trusted reference",
-      "description": "Developer or higher. Register an operation against an existing reference-mode source and project-owned active destination. A duplicate same-destination binding returns 200, a conflicting destination returns 409. This does not enable Go reference routing.",
+      "description": "Developer or higher. Bind a reference to an active destination in the source's project. A duplicate for the same destination returns 200; a different destination returns 409. Go success confirms committed runtime publication.",
       "auth": "control",
       "body": {
         "source": "SOURCE_UUID",
@@ -1246,10 +1246,21 @@
     },
     {
       "group": "ingress",
+      "method": "DELETE",
+      "path": "/control/v2/projects/{project_id}/incoming/bindings/{binding_id}/",
+      "title": "Delete a trusted reference binding",
+      "description": "Developer or higher. Stop routing future events by this binding. In-flight deliveries already accepted are not recalled. Go deletion confirms the retirement fence before deleting the control record.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "ingress",
       "method": "GET",
       "path": "/control/v2/projects/{project_id}/incoming/registration-keys/",
       "title": "List reference registration keys",
-      "description": "Workspace member. Read metadata for existing reference-mode registration keys; raw values are never returned. No canonical public v2 reference-registration callback exists yet.",
+      "description": "Workspace member. List scoped registration keys, without returning any raw credentials.",
       "auth": "control",
       "body": null,
       "response": {
@@ -1272,7 +1283,7 @@
       "method": "POST",
       "path": "/control/v2/projects/{project_id}/incoming/registration-keys/",
       "title": "Issue a reference registration key",
-      "description": "Developer or higher. For existing reference-mode integrations only, issue an expiring credential for the exact source and destination. Save the key securely: it is returned once. A public v2 reference-registration callback is not available.",
+      "description": "Developer or higher. Issue a key limited to one existing reference-mode source and destination. The raw key is shown once. Send it as a bearer credential to the v2 registration endpoint from your backend.",
       "auth": "control",
       "body": {
         "source": "SOURCE_UUID",
@@ -1289,6 +1300,22 @@
     {
       "group": "ingress",
       "method": "POST",
+      "path": "/control/v2/projects/{project_id}/incoming/registration-keys/{key_id}/rotate/",
+      "title": "Rotate a reference registration key",
+      "description": "Developer or higher. Replace the active key atomically without changing existing bindings. Save the new key when shown. A retry using the retired key ID does not issue a second credential.",
+      "auth": "control",
+      "body": {
+        "expires_days": 90
+      },
+      "response": {
+        "id": "REPLACEMENT_KEY_UUID",
+        "key": "ONE_TIME_RESTRICTED_KEY"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
       "path": "/control/v2/projects/{project_id}/incoming/registration-keys/{key_id}/revoke/",
       "title": "Revoke reference registration key",
       "description": "Developer or higher. Disable a registration key for an existing reference-mode integration within the authorized project.",
@@ -1298,6 +1325,22 @@
         "revoked": true
       },
       "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/control/v2/incoming/register-reference/",
+      "title": "Register a reference from your backend",
+      "description": "Use the source-and-destination-scoped registration key. Only send the reference field; the key determines the route. Same-owner retries return 200, conflicting registrations return 409, and 503 means retry the same reference before sending its event.",
+      "auth": "registration",
+      "body": {
+        "reference": "ORDER-123"
+      },
+      "response": {
+        "id": "BINDING_UUID",
+        "reference": "ORDER-123"
+      },
+      "status": 201
     },
     {
       "group": "webhook",

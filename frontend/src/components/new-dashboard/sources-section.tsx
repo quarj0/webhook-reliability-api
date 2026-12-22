@@ -107,7 +107,8 @@ export function SourcesSection({
                     {sources.some(src => src.generatedPreview === true) ? 'Remove Sample Sources' : 'Add 104 Sample Sources'}
                   </button>}
                   {live ? <NativeSourceForm key={scope} projectId={activeProjectId}
-                    advertised={availableManaged} customSetupAvailable={customSetupAvailable} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
+                    advertised={availableManaged} customSetupAvailable={customSetupAvailable}
+                    referenceSetupAvailable={liveResources?.referenceSetupAvailable === true} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
                     type="button"
                     disabled={!isSandboxEnv}
                     onClick={() => setShowAddSourceModal(true)}
