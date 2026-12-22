@@ -47,6 +47,11 @@ class ProjectMTLSEntitlement(models.Model):
     runtime_inbound = models.BooleanField(default=False)
     runtime_outbound = models.BooleanField(default=False)
     outbound_verified_until = models.DateTimeField(null=True, blank=True, editable=False)
+    inbound_verified_until = models.DateTimeField(null=True, blank=True, editable=False)
+    listener_verified_until = models.DateTimeField(null=True, blank=True, editable=False)
+    listener_hostname = models.CharField(max_length=253, blank=True, editable=False, default="")
+    verified_contract_id = models.UUIDField(null=True, blank=True, editable=False)
+    verified_handoff_epoch = models.UUIDField(null=True, blank=True, editable=False)
 
 
 class EndpointMTLSCredential(models.Model):
@@ -74,6 +79,8 @@ class EndpointMTLSCredential(models.Model):
     required_at = models.DateTimeField(null=True, blank=True, editable=False)
     activation_requested_at = models.DateTimeField(null=True, blank=True, editable=False)
     activation_last_attempt_at = models.DateTimeField(null=True, blank=True, editable=False)
+    projection_verified_generation = models.UUIDField(null=True, blank=True, editable=False)
+    projection_verified_until = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [

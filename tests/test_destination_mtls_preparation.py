@@ -122,6 +122,75 @@ class DestinationMTLSPreparationTests(TestCase):
     def grant(self):
         return enterprise_contract(self.account)
 
+    def test_delivery_readback_requires_current_contract_handoff_and_generation(self):
+        contract = self.grant()
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        result = self.client.put(self.url(), identity(), format="json", secure=True)
+        self.assertEqual(result.status_code, 200)
+        now = timezone.now()
+        credential = EndpointMTLSCredential.objects.get(endpoint=self.endpoint)
+        credential.required_at = now
+        credential.projection_verified_generation = credential.generation
+        credential.projection_verified_until = now + timedelta(minutes=1)
+        credential.save(update_fields=[
+            "required_at", "projection_verified_generation", "projection_verified_until",
+        ])
+        runtime = ProjectMTLSEntitlement.objects.create(
+            project=self.project, account=self.account, environment=self.project.environment,
+            expires_at=contract.valid_until,
+            outbound_verified_until=now + timedelta(minutes=2),
+            inbound_verified_until=now + timedelta(minutes=2),
+            verified_contract_id=contract.pk,
+            verified_handoff_epoch=self.project.django_admission_epoch,
+        )
+
+        def status():
+            response = self.client.get(self.url(), secure=True)
+            self.assertEqual(response.status_code, 200)
+            return response.data
+
+        def inbound_status():
+            response = self.client.get(
+                f"/control/v2/projects/{self.project.pk}/mtls/inbound/", secure=True,
+            )
+            self.assertEqual(response.status_code, 200)
+            return response.data
+
+        self.assertTrue(status()["delivery_authentication_enforced"])
+        # Bound authority is not a proof of external DNS, TCP passthrough or TLS.
+        self.assertTrue(inbound_status()["binding_publication_available"])
+        self.assertFalse(inbound_status()["runtime_available"])
+        runtime.listener_hostname = "mtls-dev.example.com"
+        runtime.listener_verified_until = now + timedelta(seconds=30)
+        runtime.save(update_fields=["listener_hostname", "listener_verified_until"])
+        self.assertTrue(inbound_status()["runtime_available"])
+        self.assertEqual(inbound_status()["listener_hostname"], "mtls-dev.example.com")
+        runtime.listener_verified_until = now - timedelta(seconds=1)
+        runtime.save(update_fields=["listener_verified_until"])
+        self.assertFalse(inbound_status()["runtime_available"])
+        runtime.verified_handoff_epoch = uuid4()
+        runtime.save(update_fields=["verified_handoff_epoch"])
+        self.assertFalse(status()["activation_available"])
+        self.assertFalse(status()["delivery_authentication_enforced"])
+        self.assertFalse(inbound_status()["binding_publication_available"])
+        runtime.verified_handoff_epoch = self.project.django_admission_epoch
+        runtime.verified_contract_id = uuid4()
+        runtime.save(update_fields=["verified_handoff_epoch", "verified_contract_id"])
+        self.assertFalse(status()["activation_available"])
+        runtime.verified_contract_id = contract.pk
+        runtime.save(update_fields=["verified_contract_id"])
+        credential.projection_verified_generation = uuid4()
+        credential.save(update_fields=["projection_verified_generation"])
+        self.assertFalse(status()["delivery_authentication_enforced"])
+        self.assertTrue(status()["activation_available"])
+        credential.projection_verified_generation = credential.generation
+        credential.projection_verified_until = now - timedelta(seconds=1)
+        credential.save(update_fields=[
+            "projection_verified_generation", "projection_verified_until",
+        ])
+        self.assertFalse(status()["delivery_authentication_enforced"])
+
     def test_self_service_request_requires_verified_scope_and_paused_destination(self):
         contract = self.grant()
         self.project.django_admission_epoch = uuid4()
@@ -146,6 +215,8 @@ class DestinationMTLSPreparationTests(TestCase):
             project=self.project, account=self.account, environment=self.project.environment,
             expires_at=contract.valid_until,
             outbound_verified_until=timezone.now()+timedelta(minutes=2),
+            verified_contract_id=contract.pk,
+            verified_handoff_epoch=self.project.django_admission_epoch,
         )
         self.authenticate(self.developer)
         self.assertEqual(

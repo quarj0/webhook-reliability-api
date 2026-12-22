@@ -165,3 +165,16 @@ Unused destinations can use the existing deletion workflow; preserve
 destinations with delivery history in paused state. Never clear a potentially
 committed Go tombstone or reuse its destination identity for plain delivery.
 This adds no live DNS, trust roots, role grant, billing contract or deployment.
+
+### Customer API projection readback
+
+After the existing verified fleet publication commits, a bounded readback records
+only the exact workspace/project/current commercial agreement, handoff epoch,
+credential generation and the shortest verified expiry. The destination's
+`delivery_authentication_enforced` and `projection_verified_until` report this
+current, active, generation-matched Go projection, not proof that an individual
+receiver accepted a TLS handshake. A paused, expired, replaced, revoked or
+unverified projection cannot report enforcement. The source API also rejects
+activation readiness from a prior contract or handoff, even while the old receipt
+has not yet expired. No ciphertext, key, fingerprint, role or connection string
+is exported by the readback; no extra customer enable switch is required.

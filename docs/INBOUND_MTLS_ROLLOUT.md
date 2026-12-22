@@ -126,7 +126,10 @@ enable a project. Configure the staging writer and authentication DSNs as
 deployment-managed secrets and grant the auth login only USAGE on schema and
 EXECUTE on the proof function signature
 `lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)`.
-The writer needs that EXECUTE grant plus the existing minimum durable
+Grant the same dedicated auth login EXECUTE on
+`record_mtls_listener_presence(text,text,timestamptz)` for bounded status only.
+It must have no direct presence-table access. The writer needs the proof
+EXECUTE grant plus the existing minimum durable
 admission permissions; pin its login separately from the auth reader.
 Verify the explicitly commissioned project has both login OIDs and exact
 workspace, expiry and mode. Verify actual TLS before any public claim.
@@ -193,3 +196,19 @@ runtime. The legacy `prepare_mtls_staging_runtime --inbound` marker is not a
 prerequisite for any new project; no per-project inbound enable command is
 required. Existing marker rows are retained for expiration/revocation
 compatibility.
+
+### Scoped credential publication readiness
+
+The inbound credential API reports `binding_publication_available` and
+`authority_verified_until` from a short-lived readback of the exact commissioned
+Go authority, bound to the current project, workspace, canonical agreement and
+handoff epoch. After an actual dedicated listener binds its TCP socket with the
+correct server certificate hostname, a restricted service heartbeat records its
+listener/writer role pair, hostname and capped 90-second presence. The API's
+`runtime_available`, `listener_hostname` and `listener_verified_until` include
+that scoped service proof; absent/expired heartbeats and changed role mappings
+fail closed. This is service presence, not external DNS/TCP passthrough or
+successful client TLS delivery. Complete the independent edge and signed
+synthetic delivery acceptance separately. No heartbeat changes authorization,
+quota, or ordinary webhook endpoints. No workspace pilot or manual customer
+activation flag is introduced.

@@ -24,7 +24,7 @@ from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
-from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlement
+from apps.destinations.models import EndpointMTLSCredential
 from apps.destinations.mtls_credentials import (
     CERTIFICATE_LIMIT,
     INVALID_CREDENTIAL,
@@ -35,6 +35,7 @@ from apps.destinations.mtls_credentials import (
     validate_client_identity,
 )
 from apps.destinations.mtls_entitlement import mtls_contract
+from apps.destinations.mtls_readiness import authority_deadline
 from apps.security.models import WorkspaceSAMLSession
 from apps.security.passwordless import require_secure_transport
 from apps.security.saml_identity import binding_is_current
@@ -175,15 +176,7 @@ def _scope(request, project_id, destination_id, *, write):
 
 
 def _activation_available(project, contract):
-    now = timezone.now()
-    return bool(
-        contract and project.django_admission_epoch
-        and ProjectMTLSEntitlement.objects.filter(
-            project_id=project.pk, account_id=project.account_id,
-            environment=project.environment, expires_at__gt=now,
-            revoked_at__isnull=True, outbound_verified_until__gt=now,
-        ).exists()
-    )
+    return authority_deadline(project, contract, direction="outbound") is not None
 
 
 def _status(endpoint, credential, contract):
@@ -201,16 +194,26 @@ def _status(endpoint, credential, contract):
             state = "expired"
         else:
             state = "prepared"
+    now = timezone.now()
+    authority = authority_deadline(endpoint.project, contract, direction="outbound", now=now)
+    projection = (
+        min(credential.projection_verified_until, authority, credential.valid_until)
+        if state == "prepared" and endpoint.is_active and credential.required_at and authority
+        and credential.projection_verified_generation == credential.generation
+        and credential.projection_verified_until and credential.projection_verified_until > now
+        else None
+    )
     data = {
         "entitled": contract is not None,
         "state": state,
         # Sticky requirement is not evidence of successful delivery.
         "required": bool(credential and credential.required_at),
-        "activation_available": _activation_available(endpoint.project, contract),
+        "activation_available": authority is not None,
         "activation_pending": bool(
             credential and credential.activation_requested_at and not credential.required_at
         ),
-        "delivery_authentication_enforced": False,
+        "delivery_authentication_enforced": projection is not None,
+        "projection_verified_until": projection,
         "fingerprint": credential.certificate_fingerprint if credential else None,
         "valid_until": credential.valid_until if credential else None,
         "updated_at": credential.updated_at if credential else None,
