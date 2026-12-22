@@ -17,6 +17,7 @@ import { DestinationsSection } from "./destinations-section";
 import { RoutingSection } from "./routing-section";
 import { CustomerPortalSection } from "./customer-portal-section";
 import { AlertsSection } from "./alerts-section";
+import { ProductionAlerts } from "./production-alerts";
 import { SupportSection } from "./support-section";
 import { ProjectsSection } from "./projects-section";
 import { WorkspaceTeamSection } from "./workspace-team-section";
@@ -533,7 +534,12 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                   />
                 )}
 
-          {testing && activeNav !== "account" && activeNav !== "workspace" && <ManagedTestingContent
+          {testing && activeNav === "alerts" && <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-2">
+            <h2 className="text-sm font-semibold text-zinc-100">Alerts in Testing</h2>
+            <p className="text-xs text-zinc-400">Testing does not send notifications. No Production recipients or delivery issues are copied here.</p>
+            <a className="text-xs text-indigo-300 underline" href="/dashboard?mode=production&section=alerts">Open Production Alerts</a>
+          </section>}
+          {testing && activeNav !== "account" && activeNav !== "workspace" && activeNav !== "alerts" && <ManagedTestingContent
             state={testing} nav={activeNav} navTitle={pageTitles[activeNav]}
             inventoryLoading={liveInventory.status === "loading"} onNavigate={setActiveNav}
           />}
@@ -845,7 +851,10 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
                 {/* Delivery issues and alert channels */}
-                {!showNoProjectEmptyState && activeNav === "alerts" && (
+                {!showNoProjectEmptyState && activeNav === "alerts" && (live ? (
+                  <ProductionAlerts key={activeProjectId} project={activeProjectId}
+                    owner={liveInventory.projects.find(p => p.id === activeProjectId)?.role === "owner"} />
+                ) : (
                   <AlertsSection
                     issues={issues}
                     setIssues={setIssues}
@@ -856,7 +865,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     activeEnvironment={activeEnvironment}
                     currentPlanId={currentPlanId}
                   />
-                )}
+                ))}
                 {/* Diagnostics and support tickets */}
                 {activeNav === "support" && (
                   <SupportSection
