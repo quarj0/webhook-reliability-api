@@ -35,7 +35,7 @@ export default function App({
   authenticated = false,
 } = {}) {
   const {
-    ready, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav,
+    ready, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, billingReturn, clearBillingReturn,
   } = useDashboardLocation(initialEnvironment);
   if (!ready)
     return (
@@ -57,12 +57,16 @@ export default function App({
         setActiveEnvironment={setActiveEnvironment}
         activeNav={activeNav}
         setActiveNav={setActiveNav}
+        billingReturn={billingReturn}
+        clearBillingReturn={clearBillingReturn}
       />
     </LiveStateContext.Provider>
   );
 }
 
 function EnvironmentDashboard({
+  billingReturn,
+  clearBillingReturn,
   activeEnvironment,
   setActiveEnvironment,
   activeNav,
@@ -909,6 +913,8 @@ function EnvironmentDashboard({
     saveResourceEdit,
     confirmResourceDeletion,
     handlePopulateScaleSources,
+    billingReturn,
+    clearBillingReturn,
     activeEnvironment,
     setActiveEnvironment,
     activeNav,

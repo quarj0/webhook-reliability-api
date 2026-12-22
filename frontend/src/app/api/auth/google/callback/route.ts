@@ -3,7 +3,7 @@ import { djangoFetch, readResponse } from "@/lib/backend";
 import { attestLoginMetadata } from "@/lib/login-metadata";
 import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import { googleSignInEnabled } from "@/lib/google-signin-policy";
-import { supportTicketDestination } from "@/lib/support-ticket";
+import { authenticatedReturnDestination } from "@/lib/support-ticket";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const next =
     typeof state.next === "string"
-      ? supportTicketDestination(state.next)
+      ? authenticatedReturnDestination(state.next)
       : null;
   const destination = next ?? "/dashboard";
   const fail = (detail: string) => failure(request, detail, next);
