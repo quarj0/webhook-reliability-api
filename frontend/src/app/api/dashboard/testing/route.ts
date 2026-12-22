@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { publicAccountId, publicAccountSummary } from "@/lib/account-profile";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
@@ -70,15 +71,14 @@ export async function GET(request: NextRequest) {
       if (result.status !== 200) return fail(result.status);
       const body: unknown = await result.json();
       if (!record(body) || !record(body.user) ||
-          !(typeof body.user.id === "number" || id(body.user.id)) ||
+          !(typeof body.user.id === "number" || id(body.user.id) || publicAccountId(body.user)) ||
           typeof body.user.email !== "string" ||
           !Array.isArray(body.memberships) || !body.memberships.every(m =>
             record(m) && id(m.account_id) && typeof m.account_name === "string" &&
             typeof m.role === "string" && roles.has(m.role)) ||
           new Set(body.memberships.map(m => m.account_id)).size !== body.memberships.length) return fail(502);
-      const user = {id:body.user.id,email:body.user.email,
-        first_name:typeof body.user.first_name === "string" ? body.user.first_name : "",
-        last_name:typeof body.user.last_name === "string" ? body.user.last_name : ""};
+      const user = publicAccountSummary(body.user);
+      if (!user) return fail(502);
       const memberships = body.memberships.map(m => ({
         account_id:m.account_id,account_name:m.account_name,role:m.role,
       }));

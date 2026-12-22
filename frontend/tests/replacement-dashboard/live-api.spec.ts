@@ -525,7 +525,8 @@ test('authenticated account controls use scoped backend data in both environment
   const current = '55555555-5555-5555-5555-555555555555';
   const other = '66666666-6666-6666-6666-666666666666';
   const extra = '77777777-7777-7777-7777-777777777777';
-  let user = { id:12, email:'fixture@example.invalid', first_name:'Fixture', last_name:'User',
+  const publicIdentity = '70ab5928-40d4-4d30-8f20-9f75851fc912';
+  let user = { id:12, public_id:publicIdentity, email:'fixture@example.invalid', first_name:'Fixture', last_name:'User',
     date_joined:'2026-08-14T12:15:00Z', authentication_method:'google' };
   let revoked = false;
   let failRevoke = true;
@@ -538,7 +539,7 @@ test('authenticated account controls use scoped backend data in both environment
   });
   const session = (id: string, isCurrent: boolean) => ({
     id, current:isCurrent, device:isCurrent?'Current browser':id === other?'Other browser':null,
-    ip:null, metadata_source:null, last_active:null,
+    ip:isCurrent?'1.1.1.1':null, metadata_source:isCurrent?'frontend_edge':null, last_active:null,
     created_at:'2026-12-16T00:00:00Z', expires_at:'2026-12-18T00:00:00Z',
   });
   await page.route('**/api/dashboard/account**', route => {
@@ -571,6 +572,9 @@ test('authenticated account controls use scoped backend data in both environment
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/^Account Settings/}).click();
   await expect(page.getByRole('heading',{name:'Active Login Sessions (2+)'})).toBeVisible();
+  await expect(page.getByText(publicIdentity,{exact:true})).toBeVisible();
+  await expect(page.getByText('IP: 1.1.1.1',{exact:false})).toBeVisible();
+  await expect(page.getByText('IP: Not recorded',{exact:false}).first()).toBeVisible();
   await expect(page.getByText('Google OAuth',{exact:true})).toBeVisible();
   await expect(page.getByText('2026-08-14',{exact:true})).toBeVisible();
   await expect(page.getByText('Current browser')).toBeVisible();

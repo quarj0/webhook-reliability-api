@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
+import { publicAccountId } from '@/lib/account-profile';
 import { pollingStatus } from "@/lib/activity-read";
 
 import { availableEventScopes } from "@/lib/scoped-event-keys";
@@ -94,6 +95,7 @@ export function useLiveInventory(enabled, testing = false) {
           error: "",
           account: {
             id: user.id,
+            public_id: publicAccountId(user),
             email: user.email,
             fullName:
               [user.first_name, user.last_name].filter(Boolean).join(" ") ||

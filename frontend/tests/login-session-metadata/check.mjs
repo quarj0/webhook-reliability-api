@@ -32,7 +32,8 @@ const cookieKey = randomBytes(32).toString('hex');
 const challenge = 'a'.repeat(40);
 const tokens = { email:'whrctl_email_fixture_token', complete:'whrctl_mfa_fixture_token', defer:'whrctl_defer_fixture_token', google:'whrctl_google_fixture_token', saml:'whrsam_saml_fixture_token', settings:'whrctl_settings_fixture_token' };
 const expires = new Date(Date.now()+3600000).toISOString();
-const profile = {id:7,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User',date_joined:'2026-12-01T12:00:00Z',authentication_method:'email_code'};
+const publicIdentity = '70ab5928-40d4-4d30-8f20-9f75851fc912';
+const profile = {id:7,public_id:publicIdentity,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User',date_joined:'2026-12-01T12:00:00Z',authentication_method:'email_code'};
 let emailMode = 'direct', metadataStatus = 204, metadata = [], loginRequests=[];
 function seal(value) {
   const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',createHash('sha256').update(cookieKey).digest(),iv);
@@ -109,7 +110,10 @@ try {
   } else {
   let response=await post('/api/auth/verify',{challenge,code:'12345678'});
   assert.equal(response.status,200);headerCookie(response,'hookstride_web_session');
-  assert.ok(!(await response.text()).includes(tokens.email)); assert.deepEqual(metadata,[tokens.email]);
+  const loginPayload=await response.json();
+  assert.equal(loginPayload.user.id,publicIdentity);
+  assert.equal(loginPayload.user.public_id,publicIdentity);
+  assert.ok(!JSON.stringify(loginPayload).includes(tokens.email)); assert.deepEqual(metadata,[tokens.email]);
   emailMode='challenge';response=await post('/api/auth/verify',{challenge,code:'12345678'});
   assert.equal(response.status,200);assert.equal((await response.json()).requires_mfa,true);
   assert.deepEqual(metadata,[tokens.email]);
@@ -131,6 +135,8 @@ try {
   assert.equal(response.status,200);headerCookie(response,'hookstride_web_session');assert.equal(metadata.at(-1),tokens.email);
   response=await fetch(origin+'/api/dashboard/account',{headers:{...requestHeaders,Cookie:sessionCookie}});
   assert.equal(response.status,200);const account=await response.json();
+  assert.equal(account.user.id,publicIdentity);
+  assert.equal(account.user.public_id,publicIdentity);
   assert.deepEqual(account.session_page.sessions.map(s=>s.ip),['1.1.1.1',null,null,null]);
   assert.equal(account.session_page.sessions[0].device,'Safari on iOS/iPadOS');
   assert.deepEqual(loginRequests,['email','email','defer','complete','saml','settings','google','email','email']);

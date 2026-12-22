@@ -69,7 +69,7 @@ export function sessionDisplay(session: Session) {
   return {
     id: session.id,
     device: session.device || "Unknown device",
-    ip: session.ip || "—",
+    ip: session.ip || "Not recorded",
     lastActive: instant && !Number.isNaN(instant.valueOf()) ? instant.toLocaleString() : "Unknown",
     current: session.current,
   };

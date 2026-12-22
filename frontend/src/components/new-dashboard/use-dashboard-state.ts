@@ -11,7 +11,7 @@ import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDP
 } from './dashboard-preview-data';
 import { usePersistentState, useScopedList, useScopedValue } from './use-preview-state';
 import { useLiveAccount, sessionDisplay } from './use-live-account';
-import { accountProfileDisplay } from '@/lib/account-profile';
+import { accountProfileDisplay, publicAccountId } from '@/lib/account-profile';
 
 export function useDashboardState({ activeEnvironment, authenticated, live, activeNav }) {
   const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
@@ -53,9 +53,10 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     ? {
         ...liveInventory.account,
         ...(liveAccount.user ? {
-          id: liveAccount.user.id, email: liveAccount.user.email,
+          email: liveAccount.user.email,
           fullName: [liveAccount.user.first_name, liveAccount.user.last_name].filter(Boolean).join(' ') || liveAccount.user.email,
         } : {}),
+        id: publicAccountId(liveAccount.user) || publicAccountId(liveInventory.account),
         activeSessions: (liveAccount.sessions ?? []).map(sessionDisplay),
         pendingEmail: "",
         ...accountProfileDisplay(liveAccount.user),
