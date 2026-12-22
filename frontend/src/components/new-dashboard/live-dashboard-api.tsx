@@ -2,7 +2,7 @@
 // @ts-nocheck
 "use client";
 import { pollingStatus } from "@/lib/activity-read";
-import { publicAccountId } from "@/lib/account-profile";
+import { accountProfileDisplay, publicAccountId } from "@/lib/account-profile";
 
 import { availableEventScopes } from "@/lib/scoped-event-keys";
 
@@ -96,6 +96,8 @@ export function useLiveInventory(enabled, testing = false) {
           account: {
             id: publicAccountId(user),
             public_id: publicAccountId(user),
+            ...("authentication_method" in user || "date_joined" in user
+              ? accountProfileDisplay(user) : { authProvider: "—", createdAt: "—" }),
             email: user.email,
             fullName:
               [user.first_name, user.last_name].filter(Boolean).join(" ") ||
@@ -500,7 +502,7 @@ export function LiveKeys({ projectId, initial }) {
             canCreate: false,
             canEdit: false,
             canDelete: false,
-            inventoryState: error ? "unavailable" : "loading",
+            inventoryState: error || initial !== undefined ? "unavailable" : "loading",
             mutate,
           }}
         />
@@ -539,18 +541,21 @@ const providerNames = {
 };
 const shown = (v) => (typeof v === "number" || typeof v === "string" ? v : "—");
 export function liveEventRecord(event, detail) {
-  const attempts = (detail?.attempts ?? []).map((a) => ({
+  const ordered = [...(detail?.attempts ?? [])].sort((a,b)=>a.attempt_number-b.attempt_number);
+  const attempts = ordered.map((a) => ({
     attempt: a.attempt_number,
     timestamp: a.created_at,
     status: shown(a.status_code),
     durationMs: shown(a.duration_ms),
+    receiverMs: shown(a.receiver_response_ms),
     note: a.error || "",
   }));
-  const last = detail?.attempts?.at(-1);
+  const last = ordered.at(-1);
   return {
     id: event.id,
     eventType: event.event_type,
     source: detail?.inbound?.provider ?? event.origin ?? "—",
+    inboundEvidence: detail?.inbound ?? null,
     destinationId: event.endpoint,
     destinationName: event.destination_name ?? "—",
     destinationUrl: detail?.endpoint_url ?? "—",
@@ -563,20 +568,24 @@ export function liveEventRecord(event, detail) {
         pending: "Pending",
         delivering: "Delivering",
       }[event.status] ?? event.status,
-    httpCode: shown(last?.status_code),
-    latencyMs: shown(last?.duration_ms),
+    httpCode: shown(last ? last.status_code : event.last_http_status),
+    latencyMs: shown(last ? last.receiver_response_ms : event.last_receiver_response_ms),
     timestamp: event.created_at,
-    idempotencyKey: "—",
+    idempotencyKey: typeof event.idempotency_key === "string" && event.idempotency_key ? event.idempotency_key : "—",
     payload: detail?.payload_json ?? "—",
+    payloadPreview: typeof event.payload_preview === "string" ? event.payload_preview : null,
     payloadIsRaw: typeof detail?.payload_json === "string",
     headers: last?.request_headers ?? {},
+    responseHeaders: last?.response_headers ?? {},
+    signingProtocol: last?.request_signing_protocol ?? null,
+    detailsAvailable: Boolean(detail),
     attempts,
     attemptCount: event.attempt_count,
     timing: {
-      dnsMs: "—",
-      tcpMs: "—",
-      tlsMs: "—",
-      receiverMs: shown(last?.receiver_response_ms),
+      dnsMs: shown(last?.observed_dns_ms),
+      tcpMs: shown(last?.observed_connect_ms),
+      tlsMs: shown(last?.observed_tls_ms),
+      receiverMs: shown(last ? last.receiver_response_ms : event.last_receiver_response_ms),
     },
   };
 }
@@ -792,7 +801,7 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
         }
         const unavailable = [403, 404, 410].includes(error?.status);
         context.parts[section] = { data: unavailable ? null : context.parts[section]?.data ?? null,
-          fetchedAt: Date.now(), failed: true };
+          fetchedAt: Date.now(), failed: true, denied: unavailable };
         publish();
       }).finally(() => {
         if (context.inflight.get(section) === request) context.inflight.delete(section);
@@ -805,7 +814,7 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
     if (!scope || !context || context.scope !== scope || context.denied) return;
     context.inflight.get("logs")?.abort();
     context.inflight.delete("logs");
-    context.parts.logs = { data: null, fetchedAt: Date.now(), failed: true };
+    context.parts.logs = { data: null, fetchedAt: Date.now(), failed: true, denied: true };
     setSnapshot({ scope, entries: {...context.parts} });
   }, [scope]);
   const refreshEvents = useCallback(async (signal) => {
@@ -841,6 +850,8 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
     missingPrimary: Boolean(scope && primary && entries?.[primary]?.failed && !entries[primary].data),
     failed: needed.some(section => ["overview","logs","sources","destinations"].includes(section) && entries?.[section]?.failed),
     historySettled: Boolean(entries?.logs),
+    historyRevision: entries?.logs,
+    historyDenied: entries?.logs?.denied === true,
     sourcesConfirmed: Array.isArray(entries?.sources?.data?.sources),
     refresh, refreshEvents, discardHistory,
   };

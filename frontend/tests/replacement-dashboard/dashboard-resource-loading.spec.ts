@@ -180,3 +180,77 @@ test("authenticated legacy account can read quota and destinations without durab
   expect(reads).toContain("billing");
   expect(reads).toContain("destinations");
 });
+
+
+test("API key inventory distinguishes pending read from confirmed empty", async ({page,context})=>{
+  await dashboardSession(context);
+  const delayed=hold();
+  await page.route("**/api/dashboard/live**",async route=>{
+    const part=new URL(route.request().url()).searchParams.get("section");
+    if(!part)return route.fulfill({json:{...identity,projects:[project(production,"Scoped project")]}});
+    if(part==="security"){await delayed.pending;return route.fulfill({json:{keys:[],canManage:true,create:true}});}
+    if(part==="billing")return route.fulfill({json:usage});
+    return route.fulfill({json:{}});
+  });
+  try {
+    await page.goto("/dashboard?mode=production&section=security");
+    await expect(page.getByRole("heading",{name:"Scoped Project API Keys",exact:true})).toBeVisible();
+    await expect(page.getByText("Loading API keys…",{exact:true})).toBeVisible();
+    await expect(page.getByText("No API keys in this environment yet.",{exact:true})).toHaveCount(0);
+    delayed.release();
+    await expect(page.getByText("No API keys in this environment yet.",{exact:true})).toBeVisible();
+  } finally {delayed.release();}
+});
+
+
+test("verified profile metadata appears while account sessions load, and clears on denial", async ({page,context})=>{
+  await dashboardSession(context);
+  const delayed=hold();
+  const verified={...identity.user,date_joined:"2026-11-01T10:00:00Z",authentication_method:"google"};
+  await page.route("**/api/dashboard/live**",route=>{
+    const part=new URL(route.request().url()).searchParams.get("section");
+    if(!part)return route.fulfill({json:{...identity,user:verified,projects:[]}});
+    return route.fulfill({json:{}});
+  });
+  await page.route("**/api/dashboard/account?**",async route=>{
+    await delayed.pending;
+    return route.fulfill({status:403,json:{detail:"Account access unavailable."}});
+  });
+  try {
+    await page.goto("/dashboard?mode=production&section=account");
+    await expect(page.getByText("Google OAuth",{exact:true})).toBeVisible();
+    await expect(page.getByText("2026-11-01",{exact:true})).toBeVisible();
+    await expect(page.getByText("Loading account sessions…",{exact:true})).toBeVisible();
+    await expect(page.getByText("No active login sessions.",{exact:true})).toHaveCount(0);
+    delayed.release();
+    await expect(page.getByText("Account access unavailable.",{exact:false})).toBeVisible();
+    await expect(page.getByText("Google OAuth",{exact:true})).toHaveCount(0);
+    await expect(page.getByText("2026-11-01",{exact:true})).toHaveCount(0);
+  } finally {delayed.release();}
+});
+
+
+test("conflicting opaque account receipts discard old profile and session data", async ({page,context})=>{
+  await dashboardSession(context);
+  const inventoryUser={...identity.user,email:"first@example.invalid",first_name:"First",last_name:"Account",date_joined:"2026-11-01T10:00:00Z",authentication_method:"google"};
+  const foreignId="10000000-0000-4000-8000-000000000003";
+  const conflictingUser={id:foreignId,public_id:foreignId,email:"other@example.invalid",first_name:"Other",last_name:"Account",date_joined:"2026-12-01T10:00:00Z",authentication_method:"email_code"};
+  let accountReads=0;
+  await page.route("**/api/dashboard/live**",route=>{
+    const part=new URL(route.request().url()).searchParams.get("section");
+    return route.fulfill({json:part?{}:{...identity,user:inventoryUser,projects:[]}});
+  });
+  await page.route("**/api/dashboard/account?**",route=>{
+    accountReads++;
+    return route.fulfill({json:{user:conflictingUser,session_page:{sessions:[{
+      id:"55555555-5555-5555-5555-555555555555",device:"Other actor device",ip:null,last_active:null,current:true,
+    }],has_more:false,next_page:null},capabilities:{profile:true,deletion:true,emailChange:true}}});
+  });
+  await page.goto("/dashboard?mode=production&section=account");
+  await expect(page.getByText("Account identity changed. Refresh to verify this session.",{exact:false})).toBeVisible();
+  await expect(page.getByText(foreignId,{exact:true})).toHaveCount(0);
+  await expect(page.getByText("Other actor device",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("Google OAuth",{exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Save",exact:true})).toBeDisabled();
+  expect(accountReads).toBe(2);
+});

@@ -13,11 +13,11 @@ type Result = {
 };
 type State = {
   user: Profile | null; sessions: Session[] | null; nextPage: number | null;
-  capabilities: { profile: boolean; deletion: boolean; emailChange?: boolean }; loading: boolean; error: string;
+  capabilities: { profile: boolean; deletion: boolean; emailChange?: boolean }; loading: boolean; error: string; identityDenied: boolean;
 };
 const empty: State = {
   user: null, sessions: null, nextPage: null,
-  capabilities: { profile: false, deletion: false }, loading: true, error: "",
+  capabilities: { profile: false, deletion: false }, loading: true, error: "", identityDenied: false,
 };
 export const accountPath = "/api/dashboard/account";
 
@@ -50,13 +50,17 @@ export function useLiveAccount(enabled: boolean) {
             Array.from(new Map([...(prev.sessions ?? []), ...incoming].map(item => [item.id, item])).values());
           return {
             user: data.user, sessions, nextPage: data.session_page?.next_page ?? null,
-            capabilities: data.capabilities, loading: false, error: "",
+            capabilities: data.capabilities, loading: false, error: "", identityDenied: false,
           };
         });
       })
       .catch((error: Error) => {
-        if (!controller.signal.aborted)
-          setState({ ...empty, loading: false, error: error.message || "Account unavailable." });
+        if (!controller.signal.aborted) {
+          const status = (error as Error & { status?: number }).status;
+          const identityDenied = status === 401 || status === 403 || status === 410;
+          setState({ ...empty, loading: false, error: error.message || "Account unavailable.", identityDenied });
+          if (status === 401) window.location.replace("/login");
+        }
       });
     return () => controller.abort();
   }, [enabled, page, version]);

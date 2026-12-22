@@ -29,3 +29,11 @@ test('only a backend-provided random public account identity is displayed', () =
   });
   expect(publicAccountSummary(base)?.id).toBeNull();
 });
+
+
+test("inventory summary includes only verified account profile metadata",()=>{
+  const id="70ab5928-40d4-4d30-8f20-9f75851fc912";
+  const summary=publicAccountSummary({id:12,public_id:id,email:"fixture@example.invalid",date_joined:"2026-11-01T10:00:00Z",authentication_method:"google",private:"do-not-copy"});
+  expect(summary).toEqual({id,public_id:id,email:"fixture@example.invalid",first_name:"",last_name:"",date_joined:"2026-11-01T10:00:00.000Z",authentication_method:"google"});
+  expect(publicAccountSummary({id:12,email:"fixture@example.invalid",date_joined:"not-a-date",authentication_method:"made-up"})).toMatchObject({id:null,public_id:null,date_joined:null,authentication_method:null});
+});

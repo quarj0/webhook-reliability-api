@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { accountSupportDenied, isAccountSupport } from "@/lib/dashboard-support-scope";
 
 export async function POST(request: NextRequest) {
   if (!validRequestOrigin(request)) {
@@ -29,6 +30,9 @@ export async function POST(request: NextRequest) {
   }
   try {
     const token = await sessionToken();
+    if (isAccountSupport(request.headers)) {
+      if (!token) return accountSupportDenied(401);
+    }
     const response = await djangoFetch(
       "/control/v2/support/feedback/",
       { method: "POST", body: JSON.stringify(input) },

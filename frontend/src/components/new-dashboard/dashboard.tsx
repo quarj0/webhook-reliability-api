@@ -173,6 +173,8 @@ function EnvironmentDashboard({
     newSourceProvider: selectedNewSourceProvider,
     setNewSourceProvider,
     SOURCES_PER_PAGE,
+    liveSearchState,
+    setLogPage,
     logQuery,
     setLogQuery,
     logSearchScope,
@@ -680,7 +682,7 @@ function EnvironmentDashboard({
     events,
     replayAccess,
     live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest,
-    replayIdentity: liveInventory.status==="ready" && publicAccountId(liveInventory.account) &&
+    replayIdentity: liveResources.durableIdentity && liveInventory.status==="ready" && publicAccountId(liveInventory.account) &&
       projects.find(p=>p.id===activeProjectId)?.accountId
       ? publicAccountId(liveInventory.account)+":"+projects.find(p=>p.id===activeProjectId).accountId : "",
   });
@@ -1022,6 +1024,8 @@ function EnvironmentDashboard({
     newSourceProvider,
     setNewSourceProvider,
     SOURCES_PER_PAGE,
+    liveSearchState,
+    setLogPage,
     logQuery,
     setLogQuery,
     logSearchScope,

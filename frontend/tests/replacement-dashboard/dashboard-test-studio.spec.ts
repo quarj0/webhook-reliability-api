@@ -120,3 +120,16 @@ test("Production viewers see a reason, never an editable key field or enabled di
   await expect(page.getByRole("button", {name:"Dispatch Signed Test Event"})).toBeDisabled();
   await expect(page.locator('input[name="delivery_key"]')).toHaveCount(0);
 });
+
+test("Production Overview opens live Studio and Sources never display preview creation controls", async ({page, context}) => {
+  await session(context);
+  await mockStudio(page, "developer");
+  await page.goto("/dashboard?mode=production&section=overview");
+  await expect(page.getByRole("button", {name:"Dispatch Synthetic Event",exact:true})).toHaveCount(0);
+  await page.getByRole("button", {name:"Send Test Event",exact:true}).last().click();
+  await expect(page).toHaveURL(/section=test-studio/);
+  await expect(page.getByRole("heading", {name:"Delivery Parameters", exact:true})).toBeVisible();
+  await page.goto("/dashboard?mode=production&section=sources");
+  await expect(page.getByRole("heading", {name:/Inbound Webhook Sources/})).toBeVisible();
+  await expect(page.getByRole("button", {name:/Sample Sources/})).toHaveCount(0);
+});

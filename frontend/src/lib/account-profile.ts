@@ -26,10 +26,14 @@ const publicUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f
 
 // The internal numeric Django user PK is retained on the legacy Control API
 // only. Never copy it into a customer-visible BFF response, even on older API builds.
+export function isPublicAccountId(candidate: unknown): candidate is string {
+  return typeof candidate === "string" && publicUuid.test(candidate);
+}
+
 export function publicAccountId(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const candidate = (value as Record<string, unknown>).public_id;
-  return typeof candidate === "string" && publicUuid.test(candidate) ? candidate.toLowerCase() : null;
+  return isPublicAccountId(candidate) ? candidate.toLowerCase() : null;
 }
 
 export function publicAccountSummary(value: unknown) {
@@ -41,6 +45,8 @@ export function publicAccountSummary(value: unknown) {
     id, public_id: id, email: row.email,
     first_name: typeof row.first_name === "string" ? row.first_name : "",
     last_name: typeof row.last_name === "string" ? row.last_name : "",
+    ...("date_joined" in row ? { date_joined: joinedAt(row.date_joined) } : {}),
+    ...("authentication_method" in row ? { authentication_method: primaryMethod(row.authentication_method) } : {}),
   };
 }
 
