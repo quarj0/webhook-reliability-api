@@ -9,15 +9,17 @@ import { liveRequest } from './live-dashboard-api';
 const input = 'w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
 const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50';
 
-export function NativeSourceForm({ projectId, advertised, customSetupAvailable, destinations, refresh }: {
+export function NativeSourceForm({ projectId, advertised, customSetupAvailable, referenceSetupAvailable = false, destinations, refresh }: {
   projectId: string;
   advertised: string[];
   customSetupAvailable: boolean;
+  referenceSetupAvailable?: boolean;
   destinations: { id: string; name: string; status: string }[];
   refresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [provider, setProvider] = useState('');
+  const [referenceMode, setReferenceMode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -31,7 +33,8 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
     ...MANAGED_SOURCE_OPTIONS.filter(([slug]) => advertised.includes(slug)),
   ];
   const active = destinations.filter(destination => destination.status === 'Active');
-  const canSubmit = options.some(([slug]) => slug === provider) && active.length > 0;
+  const trusted = provider === 'custom' && referenceSetupAvailable && referenceMode;
+  const canSubmit = options.some(([slug]) => slug === provider) && (trusted || active.length > 0);
   function close() {
     if (pending.current) return;
     setOpen(false);
@@ -45,8 +48,9 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
     const secret = values.get('signing_secret');
     const name = String(values.get('name') ?? '').trim();
     const destination = String(values.get('destination') ?? '');
+    const referencePath = String(values.get('reference_path') ?? '').trim();
     if (!name || (provider !== 'custom' && (typeof secret !== 'string' || !secret.trim())) ||
-        !active.some(option => option.id === destination)) return;
+        (!trusted && !active.some(option => option.id === destination))) return;
     const secretInput = form.current?.elements.namedItem('signing_secret');
     if (secretInput instanceof HTMLInputElement) secretInput.value = '';
     pending.current = true;
@@ -56,9 +60,11 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
       const result = await liveRequest('/api/dashboard/live', {
         method: 'POST',
         body: JSON.stringify({ ingress_action: 'create_source', project_id: projectId,
-          name, provider, ...(provider === "custom" ? {} : {signing_secret: secret}), default_destination: destination }),
+          name, provider, ...(provider === "custom" ? {} : {signing_secret: secret}),
+          ...(trusted ? {routing: "reference", reference_path: referencePath} : {default_destination: destination}) }),
       });
       if (result?.source?.provider !== provider || result.source.runtime !== 'go' ||
+          (trusted ? result.source.routing !== 'reference' : result.source.routing === 'reference') ||
           typeof result.source.ingest_url !== 'string') throw Error('Unconfirmed');
       if (provider === 'custom') {
         if (typeof result.signing_secret !== 'string' || !result.signing_secret.trim()) throw Error('Unconfirmed');
@@ -78,7 +84,7 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
 
   return <>
     <button ref={button} type="button" className={primary} disabled={!options.length} onClick={() => {
-      setConfirmed(false); setError(''); setProvider(options[0]?.[0] ?? ''); setOpen(true);
+      setConfirmed(false); setError(''); setReferenceMode(false); setProvider(options[0]?.[0] ?? ''); setOpen(true);
     }}><Plus className="size-3.5" aria-hidden="true" />New Source</button>
     {confirmed && <p role="status" className="text-xs text-zinc-300">Source saved. Check the source inventory for its callback URL.</p>}
     {customReceipt && <OneTimeSecretModal secret={customReceipt.secret} title="Custom HMAC signing secret" description="Copy this one-time secret for signing requests to your inbound URL. It will not be shown again." copyLabel="Copy signing secret" extraAction={{label:"Copy ingestion URL",copyValue:customReceipt.url,onClick:()=>{}}} onDone={()=>setCustomReceipt(null)} />}
@@ -91,7 +97,7 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
           <button type="button" aria-label="Close source setup" disabled={saving} onClick={close}><X className="size-4" /></button>
         </div>
         <label className="grid gap-1 text-xs">Provider
-          <select className={input} disabled={saving} required value={options.some(([slug]) => slug === provider) ? provider : ''} onChange={event => setProvider(event.target.value)}>
+          <select className={input} disabled={saving} required value={options.some(([slug]) => slug === provider) ? provider : ''} onChange={event => { setProvider(event.target.value); setReferenceMode(false); }}>
             <option value="" disabled>Select provider</option>
             {options.map(([slug, name]) => <option key={slug} value={slug}>{name}</option>)}
           </select>
@@ -102,13 +108,23 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
         {provider !== "custom" ? <label className="grid gap-1 text-xs">Provider Signing Secret
           <input className={input} name="signing_secret" placeholder={provider === "standard_webhooks" ? "whsec_…" : undefined} key={provider} type="password" autoComplete="new-password" maxLength={255} required disabled={saving} />
         </label> : <p className="text-xs text-zinc-400">Hookstride generates a one-time HMAC signing secret.</p>}
-        <label className="grid gap-1 text-xs">Destination
+        {provider === "custom" && referenceSetupAvailable && <label className="grid gap-1 text-xs">Routing method
+          <select className={input} disabled={saving} value={trusted ? "reference" : "rules"}
+            onChange={event => setReferenceMode(event.target.value === "reference")}>
+            <option value="rules">Event rules</option>
+            <option value="reference">Trusted reference</option>
+          </select>
+        </label>}
+        {trusted ? <label className="grid gap-1 text-xs">Signed reference field (optional)
+          <input className={input} name="reference_path" maxLength={160} disabled={saving} placeholder="data.reference" />
+          <span className="text-zinc-400">Before sending events, add a binding under Routing. Unknown references are never broadcast.</span>
+        </label> : <label className="grid gap-1 text-xs">Destination
           <select className={input} name="destination" defaultValue="" required disabled={saving}>
             <option value="" disabled>Select an active destination</option>
             {active.map(destination => <option key={destination.id} value={destination.id}>{destination.name}</option>)}
           </select>
-        </label>
-        {!active.length && <p role="status" className="text-xs">Add an active destination in this project before creating a source.</p>}
+        </label>}
+        {!trusted && !active.length && <p role="status" className="text-xs">Add an active destination in this project before creating a source.</p>}
         {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="rounded-lg px-3 py-2 text-xs" disabled={saving} onClick={close}>Cancel</button>

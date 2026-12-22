@@ -832,6 +832,43 @@ test('Custom HMAC requires the live Go capability and exposes a generated secret
   await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
 });
 
+test('trusted reference setup follows live readiness and never sends a default destination', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const source = '44444444-4444-4444-4444-444444444444';
+  const ingress = 'https://ingress.example.test/ingest/v2/'+source+'/';
+  const writes: unknown[] = [];
+  let trusted = false;
+  await page.route('**/api/dashboard/live**', route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      writes.push(req.postDataJSON());
+      return route.fulfill({status:201,json:{source:{id:source,runtime:'go',routing:'reference',provider:'custom',ingest_url:ingress},signing_secret:'fixture-only-reference-hmac'}});
+    }
+    switch(new URL(req.url()).searchParams.get('section')) {
+      case 'sources': return route.fulfill({json:{sources:[],routes:[],capabilities:{createSource:true},nativeSetupProviders:[],customSetupAvailable:true,referenceSetupAvailable:trusted}});
+      case 'destinations': return route.fulfill({json:{results:[]}});
+      case null: return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[],capabilities:{},projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'developer',is_active:true}]}});
+      default: return route.fulfill({json:{results:[]}});
+    }
+  });
+  await page.goto('/dashboard?mode=production&section=sources');
+  const add = page.getByRole('button',{name:'New Source',exact:true});
+  const dialog = page.getByRole('dialog',{name:'Create Inbound Webhook Source'});
+  await add.click();
+  await expect(dialog.getByLabel('Routing method')).toHaveCount(0);
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  trusted = true;
+  await page.reload();
+  await add.click();
+  await dialog.getByLabel('Routing method').selectOption('reference');
+  await expect(dialog.getByLabel('Destination',{exact:true})).toHaveCount(0);
+  await dialog.getByLabel('Source Display Name').fill('Trusted reference fixture');
+  await dialog.getByLabel('Signed reference field (optional)').fill('data.external_ref');
+  await dialog.getByRole('button',{name:'Provision Source URL'}).click();
+  await expect(page.getByRole('dialog',{name:'Custom HMAC signing secret'})).toBeVisible();
+  expect(writes).toEqual([{ingress_action:'create_source',project_id:projectId,name:'Trusted reference fixture',provider:'custom',routing:'reference',reference_path:'data.external_ref'}]);
+});
+
 test('signed-in account confirms email with backend and refreshes the account', async ({page,context}) => {
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   let user = {id: 12, email:'old-fixture@example.invalid', first_name:'Fixture',last_name:'User'};

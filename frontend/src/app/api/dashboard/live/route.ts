@@ -634,6 +634,7 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
     shopifyAvailable:!!secureOrigin(a.shopify_ingest_origin),
     nativeSetupProviders:createSource ? advertisedManagedProviders(a) : [],
     customSetupAvailable:createSource && a.go_custom_enabled === true && a.ingest_path === managedIngestPath,
+    referenceSetupAvailable:createSource && a.go_custom_enabled === true && a.go_reference_enabled === true && a.ingest_path === managedIngestPath,
     capabilities:{createSource,createRoute,createConditions,renameSource,updateSecret:canManage}});
 }
 function shortString(v:unknown, max:number): v is string {
@@ -659,13 +660,14 @@ async function ingressMutation(token:string, body:Row) {
   if (typeof projectId!=="string" || !uuid.test(projectId) ||
     !["create_source","rename_source","provider_secret","create_route","create_condition_route"].includes(String(action))) return failure(400);
   const common=["ingress_action","project_id"];
-  const allowed=action==="create_source"?[...common,"name","provider","signing_secret","default_destination"]:
+  const allowed=action==="create_source"?[...common,"name","provider","signing_secret","default_destination","routing","reference_path"]:
     action==="provider_secret"?[...common,"source_id","signing_secret"]:
     action==="rename_source"?[...common,"source_id","name"]:
     [...common,"source_id","destination_id","event_pattern",...(action==="create_condition_route"?["conditions"]:[])];
   if(Object.keys(body).some(k=>!allowed.includes(k)))return failure(400);
   const managedCreate=action==="create_source" && isManagedSourceProvider(body.provider);
   const customCreate=action==="create_source" && body.provider==="custom";
+  const referenceCreate=customCreate && body.routing==="reference";
   if(action==="create_source"){
     if(!shortString(body.name,120)||typeof body.provider!=="string"||(!providers.includes(body.provider)&&!managedCreate))return failure(400);
     if(body.provider==="custom" && body.signing_secret!==undefined)return failure(400);
@@ -673,7 +675,11 @@ async function ingressMutation(token:string, body:Row) {
     if(body.signing_secret!==undefined && !shortString(body.signing_secret,255))return failure(400);
     if(["stripe","standard_webhooks"].includes(String(body.provider)) && body.signing_secret!==undefined && !String(body.signing_secret).startsWith("whsec_"))return failure(400);
     if(body.default_destination!==undefined && (typeof body.default_destination!=="string"||!uuid.test(body.default_destination)))return failure(400);
-    if((body.provider==="shopify" || managedCreate || customCreate) && !body.default_destination)return failure(400);
+    if(body.routing!==undefined && body.routing!=="rules" && !referenceCreate)return failure(400);
+    if(body.reference_path!==undefined && (!referenceCreate || typeof body.reference_path!=="string" ||
+      body.reference_path.length>160 || (body.reference_path!=="" && !/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(body.reference_path))))return failure(400);
+    if(referenceCreate && body.default_destination!==undefined)return failure(400);
+    if(!referenceCreate && (body.provider==="shopify" || managedCreate || customCreate) && !body.default_destination)return failure(400);
   } else {
     if(typeof body.source_id!=="string"||!uuid.test(body.source_id))return failure(400);
     if(action==="provider_secret" && !shortString(body.signing_secret,255))return failure(400);
@@ -699,6 +705,7 @@ async function ingressMutation(token:string, body:Row) {
   if(action!=="create_source"&&!source)return failure(404);
   if(managedCreate && !advertisedManagedProviders(result.data).includes(String(body.provider)))return failure(409);
   if(customCreate && (result.data.go_custom_enabled !== true || result.data.ingest_path !== managedIngestPath))return failure(409);
+  if(referenceCreate && result.data.go_reference_enabled !== true)return failure(409);
   if(action==="create_source"&&body.provider==="shopify"&&!secureOrigin(result.data.shopify_ingest_origin))return failure(409);
   if(action==="provider_secret"&&(!source||source.provider==="custom"||(["stripe","standard_webhooks"].includes(String(source.provider))&&!String(body.signing_secret).startsWith("whsec_"))))return failure(400);
   if((action==="create_route"||action==="create_condition_route")&&
@@ -716,7 +723,8 @@ async function ingressMutation(token:string, body:Row) {
     action==="create_condition_route"?"incoming/condition-routes/":"incoming/routes/");
   const method=action==="rename_source"?"PATCH":"POST";
   if(!await supportsMethod(token,path,method))return failure(405);
-  const payload=action==="create_source"?{name:String(body.name).trim(),provider:body.provider,routing:"rules",
+  const payload=action==="create_source"?{name:String(body.name).trim(),provider:body.provider,routing:referenceCreate?"reference":"rules",
+      ...(referenceCreate?{reference_path:body.reference_path??""}:{}),
       ...(body.signing_secret!==undefined?{signing_secret:body.signing_secret}:{}),
       ...(body.default_destination?{default_destination:body.default_destination}:{})}:
     action==="provider_secret"?{signing_secret:body.signing_secret}:
@@ -735,7 +743,9 @@ async function ingressMutation(token:string, body:Row) {
       if(!validSource(data)||data.provider!==body.provider)return failure(502);
       if(data.provider==="custom"&&(typeof data.signing_secret!=="string"||!data.signing_secret))return failure(502);
       const metadata=sourceMetadata(data,result.data.ingest_path);
-      if((managedCreate || customCreate) && (metadata.runtime!=="go" || metadata.routing!=="rules" || metadata.is_active!==true || !metadata.ingest_url ||
+      if(referenceCreate && (metadata.runtime!=="go" || metadata.routing!=="reference" || metadata.is_active!==true || !metadata.ingest_url ||
+        metadata.reference_path!==(body.reference_path??"") || data.default_route!=null))return failure(502);
+      if(!referenceCreate && (managedCreate || customCreate) && (metadata.runtime!=="go" || metadata.routing!=="rules" || metadata.is_active!==true || !metadata.ingest_url ||
         !validRoute(data.default_route) || data.default_route.source!==data.id || data.default_route.endpoint!==body.default_destination ||
         data.default_route.event_pattern!=="*" || data.default_route.is_active!==true))return failure(502);
       return reply({source:metadata,...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
@@ -957,25 +967,31 @@ async function referenceInventory(token:string,projectId:string,page:string){
   const ids=new Set(sources.map(src=>src.id));
   if(b.bindings.some(item=>!ids.has(item.source))||k.keys.some(item=>!ids.has(item.source)))return failure(502);
   const active=k.keys.find(item=>item.is_active===true);
-  const [createBinding,createKey,revoke]=await Promise.all([
+  const [createBinding,createKey,revoke,rotate,deleteBinding]=await Promise.all([
     access.canManage&&supportsMethod(token,root+"incoming/bindings/","POST"),
     access.canManage&&supportsMethod(token,root+"incoming/registration-keys/","POST"),
-    access.canManage&&!!active&&supportsMethod(token,root+"incoming/registration-keys/"+active.id+"/revoke/","POST")]);
+    access.canManage&&!!active&&supportsMethod(token,root+"incoming/registration-keys/"+active.id+"/revoke/","POST"),
+    access.canManage&&!!active&&supportsMethod(token,root+"incoming/registration-keys/"+active.id+"/rotate/","POST"),
+    access.canManage&&!!b.bindings[0]&&supportsMethod(token,root+"incoming/bindings/"+b.bindings[0].id+"/","DELETE")]);
   return reply({sources:sources.map(src=>sourceMetadata(src,a.ingest_path)),
+    goReferenceAvailable:a.go_reference_enabled===true,
     bindings:b.bindings.map(item=>({id:item.id,source:item.source,endpoint:item.endpoint,reference:item.reference})),
     keys:k.keys.map(item=>({id:item.id,source:item.source,endpoint:item.endpoint,name:item.name,masked_key:item.masked_key,expires_at:item.expires_at,is_active:item.is_active})),
     bindingCapacity:b.capacity,keyCapacity:k.capacity,destinations:d.results.map(destinationMetadata),page:Number(page),
     hasNext:d.next!==null,hasPrevious:d.previous!==null,
-    capabilities:{createBinding:!!createBinding,createKey:!!createKey,revoke:!!revoke}});
+    capabilities:{createBinding:!!createBinding,createKey:!!createKey,revoke:!!revoke,rotate:!!rotate,deleteBinding:!!deleteBinding}});
 }
 async function referenceMutation(token:string,body:Row){
   const action=body.reference_action,projectId=body.project_id;
-  if(typeof projectId!=="string"||!uuid.test(projectId)||!["bind","issue","revoke"].includes(String(action)))return failure(400);
-  const fields=["reference_action","project_id",...(action==="revoke"?["key_id","confirmation_name"]:
+  if(typeof projectId!=="string"||!uuid.test(projectId)||!["bind","issue","revoke","rotate","delete"].includes(String(action)))return failure(400);
+  if(action==="delete")return deleteReferenceBinding(token,projectId,body);
+  const keyAction=action==="revoke" || action==="rotate";
+  const fields=["reference_action","project_id",...(keyAction?["key_id","confirmation_name",...(action==="rotate"?["expires_days"]:[])]:
     ["source_id","destination_id",...(action==="bind"?["reference"]:["name","expires_days"])])];
   if(Object.keys(body).some(k=>!fields.includes(k)))return failure(400);
-  if(action==="revoke"){
+  if(keyAction){
     if(typeof body.key_id!=="string"||!uuid.test(body.key_id)||!shortString(body.confirmation_name,120))return failure(400);
+    if(action==="rotate"&&(typeof body.expires_days!=="number"||!Number.isInteger(body.expires_days)||body.expires_days<1||body.expires_days>365))return failure(400);
   }else{
     if(typeof body.source_id!=="string"||!uuid.test(body.source_id)||typeof body.destination_id!=="string"||!uuid.test(body.destination_id))return failure(400);
     if(action==="bind"&&!shortString(body.reference,255))return failure(400);
@@ -989,31 +1005,57 @@ async function referenceMutation(token:string,body:Row){
   if(sources.status!==200)return failure(sources.status);
   if(!record(sources.data)||!Array.isArray(sources.data.sources)||!sources.data.sources.every(validSource))return failure(502);
   let path:string,payload:Row;
-  if(action==="revoke"){
+  if(keyAction){
     const inventory=await read(token,root+"incoming/registration-keys/");
     if(inventory.status!==200)return failure(inventory.status);
     if(!record(inventory.data)||!Array.isArray(inventory.data.keys)||!inventory.data.keys.every(validRegistrationKey))return failure(502);
     const key=inventory.data.keys.find(k=>k.id===body.key_id);
     if(!key||!sources.data.sources.some(src=>src.id===key.source&&src.routing==="reference"))return failure(404);
     if(key.name!==body.confirmation_name||key.is_active!==true)return failure(409);
-    path=root+"incoming/registration-keys/"+body.key_id+"/revoke/";payload={};
+    path=root+"incoming/registration-keys/"+body.key_id+"/"+action+"/";
+    payload=action==="rotate"?{expires_days:body.expires_days}:{};
   }else{
-    if(!sources.data.sources.some(src=>src.id===body.source_id&&src.routing==="reference"&&src.is_active===true&&src.runtime!=="go"))return failure(409);
+    const source=sources.data.sources.find(src=>src.id===body.source_id&&src.routing==="reference"&&src.is_active===true);
+    if(!source||(source.runtime==="go"&&sources.data.go_reference_enabled!==true))return failure(409);
     const endpoint=await read(token,root+"destinations/"+body.destination_id+"/");
     if(endpoint.status!==200)return failure(endpoint.status);
-    if(!validDestination(endpoint.data)||endpoint.data.id!==body.destination_id||!endpoint.data.is_active)return failure(409);
+    if(!validDestination(endpoint.data)||endpoint.data.id!==body.destination_id||!endpoint.data.is_active||
+      (source.runtime==="go"&&endpoint.data.transport!=="http"))return failure(409);
     path=root+(action==="bind"?"incoming/bindings/":"incoming/registration-keys/");
     payload={source:body.source_id,endpoint:body.destination_id,...(action==="bind"?{reference:body.reference}:{name:body.name,expires_days:body.expires_days})};
   }
   if(!await supportsMethod(token,path,"POST"))return failure(405);
   try{
     const response=await djangoFetch(path,{method:"POST",signal:AbortSignal.timeout(10000),body:JSON.stringify(payload)},token);
-    if(!(action==="bind"?[200,201]:action==="issue"?[201]:[200]).includes(response.status))return failure(response.status);
+    if(!(action==="bind"?[200,201]:action==="revoke"?[200]:[201]).includes(response.status))return failure(response.status);
     const data:unknown=await response.json();
     if(!record(data))return failure(502);
     if(action==="revoke")return data.revoked===true?reply({revoked:true}):failure(502);
     if(typeof data.id!=="string"||!uuid.test(data.id))return failure(502);
     if(action==="bind")return typeof data.created==="boolean"?reply({id:data.id,created:data.created},response.status):failure(502);
     return typeof data.key==="string"&&data.key?reply({id:data.id,key:data.key},201):failure(502);
+  }catch{return failure(503);}
+}
+
+
+async function deleteReferenceBinding(token:string,projectId:string,body:Row) {
+  if(Object.keys(body).some(key=>!["reference_action","project_id","binding_id","confirmation_reference"].includes(key))||
+     typeof body.binding_id!=="string"||!uuid.test(body.binding_id)||!shortString(body.confirmation_reference,255))return failure(400);
+  const gate=await environmentGate(token);if(gate)return gate;
+  const access=await referenceAccess(token,projectId);
+  if(access.error)return access.error;
+  if(!access.canManage)return failure(403);
+  const root=access.root!;
+  const list=await read(token,root+"incoming/bindings/");
+  if(list.status!==200)return failure(list.status);
+  if(!record(list.data)||!Array.isArray(list.data.bindings)||!list.data.bindings.every(validReferenceBinding))return failure(502);
+  const expected=list.data.bindings.find(item=>item.id===body.binding_id);
+  if(!expected)return failure(404);
+  if(expected.reference!==body.confirmation_reference)return failure(409);
+  const path=root+"incoming/bindings/"+body.binding_id+"/";
+  if(!await supportsMethod(token,path,"DELETE"))return failure(405);
+  try{
+    const response=await djangoFetch(path,{method:"DELETE",signal:AbortSignal.timeout(10000)},token);
+    return response.status===204?reply({deleted:true}):failure(response.status);
   }catch{return failure(503);}
 }
