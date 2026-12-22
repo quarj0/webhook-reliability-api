@@ -43,7 +43,9 @@ def protect_public_ids(apps, editor):
             RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $identity_guard$
             DECLARE parent_exists boolean;
             BEGIN
-                EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.auth_user WHERE id = $1)', TG_TABLE_SCHEMA)
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT 1 FROM %I.auth_user WHERE id = $1)', TG_TABLE_SCHEMA
+                )
                     INTO parent_exists USING OLD.user_id;
                 IF parent_exists THEN
                     RAISE EXCEPTION 'Public account identity cannot be deleted while user exists'
