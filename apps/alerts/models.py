@@ -401,9 +401,9 @@ class IncidentAlertRule(models.Model):
         LATENCY = "receiver_p95_ms", "Receiver p95 latency (milliseconds)"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    project = models.ForeignKey(Project, on_delete=models.DB_CASCADE, editable=False)
-    destination = models.ForeignKey(Endpoint, on_delete=models.DB_CASCADE, editable=False)
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.DB_CASCADE)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, editable=False)
+    destination = models.ForeignKey(Endpoint, on_delete=models.CASCADE, editable=False)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     kind = models.CharField(max_length=24, choices=Kind.choices, editable=False)
     revision = models.PositiveBigIntegerField(default=1)
     enabled = models.BooleanField()
@@ -437,7 +437,7 @@ class IncidentAlertRule(models.Model):
 class IncidentAlertState(models.Model):
     """One durable window cursor for the current rule and preference revision."""
 
-    rule = models.OneToOneField(IncidentAlertRule, on_delete=models.DB_CASCADE, primary_key=True)
+    rule = models.OneToOneField(IncidentAlertRule, on_delete=models.CASCADE, primary_key=True)
     revision = models.PositiveBigIntegerField()
     authority_stamp = models.CharField(max_length=64)
     authority_since = models.DateTimeField()
@@ -452,7 +452,7 @@ class IncidentAlertOccurrence(models.Model):
     """Logical confirmed transition, not an external notification or payment."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    rule = models.ForeignKey(IncidentAlertRule, on_delete=models.DB_CASCADE)
+    rule = models.ForeignKey(IncidentAlertRule, on_delete=models.CASCADE)
     revision = models.PositiveBigIntegerField()
     generation = models.PositiveBigIntegerField()
     authority_stamp = models.CharField(max_length=64, editable=False)

@@ -40,11 +40,11 @@ RULE = {
 }
 
 
-def fixture():
+def fixture(label="incident"):
     owner = get_user_model().objects.create_user(
-        username="incident@example.test", email="incident@example.test",
+        username=f"{label}@example.test", email=f"{label}@example.test",
     )
-    account = Account.objects.create(name="Incident", slug="incident-rules")
+    account = Account.objects.create(name="Incident", slug=f"{label}-rules")
     project = Project.objects.create(
         account=account, name="Incident", slug="incident", django_admission_epoch=uuid4(),
     )
@@ -182,6 +182,41 @@ class IncidentAlertRuleTests(TestCase):
         self.assertIsNotNone(observe(rule, window(rule, base + timedelta(minutes=1), 9000)))
         with connection.cursor() as cursor:
             cursor.execute("DELETE FROM webhooks_endpoint WHERE id=%s", [self.endpoint.pk])
+        self.assertFalse(IncidentAlertRule.objects.filter(pk=rule.pk).exists())
+        self.assertFalse(IncidentAlertState.objects.filter(rule_id=rule.pk).exists())
+        self.assertFalse(IncidentAlertOccurrence.objects.filter(rule_id=rule.pk).exists())
+
+    def test_new_orm_owner_project_destination_erase_all_incident_rows(self):
+        for parent in ("owner", "project", "destination"):
+            with self.subTest(parent=parent):
+                client, project, destination, membership, path = fixture("erase-" + parent)
+                rule = configured(client, path)
+                base = start_after_now()
+                self.assertIsNone(observe(rule, window(rule, base, 9000)))
+                self.assertIsNotNone(observe(rule, window(rule, base + timedelta(minutes=1), 9000)))
+                target = {"owner": membership.user, "project": project,
+                          "destination": destination}[parent]
+                target.delete()
+                self.assertFalse(IncidentAlertRule.objects.filter(pk=rule.pk).exists())
+                self.assertFalse(IncidentAlertState.objects.filter(rule_id=rule.pk).exists())
+                self.assertFalse(IncidentAlertOccurrence.objects.filter(rule_id=rule.pk).exists())
+
+    def test_database_cascade_preserves_legacy_owner_delete(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL legacy writer compatibility")
+        rule = configured(self.client, self.path)
+        base = start_after_now()
+        self.assertIsNone(observe(rule, window(rule, base, 9000)))
+        self.assertIsNotNone(observe(rule, window(rule, base + timedelta(minutes=1), 9000)))
+        owner_id = rule.owner_id
+        # Model the existing collector before the incident models were added.
+        FailureAlertPreference.objects.filter(owner_id=owner_id).delete()
+        ControlToken.objects.filter(user_id=owner_id).delete()
+        UserMFA.objects.filter(user_id=owner_id).delete()
+        AccountMembership.objects.filter(user_id=owner_id).delete()
+        with connection.cursor() as cursor:
+            table = connection.ops.quote_name(get_user_model()._meta.db_table)
+            cursor.execute(f"DELETE FROM {table} WHERE id=%s", [owner_id])
         self.assertFalse(IncidentAlertRule.objects.filter(pk=rule.pk).exists())
         self.assertFalse(IncidentAlertState.objects.filter(rule_id=rule.pk).exists())
         self.assertFalse(IncidentAlertOccurrence.objects.filter(rule_id=rule.pk).exists())

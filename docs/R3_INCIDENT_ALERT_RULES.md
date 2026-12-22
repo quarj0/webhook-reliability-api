@@ -43,7 +43,7 @@ customer's consecutive high/low observations. A low sample cannot close an
 incident. Changes to rule, recipient, opt-in, or channel revision cannot
 produce a false recovery or reuse historical evidence. Occurrence rows are
 idempotent by exact rule, revision, generation and phase. They are not an
-outbox, delivery receipt, charge, or paid notification. Each occurrence retains the exact opaque owner/preference/channel-authority stamp so future dispatch cannot use a replacement channel. Additive tables use database-level cascading foreign keys so old-image owner/destination/project erasure remains compatible. Before any future
+outbox, delivery receipt, charge, or paid notification. Each occurrence retains the exact opaque owner/preference/channel-authority stamp so future dispatch cannot use a replacement channel. Additive tables use uniform Django ORM CASCADE and a narrow PostgreSQL migration that verifies and replaces only their exact foreign-key actions with database CASCADE. Old-image owner/destination/project erasure therefore remains compatible; no existing project or endpoint relationship is changed. Before any future
 dispatch the existing verified recipient, channel revision, entitlement,
 workspace/project notification reservation and retry checks must be repeated,
 and provider failure must stay outside customer-event evaluation.
