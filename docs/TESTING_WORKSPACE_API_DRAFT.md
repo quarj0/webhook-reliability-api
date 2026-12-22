@@ -39,8 +39,10 @@ HOOKSTRIDE_API_DEV, or the Go stack. All are default-off on a blank deployment.
 Commission the verified backend-dev deployment globally; each active workspace must independently pass normal membership, role and resource-plan checks:
 - HOOKSTRIDE_TESTING_WORKSPACE_STAGE=coolify-backend-dev
 - HOOKSTRIDE_TESTING_WORKSPACE_SIMULATION_ENABLED=1
-- DJANGO_ALLOWED_HOSTS must include api-dev.hookstride.com and contain only
-  approved dev/internal hosts; production or wildcard hosts are rejected.
+- DJANGO_ALLOWED_HOSTS must include `api-dev.hookstride.com`. The exact
+  frontend Worker host `hookstride-dev.quarjoba.workers.dev` and approved
+  internal hosts are optional; the frontend host alone, another Cloudflare
+  Worker, a wildcard or a production host are rejected.
 
 First prove the staged runtime maps both variables on the Django API,
 worker and beat using Docker Compose's render-only acceptance fixture.
