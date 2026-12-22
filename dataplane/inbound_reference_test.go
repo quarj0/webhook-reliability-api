@@ -155,7 +155,9 @@ func TestTrustedReferencePublisherExecuteOnly(t *testing.T) {
 
 	login := "reference_fixture_" + strings.ReplaceAll(source[:8], "-", "")
 	quoted := pgx.Identifier{login}.Sanitize()
-	exec("CREATE ROLE " + quoted + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
+	const password = "reference-fixture-login-only"
+	exec("CREATE ROLE " + quoted + " LOGIN PASSWORD '" + password +
+		"' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
 	t.Cleanup(func() {
 		exec("DROP OWNED BY " + quoted)
 		exec("DROP ROLE " + quoted)
@@ -167,7 +169,7 @@ func TestTrustedReferencePublisherExecuteOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dsn.User = url.User(login)
+	dsn.User = url.UserPassword(login, password)
 	conn, err := pgx.Connect(ctx, dsn.String())
 	if err != nil {
 		t.Fatal(err)
