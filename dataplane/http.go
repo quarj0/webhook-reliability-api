@@ -113,9 +113,7 @@ func (a api) routes() http.Handler {
 	// Distinct private routes only. Do not register with projectRoute, which
 	// creates public aliases and accepts ordinary customer API credentials.
 	if a.dashboardReplayAuthorization != nil && a.admission != nil {
-		mux.HandleFunc("GET /api/v1/dashboard/replay-capability/{$}", bounded(make(chan struct{}, 2), a.dashboardReplayCapability))
-		mux.HandleFunc("POST /api/v1/dashboard/replay/{$}", bounded(make(chan struct{}, 4), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, false) }))
-		mux.HandleFunc("POST /api/v1/dashboard/bulk-replay/{$}", bounded(make(chan struct{}, 2), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, true) }))
+		a.registerDashboardReplayRoutes(mux)
 	}
 	if a.inboundVolumeReader != nil {
 		mux.HandleFunc("GET /api/v1/inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))
