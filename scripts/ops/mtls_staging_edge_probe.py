@@ -131,9 +131,9 @@ def main(argv=None):
         print(ERROR)
         return 1
     print("PASS: dedicated dev edge authenticated one disposable binding; invalid JSON rejected.")
-    print("PASS: wrong token, wrong trusted certificate, untrusted and missing certificates denied.")
+    print("PASS: wrong token, wrong trusted certificate, untrusted and missing certs denied.")
     print("PASS: ordinary development Go health remains available.")
-    print("This is not a delivery or activation receipt. Complete isolated signed delivery acceptance.")
+    print("Not a delivery or activation receipt. Complete isolated signed delivery acceptance.")
     return 0
 
 
