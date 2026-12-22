@@ -16,6 +16,7 @@ from rest_framework.throttling import UserRateThrottle
 from apps.billing.workspace_entitlements import plan_feature_available
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.destinations.dispatch_observation import validate_dispatch_observation
 from apps.destinations.recovery_health import _STATES
 from apps.events import go_history
 from apps.webhooks.models import DeliveryAttempt, Endpoint, Event, Project
@@ -112,7 +113,7 @@ def _validate_observations(value, project, ids, recovery):
                 "mean_receiver_response_ms": mean,
                 "queued_count": None, "queued_count_capped": False,
                 "oldest_queued_age_seconds": None, "circuit_state": None,
-                "dispatch_concurrency": None,
+                "dispatch_concurrency": None, "dispatch_policy_observation": None,
             }
             if recovery:
                 count, capped = row["queued_count"], row["queued_count_capped"]
@@ -134,6 +135,9 @@ def _validate_observations(value, project, ids, recovery):
                     queued_count=count, queued_count_capped=capped,
                     oldest_queued_age_seconds=oldest, circuit_state=circuit,
                     dispatch_concurrency=concurrency,
+                    dispatch_policy_observation=validate_dispatch_observation(
+                        row.get("dispatch_policy_observation"), concurrency, observed,
+                    ),
                 )
             results.append(result)
         return {

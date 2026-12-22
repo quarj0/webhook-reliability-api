@@ -8,6 +8,7 @@ from uuid import UUID
 
 import httpx
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
@@ -221,6 +222,39 @@ def _transport_summary(event, endpoint):
     return {"transport": "polling", "polling": progress}
 
 
+def _retry_policy_summary(event):
+    # Only persisted enumerated outcomes. Never expose policy snapshots or
+    # receiver identities; older and held rows have no such evidence.
+    status = event.get("status")
+    result = dict.fromkeys((
+        "terminal_reason", "dispatch_block_reason", "retry_policy_revision", "queue_available_at",
+    ))
+    if event.get("transport") != "http" or status not in {
+        "pending", "delivering", "delivered", "failed",
+    }:
+        return result
+    terminal = event.get("terminal_reason")
+    if status == "failed" and isinstance(terminal, str) and terminal in {
+        "permanent_receiver_response", "retry_exhausted", "retry_age_exhausted", "egress_policy",
+    }:
+        result["terminal_reason"] = terminal
+    blocked = event.get("dispatch_block_reason")
+    if status in {"pending", "delivering"} and isinstance(blocked, str) and blocked in {
+        "retry_policy_unavailable", "receiver_identity_changed",
+    }:
+        result["dispatch_block_reason"] = blocked
+    revision = event.get("retry_policy_revision")
+    if type(revision) is int and 0 <= revision < 2**53:
+        result["retry_policy_revision"] = revision
+    available = event.get("queue_available_at")
+    if status == "pending" and isinstance(available, str) and len(available) <= 64:
+        with suppress(ValueError, TypeError, OverflowError):
+            timestamp = parse_datetime(available)
+            if timestamp and timestamp.utcoffset() is not None:
+                result["queue_available_at"] = available
+    return result
+
+
 def _event_summary(event, endpoint):
     try:
         summary = {key: event[key] for key in _event_fields}
@@ -229,6 +263,7 @@ def _event_summary(event, endpoint):
     return {
         **summary,
         **_transport_summary(event, endpoint),
+        **_retry_policy_summary(event),
         **(
             {"auto_replayed_at": event["auto_replayed_at"]}
             if event.get("auto_replayed_at")

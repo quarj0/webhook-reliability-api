@@ -10,16 +10,17 @@ import (
 const maxDestinationObservability = 50
 
 type destinationObservation struct {
-	Destination    string   `json:"destination"`
-	Total          int64    `json:"total"`
-	Delivered      int64    `json:"delivered"`
-	Failed         int64    `json:"failed"`
-	MeanResponseMS *float64 `json:"mean_receiver_response_ms"`
-	QueueCount     *int     `json:"queued_count"`
-	QueueCapped    bool     `json:"queued_count_capped"`
-	OldestAge      *float64 `json:"oldest_queued_age_seconds"`
-	CircuitState   *string  `json:"circuit_state"`
-	Concurrency    *int     `json:"dispatch_concurrency"`
+	Destination               string                          `json:"destination"`
+	Total                     int64                           `json:"total"`
+	Delivered                 int64                           `json:"delivered"`
+	Failed                    int64                           `json:"failed"`
+	MeanResponseMS            *float64                        `json:"mean_receiver_response_ms"`
+	QueueCount                *int                            `json:"queued_count"`
+	QueueCapped               bool                            `json:"queued_count_capped"`
+	OldestAge                 *float64                        `json:"oldest_queued_age_seconds"`
+	CircuitState              *string                         `json:"circuit_state"`
+	Concurrency               *int                            `json:"dispatch_concurrency"`
+	DispatchPolicyObservation *destinationDispatchObservation `json:"dispatch_policy_observation"`
 }
 type destinationObservabilitySnapshot struct {
 	Project    string                   `json:"project"`
@@ -75,14 +76,14 @@ func (s postgresStore) destinationObservability(ctx context.Context, digest [32]
 	// the trusted Django control plane after checking the existing plan gate.
 	rows, err := s.db.Query(ctx, `
 	    WITH authorized AS MATERIALIZED (
-	        SELECT p.id,statement_timestamp() AS now_at
+	        SELECT p.id,p.config_expires_at,to_jsonb(p)->>'delivery_authority_handoff_epoch' AS handoff,statement_timestamp() AS now_at
 	        FROM hookstride_data.dashboard_read_keys k
 	        JOIN hookstride_data.projects p ON p.id=k.project_id
 	        WHERE k.digest=$1 AND p.id=$5::uuid AND p.active AND p.environment='production'
 	          AND (p.config_expires_at IS NULL OR p.config_expires_at>statement_timestamp())
 	    )
 	    SELECT p.id::text,p.now_at,d.id::text,m.total,m.delivered,m.failed,m.response,
-	           q.n,q.oldest,c.failures,c.open_until,c.probe_until,l.concurrency
+	           q.n,q.oldest,c.failures,c.open_until,c.probe_until,dispatch.concurrency,dispatch.evidence
 	    FROM authorized p
 	    CROSS JOIN unnest($2::text[]) AS req(id)
 	    LEFT JOIN hookstride_data.destinations d ON d.project_id=p.id AND d.id=req.id::uuid AND d.transport='http'
@@ -102,6 +103,7 @@ func (s postgresStore) destinationObservability(ctx context.Context, digest [32]
 	    ) m
 	    LEFT JOIN hookstride_data.destination_circuits c ON $3 AND (c.project_id,c.destination_id)=(d.project_id,d.id)
 	    LEFT JOIN hookstride_data.destination_dispatch_limits l ON $3 AND (l.project_id,l.destination_id)=(d.project_id,d.id)
+	    `+destinationDispatchReadJoins+`
 	    CROSS JOIN LATERAL (
 	        SELECT count(*)::int n,min(e.created_at) oldest
 	        FROM (
@@ -123,7 +125,7 @@ func (s postgresStore) destinationObservability(ctx context.Context, digest [32]
 		var oldest, openUntil, probeUntil *time.Time
 		var failures *int
 		if err := rows.Scan(&result.Project, &result.ObservedAt, &id, &item.Total, &item.Delivered, &item.Failed,
-			&item.MeanResponseMS, &count, &oldest, &failures, &openUntil, &probeUntil, &item.Concurrency); err != nil {
+			&item.MeanResponseMS, &count, &oldest, &failures, &openUntil, &probeUntil, &item.Concurrency, &item.DispatchPolicyObservation); err != nil {
 			return destinationObservabilitySnapshot{}, err
 		}
 		if id == nil {
