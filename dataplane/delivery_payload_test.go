@@ -47,12 +47,19 @@ func TestDeliveryContractPreviewMatchesSignedBody(t *testing.T) {
 		{"/api/v1/delivery-preview/", token, "22222222-2222-2222-2222-222222222222", 401},
 		{"/go/api/v1/delivery-preview/", token, project, 404},
 		{"/api/v1/delivery-preview/", token, project, 200},
+		{privateDestinationToolsV2Base + "payload-preview/", "whrk_fixture", project, 401},
+		{privateDestinationToolsV2Base + "payload-preview/", token, "22222222-2222-2222-2222-222222222222", 401},
+		{"/go" + privateDestinationToolsV2Base + "payload-preview/", token, project, 404},
+		{privateDestinationToolsV2Base + "payload-preview/", token, project, 200},
 	} {
 		req := httptest.NewRequest("POST", tt.path, bytes.NewReader(reqData))
 		req.Header.Set("Authorization", "Bearer "+tt.key)
 		req.Header.Set("X-Hookstride-Project", tt.project)
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)
+		if (res.Header().Get(privateDestinationToolsV2Marker) == "1") != strings.HasPrefix(tt.path, privateDestinationToolsV2Base) {
+			t.Fatal("wrong private destination tools marker")
+		}
 		if res.Code != tt.want {
 			t.Fatalf("status for %s = %d; want %d", tt.path, res.Code, tt.want)
 		}
@@ -87,8 +94,8 @@ func TestDeliveryContractPreviewMatchesSignedBody(t *testing.T) {
 			t.Fatal("signature or receiver credential missing")
 		}
 	}
-	if seen != 2 {
-		t.Fatalf("database authentication called %d times, want 2", seen)
+	if seen != 4 {
+		t.Fatalf("database authentication called %d times, want 4", seen)
 	}
 }
 

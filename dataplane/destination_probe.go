@@ -102,7 +102,7 @@ func destinationProbeRoutes(project, token, serviceToken string, client *http.Cl
 	digest := sha256.Sum256([]byte(token + "\x00" + project))
 	mux := http.NewServeMux()
 	slots := make(chan struct{}, 4)
-	mux.HandleFunc("POST /api/v1/destination-probes/{$}", bounded(slots,
+	pilot := bounded(slots,
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Hookstride-Data-Plane", "go")
 			if !ready {
@@ -115,22 +115,32 @@ func destinationProbeRoutes(project, token, serviceToken string, client *http.Cl
 				return
 			}
 			probeDestination(w, r, client)
-		}))
+		})
+	mux.HandleFunc("POST /api/v1/destination-probes/{$}", pilot)
+	mux.HandleFunc("POST "+privateDestinationToolsV2Base+"reachability/{$}", privateDestinationToolsV2(pilot))
 	if validDestinationProbeServiceToken(serviceToken) {
 		expected := sha256.Sum256([]byte(serviceToken))
-		mux.HandleFunc("POST /api/v1/destination-probes/delegated/{$}", bounded(slots,
+		delegated := bounded(slots,
 			func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("X-Hookstride-Data-Plane", "go")
-				scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+				auth := r.Header.Values("Authorization")
+				scope := r.Header.Values("X-Hookstride-Project")
+				if len(auth) != 1 || len(scope) != 1 || scope[0] != strings.ToLower(scope[0]) {
+					writeError(w, http.StatusUnauthorized, "invalid probe service credential")
+					return
+				}
+				scheme, token, ok := strings.Cut(auth[0], " ")
 				given := sha256.Sum256([]byte(token))
 				if !ok || !strings.EqualFold(scheme, "Bearer") ||
-					!uuidPattern.MatchString(r.Header.Get("X-Hookstride-Project")) ||
+					!uuidPattern.MatchString(scope[0]) ||
 					subtle.ConstantTimeCompare(given[:], expected[:]) != 1 {
 					writeError(w, http.StatusUnauthorized, "invalid probe service credential")
 					return
 				}
 				probeDestination(w, r, client)
-			}))
+			})
+		mux.HandleFunc("POST /api/v1/destination-probes/delegated/{$}", delegated)
+		mux.HandleFunc("POST "+privateDestinationToolsV2Base+"reachability/delegated/{$}", privateDestinationToolsV2(delegated))
 	}
 	return mux
 }
@@ -140,7 +150,7 @@ func destinationProbeRoutes(project, token, serviceToken string, client *http.Cl
 func checkDestinationProbeHealth() error {
 	client := &http.Client{
 		Transport: &http.Transport{Proxy: nil},
-		Timeout: 3 * time.Second,
+		Timeout:   3 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -150,7 +160,7 @@ func checkDestinationProbeHealth() error {
 }
 
 func checkDelegatedProbeRoute(client *http.Client, origin string) error {
-	request, err := http.NewRequest(http.MethodPost, origin+"/api/v1/destination-probes/delegated/", nil)
+	request, err := http.NewRequest(http.MethodPost, origin+privateDestinationToolsV2Base+"reachability/delegated/", nil)
 	if err != nil {
 		return errors.New("invalid local probe health request")
 	}
@@ -160,7 +170,7 @@ func checkDelegatedProbeRoute(client *http.Client, origin string) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusUnauthorized ||
-		response.Header.Get("X-Hookstride-Data-Plane") != "go" {
+		response.Header.Get("X-Hookstride-Data-Plane") != "go" || response.Header.Get(privateDestinationToolsV2Marker) != "1" {
 		return errors.New("local delegated probe route not ready")
 	}
 	return nil
@@ -239,4 +249,3 @@ func probeDestination(w http.ResponseWriter, r *http.Request, client *http.Clien
 	reachable := (code >= 200 && code < 300) || code == 401 || code == 403 || code == 405
 	writeJSON(w, http.StatusOK, map[string]any{"reachable": reachable, "status": code})
 }
-
