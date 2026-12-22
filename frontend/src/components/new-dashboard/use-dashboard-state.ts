@@ -237,6 +237,18 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     previewSandbox ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {},
   );
 
+  // Overview Telemetry Window & Stream
+  const [timeWindow, setTimeWindow] = useState("24h");
+  const [previewStreamActive, setPreviewStreamActive, clearStreamActive] =
+    useScopedValue(scope, "project-stream-active", true);
+  // Production state is intentionally in-memory and scoped to the project, not
+  // the disabled preview-storage setter. Pausing never pauses event delivery.
+  const [productionStreams,setProductionStreams]=useState<Record<string,boolean>>({});
+  const liveStreamActive=live?(productionStreams[scope]??true):previewStreamActive;
+  const setLiveStreamActive=(update:boolean|((v:boolean)=>boolean))=>{
+    if(!live){setPreviewStreamActive(update);return;}
+    setProductionStreams(prev=>({...prev,[scope]:typeof update==='function'?update(prev[scope]??true):update}));
+  };
   // Delivery Inspector State
   const [logQuery, setLogQuery] = useState("");
   const [logSearchScope, setLogSearchScope] = useState("all");
@@ -280,8 +292,22 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   searchParams.set("page",String(logPage));
   const searchURL="/api/dashboard/live?"+searchParams.toString();
   const [retainedSearch,setRetainedSearch]=useState(null);
+  const matchedHistory=!liveResources.historyDenied&&retainedSearch?.key===historyKey?retainedSearch:null;
+  const lastScheduledSearch=useRef(null);
+  // A paused stream cancels background debounce/fetch. Explicit filters are
+  // still usable while paused; unrelated resource renders never invalidate
+  // this retained query. Only a genuine history revision can refresh it.
+  const streamHistoryRevision=liveStreamActive?liveResources.historyRevision:null;
   useEffect(()=>{
-    if(!useServerHistory || unsupportedSearch)return;
+    if(!useServerHistory || unsupportedSearch || liveResources.historyDenied){
+      lastScheduledSearch.current=null;
+      if(liveResources.historyDenied)setRetainedSearch(null);
+      return;
+    }
+    const prior=lastScheduledSearch.current;
+    const explicit=prior?.key!==historyKey || !matchedHistory;
+    if(!explicit && (!liveStreamActive || prior?.revision===streamHistoryRevision))return;
+    lastScheduledSearch.current={key:historyKey,revision:streamHistoryRevision};
     const controller=new AbortController();
     const timer=setTimeout(()=>{
       liveRequest(searchURL,{signal:controller.signal}).then(data=>{
@@ -295,16 +321,15 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
       });
     },250);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveResources.events]);
-  const matchedHistory=retainedSearch?.key===historyKey?retainedSearch:null;
+  },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveStreamActive,streamHistoryRevision,liveResources.historyDenied,matchedHistory]);
   const liveSearchState=live&&activeNav==="logs"?{
     page:logPage, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
     hasNext:useServerHistory?matchedHistory?.hasNext===true:(liveResources.eventCount??0)>liveResources.events.length,
     hasPrevious:useServerHistory&&matchedHistory?.hasPrevious===true,
-    notice:unsupportedSearch?(incompatibleHTTP?"The exact status conflicts with the HTTP filter. Adjust the filter.":responseScope?"Enter an exact HTTP status between 100 and 599.":"This content scope is not available in live history. Choose metadata or exact HTTP status."):
+    notice:liveResources.historyDenied?"Live access expired or unavailable.":unsupportedSearch?(incompatibleHTTP?"The exact status conflicts with the HTTP filter. Adjust the filter.":responseScope?"Enter an exact HTTP status between 100 and 599.":"This content scope is not available in live history. Choose metadata or exact HTTP status."):
       useServerHistory&&!matchedHistory?"Searching retained events…":matchedHistory?.error&&useServerHistory?"Could not read retained events. Try again.":null,
   }:null;
-  const events = live ? useServerHistory ? (unsupportedSearch?[]:matchedHistory?.events??[]) : liveResources.events : previewEvents;
+  const events = live ? useServerHistory ? (unsupportedSearch||liveResources.historyDenied?[]:matchedHistory?.events??[]) : liveResources.events : previewEvents;
 
   const [selectedEventId, setSelectedEventId] = useState(null);
   const [liveEventDetail, setLiveEventDetail] = useState(null);
@@ -349,18 +374,6 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const SOURCES_PER_PAGE = 12;
 
 
-  // Overview Telemetry Window & Stream
-  const [timeWindow, setTimeWindow] = useState("24h");
-  const [previewStreamActive, setPreviewStreamActive, clearStreamActive] =
-    useScopedValue(scope, "project-stream-active", true);
-  // Production state is intentionally in-memory and scoped to the project, not
-  // the disabled preview-storage setter. Pausing never pauses event delivery.
-  const [productionStreams,setProductionStreams]=useState<Record<string,boolean>>({});
-  const liveStreamActive=live?(productionStreams[scope]??true):previewStreamActive;
-  const setLiveStreamActive=(update:boolean|((v:boolean)=>boolean))=>{
-    if(!live){setPreviewStreamActive(update);return;}
-    setProductionStreams(prev=>({...prev,[scope]:typeof update==='function'?update(prev[scope]??true):update}));
-  };
   const deliveryStreamStatus=useDeliveryStream(
     live && liveStreamActive && liveResources.historySettled && (activeNav==='overview'||activeNav==='logs'),
     activeProjectId,liveResources.refreshEvents,liveResources.discardHistory,

@@ -78,6 +78,13 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   await expect.poll(async()=>(await streams())[activeIndex].closed).toBe(true);
   const frozen=logs;version=4;await emit(activeIndex,'invalidate');await page.waitForTimeout(350);expect(logs).toBe(frozen);
   await expect(page.getByText('invoice.paid.v3',{exact:true})).toBeVisible();
+  // Explicitly changing the query remains usable while paused.
+  const manualQuery=page.waitForRequest(req=>new URL(req.url()).searchParams.get('q')==='invoice.paid.v4');
+  await search.fill('invoice.paid.v4');
+  await manualQuery;
+  await expect(page.getByText('invoice.paid.v4',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
+  await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
 });

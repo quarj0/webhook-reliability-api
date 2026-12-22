@@ -796,7 +796,7 @@ export function useLiveResources(enabled, projectId, nav, identity) {
         }
         const unavailable = [403, 404, 410].includes(error?.status);
         context.parts[section] = { data: unavailable ? null : context.parts[section]?.data ?? null,
-          fetchedAt: Date.now(), failed: true };
+          fetchedAt: Date.now(), failed: true, denied: unavailable };
         publish();
       }).finally(() => {
         if (context.inflight.get(section) === request) context.inflight.delete(section);
@@ -809,7 +809,7 @@ export function useLiveResources(enabled, projectId, nav, identity) {
     if (!scope || !context || context.scope !== scope || context.denied) return;
     context.inflight.get("logs")?.abort();
     context.inflight.delete("logs");
-    context.parts.logs = { data: null, fetchedAt: Date.now(), failed: true };
+    context.parts.logs = { data: null, fetchedAt: Date.now(), failed: true, denied: true };
     setSnapshot({ scope, entries: {...context.parts} });
   }, [scope]);
   const refreshEvents = useCallback(async (signal) => {
@@ -844,6 +844,8 @@ export function useLiveResources(enabled, projectId, nav, identity) {
     missingPrimary: Boolean(scope && primary && entries?.[primary]?.failed && !entries[primary].data),
     failed: needed.some(section => ["overview","logs","sources","destinations"].includes(section) && entries?.[section]?.failed),
     historySettled: Boolean(entries?.logs),
+    historyRevision: entries?.logs,
+    historyDenied: entries?.logs?.denied === true,
     sourcesConfirmed: Array.isArray(entries?.sources?.data?.sources),
     refresh, refreshEvents, discardHistory,
   };
