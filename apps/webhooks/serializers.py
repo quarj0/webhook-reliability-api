@@ -8,7 +8,14 @@ from rest_framework import serializers
 from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
 
 from .allowances import usage_snapshot
-from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
+from .log_redaction import (
+    safe_body,
+    safe_headers,
+    safe_payload_preview,
+    safe_text,
+    safe_url,
+    safe_value,
+)
 from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .payloads import validate_event_payload, validate_event_type
 from .security import validate_public_webhook_url
@@ -361,6 +368,10 @@ def event_origin(event):
 
 
 class SafeEventListSerializer(serializers.ModelSerializer):
+    payload_preview = serializers.SerializerMethodField()
+    idempotency_key = serializers.SerializerMethodField()
+    last_http_status = serializers.SerializerMethodField()
+    last_receiver_response_ms = serializers.SerializerMethodField()
     destination_name = serializers.CharField(source="endpoint.name", read_only=True)
     origin = serializers.SerializerMethodField()
     last_error = serializers.SerializerMethodField()
@@ -385,7 +396,31 @@ class SafeEventListSerializer(serializers.ModelSerializer):
             "api_key_name",
             "api_key_identifier",
             "client_user_agent",
+            "idempotency_key",
+            "last_http_status",
+            "last_receiver_response_ms",
+            "payload_preview",
         ]
+
+    def get_payload_preview(self, obj) -> str | None:
+        if obj.status in {"held_for_credits", "expired_for_credits"}:
+            return None
+        return safe_payload_preview(obj.payload)
+
+    def get_idempotency_key(self, obj) -> str:
+        return safe_text(obj.idempotency_key or "", limit=255)
+
+    def get_last_http_status(self, obj) -> int | None:
+        if hasattr(obj, "last_http"):
+            return obj.last_http
+        latest = max(obj.attempts.all(), key=lambda a: a.attempt_number, default=None)
+        return latest.status_code if latest else None
+
+    def get_last_receiver_response_ms(self, obj) -> float | None:
+        if hasattr(obj, "last_receiver"):
+            return obj.last_receiver
+        latest = max(obj.attempts.all(), key=lambda a: a.attempt_number, default=None)
+        return latest.receiver_response_ms if latest else None
 
     def get_origin(self, obj) -> str:
         return event_origin(obj)

@@ -59,6 +59,9 @@ func (a api) routes() http.Handler {
 				w.Header().Set("X-Hookstride-Managed-Ingress", "1")
 				if a.managedSources.commissioned && a.publicV2API {
 					w.Header().Set("X-Hookstride-Native-Setup", a.managedSources.nativeSetupHeader())
+					if a.managedSources.trustedReferenceReady {
+						w.Header().Set("X-Hookstride-Trusted-Reference", "v1")
+					}
 				}
 				receive(w, r)
 			}

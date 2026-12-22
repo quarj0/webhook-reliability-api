@@ -64,3 +64,13 @@ if !ok {
 `VerifyDelivery` validates the HMAC, checks timestamp freshness (five minutes by default), and matches the header ID to the signed envelope. For raw or mapped JSON, use `VerifySignature` instead. It authenticates the body, not the event headers. If you need a verified event ID with mapped JSON, include `event.id` in the signed body and deduplicate using that field.
 
 Run `go test ./...` from this directory. The tests use a local TLS server and fixed signature vectors, with no production requests.
+
+### Credit exhaustion receipts
+
+The SDK advertises `X-Hookstride-Accept-Held-Events: 1`. A new HTTP 202 receipt
+is accepted but not queued: its status is `held_for_credits` and it includes the
+immutable `credit_hold_expires_at` deadline. Replenish existing credits before
+expiry; ordinary retries of the same ID are not newly charged. A repeated
+idempotency key returns the original receipt. HTTP 429 remains retryable
+non-acceptance; never generate a different key merely because the request was
+uncertain. `created` is true for new 201/202 receipts, not proof of delivery.

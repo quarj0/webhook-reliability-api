@@ -6,8 +6,9 @@ event, and this module performs no usage or billing writes.
 """
 
 from datetime import UTC, timedelta
+from math import ceil
 
-from django.db.models import Avg, Count, Min, Q
+from django.db.models import Avg, Count, DurationField, ExpressionWrapper, F, Min, Q
 from django.db.models.functions import Coalesce, TruncDay, TruncHour
 from django.utils import timezone
 
@@ -23,8 +24,12 @@ def _queue_snapshot(*, project, now) -> dict:
     due = due_pending(now)
     delivering = Q(status=Event.Status.DELIVERING)
     expired = interrupted(now)
-    work = Event.objects.filter(endpoint__project=project).filter(pending | delivering)
+    work = Event.objects.filter(endpoint__project=project).filter(
+        pending | delivering | Q(status=Event.Status.FAILED),
+    )
     stats = work.aggregate(
+        retrying=Count("id", filter=(pending | delivering) & Q(attempt_count__gt=0)),
+        failed=Count("id", filter=Q(status=Event.Status.FAILED)),
         pending=Count("id", filter=pending),
         due_pending=Count("id", filter=due),
         delivering=Count("id", filter=delivering),
@@ -43,6 +48,8 @@ def _queue_snapshot(*, project, now) -> dict:
         return round(max(0, (now - value).total_seconds()), 2) if value else None
 
     return {
+        "retrying": stats["retrying"],
+        "failed": stats["failed"],
         "pending": stats["pending"],
         "due_pending": stats["due_pending"],
         "scheduled_pending": stats["pending"] - stats["due_pending"],
@@ -114,6 +121,19 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
         mean_receiver_response_ms=Avg("receiver_response_ms"),
         with_receiver_response=Count("receiver_response_ms"),
     )
+    completed = events.filter(status=Event.Status.DELIVERED, delivered_at__isnull=False)
+    completed = completed.annotate(
+        elapsed=ExpressionWrapper(
+            F("delivered_at") - F("created_at"), output_field=DurationField(),
+        ),
+    ).filter(elapsed__gte=timedelta(0)).order_by("elapsed")
+    complete_count = completed.count()
+    rank = ceil(complete_count * 0.95)
+    elapsed = (
+        completed.values_list("elapsed", flat=True)[rank - 1:rank].first()
+        if rank else None
+    )
+    end_to_end_p95_ms = round(elapsed.total_seconds() * 1000, 2) if elapsed is not None else None
     terminal = counts["delivered"] + counts["failed"]
     return {
         "project": str(project.pk),
@@ -125,6 +145,7 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
         },
         "events": {
             **counts,
+            "end_to_end_p95_ms": end_to_end_p95_ms,
             "terminal_success_rate": (
                 round(100 * counts["delivered"] / terminal, 2)
                 if terminal else None

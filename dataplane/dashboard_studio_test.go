@@ -29,6 +29,7 @@ const (
 	studioFixtureHandoff   = "8bb4f954-e580-4b10-9a6b-6ce369d2b16d"
 	studioFixtureRequest   = "fe99b62b-adfd-4263-8857-f31079c458ab"
 	studioFixtureSecond    = "9457f6b3-a3f8-4e5c-9c95-ebc2d26e57de"
+	studioFixtureLegacy    = "a4a9af3d-1d53-4925-857f-554978da80a1"
 )
 
 func studioFixtureSigner() ed25519.PrivateKey {
@@ -101,6 +102,34 @@ func TestDashboardStudioSignaturesAndPublicRouteIsolation(t *testing.T) {
 			}
 		})
 	}
+	t.Run("public trust overlap and retirement", func(t *testing.T) {
+		next := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x62}, ed25519.SeedSize))
+		keyText := func(key ed25519.PrivateKey) string {
+			return base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+		}
+		overlap, err := studioVerificationKeys(
+			`{"fixture":"` + keyText(signer) + `","next":"` + keyText(next) + `"}`,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retired, err := studioVerificationKeys(`{"next":"` + keyText(next) + `"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authorization := func(ring map[string]ed25519.PublicKey, name string, key ed25519.PrivateKey) bool {
+			request := studioSignedRequest(t, base, key)
+			request.Header.Set(dashboardStudioKeyID, name)
+			_, ok := readDashboardStudioCommand(httptest.NewRecorder(), request, ring, "dispatch", time.Now())
+			return ok
+		}
+		if !authorization(overlap, "fixture", signer) || !authorization(overlap, "next", next) {
+			t.Fatal("both service signers must be accepted during verifier overlap")
+		}
+		if authorization(retired, "fixture", signer) || !authorization(retired, "next", next) {
+			t.Fatal("retired verifier did not stop the old signer or incorrectly stopped the new signer")
+		}
+	})
 	record := httptest.NewRecorder()
 	(api{publicV2API: true, publicProjectAPI: true}).routes().ServeHTTP(record, studioSignedRequest(t, base, signer))
 	if record.Code != http.StatusNotFound {
@@ -148,7 +177,7 @@ func TestDashboardStudioCanonicalScopedAdmissionAndSignedRetry(t *testing.T) {
 	owner, foreign := seedTenant(t, ctx, pool, 8), seedTenant(t, ctx, pool, 8)
 	exec(`INSERT INTO hookstride_data.workspace_intake_grants
 		(workspace_id,month,allocated,consumed,expires_at,allocation_id,allocation_epoch)
-		VALUES($1,date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date,2,0,
+		VALUES($1,date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date,3,0,
 		clock_timestamp()+interval '1 hour',$2,1)`, studioFixtureWorkspace, studioFixtureGrant)
 	exec(`INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1,$2)`, owner.project, studioFixtureWorkspace)
 	exec(`INSERT INTO hookstride_data.workspace_intake_grant_projects(allocation_id,project_id) VALUES($1,$2)`, studioFixtureGrant, owner.project)
@@ -293,19 +322,47 @@ func TestDashboardStudioCanonicalScopedAdmissionAndSignedRetry(t *testing.T) {
 		t.Fatalf("bad quick receipt %v", err)
 	}
 	quickOld, _ := json.Marshal(delivery{Endpoint: scope.Destination, Type: dashboardQuickEventType, Payload: json.RawMessage(dashboardQuickPayload)})
-	oldQuick := httptest.NewRequest("POST", "/api/v1/events/", bytes.NewReader(quickOld))
-	oldQuick.Header.Set("Authorization", "Bearer "+owner.key)
-	oldQuick.Header.Set("Idempotency-Key", dashboardQuickReceiptPrefix+studioFixtureSecond)
-	sameQuick := httptest.NewRecorder()
-	apiInstance.routes().ServeHTTP(sameQuick, oldQuick)
-	assertStatus(200, sameQuick)
-	if !strings.Contains(sameQuick.Body.String(), quickReceipt.ID) {
-		t.Fatal("quick retry changed the event")
+	keyedQuick := func(version, requestID string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/"+version+"/events/", bytes.NewReader(quickOld))
+		req.Header.Set("Authorization", "Bearer "+owner.key)
+		req.Header.Set("Idempotency-Key", dashboardQuickReceiptPrefix+requestID)
+		apiInstance.routes().ServeHTTP(rec, req)
+		return rec
+	}
+	quickID := func(rec *httptest.ResponseRecorder) string {
+		var receipt struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &receipt); err != nil || !uuidPattern.MatchString(receipt.ID) {
+			t.Fatalf("invalid quick receipt %q error=%v", rec.Body.String(), err)
+		}
+		return receipt.ID
+	}
+	for _, version := range []string{"v1", "v2"} {
+		prior := keyedQuick(version, studioFixtureSecond)
+		assertStatus(200, prior)
+		if quickID(prior) != quickReceipt.ID {
+			t.Fatal("keyed retry changed the native quick event")
+		}
+	}
+
+	// The actual keyed compatibility upgrade starts with an old v1 commit,
+	// retries through canonical v2, and can later resume through native Quick.
+	// All three responses must name one durable acceptance, not three debits.
+	legacy := keyedQuick("v1", studioFixtureLegacy)
+	assertStatus(201, legacy)
+	v2Retry := keyedQuick("v2", studioFixtureLegacy)
+	assertStatus(200, v2Retry)
+	nativeRetry := send(studioFixtureCommand(scope, "quick", studioFixtureLegacy, dashboardQuickPayload))
+	assertStatus(200, nativeRetry)
+	if quickID(legacy) != quickID(v2Retry) || quickID(legacy) != quickID(nativeRetry) {
+		t.Fatal("v1, canonical v2 and native quick disagreed on the event")
 	}
 	assertStatus(429, send(studioFixtureCommand(scope, "dispatch", studioFixtureSecond, payload)))
 	if err := pool.QueryRow(ctx, `SELECT consumed,(SELECT count(*) FROM hookstride_data.events WHERE project_id=$2)
-		FROM hookstride_data.workspace_intake_grants WHERE allocation_id=$1`, studioFixtureGrant, owner.project).Scan(&consumed, &count); err != nil || consumed != 2 || count != 2 {
-		t.Fatalf("expected precisely two funded live events: used=%d count=%d err=%v", consumed, count, err)
+		FROM hookstride_data.workspace_intake_grants WHERE allocation_id=$1`, studioFixtureGrant, owner.project).Scan(&consumed, &count); err != nil || consumed != 3 || count != 3 {
+		t.Fatalf("expected precisely three funded live events: used=%d count=%d err=%v", consumed, count, err)
 	}
 	exec("UPDATE hookstride_data.projects SET config_generation=2 WHERE id=$1", owner.project)
 	assertStatus(401, send(studioFixtureCommand(scope, "dispatch", studioFixtureSecond, payload)))

@@ -138,6 +138,52 @@ class GoStudioSessionTests(TestCase):
         self.assertEqual(APIKey.objects.count(), 0)
         self.assertEqual(Event.objects.count(), 0)
 
+    @override_settings(GO_DASHBOARD_ORIGIN="https://go.fixture.invalid")
+    @patch("apps.destinations.go_test.uses_go_history", return_value=True)
+    def test_legacy_quick_keyed_call_moves_to_canonical_v2_without_post_fallback(self, _history):
+        _, key = APIKey.issue(project=self.project, name="Disposable legacy compatibility key")
+        calls = []
+
+        def upstream(request):
+            calls.append(request)
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(request.url.path, "/api/v2/events/")
+            self.assertEqual(request.headers["Authorization"], f"Bearer {key}")
+            self.assertEqual(
+                request.headers["Idempotency-Key"], f"destination-test:{self.request_id}",
+            )
+            self.assertEqual(json.loads(request.content), {
+                "endpoint": str(self.destination.pk),
+                "event_type": "webhook.test",
+                "payload": {"source": "destination_setup"},
+            })
+            if len(calls) == 2:
+                raise httpx.ReadTimeout("Synthetic uncertain result", request=request)
+            return httpx.Response(201, headers={"X-Hookstride-Data-Plane": "go"}, json={
+                "id": self.event_id, "endpoint": str(self.destination.pk),
+                "event_type": "webhook.test",
+            })
+
+        target = self.quick.removesuffix("session/")
+        with (
+            httpx.Client(transport=httpx.MockTransport(upstream)) as go,
+            patch("apps.destinations.go_test._client", go),
+        ):
+            def send():
+                return self.client.post(
+                    target, {"request_id": self.request_id}, format="json",
+                    HTTP_X_HOOKSTRIDE_DELIVERY_KEY=key,
+                )
+
+            accepted = send()
+            self.assertEqual(accepted.status_code, 202, accepted.data)
+            self.assertEqual(accepted.data, {"id": self.event_id})
+            uncertain = send()
+            self.assertEqual(uncertain.status_code, 503)
+            self.assertIn("same request ID", uncertain.data["detail"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(Event.objects.count(), 0)
+
     def test_no_live_call_for_wrong_role_workspace_inactive_target_or_revoked_session(self):
         foreign = Account.objects.create(name="Other", slug="studio-other")
         other = Project.objects.create(

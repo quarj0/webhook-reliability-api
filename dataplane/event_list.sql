@@ -10,7 +10,7 @@ WITH authorized AS MATERIALIZED (
           SELECT 1 FROM hookstride_data.api_keys project_key
           WHERE project_key.digest = k.digest AND project_key.project_id = p.id
       )))
-      AND (NOT $13::boolean OR EXISTS (
+      AND (NOT ($13::boolean OR $17::boolean) OR EXISTS (
           SELECT 1 FROM hookstride_data.dashboard_read_keys d
           WHERE d.digest = k.digest AND d.project_id = p.id
       ))
@@ -33,6 +33,8 @@ WITH authorized AS MATERIALIZED (
       AND (
           ($6::text = '' AND $7::text = '')
           OR e.idempotency_key = $6
+          OR EXISTS (SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id=e.id
+                     AND a.http_status=CASE WHEN $6 ~ '^[1-5][0-9]{2}$' THEN $6::int END)
           OR ($7::text <> '' AND (
               e.id = NULLIF($7, '')::uuid
               OR e.destination_id = NULLIF($7, '')::uuid
@@ -47,7 +49,9 @@ WITH authorized AS MATERIALIZED (
           ))
       )
       AND ($8::int = 0 OR EXISTS (
-          SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id AND a.http_status = $8
+          SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id AND (a.http_status = $8
+          OR ($8=-2 AND a.http_status BETWEEN 200 AND 299)
+          OR ($8=-5 AND a.http_status BETWEEN 500 AND 599))
       ))
       AND ($9::timestamptz IS NULL OR e.created_at >= $9)
       AND ($10::timestamptz IS NULL OR e.created_at < $10)
@@ -68,18 +72,24 @@ WITH authorized AS MATERIALIZED (
             'transport', d.transport,
             'polling', polling.progress,
             'attempt_count', COALESCE(last_attempt.attempt_number, 0),
+            'last_http_status', last_attempt.http_status,
+            'last_receiver_response_ms', last_attempt.receiver_response_us / 1000.0,
             'last_error', COALESCE(last_attempt.failure_type, ''),
             'next_attempt_at', CASE WHEN e.status = 'pending' AND o.available_at > e.created_at THEN o.available_at END,
             'created_at', e.created_at,
             'delivered_at', CASE WHEN last_attempt.outcome = 'delivered' THEN last_attempt.finished_at END
-        )
+        ) || CASE WHEN $17::boolean AND e.status NOT IN ('expired_for_credits','held_for_credits')
+              AND preview.id IS NOT NULL AND octet_length(preview.payload::text)<=4096
+              THEN jsonb_build_object('payload_preview',preview.payload)
+              ELSE '{}'::jsonb END
         ORDER BY e.created_at DESC, e.id DESC
     ) AS items
     FROM page e
+    LEFT JOIN hookstride_data.events preview ON $17::boolean AND (preview.project_id,preview.id)=(e.project_id,e.id)
     JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
     LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
     LEFT JOIN LATERAL (
-        SELECT a.attempt_number, a.failure_type, a.outcome, a.finished_at
+        SELECT a.attempt_number, a.failure_type, a.outcome, a.finished_at, a.http_status, a.receiver_response_us
         FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
         ORDER BY a.attempt_number DESC LIMIT 1
     ) last_attempt ON true

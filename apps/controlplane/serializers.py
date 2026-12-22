@@ -11,7 +11,7 @@ from apps.api_keys.scopes import SCOPE_DESCRIPTIONS, issuable_project_scopes
 from apps.webhooks.models import APIKey, Project
 from apps.webhooks.serializers import UsageMonthlySerializer
 
-from .models import AccountMembership, ControlToken, ProjectSubscription
+from .models import AccountMembership, ControlToken, ProjectSubscription, UserPublicIdentity
 
 User = get_user_model()
 USERNAME_MAX_LENGTH = User._meta.get_field("username").max_length
@@ -77,9 +77,17 @@ class LoginSerializer(serializers.Serializer):
 
 
 class UserSerializer(serializers.ModelSerializer):
+    public_id = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ["id", "email", "first_name", "last_name"]
+        # The old numeric field remains for existing Control API clients.
+        # Customer-facing dashboard adapters must use only public_id.
+        fields = ["id", "public_id", "email", "first_name", "last_name"]
+
+    @extend_schema_field(OpenApiTypes.UUID)
+    def get_public_id(self, user):
+        return str(UserPublicIdentity.for_user(user))
 
 
 class AccountMembershipSerializer(serializers.ModelSerializer):

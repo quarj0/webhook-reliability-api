@@ -160,6 +160,16 @@ func main() {
 		os.Getenv("HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER"), originalCommand); err != nil {
 		log.Fatal(err)
 	}
+	if managedSources != nil && managedSources.commissioned &&
+		os.Getenv("HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT") == "1" {
+		var trustedReady bool
+		err = writer.QueryRow(startup, `
+			SELECT COALESCE(has_table_privilege(
+			    to_regclass('hookstride_data.inbound_reference_bindings')::oid,'SELECT'
+			),false)
+		`).Scan(&trustedReady)
+		managedSources.trustedReferenceReady = err == nil && trustedReady
+	}
 	if managedSources != nil && len(sources) > 0 {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
 	}
@@ -252,12 +262,12 @@ func main() {
 	if fleet && admission != nil {
 		studioAddr := os.Getenv("HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR")
 		keyset := os.Getenv("HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS")
-		if studioAddr != "" || keyset != "" {
+		if keyset != "" {
 			keys, keyErr := studioVerificationKeys(keyset)
 			_, studioPort, addrErr := net.SplitHostPort(studioAddr)
 			_, publicPort, publicErr := net.SplitHostPort(listen)
 			if keyErr != nil || addrErr != nil || publicErr != nil || studioPort != "8092" || studioPort == publicPort {
-				log.Print("private Studio listener not commissioned")
+				log.Print("private Studio trust configuration is invalid")
 			} else if listener, listenErr := net.Listen("tcp", studioAddr); listenErr != nil {
 				log.Print("private Studio listener unavailable")
 			} else {
