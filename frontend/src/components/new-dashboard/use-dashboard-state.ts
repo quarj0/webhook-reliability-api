@@ -316,12 +316,19 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
         setRetainedSearch({key:historyKey,events:data.results.map(ev=>liveEventRecord(ev)),count:data.count,hasNext:data.hasNext===true,hasPrevious:data.hasPrevious===true});
       }).catch(error=>{
         if(controller.signal.aborted)return;
-        if(error?.status===401)window.location.replace("/login");
+        if([401,403,404,410].includes(error?.status)){
+          // A directly denied retained query revokes the same scoped history
+          // view even when SSE is paused. Clear the base list and open drawer.
+          liveResources.discardHistory();
+          setRetainedSearch(null);
+          if(error.status===401)window.location.replace("/login");
+          return;
+        }
         setRetainedSearch({key:historyKey,error:true,events:[],count:null});
       });
     },250);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveStreamActive,streamHistoryRevision,liveResources.historyDenied,matchedHistory]);
+  },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveStreamActive,streamHistoryRevision,liveResources.historyDenied,liveResources.discardHistory,matchedHistory]);
   const liveSearchState=live&&activeNav==="logs"?{
     page:logPage, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
     hasNext:useServerHistory?matchedHistory?.hasNext===true:(liveResources.eventCount??0)>liveResources.events.length,

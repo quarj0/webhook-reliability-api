@@ -101,3 +101,42 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
 });
+
+test('a direct retained query denial clears an open drawer while the stream is paused',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.addInitScript(()=>{
+    class FixtureSource extends EventTarget{
+      closed=false;onerror:any=null;
+      close(){this.closed=true;}
+    }
+    (window as any).EventSource=FixtureSource;
+  });
+  const row={id:event,event_type:'invoice.paid',endpoint,destination_name:'Fixture Receiver',origin:'api',status:'delivered',attempt_count:1,created_at:'2026-12-21T10:00:00Z'};
+  await page.route('**/api/dashboard/account?*',r=>r.fulfill({status:503,json:{detail:'Unavailable'}}));
+  await page.route('**/api/dashboard/live**',r=>{
+    const query=new URL(r.request().url()).searchParams;
+    const section=query.get('section');
+    if(section==='logs'&&query.get('q')==='invoice.denied')return r.fulfill({status:403,json:{detail:'Forbidden'}});
+    if(section==='logs')return r.fulfill({json:{results:[row],count:1,page:1,hasNext:false}});
+    if(section==='event-detail')return r.fulfill({json:{event:row,endpoint_url:'https://receiver.example.invalid',payload_json:'{"fixture":"private"}',attempts:[]}});
+    if(section==='destinations')return r.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
+    if(section==='sources')return r.fulfill({json:{sources:[],routes:[],capabilities:{}}});
+    if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:100}},metrics:null}});
+    return r.fulfill({json:{user:{id:1,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:account,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:project,account_id:account,account_name:'Fixture Workspace',name:'Fixture Project',slug:'fixture-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard?mode=production&section=logs');
+  await page.locator('nav').getByRole('button',{name:/Delivery Inspector/}).click();
+  await expect(page.getByText(event,{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Pause',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
+  await page.getByText(event,{exact:true}).click();
+  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toBeVisible();
+  const request=page.waitForRequest(req=>new URL(req.url()).searchParams.get('q')==='invoice.denied');
+  // Force the retained query state change with the drawer open. No SSE event
+  // or fresh session bootstrap can signal the denial in this paused fixture.
+  await page.getByPlaceholder(/Search event IDs, types, destination, idempotency or HTTP status/).fill('invoice.denied',{force:true});
+  await request;
+  await expect(page.getByText('Live access expired or unavailable.',{exact:true})).toBeVisible();
+  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toHaveCount(0);
+  await expect(page.getByText(event,{exact:true})).toHaveCount(0);
+});
