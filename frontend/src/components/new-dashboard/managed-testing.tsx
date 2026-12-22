@@ -57,7 +57,10 @@ export function useManagedTesting(enabled: boolean, memberships: Workspace[]) {
         }
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted && !requireReauth(error)) setSnapshot({ scope: key, projects: [], limit: null, status: "error" });
+        if (!controller.signal.aborted && !requireReauth(error))
+          setSnapshot(previous => previous?.scope === key && previous.status === "ready" &&
+            ![403, 404, 410].includes((error as {status?:number})?.status ?? 0)
+            ? previous : { scope: key, projects: [], limit: null, status: "error" });
       });
     return () => controller.abort();
   }, [key, selectionKey, version]);
@@ -67,10 +70,7 @@ export function useManagedTesting(enabled: boolean, memberships: Workspace[]) {
     workspace, memberships, setWorkspace, projects, project, select,
     limit: snapshot?.scope === key ? snapshot?.limit ?? null : null,
     status: !key ? "empty" : snapshot && snapshot.scope === key ? snapshot.status : "loading",
-    refresh: () => {
-      setSnapshot(undefined);
-      setVersion(value => value + 1);
-    },
+    refresh: () => setVersion(value => value + 1),
   };
 }
 
@@ -276,7 +276,7 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
         {state.workspace && <button type="button" className="text-xs text-indigo-300" onClick={state.refresh}>Retry</button>}
       </div> :
       nav === "projects" ? <ProjectEditor key={state.workspace?.account_id} state={state}/> :
-      state.project && state.workspace ? <TestingResourceExperience key={state.project.id}
+      state.project && state.workspace ? <TestingResourceExperience key={state.workspace.account_id+":"+state.project.id+":"+state.project.role}
         workspace={state.workspace.account_id} project={state.project.id} role={state.project.role} nav={nav}
         fallback={["overview", "logs", "test-studio"].includes(nav) ?
           <Simulations key={state.project.id} workspace={state.workspace.account_id}

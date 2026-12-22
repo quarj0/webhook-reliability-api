@@ -6,7 +6,7 @@ import { pollingStatus } from "@/lib/activity-read";
 import { availableEventScopes } from "@/lib/scoped-event-keys";
 
 import { managedSourceSetup, MANAGED_SOURCE_OPTIONS } from "@/lib/native-source-setup";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { destinationObservationDisplay } from "@/lib/destination-observability";
 import { ApiKeysSection } from "./api-keys-section";
 import { dashboardRecoveryDisplay, parseDashboardRecoverySettings } from "@/lib/project-recovery";
@@ -73,7 +73,6 @@ export function useLiveInventory(enabled, testing = false) {
   });
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => {
-    setState((prev) => ({ ...prev, status: "loading" }));
     setVersion((v) => v + 1);
   }, []);
   useEffect(() => {
@@ -121,13 +120,10 @@ export function useLiveInventory(enabled, testing = false) {
           window.location.replace("/login");
           return;
         }
-        setState({
-            status: "error",
-            account: blankAccount,
-            projects: empty,
-            memberships: empty,
-            error: error.message || "Workspace unavailable.",
-          });
+        setState(previous => previous.status === "ready" && ![403, 404, 410].includes(error.status)
+          ? { ...previous, error: error.message || "Workspace refresh unavailable." }
+          : { status: "error", account: blankAccount, projects: empty, memberships: empty,
+              error: error.message || "Workspace unavailable." });
       });
     return () => controller.abort();
   }, [enabled, version, testing]);
@@ -595,133 +591,239 @@ const noResources = Object.freeze({
   customSetupAvailable: false,
   loading: false,
 });
-export function useLiveResources(enabled, projectId) {
+const resourceSets = Object.freeze({
+  overview: ["overview", "logs", "destinations", "recovery-settings"],
+  logs: ["logs", "replay-capabilities", "destinations", "overview"],
+  dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "overview"],
+  sources: ["sources", "overview"],
+  destinations: ["destinations", "recovery-settings", "overview"],
+  "test-studio": ["destinations", "overview"],
+  routing: ["overview"], // The mounted routing panel owns its scoped inventory.
+  projects: ["overview"],
+  security: ["overview"],
+  workspace: ["overview"],
+});
+const primaryResource = Object.freeze({
+  overview: "overview", logs: "logs", dlq: "logs",
+  sources: "sources", destinations: "destinations", "test-studio": "destinations",
+});
+const softExpiryMs = 30_000;
+
+async function readProjectPart(section, project, signal) {
+  const get = (page) => liveRequest(root + "?" + new URLSearchParams({
+    section, project, ...(page ? { page: String(page) } : {}),
+  }), { signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) });
+  const first = await get();
+  if (section === "overview" && (!first || typeof first.usage !== "object" || first.usage === null))
+    throw new Error("Invalid project usage.");
+  if (section === "logs" && (!Array.isArray(first?.results) || typeof first.count !== "number"))
+    throw new Error("Invalid delivery history.");
+  if (section === "sources" && !Array.isArray(first?.sources))
+    throw new Error("Invalid source inventory.");
+  if (section !== "destinations") return first;
+  if (!Array.isArray(first?.results)) throw new Error("Invalid destinations.");
+  const items = [...first.results];
+  let page = 1, next = first.hasNext;
+  while (next && page < 40) {
+    const more = await get(++page);
+    if (!Array.isArray(more?.results)) throw new Error("Invalid destinations.");
+    items.push(...more.results);
+    next = more.hasNext;
+  }
+  if (next) throw new Error("Destination inventory exceeds the supported read limit.");
+  return { ...first, results: items };
+}
+
+function projectResourceDisplay(projectId, entries) {
+  const { destinations: d, sources: ingress, logs, overview, "recovery-settings": recovery,
+    "replay-capabilities": replay } = Object.fromEntries(Object.entries(entries).map(([key, rec]) => [key, rec.data]));
+  const sources = (
+    Array.isArray(ingress?.sources) ? ingress.sources : []
+  ).map((src) => ({
+    id: src.id,
+    name: src.name,
+    provider: providerNames[src.provider] ?? MANAGED_SOURCE_OPTIONS.find(([slug]) => slug === src.provider)?.[1] ?? src.provider,
+    ingestUrl: src.ingest_url ?? "—",
+    status: src.is_active ? "Active" : "Paused",
+    verification: "—",
+    deduplication: null,
+    accepted24h: displaySourceMetric(src.accepted_24h),
+    connectedDestinations: displaySourceMetric(src.connected_destinations),
+    routing: src.routing,
+  }));
+  const recoveryPolicy = recovery?.project === projectId ? parseDashboardRecoverySettings(recovery.policy) : null;
+  const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
+    id: ep.id,
+    name: ep.name,
+    url: ep.url,
+    status: ep.is_active ? "Active" : "Paused",
+    ...destinationObservationDisplay(ep.observation, ep.id),
+    secret: "",
+    transport: ep.transport === "http" || ep.transport === "polling" ? ep.transport : null,
+    signingProtocol: ep.transport === "polling" ? null : ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
+    lastDelivery: "—",
+    subscribedTypes: [],
+    autoReplayAvailable: ep.auto_replay_available === true,
+    autoReplay: dashboardRecoveryDisplay(recoveryPolicy, ep.id, ep.is_active === true,
+      ep.auto_replay_available === true, ep.auto_replay_enabled === true),
+  }));
+  const sourceNames = new Map(sources.map(({id, name}) => [id, name]));
+  const destinationNames = new Map(rows.map(({id, name}) => [id, name]));
+  const connections = (
+    Array.isArray(ingress?.routes) ? ingress.routes : []
+  ).map((route) => ({
+    id: route.id,
+    sourceId: route.source,
+    destinationId: route.endpoint,
+    sourceName: sourceNames.get(route.source) ?? route.source,
+    destinationName: destinationNames.get(route.endpoint) ?? route.endpoint,
+    eventFilter: route.event_pattern,
+    contractMode: "—",
+    forwarded24h: "—",
+    conditions: Array.isArray(route.conditions?.rules)
+      ? route.conditions.rules
+      : [],
+  }));
+  return {
+    projectId,
+    sources,
+    destinations: rows,
+    connections,
+    events: (Array.isArray(logs?.results) ? logs.results : []).map((ev) =>
+      liveEventRecord(ev),
+    ),
+    eventCount: typeof logs?.count === "number" ? logs.count : null,
+    overview,
+    destinationCapabilities: d?.capabilities ?? {},
+    replayCapabilities: replay?.project === projectId ? parseReplayCapabilities(replay.capabilities) : null,
+    sourceCapabilities: ingress?.capabilities ?? {},
+    customSetupAvailable: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) && ingress.customSetupAvailable === true,
+    nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],
+  };
+}
+
+// Only the mounted, authenticated scope can use these short-lived in-memory
+// reads. A project/account/workspace/role change aborts and discards the data;
+// nothing writes session/local storage or permits an operation at the backend.
+export function useLiveResources(enabled, projectId, nav, identity) {
+  const scope = enabled && projectId && identity ? identity + ":" + projectId : "";
+  const needed = resourceSets[nav] ?? empty;
+  const primary = primaryResource[nav];
+  const runtime = useRef(null);
   const [snapshot, setSnapshot] = useState(null);
   const [version, setVersion] = useState(0);
-  const refresh = useCallback(() => {
-    setSnapshot((prev) => (prev ? { ...prev, loading: true } : prev));
-    setVersion((v) => v + 1);
-  }, []);
+  const refresh = useCallback(() => setVersion(v => v + 1), []);
+
   useEffect(() => {
-    if (!enabled || !projectId) return;
-    const controller = new AbortController();
-    const get = (section, params = {}) =>
-      liveRequest(
-        root +
-          "?" +
-          new URLSearchParams({ section, project: projectId, ...params }),
-        { signal: controller.signal },
-      );
-    async function destinations() {
-      const result = await get("destinations");
-      if (!Array.isArray(result?.results)) throw Error("Invalid destinations");
-      const items = [...result.results];
-      let page = 1,
-        next = result.hasNext;
-      while (next && page < 40) {
-        const more = await get("destinations", { page: String(++page) });
-        if (!Array.isArray(more?.results)) throw Error("Invalid destinations");
-        items.push(...more.results);
-        next = more.hasNext;
+    if (!scope) return;
+    const context = { scope, parts: {}, inflight: new Map(), version: 0, denied: false };
+    runtime.current = context;
+    const clear = () => {
+      context.inflight.forEach(request => request.abort());
+      context.inflight.clear();
+      context.parts = {};
+      if (runtime.current === context) runtime.current = null;
+    };
+    const restored = (event) => {
+      if (event.persisted) window.location.reload(); // Re-authorize a restored document.
+    };
+    const pageHidden = () => { clear(); setSnapshot(null); };
+    window.addEventListener("pagehide", pageHidden);
+    window.addEventListener("pageshow", restored);
+    return () => {
+      window.removeEventListener("pagehide", pageHidden);
+      window.removeEventListener("pageshow", restored);
+      clear();
+    };
+  }, [scope]);
+
+  useEffect(() => {
+    const context = runtime.current;
+    if (!context || context.scope !== scope || context.denied) return;
+    const forced = context.version !== version;
+    context.version = version;
+    for (const [section, request] of context.inflight) {
+      if (!needed.includes(section) || forced) {
+        request.abort();
+        context.inflight.delete(section);
       }
-      if (next)
-        throw Error("Destination inventory exceeds the supported read limit.");
-      return { ...result, results: items };
     }
-    Promise.allSettled([
-      destinations(),
-      get("sources"),
-      get("logs"),
-      get("overview"),
-      get("recovery-settings"),
-      get("replay-capabilities").catch(()=>null),
-    ]).then((results) => {
-      if (controller.signal.aborted) return;
-      const [d, ingress, logs, overview, recovery, replay] = results.map((x) =>
-        x.status === "fulfilled" ? x.value : null,
-      );
-      const sources = (
-        Array.isArray(ingress?.sources) ? ingress.sources : []
-      ).map((src) => ({
-        id: src.id,
-        name: src.name,
-        provider: providerNames[src.provider] ?? MANAGED_SOURCE_OPTIONS.find(([slug]) => slug === src.provider)?.[1] ?? src.provider,
-        ingestUrl: src.ingest_url ?? "—",
-        status: src.is_active ? "Active" : "Paused",
-        verification: "—",
-        deduplication: null,
-        accepted24h: displaySourceMetric(src.accepted_24h),
-        connectedDestinations: displaySourceMetric(src.connected_destinations),
-        routing: src.routing,
-      }));
-      const recoveryPolicy = recovery?.project === projectId ? parseDashboardRecoverySettings(recovery.policy) : null;
-      const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
-        id: ep.id,
-        name: ep.name,
-        url: ep.url,
-        status: ep.is_active ? "Active" : "Paused",
-        ...destinationObservationDisplay(ep.observation, ep.id),
-        secret: "",
-        transport: ep.transport === "http" || ep.transport === "polling" ? ep.transport : null,
-        signingProtocol: ep.transport === "polling" ? null : ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
-        lastDelivery: "—",
-        subscribedTypes: [],
-        autoReplayAvailable: ep.auto_replay_available === true,
-        autoReplay: dashboardRecoveryDisplay(recoveryPolicy, ep.id, ep.is_active === true,
-          ep.auto_replay_available === true, ep.auto_replay_enabled === true),
-      }));
-      const connections = (
-        Array.isArray(ingress?.routes) ? ingress.routes : []
-      ).map((route) => ({
-        id: route.id,
-        sourceId: route.source,
-        destinationId: route.endpoint,
-        sourceName:
-          sources.find((x) => x.id === route.source)?.name ?? route.source,
-        destinationName:
-          rows.find((x) => x.id === route.endpoint)?.name ?? route.endpoint,
-        eventFilter: route.event_pattern,
-        contractMode: "—",
-        forwarded24h: "—",
-        conditions: Array.isArray(route.conditions?.rules)
-          ? route.conditions.rules
-          : [],
-      }));
-      setSnapshot({
-        projectId,
-        loading: false,
-        sources,
-        destinations: rows,
-        connections,
-        events: (Array.isArray(logs?.results) ? logs.results : []).map((ev) =>
-          liveEventRecord(ev),
-        ),
-        eventCount: typeof logs?.count === "number" ? logs.count : null,
-        overview,
-        destinationCapabilities: d?.capabilities ?? {},
-        replayCapabilities: replay?.project === projectId ? parseReplayCapabilities(replay.capabilities) : null,
-        sourceCapabilities: ingress?.capabilities ?? {},
-        customSetupAvailable: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) && ingress.customSetupAvailable === true,
-        nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],
-        failed: results.some((x) => x.status === "rejected"),
+    if (forced) {
+      // Refresh this visible route now; another page's old reads must be checked
+      // next time it opens, without fetching all six resources on every action.
+      context.parts = Object.fromEntries(Object.entries(context.parts).map(([key, entry]) =>
+        [key, needed.includes(key) ? entry : {...entry, fetchedAt: 0}]));
+    }
+    const publish = () => setSnapshot({ scope, entries: {...context.parts} });
+    for (const section of needed) {
+      const cached = context.parts[section];
+      if (context.inflight.has(section) || (!forced && cached && Date.now() - cached.fetchedAt < softExpiryMs)) continue;
+      const request = new AbortController();
+      context.inflight.set(section, request);
+      const ownsRequest = () => runtime.current === context && !context.denied &&
+        context.inflight.get(section) === request && !request.signal.aborted;
+      void readProjectPart(section, projectId, request.signal).then(data => {
+        if (!ownsRequest()) return;
+        // A newer SSE catch-up can finish before the initial request.
+        if (section === "logs" && context.parts.logs !== cached && context.parts.logs?.fromStream) return;
+        context.parts[section] = { data, fetchedAt: Date.now(), failed: false };
+        publish();
+      }).catch(error => {
+        if (!ownsRequest()) return;
+        if (error?.status === 401) {
+          context.denied = true;
+          context.inflight.forEach(active => active.abort());
+          context.inflight.clear();
+          context.parts = {};
+          publish();
+          window.location.replace("/login");
+          return;
+        }
+        const unavailable = [403, 404, 410].includes(error?.status);
+        context.parts[section] = { data: unavailable ? null : context.parts[section]?.data ?? null,
+          fetchedAt: Date.now(), failed: true };
+        publish();
+      }).finally(() => {
+        if (context.inflight.get(section) === request) context.inflight.delete(section);
       });
-    });
-    return () => controller.abort();
-  }, [enabled, projectId, version]);
+    }
+  }, [scope, projectId, needed, version]);
+
+  const discardHistory = useCallback(() => {
+    const context = runtime.current;
+    if (!scope || !context || context.scope !== scope || context.denied) return;
+    context.inflight.get("logs")?.abort();
+    context.inflight.delete("logs");
+    context.parts.logs = { data: null, fetchedAt: Date.now(), failed: true };
+    setSnapshot({ scope, entries: {...context.parts} });
+  }, [scope]);
   const refreshEvents = useCallback(async (signal) => {
-    if (!enabled || !projectId || signal?.aborted) return;
-    const data = await liveRequest(root + "?" + new URLSearchParams({section:"logs",project:projectId}), {signal});
-    if (!Array.isArray(data?.results) || typeof data.count!=="number") throw Error("Delivery history unavailable.");
-    if (signal?.aborted) return;
-    setSnapshot(prev => prev?.projectId===projectId ? {
-      ...prev, events:data.results.map(ev=>liveEventRecord(ev)), eventCount:data.count,
-    } : prev);
-  },[enabled,projectId]);
+    const context = runtime.current;
+    if (!scope || !context || context.scope !== scope || context.denied || signal?.aborted) return;
+    const data = await liveRequest(root + "?" + new URLSearchParams({section:"logs",project:projectId}), {signal})
+      .catch(error => {
+        if (runtime.current === context && !signal?.aborted && [401, 403, 404, 410].includes(error?.status)) {
+          discardHistory();
+          if (error.status === 401) window.location.replace("/login");
+        }
+        throw error;
+      });
+    if (!Array.isArray(data?.results) || typeof data.count !== "number") throw Error("Delivery history unavailable.");
+    if (signal?.aborted || runtime.current !== context || context.denied) return;
+    context.parts.logs = { data, fetchedAt: Date.now(), fromStream: true, failed: false };
+    setSnapshot({ scope, entries: {...context.parts} });
+  }, [scope, projectId, discardHistory]);
+
+  const entries = snapshot?.scope === scope ? snapshot.entries : null;
+  const data = useMemo(() => entries ? projectResourceDisplay(projectId, entries) : noResources, [projectId, entries]);
   return {
-    ...(snapshot?.projectId === projectId
-      ? snapshot
-      : { ...noResources, loading: enabled && !!projectId }),
-    refresh,
-    refreshEvents,
+    ...data,
+    loading: Boolean(scope && needed.some(section => !entries?.[section])),
+    firstRead: Boolean(scope && primary && !entries?.[primary]),
+    missingPrimary: Boolean(scope && primary && entries?.[primary]?.failed && !entries[primary].data),
+    failed: needed.some(section => ["overview","logs","sources","destinations"].includes(section) && entries?.[section]?.failed),
+    historySettled: Boolean(entries?.logs),
+    sourcesConfirmed: Array.isArray(entries?.sources?.data?.sources),
+    refresh, refreshEvents, discardHistory,
   };
 }

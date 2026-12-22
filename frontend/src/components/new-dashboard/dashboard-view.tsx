@@ -368,12 +368,12 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                   ...item,
                   badge:
                     item.id === "projects"
-                      ? String(testing ? testing.projects.length : projects.length)
+                      ? (testing ? testing.status === "ready" : liveInventory.status === "ready")
+                        ? String(testing ? testing.projects.length : projects.length)
+                        : null
                       : !testing && item.id === "logs" && liveResources.eventCount !== null
                         ? String(liveResources.eventCount)
-                        : !testing && item.id === "sources" &&
-                            !liveResources.loading &&
-                            !liveResources.failed
+                        : !testing && item.id === "sources" && liveResources.sourcesConfirmed
                           ? String(sources.length)
                           : null,
                 })),
@@ -511,6 +511,11 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
               </div>
             ) : null)}
+          {authenticated && liveInventory.status === "ready" && liveInventory.error &&
+            <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-300">
+              Workspace information could not be refreshed.{" "}
+              <button type="button" className="underline" onClick={liveInventory.refresh}>Retry</button>
+            </p>}
                 {/* Workspace profile and team management */}
                 {activeNav === "workspace" && (!authenticated || liveInventory.status === "ready") && (
                   <WorkspaceTeamSection
@@ -598,8 +603,15 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 </div>
               )}
 
+              {live && !showNoProjectEmptyState && liveResources.firstRead &&
+                <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-400">Loading project data…</p>}
+              {live && !showNoProjectEmptyState && (liveResources.missingPrimary || (liveResources.failed && !liveResources.loading)) &&
+                <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-300">
+                  {liveResources.missingPrimary ? "Project data is temporarily unavailable." : "Some project data could not be refreshed."}{" "}
+                  <button type="button" className="underline" onClick={liveResources.refresh}>Retry</button>
+                </p>}
               <fieldset
-                className="contents"
+                className={live && (liveResources.firstRead || liveResources.missingPrimary) ? "hidden" : "contents"}
                 disabled={
                   live &&
                   ![
