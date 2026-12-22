@@ -27,13 +27,15 @@ from apps.ingress.control_api import (
     SourceInput,
     shopify_ingest_origin,
 )
-from apps.ingress.models import ReferenceBinding
+from apps.ingress.models import IncomingSource, ReferenceBinding
 from apps.ingress.native_setup import NATIVE_SETUP_PROVIDERS
 from apps.ingress.route_lifecycle import (
     IncomingRouteLifecycleCollectionView,
     IncomingRouteLifecycleDetailView,
+    RouteLifecycleEditInput,
 )
 from apps.ingress.source_lifecycle import IncomingSourceLifecycleView
+from apps.ingress.source_volume import source_volume_24h
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Endpoint
 from apps.webhooks.serializers import (
@@ -139,7 +141,12 @@ class ProjectKeyRoutesView(ProjectResourceMixin, IncomingRouteLifecycleCollectio
 
 
 class ProjectKeyRouteView(ProjectResourceMixin, IncomingRouteLifecycleDetailView):
-    pass
+    @extend_schema(request=RouteLifecycleEditInput, responses={200: dict, 202: dict})
+    def patch(self, request, project_id, route_id):
+        response = super().patch(request, project_id, route_id)
+        if response.status_code < 400 and not key_allows_scope(request.auth.scopes, "routes:read"):
+            response.data.pop("route", None)
+        return response
 
 
 class ProjectKeyBindingsView(ProjectResourceMixin, IncomingBindingsView):
@@ -254,3 +261,21 @@ class ProjectKeyResourceCapabilityView(APIView):
                 **({"X-Hookstride-Scoped-Resource-Keys": "whrks-v3"} if ready else {}),
             },
         )
+
+
+class ProjectKeySourceMetricsView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
+    @extend_schema(responses={200: dict})
+    def get(self, request, project_id):
+        project = resource_project(request, project_id)
+        sources = list(IncomingSource.objects.filter(project=project).only(
+            "pk", "provider", "go_managed", "project_id",
+        ))
+        end = timezone.now()
+        volume = source_volume_24h(project, sources, window_end=end)
+        return Response({
+            "window": "24h", "as_of": end,
+            "sources": [
+                {"id": str(source.pk), "accepted": volume.get(str(source.pk))}
+                for source in sources
+            ],
+        })

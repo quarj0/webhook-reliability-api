@@ -58,6 +58,10 @@ urlpatterns = [
         name="project-key-alerts",
     ),
     path(
+        "<uuid:project_id>/source-metrics/",
+        views.ProjectKeySourceMetricsView.as_view(), name="project-key-source-metrics",
+    ),
+    path(
         "<uuid:project_id>/usage/",
         views.ProjectKeyUsageView.as_view(),
         name="project-key-usage",

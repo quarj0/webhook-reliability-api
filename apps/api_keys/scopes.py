@@ -5,8 +5,8 @@ from rest_framework.exceptions import PermissionDenied
 SCOPE_CATALOG_VERSION = 2
 SCOPE_DESCRIPTIONS = {
     "events:write": "Submit outgoing events and fan-out deliveries.",
-    "events:read": "Read event and inbound-message history.",
-    "events:replay": "Replay or redispatch eligible events.",
+    "events:read": "Read event and delivery history.",
+    "events:replay": "Replay eligible events.",
     "destinations:read": "Read destination configuration.",
     "destinations:write": "Create or update destination configuration.",
     "sources:read": "Read incoming source configuration.",
@@ -60,6 +60,7 @@ DJANGO_ROUTE_SCOPES = {
     "project-key-binding": {"DELETE": "routes:write"},
     "project-key-alerts": {"GET": "alerts:read", "PUT": "alerts:write"},
     "project-key-usage": {"GET": "usage:read"},
+    "project-key-source-metrics": {"GET": "metrics:read"},
 
     "project-detail": {"GET": "usage:read"},
     "usage": {"GET": "usage:read"},

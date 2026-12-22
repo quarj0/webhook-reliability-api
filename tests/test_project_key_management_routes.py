@@ -55,6 +55,7 @@ class ProjectKeyManagementRoutesTests(TestCase):
             ("destinations", "destinations:read"), ("sources", "sources:read"),
             ("routes", "routes:read"), ("bindings", "routes:read"),
             ("alerts", "alerts:read"), ("usage", "usage:read"),
+            ("source-metrics", "metrics:read"),
         ):
             with self.subTest(resource=resource):
                 self.key("events:read")
@@ -86,7 +87,10 @@ class ProjectKeyManagementRoutesTests(TestCase):
         self.endpoint.refresh_from_db()
         self.assertEqual(self.endpoint.name, "Renamed")
         self.assertEqual(set(response.data), {"id", "updated"})
-        with patch("apps.api_keys.project_views.require_reachable_destination"):
+        with patch("apps.api_keys.project_views.require_reachable_destination"), patch(
+            "apps.webhooks.security.socket.getaddrinfo",
+            return_value=[(0, 0, 0, "", ("93.184.216.34", 443))],
+        ):
             response = self.client.post(
                 self.root + "destinations/",
                 {"name": "Created", "url": "https://example.com/hook"}, format="json",
