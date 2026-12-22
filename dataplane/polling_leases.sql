@@ -269,7 +269,8 @@ REVOKE ALL ON FUNCTION hookstride_data.polling_lease_runtime_ready(uuid) FROM PU
 CREATE OR REPLACE FUNCTION hookstride_data.polling_lease_public_ready(expected_target uuid)
 RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $function$
 BEGIN
-    IF current_database()<>'hookstride' OR session_user<>'hookstride_go_polling_runtime' THEN
+    IF current_database()<>'hookstride' OR session_user<>'hookstride_go_polling_runtime'
+        OR to_regprocedure('hookstride_data.polling_transport_schema_ready()') IS NULL THEN
         RETURN false;
     END IF;
     PERFORM hookstride_data.assert_polling_role_functions(ARRAY[

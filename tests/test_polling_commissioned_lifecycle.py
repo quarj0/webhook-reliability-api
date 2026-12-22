@@ -747,6 +747,26 @@ def test_production_polling_requires_separate_transport_receipt_and_exact_roles(
                     assert pull.execute(public, (identity,)).fetchone() == (True,)
                     assert pull.execute(public, (uuid4(),)).fetchone() == (False,)
                     assert projection.execute(publish_ready, (identity,)).fetchone() == (True,)
+                    # A partial deployment must fail closed without leaking an
+                    # undefined-function database error through scoped operations.
+                    owner.execute(
+                        "ALTER FUNCTION hookstride_data.polling_transport_schema_ready() "
+                        "RENAME TO polling_transport_schema_ready_fixture",
+                    )
+                    try:
+                        assert pull.execute(public, (identity,)).fetchone() == (False,)
+                        assert projection.execute(publish_ready, (identity,)).fetchone() == (False,)
+                        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                            manager.execute(
+                                "SELECT hookstride_data.polling_control_inventory(%s,%s)",
+                                (uuid4(), uuid4()),
+                            )
+                    finally:
+                        owner.execute(
+                            "ALTER FUNCTION hookstride_data."
+                            "polling_transport_schema_ready_fixture() "
+                            "RENAME TO polling_transport_schema_ready",
+                        )
                     with pytest.raises(psycopg.errors.InsufficientPrivilege):
                         manager.execute(public, (identity,))
                     with pytest.raises(psycopg.errors.InsufficientPrivilege):

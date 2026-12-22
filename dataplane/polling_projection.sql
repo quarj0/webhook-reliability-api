@@ -176,8 +176,15 @@ REVOKE ALL ON FUNCTION hookstride_data.publish_polling_projection(uuid,uuid,uuid
 CREATE OR REPLACE FUNCTION hookstride_data.polling_publisher_ready(expected_target uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
 BEGIN
+    IF current_database()='hookstride' THEN
+        IF to_regprocedure('hookstride_data.polling_transport_schema_ready()') IS NULL THEN
+            RETURN false;
+        END IF;
+        IF NOT hookstride_data.polling_transport_schema_ready() THEN
+            RETURN false;
+        END IF;
+    END IF;
     RETURN expected_target IS NOT NULL AND current_database() IN ('hookstride_go_staging','hookstride')
-        AND (current_database()<>'hookstride' OR hookstride_data.polling_transport_schema_ready())
         AND session_user='hookstride_go_fleet_publisher'
         AND session_user<>current_user
         AND EXISTS(SELECT FROM pg_roles WHERE rolname=session_user AND rolcanlogin
@@ -213,8 +220,15 @@ CREATE OR REPLACE FUNCTION hookstride_data.polling_project_capability(
 ) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
 DECLARE result integer;
 BEGIN
+    IF current_database()='hookstride' THEN
+        IF to_regprocedure('hookstride_data.polling_transport_schema_ready()') IS NULL THEN
+            RETURN 0;
+        END IF;
+        IF NOT hookstride_data.polling_transport_schema_ready() THEN
+            RETURN 0;
+        END IF;
+    END IF;
     IF NOT hookstride_data.polling_control_ready(expected_target)
-      OR (current_database()='hookstride' AND NOT hookstride_data.polling_transport_schema_ready())
       OR EXISTS(SELECT FROM pg_constraint WHERE conrelid='hookstride_data.destinations'::regclass
           AND conname='go_destination_http_transport_only')
       OR NOT EXISTS(SELECT FROM pg_constraint WHERE conrelid='hookstride_data.destinations'::regclass
