@@ -12,7 +12,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.controlplane.models import AccountMembership, ControlToken, UserPublicIdentity
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, UserPublicIdentity
 from apps.controlplane.serializers import UserSerializer
 from apps.webhooks.models import Account
 
@@ -30,6 +30,10 @@ class PublicAccountIdentityTests(TestCase):
         self.foreign = Account.objects.create(name="Other workspace", slug="other-public-identity")
         AccountMembership.objects.create(user=self.owner, account=self.account, role="owner")
         AccountMembership.objects.create(user=self.peer, account=self.foreign, role="owner")
+        for user in (self.owner, self.peer):
+            UserMFA.objects.create(
+                user=user, encrypted_secret="fixture-only", confirmed_at=timezone.now(),
+            )
 
     def client_for(self, user):
         _, raw = ControlToken.issue(
