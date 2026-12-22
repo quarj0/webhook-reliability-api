@@ -111,8 +111,8 @@ class ProjectKeyResourceScopeTests(SimpleTestCase):
             with self.assertRaises(PermissionDenied):
                 authentication.authenticate(request)
             request.resolver_match.view_name = "endpoint-detail"
-            _, authenticated = authentication.authenticate(request)
-            self.assertIs(authenticated, key)
+            with self.assertRaises(PermissionDenied):
+                authentication.authenticate(request)
 
     def test_allowlist_matches_existing_project_routes_and_methods(self):
         def legacy_methods(patterns):
