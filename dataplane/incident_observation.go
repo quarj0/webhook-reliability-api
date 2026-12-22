@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -79,7 +80,11 @@ func (a api) incidentObservation(w http.ResponseWriter, r *http.Request) {
 		age := result.ServedAt.Sub(result.ObservedAt).Milliseconds()
 		result.ObservationAgeMS = &age
 	}
-	writeJSON(w, http.StatusOK, result)
+	// Keep the private receipt cache policy; generic writeJSON replaces it.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 func (s postgresStore) incidentObservation(ctx context.Context, digest [32]byte, project, destination string, end time.Time, window int) (incidentObservationSnapshot, error) {
