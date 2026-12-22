@@ -88,22 +88,21 @@ class Command(BaseCommand):
                 autocommit=True,
                 connect_timeout=5,
                 **({"password": password} if password else {}),
-            ) as target:
-                with target.transaction():
-                    target.execute("SET TRANSACTION READ ONLY")
-                    if (
-                        target.info.dbname != "hookstride_go_staging"
-                        or _target_identity(target) != opts["expected_target_id"]
-                    ):
-                        raise CommandError("The staging target identity does not match.")
-                    if not checked_projection(
-                        target,
-                        workspace=project.account_id,
-                        project=project.pk,
-                        destination=endpoint.pk,
-                        generation=credential.generation,
-                    ):
-                        raise CommandError("The exact current Go projection is unavailable.")
+            ) as target, target.transaction():
+                target.execute("SET TRANSACTION READ ONLY")
+                if (
+                    target.info.dbname != "hookstride_go_staging"
+                    or _target_identity(target) != opts["expected_target_id"]
+                ):
+                    raise CommandError("The staging target identity does not match.")
+                if not checked_projection(
+                    target,
+                    workspace=project.account_id,
+                    project=project.pk,
+                    destination=endpoint.pk,
+                    generation=credential.generation,
+                ):
+                    raise CommandError("The exact current Go projection is unavailable.")
         except psycopg.Error:
             raise CommandError("The exact staging projection could not be verified.") from None
         self.stdout.write("Exact Go projection present; actual receiver TLS delivery not attested.")
