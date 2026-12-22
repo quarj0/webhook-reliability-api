@@ -33,6 +33,7 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   await page.route('**/api/dashboard/live**',r=>{
     const section=new URL(r.request().url()).searchParams.get('section');
     if(section==='logs'){logs++;return r.fulfill({json:{results:[row()],count:1,page:1,hasNext:false}});}
+    if(section==='event-detail')return r.fulfill({json:{event:row(),endpoint_url:'https://receiver.example.invalid',payload_json:'{"fixture":"private"}',attempts:[]}});
     if(section==='destinations')return r.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
     if(section==='sources')return r.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:100}},metrics:null}});
@@ -85,6 +86,18 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   await expect(page.getByText('invoice.paid.v4',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
   await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
+  // Revocation must remove a previously loaded drawer as well as the list.
+  await page.getByRole('button',{name:'Resume',exact:true}).click();
+  activeIndex++;
+  await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
+  await emit(activeIndex,'ready');
+  await expect(page.getByText('Live updates active',{exact:true})).toBeVisible();
+  await page.getByText(event,{exact:true}).click();
+  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toBeVisible();
+  await emit(activeIndex,'denied');
+  await expect.poll(async()=>(await streams())[activeIndex].closed).toBe(true);
+  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toHaveCount(0);
+  await expect(page.getByText(event,{exact:true})).toHaveCount(0);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
 });

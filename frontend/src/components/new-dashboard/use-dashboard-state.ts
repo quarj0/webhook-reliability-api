@@ -331,10 +331,26 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   }:null;
   const events = live ? useServerHistory ? (unsupportedSearch||liveResources.historyDenied?[]:matchedHistory?.events??[]) : liveResources.events : previewEvents;
 
-  const [selectedEventId, setSelectedEventId] = useState(null);
-  const [liveEventDetail, setLiveEventDetail] = useState(null);
+  // Bind a selected drawer and its retained payload to the same authenticated
+  // actor/role, project and mode as the list. SSE denial invalidates both
+  // immediately, even if a detail request is still in flight.
+  const detailScope=live
+    ? resourceIdentity&&activeProjectId&&!liveResources.historyDenied?JSON.stringify([resourceIdentity,activeProjectId]):""
+    : "preview:"+scope;
+  const [selectedDelivery,setSelectedDelivery]=useState(null);
+  const selectedEventId=detailScope&&selectedDelivery?.scope===detailScope?selectedDelivery.id:null;
+  const setSelectedEventId=(id)=>setSelectedDelivery(detailScope&&id?{scope:detailScope,id}:null);
+  const [storedEventDetail, setLiveEventDetail] = useState(null);
+  const liveEventDetail=live&&detailScope&&storedEventDetail?.scope===detailScope&&
+    storedEventDetail?.id===selectedEventId?storedEventDetail:null;
+  useEffect(()=>{
+    setSelectedDelivery(prior=>prior?.scope===detailScope?prior:null);
+  },[detailScope]);
   useEffect(() => {
-    if (!live || !activeProjectId || !selectedEventId) return;
+    if (!live || !detailScope || !activeProjectId || !selectedEventId) {
+      setLiveEventDetail(null);
+      return;
+    }
     const controller = new AbortController();
     liveRequest(
       "/api/dashboard/live?" +
@@ -348,6 +364,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
       .then((data) => {
         if (!controller.signal.aborted && data?.event?.id === selectedEventId)
           setLiveEventDetail({
+            scope: detailScope,
             project: activeProjectId,
             id: selectedEventId,
             record: liveEventRecord(data.event, data),
@@ -357,7 +374,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
         if (!controller.signal.aborted) setLiveEventDetail(null);
       });
     return () => controller.abort();
-  }, [live, activeProjectId, selectedEventId]);
+  }, [live, detailScope, activeProjectId, selectedEventId]);
 
   // Inbound Sources High-Scale Filtering, View Mode & Pagination
   const [sourceQuery, setSourceQuery] = useState("");
