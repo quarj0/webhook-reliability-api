@@ -120,5 +120,5 @@ LEFT JOIN LATERAL (
 )
 SELECT (SELECT count(*) FROM (
            SELECT 1 FROM matching LIMIT CASE WHEN $13::boolean THEN $11::bigint + 1 END
-       ) counted), COALESCE(results.items, '[]'::jsonb)
+       ) counted), COALESCE(results.items, '[]'::jsonb), statement_timestamp()
 FROM authorized CROSS JOIN results;

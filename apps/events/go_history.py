@@ -307,13 +307,13 @@ def event_page(request, project, page_size):
             or len(events) > page_size
         ):
             raise GoHistoryUnavailable
-        return count, events
+        return count, events, data.get("observed_at")
 
-    count, events = read_page(offset)
+    count, events, observed = read_page(offset)
     if raw_page == "last" and count > page_size:
         page = (count - 1) // page_size + 1
         offset = (page - 1) * page_size
-        count, events = read_page(offset)
+        count, events, observed = read_page(offset)
     if page > 1 and offset >= count:
         raise NotFound("Invalid page.")
     endpoints = _destinations(project, events)
@@ -325,7 +325,12 @@ def event_page(request, project, page_size):
         if page > 2
         else None
     )
+    try:
+        freshness = observation_serving(observed)
+    except (TypeError, ValueError, OverflowError):
+        raise GoHistoryUnavailable from None
     return {
+        **freshness,
         "count": count,
         "next": replace_query_param(current, "page", page + 1)
         if offset + page_size < count
@@ -340,7 +345,12 @@ def event_detail(project, event_id):
     if event.get("id") != str(event_id):
         raise GoHistoryUnavailable
     endpoint = _destinations(project, [event]).get(event["endpoint"])
-    return _event_detail(event, endpoint, _inbound_sources(project, [event]))
+    record = _event_detail(event, endpoint, _inbound_sources(project, [event]))
+    try:
+        record.update(observation_serving(event.get("observed_at")))
+    except (TypeError, ValueError, OverflowError):
+        raise GoHistoryUnavailable from None
+    return record
 
 
 def support_delivery_evidence(project, event_id=None):

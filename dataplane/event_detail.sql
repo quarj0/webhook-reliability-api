@@ -20,6 +20,7 @@ WITH authorized AS (
 ), detail AS (
 SELECT e.id, e.created_at, jsonb_build_object(
     'id', e.id,
+    'observed_at', statement_timestamp(),
     'endpoint', e.destination_id, 'source_id', e.source_id,
     'event_type', e.event_type,
     'status', CASE WHEN e.status='held_for_credits' AND e.credit_hold_expires_at<=clock_timestamp() THEN 'expired_for_credits' ELSE e.status END,

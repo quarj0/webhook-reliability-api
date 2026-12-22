@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -34,6 +35,8 @@ func (a api) lookup(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	// Preserve the raw JSON record (including its database observation time).
+	w.Header().Set("X-Hookstride-Served-At", time.Now().UTC().Format(time.RFC3339Nano))
 	writeJSON(w, http.StatusOK, record)
 }
 

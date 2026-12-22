@@ -164,6 +164,8 @@ class ConsoleResourcesTests(TestCase):
         listed = self.client.get(self.path("events/"))
         self.assertEqual(listed.status_code, 200, listed.data)
         self.assertEqual(listed.data["count"], 1)
+        self.assertGreaterEqual(listed.data["served_at"], listed.data["observed_at"])
+        self.assertGreaterEqual(listed.data["observation_age_ms"], 0)
         self.assertEqual(listed.data["results"][0]["event_type"], "booking.confirmed")
         self.assertNotIn("payload", listed.data["results"][0])
         self.assertEqual(
@@ -174,6 +176,8 @@ class ConsoleResourcesTests(TestCase):
         )
         detail = self.client.get(self.path(f"events/{self.event.pk}/"))
         self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertGreaterEqual(detail.data["served_at"], detail.data["observed_at"])
+        self.assertGreaterEqual(detail.data["observation_age_ms"], 0)
         self.assertEqual(detail.data["payload"]["booking_id"], "B-001")
         self.assertEqual(len(detail.data["attempts"]), 1)
         self.assertEqual(
@@ -186,6 +190,41 @@ class ConsoleResourcesTests(TestCase):
         self.assertEqual(stats.status_code, 200, stats.data)
         self.assertEqual(stats.data["events"]["total"], 1)
         self.assertEqual(stats.data["events"]["failed"], 1)
+
+    def test_go_inspector_observation_preserves_stale_timestamp_and_unknown_legacy(self):
+        observed = timezone.now() - timedelta(seconds=2)
+        event = {
+            "id": str(self.event.pk), "endpoint": str(self.endpoint.pk),
+            "replayed_from": None, "event_type": "booking.confirmed",
+            "status": "failed", "attempt_count": 1, "next_attempt_at": None,
+            "created_at": observed.isoformat(), "delivered_at": None,
+            "transport": "http", "payload": {}, "attempts": [],
+            "observed_at": observed.isoformat(),
+        }
+        page = {"count": 1, "results": [event], "observed_at": observed.isoformat()}
+        with (
+            patch("apps.events.go_history.uses_go_history", return_value=True),
+            patch("apps.events.go_history._read", side_effect=lambda *args, **kw:
+                  event if kw.get("event") else page),
+        ):
+            for path in (self.path("events/"), self.path(f"events/{self.event.pk}/")):
+                result = self.client.get(path)
+                self.assertEqual(result.status_code, 200, result.data)
+                self.assertEqual(result.data["observed_at"], observed.isoformat())
+                self.assertGreaterEqual(result.data["observation_age_ms"], 2000)
+            del page["observed_at"]
+            del event["observed_at"]
+            for path in (self.path("events/"), self.path(f"events/{self.event.pk}/")):
+                result = self.client.get(path)
+                self.assertEqual(result.status_code, 200, result.data)
+                self.assertIsNone(result.data["observed_at"])
+                self.assertIsNone(result.data["observation_age_ms"])
+                self.assertIsNotNone(result.data["served_at"])
+            self.assertEqual(
+                self.client.get(
+                    self.path("events/", project=self.private_project.pk),
+                ).status_code, 404,
+            )
 
     @patch("apps.events.api_views.deliver_event.delay")
     def test_replay_requires_developer_and_stays_in_project(self, task):

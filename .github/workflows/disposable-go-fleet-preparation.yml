@@ -16,6 +16,8 @@ on:
       - apps/controlplane/go_inbound_sync.py
       - apps/events/history_revision.py
       - apps/events/observation.py
+      - apps/events/api_views.py
+      - tests/test_console_resources.py
       - apps/events/throughput.py
       - apps/events/go_history.py
       - apps/webhooks/metrics.py
@@ -240,13 +242,15 @@ jobs:
             tests/test_control_delivery_window_metrics.py tests/test_dashboard_delivery_throughput.py \
             tests/test_dashboard_destination_observability.py tests/test_delivery_window_metrics.py \
             tests/test_destination_management_api.py::DestinationManagementAPITests::test_recovery_health_is_project_scoped_and_pause_takes_precedence \
-            tests/test_destination_management_api.py::DestinationManagementAPITests::test_recovery_health_rejects_inconsistent_or_malformed_observations
+            tests/test_destination_management_api.py::DestinationManagementAPITests::test_recovery_health_rejects_inconsistent_or_malformed_observations \
+            tests/test_console_resources.py::ConsoleResourcesTests::test_events_are_filtered_scoped_paginated_and_detail_has_attempts \
+            tests/test_console_resources.py::ConsoleResourcesTests::test_go_inspector_observation_preserves_stale_timestamp_and_unknown_legacy
           uv run python - <<'PYTEST'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "observation-freshness.xml").findall(".//testcase")
-          assert len(cases) == 25 and all(len(case) == 0 for case in cases), "Observation freshness fixtures did not pass"
+          assert len(cases) == 27 and all(len(case) == 0 for case in cases), "Observation freshness fixtures did not pass"
           PYTEST
       - name: Verify project delivery security posture and Testing isolation on PostgreSQL
         env:

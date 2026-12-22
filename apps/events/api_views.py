@@ -8,6 +8,7 @@ from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -21,6 +22,7 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.events import go_dashboard_replay, go_history
+from apps.events.observation import observation_serving
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from apps.webhooks.models import DeliveryAttempt, Event
 from apps.webhooks.serializers import (
@@ -160,11 +162,14 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
         if go_history.uses_go_history(project):
             page_size = paginator.get_page_size(request)
             return Response(go_history.event_page(request, project, page_size))
+        observed = timezone.now()
         queryset = _filtered_events(request, project)
         page = paginator.paginate_queryset(queryset, request, view=self)
-        return paginator.get_paginated_response(
+        response = paginator.get_paginated_response(
             SafeEventListSerializer(page, many=True).data
         )
+        response.data.update(observation_serving(observed))
+        return response
 
 
 class ProjectEventDetailView(ControlPlaneAuthenticatedView):
@@ -173,6 +178,7 @@ class ProjectEventDetailView(ControlPlaneAuthenticatedView):
         project, _ = get_project_membership(request.user, project_id)
         if go_history.uses_go_history(project):
             return Response(go_history.event_detail(project, event_id))
+        observed = timezone.now()
         event = get_object_or_404(
             Event.objects.select_related(
                 "endpoint",
@@ -181,7 +187,9 @@ class ProjectEventDetailView(ControlPlaneAuthenticatedView):
             pk=event_id,
             endpoint__project=project,
         )
-        return Response(SafeEventDetailSerializer(event).data)
+        record = SafeEventDetailSerializer(event).data
+        record.update(observation_serving(observed))
+        return Response(record)
 
 
 def _csv_safe(value):
