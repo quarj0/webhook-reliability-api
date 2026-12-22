@@ -57,6 +57,9 @@ services:
       # Enable only after fleet admission, quota and delivery authority are commissioned.
       HOOKSTRIDE_GO_FLEET_TARGET_ID: "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}"
       HOOKSTRIDE_GO_ALLOW_IDLE_WORKER: "1"
+      # Port 8092 is for signed Studio commands only. Never publish it or point Traefik at it.
+      HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR: "${HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR:-}"
+      HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS: "${HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS:-}"
       HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
     labels:
       traefik.enable: "true"
