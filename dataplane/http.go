@@ -49,6 +49,7 @@ type api struct {
 
 func (a api) routes() http.Handler {
 	mux := http.NewServeMux()
+	a.registerPrivateHistoryV2(mux)
 	health := runtimeHealth()
 	if len(a.sources) > 0 || a.managedSources != nil {
 		receive := bounded(make(chan struct{}, 8), a.receiveInbound)
@@ -101,6 +102,8 @@ func (a api) routes() http.Handler {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+		mux.HandleFunc("GET "+privateDestinationToolsV2Base+"payload-preview/{$}", privateDestinationToolsV2(preview))
+		mux.HandleFunc("POST "+privateDestinationToolsV2Base+"payload-preview/{$}", privateDestinationToolsV2(preview))
 		if a.managedSources != nil {
 			mux.HandleFunc("POST /api/v1/inbound-sources/{source}/routing-preview/{$}",
 				bounded(make(chan struct{}, 2), a.inboundRoutingPreview))
@@ -109,9 +112,7 @@ func (a api) routes() http.Handler {
 	// Distinct private routes only. Do not register with projectRoute, which
 	// creates public aliases and accepts ordinary customer API credentials.
 	if a.dashboardReplayAuthorization != nil && a.admission != nil {
-		mux.HandleFunc("GET /api/v1/dashboard/replay-capability/{$}", bounded(make(chan struct{}, 2), a.dashboardReplayCapability))
-		mux.HandleFunc("POST /api/v1/dashboard/replay/{$}", bounded(make(chan struct{}, 4), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, false) }))
-		mux.HandleFunc("POST /api/v1/dashboard/bulk-replay/{$}", bounded(make(chan struct{}, 2), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, true) }))
+		a.registerDashboardReplayRoutes(mux)
 	}
 	if a.inboundVolumeReader != nil {
 		mux.HandleFunc("GET /api/v1/inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))

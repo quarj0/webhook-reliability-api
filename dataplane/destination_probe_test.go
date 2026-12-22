@@ -34,12 +34,15 @@ func TestDestinationProbeRequiresTheConfiguredProjectAndKey(t *testing.T) {
 		{project, "whdr_" + strings.Repeat("b", 64), 401},
 		{project, token, 200},
 	} {
-		request := httptest.NewRequest(http.MethodPost, "/api/v1/destination-probes/",
+		request := httptest.NewRequest(http.MethodPost, privateDestinationToolsV2Base+"reachability/",
 			strings.NewReader(`{"url":"https://example.com/receiver"}`))
 		request.Header.Set("Authorization", "Bearer "+item.bearer)
 		request.Header.Set("X-Hookstride-Project", item.project)
 		result := httptest.NewRecorder()
 		handler.ServeHTTP(result, request)
+		if result.Header().Get(privateDestinationToolsV2Marker) != "1" {
+			t.Fatal("missing private probe marker")
+		}
 		if result.Code != item.status {
 			t.Fatalf("unexpected HTTP %d, want %d", result.Code, item.status)
 		}
@@ -130,18 +133,38 @@ func TestDelegatedDestinationProbeCredentialAndTransportBoundary(t *testing.T) {
 		{"/go/api/v1/destination-probes/delegated/", service, other, 404},
 		{"/api/v1/destination-probes/delegated/", service, pilot, 200},
 		{"/api/v1/destination-probes/delegated/", service, other, 200},
+		{privateDestinationToolsV2Base + "reachability/delegated/", pilotKey, pilot, 401},
+		{privateDestinationToolsV2Base + "reachability/delegated/", service, "", 401},
+		{privateDestinationToolsV2Base + "reachability/", service, pilot, 401},
+		{"/go" + privateDestinationToolsV2Base + "reachability/delegated/", service, other, 404},
+		{privateDestinationToolsV2Base + "reachability/delegated/", service, pilot, 200},
+		{privateDestinationToolsV2Base + "reachability/delegated/", service, other, 200},
 	} {
 		req := httptest.NewRequest(http.MethodPost, item.path, strings.NewReader(`{"url":"https://example.com/receiver"}`))
 		req.Header.Set("Authorization", "Bearer "+item.key)
 		req.Header.Set("X-Hookstride-Project", item.project)
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)
+		if (res.Header().Get(privateDestinationToolsV2Marker) == "1") != strings.HasPrefix(item.path, privateDestinationToolsV2Base) {
+			t.Fatal("wrong probe marker")
+		}
 		if res.Code != item.status || (res.Code == 200 && !strings.Contains(res.Body.String(), `"reachable":false`)) {
 			t.Fatalf("unexpected response: %d %s", res.Code, res.Body.String())
 		}
 	}
-	if requests != 2 {
-		t.Fatalf("expected two HEADs without redirects, got %d", requests)
+	for _, header := range []string{"Authorization", "X-Hookstride-Project"} {
+		req := httptest.NewRequest(http.MethodPost, privateDestinationToolsV2Base+"reachability/delegated/", strings.NewReader(`{"url":"https://example.com/receiver"}`))
+		req.Header.Set("Authorization", "Bearer "+service)
+		req.Header.Set("X-Hookstride-Project", other)
+		req.Header.Add(header, req.Header.Get(header))
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != 401 {
+			t.Fatal("ambiguous delegated scope accepted")
+		}
+	}
+	if requests != 4 {
+		t.Fatalf("expected four HEADs without redirects, got %d", requests)
 	}
 }
 
@@ -176,7 +199,6 @@ func TestDestinationProbeHonorsFilteringProxyDenial(t *testing.T) {
 		t.Fatal("destination probe bypassed filtering proxy")
 	}
 }
-
 
 func TestDelegatedProbeHealthRequiresConfiguredAuthorizationAndNeverDelivers(t *testing.T) {
 	outbound := &http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
@@ -217,4 +239,3 @@ func TestDestinationProbeTransportCannotDialDestinationDirectly(t *testing.T) {
 		}
 	}
 }
-

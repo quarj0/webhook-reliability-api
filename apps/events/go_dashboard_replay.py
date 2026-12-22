@@ -110,6 +110,24 @@ def reserve_selection(project, actor, request_id, event_ids, *, bulk):
     )
 
 
+_PRIVATE_REPLAY_MARKER = "X-Hookstride-Private-Replay-V2"
+_PRIVATE_REPLAY_PATHS = {
+    "dashboard/replay-capability/": "capability/",
+    "dashboard/replay/": "single/",
+    "dashboard/bulk-replay/": "bulk/",
+}
+
+
+def _private_replay_url(path):
+    if path not in _PRIVATE_REPLAY_PATHS:
+        raise ValueError("Unknown replay operation")
+    legacy = go_api_url(path)
+    return (
+        legacy.removesuffix("/api/v1/" + path)
+        + "/internal/v2/dashboard-replay/" + _PRIVATE_REPLAY_PATHS[path]
+    )
+
+
 def _request(project, path, *, request_id=None, event_ids=None):
     if project.environment != Project.Environment.PRODUCTION or not project.django_admission_epoch:
         raise GoReplayUnavailable
@@ -124,11 +142,17 @@ def _request(project, path, *, request_id=None, event_ids=None):
         if request_id is not None:
             headers["Idempotency-Key"] = str(UUID(str(request_id)))
         with _client.stream(
-            "POST" if event_ids is not None else "GET", go_api_url(path),
+            "POST" if event_ids is not None else "GET", _private_replay_url(path),
             headers=headers,
             **({"json": {"event_ids": event_ids}} if event_ids is not None else {}),
         ) as response:
-            if response.headers.get("X-Hookstride-Data-Plane") != "go":
+            # No automatic mutating fallback, even to a legacy private route.
+            # An unmarked response could come from an old binary or proxy.
+            # Do not advertise a capability until the canonical writer exists.
+            if (
+                response.headers.get("X-Hookstride-Data-Plane") != "go"
+                or response.headers.get(_PRIVATE_REPLAY_MARKER) != "1"
+            ):
                 raise GoReplayUnavailable
             if response.status_code == 404 and event_ids is not None:
                 raise NotFound("Event not found.")
