@@ -19,6 +19,12 @@ import {
 } from "@/components/support-markdown";
 import { SupportProjectPicker } from "@/components/support-project-picker";
 import { HumanSupportThread } from "@/components/human-support-thread";
+import { HUMAN_HANDOFF_MESSAGE, explicitHumanRequest, extractHandoffContext, formatHandoffContext, handoffHref, handoffTicketId, handoffTopic, parseQueuedHandoff, stageSupportHandoff, type HandoffContext, type HandoffTopic, type QueuedHandoff } from "@/lib/support-handoff";
+
+type Handoff = { scope: string; topic: HandoffTopic; context: HandoffContext };
+type AutoHandoff = { scope: string; requestId: string; stage: "queuing" | "verify" | "retry" } |
+  { scope: string; requestId: string; stage: "queued"; receipt: QueuedHandoff };
+
 
 type Reference = { title: string; url: string };
 type HistoryItem = { conversation: string; title: string; updated_at: string };
@@ -160,6 +166,15 @@ function LiveSupportWidget() {
     if (showTicket) ticketTitleRef.current?.focus();
   }, [showTicket]);
   const [ticketError, setTicketError] = useState("");
+  const [handoff, setHandoff] = useState<Handoff | null>(null);
+  const contextualHandoff = handoff?.scope === scope ? handoff : null;
+  const [autoHandoff, setAutoHandoff] = useState<AutoHandoff | null>(null);
+  const activeAutoHandoff = autoHandoff?.scope === scope ? autoHandoff : null;
+  const handoffFlight = useRef<string | null>(null);
+  const handoffRequest = useRef<{ id: string; scope: string; conversation?: string; projectId?: string } | null>(null);
+  const activeTicketState = activeAutoHandoff?.stage === "queued" &&
+    (activeAutoHandoff.receipt.status === "open" || activeAutoHandoff.receipt.status === "in_progress");
+  const [ticketDraft, setTicketDraft] = useState("");
   const [ticketContext, setTicketContext] = useState<{ conversation: string; projectId?: string } | null>(null);
   const [inboxProbeComplete, setInboxProbeComplete] = useState(false);
   const [linkedHumanTicket, setHumanTicket] = useState<string | null>(null);
@@ -206,6 +221,7 @@ function LiveSupportWidget() {
               // Authorization or the inbox endpoint was removed; close the thread.
               setUnreadCount(null);
               setHumanTicket(null);
+              setAutoHandoff(previous => previous?.stage === "queued" ? null : previous);
             }
           }
         } catch {
@@ -291,6 +307,10 @@ function LiveSupportWidget() {
     // Invalidate history-list responses from another project before resetting UI.
     historyListVersion.current++;
     setShowHistory(false);
+    setHandoff(null);
+    setTicketDraft("");
+    setTicketContext(null);
+    setShowTicket(false);
     setHistoryItems([]);
     setHistoryError("");
     setHistoryLoading(false);
@@ -351,7 +371,8 @@ function LiveSupportWidget() {
     setOpen(true);
   }
 
-  function openHumanTicket() {
+  function openHumanTicket(offer: Handoff) {
+    setTicketDraft(formatHandoffContext(offer.context));
     setTicketReference("");
     setGuestTicket("");
     setUnsentHumanMessage("");
@@ -364,7 +385,7 @@ function LiveSupportWidget() {
 
   const openHumanComposer = useEffectEvent(() => {
     openSupport();
-    if (!showTicket && !ticketBusy) openHumanTicket();
+    setHandoff({ scope, topic: "other", context: {} });
   });
   useEffect(() => {
     const handle = () => openHumanComposer();
@@ -375,11 +396,10 @@ function LiveSupportWidget() {
   function openSuggestedAction(action: SupportAction) {
     if (action === "select_project" && savedProjectStatus === "ready")
       setShowProjectPicker(true);
-    if (action === "ticket") openHumanTicket();
   }
 
   function startNewChat() {
-    if (busy || ticketBusy || historyDeleting || savedProjectStatus !== "ready")
+    if (busy || ticketBusy || historyDeleting || handoffFlight.current || activeAutoHandoff?.stage === "retry" || savedProjectStatus !== "ready")
       return;
     resetConversation();
   }
@@ -396,6 +416,14 @@ function LiveSupportWidget() {
     setShowHistory(false);
     setConversation("");
     setMessages([]);
+    setHandoff(null);
+    // A failed response may still represent a committed ticket. Preserve the
+    // same retry identity until a canonical receipt is known.
+    if (activeAutoHandoff?.stage !== "retry" && !handoffFlight.current) {
+      setAutoHandoff(null);
+      handoffRequest.current = null;
+    }
+    setTicketDraft("");
     setQuestion("");
     setShowTicket(false);
 
@@ -499,6 +527,7 @@ function LiveSupportWidget() {
       return;
 
     const requestVersion = ++historyListVersion.current;
+    setHandoff(null);
     setShowHistory(true);
     setHistoryLoading(true);
     setHistoryError("");
@@ -573,6 +602,66 @@ function LiveSupportWidget() {
     await sendQuestion(question);
   }
 
+  async function queueHumanHandoff(requestId: string, requestScope: string) {
+    if (handoffFlight.current || liveScope.current !== requestScope) return;
+    handoffFlight.current = requestId;
+    if (handoffRequest.current?.id !== requestId || handoffRequest.current.scope !== requestScope) {
+      handoffRequest.current = { id: requestId, scope: requestScope,
+        conversation: conversation || undefined, projectId };
+    }
+    const requestContext = handoffRequest.current;
+    setAutoHandoff({ scope: requestScope, requestId, stage: "queuing" });
+    try {
+      const response = await fetch("/api/support/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: HUMAN_HANDOFF_MESSAGE, handoff_request_id: requestId,
+          ...(requestContext.conversation ? { conversation: requestContext.conversation } : {}),
+          ...(requestContext.projectId ? { project_id: requestContext.projectId } : {}),
+        }),
+      });
+      if (liveScope.current !== requestScope) return;
+      if (response.status === 401) {
+        setAutoHandoff({ scope: requestScope, requestId, stage: "verify" });
+        return;
+      }
+      if (!response.ok || !response.body) throw new Error("Queue receipt unavailable");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        while (liveScope.current === requestScope) {
+          const chunk = await reader.read();
+          if (liveScope.current !== requestScope || chunk.done) break;
+          buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n/g, "\n");
+          if (buffer.length > 65_536) break;
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+          for (const frame of frames) {
+            const message = parseEvent(frame);
+            if (message?.event !== "action") continue;
+            const receipt = parseQueuedHandoff(message.data);
+            if (receipt) {
+              setAutoHandoff({ scope: requestScope, requestId, stage: "queued", receipt });
+              // A committed receipt can open the real inbox thread; its scoped
+              // polling reflects staff assignment without claiming an agent joined.
+              setHumanTicket(receipt.ticket_id);
+              return;
+            }
+          }
+        }
+        throw new Error("Queue receipt unavailable");
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+    } catch {
+      if (liveScope.current === requestScope) setAutoHandoff({ scope: requestScope, requestId, stage: "retry" });
+    } finally {
+      if (handoffFlight.current === requestId) handoffFlight.current = null;
+    }
+  }
+
   async function sendQuestion(text: string) {
     const message = text.trim();
     if (
@@ -583,6 +672,26 @@ function LiveSupportWidget() {
     )
       return;
     const requestScope = scope;
+    const initialTopic = handoffTopic(message);
+    const offerHandoff = (topic: HandoffTopic) =>
+      setHandoff({ scope: requestScope, topic, context: extractHandoffContext(message, topic) });
+    setHandoff(null);
+    if (explicitHumanRequest(message)) {
+      setQuestion("");
+      if (!activeAutoHandoff || activeAutoHandoff.stage === "verify" || activeAutoHandoff.stage === "retry" ||
+          (activeAutoHandoff.stage === "queued" && !activeTicketState)) {
+        const attempt = activeAutoHandoff?.stage === "verify" || activeAutoHandoff?.stage === "retry" ?
+          activeAutoHandoff.requestId : crypto.randomUUID();
+        await queueHumanHandoff(attempt, requestScope);
+      }
+      return;
+    }
+    if (activeTicketState || activeAutoHandoff?.stage === "queuing") return;
+    if (initialTopic) {
+      offerHandoff(initialTopic);
+      setQuestion("");
+      return;
+    }
     const id = "pending-" + ++pendingMessageSequence.current;
     // A slow restoration response must not overwrite the new conversation.
     historyRequestVersion.current++;
@@ -610,8 +719,20 @@ function LiveSupportWidget() {
       if (!response.ok || !response.body) {
         const problem = (await response.json().catch(() => ({}))) as {
           detail?: string;
+          human_ticket_id?: string;
         };
-        if (response.status === 409 && humanSupportAvailable) setHumanTicket("");
+        if (response.status === 409 &&
+            typeof problem.human_ticket_id === "string" && handoffTicketId.test(problem.human_ticket_id)) {
+          setMessages(previous => previous.filter(item => item.id !== id && item.id !== "user-" + id));
+          if (humanSupportAvailable) {
+            setUnsentHumanMessage(message);
+            setHumanTicket(problem.human_ticket_id);
+          } else {
+            setQuestion(message);
+            toast.error("Your message hasn’t been sent. Open your support inbox once it’s available.");
+          }
+          return;
+        }
         throw new Error(problem.detail || "We couldn’t answer your question. Please try again or contact our support team.");
       }
       const reader = response.body.getReader();
@@ -663,6 +784,11 @@ function LiveSupportWidget() {
             }
           } else if (name === "action" && isSupportAction(data.kind)) {
             const action = data.kind;
+            if (action === "ticket") {
+              const topic = handoffTopic(message, true);
+              if (topic) offerHandoff(topic);
+              continue;
+            }
             setMessages((previous) =>
               previous.map((item) =>
                 item.id === id ? { ...item, action } : item,
@@ -755,7 +881,7 @@ function LiveSupportWidget() {
         body: JSON.stringify({
           ...fields,
           subject: "Support conversation",
-          category: "other",
+          category: contextualHandoff?.topic === "integration" ? "technical" : contextualHandoff?.topic ?? "other",
           description: String(fields.description ?? "").trim(),
           ...(inboxRequested ? { inbox_version: 1 } : {}),
           ...(!inboxRequested && !attachment?.projectId && replyEmail ? { guest_portal: true } : {}),
@@ -797,14 +923,6 @@ function LiveSupportWidget() {
 
   const supportActions = (
     <div className="hs-support-quick-actions" role="group" aria-label="More support options">
-      <button
-        type="button"
-        className="hs-support-escalate"
-        disabled={ticketBusy || historyDeleting}
-        onClick={openHumanTicket}
-      >
-        Talk to a human
-      </button>
       {humanSupportAvailable && (
         <button
           type="button"
@@ -863,7 +981,7 @@ function LiveSupportWidget() {
                     type="button"
                     className="hs-support-new-chat"
                     onClick={startNewChat}
-                    disabled={busy || ticketBusy || historyDeleting}
+                    disabled={busy || ticketBusy || historyDeleting || activeAutoHandoff?.stage === "retry" || activeAutoHandoff?.stage === "queuing"}
                     aria-label="New chat"
                     title="Start a new conversation"
                   >
@@ -901,7 +1019,20 @@ function LiveSupportWidget() {
               key={humanTicket}
               initialTicket={humanTicket}
               initialDraft={humanTicket ? unsentHumanMessage : ""}
-              onBack={() => { setUnsentHumanMessage(""); setHumanTicket(null); }}
+              canReturn={!activeTicketState || activeAutoHandoff?.stage !== "queued" || activeAutoHandoff.receipt.ticket_id !== humanTicket}
+              onStatus={({ id, status, assigned }) => {
+                if (status !== "open" && status !== "in_progress" && status !== "resolved" && status !== "closed") return;
+                setAutoHandoff(previous => previous?.scope === scope && previous.stage === "queued" &&
+                  previous.receipt.ticket_id === id &&
+                  (previous.receipt.status !== status || previous.receipt.assigned !== assigned)
+                  ? { ...previous, receipt: { ...previous.receipt, status, assigned } }
+                  : previous);
+              }}
+              onBack={() => {
+                setUnsentHumanMessage("");
+                setHumanTicket(null);
+                if (activeAutoHandoff?.stage === "queued" && !activeTicketState) resetConversation();
+              }}
             />
           ) : showHistory ? (
             <div
@@ -987,7 +1118,7 @@ function LiveSupportWidget() {
                 setQuestion((current) => current || lastQuestion);
               }}
             />
-          ) : showTicket ? (
+          ) : showTicket && contextualHandoff ? (
             <div className="hs-support-ticket-view">
               <button
                 type="button"
@@ -1030,7 +1161,7 @@ function LiveSupportWidget() {
                   </p>
                   {ticketContext && (
                     <label className="hs-support-checkbox">
-                      <input type="checkbox" name="attach" defaultChecked />
+                      <input type="checkbox" name="attach" />
                       <span>Attach this conversation for the support agent to review.</span>
                     </label>
                   )}
@@ -1051,6 +1182,7 @@ function LiveSupportWidget() {
                     Your message
                     <textarea
                       name="description"
+                      defaultValue={ticketDraft}
                       minLength={15}
                       maxLength={4000}
                       rows={5}
@@ -1099,7 +1231,7 @@ function LiveSupportWidget() {
                     ) : (
                       <p>{message.content}</p>
                     )}
-                    {message.role === "assistant" && message.action && (
+                    {message.role === "assistant" && message.action === "select_project" && (
                       <div className="hs-support-quick-actions">
                         <button
                           type="button"
@@ -1113,9 +1245,7 @@ function LiveSupportWidget() {
                             historyDeleting
                           }
                         >
-                          {message.action === "select_project"
-                            ? "Choose a project →"
-                            : "Contact a person →"}
+                          Choose a project →
                         </button>
                       </div>
                     )}
@@ -1162,6 +1292,56 @@ function LiveSupportWidget() {
                       )}
                   </div>
                 ))}
+                {activeAutoHandoff && (
+                  <div className="hs-support-safety hs-support-contextual-handoff" aria-label="Human support status">
+                    {activeAutoHandoff.stage === "queuing" && <p role="status">Requesting human support…</p>}
+                    {activeAutoHandoff.stage === "verify" && (
+                      <>
+                        <p>Sign in to verify your account before we can queue a human support request.</p>
+                        <div className="hs-support-quick-actions">
+                          <Link href="/login">Sign in to verify →</Link>
+                          <Link href={handoffHref("other")} onNavigate={() => setOpen(false)}>Open support contact form →</Link>
+                        </div>
+                      </>
+                    )}
+                    {activeAutoHandoff.stage === "retry" && (
+                      <>
+                        <p>We couldn’t confirm whether your request was queued. Retrying won’t create a second ticket.</p>
+                        <button type="button" onClick={() => void queueHumanHandoff(activeAutoHandoff.requestId, activeAutoHandoff.scope)}>Retry handoff</button>
+                      </>
+                    )}
+                    {activeAutoHandoff.stage === "queued" && (
+                      <>
+                        <p role="status">{!activeTicketState
+                          ? "Ticket " + activeAutoHandoff.receipt.reference + " is " + activeAutoHandoff.receipt.status + "."
+                          : activeAutoHandoff.receipt.assigned
+                            ? "A support agent has been assigned to ticket " + activeAutoHandoff.receipt.reference + "."
+                            : "Ticket " + activeAutoHandoff.receipt.reference + " is queued for a member of our support team. No agent has joined this chat yet."}</p>
+                        {humanSupportAvailable && <button type="button"
+                          onClick={() => setHumanTicket(activeAutoHandoff.receipt.ticket_id)}>Open queued ticket</button>}
+                      </>
+                    )}
+                  </div>
+                )}
+                {contextualHandoff && (
+                  <div className="hs-support-safety hs-support-contextual-handoff" aria-label="Support ticket offer">
+                    <p>{contextualHandoff.topic === "account"
+                      ? "Our team can help you start account recovery. You’ll need to verify ownership."
+                      : contextualHandoff.topic === "integration"
+                        ? "Our team can investigate a delivery issue that’s still happening."
+                        : "You can send a message to a member of our support team."}</p>
+                    <div className="hs-support-quick-actions">
+                      <Link href={handoffHref(contextualHandoff.topic)} onNavigate={() => {
+                        stageSupportHandoff(contextualHandoff.topic, contextualHandoff.context);
+                        setOpen(false);
+                      }}>Open support ticket form →</Link>
+                      {inboxProbeComplete && <button type="button" disabled={ticketBusy || historyDeleting}
+                        onClick={() => openHumanTicket(contextualHandoff)}>
+                        Write ticket here
+                      </button>}
+                    </div>
+                  </div>
+                )}
                 <div ref={bottom} />
               </div>
               {savedProjectStatus === "loading" && (
@@ -1198,7 +1378,7 @@ function LiveSupportWidget() {
                     value={question}
                     rows={2}
                     maxLength={1200}
-                    disabled={savedProjectStatus !== "ready"}
+                    disabled={savedProjectStatus !== "ready" || activeTicketState || activeAutoHandoff?.stage === "queuing"}
                     placeholder="Ask about delivery, or say 'talk to an engineer'..."
                     onChange={(e) => setQuestion(e.target.value)}
                     onKeyDown={(e) => {
@@ -1212,6 +1392,8 @@ function LiveSupportWidget() {
                     type="submit"
                     disabled={
                       busy ||
+                      activeTicketState ||
+                      activeAutoHandoff?.stage === "queuing" ||
                       savedProjectStatus !== "ready" ||
                       question.trim().length < 1
                     }

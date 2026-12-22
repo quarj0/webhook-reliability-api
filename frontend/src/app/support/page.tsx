@@ -145,7 +145,7 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
           >
             <div className="rounded-2xl border border-zinc-800 bg-[#111114] p-6 sm:p-8 lg:col-span-7">
               <SupportContactForm
-                initialTopic={topic === "mfa-recovery" ? "account" : topic}
+                initialTopic={topic === "mfa-recovery" ? "account" : topic === "api" ? "integration" : topic}
               />
             </div>
 
