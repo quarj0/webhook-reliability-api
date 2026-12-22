@@ -274,7 +274,7 @@ export default function HowPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
 
-      <main id="main" className="min-h-screen bg-[#09090b] text-zinc-100">
+      <main id="main" className="public-lifecycle min-h-screen text-zinc-100">
         {/* Hero + Live Flow */}
         <section className="border-b border-zinc-800/80 bg-[#0c0c0f] py-14 sm:py-18">
           <div className="mx-auto max-w-6xl space-y-10 px-6">
@@ -485,7 +485,7 @@ export default function HowPage() {
               </div>
             </section>
 
-            <section id="flow" className="scroll-mt-24 space-y-5">
+            <section id="flow" className="public-lifecycle-flow scroll-mt-24 space-y-5">
               <div className="font-mono text-xs uppercase tracking-wider text-orange-400">
                 04 / Event lifecycle
               </div>
