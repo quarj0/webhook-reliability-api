@@ -568,6 +568,7 @@ export function liveEventRecord(event, detail) {
     timestamp: event.created_at,
     idempotencyKey: typeof event.idempotency_key === "string" && event.idempotency_key ? event.idempotency_key : "—",
     payload: detail?.payload_json ?? "—",
+    payloadPreview: typeof event.payload_preview === "string" ? event.payload_preview : null,
     payloadIsRaw: typeof detail?.payload_json === "string",
     headers: last?.request_headers ?? {},
     responseHeaders: last?.response_headers ?? {},

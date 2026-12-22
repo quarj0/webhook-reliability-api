@@ -457,7 +457,7 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
  const sourceId='66666666-6666-6666-6666-666666666666',destinationId='77777777-7777-7777-7777-777777777777';
  const eventId='88888888-8888-8888-8888-888888888888';
- const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:2,idempotency_key:'idem-fixture',last_http_status:200,last_receiver_response_ms:230.5,created_at:'2026-12-16T12:00:00Z'};
+ const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:2,idempotency_key:'idem-fixture',last_http_status:200,last_receiver_response_ms:230.5,payload_preview:'{"token":"[REDACTED]","type":"fixture.payment"}',created_at:'2026-12-16T12:00:00Z'};
  const writes:unknown[]=[];
  await page.route('**/api/dashboard/live**',async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -485,9 +485,14 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await expect(page.getByRole('button',{name:'Add Connection',exact:true})).toBeDisabled();
  await nav.getByRole('button',{name:/Delivery Inspector/}).click();
  await expect(page.getByText(/230.5ms/)).toBeVisible();
+ await expect(page.getByText('{"token":"[REDACTED]","type":"fixture.payment"}',{exact:true})).toBeVisible();
  const queryRequest=page.waitForRequest(req=>new URL(req.url()).searchParams.get('q')==='200');
  await page.getByRole('button',{name:'200',exact:true}).click();
  await queryRequest;
+ const exactRequest=page.waitForRequest(req=>{const u=new URL(req.url());return u.searchParams.get('http_status')==='200'&&!u.searchParams.has('q')});
+ await page.getByRole('button',{name:'Search scope'}).click();
+ await page.getByRole('option',{name:'Scope: Exact HTTP Status'}).click();
+ await exactRequest;
  await expect(page.getByText(eventId,{exact:true})).toBeVisible();
  await page.getByText(eventId,{exact:true}).click();
  await expect(page.getByText('idem-fixture',{exact:true})).toBeVisible();

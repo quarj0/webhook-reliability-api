@@ -868,7 +868,11 @@ function eventSummary(value:unknown) {
     typeof value.event_type!=="string"||!eventStates.includes(String(value.status))||!pollingProgress(value))return null;
   const keys=["id","endpoint","destination_name","replayed_from","event_type","status","attempt_count","last_error",
     "next_attempt_at","created_at","delivered_at","idempotency_key","last_http_status","last_receiver_response_ms","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at","transport","polling"];
-  return Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
+  const summary=Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
+  if (typeof value.payload_preview === "string" && value.payload_preview.length <= 321 &&
+      !["held_for_credits","expired_for_credits"].includes(String(value.status)))
+    summary.payload_preview=value.payload_preview;
+  return summary;
 }
 async function inspectorRead(token:string,projectId:string,section:string,query:URLSearchParams){
   const inventory=await read(token,"/control/v2/projects/?environment=production");

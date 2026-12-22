@@ -17,6 +17,7 @@ export interface SearchableEvent {
   eventType: string;
   source: string;
   payload: unknown;
+  payloadPreview?:string|null;
   destinationName: string;
   destinationUrl: string;
   httpCode: number;
@@ -260,8 +261,11 @@ export function SearchableLogsSection({
             label="Search scope"
             value={logSearchScope}
             onChange={setLogSearchScope}
-            options={[
-              ["all", live ? "Scope: Searchable Metadata & HTTP" : "Scope: All Log Fields"],
+            options={live ? [
+              ["all", "Scope: Metadata & HTTP"],
+              ["response", "Scope: Exact HTTP Status"],
+            ] : [
+              ["all", "Scope: All Log Fields"],
               ["id_type", "Scope: Event ID & Type"],
               ["payload", "Scope: JSON Payload"],
               ["headers", "Scope: Request Headers"],
@@ -336,6 +340,7 @@ export function SearchableLogsSection({
             ))}
           </div>
         </div>
+        {live && <p className="mt-2 text-[11px] text-zinc-500">Search retained metadata and HTTP attempts. Open events to inspect redacted payload and headers; raw-content search is unavailable.</p>}
       </div>
 
       {liveSearchState?.notice && <p role="status" className="text-xs text-zinc-400">{liveSearchState.notice}</p>}
@@ -374,7 +379,7 @@ export function SearchableLogsSection({
             </thead>
             <tbody className="divide-y divide-zinc-800/70 text-xs">
               {filteredEvents.map((ev) => {
-                const snippet = JSON.stringify(ev.payload);
+                const snippet = live ? (ev.payloadPreview ?? "Open event to view payload") : JSON.stringify(ev.payload);
                 return (
                   <tr
                     key={ev.id}

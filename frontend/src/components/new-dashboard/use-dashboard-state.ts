@@ -251,16 +251,26 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const searchParams = new URLSearchParams({section:"logs", project:activeProjectId});
   const query = logQuery.trim();
   const status = {"Delivered":"delivered","Failed / DLQ":"failed","Pending":"pending","Delivering":"delivering"}[logStatusFilter];
-  const unsupportedSearch = live && Boolean(query) && (
-    logSearchScope === "payload" || logSearchScope === "headers" ||
-    (logSearchScope === "response" && !/^[1-5]\d\d$/.test(query))
+  const responseScope=logSearchScope==="response";
+  const responseCode=responseScope && /^[1-5]\d\d$/.test(query)?Number(query):null;
+  const incompatibleHTTP=responseCode!==null && (
+    (logHttpClassFilter==="429" && responseCode!==429) ||
+    (logHttpClassFilter==="2xx" && Math.floor(responseCode/100)!==2) ||
+    (logHttpClassFilter==="5xx" && Math.floor(responseCode/100)!==5)
   );
-  if (query) searchParams.set("q", query);
+  const unsupportedSearch = live && Boolean(query) && (
+    !["all","response"].includes(logSearchScope) ||
+    (responseScope && responseCode===null) || incompatibleHTTP
+  );
+  if (responseScope && responseCode!==null) searchParams.set("http_status",String(responseCode));
+  else if (query) searchParams.set("q", query);
   if(status) searchParams.set("status",status);
   if(["api","incoming","replay"].includes(logSourceFilter))searchParams.set("origin",logSourceFilter);
   if(logDestinationFilter!=="All")searchParams.set("endpoint",logDestinationFilter);
-  if(logHttpClassFilter==="429")searchParams.set("http_status","429");
-  else if(["2xx","5xx"].includes(logHttpClassFilter))searchParams.set("http_class",logHttpClassFilter);
+  if(responseCode===null){
+    if(logHttpClassFilter==="429")searchParams.set("http_status","429");
+    else if(["2xx","5xx"].includes(logHttpClassFilter))searchParams.set("http_class",logHttpClassFilter);
+  }
   const searchKey = JSON.stringify([resourceIdentity,searchParams.toString(),logSearchScope]);
   const [savedLogPage,setSavedLogPage]=useState({key:"",page:1});
   const logPage=savedLogPage.key===searchKey?savedLogPage.page:1;
@@ -291,7 +301,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     page:logPage, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
     hasNext:useServerHistory?matchedHistory?.hasNext===true:(liveResources.eventCount??0)>liveResources.events.length,
     hasPrevious:useServerHistory&&matchedHistory?.hasPrevious===true,
-    notice:unsupportedSearch?"This content scope is not searchable safely yet. Choose event metadata or an exact HTTP status.":
+    notice:unsupportedSearch?(incompatibleHTTP?"The exact status conflicts with the HTTP filter. Adjust the filter.":responseScope?"Enter an exact HTTP status between 100 and 599.":"This content scope is not available in live history. Choose metadata or exact HTTP status."):
       useServerHistory&&!matchedHistory?"Searching retained events…":matchedHistory?.error&&useServerHistory?"Could not read retained events. Try again.":null,
   }:null;
   const events = live ? useServerHistory ? (unsupportedSearch?[]:matchedHistory?.events??[]) : liveResources.events : previewEvents;
