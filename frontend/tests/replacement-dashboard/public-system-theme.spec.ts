@@ -82,6 +82,10 @@ for (const theme of ["light", "dark"] as const) {
           const heading = page.getByRole("heading", { level: 1 }).first();
           await expect(heading, `${path} at ${width}px`).toBeVisible();
           expect((await contrast(heading)).rate, `${path}: ${theme} heading contrast at ${width}px`).toBeGreaterThanOrEqual(4.5);
+          const mastheadAction = page.locator(".public-header-cta");
+          if (await mastheadAction.count()) {
+            expect((await contrast(mastheadAction)).rate, `${path}: ${theme} masthead action contrast`).toBeGreaterThanOrEqual(4.5);
+          }
           await noViewportOverflow(page);
         }
       }
@@ -121,12 +125,16 @@ test("sign-in, signup and SSO use OS changes at 320px without a manual toggle or
     await expect(shell).toHaveCSS("background-color", "rgb(247, 246, 244)");
     await expect(shell.locator("[data-hs-theme-toggle]")).toHaveCount(0);
     expect((await contrast(field)).rate).toBeGreaterThanOrEqual(4.5);
-    expect((await contrast(field, "::placeholder")).rate).toBeGreaterThanOrEqual(4.5);
+    if (await field.getAttribute("placeholder")) {
+      expect((await contrast(field, "::placeholder")).rate, `${path} placeholder on ${await field.evaluate(node => getComputedStyle(node).backgroundColor)}`).toBeGreaterThanOrEqual(4.5);
+    }
     await noViewportOverflow(page);
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(shell).toHaveCSS("background-color", "rgb(9, 9, 11)");
     expect((await contrast(field)).rate).toBeGreaterThanOrEqual(4.5);
-    expect((await contrast(field, "::placeholder")).rate).toBeGreaterThanOrEqual(4.5);
+    if (await field.getAttribute("placeholder")) {
+      expect((await contrast(field, "::placeholder")).rate, `${path} placeholder on ${await field.evaluate(node => getComputedStyle(node).backgroundColor)}`).toBeGreaterThanOrEqual(4.5);
+    }
     await noViewportOverflow(page);
   }
   expect(await page.evaluate(() => localStorage.getItem("webhook-docs-theme"))).toBe("dark");

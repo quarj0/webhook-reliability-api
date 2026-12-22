@@ -3630,10 +3630,11 @@ button.hs-copy-icon[data-copied="true"]{color:var(--console-accent,#168777)}
 .hs-copy-row code,.hs-copy-value{min-width:0;overflow-wrap:anywhere;word-break:break-word;user-select:all}
 
 /* Native, keyboard-accessible public navigation below the desktop breakpoint. */
+.public-shell .public-header-cta { color: #172532; }
 .public-mobile-nav { position: relative; color: #f4f4f5; }
 .public-mobile-nav summary {
   display: grid; place-items: center;
-  inline-size: 42px; block-size: 42px;
+  inline-size: 44px; block-size: 44px;
   border: 1px solid #3f3f46; border-radius: 8px;
   cursor: pointer; list-style: none;
 }
@@ -3653,6 +3654,19 @@ button.hs-copy-icon[data-copied="true"]{color:var(--console-accent,#168777)}
   .public-mobile-nav nav { background: #fff; color: #172532; }
   .public-mobile-nav :is(summary, nav) { border-color: #b2aaa1; }
   .public-mobile-nav a:hover { background: #f0eeeb; }
+}
+
+/* At 320px the fixed brand and actions must fit together, even if the
+   system fallback font or tracking makes the source buttons wider. */
+@media (max-width: 639px) {
+  .public-shell .public-header-sign-in { display: none; }
+}
+@media (max-width: 359px) {
+  .public-shell .public-header-inner { gap: 8px; padding-inline: 12px; }
+  .public-shell .public-header-brand { gap: 6px; font-size: 13px; }
+  .public-shell .public-header-actions { gap: 6px; }
+  .public-shell .public-header-cta { padding-inline: 9px; font-size: 12px; white-space: nowrap; }
+  .public-shell .public-header-cta span { display: none; }
 }
 
 /* Pair the lifecycle canvas with the foreground even if legacy console

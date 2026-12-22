@@ -24,10 +24,10 @@ export function PublicShell({ children }: { children: ReactNode }) {
       <StatusAnnouncement />
 
       <header className="sticky top-0 z-40 h-16 border-b border-zinc-800/80 bg-[#09090b]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="public-header-inner mx-auto flex h-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link
             href="/"
-            className="inline-flex shrink-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-zinc-50"
+            className="public-header-brand inline-flex shrink-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-zinc-50"
             aria-label="Hookstride home"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -52,16 +52,16 @@ export function PublicShell({ children }: { children: ReactNode }) {
             ))}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <div className="public-header-actions flex shrink-0 items-center gap-2 sm:gap-3">
             <Link
               href="/login"
-              className="hidden text-sm text-zinc-300 transition-colors hover:text-zinc-50 sm:inline-flex"
+              className="public-header-sign-in hidden text-sm text-zinc-300 transition-colors hover:text-zinc-50 sm:inline-flex"
             >
               Sign in
             </Link>
             <Link
               href="/login?signup=1"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff8b65] px-3.5 py-2 text-sm font-semibold text-[#172532] transition-colors hover:bg-[#ff9b79]"
+              className="public-header-cta inline-flex items-center gap-1.5 rounded-lg bg-[#ff8b65] px-3.5 py-2 text-sm font-semibold text-[#172532] transition-colors hover:bg-[#ff9b79]"
             >
               Get started <span aria-hidden="true">→</span>
             </Link>
