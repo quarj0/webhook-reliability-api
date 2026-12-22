@@ -38,7 +38,13 @@ jobs:
           printf '%s' "$PACKAGE_READ_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
           unset PACKAGE_READ_TOKEN
           docker pull --platform "$PLATFORM" "$BASE" >/dev/null
-          test "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$BASE")" = "$SERVING_CONFIG $PLATFORM $LEGACY"
+          observed=$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$BASE")
+          printf 'Registry-derived image config/platform/revision: %q\n' "$observed"
+          if [[ "$observed" != "$SERVING_CONFIG $PLATFORM $LEGACY" ]]; then
+            docker buildx imagetools inspect --raw "$BASE" | jq -c '{mediaType, config_digest: .config.digest, manifests: [.manifests[]? | {digest, platform: .platform}]}' || true
+            echo 'BLOCKED: Registry-derived image identity differs from the reported serving Docker identity.'
+            exit 1
+          fi
       - name: Build locally and verify the exact overlay without publishing
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/historical-base-registry-read-auth
