@@ -202,6 +202,12 @@ func (a api) routes() http.Handler {
 	privateHistoryRoute("destinations/observability/{$}", bounded(make(chan struct{}, 2), a.destinationObservability))
 	privateHistoryRoute("inbound-sources/{id}/state/{$}", bounded(make(chan struct{}, 2), a.sourceState))
 	privateHistoryRoute("destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
+	if a.destinationHealthReader != nil {
+		// Disposition reads are only on the canonical dashboard history
+		// audience. The write is never mounted on any Go HTTP listener.
+		registerPrivateHistoryV2(mux, "destinations/{id}/held-events/{event}/receiver-disposition/{$}",
+			bounded(make(chan struct{}, 2), a.receiverDispositionView))
+	}
 	privateHistoryRoute("recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
 	if a.publicProjectAPI {
 		mux.HandleFunc("GET /go/health/{$}", func(w http.ResponseWriter, r *http.Request) {

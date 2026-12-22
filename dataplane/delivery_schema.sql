@@ -351,6 +351,15 @@ BEGIN
 END;
 $retry_constraints$;
 
+ALTER TABLE hookstride_data.destinations
+    ADD COLUMN IF NOT EXISTS retry_receiver_generation bigint NOT NULL DEFAULT 0
+        CHECK (retry_receiver_generation>=0);
+ALTER TABLE hookstride_data.events
+    ADD COLUMN IF NOT EXISTS retry_receiver_generation bigint CHECK (retry_receiver_generation>0),
+    ADD COLUMN IF NOT EXISTS disposition_receiver_sha256 bytea
+        CHECK (disposition_receiver_sha256 IS NULL OR octet_length(disposition_receiver_sha256)=32),
+    ADD COLUMN IF NOT EXISTS disposition_receiver_generation bigint CHECK (disposition_receiver_generation>0);
+
 CREATE OR REPLACE FUNCTION hookstride_data.capture_event_retry_snapshot()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
 AS $retry$
@@ -360,9 +369,13 @@ BEGIN
     NEW.retry_snapshot := NULL;
     NEW.retry_policy_revision := NULL;
     NEW.retry_receiver_sha256 := NULL;
+    NEW.retry_receiver_generation := NULL;
+    NEW.disposition_receiver_sha256 := NULL;
+    NEW.disposition_receiver_generation := NULL;
     NEW.terminal_reason := NULL;
     NEW.dispatch_block_reason := NULL;
-    SELECT d.retry_receiver_sha256 AS receiver, q.retry_policy AS retry, q.revision,
+    SELECT d.retry_receiver_sha256 AS receiver, d.retry_receiver_generation,
+           q.retry_policy AS retry, q.revision,
            q.handoff_epoch::text AS policy_handoff, to_jsonb(p)->>'delivery_authority_handoff_epoch' AS handoff
       INTO outbound
     FROM hookstride_data.destinations d
@@ -385,6 +398,7 @@ BEGIN
         NEW.retry_policy_revision := CASE WHEN outbound.policy_handoff=outbound.handoff
             THEN COALESCE(outbound.revision,0) ELSE 0 END;
         NEW.retry_receiver_sha256 := outbound.receiver;
+        NEW.retry_receiver_generation := NULLIF(outbound.retry_receiver_generation,0);
     END IF;
     RETURN NEW;
 END;
@@ -398,15 +412,16 @@ CREATE OR REPLACE FUNCTION hookstride_data.retain_event_retry_snapshot()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog
 AS $retry$
 BEGIN
-    IF (NEW.retry_snapshot, NEW.retry_policy_revision, NEW.retry_receiver_sha256)
-       IS DISTINCT FROM (OLD.retry_snapshot, OLD.retry_policy_revision, OLD.retry_receiver_sha256) THEN
+    IF (NEW.retry_snapshot, NEW.retry_policy_revision, NEW.retry_receiver_sha256, NEW.retry_receiver_generation)
+       IS DISTINCT FROM
+           (OLD.retry_snapshot, OLD.retry_policy_revision, OLD.retry_receiver_sha256, OLD.retry_receiver_generation) THEN
         RAISE EXCEPTION 'Accepted retry snapshot is immutable' USING ERRCODE='55000';
     END IF;
     RETURN NEW;
 END;
 $retry$;
 CREATE OR REPLACE TRIGGER event_retain_retry_snapshot
-BEFORE UPDATE OF retry_snapshot,retry_policy_revision,retry_receiver_sha256 ON hookstride_data.events
+BEFORE UPDATE OF retry_snapshot,retry_policy_revision,retry_receiver_sha256,retry_receiver_generation ON hookstride_data.events
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.retain_event_retry_snapshot();
 
 -- A previous binary must not send a row whose exact retry contract and
@@ -429,3 +444,230 @@ REVOKE ALL ON FUNCTION hookstride_data.require_retry_snapshot_worker() FROM PUBL
 CREATE OR REPLACE TRIGGER outbox_retry_snapshot_compatibility
 BEFORE UPDATE OF lease_token ON hookstride_data.delivery_outbox
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.require_retry_snapshot_worker();
+
+-- The receiver generation changes only with its actual URL fingerprint, not
+-- with a credential refresh, policy-only edit or a pause. Keep the accepted
+-- identity immutable and any explicit disposition separately auditable.
+
+
+CREATE OR REPLACE FUNCTION hookstride_data.advance_delivery_receiver_identity()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog
+AS $receiver$
+BEGIN
+    IF NEW.retry_receiver_sha256 IS DISTINCT FROM OLD.retry_receiver_sha256
+       OR (NEW.retry_receiver_sha256 IS NOT NULL AND OLD.retry_receiver_generation=0) THEN
+        NEW.retry_receiver_generation := OLD.retry_receiver_generation+1;
+    ELSE
+        NEW.retry_receiver_generation := OLD.retry_receiver_generation;
+    END IF;
+    RETURN NEW;
+END;
+$receiver$;
+CREATE OR REPLACE TRIGGER delivery_receiver_identity_revision
+BEFORE UPDATE OF retry_receiver_sha256,retry_receiver_generation ON hookstride_data.destinations
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.advance_delivery_receiver_identity();
+
+CREATE TABLE IF NOT EXISTS hookstride_data.receiver_disposition_receipts (
+    project_id uuid NOT NULL,
+    destination_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    handoff_epoch uuid NOT NULL,
+    event_id uuid NOT NULL REFERENCES hookstride_data.events(id) ON DELETE CASCADE,
+    request_id uuid NOT NULL,
+    receiver_generation bigint NOT NULL CHECK(receiver_generation>0),
+    action text NOT NULL CHECK(action IN ('retarget','discard')),
+    completed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(project_id,destination_id,event_id,request_id),
+    FOREIGN KEY(project_id,destination_id)
+        REFERENCES hookstride_data.destinations(project_id,id) ON DELETE CASCADE
+);
+REVOKE ALL ON hookstride_data.receiver_disposition_receipts FROM PUBLIC;
+
+DO $receiver_check$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid='hookstride_data.events'::regclass
+          AND conname='events_terminal_reason_check'
+          AND pg_get_constraintdef(oid) NOT LIKE '%receiver_change_discarded%'
+    ) THEN
+        ALTER TABLE hookstride_data.events DROP CONSTRAINT events_terminal_reason_check;
+        ALTER TABLE hookstride_data.events ADD CONSTRAINT events_terminal_reason_check
+            CHECK (terminal_reason IN ('permanent_receiver_response','retry_exhausted',
+                'retry_age_exhausted','egress_policy','receiver_change_discarded')) NOT VALID;
+    END IF;
+END;
+$receiver_check$;
+
+-- This is not a project credential or public Go write route. Only the same
+-- existing fleet publisher (database owner), after a locked source role and
+-- session check, may call this exact operation. Never re-create an outbox row.
+CREATE OR REPLACE FUNCTION hookstride_data.apply_receiver_disposition(
+    wanted_project uuid, wanted_workspace uuid, wanted_handoff uuid, wanted_destination uuid,
+    wanted_event uuid, wanted_request uuid, wanted_action text, wanted_generation bigint,
+    wanted_digest bytea, wanted_auth text, wanted_deadline timestamptz
+) RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog
+AS $receiver$
+DECLARE
+    existing record;
+    destination_row record;
+    job record;
+    accepted record;
+    expected_auth text;
+    frozen jsonb;
+    tries int;
+    age_seconds int;
+BEGIN
+    IF session_user::regrole::oid <> (
+        SELECT relowner FROM pg_class WHERE oid='hookstride_data.projects'::regclass
+    ) THEN
+        RAISE insufficient_privilege USING MESSAGE='Receiver disposition is publisher-only';
+    END IF;
+    IF wanted_action IS NULL OR wanted_action NOT IN ('retarget','discard')
+       OR wanted_generation IS NULL OR wanted_generation<1 OR wanted_digest IS NULL
+       OR octet_length(wanted_digest)<>32 OR wanted_auth IS NULL
+       OR wanted_auth NOT IN ('signed','bearer','api_key') THEN
+        RETURN 'conflict';
+    END IF;
+    IF NOT pg_try_advisory_xact_lock(hashtextextended(
+        'hookstride:receiver-disposition:v1:'||wanted_project::text||':'||wanted_event::text, 0
+    )) THEN
+        RETURN 'busy';
+    END IF;
+    SELECT action,receiver_generation,workspace_id,handoff_epoch INTO existing
+    FROM hookstride_data.receiver_disposition_receipts
+    WHERE (project_id,destination_id,event_id,request_id)=
+          (wanted_project,wanted_destination,wanted_event,wanted_request);
+    IF FOUND THEN
+        IF (existing.workspace_id,existing.handoff_epoch) IS DISTINCT FROM (wanted_workspace,wanted_handoff) THEN
+            RETURN 'scope_changed';
+        END IF;
+        IF existing.action=wanted_action AND existing.receiver_generation=wanted_generation THEN
+            RETURN 'applied';
+        END IF;
+        RETURN 'conflict';
+    END IF;
+    PERFORM 1 FROM hookstride_data.projects p
+    JOIN hookstride_data.workspace_intake_projects w ON w.project_id=p.id
+    WHERE p.id=wanted_project AND w.workspace_id=wanted_workspace
+      AND p.delivery_authority_handoff_epoch=wanted_handoff
+      AND p.active AND p.environment='production' AND p.config_expires_at>clock_timestamp()
+    FOR SHARE OF p;
+    IF NOT FOUND THEN RETURN 'scope_changed'; END IF;
+    SELECT active,retry_receiver_generation,retry_receiver_sha256 INTO destination_row
+    FROM hookstride_data.destinations
+    WHERE project_id=wanted_project AND id=wanted_destination AND transport='http';
+    IF NOT FOUND OR destination_row.retry_receiver_generation<>wanted_generation
+       OR destination_row.retry_receiver_sha256 IS DISTINCT FROM wanted_digest THEN
+        RETURN 'receiver_changed';
+    END IF;
+    SELECT lease_token,available_at,completed_attempts,payload_contract_snapshot INTO job
+    FROM hookstride_data.delivery_outbox
+    WHERE (event_id,scope_project,scope_destination)=(wanted_event,wanted_project,wanted_destination)
+    FOR UPDATE NOWAIT;
+    IF NOT FOUND THEN RETURN 'not_held'; END IF;
+    IF job.lease_token IS NOT NULL AND job.available_at>clock_timestamp() THEN RETURN 'busy'; END IF;
+    SELECT status,dispatch_block_reason,retry_snapshot,retry_receiver_sha256,created_at,
+           coalesce(disposition_receiver_sha256,retry_receiver_sha256) AS bound_receiver,
+           coalesce(disposition_receiver_generation,retry_receiver_generation,0) AS bound_generation
+      INTO accepted
+    FROM hookstride_data.events
+    WHERE (id,project_id,destination_id)=(wanted_event,wanted_project,wanted_destination)
+    FOR UPDATE NOWAIT;
+    IF NOT FOUND OR accepted.status NOT IN ('pending','delivering')
+       OR accepted.dispatch_block_reason IS DISTINCT FROM 'receiver_identity_changed'
+       OR accepted.retry_snapshot IS NULL OR accepted.retry_receiver_sha256 IS NULL
+       OR (accepted.bound_receiver=wanted_digest
+           AND accepted.bound_generation IN (0,wanted_generation)) THEN
+        RETURN 'not_held';
+    END IF;
+    IF wanted_deadline IS NULL OR wanted_deadline<=clock_timestamp() THEN
+        RETURN 'confirmation_expired';
+    END IF;
+    IF wanted_action='retarget' THEN
+        IF NOT destination_row.active THEN RETURN 'receiver_paused'; END IF;
+        frozen := job.payload_contract_snapshot;
+        -- Legacy jobs with no explicit frozen wire contract cannot be sent
+        -- to a different receiver. A past signature or status is not body proof.
+        IF frozen IS NULL THEN RETURN 'wire_contract_unproven'; END IF;
+        IF jsonb_typeof(frozen) IS DISTINCT FROM 'object'
+           OR NOT (frozen ? 'contract' AND frozen ? 'auth_mode') THEN
+            RETURN 'wire_contract_unproven';
+        END IF;
+        expected_auth := coalesce(nullif(frozen->>'auth_mode',''),'signed');
+        IF expected_auth<>wanted_auth THEN RETURN 'auth_contract_changed'; END IF;
+        CASE accepted.retry_snapshot->>'mode'
+            WHEN 'standard' THEN tries := 6; age_seconds := 0;
+            WHEN 'extended' THEN tries := 32; age_seconds := 604800;
+            WHEN 'custom' THEN
+                tries := (accepted.retry_snapshot->>'max_attempts')::int;
+                age_seconds := (accepted.retry_snapshot->>'max_age_seconds')::int;
+            ELSE RETURN 'wire_contract_unproven';
+        END CASE;
+        IF job.completed_attempts>=tries OR
+           (job.completed_attempts>0 AND age_seconds>0
+            AND clock_timestamp()>=accepted.created_at+make_interval(secs=>age_seconds)) THEN
+            RETURN 'retry_budget_exhausted';
+        END IF;
+        UPDATE hookstride_data.events SET
+            disposition_receiver_sha256=wanted_digest,
+            disposition_receiver_generation=wanted_generation,dispatch_block_reason=NULL,status='pending'
+        WHERE (id,project_id,destination_id)=(wanted_event,wanted_project,wanted_destination);
+        UPDATE hookstride_data.delivery_outbox SET payload_contract_snapshot=frozen,
+            lease_token=NULL,available_at=clock_timestamp()
+        WHERE (event_id,scope_project,scope_destination)=(wanted_event,wanted_project,wanted_destination);
+    ELSE
+        DELETE FROM hookstride_data.delivery_outbox
+        WHERE (event_id,scope_project,scope_destination)=(wanted_event,wanted_project,wanted_destination);
+        UPDATE hookstride_data.events SET status='failed',
+            terminal_reason='receiver_change_discarded',dispatch_block_reason=NULL
+        WHERE (id,project_id,destination_id)=(wanted_event,wanted_project,wanted_destination);
+    END IF;
+    INSERT INTO hookstride_data.receiver_disposition_receipts
+        (project_id,destination_id,workspace_id,handoff_epoch,event_id,request_id,receiver_generation,action)
+    VALUES(wanted_project,wanted_destination,wanted_workspace,wanted_handoff,
+           wanted_event,wanted_request,wanted_generation,wanted_action);
+    RETURN 'applied';
+EXCEPTION WHEN lock_not_available THEN
+    RETURN 'busy';
+END;
+$receiver$;
+REVOKE ALL ON FUNCTION hookstride_data.apply_receiver_disposition(uuid,uuid,uuid,uuid,uuid,uuid,text,bigint,bytea,text,timestamptz) FROM PUBLIC;
+
+-- The previous R3 retry binary already emitted the retry-snapshot marker,
+-- but did not understand a receiver disposition or an ABA generation change.
+CREATE OR REPLACE FUNCTION hookstride_data.require_receiver_revision_worker()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
+AS $receiver$
+BEGIN
+    IF NEW.lease_token IS NOT NULL AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
+       AND COALESCE(current_setting('hookstride.receiver_revision_contract',true),'')<>'1'
+       AND EXISTS (SELECT 1 FROM hookstride_data.events
+         WHERE (id,project_id,destination_id)=(OLD.event_id,OLD.scope_project,OLD.scope_destination)
+           AND (retry_receiver_generation IS NOT NULL OR disposition_receiver_generation IS NOT NULL)) THEN
+        RAISE EXCEPTION 'Delivery receiver revision requires a compatible worker' USING ERRCODE='55000';
+    END IF;
+    RETURN NEW;
+END;
+$receiver$;
+REVOKE ALL ON FUNCTION hookstride_data.require_receiver_revision_worker() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER outbox_receiver_revision_compatibility
+BEFORE UPDATE OF lease_token ON hookstride_data.delivery_outbox FOR EACH ROW
+EXECUTE FUNCTION hookstride_data.require_receiver_revision_worker();
+
+CREATE OR REPLACE FUNCTION hookstride_data.guard_receiver_disposition_override()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog
+AS $receiver$
+BEGIN
+    IF (NEW.disposition_receiver_sha256,NEW.disposition_receiver_generation)
+       IS DISTINCT FROM (OLD.disposition_receiver_sha256,OLD.disposition_receiver_generation)
+       AND session_user::regrole::oid <> (
+           SELECT relowner FROM pg_class WHERE oid='hookstride_data.projects'::regclass
+       ) THEN
+        RAISE insufficient_privilege USING MESSAGE='Receiver disposition is publisher-only';
+    END IF;
+    RETURN NEW;
+END;
+$receiver$;
+CREATE OR REPLACE TRIGGER event_receiver_disposition_publisher_guard
+BEFORE UPDATE OF disposition_receiver_sha256,disposition_receiver_generation ON hookstride_data.events
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_receiver_disposition_override();

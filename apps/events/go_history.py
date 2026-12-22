@@ -108,6 +108,7 @@ _private_history_fixed_paths = frozenset({
 _uuid_path = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _private_history_resource = re.compile(
     rf"(?:events/{_uuid_path}/|destinations/{_uuid_path}/health/|"
+    rf"destinations/{_uuid_path}/held-events/{_uuid_path}/receiver-disposition/|"
     rf"inbound-sources/{_uuid_path}/state/)\Z",
 )
 _old_history_version = object()

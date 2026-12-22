@@ -655,3 +655,9 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     projection,
                 )
                 cursor.fetchone()
+
+    # Delivery disposition uses this exact committed fleet source/target scope.
+    # It is not part of delivery admission, billing or ordinary configuration.
+    from apps.controlplane.go_receiver_disposition import publish_receiver_dispositions
+
+    publish_receiver_dispositions(target, workspace_id, scope, epoch)

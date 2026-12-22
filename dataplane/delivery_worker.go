@@ -234,7 +234,7 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		return deliveryResult{outcome: "failed", failureType: "auto_replay_policy_changed"}, nil
 	}
 	result.autoReplayPolicy = target.autoReplayPolicy
-	if target.payloadContract != nil || len(job.payloadContractSnapshot) != 0 {
+	if target.payloadContract != nil || len(job.payloadContractSnapshot) != 0 || job.receiverGeneration > 0 {
 		ctxSnapshot, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
 		frozen, err := w.store.freezeDeliveryContract(ctxSnapshot, job, target)
 		cancel()

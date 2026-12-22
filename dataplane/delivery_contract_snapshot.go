@@ -20,10 +20,19 @@ func (s postgresStore) freezeDeliveryContract(ctx context.Context, job deliveryJ
 	if len(job.payloadContractSnapshot) != 0 {
 		return readFrozenDeliveryContract(job.payloadContractSnapshot)
 	}
+	var candidate frozenDeliveryContract
 	if target.payloadContract == nil {
-		return frozenDeliveryContract{}, nil
+		if job.receiverGeneration == 0 {
+			return candidate, nil
+		}
+		if target.authMode != "" && target.authMode != "signed" {
+			return candidate, errDeliveryPayloadContract
+		}
+		// New receiver-bound jobs explicitly freeze the canonical default
+		// envelope too. No later disposition must infer an old wire body.
+	} else {
+		candidate = frozenDeliveryContract{Contract: target.payloadContract, AuthMode: target.authMode}
 	}
-	candidate := frozenDeliveryContract{Contract: target.payloadContract, AuthMode: target.authMode}
 	if job.attempt > 1 || job.reclaimed {
 		// A job attempted before this capability may already exist at the
 		// receiver. Never switch such a delivery to a different representation.

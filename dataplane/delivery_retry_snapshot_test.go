@@ -146,24 +146,23 @@ func TestFrozenRetrySignedReceiverChangeAndExpiryMakeNoAttempt(t *testing.T) {
 		VALUES($1::uuid,$2::uuid,$3::uuid,1,$4::jsonb)`, tenant.project, tenant.endpoints[0], epoch, customRetryFixture)
 	store := postgresStore{pool}
 	eventID = seedDelivery(t, ctx, store, tenant)
+	configuredTarget := orig
 	target := func(job deliveryJob) (deliveryTarget, error) {
 		return deliveryTarget{scope: destinationScope{project: tenant.project, destination: job.destination},
-			url: orig, secret: []byte("retry-signature-local-fixture")}, nil
+			url: configuredTarget, secret: []byte("retry-signature-local-fixture")}, nil
 	}
 	worker := deliveryWorker{store: store, target: deliveryTarget{scope: destinationScope{project: tenant.project}},
 		resolveTarget: target, client: receiver.Client(), managedDispatchPolicy: true}
-	setHash := func(value []byte) {
-		dispatchFixtureExec(t, ctx, pool, `UPDATE hookstride_data.destinations SET retry_receiver_sha256=$3
-			WHERE project_id=$1::uuid AND id=$2::uuid`, tenant.project, tenant.endpoints[0], value)
-	}
-	setHash(retryFixtureHash(receiver.URL + "/different"))
+	// A stale resolver cannot redirect accepted bytes even before the
+	// durable receiver generation reflects the edit.
+	configuredTarget = receiver.URL + "/different"
 	runClaim(t, ctx, worker, true)
 	var blocked string
 	if err := pool.QueryRow(ctx, `SELECT dispatch_block_reason FROM hookstride_data.events WHERE id=$1::uuid`,
 		eventID).Scan(&blocked); err != nil || blocked != "receiver_identity_changed" || sends.Load() != 0 {
 		t.Fatalf("changed destination was contacted or falsely classified: %q %v %d", blocked, err, sends.Load())
 	}
-	setHash(hash)
+	configuredTarget = orig
 	makeDue(t, ctx, pool, eventID)
 	runClaim(t, ctx, worker, true)
 	var until float64

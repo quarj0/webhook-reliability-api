@@ -214,7 +214,8 @@ def sync_retry_receiver_identities(cursor, project_id, handoff, identities):
            ), changed AS (
                UPDATE hookstride_data.destinations d SET retry_receiver_sha256=s.digest
                FROM scoped s WHERE d.project_id=%s AND d.id=s.id
-                 AND d.retry_receiver_sha256 IS DISTINCT FROM s.digest
+                 AND (d.retry_receiver_sha256 IS DISTINCT FROM s.digest
+                      OR d.retry_receiver_generation=0)
            )
            SELECT count(*) FROM scoped""",
         (list(ids), list(fingerprints), project_id, handoff, project_id),
