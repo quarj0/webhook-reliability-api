@@ -68,6 +68,8 @@ WITH authorized AS MATERIALIZED (
             'transport', d.transport,
             'polling', polling.progress,
             'attempt_count', COALESCE(last_attempt.attempt_number, 0),
+            'last_http_status', last_attempt.http_status,
+            'last_receiver_response_ms', last_attempt.receiver_response_us / 1000.0,
             'last_error', COALESCE(last_attempt.failure_type, ''),
             'next_attempt_at', CASE WHEN e.status = 'pending' AND o.available_at > e.created_at THEN o.available_at END,
             'created_at', e.created_at,
@@ -79,7 +81,7 @@ WITH authorized AS MATERIALIZED (
     JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
     LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
     LEFT JOIN LATERAL (
-        SELECT a.attempt_number, a.failure_type, a.outcome, a.finished_at
+        SELECT a.attempt_number, a.failure_type, a.outcome, a.finished_at, a.http_status, a.receiver_response_us
         FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
         ORDER BY a.attempt_number DESC LIMIT 1
     ) last_attempt ON true

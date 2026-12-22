@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime, time, timedelta
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
@@ -22,7 +22,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.events import go_dashboard_replay, go_history
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
-from apps.webhooks.models import Event
+from apps.webhooks.models import DeliveryAttempt, Event
 from apps.webhooks.serializers import (
     EventSerializer,
     SafeEventDetailSerializer,
@@ -40,7 +40,11 @@ class EventPagination(PageNumberPagination):
 
 def _filtered_events(request, project):
     """A single bounded filter contract shared by table, CSV and JSON export."""
-    query = Event.objects.select_related("endpoint").filter(endpoint__project=project)
+    latest = DeliveryAttempt.objects.filter(event_id=OuterRef("pk")).order_by("-attempt_number")
+    query = Event.objects.select_related("endpoint").filter(endpoint__project=project).annotate(
+        last_http=Subquery(latest.values("status_code")[:1]),
+        last_receiver=Subquery(latest.values("receiver_response_ms")[:1]),
+    )
     state = request.query_params.get("status", "")
     if state:
         if state not in Event.Status.values:

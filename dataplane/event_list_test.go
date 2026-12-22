@@ -25,8 +25,9 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 		t.Fatalf("could not claim source: %v", err)
 	}
 	notFound := 404
+	receiverResponse := int64(230500)
 	if ok, err := store.finishDelivery(ctx, *job, deliveryResult{
-		status: &notFound, outcome: "failed", failureType: "receiver_http",
+		status: &notFound, outcome: "failed", failureType: "receiver_http", receiverResponseUS: &receiverResponse,
 	}); err != nil || !ok {
 		t.Fatalf("could not record failed delivery: %v", err)
 	}
@@ -108,7 +109,8 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 	failed := readPage(owner.key, eventsPath+"?status=failed&http_status=404&from_date=2022-02-03&to_date=2022-02-03")
 	failedRows := decodeRows(failed)
 	if failed.Count != 1 || len(failedRows) != 1 || failedRows[0]["id"] != source ||
-		failedRows[0]["attempt_count"] != float64(1) || failedRows[0]["last_error"] != "receiver_http" {
+		failedRows[0]["attempt_count"] != float64(1) || failedRows[0]["last_error"] != "receiver_http" ||
+		failedRows[0]["last_http_status"] != float64(404) || failedRows[0]["last_receiver_response_ms"] != 230.5 {
 		t.Fatalf("filtered failed delivery lost its recorded attempt: %+v", failedRows)
 	}
 	replayPage := readPage(owner.key, eventsPath+"?origin=replay&q=BOOKING&endpoint="+owner.endpoints[0])
@@ -141,7 +143,7 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 	if response := request("whrk_invalid", eventsPath); response.Code != 401 {
 		t.Fatalf("invalid bearer token returned %d", response.Code)
 	}
-	for _, query := range []string{"status=ready", "endpoint=bad", "http_status=999", "to_date=wrong", "idempotency_key="+strings.Repeat("x", 256)} {
+	for _, query := range []string{"status=ready", "endpoint=bad", "http_status=999", "to_date=wrong", "idempotency_key=" + strings.Repeat("x", 256)} {
 		if response := request(owner.key, eventsPath+"?"+query); response.Code != 400 {
 			t.Fatalf("invalid filter %q returned %d", query, response.Code)
 		}

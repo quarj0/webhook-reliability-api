@@ -361,6 +361,9 @@ def event_origin(event):
 
 
 class SafeEventListSerializer(serializers.ModelSerializer):
+    idempotency_key = serializers.SerializerMethodField()
+    last_http_status = serializers.SerializerMethodField()
+    last_receiver_response_ms = serializers.SerializerMethodField()
     destination_name = serializers.CharField(source="endpoint.name", read_only=True)
     origin = serializers.SerializerMethodField()
     last_error = serializers.SerializerMethodField()
@@ -385,7 +388,25 @@ class SafeEventListSerializer(serializers.ModelSerializer):
             "api_key_name",
             "api_key_identifier",
             "client_user_agent",
+            "idempotency_key",
+            "last_http_status",
+            "last_receiver_response_ms",
         ]
+
+    def get_idempotency_key(self, obj) -> str:
+        return safe_text(obj.idempotency_key or "", limit=255)
+
+    def get_last_http_status(self, obj) -> int | None:
+        if hasattr(obj, "last_http"):
+            return obj.last_http
+        latest = max(obj.attempts.all(), key=lambda a: a.attempt_number, default=None)
+        return latest.status_code if latest else None
+
+    def get_last_receiver_response_ms(self, obj) -> float | None:
+        if hasattr(obj, "last_receiver"):
+            return obj.last_receiver
+        latest = max(obj.attempts.all(), key=lambda a: a.attempt_number, default=None)
+        return latest.receiver_response_ms if latest else None
 
     def get_origin(self, obj) -> str:
         return event_origin(obj)

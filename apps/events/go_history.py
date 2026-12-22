@@ -185,6 +185,9 @@ def _event_summary(event, endpoint):
         **({"credit_hold_expires_at": event["credit_hold_expires_at"]}
            if event.get("credit_hold_expires_at") else {}),
         "event_type": safe_text(event["event_type"], limit=160),
+        "idempotency_key": safe_text(event.get("idempotency_key") or "", limit=255),
+        "last_http_status": event.get("last_http_status"),
+        "last_receiver_response_ms": event.get("last_receiver_response_ms"),
         "destination_name": safe_text(endpoint.name, limit=120) if endpoint else "",
         "origin": (
             "incoming" if event.get("source_id") else "replay" if event["replayed_from"] else "api"
