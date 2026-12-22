@@ -540,6 +540,15 @@ const providerNames = {
   shopify: "Shopify",
 };
 const shown = (v) => (typeof v === "number" || typeof v === "string" ? v : "—");
+const observedTiming = (attempt, receiverMs) => ({
+  dnsMs: shown(attempt?.observed_dns_ms),
+  tcpMs: shown(attempt?.observed_connect_ms),
+  tlsMs: shown(attempt?.observed_tls_ms),
+  networkPath: ["direct", "egress_proxy"].includes(attempt?.observed_network_path) ? attempt.observed_network_path : null,
+  tlsPeer: ["receiver", "proxy"].includes(attempt?.observed_tls_peer) ? attempt.observed_tls_peer : null,
+  connectionReused: typeof attempt?.observed_connection_reused === "boolean" ? attempt.observed_connection_reused : null,
+  receiverMs: shown(receiverMs),
+});
 export function liveEventRecord(event, detail) {
   const ordered = [...(detail?.attempts ?? [])].sort((a,b)=>a.attempt_number-b.attempt_number);
   const attempts = ordered.map((a) => ({
@@ -548,6 +557,7 @@ export function liveEventRecord(event, detail) {
     status: shown(a.status_code),
     durationMs: shown(a.duration_ms),
     receiverMs: shown(a.receiver_response_ms),
+    timing: observedTiming(a, a.receiver_response_ms),
     note: a.error || "",
   }));
   const last = ordered.at(-1);
@@ -581,12 +591,7 @@ export function liveEventRecord(event, detail) {
     detailsAvailable: Boolean(detail),
     attempts,
     attemptCount: event.attempt_count,
-    timing: {
-      dnsMs: shown(last?.observed_dns_ms),
-      tcpMs: shown(last?.observed_connect_ms),
-      tlsMs: shown(last?.observed_tls_ms),
-      receiverMs: shown(last ? last.receiver_response_ms : event.last_receiver_response_ms),
-    },
+    timing: observedTiming(last, last ? last.receiver_response_ms : event.last_receiver_response_ms),
   };
 }
 const noResources = Object.freeze({

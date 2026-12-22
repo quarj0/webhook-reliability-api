@@ -3,6 +3,32 @@
 import { useEffect } from "react";
 import { RotateCcw, X } from "lucide-react";
 import { StatusPill } from "./ui-primitives";
+import { DashboardTimestamp } from "./dashboard-timestamp";
+
+interface InspectorTiming {
+  dnsMs: number | string; tcpMs: number | string; tlsMs: number | string; receiverMs: number | string;
+  networkPath?: "direct" | "egress_proxy" | null;
+  tlsPeer?: "receiver" | "proxy" | null;
+  connectionReused?: boolean | null;
+}
+
+const phaseTime = (value: number | string) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? `${value.toLocaleString("en-GB", {maximumFractionDigits: 3})} ms` : "Not recorded";
+
+function NetworkTimingEvidence({ timing }: { timing: InspectorTiming }) {
+  const hop = timing.networkPath === "egress_proxy" ? "proxy"
+    : timing.networkPath === "direct" ? "receiver" : "client";
+  return <div className="mt-1 space-y-1 text-[11px] text-zinc-200">
+    {timing.connectionReused === true ? <p>Reused connection</p> : <>
+      <p>DNS ({hop}): {phaseTime(timing.dnsMs)}</p>
+      <p>TCP ({hop}): {phaseTime(timing.tcpMs)}</p>
+      <p>TLS ({timing.tlsPeer ?? "client"}): {phaseTime(timing.tlsMs)}</p>
+    </>}
+    {timing.networkPath === "egress_proxy" && <p className="text-zinc-400">Receiver DNS/TCP not visible via proxy.</p>}
+    {timing.connectionReused === true && <p className="text-zinc-400">No new connection phases for this attempt.</p>}
+  </div>;
+}
 
 export interface InspectorAttempt {
   attempt: number;
@@ -11,6 +37,7 @@ export interface InspectorAttempt {
   durationMs: number | string;
   receiverMs?: number | string;
   note: string;
+  timing?: InspectorTiming;
 }
 
 export interface InspectorEvent {
@@ -19,6 +46,7 @@ export interface InspectorEvent {
   eventType: string;
   destinationName: string;
   idempotencyKey: string;
+  timestamp?: string;
   headers: Record<string, unknown>;
   responseHeaders?: Record<string, unknown>;
   signingProtocol?: string | null;
@@ -28,7 +56,7 @@ export interface InspectorEvent {
   detailsAvailable?: boolean;
   transport?: "http"|"polling"|null;
   polling?: {position:string;consumer_groups:number;polled_groups:number;acknowledged_groups:number} | null;
-  timing?: { dnsMs: number; tcpMs: number; tlsMs: number; receiverMs: number };
+  timing?: InspectorTiming;
   attempts?: InspectorAttempt[];
 }
 
@@ -62,11 +90,8 @@ export function EventInspectorDrawer({
 
   if (!selectedEvent) return null;
 
-  const timing = selectedEvent.timing || {
-    dnsMs: 0,
-    tcpMs: 0,
-    tlsMs: 0,
-    receiverMs: 0,
+  const timing: NonNullable<InspectorEvent["timing"]> = selectedEvent.timing ?? {
+    dnsMs: "—", tcpMs: "—", tlsMs: "—", receiverMs: "—",
   };
   const attempts = selectedEvent.attempts || [];
   const payloadText = selectedEvent.payloadIsRaw
@@ -93,6 +118,7 @@ export function EventInspectorDrawer({
             <p className="text-xs text-zinc-400 mt-1">
               {selectedEvent.eventType} → {selectedEvent.destinationName}
             </p>
+            {live && <p className="text-[11px] text-zinc-400 mt-1">Created: <DashboardTimestamp value={selectedEvent.timestamp}/></p>}
           </div>
           <div className="flex items-center gap-2">
             {selectedEvent.transport !== "polling" && <button
@@ -129,7 +155,7 @@ export function EventInspectorDrawer({
             <p>Source: {selectedEvent.inboundEvidence.source_name ?? selectedEvent.inboundEvidence.source_id ?? "Unavailable"}</p>
             {selectedEvent.inboundEvidence.provider && <p>Provider: {selectedEvent.inboundEvidence.provider}</p>}
             {selectedEvent.inboundEvidence.message_id && <p>Receipt: {selectedEvent.inboundEvidence.message_id}</p>}
-            {selectedEvent.inboundEvidence.received_at && <p>Received: {selectedEvent.inboundEvidence.received_at}</p>}
+            {selectedEvent.inboundEvidence.received_at && <p>Received: <DashboardTimestamp value={selectedEvent.inboundEvidence.received_at}/></p>}
             {typeof selectedEvent.inboundEvidence.route_count==="number" && <p>Routes: {selectedEvent.inboundEvidence.route_count}</p>}
           </div>}
           {selectedEvent.transport !== "polling" && <>
@@ -146,17 +172,18 @@ export function EventInspectorDrawer({
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
                 {live ? "Client DNS / TCP / TLS" : "DNS / TCP / TLS"}
               </span>
-              <span className="font-mono text-zinc-200 mt-0.5 block">
+              {live ? <NetworkTimingEvidence timing={timing}/> : <span className="font-mono text-zinc-200 mt-0.5 block">
                 {timing.dnsMs}/{timing.tcpMs}/{timing.tlsMs}ms
-              </span>
+              </span>}
             </div>
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
                 Receiver Time
               </span>
               <span className="font-mono text-zinc-200 mt-0.5 block">
-                {timing.receiverMs}ms
+                {live ? phaseTime(timing.receiverMs) : `${timing.receiverMs}ms`}
               </span>
+              {live && <p className="text-[10px] text-zinc-400 mt-1">Dispatch to response headers</p>}
             </div>
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
@@ -183,9 +210,10 @@ export function EventInspectorDrawer({
                       Attempt #{att.attempt} • HTTP {att.status}
                     </span>
                     <p className="text-zinc-400 mt-0.5">{att.note}</p>
+                    {live && att.timing && <NetworkTimingEvidence timing={att.timing}/>}
                   </div>
-                  <span className="font-mono text-[11px] text-zinc-500 shrink-0">
-                    {att.timestamp} · {live ? (typeof att.durationMs === "number" ? `Dispatch ${att.durationMs}ms` : typeof att.receiverMs === "number" ? `Receiver ${att.receiverMs}ms` : "Duration unavailable") : `${att.durationMs}ms`}
+                  <span className="font-mono text-[11px] text-zinc-400 text-right break-words">
+                    {live ? <DashboardTimestamp value={att.timestamp}/> : att.timestamp} · {live ? (typeof att.durationMs === "number" ? `Dispatch ${att.durationMs}ms` : typeof att.receiverMs === "number" ? `Receiver ${att.receiverMs}ms` : "Duration unavailable") : `${att.durationMs}ms`}
                   </span>
                 </div>
               ))}
@@ -217,7 +245,7 @@ export function EventInspectorDrawer({
             <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
               {Object.keys(selectedEvent.responseHeaders ?? {}).length ? JSON.stringify(selectedEvent.responseHeaders, null, 2) : "Safe response headers were not retained for this attempt."}
             </pre>
-            <p className="text-zinc-500">Signing indicates dispatch, not receiver-side signature verification. Reused connections and proxies may not expose all client timings.</p>
+            <p className="text-zinc-500">Signing indicates dispatch, not receiver-side signature verification. Timing phases are client observations; historical attempts may not have retained them.</p>
           </div>}
           </>}
           <div className="space-y-2">

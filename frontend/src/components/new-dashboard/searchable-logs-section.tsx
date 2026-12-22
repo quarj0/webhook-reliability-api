@@ -2,6 +2,7 @@
 
 import { Check, ChevronDown, Download, RotateCcw, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { DashboardTimestamp } from "./dashboard-timestamp";
 import { HighlightText, StatusPill } from "./ui-primitives";
 import { deliveryStreamLabel, type DeliveryStreamStatus } from "./use-delivery-stream";
 
@@ -14,6 +15,7 @@ export interface SearchableEvent {
   id: string;
   status: string;
   relativeTime: string;
+  timestamp?: string;
   eventType: string;
   source: string;
   payload: unknown;
@@ -390,6 +392,7 @@ export function SearchableLogsSection({
                       <StatusPill status={ev.status} />
                       <div className="text-[10px] font-mono text-zinc-500 mt-1">
                         {ev.relativeTime}
+                        {live && <div><DashboardTimestamp value={ev.timestamp}/></div>}
                       </div>
                     </td>
                     <td className="py-3 px-4 max-w-md">
