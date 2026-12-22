@@ -435,7 +435,9 @@ def _reconcile_verified_payment(reference):
             ) else "unverified"
         # New commercial records need an exact one-time quote-consent anchor
         # and a trusted in-window provider payment before granting anything.
-        if is_commercial_reference(reference) and not validate_settlement_authority(record, payment):
+        if is_commercial_reference(reference) and not validate_settlement_authority(
+            record, payment,
+        ):
             return "conflict"
         from apps.alerts.credits import PLAN_CODE, settle_credit_pack
         if record.plan_code == PLAN_CODE:
