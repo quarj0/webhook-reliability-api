@@ -6,10 +6,13 @@ on:
       - feature/ops-console-resilience
       - fix/ops-postgres-hosted-runner
       - fix/explicit-human-support-handoff
+      - feat/ops-fleet-aggregate-v2
     paths:
       - 'apps/operator_dashboard/**'
       - 'apps/support/**'
       - 'tests/test_operator_dashboard.py'
+      - 'tests/test_ops_fleet_aggregate.py'
+      - 'dataplane/ops_fleet_aggregate_v2_draft.sql'
       - 'tests/test_support_system.py'
       - 'tests/test_support_scope_stress.py'
       - 'tests/test_support_human_handoff.py'
@@ -67,3 +70,4 @@ jobs:
           uv run pytest -q -rs tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
             tests/test_support_human_handoff.py tests/test_support_handoff_ops.py \
             tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable'
+          uv run pytest -q -rs tests/test_ops_fleet_aggregate.py
