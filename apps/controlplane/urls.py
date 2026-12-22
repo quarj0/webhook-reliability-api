@@ -586,6 +586,11 @@ urlpatterns = [
         name="control-destination-go-test",
     ),
     path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/go-test/studio/",
+        GoDestinationTestView.as_view(studio=True),
+        name="control-destination-go-test-studio",
+    ),
+    path(
         "projects/<uuid:project_id>/mtls/inbound/",
         InboundMTLSCredentialsView.as_view(),
         name="control-inbound-mtls-credentials",

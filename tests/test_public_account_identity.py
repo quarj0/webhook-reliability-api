@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -97,3 +97,31 @@ class PublicAccountIdentityTests(TestCase):
         generated = UserPublicIdentity.for_user(later)
         self.assertEqual(generated.version, 4)
         self.assertEqual(UserPublicIdentity.for_user(later), generated)
+
+
+class PublicIdentityErasureTests(TransactionTestCase):
+    def test_legacy_parent_delete_cascades_without_new_model_collector(self):
+        user = get_user_model().objects.create_user(username="legacy-erasure@example.invalid")
+        UserPublicIdentity.for_user(user)
+        user_id = user.pk
+        # Old images do not know the new identity model. A raw parent deletion
+        # exercises the database-only FK behavior required by rollback erasure.
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("DELETE FROM auth_user WHERE id = %s", [user_id])
+        self.assertFalse(UserPublicIdentity.objects.filter(user_id=user_id).exists())
+
+    def test_current_orm_erasure_cascades(self):
+        user = get_user_model().objects.create_user(username="orm-erasure@example.invalid")
+        UserPublicIdentity.for_user(user)
+        user_id = user.pk
+        user.delete()
+        self.assertFalse(UserPublicIdentity.objects.filter(user_id=user_id).exists())
+
+    def test_postgres_does_not_allow_identifier_delete_while_parent_exists(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL deferred constraint guard")
+        user = get_user_model().objects.create_user(username="preserve-id@example.invalid")
+        identifier = UserPublicIdentity.for_user(user)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            UserPublicIdentity.objects.filter(user=user).delete()
+        self.assertEqual(UserPublicIdentity.for_user(user), identifier)

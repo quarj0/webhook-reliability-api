@@ -22,7 +22,7 @@ class UserPublicIdentity(models.Model):
     """An opaque, account-wide customer identifier distinct from the login PK."""
 
     user = models.OneToOneField(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        settings.AUTH_USER_MODEL, on_delete=models.DB_CASCADE,
         primary_key=True, related_name="public_identity",
     )
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
