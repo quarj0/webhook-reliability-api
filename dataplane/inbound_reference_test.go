@@ -7,7 +7,21 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func TestTrustedReferenceAutomaticUnlessExplicitlyDisabled(t *testing.T) {
+	for _, value := range []string{"", "  ", "1", "true", " YES ", "ON"} {
+		if !trustedReferenceAutoEnabled(value) {
+			t.Errorf("expected automatic trusted reference readiness for %q", value)
+		}
+	}
+	for _, value := range []string{"0", "false", "No", "off", "unsupported"} {
+		if trustedReferenceAutoEnabled(value) {
+			t.Errorf("expected trusted reference rollback for %q", value)
+		}
+	}
+}
 
 func TestManagedReferenceSignedExtraction(t *testing.T) {
 	const foreign = "aa111111-1111-4111-8111-111111111111"
@@ -217,4 +231,24 @@ func TestTrustedReferencePublisherExecuteOnly(t *testing.T) {
 	}
 	exec(`UPDATE hookstride_data.inbound_source_configs SET trusted_reference_mode=false WHERE id=$1`, source)
 	check(workspace, tenant.endpoints[0], binding, false)
+
+	// Test the actual startup check. An execute-only publisher is not an
+	// ingress reader; schema/column privileges must match the separate role.
+	reader, err := pgxpool.New(ctx, dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if trustedReferenceReaderReady(ctx, reader) || !trustedReferenceReaderReady(ctx, pool) {
+		t.Fatal("trusted reference reader did not enforce exact schema SELECT privileges")
+	}
+	exec("GRANT SELECT ON hookstride_data.inbound_reference_bindings TO " + quoted)
+	if trustedReferenceReaderReady(ctx, reader) {
+		t.Fatal("reader without both reference columns was advertised ready")
+	}
+	exec("GRANT SELECT(trusted_reference_mode,trusted_reference_published_epoch)" +
+		" ON hookstride_data.inbound_source_configs TO " + quoted)
+	if !trustedReferenceReaderReady(ctx, reader) {
+		t.Fatal("reader with exact reference projections was not advertised ready")
+	}
 }

@@ -183,6 +183,34 @@ def sync_inbound_sources(
     trusted_reference_inert_ids=(),
 ):
     revisions = revisions or {}
+    inert = set(trusted_reference_inert_ids)
+    live = {source_id for source_id, _ in configs}
+    references = set(trusted_reference_ids)
+    if inert & live or not (inert | references) <= revisions.keys() or not references <= live:
+        return False
+    if references:
+        cursor.execute(
+            """SELECT to_regclass('hookstride_data.inbound_reference_bindings') IS NOT NULL
+                AND to_regclass('hookstride_data.inbound_reference_tombstones') IS NOT NULL
+                AND to_regprocedure(
+                    'hookstride_data.trusted_reference_publisher_ready(uuid)'
+                ) IS NOT NULL
+                AND (SELECT count(*) = 2 FROM pg_catalog.pg_attribute
+                    WHERE attrelid=to_regclass('hookstride_data.inbound_source_configs')
+                      AND attnum>0 AND NOT attisdropped AND (
+                          (attname='trusted_reference_mode' AND atttypid='boolean'::regtype)
+                          OR (attname='trusted_reference_published_epoch'
+                              AND atttypid='uuid'::regtype)
+                      ))""",
+        )
+        if not cursor.fetchone()[0]:
+            # A Django-before-Go deployment cannot publish a reference-mode
+            # snapshot. Preserve its retired identity without skipping normal
+            # source updates or widening the retire authority.
+            configs = [(source, payload) for source, payload in configs if source not in references]
+            live -= references
+            inert |= references
+            references.clear()
     if configs:
         cursor.executemany(
             """INSERT INTO hookstride_data.inbound_source_configs
@@ -200,21 +228,15 @@ def sync_inbound_sources(
         if cursor.rowcount != len(configs):
             # A source can never be reassigned across project boundaries.
             return False
-    live = {source_id for source_id, _ in configs}
-    inert = set(trusted_reference_inert_ids)
-    if inert & live or not inert <= revisions.keys():
-        return False
-    if trusted_reference_ids:
-        if not set(trusted_reference_ids) <= live:
-            return False
+    if references:
         cursor.execute("SAVEPOINT trusted_reference_projection")
-        if not sync_trusted_reference_generation(cursor, project_id, live, trusted_reference_ids):
+        if not sync_trusted_reference_generation(cursor, project_id, live, references):
             cursor.execute("ROLLBACK TO SAVEPOINT trusted_reference_projection")
             cursor.execute(
                 """UPDATE hookstride_data.inbound_source_configs
                    SET trusted_reference_mode=false, trusted_reference_published_epoch=NULL
                    WHERE project_id=%s AND id=ANY(%s::uuid[])""",
-                (project_id, sorted(trusted_reference_ids)),
+                (project_id, sorted(references)),
             )
         cursor.execute("RELEASE SAVEPOINT trusted_reference_projection")
     paused = [(source_id, project_id, revision) for source_id, revision in revisions.items()

@@ -29,6 +29,23 @@ def reference_target():
         return None
 
 
+def reference_publication_ready():
+    """Ask the configured execute-only login for a read-only, exact target receipt."""
+    config = reference_target()
+    if config is None:
+        return False
+    dsn, target = config
+    try:
+        with psycopg.connect(dsn, connect_timeout=2, options="-c statement_timeout=1500") as db:
+            db.read_only = True
+            receipt = db.execute(
+                "SELECT hookstride_data.trusted_reference_publisher_ready(%s)", (target,),
+            ).fetchone()
+        return receipt == (True,)
+    except (psycopg.Error, ValueError):
+        return False
+
+
 def _write_reference(operation, *, workspace, project, source, destination, binding, reference):
     config = reference_target()
     if config is None:
@@ -55,6 +72,10 @@ def _write_reference(operation, *, workspace, project, source, destination, bind
 
 
 def publish_reference_binding(**scope):
+    # Emergency rollback immediately stops new publications even before the
+    # fleet refreshes already-issued source snapshots. Retirement stays open.
+    if not settings.GO_TRUSTED_REFERENCE_ROLLOUT:
+        return False
     return _write_reference("publish", **scope)
 
 

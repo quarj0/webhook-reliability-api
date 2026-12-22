@@ -9,7 +9,38 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// The feature is automatic on the canonical signed and scoped fleet. Explicit
+// false disables it for emergency rollback; unknown settings fail closed.
+func trustedReferenceAutoEnabled(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func trustedReferenceReaderReady(ctx context.Context, db *pgxpool.Pool) bool {
+	var ready bool
+	err := db.QueryRow(ctx, `
+		SELECT COALESCE(has_table_privilege(
+		    to_regclass('hookstride_data.inbound_reference_bindings')::oid, 'SELECT'
+		),false)
+		AND to_regclass('hookstride_data.inbound_reference_tombstones') IS NOT NULL
+		AND to_regprocedure('hookstride_data.trusted_reference_publisher_ready(uuid)') IS NOT NULL
+		AND (SELECT count(*) = 2 AND bool_and(has_column_privilege(attrelid,attname,'SELECT'))
+		    FROM pg_catalog.pg_attribute
+		    WHERE attrelid=to_regclass('hookstride_data.inbound_source_configs')
+		      AND attnum>0 AND NOT attisdropped AND (
+		          (attname='trusted_reference_mode' AND atttypid='boolean'::regtype)
+		          OR (attname='trusted_reference_published_epoch' AND atttypid='uuid'::regtype)
+		      ))
+	`).Scan(&ready)
+	return err == nil && ready
+}
 
 var trustedRefPath = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`)
 
