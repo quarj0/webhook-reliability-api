@@ -153,7 +153,8 @@ func TestManagedDestinationDefaultsCircuitAndSignedRetryAfter(t *testing.T) {
 		h.Write([]byte(ts + "."))
 		h.Write(body)
 		signature := r.Header.Get("X-Webhook-Signature")
-		if err != nil || ts == "" || !strings.Contains(signature, hex.EncodeToString(h.Sum(nil))) {
+		if err != nil || ts == "" || r.Header.Get("X-Webhook-Destination") != tenant.endpoints[0] ||
+			!strings.Contains(signature, hex.EncodeToString(h.Sum(nil))) {
 			t.Error("receiver did not observe canonical signed bytes")
 			w.WriteHeader(400)
 			return
@@ -167,8 +168,12 @@ func TestManagedDestinationDefaultsCircuitAndSignedRetryAfter(t *testing.T) {
 		w.WriteHeader(nextStatus)
 	}))
 	defer receiver.Close()
-	worker := deliveryWorker{store: store, target: deliveryTarget{scope: destinationScope{project: tenant.project},
-		url: receiver.URL, secret: secret}, client: receiver.Client(), managedDispatchPolicy: true}
+	worker := deliveryWorker{store: store, target: deliveryTarget{scope: destinationScope{project: tenant.project}},
+		client: receiver.Client(), managedDispatchPolicy: true,
+		resolveTarget: func(job deliveryJob) (deliveryTarget, error) {
+			return deliveryTarget{scope: destinationScope{tenant.project, job.destination},
+				url: receiver.URL, secret: secret}, nil
+		}}
 	for range circuitFailureThreshold {
 		runClaim(t, ctx, worker, true)
 	}
@@ -205,7 +210,8 @@ func TestManagedDestinationRestrictedWorkerHalfOpen(t *testing.T) {
 	}
 	epoch := dispatchFixtureAuthority(t, ctx, admin, tenant)
 	const role = "dispatch_policy_fixture_worker"
-	dispatchFixtureExec(t, ctx, admin, `CREATE ROLE dispatch_policy_fixture_worker LOGIN`)
+	const fixturePassword = "disposable-only-dispatch-worker-test"
+	dispatchFixtureExec(t, ctx, admin, `CREATE ROLE dispatch_policy_fixture_worker LOGIN PASSWORD '`+fixturePassword+`'`)
 	t.Cleanup(func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -234,13 +240,16 @@ func TestManagedDestinationRestrictedWorkerHalfOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConnConfig.User = role
+	cfg.ConnConfig.User, cfg.ConnConfig.Password = role, fixturePassword
 	cfg.ConnConfig.RuntimeParams["hookstride.delivery_epoch"] = "1"
 	worker, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer worker.Close()
+	if err := worker.Ping(ctx); err != nil {
+		t.Fatalf("restricted test connection unavailable: %v", err)
+	}
 	store := postgresStore{worker}
 	if !store.dispatchPolicyReady(ctx) {
 		t.Fatal("restricted worker rejected compatible role/schema")
