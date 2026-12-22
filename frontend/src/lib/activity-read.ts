@@ -49,13 +49,39 @@ function eventRow(v: unknown): v is DeliveryEvent {
     (v.delivered_at === null || (typeof v.delivered_at === "string" && Number.isFinite(Date.parse(v.delivered_at)))) &&
     typeof v.status === "string" && eventStates.some(state => state === v.status) && count(v.attempt_count) && validCreditHold(v) && pollingProgress(v);
 }
+// Credit hold responses are receipts, not a received payload or delivery trace.
+// This shared parser also protects the signed project history routes, whose
+// response is serialized directly; never pass through an unknown held field.
+function creditReceipt(v: DeliveryEvent): DeliveryEvent {
+  return {
+    id: v.id,
+    event_type: v.event_type,
+    destination_name: v.destination_name,
+    status: v.status,
+    created_at: v.created_at,
+    credit_hold_expires_at: v.credit_hold_expires_at,
+    endpoint: isDeliveryID(v.endpoint) ? v.endpoint : "",
+    ...(v.origin === "api" || v.origin === "incoming" || v.origin === "replay" ? { origin: v.origin } : {}),
+    transport: v.transport === "http" || v.transport === "polling" ? v.transport : null,
+    replayed_from: null,
+    api_key_name: "",
+    api_key_identifier: "",
+    client_user_agent: "",
+    delivered_at: null,
+    next_attempt_at: null,
+    last_error: "",
+    attempt_count: 0,
+  } as DeliveryEvent;
+}
+
 export function parseEventPage(v: unknown): PageResult<DeliveryEvent> | null {
   if (!object(v) || !count(v.count) || !Array.isArray(v.results) || v.results.length > 100 ||
       v.results.length > v.count || !v.results.every(eventRow) ||
       new Set(v.results.map(row => row.id)).size !== v.results.length ||
       !(v.next === null || typeof v.next === "string") ||
       !(v.previous === null || typeof v.previous === "string")) return null;
-  return { count: v.count, next: v.next, previous: v.previous, results: v.results };
+  return { count: v.count, next: v.next, previous: v.previous, results:
+    v.results.map(row => creditHoldStatus(row.status) ? creditReceipt(row) : row) };
 }
 export function parseEventDetail(v: unknown, id: string): DeliveryEventDetail | null {
   if (!eventRow(v) || v.id !== id) return null;
@@ -63,6 +89,9 @@ export function parseEventDetail(v: unknown, id: string): DeliveryEventDetail | 
   if (!Array.isArray(d.attempts) || ((v.transport==="polling" || creditHoldStatus(v.status)) && d.attempts.length>0) || !d.attempts.every(a => object(a) &&
       count(a.attempt_number) && a.attempt_number > 0 && typeof a.created_at === "string" &&
       Number.isFinite(Date.parse(a.created_at)))) return null;
+  if (creditHoldStatus(v.status)) {
+    return { ...creditReceipt(v), payload: null, endpoint_url: "", inbound: null, attempts: [] };
+  }
   return v as DeliveryEventDetail;
 }
 export async function readActivity<T>(url: string, parse: (v: unknown) => T | null,

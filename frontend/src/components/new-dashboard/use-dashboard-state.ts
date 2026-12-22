@@ -306,7 +306,10 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   // unsupported raw-content scope is not treated as "no matching records".
   const searchParams = new URLSearchParams({section:"logs", project:activeProjectId});
   const query = logQuery.trim();
-  const status = {"Delivered":"delivered","Failed / DLQ":"failed","Pending":"pending","Delivering":"delivering"}[logStatusFilter];
+  const status = {
+    "Delivered":"delivered","Failed / DLQ":"failed","Pending":"pending","Delivering":"delivering",
+    "Held for credits":"held_for_credits","Expired awaiting credits":"expired_for_credits",
+  }[logStatusFilter];
   const responseScope=logSearchScope==="response";
   const responseCode=responseScope && /^[1-5]\d\d$/.test(query)?Number(query):null;
   const incompatibleHTTP=responseCode!==null && (

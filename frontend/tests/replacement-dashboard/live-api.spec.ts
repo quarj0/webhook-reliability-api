@@ -469,7 +469,11 @@ test('Production uses the original dashboard layout with live reads and no mock 
   const section=url.searchParams.get('section');
   if(section==='sources')return route.fulfill({json:{sources:[{id:sourceId,name:'Live source',provider:'shopify',routing:'rules',is_active:true,ingest_url:'https://api.example.invalid/ingest/v2/'+sourceId+'/'}],routes:[{id:'route-fixture',source:sourceId,endpoint:destinationId,event_pattern:'*',is_active:true}],destinations:[],destinationPage:1,hasNext:false,hasPrevious:false}});
   if(section==='destinations')return route.fulfill({json:{results:[{id:destinationId,name:'Live receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_enabled:false}],count:1,hasNext:false,capabilities:{}}});
-  if(section==='logs')return route.fulfill({json:{results:[event,held,expired],count:3,hasNext:false}});
+  if(section==='logs'){
+   const status=url.searchParams.get('status');
+   const rows=[event,held,expired].filter(item=>!status||item.status===status);
+   return route.fulfill({json:{results:rows,count:rows.length,hasNext:false}});
+  }
   if(section==='event-detail'&&url.searchParams.get('event')!==eventId){
    const receipt=url.searchParams.get('event')===heldId?held:expired;
    return route.fulfill({json:{event:receipt,attempts:[],payload_json:null}});
@@ -508,8 +512,15 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await expect(page.getByText('{"id":9007199254740993,"token":"[REDACTED]"}',{exact:true})).toBeVisible();
  await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'Clear',exact:true}).click();
- for(const [id,caption] of [[heldId,'Accepted and waiting for credits. No delivery has been attempted.'],[expiredId,'Expired without delivery or charge. The payload was removed; the receipt is kept.']]){
+ for(const [id,caption,label,backendStatus,other] of [[heldId,'Accepted and waiting for credits. No delivery has been attempted.','Held for credits','held_for_credits',expiredId],[expiredId,'Expired without delivery or charge. The payload was removed; the receipt is kept.','Expired awaiting credits','expired_for_credits',heldId]]){
+  const statusRequest=page.waitForRequest(req=>{const u=new URL(req.url());return u.searchParams.get('section')==='logs'&&u.searchParams.get('project')===projectId&&u.searchParams.get('status')===backendStatus});
+  await page.getByRole('button',{name:'Delivery status'}).click();
+  await page.getByRole('option',{name:label,exact:true}).click();
+  await statusRequest;
   const row=page.getByRole('row').filter({hasText:id});
+  await expect(row).toBeVisible();
+  await expect(page.getByRole('row').filter({hasText:other})).toHaveCount(0);
+  await expect(page.getByRole('row').filter({hasText:eventId})).toHaveCount(0);
   await expect(row.getByText('Not attempted',{exact:true})).toBeVisible();
   await expect(row.getByRole('button',{name:'Replay',exact:true})).toHaveCount(0);
   await expect(row.getByText(id===heldId?'Payload not shown while held':'Payload removed',{exact:true})).toBeVisible();
