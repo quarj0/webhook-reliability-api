@@ -95,7 +95,7 @@ class APIKey(models.Model):
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
     last_four = models.CharField(max_length=4, editable=False)
     # NULL means the existing legacy credential, not an unrestricted new grant.
-    # Explicit event grants are immutable; all other grants remain fenced.
+    # Explicit grants are immutable; unsupported grants remain fenced.
     scopes = models.JSONField(null=True, editable=False)
     is_active = models.BooleanField(default=True)
     expires_at = models.DateTimeField(null=True, blank=True)
@@ -110,8 +110,22 @@ class APIKey(models.Model):
                 condition=(
                     models.Q(scopes__isnull=True)
                     | models.Q(scopes=["events:read"])
+                    | models.Q(scopes=["events:replay"])
                     | models.Q(scopes=["events:write"])
+                    | models.Q(scopes=["metrics:read"])
+                    | models.Q(scopes=["events:read", "events:replay"])
                     | models.Q(scopes=["events:read", "events:write"])
+                    | models.Q(scopes=["events:read", "metrics:read"])
+                    | models.Q(scopes=["events:replay", "events:write"])
+                    | models.Q(scopes=["events:replay", "metrics:read"])
+                    | models.Q(scopes=["events:write", "metrics:read"])
+                    | models.Q(scopes=["events:read", "events:replay", "events:write"])
+                    | models.Q(scopes=["events:read", "events:replay", "metrics:read"])
+                    | models.Q(scopes=["events:read", "events:write", "metrics:read"])
+                    | models.Q(scopes=["events:replay", "events:write", "metrics:read"])
+                    | models.Q(scopes=[
+                        "events:read", "events:replay", "events:write", "metrics:read",
+                    ])
                 ),
                 name="wh_api_key_event_scopes_only",
             ),

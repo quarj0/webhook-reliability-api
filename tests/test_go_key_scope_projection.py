@@ -26,7 +26,7 @@ def test_projection_preserves_scope_and_rejects_changed_target_identity():
 
 
 @pytest.mark.parametrize(
-    "grants", [{}, {b"k" * 32: []}, {b"k" * 32: ["unknown"]}, {b"k" * 32: ["events:replay"]}],
+    "grants", [{}, {b"k" * 32: []}, {b"k" * 32: ["unknown"]}, {b"k" * 32: ["alerts:write"]}],
 )
 def test_invalid_or_incomplete_projection_does_not_write(grants):
     cursor = Mock()

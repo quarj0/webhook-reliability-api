@@ -7,7 +7,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from apps.api_keys.scopes import SCOPE_DESCRIPTIONS, issuable_event_scopes
+from apps.api_keys.scopes import SCOPE_DESCRIPTIONS, issuable_project_scopes
 from apps.webhooks.models import APIKey, Project
 from apps.webhooks.serializers import UsageMonthlySerializer
 
@@ -298,13 +298,13 @@ class APIKeyIssueSerializer(serializers.Serializer):
     )
 
     def validate_scopes(self, value):
-        from apps.api_keys.capabilities import scoped_event_keys_available
+        from apps.api_keys.capabilities import requested_scopes_available
 
-        if not issuable_event_scopes(value):
+        if not issuable_project_scopes(value):
             raise serializers.ValidationError(
-                "Only a unique nonempty set of event read/write scopes is issuable.",
+                "Only a unique nonempty set of supported project scopes is issuable.",
             )
-        if not scoped_event_keys_available(self.context.get("project")):
+        if not requested_scopes_available(self.context.get("project"), value):
             raise serializers.ValidationError(
                 "Scoped API keys are unavailable until cross-stack authorization is complete.",
                 code="scoped_keys_unavailable",

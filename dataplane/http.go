@@ -29,6 +29,7 @@ type api struct {
 	polling                        *pollingEndpoint
 	pollingLease                   *pollingLeaseEndpoint
 	scopedKeyCapability            func(context.Context, [32]byte, string) (bool, error)
+	scopedProjectCapability        func(context.Context, [32]byte, string) (bool, error)
 	inbound                        inboundAcceptor
 	writes                         ingressStore
 	reads                          ingressStore
@@ -86,6 +87,10 @@ func (a api) routes() http.Handler {
 	if a.scopedKeyCapability != nil {
 		mux.HandleFunc("GET /api/v1/scoped-event-key-capability/{$}",
 			bounded(make(chan struct{}, 2), a.scopedEventKeyCapabilityView))
+	}
+	if a.scopedProjectCapability != nil {
+		mux.HandleFunc("GET /api/v1/scoped-project-key-capability/{$}",
+			bounded(make(chan struct{}, 2), a.scopedProjectKeyCapabilityView))
 	}
 	if a.previewAuthorization != nil {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
@@ -180,6 +185,9 @@ func (a api) routes() http.Handler {
 			}
 			if a.scopedKeyCapability != nil {
 				w.Header().Set("X-Hookstride-Scoped-Event-Keys", "whrks-v1")
+			}
+			if a.scopedProjectCapability != nil {
+				w.Header().Set("X-Hookstride-Scoped-Project-Keys", "whrks-v2")
 			}
 			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "runtime": "go", "api_version": "v2"})
 		})

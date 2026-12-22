@@ -60,6 +60,7 @@ DJANGO_ROUTE_SCOPES = {
     "project-key-binding": {"DELETE": "routes:write"},
     "project-key-alerts": {"GET": "alerts:read", "PUT": "alerts:write"},
     "project-key-usage": {"GET": "usage:read"},
+
     "project-detail": {"GET": "usage:read"},
     "usage": {"GET": "usage:read"},
     "endpoint-list-create": {"GET": "destinations:read", "POST": "destinations:write"},
@@ -124,19 +125,28 @@ def require_django_key_scope(scopes, *, route_name, method):
 
 
 ISSUABLE_EVENT_SCOPES = frozenset({"events:read", "events:write"})
+ISSUABLE_PROJECT_SCOPES_V2 = ISSUABLE_EVENT_SCOPES | {"events:replay", "metrics:read"}
 
 
 def issuable_event_scopes(scopes):
     return valid_explicit_scopes(scopes) and set(scopes) <= ISSUABLE_EVENT_SCOPES
 
 
-def scope_catalog(*, scoped_events_available=False):
+def issuable_project_scopes(scopes):
+    return valid_explicit_scopes(scopes) and set(scopes) <= ISSUABLE_PROJECT_SCOPES_V2
+
+
+def scope_catalog(*, scoped_events_available=False, scoped_project_available=False):
     django_supported = {
         scope for methods in DJANGO_ROUTE_SCOPES.values() for scope in methods.values()
     }
+    available = (
+        ISSUABLE_PROJECT_SCOPES_V2 if scoped_project_available
+        else ISSUABLE_EVENT_SCOPES if scoped_events_available else frozenset()
+    )
     return {
         "version": SCOPE_CATALOG_VERSION,
-        "scoped_issuance_available": scoped_events_available,
+        "scoped_issuance_available": bool(available),
         "full_project_access": {
             "label": "Full project access",
             "description": (
@@ -152,7 +162,7 @@ def scope_catalog(*, scoped_events_available=False):
                 "title": SCOPE_LABELS[scope][0],
                 "group": SCOPE_LABELS[scope][1],
                 "django_route_mapped": scope in django_supported,
-                "available": scoped_events_available and scope in ISSUABLE_EVENT_SCOPES,
+                "available": scope in available,
             }
             for scope, description in SCOPE_DESCRIPTIONS.items()
         ],
