@@ -417,3 +417,7 @@
 .hs-support[data-scope] .hs-support-human-card p:last-child { white-space: pre-wrap; }
 .hs-support[data-scope] .hs-support-ticket-view details { margin: 12px 0; padding: 12px; border: 1px dashed #3f3f46; border-radius: 12px; background: #09090b; }
 .hs-support[data-scope] .hs-support-ticket-view .hs-support-messages { padding: 12px 0; }
+
+.hs-support[data-scope] .hs-support-contextual-handoff { margin-top: 12px; }
+.hs-support[data-scope] .hs-support-contextual-handoff .hs-support-quick-actions { gap: 8px; flex-wrap: wrap; padding: 4px 0 0; }
+.hs-support[data-scope] .hs-support-contextual-handoff a { color: var(--support-link); text-decoration: underline; text-underline-offset: 3px; padding: 8px 0; }

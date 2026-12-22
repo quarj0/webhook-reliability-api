@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { sealToken } from "@/lib/session";
 import { googleRedirectUri } from "@/lib/google-redirect";
 import { googleSignInEnabled } from "@/lib/google-signin-policy";
-import { supportTicketDestination } from "@/lib/support-ticket";
+import { authenticatedReturnDestination } from "@/lib/support-ticket";
 
 const GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
 export const runtime = "nodejs";
@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
   const secret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
   const redirect = new URL("/login", request.url);
-  const next = supportTicketDestination(
+  const next = authenticatedReturnDestination(
     request.nextUrl.searchParams.get("next"),
   );
   if (next) redirect.searchParams.set("next", next);

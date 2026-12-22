@@ -54,6 +54,8 @@ export interface DeliveryOverviewSectionProps {
   maxTrafficVal: number;
   endpoints: OverviewEndpoint[];
   events: OverviewEvent[];
+  destinationPhase?: "ready" | "loading" | "unavailable";
+  historyPhase?: "ready" | "loading" | "unavailable";
   liveStreamActive: boolean;
   deliveryStreamStatus?: DeliveryStreamStatus;
   setLiveStreamActive: React.Dispatch<React.SetStateAction<boolean>>;
@@ -78,6 +80,8 @@ export function DeliveryOverviewSection({
   maxTrafficVal,
   endpoints,
   events,
+  destinationPhase = "ready",
+  historyPhase = "ready",
   liveStreamActive,
   deliveryStreamStatus,
   setLiveStreamActive,
@@ -375,12 +379,14 @@ export function DeliveryOverviewSection({
             {events.length === 0 && (
               <div className="py-10 px-4 text-center rounded-lg bg-[#09090b] border border-dashed border-zinc-800 space-y-1.5">
                 <p className="text-xs font-medium text-zinc-300">
-                  No production events received yet
+                  {historyPhase === "loading" ? "Loading recent deliveries…" :
+                    historyPhase === "unavailable" ? "Recent deliveries are unavailable." :
+                    "No production events received yet"}
                 </p>
-                <p className="text-[11px] text-zinc-500">
+                {historyPhase === "ready" && <p className="text-[11px] text-zinc-500">
                   Ingest a live webhook or switch to Testing mode to inspect
                   simulated traffic.
-                </p>
+                </p>}
               </div>
             )}
           </div>
@@ -388,9 +394,11 @@ export function DeliveryOverviewSection({
           <button
             type="button"
             onClick={() => onNavigate("test-studio")}
-            className="w-full py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
+            className={isSandboxEnv
+              ? "w-full py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
+              : "w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"}
           >
-            Dispatch Synthetic Event
+            {isSandboxEnv ? "Dispatch Synthetic Event" : "Send Test Event"}
           </button>
         </div>
       </div>
@@ -485,7 +493,9 @@ export function DeliveryOverviewSection({
               {endpoints.length === 0 && (
                 <tr>
                   <td colSpan={5} className="py-10 text-center text-zinc-500">
-                    No destination endpoints registered in this environment yet.
+                    {destinationPhase === "loading" ? "Loading destinations…" :
+                      destinationPhase === "unavailable" ? "Destination inventory is unavailable." :
+                      "No destination endpoints registered in this environment yet."}
                   </td>
                 </tr>
               )}

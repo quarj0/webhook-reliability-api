@@ -19,12 +19,12 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 type Row = Record<string, unknown>;
 const record = (v: unknown): v is Row => !!v && typeof v === "object" && !Array.isArray(v);
 const reply = (data: unknown, status = 200) => NextResponse.json(data, { status, headers });
-const failure = (status: number) => reply({ detail: status === 401 ? "Session expired. Sign in again." : status === 403 ? "Permission denied." : status === 404 ? "Resource unavailable." : status === 405 ? "This backend operation is not available." : "Backend request failed." }, [400, 401, 403, 404, 405, 409, 429].includes(status) ? status : 503);
+const failure = (status: number) => reply({ detail: status === 401 ? "Session expired. Sign in again." : status === 403 ? "Permission denied." : status === 404 || status === 410 ? "Resource unavailable." : status === 405 ? "This backend operation is not available." : "Backend request failed." }, [400, 401, 403, 404, 405, 409, 410, 429].includes(status) ? status : 503);
 
 async function read(token: string, path: string) {
   try {
     const response = await djangoFetch(path, { signal: AbortSignal.timeout(5000) }, token);
-    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
+    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
       pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
         ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
   } catch { return { status: 503, data: null }; }
@@ -224,7 +224,7 @@ export async function GET(request: NextRequest) {
       ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
     })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, testStudio: canManage && result.studioTest === true, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
@@ -344,7 +344,7 @@ async function keyMutation(token: string, body: Row) {
     const catalog = await read(token, root + "scopes/");
     if (catalog.status !== 200) return failure(catalog.status);
     if (!allowedEventScopes(expectedScopes, catalog.data))
-      return reply({detail:"The selected event permissions are not available for this project."}, 409);
+      return reply({detail:"The selected project permissions are not available for this project."}, 409);
   }
   const path = action === "create" ? root : root + keyId + (action === "rotate" ? "/rotate/" : action === "delete" ? "/delete/" : "/");
   const method = action === "revoke" ? "DELETE" : action === "edit" ? "PATCH" : "POST";

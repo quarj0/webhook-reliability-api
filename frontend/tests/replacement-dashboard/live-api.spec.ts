@@ -507,6 +507,52 @@ test('Production uses the original dashboard layout with live reads and no mock 
 });
 
 
+test('Free routing makes loading, error and basic preview distinct and recoverable', async ({page, context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),
+    url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const source='66666666-6666-6666-6666-666666666666', endpoint='77777777-7777-7777-7777-777777777777';
+  const sample={action:'preview',project_id:projectId,source_id:source,event_type:'order.created',payload_json:'{}'};
+  let calls=0, submits=0;
+  let releaseFirst!:()=>void;
+  const first=new Promise<void>(resolve=>{releaseFirst=resolve;});
+  await page.route('**/api/dashboard/live**',route=>{
+    const section=new URL(route.request().url()).searchParams.get('section');
+    if(section)return route.fulfill({json:{usage:{allowance:{effective_plan:'free'}}}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},capabilities:{},
+      memberships:[{account_id:workspaceId,account_name:'Fixture',role:'owner'}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture',name:'Free project',slug:'fixture',
+        environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.route('**/api/dashboard/routing**',async route=>{
+    if(route.request().method()==='POST'){
+      expect(route.request().postDataJSON()).toEqual(sample);submits++;
+      return route.fulfill({json:{preview_only:true,basis:'published',destinations:[{id:endpoint,name:'Receiver'}]}});
+    }
+    expect(new URL(route.request().url()).searchParams.get('project')).toBe(projectId);
+    if(++calls===1){
+      await first;
+      return route.fulfill({status:503,json:{detail:'Routing backend unavailable.'}});
+    }
+    return route.fulfill({json:{sources:[{id:source,name:'Free source',provider:'custom',routing:'rules',
+      is_active:true,runtime:'go',advanced_conditions:false}],routes:[],destinations:[{id:endpoint,name:'Receiver',is_active:true}],
+      page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:false,remove:false,preview:true}}});
+  });
+  await page.goto('/dashboard?mode=production&section=routing');
+  await expect(page.getByText('Loading connection rules…',{exact:true})).toBeVisible();
+  await expect(page.getByText('Loading routing sources…',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Preview Routes',exact:true})).toBeDisabled();
+  releaseFirst();
+  await expect(page.getByRole('alert').getByText('Routing backend unavailable.')).toBeVisible();
+  await expect(page.getByText('Refresh the connection list to load routing sources.',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect(page.getByText('No connections configured.',{exact:true})).toBeVisible();
+  await page.getByLabel('Routing source',{exact:true}).selectOption(source);
+  await page.getByLabel('Routing event type',{exact:true}).fill('order.created');
+  await page.getByRole('button',{name:'Preview Routes',exact:true}).click();
+  await expect(page.getByText('Receiver · Matched',{exact:true})).toBeVisible();
+  expect(submits).toBe(1);
+});
+
 test('account route rejects anonymous reads and cross-origin writes', async ({ request }) => {
   const read = await request.get('/api/dashboard/account');
   expect(read.status()).toBe(401);
@@ -1098,7 +1144,7 @@ test('live scoped event keys advertise only available permissions and send the e
       keys,canManage:true,create:true,catalog:{version:1,scoped_issuance_available:true,scopes:[
         {id:'events:write',description:'Send events',available:true},
         {id:'events:read',description:'Read events',available:true},
-        {id:'events:replay',description:'Replay',available:true}, // unsupported, must remain disabled
+        {id:'events:replay',description:'Replay',available:false}, // backend does not advertise it
       ]},
     }});
     if(url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
@@ -1118,6 +1164,48 @@ test('live scoped event keys advertise only available permissions and send the e
   await page.getByRole('button',{name:'Generate Secret Key'}).click();
   await expect(page.getByTestId('one-time-api-key')).toHaveText(secret);
   expect(writes).toEqual([{key_action:'create',project_id:projectId,name:'Event-only',expires_days:90,scopes:['events:read','events:write']}]);
+  await expect(page.getByRole('button',{name:'Rotate',exact:true})).toBeEnabled();
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
+});
+
+test('live project key catalog v2 selects all thirteen advertised permissions', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const keyId='77777777-7777-7777-7777-777777777777';
+  const secret='whrks_'+'a'.repeat(16)+'_'+'b'.repeat(43);
+  const writes: unknown[]=[];
+  const allScopes=['alerts:read','alerts:write','destinations:read','destinations:write',
+    'events:read','events:replay','events:write','metrics:read','routes:read','routes:write',
+    'sources:read','sources:write','usage:read'];
+  let keys: Record<string,unknown>[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON(); writes.push(body);
+      keys=[{id:keyId,name:body.name,masked_key:'whrks_…1234',scopes:body.scopes,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
+      return route.fulfill({status:201,json:{id:keyId,key:secret}});
+    }
+    if(url.searchParams.get('section')==='security') return route.fulfill({json:{
+      keys,canManage:true,create:true,catalog:{version:2,scoped_issuance_available:true,scopes:[
+        ...allScopes.map(id=>({id,description:id,available:true})),
+        {id:'secrets:rotate',description:'Unknown staged grant',available:true},
+      ]},
+    }});
+    if(url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
+  await page.getByRole('button',{name:'Create API Key',exact:true}).click();
+  await page.getByLabel('Key Name').fill('Full explicit project scopes');
+  await expect(page.getByRole('button',{name:'Generate Secret Key'})).toBeDisabled();
+  await page.getByRole('button',{name:/Permissions \(Scopes\) Select permissions/}).click();
+  await expect(page.getByRole('checkbox',{name:/secrets:rotate/})).toBeDisabled();
+  for(const scope of allScopes) await page.getByRole('checkbox',{name:new RegExp(scope)}).check();
+  await expect(page.getByRole('checkbox',{name:/Full project access/})).not.toBeChecked();
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  await page.getByRole('button',{name:'Generate Secret Key'}).click();
+  await expect(page.getByTestId('one-time-api-key')).toHaveText(secret);
+  expect(writes).toEqual([{key_action:'create',project_id:projectId,name:'Full explicit project scopes',expires_days:90,scopes:allScopes}]);
   await expect(page.getByRole('button',{name:'Rotate',exact:true})).toBeEnabled();
   expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
 });

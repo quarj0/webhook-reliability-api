@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 
 type Ticket = { id: string; reference: string; subject: string; status: string; updated_at: string; email_required: boolean; assigned: boolean; unread: boolean; satisfaction: number | null };
 type Message = { id: string; role: string; content: string; created_at: string };
@@ -21,7 +21,16 @@ async function load<T>(query: string, signal?: AbortSignal, body?: object): Prom
   return data as T;
 }
 
-export function HumanSupportThread({ initialTicket, initialDraft = "", onBack }: { initialTicket: string; initialDraft?: string; onBack: () => void }) {
+export function HumanSupportThread({ initialTicket, initialDraft = "", onBack, onStatus, canReturn = true }: {
+  initialTicket: string;
+  initialDraft?: string;
+  onBack: () => void;
+  canReturn?: boolean;
+  onStatus?: (ticket: Pick<Ticket, "id" | "status" | "assigned">) => void;
+}) {
+  const publishStatus = useEffectEvent((ticket: Ticket) => {
+    onStatus?.({ id: ticket.id, status: ticket.status, assigned: ticket.assigned });
+  });
   const [selected, setSelected] = useState(initialTicket);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loadedTicketPage, setLoadedTicketPage] = useState<number | null>(null);
@@ -59,6 +68,7 @@ export function HumanSupportThread({ initialTicket, initialDraft = "", onBack }:
           const data = await load<Thread>("ticket=" + encodeURIComponent(selected), controller.signal);
           if (!cancelled && version === generation.current) {
             setThread(data);
+            if (data.id === selected) publishStatus(data);
             const now = Date.now();
             if (data.id === selected && allowsPresence(data) && !document.hidden && document.hasFocus()
                 && (lastPresence.current === null || now - lastPresence.current >= presenceIntervalMs)) {
@@ -148,7 +158,7 @@ export function HumanSupportThread({ initialTicket, initialDraft = "", onBack }:
   return (
     <div className="hs-support-ticket-view">
       <div className="hs-support-quick-actions hs-support-ticket-toolbar" role="group" aria-label="Support ticket navigation">
-        <button type="button" disabled={busy} onClick={onBack}>← Back to AI support</button>
+        <button type="button" disabled={busy || !canReturn} onClick={onBack}>← Back to AI support</button>
         {selected && <button type="button" disabled={busy} onClick={() => select("")}>All tickets</button>}
         <button type="button" disabled={busy} onClick={() => setRefresh(x => x + 1)}>Refresh</button>
       </div>

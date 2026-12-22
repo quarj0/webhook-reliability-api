@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { parseAlertEntitlements } from "@/lib/alert-rule-policy";
+import { legacyFailureEmailSnapshot, parseAlertEntitlements } from "@/lib/alert-rule-policy";
 import { parseNotificationCredits } from "@/lib/notification-credits";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { includedAlertLimit, alertLimitConfirmed, parseWorkspaceNotificationBudget } from "@/lib/alert-allowance";
@@ -113,7 +113,7 @@ export async function GET(
   if (!uuid.test(projectId)) return reply({ detail: "Invalid project." }, 404);
   const token = await sessionToken();
   if (!token) return reply({ detail: "Not authenticated." }, 401);
-  const result = await boundedBackendRead<{ workspace_notification_budget?: unknown; notification_credits?: unknown; paid_alerts_enabled?: unknown; enabled?: unknown; alert_entitlements?: unknown; alerts_per_hour?: unknown; max_alerts_per_hour?: unknown }>(
+  const result = await boundedBackendRead<{ workspace_notification_budget?: unknown; notification_credits?: unknown; paid_alerts_enabled?: unknown; enabled?: unknown; alert_entitlements?: unknown; alerts_per_hour?: unknown; max_alerts_per_hour?: unknown; recipient_email?: unknown; recipient_policy?: unknown; suppressed_last_24h?: unknown; pending_last_24h?: unknown }>(
     signal => djangoFetch("/control/v2/projects/" + projectId + "/alerts/", { signal }, token),
     response => response.json(), 4000,
   );
@@ -128,8 +128,16 @@ export async function GET(
     return reply({ detail: "Notification credits unavailable." }, 503);
   const entitlement = parseAlertEntitlements(result.data.alert_entitlements);
   const cap = includedAlertLimit(result.data.alerts_per_hour, result.data.max_alerts_per_hour);
+  const legacy = legacyFailureEmailSnapshot(result.data);
+  const nonnegativeCount = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   return reply({
     workspace_notification_budget: budget,
+    ...(typeof result.data.recipient_email==="string" && result.data.recipient_policy==="verified_workspace_owner_only" &&
+      nonnegativeCount(result.data.suppressed_last_24h) && nonnegativeCount(result.data.pending_last_24h) ? {
+        recipient_email: result.data.recipient_email, recipient_policy: result.data.recipient_policy,
+        suppressed_last_24h: result.data.suppressed_last_24h, pending_last_24h: result.data.pending_last_24h,
+      } : {}),
     ...(credits ? { notification_credits: credits, paid_alerts_enabled: paid } : {}),
     ...(entitlement && typeof result.data.enabled === "boolean" && cap !== null &&
       result.data.max_alerts_per_hour === entitlement.max_alerts_per_hour ? {
@@ -137,6 +145,6 @@ export async function GET(
       alert_entitlements: entitlement,
       alerts_per_hour: cap,
       max_alerts_per_hour: entitlement.max_alerts_per_hour,
-    } : {}),
+    } : legacy ? { enabled: result.data.enabled, max_alerts_per_hour: result.data.max_alerts_per_hour } : {}),
   }, 200);
 }

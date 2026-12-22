@@ -6,8 +6,8 @@ import { useCurrentTime } from './use-current-time';
 
 const AVAILABLE_SCOPES = [
   { id: 'events:write', title: 'Send webhook events', group: 'Events & delivery', desc: 'Submit outgoing events and fan-out deliveries.' },
-  { id: 'events:read', title: 'Read events and delivery history', group: 'Events & delivery', desc: 'Read event and inbound-message history.' },
-  { id: 'events:replay', title: 'Replay failed or historical events', group: 'Events & delivery', desc: 'Replay or redispatch eligible events.' },
+  { id: 'events:read', title: 'Read events and delivery history', group: 'Events & delivery', desc: 'Read event and delivery history.' },
+  { id: 'events:replay', title: 'Replay failed or historical events', group: 'Events & delivery', desc: 'Replay eligible events.' },
   { id: 'destinations:read', title: 'View destinations', group: 'Destinations', desc: 'Read destination configuration.' },
   { id: 'destinations:write', title: 'Create and update destinations', group: 'Destinations', desc: 'Create or update destination configuration.' },
   { id: 'sources:read', title: 'View inbound sources', group: 'Inbound sources', desc: 'Read incoming source configuration.' },
@@ -117,7 +117,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
     }
     if (live) {
       if ((!fullAccess && !allowedSelection) || (fullAccess && selectedScopes.length)) {
-        setError('Choose available event permissions or explicitly choose full access.'); return;
+        setError('Choose available project permissions or explicitly choose full access.'); return;
       }
       const days = expiryOption === 'custom' ? Math.ceil((Date.parse(customExpiry) - Date.parse(dateNow())) / 86400000) : Number.parseInt(expiryOption);
       if (!Number.isInteger(days) || days < 1 || days > 3650) { setError('Choose an expiration between 1 and 3650 days.'); return; }
@@ -193,7 +193,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
       <label className="block text-xs text-zinc-400 space-y-1"><span>Key Name</span><input className={input} required maxLength={100} value={keyName} onChange={e => setKeyName(e.target.value)} placeholder="e.g., Billing Service Ingestion"/></label>
       <ScopePicker selected={selectedScopes} onChange={setSelectedScopes} fullAccess={fullAccess} onFullAccess={setFullAccess} readOnly={!!live && !canSelectScopes} options={live ? live.scopeOptions ?? [] : undefined} />
       {live && <p className="text-xs text-zinc-400">{canSelectScopes
-        ? 'Only advertised event permissions are available for scoped issuance. Scoped keys become usable after the target configuration sync; revocation or rotation can take up to the short two-minute projection lease.'
+        ? 'Choose just the project permissions this key needs. Delivery permissions become usable after configuration sync; delivery key revocation or rotation can take up to two minutes.'
         : 'This creates a full-access project key. Restricted permissions are not available for live issuance yet.'}</p>}
       <label className="block space-y-1 text-xs text-zinc-400"><span>Expiration</span><select aria-label="Expiration" className={input} value={expiryOption} onChange={e => setExpiryOption(e.target.value as Expiry)}><option value="30d">30 days</option><option value="90d">90 days (Recommended)</option><option value="365d">1 year</option><option value="custom">Custom date</option><option value="never" disabled={!!live}>No expiration</option></select></label>
       {expiryOption==='custom' && <label className="block space-y-1 text-xs text-zinc-400"><span>Custom expiration date</span><input className={input} type="date" required min={dateNow()} value={customExpiry} onChange={e => setCustomExpiry(e.target.value)}/></label>}

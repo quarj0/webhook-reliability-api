@@ -6,22 +6,26 @@ import { useRef } from "react";
 import { CheckCircle2, FolderKanban, LogOut, Menu, Plus, Search, Send, X } from "lucide-react";
 import { LogoutButton } from "../logout-button";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
+import dynamic from "next/dynamic";
 import { pageTitles } from "./dashboard-navigation";
 import { DashboardSidebar } from "./dashboard-sidebar";
 import { DeliveryOverviewSection } from "./delivery-overview-section";
 import { SearchableLogsSection } from "./searchable-logs-section";
 import { DeadLetterQueueSection } from "./dead-letter-queue-section";
+import { LiveTestStudio } from "./live-test-studio";
 import { TestStudioSection } from "./test-studio-section";
 import { SourcesSection } from "./sources-section";
 import { DestinationsSection } from "./destinations-section";
 import { RoutingSection } from "./routing-section";
 import { CustomerPortalSection } from "./customer-portal-section";
 import { AlertsSection } from "./alerts-section";
+import { ProductionAlerts } from "./production-alerts";
 import { SupportSection } from "./support-section";
 import { ProjectsSection } from "./projects-section";
 import { WorkspaceTeamSection } from "./workspace-team-section";
 import { SecuritySection } from "./security-section";
 import { BillingSection } from "./billing-section";
+import { ProductionBilling } from "./production-billing";
 import { AccountSection } from "./account-section";
 import { DashboardOverlays } from "./dashboard-overlays";
 import { ManagedTestingContent } from "./managed-testing";
@@ -29,6 +33,11 @@ import { PlanUpgradeProvider } from "./plan-upgrade";
 import { replayReadinessMessage } from "@/lib/dashboard-manual-replay";
 
 type DashboardViewProps = { dashboard: Record<string, unknown> };
+
+const DashboardSupport = dynamic(() => import("./dashboard-support-section").then(module => module.DashboardSupportSection), {
+  ssr: false,
+  loading: () => <p role="status" className="text-xs text-zinc-400">Loading account support…</p>,
+});
 
 export function DashboardView({ dashboard }: DashboardViewProps) {
   // A paid delivery can be accepted even when its HTTP confirmation is lost.
@@ -75,6 +84,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     saveResourceEdit,
     confirmResourceDeletion,
     handlePopulateScaleSources,
+    billingReturn,
+    clearBillingReturn,
     activeEnvironment,
     setActiveEnvironment,
     activeNav,
@@ -364,12 +375,12 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                   ...item,
                   badge:
                     item.id === "projects"
-                      ? String(testing ? testing.projects.length : projects.length)
+                      ? (testing ? testing.status === "ready" : liveInventory.status === "ready")
+                        ? String(testing ? testing.projects.length : projects.length)
+                        : null
                       : !testing && item.id === "logs" && liveResources.eventCount !== null
                         ? String(liveResources.eventCount)
-                        : !testing && item.id === "sources" &&
-                            !liveResources.loading &&
-                            !liveResources.failed
+                        : !testing && item.id === "sources" && liveResources.sourcesConfirmed
                           ? String(sources.length)
                           : null,
                 })),
@@ -378,6 +389,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         }
         live={live || Boolean(testing)}
         allowance={testing ? null : allowance}
+        allowancePhase={testing ? "unavailable" : liveResources.usagePhase}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
@@ -486,7 +498,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
-          {(live || (testing && activeNav === 'workspace')) && activeNav !== 'account' &&
+          {(live || (testing && ['workspace','support'].includes(activeNav))) && activeNav !== 'account' &&
             (liveInventory.status !== "ready" ? (
               <div
                 role="status"
@@ -507,6 +519,11 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
               </div>
             ) : null)}
+          {authenticated && liveInventory.status === "ready" && liveInventory.error &&
+            <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-300">
+              Workspace information could not be refreshed.{" "}
+              <button type="button" className="underline" onClick={liveInventory.refresh}>Retry</button>
+            </p>}
                 {/* Workspace profile and team management */}
                 {activeNav === "workspace" && (!authenticated || liveInventory.status === "ready") && (
                   <WorkspaceTeamSection
@@ -533,7 +550,14 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                   />
                 )}
 
-          {testing && activeNav !== "account" && activeNav !== "workspace" && <ManagedTestingContent
+          {authenticated && activeNav === "support" && liveInventory.status === "ready" &&
+            <DashboardSupport accountId={liveInventory.account.id} />}
+          {testing && activeNav === "alerts" && <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-2">
+            <h2 className="text-sm font-semibold text-zinc-100">Alerts in Testing</h2>
+            <p className="text-xs text-zinc-400">Testing does not send notifications. No Production recipients or delivery issues are copied here.</p>
+            <a className="text-xs text-indigo-300 underline" href="/dashboard?mode=production&section=alerts">Open Production Alerts</a>
+          </section>}
+          {testing && activeNav !== "account" && activeNav !== "workspace" && activeNav !== "alerts" && activeNav !== "support" && <ManagedTestingContent
             state={testing} nav={activeNav} navTitle={pageTitles[activeNav]}
             inventoryLoading={liveInventory.status === "loading"} onNavigate={setActiveNav}
           />}
@@ -589,11 +613,19 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 </div>
               )}
 
+              {live && !showNoProjectEmptyState && liveResources.firstRead &&
+                <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-400">Loading project data…</p>}
+              {live && !showNoProjectEmptyState && (liveResources.missingPrimary || (liveResources.failed && !liveResources.loading)) &&
+                <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-300">
+                  {liveResources.missingPrimary ? "Project data is temporarily unavailable." : "Some project data could not be refreshed."}{" "}
+                  <button type="button" className="underline" onClick={liveResources.refresh}>Retry</button>
+                </p>}
               <fieldset
-                className="contents"
+                className={live && (liveResources.firstRead || liveResources.missingPrimary) ? "hidden" : "contents"}
                 disabled={
                   live &&
                   ![
+                    "alerts",
                     "overview",
                     "projects",
                     "security",
@@ -604,7 +636,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "dlq",
                     "portal",
                     "account",
+                    "billing",
                     "workspace",
+                    "test-studio",
                   ].includes(activeNav)
                 }
               >
@@ -619,6 +653,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     maxTrafficVal={maxTrafficVal}
                     endpoints={endpoints}
                     events={envScopedEvents}
+                    destinationPhase={live ? liveResources.destinationPhase : undefined}
+                    historyPhase={live ? liveResources.historyPhase : undefined}
                     liveStreamActive={liveStreamActive}
                     deliveryStreamStatus={live ? deliveryStreamStatus : undefined}
                     setLiveStreamActive={setLiveStreamActive}
@@ -708,7 +744,29 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     liveResources={liveResources}
                   />
                 )}
-                {!showNoProjectEmptyState && activeNav === "test-studio" && (
+                {!showNoProjectEmptyState && activeNav === "test-studio" && live && (
+                  <LiveTestStudio
+                    key={liveResources.scopeKey}
+                    identity={liveResources.scopeKey}
+                    project={activeProjectId}
+                    role={liveInventory.projects.find(p => p.id === activeProjectId)?.role ?? ""}
+                    phase={liveResources.destinationPhase}
+                    targets={endpoints}
+                    available={liveResources.destinationCapabilities.testStudio === true}
+                    canAdd={canDestination("create")}
+                    onAdd={() => setShowAddDestModal(true)}
+                    onSources={() => setActiveNav("sources")}
+                    onAccepted={liveResources.refresh}
+                    onInspect={eventId => {
+                      setActiveNav("logs");
+                      if (eventId) {
+                        setLogQuery(eventId);
+                        setSelectedEventId(eventId);
+                      }
+                    }}
+                  />
+                )}
+                {!showNoProjectEmptyState && activeNav === "test-studio" && !live && (
                   <TestStudioSection
                     previewProviderGroups={previewProviders.groups}
                     isSandboxEnv={isSandboxEnv}
@@ -845,7 +903,10 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
                 {/* Delivery issues and alert channels */}
-                {!showNoProjectEmptyState && activeNav === "alerts" && (
+                {!showNoProjectEmptyState && activeNav === "alerts" && (live ? (
+                  <ProductionAlerts key={activeProjectId} project={activeProjectId}
+                    owner={liveInventory.projects.find(p => p.id === activeProjectId)?.role === "owner"} />
+                ) : (
                   <AlertsSection
                     issues={issues}
                     setIssues={setIssues}
@@ -856,9 +917,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     activeEnvironment={activeEnvironment}
                     currentPlanId={currentPlanId}
                   />
-                )}
+                ))}
                 {/* Diagnostics and support tickets */}
-                {activeNav === "support" && (
+                {!authenticated && activeNav === "support" && (
                   <SupportSection
                     supportReply={supportReply}
                     supportPrompt={supportPrompt}
@@ -913,7 +974,16 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
                 {/* Plans, prepaid credits and payment history */}
-                {activeNav === "billing" && (
+                {activeNav === "billing" && (live ? (
+                  <ProductionBilling
+                    key={billingReturn?.project ?? activeProjectId}
+                    projectId={billingReturn?.project ?? activeProjectId}
+                    project={liveInventory.projects.find(p => p.id === (billingReturn?.project ?? activeProjectId))}
+                    reference={billingReturn?.reference ?? undefined}
+                    returnMode={Boolean(billingReturn)}
+                    onDismissReturn={clearBillingReturn}
+                  />
+                ) : (
                   <BillingSection
                     currentPlanId={currentPlanId}
                     flexPurchasedBalance={flexPurchasedBalance}
@@ -928,7 +998,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     live={live}
                     billingRecords={billingRecords}
                   />
-                )}
+                ))}
 
                 {/* Personal profile, email and session settings */}
                 {activeNav === "account" && (

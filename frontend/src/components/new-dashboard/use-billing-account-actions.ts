@@ -50,6 +50,7 @@ export function useBillingAccountActions({
   // ============================================================================
   const handlePurchaseFlexCredits = (e) => {
     e?.preventDefault();
+    if (authenticated) return;
     if (!validFlexAmount) {
       triggerToast(
         "Invalid credit amount",

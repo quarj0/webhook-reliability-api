@@ -262,18 +262,39 @@ function TestingEvents({scope,inv,nav,role}:{scope:Scope;inv:Inventory;nav:strin
 export function TestingResourceExperience({workspace,project,nav,role,fallback}:{workspace:string;project:string;nav:string;role:string;fallback:ReactNode}){
   const [inv,setInv]=useState<Inventory|null>(null),[loading,setLoading]=useState(true),[version,setVersion]=useState(0);
   const scope={workspace,project};
+  const kind=nav==="security"?"keys":nav==="routing"?"routes":nav==="sources"||nav==="destinations"?nav:null;
+  const eventView=["overview","logs","dlq","test-studio"].includes(nav);
+  const needsInventory=Boolean(kind)||eventView;
+  const [error,setError]=useState("");
+  const [denied,setDenied]=useState(false);
   useEffect(()=>{
+    if(!needsInventory)return;
     const controller=new AbortController();
     liveRequest(query({workspace,project},"resources"),{signal:controller.signal}).then(raw=>{
-      if(!controller.signal.aborted)setInv(readInventory(raw,workspace,project));
-    }).catch(error=>{if(!controller.signal.aborted&&!unauthorized(error))setInv(null);})
-      .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+      if(controller.signal.aborted)return;
+      const receipt=readInventory(raw,workspace,project);
+      if(!receipt)throw new Error("Invalid Testing resource receipt.");
+      setInv(receipt);
+      setDenied(false);
+      setError("");
+    }).catch(error=>{
+      if(controller.signal.aborted||unauthorized(error))return;
+      const explicitlyDenied=[403,410].includes(error?.status);
+      if(explicitlyDenied||error?.status===404)setInv(null);
+      setDenied(explicitlyDenied);
+      setError("Testing resources could not be refreshed.");
+    }).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return()=>controller.abort();
-  },[workspace,project,version]);
+  },[workspace,project,version,needsInventory]);
+  if(!needsInventory)return fallback;
   if(loading)return <p className={card} role="status">Loading persisted Testing resources…</p>;
-  if(!inv)return fallback;
-  const kind=nav==="security"?"keys":nav==="routing"?"routes":nav==="sources"||nav==="destinations"?nav:null;
-  if(kind)return <ResourcePanel key={kind} scope={scope} kind={kind} inv={inv} refresh={()=>setVersion(v=>v+1)}/>;
-  if(["overview","logs","dlq","test-studio"].includes(nav))return <TestingEvents key={project+":"+nav} scope={scope} inv={inv} nav={nav} role={role}/>;
+  const errorNotice=error&&<div role="status" className={card}>{error}{" "}
+    <button className={button} type="button" onClick={()=>setVersion(v=>v+1)}>Retry</button></div>;
+  // Older Testing deployments can record scoped simulations before they expose
+  // the separate resource inventory. Keep that real API available, never a
+  // browser fixture or a fallback after an explicit access denial.
+  if(!inv)return denied ? errorNotice : <>{errorNotice}{fallback}</>;
+  if(kind)return <>{errorNotice}<ResourcePanel key={kind} scope={scope} kind={kind} inv={inv} refresh={()=>setVersion(v=>v+1)}/></>;
+  if(eventView)return <>{errorNotice}<TestingEvents key={workspace+":"+project} scope={scope} inv={inv} nav={nav} role={role}/></>;
   return fallback;
 }

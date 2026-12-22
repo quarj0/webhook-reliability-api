@@ -30,8 +30,13 @@ async function request<T>(url:string, options:RequestInit={}):Promise<T>{
 const post=<T,>(project:string,data:Record<string,unknown>)=>request<T>(path,{method:"POST",body:JSON.stringify({project_id:project,...data})});
 function fetchContract(url:string,options?:RequestInit){return request(url,options);}
 async function readInventory(projectId:string,target:number,signal?:AbortSignal){
-  const data=await request<Inventory>(path+"?"+new URLSearchParams({project:projectId,page:String(target)}),{signal});
-  if(!Array.isArray(data.routes)||!Array.isArray(data.sources)||!Array.isArray(data.destinations))throw new Error("Routing inventory unavailable.");
+  const deadline=AbortSignal.timeout(20_000);
+  const data=await request<Inventory>(
+    path+"?"+new URLSearchParams({project:projectId,page:String(target)}),
+    {signal:signal?AbortSignal.any([signal,deadline]):deadline},
+  );
+  if(!Array.isArray(data.routes)||!Array.isArray(data.sources)||!Array.isArray(data.destinations)||
+      !data.capabilities||typeof data.capabilities.preview!=="boolean")throw new Error("Routing inventory unavailable.");
   return data;
 }
 
@@ -39,6 +44,7 @@ export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="
   const [inventory,setInventory]=useState<Inventory|null>(null);
   const [page,setPage]=useState(1),[busy,setBusy]=useState(false),[stale,setStale]=useState(false);
   const [error,setError]=useState(""),[notice,setNotice]=useState("");
+  const [loading,setLoading]=useState(true);
   const [form,setForm]=useState<Form|null>(null),[remove,setRemove]=useState<Route|null>(null);
   const [pending,setPending]=useState<Publication|null>(null);
   const [contract,setContract]=useState<Destination|null>(null);
@@ -49,15 +55,17 @@ export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="
   },[projectId]);
   useEffect(()=>{
     const controller=new AbortController();
+    setLoading(true);setError("");
     readInventory(projectId,1,controller.signal).then(data=>{
       if(!controller.signal.aborted){setInventory(data);setPage(1);setStale(false);}
-    }).catch(e=>{if(!controller.signal.aborted){setError(e.message);setStale(true);}});
+    }).catch(e=>{if(!controller.signal.aborted){setError(inventoryError(e));setStale(true);}})
+      .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
   },[projectId,resourceRevision]);
   async function changePage(next:number){
-    if(busy||next<1)return;
+    if(busy||loading||next<1)return;
     setBusy(true);setError("");
-    try{await load(next);}catch(e){setError(e instanceof Error?e.message:"Destination inventory unavailable.");}
+    try{await load(next);}catch(e){setError(inventoryError(e));setStale(true);}
     finally{setBusy(false);}
   }
   const sources=inventory?.sources.filter(source=>source.routing==="rules")??[];
@@ -126,9 +134,9 @@ export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="
     <div className={card}>
       <div className="p-4 border-b border-zinc-800/90 flex flex-wrap justify-between items-center gap-3">
         <div><h3 className="text-sm font-semibold text-zinc-100">Active Source-to-Destination Connections</h3><p className="text-xs text-zinc-400 mt-1">Event filters and backend-supported conditions. Transformations are configured per destination.</p></div>
-        <div className="flex gap-2"><button className={secondary} disabled={busy} onClick={()=>changePage(page)}>Refresh</button><button className={primary} disabled={busy||stale||!inventory?.capabilities.create||!activeSources.length||!activeEndpoints.length} onClick={()=>open()}><Plus className="w-3.5 h-3.5"/>Add Connection</button></div>
+        <div className="flex gap-2"><button className={secondary} disabled={busy||loading} onClick={()=>changePage(page)}>Refresh</button><button className={primary} disabled={busy||stale||!inventory?.capabilities.create||!activeSources.length||!activeEndpoints.length} onClick={()=>open()}><Plus className="w-3.5 h-3.5"/>Add Connection</button></div>
       </div>
-      {!inventory?<p role="status" className="p-4 text-xs text-zinc-400">{error?"Routing inventory unavailable.":"Loading connection rules…"}</p>:
+      {!inventory?<p role="status" className="p-4 text-xs text-zinc-400">{loading||busy?"Loading connection rules…":"Routing inventory unavailable. Select Refresh to try again."}</p>:
       <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-zinc-500 uppercase"><tr>{["Source","Destination","Event Filter","Conditions","Status","Actions"].map(label=><th key={label} className="p-3">{label}</th>)}</tr></thead><tbody className="divide-y divide-zinc-800">{routes.map(route=><tr key={route.id}>
         <td className="p-3">{sourceName(route.source)}</td><td className="p-3">{endpointName(route.endpoint)}</td><td className="p-3 font-mono text-indigo-300">{route.event_pattern}</td>
         <td className="p-3 break-all">{route.legacy_selector?"Legacy field selector":Object.keys(route.conditions).length?JSON.stringify(route.conditions):"—"}</td>
@@ -140,7 +148,11 @@ export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="
       {pending&&<p className="p-3 text-xs text-amber-300">The saved rule is pending runtime publication. Previously accepted events are not changed. <button className={secondary} disabled={busy} onClick={()=>setPending({...pending})}>Check publication</button></p>}
       {error&&!form&&!remove&&<p role="alert" className="p-3 text-xs text-rose-300">{error}</p>}
     </div>
-    {showPreview&&<LiveRoutingPreview projectId={projectId} sources={activeSources} enabled={inventory?.capabilities.preview===true}/>}
+    {showPreview&&<LiveRoutingPreview projectId={projectId} sources={activeSources}
+      unavailableReason={!inventory?(loading||busy?"Loading routing sources…":"Refresh the connection list to load routing sources."):
+        stale?"Refresh the connection list before previewing.":!activeSources.length?"Create or resume an event-filter source to preview routes.":
+        !inventory.capabilities.preview?"Routing preview is unavailable for this project or role.":""}
+    />}
     {showPreview&&inventory&&<ReferenceRouting projectId={projectId} request={fetchContract}/>}
     {showPreview&&inventory&&<div className={card+" p-4 space-y-3"}><h3 className="text-sm font-semibold">Delivery Transformations</h3><p className="text-xs text-zinc-400">Configure the signed envelope, raw JSON or mapped fields for a destination. Preview uses the backend delivery renderer and never dispatches an event.</p>
       <div className="flex flex-wrap gap-2">{endpoints.map(item=><button key={item.id} className={secondary} disabled={busy} onClick={()=>setContract(item)}>Configure {item.name}</button>)}</div>{!endpoints.length&&<p className="text-xs text-zinc-500">No destinations on this page.</p>}</div>}
@@ -165,7 +177,13 @@ export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="
   </div>;
 }
 
-function LiveRoutingPreview({projectId,sources,enabled}:{projectId:string;sources:Source[];enabled:boolean}){
+function inventoryError(error:unknown){
+  if(error instanceof Error&&error.name==="TimeoutError")return "Routing inventory took too long to load.";
+  return error instanceof Error?error.message:"Routing inventory unavailable.";
+}
+
+function LiveRoutingPreview({projectId,sources,unavailableReason}:{projectId:string;sources:Source[];unavailableReason:string}){
+  const enabled=!unavailableReason;
   const [sourceId,setSourceId]=useState(""),[eventType,setEventType]=useState(""),[payload,setPayload]=useState("{}");
   const [result,setResult]=useState<{basis:string;destinations:{id:string;name:string}[]}|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -185,7 +203,7 @@ function LiveRoutingPreview({projectId,sources,enabled}:{projectId:string;source
       <label className="block text-xs space-y-1">Routing event type<input aria-label="Routing event type" className={field} required maxLength={160} disabled={busy||!enabled} placeholder="order.created" value={eventType} onChange={e=>{setEventType(e.target.value);setResult(null);}}/></label></div>
     <label className="block text-xs space-y-1">Routing payload (JSON)<textarea aria-label="Routing payload (JSON)" className={field+" font-mono"} rows={4} maxLength={16384} disabled={busy||!enabled} value={payload} onChange={e=>{setPayload(e.target.value);setResult(null);}}/></label>
     <button type="submit" className={primary} disabled={busy||!enabled||!sourceId||!eventType.trim()}>{busy?"Evaluating…":"Preview Routes"}</button>
-    {!enabled&&<p className="text-xs text-zinc-500">Routing preview is unavailable for this role or runtime.</p>}
+    {unavailableReason&&<p role="status" className="text-xs text-zinc-500">{unavailableReason}</p>}
     {error&&<p role="alert" className="text-xs text-rose-300">{error}</p>}
     {result&&<div role="status" className="space-y-2 text-xs"><p className="text-zinc-400">Backend preview · {result.basis} configuration</p>{result.destinations.length?result.destinations.map(item=><p key={item.id} className="rounded-lg border border-zinc-800 p-3 text-zinc-200">{item.name} · Matched</p>):<p className="text-zinc-400">No matching routes.</p>}</div>}
   </form>;

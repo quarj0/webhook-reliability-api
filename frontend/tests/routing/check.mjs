@@ -15,7 +15,7 @@ const token='whrctl_fixture_test_only_session_token';
 const root='/control/v2/projects/'+project+'/';
 const destination={id:endpoint,name:'Receiver',is_active:true};
 const sourceRow={id:source,name:'Fixture source',provider:'custom',routing:'rules',is_active:true,advanced_conditions:true,runtime:'go'};
-let role='developer',version=1,current=null,ack=false,wrongScope=false,environment='production',sourceActive=true,sourceDeleted=false;
+let role='developer',version=1,current=null,ack=false,wrongScope=false,environment='production',sourceActive=true,sourceDeleted=false,advancedConditions=true;
 const writes=[];
 const revision=()=>`2026-12-21T02:00:0${version}.123456+00:00`;
 const publication=()=>({id:source,is_active:sourceActive,revision:revision(),state:ack?(sourceActive?'active':'paused'):'pending',acknowledged:ack});
@@ -26,7 +26,7 @@ const fixture=createServer(async(req,res)=>{
   if(url.pathname==='/control/v2/projects/')return url.searchParams.get('environment')==='production'?
     send(200,[{id:project,account_id:account,environment,is_active:true,role}]):send(400,{environment:['Invalid']});
   if(req.method==='OPTIONS')return send(200,{}, {Allow:'GET, POST, PATCH, DELETE, OPTIONS'});
-  if(url.pathname===root+'incoming/sources/')return send(200,{sources:sourceDeleted?[]:[{...sourceRow,is_active:sourceActive}]});
+  if(url.pathname===root+'incoming/sources/')return send(200,{sources:sourceDeleted?[]:[{...sourceRow,is_active:sourceActive,advanced_conditions:advancedConditions}]});
   if(url.pathname===root+'destinations/')return send(200,{results:[destination],next:null,previous:null});
   if(url.pathname===root+'destinations/'+endpoint+'/')return send(200,destination);
   if(url.pathname===root+'incoming/sources/'+source+'/lifecycle/'&&req.method==='GET')return send(200,publication());
@@ -94,6 +94,20 @@ try{
   const preview={action:'preview',project_id:project,source_id:source,event_type:'invoice.created',payload_json:'{"amount":9007199254740993}'};
   res=await post(preview);assert.equal(res.status,200);assert.equal((await res.json()).basis,'published');
   wrongScope=true;assert.equal((await post(preview)).status,503);wrongScope=false;
+  // Free owners can preview event-pattern routing; advanced conditions
+  // remain protected by the source's authoritative plan/runtime capability.
+  role='owner';advancedConditions=false;
+  res=await fetch(url+'?project='+project,{headers});assert.equal(res.status,200);
+  const free=await res.json();
+  assert.equal(free.capabilities.preview,true);
+  assert.equal(free.sources[0].advanced_conditions,false);
+  assert.equal((await post(create)).status,403);
+  assert.equal((await post(preview)).status,200);
+  role='viewer';
+  res=await fetch(url+'?project='+project,{headers});assert.equal((await res.json()).capabilities.preview,false);
+  assert.equal((await post(preview)).status,403);
+  role='developer';advancedConditions=true;
+
   res=await post({action:'delete',project_id:project,route_id:route,expected_revision:revision()});
   assert.equal(res.status,202);assert.equal((await res.json()).route,null);
   const sourceOp={project_id:project,source_id:source};
@@ -106,7 +120,7 @@ try{
   res=await post({...sourceOp,action:'source_toggle',is_active:false});assert.equal(res.status,202);ack=true;
   res=await post({...sourceOp,action:'source_delete'});assert.equal(res.status,200);assert.equal((await res.json()).deleted,true);
   assert.equal((await post({...sourceOp,action:'source_state'})).status,404);
-  assert.deepEqual(writes.map(w=>w.method),['POST','PATCH','POST','POST','DELETE','PATCH','PATCH','PATCH','DELETE']);
+  assert.deepEqual(writes.map(w=>w.method),['POST','PATCH','POST','POST','POST','DELETE','PATCH','PATCH','PATCH','DELETE']);
   console.log('Routing adapter fixture passed: exact scope, revision, public/private, raw sample and mutations.');
 }finally{
   server.kill('SIGTERM');fixture.close();await Promise.race([once(server,'exit'),wait(5000)]);

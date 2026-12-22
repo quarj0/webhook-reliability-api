@@ -99,14 +99,13 @@ export function SourcesSection({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {!isSandboxEnv && <SourceCatalogDialog groups={sourceCatalog.groups} usingFallback={sourceCatalog.usingFallback} availableManaged={customSetupAvailable ? [...availableManaged, "custom"] : availableManaged} />}
-                  <button
+                  {isSandboxEnv && !live && <button
                     type="button"
                     onClick={handlePopulateScaleSources}
-                    disabled={!isSandboxEnv}
                     className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-300 cursor-pointer"
                   >
                     {sources.some(src => src.generatedPreview === true) ? 'Remove Sample Sources' : 'Add 104 Sample Sources'}
-                  </button>
+                  </button>}
                   {live ? <NativeSourceForm key={scope} projectId={activeProjectId}
                     advertised={availableManaged} customSetupAvailable={customSetupAvailable}
                     referenceSetupAvailable={liveResources?.referenceSetupAvailable === true} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
