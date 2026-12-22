@@ -15,7 +15,7 @@ from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
-from apps.billing.purchase_terms import snapshot_plan
+from apps.billing.purchase_terms import PAYMENT_INTENT_PREFIX, snapshot_plan
 from apps.billing.team_periods import period_bounds
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
@@ -76,6 +76,12 @@ def _unresolved_event_payment_records():
             & ~Q(external_id__startswith=PREFIX)
         )
     return records
+
+
+def unresolved_workspace_event_payments(workspace_id):
+    return _unresolved_event_payment_records().filter(
+        subscription__project__account_id=workspace_id,
+    )
 
 
 def unresolved_event_payments(subscription):
@@ -184,6 +190,12 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
         sub = ProjectSubscription.objects.select_for_update().get(project=project)
         if settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
             raise ValidationError("New purchases are temporarily unavailable.")
+        # An unresolved opt-in intent must not be bypassed through a legacy
+        # checkout or a different project in the same billing workspace.
+        if unresolved_workspace_event_payments(project.account_id).filter(
+            external_id__startswith=PAYMENT_INTENT_PREFIX,
+        ).exists():
+            raise ValidationError("Resolve the existing workspace purchase before retrying.")
         if (
             plan_code == "team" and sub.plan_code == "team"
             and sub.current_period_end and sub.current_period_end > timezone.now()

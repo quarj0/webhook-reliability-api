@@ -155,3 +155,39 @@ class CreditHoldExpiryNotice(models.Model):
                 condition=models.Q(sent_at__isnull=True, abandoned_at__isnull=True),
             ),
         ]
+
+
+class BillingCheckoutIntent(models.Model):
+    """Owner-scoped request receipt linked to, not replacing, the charge ledger."""
+
+    class State(models.TextChoices):
+        INITIALIZING = "initializing", "Initializing payment link"
+        READY = "ready", "Payment link ready"
+        UNCONFIRMED = "unconfirmed", "Provider initialization not confirmed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    subscription = models.ForeignKey(
+        "controlplane.ProjectSubscription", on_delete=models.CASCADE,
+    )
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    charge = models.OneToOneField("controlplane.BillingRecord", on_delete=models.CASCADE)
+    key_digest = models.CharField(max_length=64, editable=False)
+    request_digest = models.CharField(max_length=64, editable=False)
+    integration_identity = models.CharField(max_length=64, editable=False)
+    state = models.CharField(max_length=12, choices=State, default=State.INITIALIZING)
+    authorization_url = models.URLField(max_length=2048, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["subscription", "owner", "key_digest"], name="billing_intent_idempotency",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (models.Q(state="ready") & ~models.Q(authorization_url=""))
+                    | models.Q(state__in=["initializing", "unconfirmed"], authorization_url="")
+                ),
+                name="billing_intent_link_only_ready",
+            ),
+        ]
