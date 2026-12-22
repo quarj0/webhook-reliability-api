@@ -200,25 +200,34 @@ func main() {
 	if fleet && publicV2 && admission != nil {
 		dashboardReplayAuthorization = (postgresStore{ingressReader}).resolveDashboardReplayProject
 	}
-	// The staging role is optional until deliberately installed and the
-	// paired transport projection is commissioned. No primary DB fallback.
+	// An optional restricted pool must never block ordinary ingress, reuse
+	// its writer, or serve polling before a separate transport proof.
 	var polling *pollingLeaseEndpoint
 	if pollingDSN := os.Getenv("HOOKSTRIDE_GO_POLLING_RUNTIME_DATABASE_URL"); pollingDSN != "" {
-		if originalCommand != "staging-serve-public-ingress" || !fleet || idleSelection {
-			log.Fatal("polling runtime requires commissioned staging fleet ingress")
+		target := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
+		cfg, err := commissionedPollingLeaseConfig(
+			pollingDSN, originalCommand, target, writer.Config(), fleet, idleSelection,
+		)
+		if err == nil {
+			pool, openErr := pgxpool.NewWithConfig(startup, cfg)
+			if openErr == nil {
+				defer pool.Close()
+				production := cfg.ConnConfig.Database == "hookstride"
+				polling = &pollingLeaseEndpoint{
+					store: pollingLeaseRuntimeStore{pool},
+					check: func(ctx context.Context) bool {
+						if production {
+							return pollingLeasePublicRuntimeReady(ctx, pool, target)
+						}
+						return pollingLeaseRuntimeReady(ctx, pool, target)
+					},
+				}
+				go maintainPollingLeaseRuntimeReceipt(ctx, pool, target)
+			}
 		}
-		targetID := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
-		pollingPool, err := openPollingLeaseRuntimePool(startup, pollingDSN, targetID)
-		if err != nil {
-			log.Fatal("polling runtime authority unavailable")
+		if polling == nil {
+			log.Print("polling runtime unavailable; ordinary ingress unaffected")
 		}
-		defer pollingPool.Close()
-		polling = &pollingLeaseEndpoint{store: pollingLeaseRuntimeStore{pollingPool}, check: func(ctx context.Context) bool {
-			return pollingLeaseRuntimeReady(ctx, pollingPool, targetID)
-		}}
-		// Keep the trusted projection receipt fresh even while no consumer
-		// requests are arriving. An unavailable role expires fail-closed.
-		go maintainPollingLeaseRuntimeReceipt(ctx, pollingPool, targetID)
 	}
 	srv := http.Server{
 		Addr: listen,

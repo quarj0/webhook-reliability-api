@@ -230,6 +230,7 @@ CREATE OR REPLACE FUNCTION hookstride_data.polling_lease_runtime_ready(expected_
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
 DECLARE
     renewal text := 'hookstride_data.poll_runtime_lease_renew(bytea,uuid,uuid,uuid,uuid,bigint)';
+    public_ready text := 'hookstride_data.polling_lease_public_ready(uuid)';
     expected text[] := ARRAY[
         'hookstride_data.polling_lease_runtime_ready(uuid)',
         'hookstride_data.poll_runtime_lease_batch(bytea,uuid,uuid,uuid,integer,integer)',
@@ -240,6 +241,12 @@ BEGIN
     -- mixed deployment; the optional fourth grant enables only renewal.
     IF has_function_privilege(session_user,renewal,'EXECUTE') THEN
         expected := array_append(expected,renewal);
+    END IF;
+    IF has_function_privilege(session_user, to_regprocedure(public_ready)::oid, 'EXECUTE') THEN
+        expected := array_append(expected,public_ready);
+    END IF;
+    IF current_database()='hookstride' AND session_user<>'hookstride_go_polling_runtime' THEN
+        RETURN false;
     END IF;
     PERFORM hookstride_data.assert_polling_role_functions(expected);
     IF expected_target IS NULL OR NOT EXISTS (
@@ -255,3 +262,30 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.polling_lease_runtime_ready(uuid) FROM PUBLIC;
+
+
+-- Read-only public receipt. The bootstrap lease receipt is intentionally
+-- allowed while the old HTTP-only transport constraint is still installed.
+CREATE OR REPLACE FUNCTION hookstride_data.polling_lease_public_ready(expected_target uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $function$
+BEGIN
+    IF current_database()<>'hookstride' OR session_user<>'hookstride_go_polling_runtime'
+        OR to_regprocedure('hookstride_data.polling_transport_schema_ready()') IS NULL THEN
+        RETURN false;
+    END IF;
+    PERFORM hookstride_data.assert_polling_role_functions(ARRAY[
+        'hookstride_data.polling_lease_runtime_ready(uuid)',
+        'hookstride_data.poll_runtime_lease_batch(bytea,uuid,uuid,uuid,integer,integer)',
+        'hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint)',
+        'hookstride_data.poll_runtime_lease_renew(bytea,uuid,uuid,uuid,uuid,bigint)',
+        'hookstride_data.polling_lease_public_ready(uuid)'
+    ]);
+    RETURN hookstride_data.polling_transport_schema_ready()
+        AND EXISTS(SELECT FROM hookstride_data.workspace_escrow_authority
+            WHERE singleton AND id=expected_target)
+        AND EXISTS(SELECT FROM hookstride_data.polling_runtime_receipts
+            WHERE target_id=expected_target AND login_oid=session_user::regrole::oid
+              AND expires_at>clock_timestamp() AND protocol='lease_v1');
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.polling_lease_public_ready(uuid) FROM PUBLIC;

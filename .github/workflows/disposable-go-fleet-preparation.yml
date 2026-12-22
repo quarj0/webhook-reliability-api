@@ -35,6 +35,7 @@ on:
       - tests/test_routing_preview.py
       - tests/test_native_advanced_routing.py
       - apps/controlplane/go_fleet_commission.py
+      - apps/controlplane/go_polling_runtime_profile.py
       - apps/controlplane/management/commands/commission_go_fleet.py
       - apps/controlplane/go_paid_pending_publisher.py
       - apps/billing/go_escrow.py
@@ -168,7 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|CommissionedPollingProfilePinsCanonicalListener|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -186,6 +187,7 @@ jobs:
               "TestPollingBatchByteBudget",
               "TestPollingControlAuthorityLeastPrivilege",
               "TestPollingRuntimeExecuteOnly",
+              "TestCommissionedPollingProfilePinsCanonicalListener",
               "TestTestingBudgetIsolation",
               "TestInboundReceiptAcceptanceTimestamp",
               "TestInboundSourceVolume",
@@ -314,7 +316,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "polling-control.xml").findall(".//testcase")
-          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "polling control fixture did not pass"
+          assert len(cases) == 3 and all(len(case) == 0 for case in cases), "polling control/production authority fixtures did not pass"
           PY
       - name: Install XMLSec for SAML verification
         run: |

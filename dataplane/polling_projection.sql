@@ -1,4 +1,4 @@
--- Dormant trusted staging polling publisher. Only the current scoped fleet
+-- Trusted commissioned fleet polling publisher. Only the current scoped fleet
 -- publisher can project transport and the canonical Django allocation plan.
 -- Does not remove the HTTP-only fence or install any runtime/publisher grant.
 CREATE TABLE IF NOT EXISTS hookstride_data.polling_project_projection_receipts(
@@ -40,6 +40,10 @@ BEGIN
             AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls))
         OR session_user=current_user
     THEN
+        RAISE insufficient_privilege USING MESSAGE='polling publication authority unavailable';
+    END IF;
+    IF current_database()='hookstride'
+        AND NOT hookstride_data.polling_publisher_ready(expected_target) THEN
         RAISE insufficient_privilege USING MESSAGE='polling publication authority unavailable';
     END IF;
     -- Project/tenant/handoff/grant/generation, exact publisher identity. The
@@ -172,13 +176,32 @@ REVOKE ALL ON FUNCTION hookstride_data.publish_polling_projection(uuid,uuid,uuid
 CREATE OR REPLACE FUNCTION hookstride_data.polling_publisher_ready(expected_target uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
 BEGIN
-    RETURN expected_target IS NOT NULL AND current_database()='hookstride_go_staging'
+    IF current_database()='hookstride' THEN
+        IF to_regprocedure('hookstride_data.polling_transport_schema_ready()') IS NULL THEN
+            RETURN false;
+        END IF;
+        IF NOT hookstride_data.polling_transport_schema_ready() THEN
+            RETURN false;
+        END IF;
+    END IF;
+    RETURN expected_target IS NOT NULL AND current_database() IN ('hookstride_go_staging','hookstride')
         AND session_user='hookstride_go_fleet_publisher'
         AND session_user<>current_user
         AND EXISTS(SELECT FROM pg_roles WHERE rolname=session_user AND rolcanlogin
             AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls))
         AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member=session_user::regrole::oid)
         AND NOT has_schema_privilege(session_user,'hookstride_data','CREATE')
+        AND (current_database()<>'hookstride' OR NOT EXISTS (
+            SELECT FROM unnest(ARRAY[
+                'polling_items','polling_consumers','polling_credentials','polling_group_leases',
+                'polling_runtime_receipts','polling_project_projection_receipts',
+                'polling_transport_install_receipt'
+            ]) AS relation(name)
+            WHERE has_table_privilege(session_user,to_regclass('hookstride_data.'||name),
+                      'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+               OR has_any_column_privilege(session_user,to_regclass('hookstride_data.'||name),
+                      'SELECT,INSERT,UPDATE,REFERENCES')
+        ))
         AND has_function_privilege(session_user,
             'hookstride_data.publish_polling_projection(uuid,uuid,uuid,uuid,uuid,bigint,bigint,integer,jsonb)',
             'EXECUTE')
@@ -197,6 +220,14 @@ CREATE OR REPLACE FUNCTION hookstride_data.polling_project_capability(
 ) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
 DECLARE result integer;
 BEGIN
+    IF current_database()='hookstride' THEN
+        IF to_regprocedure('hookstride_data.polling_transport_schema_ready()') IS NULL THEN
+            RETURN 0;
+        END IF;
+        IF NOT hookstride_data.polling_transport_schema_ready() THEN
+            RETURN 0;
+        END IF;
+    END IF;
     IF NOT hookstride_data.polling_control_ready(expected_target)
       OR EXISTS(SELECT FROM pg_constraint WHERE conrelid='hookstride_data.destinations'::regclass
           AND conname='go_destination_http_transport_only')

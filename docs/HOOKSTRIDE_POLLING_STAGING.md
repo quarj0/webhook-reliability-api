@@ -107,3 +107,32 @@ should not process an old lease as confirmed.
 
 Code preparation and disposable tests do not activate a real stream, alter
 real roles, bill a poll, or change production.
+
+## Production commissioning contract (not activated by this change)
+
+Production uses canonical Go database `hookstride` and the existing
+`HOOKSTRIDE_GO_FLEET_TARGET_ID`; a database name alone never enables the API.
+The production public Go process is `serve-public-ingress`. Its optional
+`HOOKSTRIDE_GO_POLLING_RUNTIME_DATABASE_URL` uses the separate
+`hookstride_go_polling_runtime` login, one verified-TLS host/port matching
+the ordinary Go database endpoint, and no primary credential fallback.
+The Django API uses the existing `HOOKSTRIDE_GO_POLLING_CONTROL_DATABASE_URL`
+with the distinct exact `hookstride_go_polling_control` login and
+`sslmode=verify-full`. The trusted fleet config sync uses the separate
+`HOOKSTRIDE_GO_POLLING_PUBLISHER_DATABASE_URL` for the canonical
+`hookstride_go_fleet_publisher` login on the pinned target. Configure these
+only as secret-managed infrastructure credentials, not customer flags.
+
+The renderers default to staging. Their explicit `--production` mode
+renders (does not execute) a production-bound schema-owner transaction;
+executing either step requires separate operational approval. Use the exact
+target UUID and verified readback from the actual least-privilege roles.
+First review the role installer. A runtime bootstrap heartbeat can then
+record that its dedicated role is alive, **without** advertising polling.
+The separately reviewed transport renderer verifies guards and current
+runtime proof, installs matching retention, and writes the target-bound
+transport receipt with the exact retention definition fingerprint. Only then can public polling traffic or per-project
+projection publish. An old role/schema, lost receipt or wrong TLS/target
+fails closed. Stored streams, cursor state, and ordinary HTTP deliveries
+are not converted or routed through one another. Plan-only group limits
+remain Free 1, Flex 3, Team 10; the exact active grant and scope still apply.

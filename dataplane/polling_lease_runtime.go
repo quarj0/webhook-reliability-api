@@ -91,32 +91,56 @@ func pollingLeaseRuntimeReady(ctx context.Context, db *pgxpool.Pool, targetID st
 	var ready bool
 	return db.QueryRow(ctx, "SELECT hookstride_data.polling_lease_runtime_ready($1::uuid)", targetID).Scan(&ready) == nil && ready
 }
-func openPollingLeaseRuntimePool(ctx context.Context, dsn, targetID string) (*pgxpool.Pool, error) {
+func commissionedPollingLeaseConfig(dsn, command, target string, primary *pgxpool.Config, fleet, idle bool) (*pgxpool.Config, error) {
+	if !fleet || idle || primary == nil || !uuidPattern.MatchString(target) ||
+		target == "00000000-0000-0000-0000-000000000000" {
+		return nil, errPollingRuntimeUnavailable
+	}
 	cfg, err := parsePollingRuntimeDSN(dsn)
 	if err != nil {
+		return nil, err
+	}
+	runtime, writer := cfg.ConnConfig, primary.ConnConfig
+	if runtime.User != "hookstride_go_polling_runtime" || runtime.User == writer.User ||
+		runtime.Database != writer.Database {
 		return nil, errPollingRuntimeUnavailable
 	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
+	switch command {
+	case "staging-serve-public-ingress":
+		if runtime.Database != "hookstride_go_staging" {
+			return nil, errPollingRuntimeUnavailable
+		}
+	case "serve-public-ingress":
+		// Production cannot use a local plaintext or alternate cluster
+		// connection, even if the optional runtime DSN looks plausible.
+		if runtime.Database != "hookstride" || runtime.TLSConfig == nil ||
+			runtime.TLSConfig.InsecureSkipVerify || runtime.TLSConfig.ServerName != runtime.Host ||
+			runtime.Host != writer.Host || runtime.Port != writer.Port {
+			return nil, errPollingRuntimeUnavailable
+		}
+	default:
 		return nil, errPollingRuntimeUnavailable
 	}
-	if !pollingLeaseRuntimeReady(ctx, pool, targetID) {
-		pool.Close()
-		return nil, errPollingRuntimeUnavailable
-	}
-	return pool, nil
+	return cfg, nil
 }
+
+func pollingLeasePublicRuntimeReady(ctx context.Context, pool *pgxpool.Pool, target string) bool {
+	var ready bool
+	return pool.QueryRow(ctx, "SELECT hookstride_data.polling_lease_public_ready($1::uuid)", target).
+		Scan(&ready) == nil && ready
+}
+
 func maintainPollingLeaseRuntimeReceipt(ctx context.Context, pool *pgxpool.Pool, targetID string) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
+		deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
+		pollingLeaseRuntimeReady(deadline, pool, targetID)
+		cancel()
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
-			pollingLeaseRuntimeReady(deadline, pool, targetID)
-			cancel()
 		}
 	}
 }

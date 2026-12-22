@@ -13,6 +13,10 @@ from apps.billing.go_escrow import GoEscrowConflict, _target_identity
 from apps.controlplane.go_delivery_sync import delivery_config_key
 from apps.controlplane.go_fleet_commission import _require_guards, commission_workspace
 from apps.controlplane.go_inbound_sync import inbound_config_key
+from apps.controlplane.go_polling_runtime_profile import (
+    POLLING_PRODUCTION_DATABASE,
+    open_production_polling_publisher,
+)
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
 from apps.events.django_admission import AdmissionFreezeConflict
@@ -57,7 +61,7 @@ class Command(BaseCommand):
             target = connections.enter_context(
                 psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs)
             )
-            if polling_publisher_dsn:
+            if polling_publisher_dsn and target.info.dbname != POLLING_PRODUCTION_DATABASE:
                 try:
                     params = conninfo_to_dict(polling_publisher_dsn)
                     if (
@@ -156,6 +160,14 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Fleet database preflight failed (SQLSTATE {exc.sqlstate or 'unknown'})."
                 ) from None
+            if target.info.dbname == POLLING_PRODUCTION_DATABASE:
+                polling_publisher = open_production_polling_publisher(
+                    connections, target, expected_target_id=options["expected_target_id"],
+                    publisher_login=roles["publisher_login"],
+                )
+                if (polling_publisher is None
+                        and os.environ.get("HOOKSTRIDE_GO_POLLING_PUBLISHER_DATABASE_URL")):
+                    self.stderr.write("Polling publication unavailable; ordinary fleet retained.")
             if options["check"]:
                 self.stdout.write("Fleet target identity, roles and database guards verified.")
                 return

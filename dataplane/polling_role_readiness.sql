@@ -42,6 +42,54 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.assert_polling_role_functions(text[]) FROM PUBLIC;
 
+-- Written only by the reviewed transport/retention installer. A heartbeat
+-- or a renamed constraint alone cannot establish a production transport receipt.
+CREATE TABLE IF NOT EXISTS hookstride_data.polling_transport_install_receipt(
+    target_id uuid PRIMARY KEY,
+    protocol text NOT NULL CHECK(protocol='lease_v1'),
+    retention_digest bytea NOT NULL CHECK(octet_length(retention_digest)=32),
+    installed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+REVOKE ALL ON TABLE hookstride_data.polling_transport_install_receipt FROM PUBLIC;
+
+-- The physical queue/transport split must exist before any production
+-- polling operation is considered live. A prepared runtime can attest
+-- before this owner-reviewed constraint transition without serving traffic.
+CREATE OR REPLACE FUNCTION hookstride_data.polling_transport_schema_ready()
+RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog AS $function$
+    SELECT (current_database()<>'hookstride' OR EXISTS (
+        SELECT FROM hookstride_data.polling_transport_install_receipt r
+        JOIN hookstride_data.workspace_escrow_authority w ON w.singleton AND w.id=r.target_id
+        WHERE r.protocol='lease_v1'
+          AND r.retention_digest=sha256(convert_to(pg_get_functiondef(to_regprocedure(
+              'hookstride_data.prune_commissioned_history(uuid)'
+          )), 'UTF8'))))
+      AND NOT EXISTS(SELECT FROM pg_constraint
+           WHERE conrelid=to_regclass('hookstride_data.destinations')
+             AND conname='go_destination_http_transport_only')
+      AND EXISTS(SELECT FROM pg_constraint
+           WHERE conrelid=to_regclass('hookstride_data.destinations')
+             AND conname='go_destination_transport_valid' AND convalidated AND contype='c')
+      AND NOT EXISTS (
+          SELECT FROM (VALUES
+              ('destinations','destination_transport_identity_guard','guard_destination_transport_identity()'),
+              ('polling_items','polling_item_owner_guard','guard_polling_item_owner()'),
+              ('polling_group_leases','polling_group_lease_identity_guard','guard_polling_group_lease_identity()'),
+              ('delivery_outbox','http_outbox_transport_guard','guard_http_outbox_transport()'),
+              ('destination_delivery','http_delivery_config_transport_guard','guard_http_delivery_config_transport()')
+          ) AS required(relation, trigger_name, function_name)
+          WHERE NOT EXISTS(SELECT FROM pg_trigger t
+              WHERE t.tgrelid=to_regclass('hookstride_data.'||required.relation)
+                AND t.tgname=required.trigger_name AND t.tgenabled IN ('O','A')
+                AND t.tgfoid=to_regprocedure('hookstride_data.'||required.function_name)
+                AND (required.relation<>'polling_items' OR (
+                    SELECT attnum FROM pg_attribute
+                    WHERE attrelid=t.tgrelid AND attname='position' AND NOT attisdropped
+                )=ANY(t.tgattr::smallint[])))
+      )
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.polling_transport_schema_ready() FROM PUBLIC;
+
 -- Stable fresh receipt is written only by the actual validated runtime login.
 CREATE TABLE IF NOT EXISTS hookstride_data.polling_runtime_receipts(
     target_id uuid NOT NULL,
@@ -78,6 +126,9 @@ REVOKE ALL ON FUNCTION hookstride_data.polling_runtime_ready(uuid) FROM PUBLIC;
 CREATE OR REPLACE FUNCTION hookstride_data.polling_control_ready(expected_target uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
 BEGIN
+    IF current_database()='hookstride' AND session_user<>'hookstride_go_polling_control' THEN
+        RETURN false;
+    END IF;
     PERFORM hookstride_data.assert_polling_role_functions(ARRAY[
         'hookstride_data.polling_control_ready(uuid)',
         'hookstride_data.polling_project_capability(uuid,uuid,uuid,uuid)',

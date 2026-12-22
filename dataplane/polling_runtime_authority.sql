@@ -33,6 +33,17 @@ BEGIN
     -- or acquiring any additional locks on another tenant.
     PERFORM hookstride_data.authorize_polling_consumer(
         key_digest,target_project,target_destination,target_consumer,operation);
+    -- A mixed staging schema need not have the production helper. Keep its
+    -- reference in a separate PL/pgSQL statement, not an SQL AND expression.
+    IF current_database()='hookstride' THEN
+        IF session_user<>'hookstride_go_polling_runtime'
+            OR to_regprocedure('hookstride_data.polling_transport_schema_ready()') IS NULL THEN
+            RAISE EXCEPTION USING ERRCODE='HSP03',MESSAGE='invalid polling credential';
+        END IF;
+        IF NOT hookstride_data.polling_transport_schema_ready() THEN
+            RAISE EXCEPTION USING ERRCODE='HSP03',MESSAGE='invalid polling credential';
+        END IF;
+    END IF;
     -- The owner-only legacy test primitive allows nullable configuration expiry.
     -- The public runtime requires a current, explicitly commissioned projection.
     PERFORM 1 FROM hookstride_data.projects p JOIN hookstride_data.destinations d ON d.project_id=p.id

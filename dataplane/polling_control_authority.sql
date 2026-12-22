@@ -10,6 +10,17 @@ CREATE OR REPLACE FUNCTION hookstride_data.assert_polling_control_authority(
 DECLARE
     login_oid oid;
 BEGIN
+    -- A mixed staging schema need not have the production helper. Keep its
+    -- reference in a separate PL/pgSQL statement, not an SQL AND expression.
+    IF current_database()='hookstride' THEN
+        IF session_user<>'hookstride_go_polling_control'
+            OR to_regprocedure('hookstride_data.polling_transport_schema_ready()') IS NULL THEN
+            RAISE insufficient_privilege USING MESSAGE='polling control authority unavailable';
+        END IF;
+        IF NOT hookstride_data.polling_transport_schema_ready() THEN
+            RAISE insufficient_privilege USING MESSAGE='polling control authority unavailable';
+        END IF;
+    END IF;
     SELECT oid INTO login_oid FROM pg_roles
     WHERE rolname=session_user AND rolcanlogin AND NOT rolsuper AND NOT rolcreaterole
         AND NOT rolcreatedb AND NOT rolreplication AND NOT rolbypassrls;
