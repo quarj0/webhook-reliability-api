@@ -583,6 +583,39 @@ class UniversalIngressAPITests(APITestCase):
         assert register(raw, reference="AFTER-REVOCATION").status_code == 401
         assert ReferenceBinding.objects.count() == 1
 
+    def test_v2_registration_preserves_legacy_provider_bindings_and_ingestion(self):
+        grant_test_team(self.account, self.project)
+        providers = {
+            "custom": {"type": "payment.confirmed", "data": {"reference": "KEEP"}},
+            "paystack": {"event": "charge.success", "data": {"reference": "KEEP"}},
+            "github": {"reference": "KEEP"},
+            "stripe": {
+                "type": "charge.succeeded", "id": "evt_keep",
+                "data": {"object": {"metadata": {"reference": "KEEP"}}},
+            },
+        }
+        for provider, payload in providers.items():
+            with self.subTest(provider=provider):
+                source = self.make_source(provider=provider, routing="reference")
+                _, raw = ReferenceRegistrationKey.issue(
+                    source=source, endpoint=self.endpoint, name=provider,
+                    expires_at=timezone.now() + timedelta(days=5),
+                )
+                auth = {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+                original = self.client.post(
+                    "/ingest/v1/register-reference/", {"reference": "KEEP"}, format="json", **auth,
+                )
+                assert original.status_code == 201
+                repeated = self.client.post(
+                    "/control/v2/incoming/register-reference/", {"reference": "KEEP"},
+                    format="json", **auth,
+                )
+                assert repeated.status_code == 200 and repeated.data == original.data
+                received = self.ingest(source, payload)
+                assert received.status_code == 200 and received.data["routed"] == 1
+        bindings = ReferenceBinding.objects.filter(reference="KEEP", endpoint=self.endpoint)
+        assert bindings.count() == 4
+
     def test_v2_registration_does_not_report_success_without_active_intake(self):
         grant_test_team(self.account, self.project)
         source = self.make_source(routing="reference")

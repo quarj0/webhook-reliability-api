@@ -11,6 +11,16 @@ operation. A registered UUID's tombstone prevents an older request from
 reviving it. A subsequent intentional registration creates a new UUID.
 An already accepted delivery is not recalled by deleting a binding.
 
+**Provider boundary.** The managed Go reference mode in this rollout is Custom
+HMAC only. Existing Django-managed Paystack, GitHub, Stripe and Custom HMAC
+reference sources may use the v2 registration callback while their legacy
+intake is enabled; the callback does not move or rewrite their existing
+ingestion URLs or binding rows. Keep those deployed callbacks until each
+provider's signed reference field, binding migration and repeat delivery have
+been accepted. Shopify and other managed adapters keep their existing
+event-rule behavior; this change does not enable trusted-reference mode for
+them. Do not retire v1 for a still-unmigrated incoming source.
+
 ## Cross-stack validation
 
 - Keep `HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT` off while the approved Go
