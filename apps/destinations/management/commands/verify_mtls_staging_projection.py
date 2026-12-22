@@ -7,7 +7,7 @@ import psycopg
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from apps.billing.go_escrow import _target_identity
+from apps.billing.go_escrow import GoEscrowConflict, _target_identity
 from apps.destinations.models import EndpointMTLSCredential
 from apps.destinations.mtls_credentials import receiver_url_digest
 from apps.destinations.mtls_entitlement import mtls_contract
@@ -88,21 +88,23 @@ class Command(BaseCommand):
                 autocommit=True,
                 connect_timeout=5,
                 **({"password": password} if password else {}),
-            ) as target, target.transaction():
-                target.execute("SET TRANSACTION READ ONLY")
+            ) as target:
                 if (
                     target.info.dbname != "hookstride_go_staging"
                     or _target_identity(target) != opts["expected_target_id"]
                 ):
                     raise CommandError("The staging target identity does not match.")
-                if not checked_projection(
-                    target,
-                    workspace=project.account_id,
-                    project=project.pk,
-                    destination=endpoint.pk,
-                    generation=credential.generation,
-                ):
-                    raise CommandError("The exact current Go projection is unavailable.")
-        except psycopg.Error:
+                with target.transaction():
+                    target.execute("SET TRANSACTION READ ONLY")
+                    target.execute("SET LOCAL statement_timeout = '5s'")
+                    if not checked_projection(
+                        target,
+                        workspace=project.account_id,
+                        project=project.pk,
+                        destination=endpoint.pk,
+                        generation=credential.generation,
+                    ):
+                        raise CommandError("The exact current Go projection is unavailable.")
+        except (psycopg.Error, GoEscrowConflict):
             raise CommandError("The exact staging projection could not be verified.") from None
         self.stdout.write("Exact Go projection present; actual receiver TLS delivery not attested.")
