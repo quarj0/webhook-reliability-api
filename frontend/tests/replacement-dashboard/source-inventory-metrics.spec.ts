@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
-import { sourceMetric, displaySourceMetric, compareSourceMetricsDescending } from '../../src/lib/source-inventory-metrics';
+import { sourceMetric, displaySourceMetric, compareSourceMetricsDescending, sourceVerificationDisplay, sourceVerificationScheme } from '../../src/lib/source-inventory-metrics';
 
 test('source observations distinguish verified zero from unknown and sort unknown last', () => {
   expect(sourceMetric(0)).toBe(0);
@@ -8,6 +8,12 @@ test('source observations distinguish verified zero from unknown and sort unknow
   for (const invalid of [null, undefined, '0', -1, 0.5, Infinity, NaN, Number.MAX_SAFE_INTEGER+1]) {
     expect(sourceMetric(invalid)).toBeNull();
     expect(displaySourceMetric(invalid)).toBe('—');
+  }
+  expect(sourceVerificationDisplay('timestamp_hmac_sha256')).toBe('Timestamped HMAC-SHA256');
+  expect(sourceVerificationDisplay('standard_webhooks')).toBe('Standard Webhooks signature');
+  for (const invalid of [null, 'toString', 'unknown', 'Bearer never-display']) {
+    expect(sourceVerificationScheme(invalid)).toBeNull();
+    expect(sourceVerificationDisplay(invalid)).toBe('—');
   }
   expect([null, 0, 3, 6, '—', 1].sort(compareSourceMetricsDescending)).toEqual([6,3,1,0,null,'—']);
 });
@@ -36,9 +42,9 @@ test('live inbound source rows use measured volume and authoritative destination
     const section=query.get('section');
     if(section==='sources') return route.fulfill({json:{
       sources:[
-        {id:unknown,name:'Unknown intake',provider:'github',routing:'rules',is_active:true,accepted_24h:null,connected_destinations:null},
-        {id:zero,name:'Zero intake',provider:'github',routing:'rules',is_active:true,accepted_24h:0,connected_destinations:0},
-        {id:measured,name:'Measured intake',provider:'github',routing:'rules',is_active:true,accepted_24h:912,connected_destinations:4},
+        {id:unknown,name:'Unknown intake',provider:'github',routing:'rules',is_active:true,accepted_24h:null,connected_destinations:null,verification_scheme:'unknown',deduplication_enabled:true},
+        {id:zero,name:'Zero intake',provider:'github',routing:'rules',is_active:true,accepted_24h:0,connected_destinations:0,verification_scheme:'hmac_sha256',deduplication_enabled:true},
+        {id:measured,name:'Measured intake',provider:'github',routing:'rules',is_active:true,accepted_24h:912,connected_destinations:4,verification_scheme:'hmac_sha256',deduplication_enabled:true},
       ],
       routes:[{id:'fixture-route',source:zero,endpoint:destination,event_pattern:'*',is_active:false}],
       capabilities:{}, destinations:[],
@@ -59,6 +65,7 @@ test('live inbound source rows use measured volume and authoritative destination
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('Measured intake');
   await expect(rows.nth(0)).toContainText('4 destinations');
+  await expect(rows.nth(0)).toContainText('HMAC-SHA256');
   await expect(rows.nth(0).getByRole('cell',{name:'912',exact:true})).toBeVisible();
   await expect(rows.nth(1)).toContainText('Zero intake');
   await expect(rows.nth(1)).toContainText('0 destinations');
@@ -68,6 +75,9 @@ test('live inbound source rows use measured volume and authoritative destination
   await page.locator('main select').filter({has:page.locator('option[value="routes"]')}).selectOption('routes');
   await expect(rows.nth(0)).toContainText('Measured intake');
   await expect(rows.nth(2)).toContainText('Unknown intake');
+  await page.getByRole('button',{name:'Cards',exact:true}).click();
+  await expect(page.getByText('Configured dedup: ON',{exact:true})).toHaveCount(2);
+  await expect(page.getByText('Configured dedup: —',{exact:true})).toHaveCount(1);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByText('Measured intake',{exact:true})).toHaveCount(0);
 });
