@@ -30,6 +30,7 @@ from apps.alerts.quota_crossings import (
     SettledGrantObservation,
     quota_crossings,
 )
+from apps.controlplane.account_erasure import purge_django
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, Endpoint, Project
 
@@ -194,9 +195,26 @@ class IncidentAlertRuleTests(TestCase):
                 base = start_after_now()
                 self.assertIsNone(observe(rule, window(rule, base, 9000)))
                 self.assertIsNotNone(observe(rule, window(rule, base + timedelta(minutes=1), 9000)))
-                target = {"owner": membership.user, "project": project,
-                          "destination": destination}[parent]
-                target.delete()
+                if parent == "owner":
+                    purge_django(membership.user, [project.account_id], [project.pk])
+                elif parent == "project":
+                    # Normal project deletion deactivates, preserving protected
+                    # endpoints and history. It must immediately stop evaluation.
+                    response = client.delete(
+                        f"/control/v2/projects/{project.pk}/",
+                        {"confirmation_name": project.name}, format="json",
+                    )
+                    self.assertEqual(response.status_code, 204, response.data)
+                    self.assertIsNone(observe(
+                        rule, window(rule, base + timedelta(minutes=2), 9000),
+                    ))
+                    self.assertEqual(IncidentAlertOccurrence.objects.filter(rule=rule).count(), 1)
+                    # Hard erasure follows the existing account purge order:
+                    # dependent endpoints first, then the protected project.
+                    destination.delete()
+                    project.delete()
+                else:
+                    destination.delete()
                 self.assertFalse(IncidentAlertRule.objects.filter(pk=rule.pk).exists())
                 self.assertFalse(IncidentAlertState.objects.filter(rule_id=rule.pk).exists())
                 self.assertFalse(IncidentAlertOccurrence.objects.filter(rule_id=rule.pk).exists())
