@@ -2,6 +2,7 @@ import {test,expect} from "@playwright/test";
 import {createCipheriv,createHash,randomBytes} from "node:crypto";
 
 const workspace="11111111-1111-1111-1111-111111111111",project="22222222-2222-2222-2222-222222222222";
+const accountActor="70ab5928-40d4-4d30-8f20-9f75851fc912";
 const source="33333333-3333-3333-3333-333333333333",destination="44444444-4444-4444-4444-444444444444",keyId="55555555-5555-5555-5555-555555555555",receiptId="66666666-6666-6666-6666-666666666666",deliveryId="77777777-7777-7777-7777-777777777777";
 function cookie(){
   const secret=process.env.HOOKSTRIDE_SESSION_SECRET||"replacement-dashboard-test-only-session-secret-123456789";
@@ -27,7 +28,7 @@ test("persisted Testing resources and signed simulations remain isolated from Pr
       if(request.method()==="GET")return route.fulfill({json:url.searchParams.get("section")==="resources"?inv:{results:recorded?[persisted]:[],next_after:null,recovery_policy:recoveryPolicy}});
       const body=request.postDataJSON();expect(body.workspace_id).toBe(workspace);expect(body.project_id).toBe(project);writes.push(body);
       if(body.action==="create"&&body.kind==="keys"){
-        const created={id:keyId,project_id:project,environment:"testing",name:body.fields.name,masked_key:secret.slice(0,15)+"…"+secret.slice(-4),scopes:body.fields.scopes,expires_at:expires,revoked_at:null};
+        const created={id:keyId,project_id:project,environment:"testing",name:body.fields.name,masked_key:secret.slice(0,15)+"…"+secret.slice(-4),scopes:body.fields.scopes,expires_at:new Date(Date.now()+body.fields.expires_days*86400000).toISOString(),revoked_at:null};
         inv.keys=[created];return route.fulfill({status:201,json:{resource:created,secret}});
       }
       if(body.action==="recover"){
@@ -41,18 +42,23 @@ test("persisted Testing resources and signed simulations remain isolated from Pr
       }
       throw Error("Unexpected Testing mutation");
     }
-    if(url.searchParams.get("section")==="workspaces")return route.fulfill({json:{user:{id:12,email:"fixture@example.invalid"},memberships:[{account_id:workspace,account_name:"QA workspace",role:"owner"}],projects:[],capabilities:{}}});
+    if(url.searchParams.get("section")==="workspaces")return route.fulfill({json:{user:{id:accountActor,public_id:accountActor,email:"fixture@example.invalid"},memberships:[{account_id:workspace,account_name:"QA workspace",role:"owner"}],projects:[],capabilities:{}}});
     return route.fulfill({json:{projects:[{id:project,account_id:workspace,name:"QA Test",environment:"testing",is_active:true,role:"owner",updated_at:updated}],limit:5}});
   });
   await page.goto("/dashboard?mode=testing&section=destinations");
   await expect(page.getByRole("heading",{name:"QA receiver"})).toBeVisible();
   await expect(page.getByText("Primary Order Fulfillment",{exact:true})).toHaveCount(0);
   await page.locator("nav").getByRole("button",{name:/^API Keys/}).click();
-  await page.getByLabel("Key name").fill("Testing client");
-  await page.getByRole("button",{name:"Create Testing API key"}).click();
-  const reveal=page.getByRole("dialog",{name:"One-time Testing secret"});
-  await expect(reveal).toContainText(secret);
-  await reveal.getByRole("button",{name:"Done"}).click();
+  await expect(page.getByRole("heading",{name:"Scoped Project API Keys",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Create API Key"}).click();
+  const create=page.getByRole("dialog",{name:"Create Scoped API Key"});
+  await create.getByLabel("Key Name").fill("Testing client");
+  await create.getByRole("button",{name:/Permissions \(Scopes\)/}).click();
+  await create.getByRole("checkbox",{name:/events:write/}).check();
+  await create.getByRole("button",{name:"Done",exact:true}).click();
+  await create.getByRole("button",{name:"Generate Secret Key"}).click();
+  await expect(page.getByTestId("one-time-api-key")).toHaveText(secret);
+  await page.getByRole("button",{name:"Dismiss secret banner"}).click();
   await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"Send Test Event",exact:true}).click();
   await page.getByLabel("Simulated receiver response").selectOption("400");

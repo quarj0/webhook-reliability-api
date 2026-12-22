@@ -561,6 +561,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
           </section>}
           {testing && activeNav !== "account" && activeNav !== "workspace" && activeNav !== "alerts" && activeNav !== "support" && <ManagedTestingContent
             state={testing} nav={activeNav} navTitle={pageTitles[activeNav]}
+            accountActor={userAccount.id} authenticationMethod={userAccount.authProvider}
             inventoryLoading={liveInventory.status === "loading"} onNavigate={setActiveNav}
           />}
           {(!testing || activeNav === "account") &&
