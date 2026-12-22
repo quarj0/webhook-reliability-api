@@ -166,6 +166,18 @@ class CreditHoldNoticeTests(TestCase):
         self.notice.refresh_from_db()
         self.assertIsNone(self.notice.sent_at)
 
+    def test_provider_evidence_mac_is_bound_to_signing_secret(self):
+        now = timezone.now()
+        identity = _provider_identity()
+        self.assertEqual(len(identity), 64)
+        self.assertNotIn("fixture-not-a-real-key", identity)
+        _record_tick(now, identity=identity, provider_outage=False)
+        self.assertTrue(notification_ready(now))
+        with override_settings(SECRET_KEY="fixture-rotated-signing-secret"):
+            self.assertNotEqual(_provider_identity(), identity)
+            self.assertFalse(notification_ready(now))
+        self.assertEqual(_provider_identity(), identity)
+
     @patch("apps.billing.credit_hold_notices.httpx.post")
     def test_stale_proof_or_changed_sender_or_credentials_cannot_open_fence(self, post):
         now = timezone.now()

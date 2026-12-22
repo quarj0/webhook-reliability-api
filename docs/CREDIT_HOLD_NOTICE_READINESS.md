@@ -7,7 +7,8 @@ when the notice provider's acceptance is not established.
 - Notifier heartbeat alone is not evidence of provider acceptance. The
   worker requires a recent real successful send with a valid returned email
   receipt ID, for the exact configured sender and service credentials.
-  Credential/sender changes, stale proof, known systemic outage and a stopped
+  Credential/sender or deployment signing-secret changes invalidate the keyed
+  provider-identity MAC. Stale proof, known systemic outage and a stopped
   worker do not advertise readiness. It never claims inbox delivery.
 - Network or unreadable success responses, 401/403/408/429, and provider
   5xx invalidate the observation and stop the remainder of that batch from

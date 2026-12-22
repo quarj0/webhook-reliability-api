@@ -1,7 +1,5 @@
 """Owner-only billing continuity mail. No plan check or notification charge."""
 
-import hashlib
-import hmac
 import logging
 from datetime import timedelta
 from uuid import UUID, uuid4
@@ -10,6 +8,7 @@ import httpx
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from apps.billing.models import CreditHoldExpiryNotice, CreditHoldNotificationHealth
 from apps.controlplane.models import AccountMembership
@@ -34,11 +33,12 @@ def _provider_identity():
     api_key = settings.RESEND_API_KEY
     if not api_key or not sender:
         return ""
-    # Bind proof to the actual sender and integration without storing secrets.
-    return hmac.new(
-        settings.SECRET_KEY.encode(),
-        b"credit-hold-resend-v1:" + api_key.encode() + b"\x00" + sender.encode(),
-        hashlib.sha256,
+    # This is a keyed, domain-separated evidence MAC, not a password hash.
+    # Rotating either the integration or Django signing secret invalidates proof.
+    return salted_hmac(
+        "hookstride.credit-hold.notice-provider.v2",
+        api_key.encode() + b"\x00" + sender.encode(),
+        algorithm="sha256",
     ).hexdigest()
 
 
