@@ -607,6 +607,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "dlq",
                     "portal",
                     "account",
+                    "billing",
                     "workspace",
                   ].includes(activeNav)
                 }
