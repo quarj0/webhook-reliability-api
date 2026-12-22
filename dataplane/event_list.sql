@@ -19,7 +19,7 @@ WITH authorized AS MATERIALIZED (
 ), matching AS NOT MATERIALIZED (
     SELECT e.id,e.project_id,e.source_id, e.destination_id, e.replayed_from, e.event_type, e.idempotency_key,
         CASE WHEN e.status='held_for_credits' AND e.credit_hold_expires_at<=statement_timestamp() THEN 'expired_for_credits' ELSE e.status END AS status,
-        e.created_at, e.credit_hold_expires_at
+        e.created_at, e.credit_hold_expires_at, e.terminal_reason, e.dispatch_block_reason, e.retry_policy_revision
     FROM authorized p
     JOIN hookstride_data.events e ON e.project_id = p.id
     WHERE ($2::text = '' OR ($2 NOT IN ('held_for_credits','expired_for_credits') AND e.status=$2)
@@ -75,6 +75,10 @@ WITH authorized AS MATERIALIZED (
             'last_http_status', last_attempt.http_status,
             'last_receiver_response_ms', last_attempt.receiver_response_us / 1000.0,
             'last_error', COALESCE(last_attempt.failure_type, ''),
+            'terminal_reason', CASE WHEN d.transport='http' AND e.status='failed' THEN e.terminal_reason END,
+            'dispatch_block_reason', CASE WHEN d.transport='http' AND e.status IN ('pending','delivering') THEN e.dispatch_block_reason END,
+            'retry_policy_revision', CASE WHEN d.transport='http' AND e.status NOT IN ('held_for_credits','expired_for_credits') THEN e.retry_policy_revision END,
+            'queue_available_at', CASE WHEN d.transport='http' AND e.status='pending' AND o.lease_token IS NULL THEN o.available_at END,
             'next_attempt_at', CASE WHEN e.status = 'pending' AND o.available_at > e.created_at THEN o.available_at END,
             'created_at', e.created_at,
             'delivered_at', CASE WHEN last_attempt.outcome = 'delivered' THEN last_attempt.finished_at END

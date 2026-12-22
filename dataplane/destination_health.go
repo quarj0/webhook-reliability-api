@@ -27,6 +27,7 @@ type destinationHealthSnapshot struct {
 	ProbeUntil *time.Time `json:"probe_until"`
 	DispatchBlockedUntil *time.Time `json:"dispatch_blocked_until"`
 	DispatchConcurrency *int `json:"dispatch_concurrency"`
+	DispatchPolicyObservation *destinationDispatchObservation `json:"dispatch_policy_observation"`
 	QueuedCount int `json:"queued_count"`
 	QueuedCountCapped bool `json:"queued_count_capped"`
 	EarliestQueueAvailability *time.Time `json:"earliest_queue_availability_at"`
@@ -57,18 +58,19 @@ func (s postgresStore) destinationHealth(ctx context.Context,digest [32]byte,id 
 	// live leases: this is outstanding outbox work, not just pending status.
 	err:=s.db.QueryRow(ctx,`
 		WITH authorized AS MATERIALIZED (
-		    SELECT p.id FROM hookstride_data.dashboard_read_keys k
+		    SELECT p.id,p.config_expires_at,to_jsonb(p)->>'delivery_authority_handoff_epoch' AS handoff,statement_timestamp() AS now_at FROM hookstride_data.dashboard_read_keys k
 		    JOIN hookstride_data.projects p ON p.id=k.project_id
-		    WHERE k.digest=$1 AND p.active
+		    WHERE k.digest=$1 AND p.active AND p.environment='production'
 		      AND (p.config_expires_at IS NULL OR p.config_expires_at>statement_timestamp())
 		)
-		SELECT p.id::text,d.id::text,d.active,statement_timestamp(),
-		       c.failures,c.open_until,c.probe_until,l.blocked_until,l.concurrency,
+		SELECT p.id::text,d.id::text,d.active,p.now_at,
+		       c.failures,c.open_until,c.probe_until,l.blocked_until,dispatch.concurrency,dispatch.evidence,
 		       q.n,q.earliest
 		FROM authorized p
 		LEFT JOIN hookstride_data.destinations d ON d.project_id=p.id AND d.id=$2::uuid
 		LEFT JOIN hookstride_data.destination_circuits c ON (c.project_id,c.destination_id)=(d.project_id,d.id)
 		LEFT JOIN hookstride_data.destination_dispatch_limits l ON (l.project_id,l.destination_id)=(d.project_id,d.id)
+		`+destinationDispatchReadJoins+`
 		CROSS JOIN LATERAL (
 		    SELECT count(*)::int n,min(available_at) earliest FROM (
 		        SELECT available_at FROM hookstride_data.delivery_outbox o
@@ -77,7 +79,7 @@ func (s postgresStore) destinationHealth(ctx context.Context,digest [32]byte,id 
 		    ) sample
 		) q`,digest[:],id,destinationHealthCountLimit+1).Scan(
 		&result.Project,&destination,&active,&result.ObservedAt,
-		&result.ConsecutiveFailures,&result.CircuitOpenUntil,&result.ProbeUntil,&result.DispatchBlockedUntil,&result.DispatchConcurrency,
+		&result.ConsecutiveFailures,&result.CircuitOpenUntil,&result.ProbeUntil,&result.DispatchBlockedUntil,&result.DispatchConcurrency,&result.DispatchPolicyObservation,
 		&count,&result.EarliestQueueAvailability)
 	if errors.Is(err,pgx.ErrNoRows) {return destinationHealthSnapshot{},errAuthorization}
 	if err!=nil {return destinationHealthSnapshot{},err}
