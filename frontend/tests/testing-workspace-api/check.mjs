@@ -24,6 +24,8 @@ const seen = [];
 let disabled = false;
 let inconsistent = false;
 let limit = 5;
+let publicIdentity = null;
+const opaque = '70ab5928-40d4-4d30-8f20-9f75851fc912';
 const fixture = createServer(async (request, response) => {
   assert.equal(request.headers.authorization, "Bearer " + userToken);
   let raw = ""; for await (const chunk of request) raw += chunk;
@@ -35,7 +37,7 @@ const fixture = createServer(async (request, response) => {
   };
   if (disabled) return send(404);
   if (method === "GET" && url === "/control/v2/me/") return send(200,{
-    user:{id:12,email:"fixture@example.invalid",first_name:"Fixture",last_name:"User",secret:"never relay"},
+    user:{id:12,public_id:publicIdentity,email:"fixture@example.invalid",first_name:"Fixture",last_name:"User",secret:"never relay"},
     memberships:[{account_id:ws,account_name:"Actual workspace",role:"owner",secret:"never relay"}],
   });
   if (!url.startsWith(upstream)) return send(404);
@@ -100,9 +102,15 @@ try {
   const profile = await fetch(url+"?section=workspaces",{headers});
   assert.equal(profile.status,200);
   assert.deepEqual(await profile.json(),{
-    user:{id:12,email:"fixture@example.invalid",first_name:"Fixture",last_name:"User"},
+    user:{id:null,public_id:null,email:"fixture@example.invalid",first_name:"Fixture",last_name:"User"},
     memberships:[{account_id:ws,account_name:"Actual workspace",role:"owner"}],
     projects:[],capabilities:{},
+  });
+  publicIdentity=opaque;
+  const identified=await fetch(url+"?section=workspaces",{headers});
+  assert.equal(identified.status,200);
+  assert.deepEqual((await identified.json()).user,{
+    id:opaque,public_id:opaque,email:"fixture@example.invalid",first_name:"Fixture",last_name:"User",
   });
   const first = await fetch(list, { headers });
   assert.equal(first.status, 200);
@@ -131,7 +139,7 @@ try {
   assert.equal((await fetch(list, { headers })).status, 503);
   disabled = true;
   assert.equal((await fetch(list, { headers })).status, 404);
-  assert.equal(seen.length, 13);
+  assert.equal(seen.length, 14);
   assert(seen.every(([, path]) => path === "/control/v2/me/" || path.startsWith(upstream)));
   console.log("Testing BFF workspace, session, origin, projected metadata and unavailable backend behavior passed.");
 } finally {
