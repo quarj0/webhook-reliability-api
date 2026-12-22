@@ -3664,6 +3664,17 @@ html .public-site.public-shell {
   background-color: #09090b;
   color: #f4f4f5;
 }
+/* The unlayered site link reset otherwise overrides Tailwind foregrounds. */
+:where(.public-shell, .docs-redesign, .mfa-page) :is(a, button)[class~="bg-orange-500"] {
+  color: #09090b;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) [class~="text-zinc-500"] {
+  color: #8e8e99;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) [class~="placeholder:text-zinc-500"]::placeholder {
+  color: #8e8e99;
+  opacity: 1;
+}
 }
 @media (prefers-color-scheme: light) {
 .public-shell .public-lifecycle { background: #f0eeeb; }

@@ -151,6 +151,8 @@
   color: #fafafa;
 }
 
+.hs-auth-input::placeholder { color: #a1a1aa; opacity: 1; }
+
 .hs-auth-input:focus {
   outline: none;
   border-color: #d97959;
@@ -213,7 +215,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  color: #71717a;
+  color: #a1a1aa;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   text-transform: uppercase;
@@ -321,7 +323,7 @@
   margin-top: 14px;
   font-size: 11px;
   line-height: 1.5;
-  color: #71717a;
+  color: #a1a1aa;
 }
 
 .hs-auth-legal a {
@@ -427,6 +429,8 @@
     opacity: 1;
   }
 
+  .hs-auth-shell .hs-auth-divider { color: #52616a; }
+
   .hs-auth-shell .hs-auth-divider::before,
   .hs-auth-shell .hs-auth-divider::after {
     background: #e1ddd8;
@@ -464,7 +468,7 @@
   }
 
   .hs-auth-shell .hs-auth-legal {
-    color: #68757c;
+    color: #52616a;
   }
 
   .hs-auth-shell .hs-auth-legal a {
