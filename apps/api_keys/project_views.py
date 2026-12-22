@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -19,6 +20,7 @@ from apps.ingress.control_api import (
     IncomingBindingsView,
     IncomingSourceDetailView,
     IncomingSourcesView,
+    SourceInput,
     shopify_ingest_origin,
 )
 from apps.ingress.models import ReferenceBinding
@@ -43,6 +45,7 @@ def _only_fields(request, fields):
 
 
 class ProjectKeyDestinationsView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
+    @extend_schema(responses={200: dict}, operation_id="project_key_destinations_list")
     def get(self, request, project_id):
         project = resource_project(request, project_id)
         queryset = Endpoint.objects.filter(project=project).order_by("-created_at", "pk")
@@ -50,6 +53,7 @@ class ProjectKeyDestinationsView(ProjectResourceMixin, ControlPlaneAuthenticated
         page = paginator.paginate_queryset(queryset, request, view=self)
         return paginator.get_paginated_response(EndpointSerializer(page, many=True).data)
 
+    @extend_schema(request=EndpointCreateSerializer, responses={201: dict})
     def post(self, request, project_id):
         project = resource_project(request, project_id)
         _only_fields(request, {"name", "url", "signing_protocol", "is_active"})
@@ -64,11 +68,13 @@ class ProjectKeyDestinationsView(ProjectResourceMixin, ControlPlaneAuthenticated
 
 
 class ProjectKeyDestinationView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
+    @extend_schema(responses=EndpointSerializer, operation_id="project_key_destination_retrieve")
     def get(self, request, project_id, destination_id):
         project = resource_project(request, project_id)
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
         return Response(EndpointSerializer(endpoint).data)
 
+    @extend_schema(request=EndpointSerializer, responses={200: dict})
     def patch(self, request, project_id, destination_id):
         project = resource_project(request, project_id)
         _only_fields(request, {"name", "url", "is_active"})
@@ -85,6 +91,7 @@ class ProjectKeyDestinationView(ProjectResourceMixin, ControlPlaneAuthenticatedV
 
 
 class ProjectKeySourcesView(ProjectResourceMixin, IncomingSourcesView):
+    @extend_schema(request=SourceInput, responses={201: dict})
     def post(self, request, project_id):
         if not isinstance(request.data, dict):
             raise ValidationError("Provide a source configuration object.")
@@ -96,6 +103,7 @@ class ProjectKeySourcesView(ProjectResourceMixin, IncomingSourcesView):
             raise ValidationError("Go ingress is unavailable for this project.")
         return super().post(request, project_id)
 
+    @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         if request.query_params.get("sort") == "volume" and not key_allows_scope(
             request.auth.scopes, "metrics:read",
@@ -129,6 +137,7 @@ class ProjectKeyBindingsView(ProjectResourceMixin, IncomingBindingsView):
 
 
 class ProjectKeyBindingView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={204: None})
     def delete(self, request, project_id, binding_id):
         project = resource_project(request, project_id)
         binding = get_object_or_404(
@@ -158,11 +167,13 @@ class ProjectKeyAlertsView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
             ]).count(),
         }
 
+    @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = resource_project(request, project_id)
         preference = FailureAlertPreference.objects.filter(project=project).first()
         return Response(self._snapshot(project, preference))
 
+    @extend_schema(request={"application/json": dict}, responses={200: dict})
     def put(self, request, project_id):
         project = resource_project(request, project_id)
         if (
@@ -191,6 +202,7 @@ class ProjectKeyAlertsView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
 
 
 class ProjectKeyUsageView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
+    @extend_schema(responses=UsageMonthlySerializer)
     def get(self, request, project_id):
         project = resource_project(request, project_id)
         usage = get_current_usage(project)
