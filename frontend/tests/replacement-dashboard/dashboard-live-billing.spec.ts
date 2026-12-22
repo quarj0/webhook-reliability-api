@@ -11,7 +11,7 @@ const foreignId = "44444444-4444-4444-4444-444444444444";
 const receipt = "whr_a15b700facade0000000000000000001";
 const callback = (project = billingId) => `/dashboard/projects/${project}/billing?reference=${receipt}&trxref=${receipt}`;
 
-async function dashboardSession(context: BrowserContext, token = "whrctl_fixture_not_a_real_token") {
+async function dashboardSession(context: BrowserContext, token = "whrctl_fixture_not_a_real_token", cookieOrigin = site) {
   const env = process.env.HOOKSTRIDE_SESSION_SECRET || "replacement-dashboard-test-only-session-secret-123456789";
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", createHash("sha256").update(env).digest(), iv);
@@ -21,7 +21,7 @@ async function dashboardSession(context: BrowserContext, token = "whrctl_fixture
   await context.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
   await context.addCookies([{
     name: "hookstride_web_session", value: Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64url"),
-    url: site, httpOnly: true,
+    url: cookieOrigin, httpOnly: true,
   }]);
 }
 
@@ -258,22 +258,32 @@ for (const viewport of [{width: 1366, height: 768}, {width: 390, height: 844}, {
   });
 }
 
-test("signed Billing uses the real BFF and scoped TLS upstream for a fixture-only checkout", async ({page, context}) => {
-  await dashboardSession(context, "whrctl_billing_owner_fixture_only");
-  // The signed session, inventory and billing routes go through Next's real
-  // BFF. Only this final third-party navigation is intercepted.
-  await page.route("https://checkout.paystack.com/**", route => {
-    expect(route.request().url()).toBe("https://checkout.paystack.com/synthetic-billing-bff-only");
-    return route.fulfill({contentType:"text/html", body:"<h1>Signed BFF checkout fixture only</h1>"});
-  });
-  await page.goto("/dashboard?mode=production&section=billing");
-  await expect(page.getByText("Billing BFF fixture project", {exact:false}).last()).toBeVisible();
-  const builder = page.getByRole("region", {name:"Purchase Prepaid Credits of Choice"});
-  await builder.getByLabel("Credits to buy").selectOption("2");
-  page.once("dialog", dialog => {
-    expect(dialog.message()).toMatch(/118/);
-    void dialog.accept();
-  });
-  await builder.getByRole("button", {name:/Purchase 50,000 credits/}).click();
-  await expect(page.getByRole("heading", {name:"Signed BFF checkout fixture only"})).toBeVisible();
+test("signed HTTPS Billing uses the real BFF and scoped TLS upstream for a fixture-only checkout", async ({browser}) => {
+  const tlsSite = "https://127.0.0.1:3215";
+  const context = await browser.newContext({ignoreHTTPSErrors:true});
+  try {
+    await dashboardSession(context, "whrctl_billing_owner_fixture_only", tlsSite);
+    const page = await context.newPage();
+    // The signed session, inventory and billing routes go through Next's real
+    // BFF. Only this final third-party navigation is intercepted.
+    await page.route("https://checkout.paystack.com/**", route => {
+      expect(route.request().url()).toBe("https://checkout.paystack.com/synthetic-billing-bff-only");
+      return route.fulfill({contentType:"text/html", body:"<h1>Signed BFF checkout fixture only</h1>"});
+    });
+    await page.goto(tlsSite + "/dashboard?mode=production&section=billing");
+    await expect(page.getByText("Billing BFF fixture project", {exact:false}).last()).toBeVisible();
+    const builder = page.getByRole("region", {name:"Purchase Prepaid Credits of Choice"});
+    await builder.getByLabel("Credits to buy").selectOption("2");
+    page.once("dialog", dialog => {
+      expect(dialog.message()).toMatch(/118/);
+      void dialog.accept();
+    });
+    const receipt = page.waitForResponse(res =>
+      res.url() === tlsSite + "/api/control/projects/" + firstId + "/billing/flex-checkout" && res.request().method() === "POST");
+    await builder.getByRole("button", {name:/Purchase 50,000 credits/}).click();
+    expect((await receipt).status()).toBe(200);
+    await expect(page.getByRole("heading", {name:"Signed BFF checkout fixture only"})).toBeVisible();
+  } finally {
+    await context.close();
+  }
 });
