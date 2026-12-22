@@ -67,6 +67,8 @@ class DashboardDeliveryThroughputTests(TestCase):
                 response = self.client.get(self.path(self.project), {"window": window})
                 self.assertEqual(response.status_code, 200, response.data)
                 self.assertEqual(response.data["window"], window)
+                self.assertEqual(response.data["observed_at"], response.data["end"])
+                self.assertGreaterEqual(response.data["observation_age_ms"], 0)
                 buckets = response.data["buckets"]
                 self.assertEqual(len(buckets), size)
                 self.assertEqual(

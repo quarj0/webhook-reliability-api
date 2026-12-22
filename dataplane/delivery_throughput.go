@@ -24,6 +24,8 @@ type throughputBucket struct {
 }
 
 type throughputSnapshot struct {
+	ObservedAt time.Time `json:"observed_at"`
+	observationServing
 	Project string             `json:"project"`
 	Window  string             `json:"window"`
 	Start   time.Time          `json:"start"`
@@ -62,6 +64,8 @@ func (a api) deliveryThroughput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
+	snapshot.ObservedAt = snapshot.End
+	snapshot.observationServing = observationServed(snapshot.ObservedAt, time.Now())
 	writeJSON(w, http.StatusOK, snapshot)
 }
 

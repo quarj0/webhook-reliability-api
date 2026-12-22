@@ -12,6 +12,7 @@ from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
 from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
+from apps.events.observation import observation_serving
 from apps.ingress.models import IncomingSource
 from apps.webhooks.log_redaction import (
     safe_headers,
@@ -493,6 +494,13 @@ def _project_summary(project, path, fields, params=None, *, include_trend=False)
     ):
         raise GoHistoryUnavailable
     summary = {"project": str(project.id), **{key: data[key] for key in fields}}
+    if include_trend:
+        try:
+            summary.update(observation_serving(
+                data["window"].get("end"), explicit=data.get("observed_at"),
+            ))
+        except (TypeError, ValueError, OverflowError):
+            raise GoHistoryUnavailable from None
     if not include_trend or not isinstance(trend := data.get("trend"), dict):
         return summary
     interval = trend.get("interval")

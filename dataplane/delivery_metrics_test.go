@@ -84,6 +84,18 @@ func TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort(t *testing.T) {
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		t.Fatal(err)
 	}
+	if !snapshot.ObservedAt.Equal(snapshot.Window.End) || snapshot.ServedAt.Before(snapshot.ObservedAt) ||
+		snapshot.ObservationAgeMS == nil {
+		t.Fatalf("expected real database observation and response freshness: %s", raw)
+	}
+	var reused deliveryMetricsSnapshot
+	if err := json.Unmarshal(request(tenant.key, "", http.StatusOK), &reused); err != nil {
+		t.Fatal(err)
+	}
+	if !reused.ObservedAt.Equal(snapshot.ObservedAt) || reused.ServedAt.Before(snapshot.ServedAt) ||
+		reused.ObservationAgeMS == nil || *reused.ObservationAgeMS < *snapshot.ObservationAgeMS {
+		t.Fatalf("cached observation was reset or age fabricated: %+v", reused)
+	}
 	if snapshot.Project != tenant.project || snapshot.Window.Days != 7 ||
 		snapshot.Window.End.Sub(snapshot.Window.Start) != 7*24*time.Hour ||
 		snapshot.Window.Timezone != "UTC" || strings.Contains(string(raw), "sequence") {

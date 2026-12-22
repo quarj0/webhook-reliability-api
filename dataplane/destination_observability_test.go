@@ -61,7 +61,7 @@ func TestDestinationObservabilityBatchScopeAndRecovery(t *testing.T) {
 	}
 	query := "destination=" + tenant.endpoints[0] + "&destination=" + peer.endpoints[0] + "&recovery="
 	got := request(token, tenant.project, query+"1", 200)
-	if got.Project != tenant.project || len(got.Results) != 1 {
+	if got.Project != tenant.project || len(got.Results) != 1 || got.ObservationAgeMS == nil || got.ServedAt.Before(got.ObservedAt) {
 		t.Fatalf("scope leak %+v", got)
 	}
 	row := got.Results[0]

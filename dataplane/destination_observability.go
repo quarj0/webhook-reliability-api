@@ -22,6 +22,7 @@ type destinationObservation struct {
 	Concurrency    *int     `json:"dispatch_concurrency"`
 }
 type destinationObservabilitySnapshot struct {
+	observationServing
 	Project    string                   `json:"project"`
 	ObservedAt time.Time                `json:"observed_at"`
 	Results    []destinationObservation `json:"results"`
@@ -66,6 +67,7 @@ func (a api) destinationObservability(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
+	value.observationServing = observationServed(value.ObservedAt, time.Now())
 	writeJSON(w, http.StatusOK, value)
 }
 
