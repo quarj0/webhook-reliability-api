@@ -207,5 +207,19 @@ class ProjectKeyManagementRoutesTests(TestCase):
                 pk=result.data["id"], source__project=self.project,
                 endpoint__project=self.project,
             ).exists())
+            route_url = self.root + f"routes/{result.data['id']}/"
+            edited = self.client.patch(route_url, {
+                "expected_revision": result.data["publication"]["revision"],
+                "event_pattern": "order.*", "conditions": {}, "is_active": True,
+            }, format="json")
+            self.assertIn(edited.status_code, (200, 202), edited.data)
+            # Write grants acknowledge an operation and its revision, but do
+            # not disclose a read-only resource representation.
+            self.assertNotIn("route", edited.data)
+            self.assertEqual(edited.data["id"], result.data["id"])
+            self.assertEqual(self.client.get(self.root + "routes/").status_code, 403)
         self.key("routes:read")
-        self.assertEqual(self.client.get(self.root + "routes/").status_code, 200)
+        routes = self.client.get(self.root + "routes/")
+        self.assertEqual(routes.status_code, 200)
+        self.assertEqual(routes.data["routes"][0]["event_pattern"], "order.*")
+        self.assertEqual(self.client.patch(route_url, {}, format="json").status_code, 403)
