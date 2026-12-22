@@ -414,13 +414,12 @@ export default async function DocsPage() {
             Administrative <code className="font-mono text-orange-300">/control/v2/</code> routes use a separate short-lived control token. Owners and administrators must complete MFA before receiving privileged credentials.
           </p>
           <div id="api-key-scopes" className="min-w-0 max-w-full overflow-x-auto rounded-xl border border-zinc-800/90 bg-[#111113] scroll-mt-24">
-            <p className="px-3 py-2 text-xs text-zinc-400">Full project access is the standard key mode. The scope catalog alone does not enable it; use restricted keys only when the connected backend explicitly advertises support. Project keys never grant account or workspace administration.</p>
+            <p className="px-3 py-2 text-xs text-zinc-400">Available permissions are shown when creating a project API key. Keys are limited to their issuing project, subject to endpoint and plan limits, and never grant account or workspace administration.</p>
             <table className="min-w-full divide-y divide-zinc-800/80 text-left text-xs">
               <thead className="bg-[#0c0c0e] font-mono text-[10px] uppercase text-zinc-500">
                 <tr>
                   <th className="px-4 py-2.5">Scope</th>
                   <th className="px-4 py-2.5">Display name</th>
-                  <th className="px-4 py-2.5">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/60">
@@ -428,7 +427,6 @@ export default async function DocsPage() {
                   <tr key={scope}>
                     <td className="px-4 py-2 font-mono text-orange-300">{scope}</td>
                     <td className="px-4 py-2 text-zinc-300">{label}</td>
-                    <td className="px-4 py-2 font-mono text-[10px] text-zinc-500">Requires backend support</td>
                   </tr>
                 ))}
               </tbody>
