@@ -7,6 +7,9 @@ on:
       - apps/controlplane/go_fleet_preparation.py
       - apps/controlplane/go_project_sync.py
       - apps/api_keys/**
+      - apps/webhooks/authentication.py
+      - apps/webhooks/schema.py
+      - config/control_urls.py
       - tests/test_project_key_management_routes.py
       - tests/test_scoped_event_key_issuance.py
       - apps/controlplane/go_inbound_sync.py

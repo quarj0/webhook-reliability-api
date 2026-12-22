@@ -40,11 +40,14 @@ class ProjectAPIKeyScopeCatalogView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
+        resources = scoped_resource_keys_available(project)
+        project_scopes = resources or scoped_project_keys_available(project)
+        events = project_scopes or scoped_event_keys_available(project)
         return Response(
             scope_catalog(
-                scoped_events_available=scoped_event_keys_available(project),
-                scoped_project_available=scoped_project_keys_available(project),
-                scoped_resources_available=scoped_resource_keys_available(project),
+                scoped_events_available=events,
+                scoped_project_available=project_scopes,
+                scoped_resources_available=resources,
                 owner=membership.role == AccountMembership.Role.OWNER,
             ),
             headers={"Cache-Control": "private, no-store"},
