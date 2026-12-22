@@ -48,3 +48,13 @@ validated database guard, current Go publication generation, public Go
 capability header and dedicated Django v2 public edge receipt. Until then the
 API catalog reports only the verified earlier subsets. Only workspace owners
 may issue, extend or rotate alerts grants. No workspace allowlist is used.
+
+## Rollback safety
+
+The v3 publisher preserves the distinct scoped credential digest and exact sorted
+grants. A downgrade to a publisher that predates resource-scope projection
+cannot silently treat such keys as legacy full-access keys. Before downgrading,
+revoke resource-scope keys and wait for the revocation projection to complete.
+The reverse Django migration deliberately refuses surviving incompatible grant
+sets rather than broadening their permissions; after revocation, remove expired
+or revoked incompatible rows according to the ordinary retention policy.
