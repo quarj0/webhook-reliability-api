@@ -6,8 +6,8 @@ import { useCurrentTime } from './use-current-time';
 
 const AVAILABLE_SCOPES = [
   { id: 'events:write', title: 'Send webhook events', group: 'Events & delivery', desc: 'Submit outgoing events and fan-out deliveries.' },
-  { id: 'events:read', title: 'Read events and delivery history', group: 'Events & delivery', desc: 'Read event and inbound-message history.' },
-  { id: 'events:replay', title: 'Replay failed or historical events', group: 'Events & delivery', desc: 'Replay or redispatch eligible events.' },
+  { id: 'events:read', title: 'Read events and delivery history', group: 'Events & delivery', desc: 'Read event and delivery history.' },
+  { id: 'events:replay', title: 'Replay failed or historical events', group: 'Events & delivery', desc: 'Replay eligible events.' },
   { id: 'destinations:read', title: 'View destinations', group: 'Destinations', desc: 'Read destination configuration.' },
   { id: 'destinations:write', title: 'Create and update destinations', group: 'Destinations', desc: 'Create or update destination configuration.' },
   { id: 'sources:read', title: 'View inbound sources', group: 'Inbound sources', desc: 'Read incoming source configuration.' },
@@ -25,7 +25,7 @@ type Scope = string;
 type ScopeOption = { id: Scope; desc: string; title?: string; group?: string; available?: boolean };
 const scopeTitle = (id: Scope, options: readonly ScopeOption[] = AVAILABLE_SCOPES) => options.find(scope => scope.id === id)?.title || AVAILABLE_SCOPES.find(scope => scope.id === id)?.title || id;
 const scopeGroup = (scope: ScopeOption) => scope.group || AVAILABLE_SCOPES.find(option => option.id === scope.id)?.group || '';
-type LiveKeyOptions = { scopeOptions?: ScopeOption[]; canManage: boolean; canCreate: boolean; canEdit?: boolean; canDelete?: boolean; mutate: (action: 'create' | 'rotate' | 'revoke' | 'edit' | 'delete', payload: { name?: string; expires_days?: number; key_id?: string; confirmation_name?: string; scopes?: Scope[] }) => Promise<{ id: string; key: string } | null> };
+type LiveKeyOptions = { inventoryState?: "loading" | "unavailable"; scopeOptions?: ScopeOption[]; canManage: boolean; canCreate: boolean; canEdit?: boolean; canDelete?: boolean; mutate: (action: 'create' | 'rotate' | 'revoke' | 'edit' | 'delete', payload: { name?: string; expires_days?: number; key_id?: string; confirmation_name?: string; scopes?: Scope[] }) => Promise<{ id: string; key: string } | null> };
 type ApiKeyRecord = { id: string; name: string; prefix: string; last4: string; scopes: Scope[]; createdAt: string; expiresAt: string | null; status: 'active' | 'revoked'; rotatedAt?: string; maskedKey?: string; standard?: boolean; expiryKnown?: boolean };
 type Secret = { id: string; label: string; fullKey: string; action: 'created' | 'rotated' };
 type Expiry = '30d' | '90d' | '365d' | 'never' | 'custom';
@@ -117,7 +117,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
     }
     if (live) {
       if ((!fullAccess && !allowedSelection) || (fullAccess && selectedScopes.length)) {
-        setError('Choose available event permissions or explicitly choose full access.'); return;
+        setError('Choose available project permissions or explicitly choose full access.'); return;
       }
       const days = expiryOption === 'custom' ? Math.ceil((Date.parse(customExpiry) - Date.parse(dateNow())) / 86400000) : Number.parseInt(expiryOption);
       if (!Number.isInteger(days) || days < 1 || days > 3650) { setError('Choose an expiration between 1 and 3650 days.'); return; }
@@ -186,14 +186,14 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
         const expired = k.expiresAt !== null && (live ? Date.parse(k.expiresAt) <= now : k.expiresAt < dateNow());
         const status = k.status === 'revoked' ? 'Revoked' : expired ? 'Expired' : 'Active';
         return <tr key={k.id}><td className="px-4 py-3"><div className="flex items-center gap-2 font-medium text-zinc-100"><Key className="w-3.5 h-3.5 text-zinc-500"/>{k.name}</div><div className="font-mono text-zinc-500 text-[11px] mt-1">{live ? k.maskedKey : <>{k.prefix}••••{k.last4}</>}</div></td><td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">{k.standard === true && <span>{FULL_ACCESS_TITLE}</span>}{live && k.standard === undefined && <span>Not reported</span>}{k.scopes.map(scope => <span key={scope} title={scope} className="bg-indigo-500/10 text-indigo-300 px-2 py-1 rounded text-[11px]">{scopeTitle(scope, live?.scopeOptions)}</span>)}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{live && k.expiryKnown === false ? 'Not reported' : k.expiresAt || 'No expiration'}</td><td className="px-4 py-3"><span className={status === 'Active' ? 'text-emerald-300' : 'text-rose-300'}>{status}</span></td><td className="px-4 py-3">{status === 'Active' ? <div className="flex gap-2"><button type="button" className={secondary} disabled={busy || (live ? !live.canManage || !canRotate(k) : false)} onClick={() => {setError('');setConfirmation({action:'rotate',key:k});}}><RefreshCw className="w-3.5 h-3.5"/>Rotate</button><button type="button" className={secondary+' text-rose-300'} disabled={busy || (live ? !live.canManage : false)} onClick={() => {setError('');setConfirmation({action:'revoke',key:k});}}><Ban className="w-3.5 h-3.5"/>Revoke</button></div> : <span className="text-zinc-500">Deactivated</span>}</td></tr>;
-      })}{!apiKeys.length && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">No API keys in this environment yet.</td></tr>}</tbody></table>
+      })}{!apiKeys.length && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">{live?.inventoryState === "loading" ? <span role="status">Loading API keys…</span> : live?.inventoryState === "unavailable" ? "API key inventory could not be refreshed." : "No API keys in this environment yet."}</td></tr>}</tbody></table>
     </div>
     {isCreateOpen && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Create Scoped API Key" onSubmit={create} className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-5">
       <div className="flex justify-between items-center"><h3 className="text-sm font-semibold text-zinc-100">Create Scoped API Key</h3><button type="button" aria-label="Close create key" disabled={busy} onClick={() => setIsCreateOpen(false)}><X className="w-4 h-4 text-zinc-400"/></button></div>
       <label className="block text-xs text-zinc-400 space-y-1"><span>Key Name</span><input className={input} required maxLength={100} value={keyName} onChange={e => setKeyName(e.target.value)} placeholder="e.g., Billing Service Ingestion"/></label>
       <ScopePicker selected={selectedScopes} onChange={setSelectedScopes} fullAccess={fullAccess} onFullAccess={setFullAccess} readOnly={!!live && !canSelectScopes} options={live ? live.scopeOptions ?? [] : undefined} />
       {live && <p className="text-xs text-zinc-400">{canSelectScopes
-        ? 'Only advertised event permissions are available for scoped issuance. Scoped keys become usable after the target configuration sync; revocation or rotation can take up to the short two-minute projection lease.'
+        ? 'Choose just the project permissions this key needs. Delivery permissions become usable after configuration sync; delivery key revocation or rotation can take up to two minutes.'
         : 'This creates a full-access project key. Restricted permissions are not available for live issuance yet.'}</p>}
       <label className="block space-y-1 text-xs text-zinc-400"><span>Expiration</span><select aria-label="Expiration" className={input} value={expiryOption} onChange={e => setExpiryOption(e.target.value as Expiry)}><option value="30d">30 days</option><option value="90d">90 days (Recommended)</option><option value="365d">1 year</option><option value="custom">Custom date</option><option value="never" disabled={!!live}>No expiration</option></select></label>
       {expiryOption==='custom' && <label className="block space-y-1 text-xs text-zinc-400"><span>Custom expiration date</span><input className={input} type="date" required min={dateNow()} value={customExpiry} onChange={e => setCustomExpiry(e.target.value)}/></label>}

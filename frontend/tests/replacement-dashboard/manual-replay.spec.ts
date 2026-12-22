@@ -23,6 +23,7 @@ test("only canonical Go capabilities and exact per-item receipts authorize dashb
   expect(parseReplayCapabilities({...capabilities,manual_available:false})).toBeNull();
   const storageKey=replayStorageScope("12:"+workspace,project,"Production:"+project);
   expect(storageKey).toBe("hookstride:manual-replay:v1:12:"+workspace+":Production:"+project);
+  expect(replayStorageScope("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:"+workspace,project,"Production:"+project)).toBe("hookstride:manual-replay:v1:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:"+workspace+":Production:"+project);
   expect(replayStorageScope("fixture@example.invalid:"+workspace,project,"Production:"+project)).toBe("");
   expect(replayStorageScope("12:"+workspace,project,"Testing:"+project)).toBe("");
   const candidate={key:accepted,ids:[failed1,failed2],payload:{secret:"not-for-storage"},billing:{email:"not-for-storage"}};
@@ -44,6 +45,14 @@ test("Production replay retries exact IDs across reload, displays partial receip
     {id:unknownTransport,status:"failed"},{id:polling,status:"pending",transport:"polling",polling:{position:"1",consumer_groups:1,polled_groups:1,acknowledged_groups:1,state:"acknowledged"}}].map(row=>({
     ...row,event_type:"payment.succeeded",endpoint:destination,destination_name:"Replay receiver",origin:"api",attempt_count:row.transport==="polling"?0:1,delivered_at:null,created_at:"2026-12-16T12:00:00Z",
   }));
+  const legacyRequest="10000000-0000-4000-8000-000000000011";
+  const foreignRequest="10000000-0000-4000-8000-000000000012";
+  const oldKey=replayStorageScope("12:"+workspace,project,"Production:"+project)+":single:"+failed1;
+  const foreignKey=replayStorageScope("10000000-0000-4000-8000-000000000013:"+workspace,project,"Production:"+project)+":single:"+failed1;
+  await page.addInitScript(({oldKey,foreignKey,legacyRequest,foreignRequest})=>{
+    sessionStorage.setItem(oldKey,legacyRequest);
+    sessionStorage.setItem(foreignKey,foreignRequest);
+  },{oldKey,foreignKey,legacyRequest,foreignRequest});
   const writes:Array<{replay_action:string;project_id:string;request_id:string;event_ids:string[]}>=[];
   let singleAttempts=0,bulkAttempts=0;
   await page.route("**/api/dashboard/account?*",route=>route.fulfill({status:503,json:{detail:"Unavailable"}}));
@@ -70,7 +79,7 @@ test("Production replay retries exact IDs across reload, displays partial receip
     if(section==="sources")return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if(section==="overview")return route.fulfill({json:{usage:{allowance:{effective_plan:"team",events_remaining:37}},metrics:null}});
     if(section)return route.fulfill({json:{}});
-    return route.fulfill({json:{user:{id:12,email:"fixture@example.invalid"},memberships:[{account_id:workspace,account_name:"Fixture",role:"owner"}],projects:[{id:project,account_id:workspace,name:"Project",slug:"project",is_active:true,environment:"production",role:"owner"}],capabilities:{}}});
+    return route.fulfill({json:{user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"fixture@example.invalid"},memberships:[{account_id:workspace,account_name:"Fixture",role:"owner"}],projects:[{id:project,account_id:workspace,name:"Project",slug:"project",is_active:true,environment:"production",role:"owner"}],capabilities:{}}});
   });
   await page.goto("/dashboard");
   const nav=page.locator("nav");
@@ -83,6 +92,8 @@ test("Production replay retries exact IDs across reload, displays partial receip
   await expect(page.getByRole("row").filter({hasText:unknownTransport}).getByRole("button",{name:"Replay",exact:true})).toBeDisabled();
   await row.getByRole("button",{name:"Replay",exact:true}).click();
   await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0].request_id).not.toBe(legacyRequest);
+  expect(writes[0].request_id).not.toBe(foreignRequest);
   await expect(page.getByText("Replay not confirmed",{exact:true})).toBeVisible();
   await page.reload();
   await expect(nav.getByRole("button",{name:/Delivery Inspector/})).toBeVisible();

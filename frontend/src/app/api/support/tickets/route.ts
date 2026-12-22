@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { accountSupportDenied, isAccountSupport } from "@/lib/dashboard-support-scope";
 
 const categories = new Set([
   "technical",
@@ -59,6 +60,10 @@ export async function POST(request: NextRequest) {
   }
   try {
     const token = await sessionToken();
+    if (isAccountSupport(request.headers)) {
+      if (!token) return accountSupportDenied(401);
+      if ("project_id" in input) return accountSupportDenied(403);
+    }
     if (!token) delete input.inbox_version;
     if (token || input.project_id) delete input.guest_portal;
     const response = await djangoFetch(

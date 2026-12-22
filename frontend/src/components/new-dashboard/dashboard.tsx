@@ -2,6 +2,9 @@
 // @ts-nocheck
 "use client";
 
+import { allowanceUsed } from "@/lib/dashboard-allowance";
+import { publicAccountId } from "@/lib/account-profile";
+
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 
 import { hookstrideApi } from "./preview-client";
@@ -35,7 +38,7 @@ export default function App({
   authenticated = false,
 } = {}) {
   const {
-    ready, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav,
+    ready, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, billingReturn, clearBillingReturn,
   } = useDashboardLocation(initialEnvironment);
   if (!ready)
     return (
@@ -57,12 +60,16 @@ export default function App({
         setActiveEnvironment={setActiveEnvironment}
         activeNav={activeNav}
         setActiveNav={setActiveNav}
+        billingReturn={billingReturn}
+        clearBillingReturn={clearBillingReturn}
       />
     </LiveStateContext.Provider>
   );
 }
 
 function EnvironmentDashboard({
+  billingReturn,
+  clearBillingReturn,
   activeEnvironment,
   setActiveEnvironment,
   activeNav,
@@ -166,6 +173,8 @@ function EnvironmentDashboard({
     newSourceProvider: selectedNewSourceProvider,
     setNewSourceProvider,
     SOURCES_PER_PAGE,
+    liveSearchState,
+    setLogPage,
     logQuery,
     setLogQuery,
     logSearchScope,
@@ -300,7 +309,7 @@ function EnvironmentDashboard({
     ["owner", "admin"].includes(liveMembership?.role) &&
     liveMembership?.can_create_project !== false;
 
-  const allowance = liveResources.overview?.usage?.allowance;
+  const allowance = liveResources.usage?.allowance;
   const currentPlanId = live
     ? allowance?.effective_plan || "unknown"
     : previewPlanId;
@@ -309,11 +318,7 @@ function EnvironmentDashboard({
       ? allowance.flex_credits_remaining
       : 0
     : previewFlexBalance;
-  const accountUsage = live
-    ? typeof allowance?.events_used === "number"
-      ? allowance.events_used
-      : 0
-    : previewAccountUsage;
+  const accountUsage = live ? allowanceUsed(allowance) ?? 0 : previewAccountUsage;
   const currentPlan = useMemo(
     () =>
       PLAN_TIERS.find((p) => p.id === currentPlanId) ||
@@ -677,9 +682,9 @@ function EnvironmentDashboard({
     events,
     replayAccess,
     live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest,
-    replayIdentity: liveInventory.status==="ready" && liveInventory.account.id &&
+    replayIdentity: liveResources.durableIdentity && liveInventory.status==="ready" && publicAccountId(liveInventory.account) &&
       projects.find(p=>p.id===activeProjectId)?.accountId
-      ? String(liveInventory.account.id)+":"+projects.find(p=>p.id===activeProjectId).accountId : "",
+      ? publicAccountId(liveInventory.account)+":"+projects.find(p=>p.id===activeProjectId).accountId : "",
   });
 
   const {
@@ -909,6 +914,8 @@ function EnvironmentDashboard({
     saveResourceEdit,
     confirmResourceDeletion,
     handlePopulateScaleSources,
+    billingReturn,
+    clearBillingReturn,
     activeEnvironment,
     setActiveEnvironment,
     activeNav,
@@ -1017,6 +1024,8 @@ function EnvironmentDashboard({
     newSourceProvider,
     setNewSourceProvider,
     SOURCES_PER_PAGE,
+    liveSearchState,
+    setLogPage,
     logQuery,
     setLogQuery,
     logSearchScope,

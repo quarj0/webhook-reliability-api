@@ -4,7 +4,7 @@ import {sessionToken,validRequestOrigin} from "@/lib/session";
 import {eventResult,inventory,kinds,receipt,record,resource,testingId,recoveryResult,recoveryPolicy,recoveryKinds,type Kind,type RecoveryKind} from "@/lib/testing-resources";
 const headers={"Cache-Control":"private, no-store"};
 const result=(data:unknown,status=200)=>NextResponse.json(data,{status,headers});
-const fail=(status:number)=>result({detail:"Testing-only resource operation could not be confirmed."},[400,401,403,404,409,429].includes(status)?status:503);
+const fail=(status:number)=>result({detail:"Testing-only resource operation could not be confirmed."},[400,401,403,404,409,410,429].includes(status)?status:503);
 const base=(workspace:string,project:string)=>`/control/v2/testing/workspaces/${workspace}/projects/${project}/`;
 async function bounded(request:NextRequest){
   if(!request.body||!/^application\/json(?:;|$)/i.test(request.headers.get("content-type")??""))return null;

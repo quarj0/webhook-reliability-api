@@ -60,9 +60,9 @@ export function AccountSection({
                   </div>
 
                   <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-zinc-400">Account ID</span>
-                      <span className="font-mono text-zinc-200">{userAccount.id}</span>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="text-zinc-400 shrink-0">Account ID</span>
+                      <span className="font-mono text-zinc-200 min-w-0 break-all text-right">{userAccount.id || "—"}</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-zinc-400">Authentication Method</span>
@@ -186,7 +186,7 @@ export function AccountSection({
                         Active Login Sessions ({sessionCount})
                       </h3>
                       <p className="text-xs text-zinc-400 mt-0.5">
-                        {authenticated ? 'Active browser login sessions for your account' : 'Devices and CLI sessions currently authenticated with your account'}
+                        {authenticated ? 'Active browser login sessions for your account. Only verified public sign-in IPs are shown.' : 'Devices and CLI sessions currently authenticated with your account'}
                       </p>
                     </div>
                   </div>

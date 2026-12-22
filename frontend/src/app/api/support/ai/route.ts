@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { accountSupportDenied, isAccountSupport } from "@/lib/dashboard-support-scope";
+import { HUMAN_HANDOFF_MESSAGE } from "@/lib/support-handoff";
 
 export const dynamic = "force-dynamic";
 
 function validInput(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const data = value as Record<string, unknown>;
+  if (data.handoff_request_id !== undefined) {
+    if (Object.keys(data).some(key => !["message", "handoff_request_id", "project_id", "conversation"].includes(key)) ||
+      data.message !== HUMAN_HANDOFF_MESSAGE || typeof data.handoff_request_id !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.handoff_request_id)) return false;
+  }
   return (
     typeof data.message === "string" &&
     data.message.trim().length >= 1 &&
@@ -50,6 +57,14 @@ export async function POST(request: NextRequest) {
   }
   try {
     const token = await sessionToken();
+    if (isAccountSupport(request.headers)) {
+      if (!token) return accountSupportDenied(401);
+      if ("project_id" in data) return accountSupportDenied(403);
+    }
+    if (data.handoff_request_id !== undefined && !token) {
+      return NextResponse.json({ detail: "Sign in to verify your identity before requesting human support." },
+        { status: 401, headers: { "Cache-Control": "private, no-store" } });
+    }
     const response = await djangoFetch(
       "/control/v2/support/ai/",
       { method: "POST", body: JSON.stringify(data) },
@@ -98,6 +113,10 @@ export async function GET(request: NextRequest) {
   }
   try {
     const token = await sessionToken();
+    if (isAccountSupport(request.headers)) {
+      if (!token) return accountSupportDenied(401);
+      if (request.nextUrl.searchParams.has("project_id")) return accountSupportDenied(403);
+    }
     if (!conversation && !token) {
       return NextResponse.json(
         history ? { conversations: [] } : { messages: [] },
@@ -166,6 +185,10 @@ export async function DELETE(request: NextRequest) {
   }
   try {
     const token = await sessionToken();
+    if (isAccountSupport(request.headers)) {
+      if (!token) return accountSupportDenied(401);
+      if ("project_id" in data) return accountSupportDenied(403);
+    }
     if (data.clear_history === true && !token)
       return NextResponse.json(
         { detail: "Sign in to clear saved history." },

@@ -11,7 +11,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Shield } from "lucide-react";
 import {
   signInDestination,
-  supportTicketDestination,
+  authenticatedReturnDestination,
 } from "@/lib/support-ticket";
 
 type StartResponse = { challenge?: string; detail?: string };
@@ -29,11 +29,11 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   const params = useSearchParams();
   const signup = params.get("signup") === "1";
   const next = params.get("next");
-  const ticketDestination = supportTicketDestination(next);
+  const returnDestination = authenticatedReturnDestination(next);
   const googleHref = signup
     ? googleLoginUrl + "?intent=signup"
-    : ticketDestination
-      ? googleLoginUrl + "?next=" + encodeURIComponent(ticketDestination)
+    : returnDestination
+      ? googleLoginUrl + "?next=" + encodeURIComponent(returnDestination)
       : googleLoginUrl;
   const googleError = params.get("google_error");
   const [step, setStep] = useState<"email" | "verify">("email");

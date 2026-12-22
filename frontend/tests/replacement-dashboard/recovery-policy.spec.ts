@@ -92,7 +92,7 @@ test('Production displays server recovery settings without enabling preview swee
     if(section==='sources')return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if(section==='logs')return route.fulfill({json:{results:[],count:0}});
     if(section)return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Project',slug:'project',environment:'production',role:'owner',is_active:true}]}});
+    return route.fulfill({json:{user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Project',slug:'project',environment:'production',role:'owner',is_active:true}]}});
   });
   await page.goto('/dashboard');
   await expect(page.getByRole('row').filter({hasText:'Live recovery receiver'})).toContainText('Auto-Replay ON');
@@ -144,7 +144,7 @@ test('verified Flex runtime saves an explicit trigger and cap pair, without clai
     if(section==='sources') return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if(section==='logs') return route.fulfill({json:{results:[],count:0}});
     if(section) return route.fulfill({json:{usage:{allowance:{effective_plan:'flex',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Project',slug:'project',environment:'production',role:'owner',is_active:true}]}});
+    return route.fulfill({json:{user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Project',slug:'project',environment:'production',role:'owner',is_active:true}]}});
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/^Destinations/}).click();

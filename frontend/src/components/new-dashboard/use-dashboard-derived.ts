@@ -64,6 +64,7 @@ export function useDashboardDerived({
 
   // Delivery Inspector Filtering Engine
   const filteredEvents = useMemo(() => {
+    if (live) return envScopedEvents; // Production uses the authoritative retained query, not a first-page client filter.
     return envScopedEvents.filter((ev) => {
       if (logStatusFilter !== "All" && ev.status !== logStatusFilter)
         return false;
@@ -114,6 +115,7 @@ export function useDashboardDerived({
     });
   }, [
     envScopedEvents,
+    live,
     logQuery,
     logSearchScope,
     logStatusFilter,

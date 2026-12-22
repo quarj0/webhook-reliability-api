@@ -12,7 +12,7 @@ const consumer='44444444-4444-4444-4444-444444444444';
 const token='whrctl_fixture_only_local_session_token';
 const eventId='66666666-6666-6666-6666-666666666666';
 const expires='2026-01-02T00:00:00Z';
-const event={id:eventId,endpoint:destination,event_type:'fixture.event',destination_name:'Synthetic receiver',created_at:'2026-01-01T00:00:00Z',delivered_at:null,status:'pending',attempt_count:0,transport:'polling',polling:{position:'1',consumer_groups:0,polled_groups:0,acknowledged_groups:0,state:'no_consumers'}};
+const event={id:eventId,endpoint:destination,event_type:'fixture.event',destination_name:'Synthetic receiver',created_at:'2026-01-01T00:00:00Z',delivered_at:null,status:'pending',attempt_count:0,payload_preview:'bounded redacted sample',transport:'polling',polling:{position:'1',consumer_groups:0,polled_groups:0,acknowledged_groups:0,state:'no_consumers'}};
 const historyRoot='/control/v2/projects/'+project+'/events/';
 let creditStatus=null, fakeAttempts=false;
 const fixture=createServer((req,res)=>{
@@ -23,7 +23,7 @@ const fixture=createServer((req,res)=>{
   if(url.pathname==='/control/v2/projects/') return url.searchParams.get('environment')==='production'
     ?send(200,[{id:project,account_id:account,name:'Fixture',slug:'fixture',role:'viewer',environment:'production',is_active:true}])
     :send(400,{environment:['Invalid']});
-  const heldEvent={...event,status:creditStatus,polling:undefined,credit_hold_expires_at:expires};
+  const heldEvent={...event,status:creditStatus,polling:undefined,credit_hold_expires_at:expires,last_http_status:200,last_receiver_response_ms:47};
   if(url.pathname===historyRoot){
     const filter=url.searchParams.get('status');
     return send(200,{count:filter?1:2,next:null,previous:null,results:filter?[heldEvent]:[{...event,id:consumer},heldEvent]});
@@ -59,10 +59,14 @@ try{
     const mixed=await fetch(logs,{headers});assert.equal(mixed.status,200);
     const rows=(await mixed.json()).results;assert.equal(rows.length,2);
     assert.equal(rows[1].status,state);assert.equal(rows[1].credit_hold_expires_at,expires);
+    assert.equal(rows[0].payload_preview,'bounded redacted sample');
     assert.equal(rows[1].polling,undefined);
+    assert.equal(rows[1].payload_preview,undefined);
+    assert.equal(rows[1].last_http_status,undefined);
+    assert.equal(rows[1].last_receiver_response_ms,undefined);
     const current=await fetch(detail,{headers});assert.equal(current.status,200);
     const receipt=await current.json();assert.deepEqual(receipt.attempts,[]);
-    assert.equal(receipt.payload_json,state==='expired_for_credits'?null:'{"fixture":true}');
+    assert.equal(receipt.payload_json,null);
     fakeAttempts=true;assert.equal((await fetch(detail,{headers})).status,503);fakeAttempts=false;
   }
   creditStatus='arbitrary_unknown_status';assert.equal((await fetch(logs,{headers})).status,503);

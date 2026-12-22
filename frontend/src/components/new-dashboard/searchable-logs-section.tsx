@@ -17,6 +17,7 @@ export interface SearchableEvent {
   eventType: string;
   source: string;
   payload: unknown;
+  payloadPreview?:string|null;
   destinationName: string;
   destinationUrl: string;
   httpCode: number;
@@ -43,6 +44,8 @@ export interface SearchableLogsSectionProps {
   setLogDestinationFilter: (s: string) => void;
   endpoints: LogEndpointOption[];
   filteredEvents: SearchableEvent[];
+  liveSearchState?: {page:number;count:number|null;hasNext:boolean;hasPrevious:boolean;notice:string|null}|null;
+  onLogPage?: (page:number)=>void;
   totalEventsCount: number | string;
   historyDays: number | string;
   onExportLogs: () => void;
@@ -219,6 +222,8 @@ export function SearchableLogsSection({
   setLogDestinationFilter,
   endpoints,
   filteredEvents,
+  liveSearchState,
+  onLogPage,
   totalEventsCount,
   historyDays,
   onExportLogs,
@@ -240,7 +245,7 @@ export function SearchableLogsSection({
               type="text"
               value={logQuery}
               onChange={(e) => setLogQuery(e.target.value)}
-              placeholder="Query event IDs (evt_...), payload JSON values (cus_R92mK01x, USD), headers, or receiver errors..."
+              placeholder={live ? "Search event IDs, types, destination, idempotency or HTTP status…" : "Query event IDs (evt_...), payload JSON values (cus_R92mK01x, USD), headers, or receiver errors..."}
               className="w-full bg-[#09090b] border border-zinc-800 rounded-lg pl-10 pr-20 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/70 font-mono"
             />
             {logQuery && (
@@ -257,7 +262,10 @@ export function SearchableLogsSection({
             label="Search scope"
             value={logSearchScope}
             onChange={setLogSearchScope}
-            options={[
+            options={live ? [
+              ["all", "Scope: Metadata & HTTP"],
+              ["response", "Scope: Exact HTTP Status"],
+            ] : [
               ["all", "Scope: All Log Fields"],
               ["id_type", "Scope: Event ID & Type"],
               ["payload", "Scope: JSON Payload"],
@@ -284,7 +292,7 @@ export function SearchableLogsSection({
               options={[
                 ["All", "Status: All"],
                 ["Delivered", "Delivered"],
-                ["Retrying", "Retrying"],
+                ...(live ? [["Pending","Pending"],["Delivering","Delivering"]] as [string,string][] : [["Retrying","Retrying"]] as [string,string][]),
                 ["Failed / DLQ", "Failed / DLQ"],
                 ...(live ? [["Held for credits", "Held for credits"], ["Expired awaiting credits", "Expired awaiting credits"]] as [string,string][] : []),
               ]}
@@ -308,11 +316,7 @@ export function SearchableLogsSection({
               onChange={setLogSourceFilter}
               options={[
                 ["All", "Source: All"],
-                ["Stripe", "Stripe"],
-                ["Paystack", "Paystack"],
-                ["Resend", "Resend"],
-                ["GitHub", "GitHub"],
-                ["Internal", "Internal"],
+                ...(live ? [["incoming","Incoming"],["api","Direct API"],["replay","Replay"]] as [string,string][] : [["Stripe","Stripe"],["Paystack","Paystack"],["Resend","Resend"],["GitHub","GitHub"],["Internal","Internal"]] as [string,string][]),
               ]}
               className="w-[6.75rem]"
             />
@@ -327,7 +331,7 @@ export function SearchableLogsSection({
 
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 self-center text-[11px] @min-[590px]:col-span-2 @min-[590px]:col-start-2 @min-[970px]:row-start-2">
             <span className="font-mono text-zinc-500">Quick:</span>
-            {["invoice.paid", "200", "429", "503", "USD"].map((chip) => (
+            {(live ? ["invoice.paid","200","429","503"] : ["invoice.paid","200","429","503","USD"]).map((chip) => (
               <button
                 key={chip}
                 onClick={() => setLogQuery(chip)}
@@ -338,8 +342,10 @@ export function SearchableLogsSection({
             ))}
           </div>
         </div>
+        {live && <p className="mt-2 text-[11px] text-zinc-500">Search retained metadata and HTTP attempts. Open events to inspect redacted payload and headers; raw-content search is unavailable.</p>}
       </div>
 
+      {liveSearchState?.notice && <p role="status" className="text-xs text-zinc-400">{liveSearchState.notice}</p>}
       <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
         <div className="px-4 py-2.5 border-b border-zinc-800/90 bg-[#0c0c0e] flex items-center justify-between text-xs text-zinc-400">
           <span>
@@ -351,6 +357,11 @@ export function SearchableLogsSection({
             events ({historyDays}-day retention)
           </span>
           <div className="flex flex-wrap items-center gap-2">
+            {live && liveSearchState && onLogPage && <>
+              <button type="button" aria-label="Previous history page" disabled={!liveSearchState.hasPrevious || !!liveSearchState.notice} onClick={()=>onLogPage(liveSearchState.page-1)}>Previous</button>
+              <span>Page {liveSearchState.page}</span>
+              <button type="button" aria-label="Next history page" disabled={!liveSearchState.hasNext || !!liveSearchState.notice} onClick={()=>onLogPage(liveSearchState.page+1)}>Next</button>
+            </>}
             {live && deliveryStreamStatus && <span role="status" className="text-[11px] text-zinc-400">{deliveryStreamLabel(deliveryStreamStatus)}</span>}
             {live && onToggleStream && <button type="button" aria-pressed={liveStreamActive} onClick={onToggleStream} className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-mono text-zinc-300">{liveStreamActive ? "Pause" : "Resume"}</button>}
             <span className="font-mono text-[11px] text-zinc-500">Click any row to inspect payload & attempts</span>
@@ -364,13 +375,15 @@ export function SearchableLogsSection({
                 <th className="py-2.5 px-4">Delivery State</th>
                 <th className="py-2.5 px-4">Event & Payload Preview</th>
                 <th className="py-2.5 px-4">Destination</th>
-                <th className="py-2.5 px-4">HTTP / Latency</th>
+                <th className="py-2.5 px-4">HTTP / Receiver time</th>
                 <th className="py-2.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/70 text-xs">
               {filteredEvents.map((ev) => {
-                const snippet = JSON.stringify(ev.payload);
+                const snippet = ev.creditHold?.state === "expired_for_credits" ? "Payload removed" :
+                  ev.creditHold ? "Payload not shown while held" :
+                  live ? (ev.payloadPreview ?? "Open event to view payload") : JSON.stringify(ev.payload);
                 return (
                   <tr
                     key={ev.id}
@@ -452,7 +465,7 @@ export function SearchableLogsSection({
                   </tr>
                 );
               })}
-              {filteredEvents.length === 0 && (
+              {filteredEvents.length === 0 && !liveSearchState?.notice && (
                 <tr>
                   <td colSpan={5} className="py-12 text-center text-zinc-500">
                     No log entries match your current query and facet filters.
