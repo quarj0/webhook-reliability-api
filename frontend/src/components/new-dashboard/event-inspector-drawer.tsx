@@ -53,6 +53,7 @@ export interface InspectorEvent {
   inboundEvidence?: {source_id?:string;source_name?:string;provider?:string;message_id?:string;received_at?:string;route_count?:number}|null;
   payload: unknown;
   payloadIsRaw?: boolean;
+  creditHold?: { state: "held_for_credits" | "expired_for_credits"; expiresAt: string } | null;
   detailsAvailable?: boolean;
   transport?: "http"|"polling"|null;
   polling?: {position:string;consumer_groups:number;polled_groups:number;acknowledged_groups:number} | null;
@@ -90,6 +91,7 @@ export function EventInspectorDrawer({
 
   if (!selectedEvent) return null;
 
+  const hold = selectedEvent.creditHold;
   const timing: NonNullable<InspectorEvent["timing"]> = selectedEvent.timing ?? {
     dnsMs: "—", tcpMs: "—", tlsMs: "—", receiverMs: "—",
   };
@@ -121,7 +123,7 @@ export function EventInspectorDrawer({
             {live && <p className="text-[11px] text-zinc-400 mt-1">Created: <DashboardTimestamp value={selectedEvent.timestamp}/></p>}
           </div>
           <div className="flex items-center gap-2">
-            {selectedEvent.transport !== "polling" && <button
+            {!hold && selectedEvent.transport !== "polling" && <button
               type="button"
               disabled={live && !canLiveReplay?.(selectedEvent.id)}
               onClick={() => onReplay(selectedEvent.id)}
@@ -140,6 +142,10 @@ export function EventInspectorDrawer({
           </div>
         </div>
 
+        {hold && <div className="mx-4 mt-4 p-3 rounded-lg border border-zinc-800 text-xs text-zinc-300 space-y-1">
+          <p>{hold.state === "held_for_credits" ? "Accepted and waiting for credits. No delivery has been attempted." : "Expired without delivery or charge. The payload was removed; the receipt is kept."}</p>
+          <p>{hold.state === "held_for_credits" ? "Expires" : "Expired"}: <DashboardTimestamp value={hold.expiresAt}/></p>
+        </div>}
         {selectedEvent.transport === "polling" && selectedEvent.polling && (
           <div className="m-4 p-3 rounded-lg border border-zinc-800 text-xs text-zinc-300 space-y-1">
             <p className="font-semibold text-zinc-100">Polling progress</p>
@@ -158,7 +164,7 @@ export function EventInspectorDrawer({
             {selectedEvent.inboundEvidence.received_at && <p>Received: <DashboardTimestamp value={selectedEvent.inboundEvidence.received_at}/></p>}
             {typeof selectedEvent.inboundEvidence.route_count==="number" && <p>Routes: {selectedEvent.inboundEvidence.route_count}</p>}
           </div>}
-          {selectedEvent.transport !== "polling" && <>
+          {!hold && selectedEvent.transport !== "polling" && <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
@@ -248,7 +254,7 @@ export function EventInspectorDrawer({
             <p className="text-zinc-500">Signing indicates dispatch, not receiver-side signature verification. Timing phases are client observations; historical attempts may not have retained them.</p>
           </div>}
           </>}
-          <div className="space-y-2">
+          {!hold && <div className="space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="font-mono text-[11px] uppercase text-zinc-400">
                 {live ? "Accepted Event JSON Payload" : "Event JSON Payload"}
@@ -264,7 +270,7 @@ export function EventInspectorDrawer({
             <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
               {live && selectedEvent.detailsAvailable === false ? "Event detail unavailable or loading." : payloadText}
             </pre>
-          </div>
+          </div>}
         </div>
       </div>
     </div>
