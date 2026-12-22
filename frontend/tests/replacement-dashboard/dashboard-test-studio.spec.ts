@@ -23,7 +23,7 @@ async function session(context: BrowserContext) {
   }]);
 }
 
-async function mockStudio(page: Page, role: string) {
+async function mockStudio(page: Page, role: string, secondActive = () => true) {
   const target = (id: string, name: string, transport = "http", active = true, signing_protocol = "hookstride_hmac") =>
     ({ id, name, url: "https://receiver.example.invalid", transport, is_active: active, signing_protocol });
   await page.route("**/api/dashboard/delivery-stream**", route => route.fulfill({ status: 204 }));
@@ -36,7 +36,7 @@ async function mockStudio(page: Page, role: string) {
         role, is_active: true, environment: "production"}], capabilities: {},
     }});
     if (section === "destinations") return route.fulfill({ json: {
-      results: [target(primary, "Default receiver"), target(secondary, "Standard receiver", "http", true, "standard_webhooks"),
+      results: [target(primary, "Default receiver"), target(secondary, "Standard receiver", "http", secondActive(), "standard_webhooks"),
         target(paused, "Paused receiver", "http", false), target(polling, "Queue receiver", "polling")],
       count: 4, hasNext: false, capabilities: {test: true, testStudio: true},
     } });
@@ -55,13 +55,15 @@ async function mockStudio(page: Page, role: string) {
 test("mobile Production toolbar dispatches the selected active HTTP destination and confirms the exact receipt", async ({page, context}) => {
   await session(context);
   await page.setViewportSize({width: 390, height: 844});
-  await mockStudio(page, "developer");
+  let secondActive = true;
+  await mockStudio(page, "developer", () => secondActive);
   const bodies: {request_id: string; workflow: string; event_type: string; payload_json: string}[] = [];
   await page.route(`**/api/projects/${project}/destinations/${secondary}/go-test`, async route => {
     expect(route.request().headers()["x-hookstride-delivery-key"]).toBe(key);
     const body = route.request().postDataJSON();
     bodies.push(body);
     if (bodies.length === 1) return route.fulfill({status: 503, json: {detail: "fixture timeout"}});
+    secondActive = false; // Inventory refresh must not silently choose the default receiver.
     return route.fulfill({status: 202, json: {
       id: eventId, project, destination: secondary, workflow: "test_studio_v1", request_id: body.request_id,
     }});
@@ -70,6 +72,7 @@ test("mobile Production toolbar dispatches the selected active HTTP destination 
   await page.getByRole("button", {name:"Send Test Event", exact:true}).click();
   await expect(page).toHaveURL(/section=test-studio/);
   const select = page.getByRole("combobox", {name:"Target Destination"});
+  const studio = page.locator("form").filter({has:page.getByRole("heading", {name:"Delivery Parameters", exact:true})});
   await expect(select).toBeEnabled();
   await expect(page.getByRole("button", {name:"Dispatch Signed Test Event"})).toBeDisabled();
   await expect(select.locator("option")).toHaveText(["Choose an active receiver", "Default receiver", "Standard receiver"]);
@@ -84,19 +87,21 @@ test("mobile Production toolbar dispatches the selected active HTTP destination 
   await payload.fill("{broken");
   await field.fill(key);
   await dispatch.click();
-  await expect(page.getByRole("alert")).toContainText("valid JSON");
+  await expect(studio.getByRole("alert")).toContainText("valid JSON");
   expect(bodies).toEqual([]);
   const raw = '{"value":9007199254740993}';
   await payload.fill(raw);
   await page.getByRole("textbox", {name:"Event Type"}).fill("fixture.custom");
   await field.fill(key);
   await dispatch.click();
-  await expect(page.getByRole("alert")).toContainText("may have been accepted");
+  await expect(studio.getByRole("alert")).toContainText("may have been accepted");
   await expect(field).toHaveValue("");
   await field.fill(key);
   await dispatch.click();
   await expect(page.getByRole("status").filter({hasText:"Signed test accepted"})).toContainText("not a receiver confirmation");
   await expect(page.getByText(eventId, {exact:true})).toBeVisible();
+  await expect(select).toHaveValue("");
+  await expect(studio.getByText("The selected receiver is no longer active.", {exact:false})).toBeVisible();
   expect(bodies).toHaveLength(2);
   expect(bodies[1]).toEqual(bodies[0]);
   expect(bodies[1]).toMatchObject({event_type:"fixture.custom", payload_json:raw, workflow:"test_studio_v1"});
