@@ -175,10 +175,12 @@ class DestinationManagementAPITests(TestCase):
 
         def renderer(request):
             calls.append(request.method)
-            self.assertEqual(request.url.path, "/api/v1/delivery-preview/")
+            self.assertEqual(request.url.path, "/internal/v2/destination-tools/payload-preview/")
             self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
             self.assertEqual(request.headers["Authorization"], "Bearer whdr_" + "a" * 64)
-            headers = {"X-Hookstride-Data-Plane": "go"}
+            headers = {
+                "X-Hookstride-Data-Plane": "go", "X-Hookstride-Private-Destination-Tools-V2": "1",
+            }
             if request.method == "GET":
                 return httpx.Response(200, json={"available": True}, headers=headers)
             return httpx.Response(200, json={

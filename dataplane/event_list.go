@@ -50,7 +50,7 @@ func (a api) listEvents(w http.ResponseWriter, r *http.Request) {
 		// Private dashboard capability only; never enable payload projection
 		// via a customer API key or public API alias.
 		privateDigest, allowed := dashboardHistoryKeyDigest(r)
-		if !allowed || privateDigest != digest || r.URL.Path != "/api/v1/events/" {
+		if !allowed || privateDigest != digest || (r.URL.Path != "/api/v1/events/" && r.URL.Path != privateHistoryV2Base+"events/") {
 			writeStoreError(w, errAuthorization)
 			return
 		}

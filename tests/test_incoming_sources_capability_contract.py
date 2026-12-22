@@ -4,13 +4,20 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+from django.core.cache.backends.locmem import LocMemCache
 from django.http import QueryDict
 
 from apps.ingress.control_api import IncomingSourcesView
+from apps.webhooks.models import Project
 
 
-def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
-    project = SimpleNamespace(id=uuid4())
+def test_incoming_sources_response_exposes_go_capabilities_to_frontend(settings):
+    settings.GO_TRUSTED_REFERENCE_ROLLOUT = True
+    settings.GO_TRUSTED_REFERENCE_DATABASE_URL = ""
+    settings.GO_TRUSTED_REFERENCE_TARGET_ID = ""
+    project = Project(
+        id=uuid4(), environment=Project.Environment.PRODUCTION, django_admission_epoch=uuid4(),
+    )
     source = SimpleNamespace(
         pk=uuid4(),
         name="Stripe",
@@ -36,6 +43,9 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
             return_value="https://go-dev.example.test",
         ),
         patch("apps.ingress.control_api.shopify_setup_available", return_value=True),
+        patch("apps.ingress.control_api.cache", LocMemCache(f"capability-contract-{uuid4()}", {})),
+        patch("apps.ingress.control_api._ingress_edge.stream") as edge,
+        patch("apps.ingress.control_api.reference_publication_ready") as publisher,
         patch("apps.ingress.control_api.IncomingSource.objects.filter", return_value=sources),
         patch("apps.ingress.control_api.ingress_capacity", return_value={"limit": 5}),
         patch("apps.ingress.control_api.advanced_route_available", return_value=False),
@@ -44,6 +54,14 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
             return_value={str(source.pk): 7},
         ) as volume,
     ):
+        edge.return_value.__enter__.return_value = SimpleNamespace(
+            status_code=404,
+            headers={
+                "X-Hookstride-Data-Plane": "go",
+                "X-Hookstride-Managed-Ingress": "1",
+                "X-Hookstride-Trusted-Reference": "v1",
+            },
+        )
         response = IncomingSourcesView().get(
             SimpleNamespace(query_params=QueryDict()), project_id=str(project.id)
         )
@@ -51,6 +69,9 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
     volume.assert_called_once_with(project, [source])
     assert response.status_code == 200
     assert response.data["go_custom_enabled"] is True
+    assert response.data["go_reference_enabled"] is False
+    publisher.assert_not_called()
+    edge.assert_called_once()  # Only the existing native-provider discovery.
     assert response.data["native_setup_providers"] == []
     assert response.data["shopify_ingest_origin"] == "https://go-dev.example.test"
     assert response.data["ingest_path"] == "/ingest/v2/<source_id>/"

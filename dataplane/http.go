@@ -87,41 +87,59 @@ func (a api) routes() http.Handler {
 		// The old cursor route remains only for isolated dormant fixtures.
 		mux.Handle("/api/v2/polling/", pollingRoutes(a.polling))
 	}
-	// Private dashboard route: never add a /go public alias.
+	// Private scoped-key receipts: preserve old callers during Django-first
+	// rollout without registering either public /api/v2 or /go aliases.
+	// Both spellings share one bounded handler, so rotation cannot double capacity.
+	scopedReceiptRoute := func(legacy, canonical string, view http.HandlerFunc) {
+		handler := bounded(make(chan struct{}, 2), view)
+		mux.HandleFunc("GET /api/v1/"+legacy+"/{$}", handler)
+		mux.HandleFunc("GET /internal/v2/scoped-key-capabilities/"+canonical+"/{$}",
+			func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Hookstride-Private-Scoped-Key-V2", "1")
+				handler(w, r)
+			})
+	}
 	if a.scopedKeyCapability != nil {
-		mux.HandleFunc("GET /api/v1/scoped-event-key-capability/{$}",
-			bounded(make(chan struct{}, 2), a.scopedEventKeyCapabilityView))
+		scopedReceiptRoute("scoped-event-key-capability", "event", a.scopedEventKeyCapabilityView)
 	}
 	if a.scopedResourceCapability != nil {
-		mux.HandleFunc("GET /api/v1/scoped-resource-key-capability/{$}",
-			bounded(make(chan struct{}, 2), a.scopedResourceKeyCapabilityView))
+		scopedReceiptRoute("scoped-resource-key-capability", "resource", a.scopedResourceKeyCapabilityView)
 	}
 	if a.scopedProjectCapability != nil {
-		mux.HandleFunc("GET /api/v1/scoped-project-key-capability/{$}",
-			bounded(make(chan struct{}, 2), a.scopedProjectKeyCapabilityView))
+		scopedReceiptRoute("scoped-project-key-capability", "project", a.scopedProjectKeyCapabilityView)
 	}
 	if a.previewAuthorization != nil {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+		mux.HandleFunc("GET "+privateDestinationToolsV2Base+"payload-preview/{$}", privateDestinationToolsV2(preview))
+		mux.HandleFunc("POST "+privateDestinationToolsV2Base+"payload-preview/{$}", privateDestinationToolsV2(preview))
 		if a.managedSources != nil {
-			mux.HandleFunc("POST /api/v1/inbound-sources/{source}/routing-preview/{$}",
-				bounded(make(chan struct{}, 2), a.inboundRoutingPreview))
+			routingPreview := bounded(make(chan struct{}, 2), a.inboundRoutingPreview)
+			mux.HandleFunc("POST /api/v1/inbound-sources/{source}/routing-preview/{$}", routingPreview)
+			mux.HandleFunc("POST /internal/v2/inbound-sources/{source}/routing-preview/{$}",
+				func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("X-Hookstride-Private-Routing-Preview-V2", "1")
+					routingPreview(w, r)
+				})
 		}
 	}
 	// Distinct private routes only. Do not register with projectRoute, which
 	// creates public aliases and accepts ordinary customer API credentials.
 	if a.dashboardReplayAuthorization != nil && a.admission != nil {
-		mux.HandleFunc("GET /api/v1/dashboard/replay-capability/{$}", bounded(make(chan struct{}, 2), a.dashboardReplayCapability))
-		mux.HandleFunc("POST /api/v1/dashboard/replay/{$}", bounded(make(chan struct{}, 4), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, false) }))
-		mux.HandleFunc("POST /api/v1/dashboard/bulk-replay/{$}", bounded(make(chan struct{}, 2), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, true) }))
+		a.registerDashboardReplayRoutes(mux)
+	}
+	privateHistoryRoute := func(path string, handler http.HandlerFunc) {
+		mux.HandleFunc("GET /api/v1/"+path, handler)
+		registerPrivateHistoryV2(mux, path, handler)
 	}
 	if a.inboundVolumeReader != nil {
-		mux.HandleFunc("GET /api/v1/inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))
+		privateHistoryRoute("inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))
 	}
-	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
+	exports := make(chan struct{}, 1)
+	privateHistoryRoute("events/export/{$}", bounded(exports, a.exportHistory))
 	if a.publicV2API {
-		mux.HandleFunc("GET /api/v2/events/export/{$}", bounded(make(chan struct{}, 1), a.exportProjectHistory))
+		mux.HandleFunc("GET /api/v2/events/export/{$}", bounded(exports, a.exportProjectHistory))
 	}
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -164,19 +182,27 @@ func (a api) routes() http.Handler {
 	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", admissionReplayScope, intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
 	projectRoute("GET", "/api/v1/events/dead-letter/{$}", "events:read", bounded(make(chan struct{}, 2), a.deadLetters))
 	projectRoute("POST", "/api/v1/events/bulk-replay/{$}", admissionBulkReplayScope, bounded(make(chan struct{}, 2), a.bulkReplay))
-	projectRoute("GET", "/api/v1/events/{$}", "events:read", bounded(make(chan struct{}, 2), a.listEvents))
-	projectRoute("GET", "/api/v1/events/{id}/{$}", "events:read", bounded(reads, a.lookup))
-	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", bounded(make(chan struct{}, 1), a.eventStats))
-	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", bounded(make(chan struct{}, 2), a.deliveryMetrics))
-	mux.HandleFunc("GET /api/v1/delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
+	listHistory := bounded(make(chan struct{}, 2), a.listEvents)
+	projectRoute("GET", "/api/v1/events/{$}", "events:read", listHistory)
+	registerPrivateHistoryV2(mux, "events/{$}", listHistory)
+	lookupHistory := bounded(reads, a.lookup)
+	projectRoute("GET", "/api/v1/events/{id}/{$}", "events:read", lookupHistory)
+	registerPrivateHistoryV2(mux, "events/{id}/{$}", lookupHistory)
+	statsHistory := bounded(make(chan struct{}, 1), a.eventStats)
+	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", statsHistory)
+	registerPrivateHistoryV2(mux, "stats/{$}", statsHistory)
+	metricsHistory := bounded(make(chan struct{}, 2), a.deliveryMetrics)
+	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", metricsHistory)
+	registerPrivateHistoryV2(mux, "delivery-metrics/{$}", metricsHistory)
+	privateHistoryRoute("delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
 	// Private dashboard invalidation only; never register a public API alias.
-	mux.HandleFunc("GET /api/v1/delivery-history-revision/{$}", bounded(make(chan struct{}, 8), a.deliveryHistoryRevision))
+	privateHistoryRoute("delivery-history-revision/{$}", bounded(make(chan struct{}, 8), a.deliveryHistoryRevision))
 	// Project dashboard authority only, not a public customer API capability.
-	mux.HandleFunc("GET /api/v1/delivery-security/{$}", bounded(make(chan struct{}, 2), a.deliverySecurityPosture))
-	mux.HandleFunc("GET /api/v1/destinations/observability/{$}", bounded(make(chan struct{}, 2), a.destinationObservability))
-	mux.HandleFunc("GET /api/v1/inbound-sources/{id}/state/{$}", bounded(make(chan struct{}, 2), a.sourceState))
-	mux.HandleFunc("GET /api/v1/destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
-	mux.HandleFunc("GET /api/v1/recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
+	privateHistoryRoute("delivery-security/{$}", bounded(make(chan struct{}, 2), a.deliverySecurityPosture))
+	privateHistoryRoute("destinations/observability/{$}", bounded(make(chan struct{}, 2), a.destinationObservability))
+	privateHistoryRoute("inbound-sources/{id}/state/{$}", bounded(make(chan struct{}, 2), a.sourceState))
+	privateHistoryRoute("destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
+	privateHistoryRoute("recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
 	if a.publicProjectAPI {
 		mux.HandleFunc("GET /go/health/{$}", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")

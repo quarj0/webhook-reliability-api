@@ -23,6 +23,7 @@ from apps.webhooks.models import Endpoint, Project
 from apps.webhooks.payloads import encode_json_payload, validate_event_type
 
 _GO_CLIENT = httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False)
+_PRIVATE_PREVIEW_V2 = "X-Hookstride-Private-Routing-Preview-V2"
 
 
 class RoutingPreviewUnavailable(APIException):
@@ -33,20 +34,27 @@ class RoutingPreviewUnavailable(APIException):
 def _go_preview(project, source, body):
     try:
         token = project_history_token(project)
-        path = f"inbound-sources/{source.pk}/routing-preview/"
+        path = f"inbound-sources/{UUID(str(source.pk))}/routing-preview/"
+        # Reuse the configured private Go origin validation. An exact route
+        # is intentional: never repeat this POST against an older endpoint.
+        origin = go_api_url(path).removesuffix("/api/v1/" + path)
         with _GO_CLIENT.stream(
-            "POST", go_api_url(path), content=body,
+            "POST", origin + "/internal/v2/" + path, content=body,
             headers={
                 "Authorization": f"Bearer {token}",
                 "X-Hookstride-Project": str(project.pk),
                 "Content-Type": "application/json",
             },
         ) as response:
-            if response.headers.get("X-Hookstride-Data-Plane") != "go":
+            if (
+                response.headers.get("X-Hookstride-Data-Plane") != "go"
+                or response.headers.get(_PRIVATE_PREVIEW_V2) != "1"
+            ):
                 raise RoutingPreviewUnavailable
             if response.status_code == 400:
                 raise ValidationError("Invalid routing sample.")
-            response.raise_for_status()
+            if response.status_code != 200:
+                raise RoutingPreviewUnavailable
             raw = bytearray()
             for chunk in response.iter_bytes():
                 raw.extend(chunk)

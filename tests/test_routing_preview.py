@@ -85,7 +85,10 @@ class RoutingPreviewTests(TestCase):
 
         def respond(method, url, **kwargs):
             self.assertEqual(method, "POST")
-            self.assertTrue(url.endswith(f"/inbound-sources/{self.source.pk}/routing-preview/"))
+            self.assertEqual(
+                url,
+                f"http://go-private.test/internal/v2/inbound-sources/{self.source.pk}/routing-preview/",
+            )
             self.assertEqual(kwargs["headers"]["X-Hookstride-Project"], str(self.project.pk))
             self.assertEqual(json.loads(kwargs["content"]), sample)
             return httpx.Client(transport=httpx.MockTransport(
@@ -93,7 +96,9 @@ class RoutingPreviewTests(TestCase):
                     "project": str(self.project.pk), "source": str(self.source.pk),
                     "basis": "published", "preview_only": True,
                     "destination_ids": [str(self.endpoint.pk)],
-                }, headers={"X-Hookstride-Data-Plane": "go"}),
+                }, headers={
+                    "X-Hookstride-Data-Plane": "go", "X-Hookstride-Private-Routing-Preview-V2": "1",
+                }),
             )).stream(method, url, **kwargs)
 
         with (
@@ -107,6 +112,51 @@ class RoutingPreviewTests(TestCase):
             response = self.api.post(self.path, sample, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["basis"], "published")
+
+    def test_go_preview_fails_closed_without_repeating_post(self):
+        self.source.go_managed = True
+        self.source.save(update_fields=["go_managed"])
+        sample = {"event_type": "order.paid", "payload": {}}
+        marker = {"X-Hookstride-Private-Routing-Preview-V2": "1"}
+        ok = {"project": str(self.project.pk), "source": str(self.source.pk),
+              "basis": "published", "preview_only": True,
+              "destination_ids": [str(self.endpoint.pk)]}
+        for status, headers, body, expected in (
+            (200, {}, ok, 503),
+            (404, {}, {}, 503),
+            (404, marker, {}, 503),
+            (401, marker, {}, 503),
+            (400, marker, {}, 400),
+            (400, {}, {}, 503),
+            (201, marker, ok, 503),
+            (200, marker, {**ok, "project": str(self.other.pk)}, 503),
+            (200, marker, {**ok, "source": str(self.endpoint.pk)}, 503),
+            (200, marker, {**ok, "preview_only": False}, 503),
+        ):
+            with self.subTest(status=status, headers=headers, body=body):
+                def reply(_request, code=status, data=body, extra=headers):
+                    return httpx.Response(
+                        code, json=data, headers={"X-Hookstride-Data-Plane": "go", **extra},
+                    )
+
+                transport = httpx.MockTransport(reply)
+                with (
+                    httpx.Client(transport=transport) as backend,
+                    self.settings(
+                        GO_DASHBOARD_PROJECT_ID=str(self.project.pk),
+                        GO_DASHBOARD_ORIGIN="http://go-private.test",
+                    ),
+                    patch(
+                        "apps.ingress.routing_preview.project_history_token",
+                        return_value="fixture",
+                    ),
+                    patch.object(_GO_CLIENT, "stream", wraps=backend.stream) as stream,
+                ):
+                    response = self.api.post(self.path, sample, format="json")
+                self.assertEqual(response.status_code, expected, response.data)
+                stream.assert_called_once()
+                self.assertEqual(stream.call_args.args[0], "POST")
+                self.assertIn("/internal/v2/", stream.call_args.args[1])
 
     def test_persisted_testing_project_is_denied_before_any_preview_runtime(self):
         from django.db import connection

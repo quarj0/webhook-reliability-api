@@ -120,9 +120,9 @@ func TestDashboardReplayPrivateCommissionedScopeAndMetering(t *testing.T) {
 	admission := newProjectAdmission(4, 8, store.resolveAdmissionProject)
 	handler := api{writes: store, reads: store, admission: admission, publicV2API: true,
 		publicProjectAPI: true, dashboardReplayAuthorization: store.resolveDashboardReplayProject}.routes()
-	const single = "/api/v1/dashboard/replay/"
-	const bulk = "/api/v1/dashboard/bulk-replay/"
-	const capability = "/api/v1/dashboard/replay-capability/"
+	const single = privateReplayV2Base + "single/"
+	const bulk = privateReplayV2Base + "bulk/"
+	const capability = privateReplayV2Base + "capability/"
 	request := func(h http.Handler, method, path, key string, s dashboardReplayScope, idem string, ids ...string) *httptest.ResponseRecorder {
 		var body string
 		if method == "POST" {
@@ -137,6 +137,9 @@ func TestDashboardReplayPrivateCommissionedScopeAndMetering(t *testing.T) {
 		r.Header.Set("Idempotency-Key", idem)
 		response := httptest.NewRecorder()
 		h.ServeHTTP(response, r)
+		if (response.Header().Get(privateReplayV2Marker) == "1") != strings.HasPrefix(path, privateReplayV2Base) {
+			t.Fatalf("wrong private replay route marker for %s: %s", path, response.Header())
+		}
 		return response
 	}
 	assert := func(want int, got *httptest.ResponseRecorder) {
@@ -171,6 +174,7 @@ func TestDashboardReplayPrivateCommissionedScopeAndMetering(t *testing.T) {
 	assert(401, request(handler, "POST", single, token, dashboardReplayScope{owner.project, workspace, id2}, id1, failed))
 	assert(401, request(handler, "POST", "/api/v2/events/"+failed+"/replay/", token, scope, id1, failed))
 	assert(404, request(handler, "POST", "/api/v2/dashboard/replay/", token, scope, id1, failed))
+	assert(404, request(handler, "POST", "/go"+single, token, scope, id1, failed))
 	assert(401, request(handler, "GET", "/api/v1/events/"+failed+"/", token, scope, id1))
 	assert(404, request(handler, "POST", single, token, scope, id1, foreign))
 	assert(401, request(handler, "POST", bulk, token, scope, id2, failed))
@@ -206,6 +210,13 @@ func TestDashboardReplayPrivateCommissionedScopeAndMetering(t *testing.T) {
 	assert(201, response)
 	repeated := request(handler, "POST", single, token, scope, id1, failed)
 	assert(200, repeated)
+	// Old consumers during a rolling upgrade still reuse exactly the same
+	// receipt and charge; the new caller never falls back across writers.
+	oldConsumer := request(handler, "POST", "/api/v1/dashboard/replay/", token, scope, id1, failed)
+	assert(200, oldConsumer)
+	if oldConsumer.Body.String() != repeated.Body.String() {
+		t.Fatal("mixed-version receipt changed")
+	}
 	var first, second bulkReplayItem
 	if json.Unmarshal(response.Body.Bytes(), &first) != nil || json.Unmarshal(repeated.Body.Bytes(), &second) != nil ||
 		first.EventID == "" || first.EventID == failed || first.EventID != second.EventID {

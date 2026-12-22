@@ -24,6 +24,7 @@ from apps.webhooks.models import Account, Event, Project
 from tests.project_fixtures import grant_test_team
 
 SECRET = "whrr_" + "ab" * 32
+CANONICAL_GO = {"X-Hookstride-Data-Plane": "go", "X-Hookstride-Private-Replay-V2": "1"}
 
 
 @override_settings(GO_DASHBOARD_REPLAY_TOKEN=SECRET, GO_DASHBOARD_ORIGIN="http://go.private.test:8088")
@@ -67,12 +68,12 @@ class GoDashboardReplayTests(TestCase):
         )
         self.assertEqual(request.url.host, "go.private.test")
         if request.method == "GET":
-            return httpx.Response(200, headers={"X-Hookstride-Data-Plane": "go"}, json={
+            return httpx.Response(200, headers=CANONICAL_GO, json={
                 "project": str(self.project.pk), "single": True, "bulk": True, "max_batch": 25,
             })
         self.assertEqual(request.headers["Idempotency-Key"], self.request_id)
         return httpx.Response(
-            self.response_status, headers={"X-Hookstride-Data-Plane": "go"},
+            self.response_status, headers=CANONICAL_GO,
             json=self.response_item,
         )
 
@@ -94,7 +95,7 @@ class GoDashboardReplayTests(TestCase):
                 "source_id": self.event, "id": self.new_event, "status": 201,
             })
             self.assertEqual(json.loads(self.sent[-1].content), {"event_ids": [self.event]})
-            self.assertEqual(self.sent[-1].url.path, "/api/v1/dashboard/replay/")
+            self.assertEqual(self.sent[-1].url.path, "/internal/v2/dashboard-replay/single/")
             self.response_status = self.response_item["status"] = 200
             result = self.client.post(self.single, {"request_id": self.request_id}, format="json")
             self.assertEqual(result.status_code, 200)
@@ -136,7 +137,7 @@ class GoDashboardReplayTests(TestCase):
                 request.headers["X-Hookstride-Handoff"], str(project.django_admission_epoch),
             )
             seen.append(digest)
-            return httpx.Response(200, headers={"X-Hookstride-Data-Plane": "go"}, json={
+            return httpx.Response(200, headers=CANONICAL_GO, json={
                 "project": project_id, "single": True, "bulk": plan != "free", "max_batch": 25,
             })
 
@@ -193,6 +194,32 @@ class GoDashboardReplayTests(TestCase):
             )
             self.assertEqual(changed.status_code, 400)
         self.assertEqual(len(self.sent), 1)
+        self.assertEqual(Event.objects.count(), 0)
+
+    def test_old_binary_never_advertises_canonical_writer_or_retries_mutation_at_legacy(self):
+        def old_binary(request):
+            self.sent.append(request)
+            self.assertTrue(request.url.path.startswith("/internal/v2/dashboard-replay/"))
+            return httpx.Response(404, headers={"X-Hookstride-Data-Plane": "go"})
+
+        with patch(
+            "apps.events.go_dashboard_replay._client",
+            httpx.Client(transport=httpx.MockTransport(old_binary)),
+        ):
+            caps = self.client.get(self.bulk)
+            self.assertEqual(caps.status_code, 200)
+            self.assertFalse(caps.data["manual_available"])
+            result = self.client.post(self.single, {"request_id": self.request_id}, format="json")
+            self.assertEqual(result.status_code, 503)
+        self.assertEqual([request.method for request in self.sent], ["GET", "POST"])
+        self.assertEqual(self.sent[-1].headers["Idempotency-Key"], self.request_id)
+        # A retry on the upgraded binary preserves the same audited selection.
+        with self.bridge_client():
+            result = self.client.post(self.single, {"request_id": self.request_id}, format="json")
+            self.assertEqual(result.status_code, 201)
+        self.assertEqual(WorkspaceAuditEvent.objects.filter(
+            account=self.account, action="project.go_manual_replay_requested",
+        ).count(), 1)
         self.assertEqual(Event.objects.count(), 0)
 
     def test_bulk_is_paid_bounded_and_returns_partial_confirmed_receipts(self):
@@ -294,7 +321,7 @@ def test_saml_signed_replay_stays_in_its_workspace(configured, tmp_path, setting
         assert request.headers["X-Hookstride-Project"] == str(own.pk)
         assert request.headers["X-Hookstride-Workspace"] == str(workspace.pk)
         assert request.headers["X-Hookstride-Handoff"] == str(own.django_admission_epoch)
-        return httpx.Response(201, headers={"X-Hookstride-Data-Plane": "go"}, json={
+        return httpx.Response(201, headers=CANONICAL_GO, json={
             "source_event_id": source, "event_id": accepted, "status": 201,
         })
 
