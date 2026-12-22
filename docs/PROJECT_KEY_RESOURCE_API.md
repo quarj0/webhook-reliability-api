@@ -28,8 +28,13 @@ The dedicated path prefix is `/control/v2/project-api/{project_id}/`.
 | DELETE | bindings/{binding_id}/ | routes:write |
 | GET | alerts/ | alerts:read |
 | PUT | alerts/ | alerts:write |
+| GET | (prefix itself) | usage:read |
 | GET | usage/ | usage:read |
 | GET | source-metrics/ | metrics:read |
+
+The project-detail response contains only the authenticated project's ID,
+name, slug, environment, current active state and creation time. It does not
+return workspace or account identity, membership, credentials or billing data.
 
 All existing project, workspace, plan, runtime and lifecycle restrictions
 continue to apply. Destination writes manage HTTP destinations only; creating
