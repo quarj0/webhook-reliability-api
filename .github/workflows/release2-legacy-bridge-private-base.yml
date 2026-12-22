@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      DOCKER_CONFIG: ${{ runner.temp }}/historical-base-registry-read-auth
       LEGACY: 4552257e5bde3a27531fddf874589ad0f4b36532
       RECIPE_REV: 7664b0fde995856835c5ee3c2163a901cccc5b3d
       PLATFORM: linux/amd64
@@ -30,6 +29,7 @@ jobs:
           persist-credentials: false
       - name: Pull only the exact verified legacy base
         env:
+          DOCKER_CONFIG: ${{ runner.temp }}/historical-base-registry-read-auth
           PACKAGE_READ_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
@@ -40,6 +40,8 @@ jobs:
           docker pull --platform "$PLATFORM" "$BASE" >/dev/null
           test "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$BASE")" = "$SERVING_CONFIG $PLATFORM $LEGACY"
       - name: Build locally and verify the exact overlay without publishing
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/historical-base-registry-read-auth
         run: |
           set -Eeuo pipefail
           helper="$PWD/scripts/ci/legacy_bridge"
@@ -131,5 +133,7 @@ jobs:
           }, sort_keys=True))
           PY
       - name: Remove ephemeral registry reader config
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/historical-base-registry-read-auth
         if: always()
         run: rm -f -- "$DOCKER_CONFIG/config.json"
