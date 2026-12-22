@@ -1,0 +1,94 @@
+# Customer portal backend v2 (draft)
+
+This API is an opt-in **merchant security configuration**, not a new plan,
+price, workspace allowlist or release switch. Production HTTP destinations
+retain their existing project quota, signing, reachability and delivery rules.
+No frontend code or live customer state is included.
+
+## Merchant administration
+
+Use an existing owner/admin control-plane credential, subject to its existing
+MFA and workspace SAML scope. Paths are rooted at
+`/control/v2/projects/{project_id}/`:
+
+- `PUT portal/config/`: exact HTTPS embedding origins (one to ten), plain
+  brand name, six-digit accent color, and up to 100 explicit event types.
+  No remote image fetching, arbitrary HTML/CSS, wildcard origins or DNS
+  ownership claims. Removing origins revokes their existing sessions;
+  removing event types removes matching subscriptions.
+- `POST portal/bindings/`: immutable exclusive assignment of an existing
+  **dedicated** HTTP destination to an opaque merchant customer reference.
+  Optional receiver origin allowlist delegates credential-free HTTPS URL
+  updates. The merchant is responsible for assigning a destination that
+  belongs to this customer and for draining prior traffic before assignment.
+  A revoked destination binding cannot be reassigned; create a new
+  destination for another customer. Event history before binding is excluded.
+- `GET portal/bindings/?offset=0`: paged inventory; optional
+  `event_type=invoice.paid` returns currently subscribed active bindings
+  and destination IDs. Merchant publishers resolve this registry before
+  publishing. Standard explicit destination sends remain explicit; this is
+  not an automatic fanout/transform/filter of otherwise unrelated traffic.
+- `DELETE portal/bindings/{binding_id}/`: permanently revoke access without
+  deleting the merchant's destination.
+- `POST portal-sessions/`: supply binding ID, exact approved embedding origin,
+  explicit scopes and optional TTL (60–3600 seconds, default 900, capped at
+  issuer expiry). Returned opaque `whpor_` bearer is shown only once.
+  Merchant server must authenticate its customer before issuing this grant;
+  never ship the control token or project key to browser JavaScript.
+- `GET portal-sessions/`: paged grant metadata (never raw token or digest).
+- `DELETE portal-sessions/{session_id}/`: immediate grant revocation.
+
+## Customer audience
+
+The distinct credential is accepted only at `/control/v2/portal/`.
+Send `Authorization: Bearer whpor_...` and the exact configured
+`Origin: https://merchant.example.com`; Origin is a browser boundary
+and **not** a substitute for bearer authentication. OPTIONS returns no
+customer data. Bearers are SHA-256 hashed at rest, never URLs, cookies,
+project API keys or account permissions. Responses are private/no-store.
+Every request checks the current issuer, MFA/SAML trust, role, exact workspace,
+project, binding, HTTP destination, origin, grant expiry and scope.
+Tokens are not renewable by a customer. Explicit revocation and removed
+origins never resurrect grants.
+
+- `GET session/`: brand name, accent, expiry and granted scopes.
+- `GET destination/` (`destinations:read`): safe URL projection and selected/
+  approved event types; no URL credential, signing secret or receiver auth.
+- `PATCH destination/` (`destinations:write`): approved receiver origins
+  only, HTTPS without credentials/query/fragment; normal public URL and
+  reachability validation. Refuses any mTLS or private receiver credential.
+  Returns saved configuration, not a claim that asynchronous Go projection
+  has already completed.
+- `PUT subscriptions/` (`subscriptions:write`): replace selected event types
+  with subset of the merchant's explicit catalog.
+- `GET events/` and `GET events/{event_id}/` (`events:read`): exact bound
+  destination and binding time cutoff; 50 results/page, bounded offset,
+  no tenant-wide count, raw payloads, response body, headers, idempotency
+  keys, source information or signing credentials. Go history uses the
+  existing private authenticated query and verifies destination and
+  timestamp before returning fields; legacy Django history is scoped by
+  the same binding. No public fallback.
+- `POST events/{event_id}/replay/` (`events:replay`): request UUID, durable
+  source binding, project-specific Go quota/replay authority; retry with
+  same UUID. Fails closed when canonical replay authority is unavailable.
+- `POST test/` (`test:send`): request UUID and subscribed event type;
+  fixed JSON marked as a portal test, never arbitrary customer payload.
+  Uses separately reviewed keyless Studio signed private intake authority
+  with exact project/workspace/destination/handoff receipt. This endpoint
+  returns 503 until that independent authority is present and commissioned
+  (branch `feat/native-studio-session-authority-20261222`); never borrows a
+  project key or simulates delivery success. Existing quota/rate limits
+  apply. A 202 is intake acceptance, not delivery success.
+
+Merchant operations are capped per authenticated actor; customer requests
+are bounded by address and verified binding, with stricter writes. The
+merchant's existing workspace audit records issuance, revocation, config,
+subscription changes, destination update, replay and accepted test;
+the issuing actor is explicitly tied to the session and no raw token,
+receiver URL or payload is logged. No new commercial entitlement is
+introduced. Future customer-owned custom domains, logos or automatic
+publisher fanout require a separately approved product/security contract.
+
+Before deployment, review actual Go integration with the exact Studio
+authority and replay branch, hosted CI, migration/rollback ordering
+(including compatible account erasure), and scope/credential abuse.
