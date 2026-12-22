@@ -23,6 +23,7 @@ test("only canonical Go capabilities and exact per-item receipts authorize dashb
   expect(parseReplayCapabilities({...capabilities,manual_available:false})).toBeNull();
   const storageKey=replayStorageScope("12:"+workspace,project,"Production:"+project);
   expect(storageKey).toBe("hookstride:manual-replay:v1:12:"+workspace+":Production:"+project);
+  expect(replayStorageScope("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:"+workspace,project,"Production:"+project)).toBe("hookstride:manual-replay:v1:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:"+workspace+":Production:"+project);
   expect(replayStorageScope("fixture@example.invalid:"+workspace,project,"Production:"+project)).toBe("");
   expect(replayStorageScope("12:"+workspace,project,"Testing:"+project)).toBe("");
   const candidate={key:accepted,ids:[failed1,failed2],payload:{secret:"not-for-storage"},billing:{email:"not-for-storage"}};

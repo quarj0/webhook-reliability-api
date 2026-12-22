@@ -193,6 +193,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     newSourceProvider,
     setNewSourceProvider,
     SOURCES_PER_PAGE,
+    liveSearchState,
+    setLogPage,
     logQuery,
     setLogQuery,
     logSearchScope,
@@ -709,9 +711,11 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     setLogDestinationFilter={setLogDestinationFilter}
                     endpoints={endpoints}
                     filteredEvents={filteredEvents}
+                    liveSearchState={liveSearchState}
+                    onLogPage={setLogPage}
                     totalEventsCount={
                       live
-                        ? (liveResources.eventCount ?? "—")
+                        ? (liveSearchState?.count ?? "—")
                         : envScopedEvents.length
                     }
                     historyDays={currentPlan.historyDays}

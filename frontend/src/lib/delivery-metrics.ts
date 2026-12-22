@@ -1,5 +1,7 @@
 export type DeliveryQueue = {
   blocked_credentials?: number;
+  retrying?: number;
+  failed?: number;
   pending: number;
   due_pending: number;
   scheduled_pending: number;
@@ -32,6 +34,7 @@ export type DeliveryMetrics = {
     pending: number;
     recovered_after_retry: number;
     terminal_success_rate: number | null;
+    end_to_end_p95_ms?: number | null;
   };
   attempts: {
     total: number;
@@ -110,6 +113,11 @@ export async function readDeliveryMetrics(
       ].every((value) => value === null || count(value))
     )
       return null;
+    for (const key of ["retrying","failed"]) {
+      if (data.queue?.[key] !== undefined && !count(data.queue[key])) return null;
+    }
+    if (data.events.end_to_end_p95_ms !== undefined && data.events.end_to_end_p95_ms !== null &&
+        !count(data.events.end_to_end_p95_ms)) return null;
     const { trend, ...summary } = data;
     const validated = readDeliveryTrend(trend, summary);
     return (validated ? { ...summary, trend: validated } : summary) as DeliveryMetrics;

@@ -47,7 +47,7 @@ export function canonicalPendingReplay(value:unknown):PendingReplay|null {
 export function replayStorageScope(identity:unknown, project:unknown, scope:unknown):string {
   if(typeof identity!=="string" || !isDeliveryID(project) || scope!=="Production:"+project) return "";
   const [user,workspace,extra]=identity.split(":");
-  if(extra!==undefined || !/^[1-9][0-9]{0,19}$/.test(user) || !isDeliveryID(workspace))return "";
+  if(extra!==undefined || (!/^[1-9][0-9]{0,19}$/.test(user) && !isDeliveryID(user)) || !isDeliveryID(workspace))return "";
   return "hookstride:manual-replay:v1:"+user+":"+workspace+":Production:"+project;
 }
 export function storePendingReplay(storage:Storage, key:string, candidate:unknown):void {

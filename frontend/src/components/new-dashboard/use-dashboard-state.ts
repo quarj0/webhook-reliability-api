@@ -237,11 +237,127 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     previewSandbox ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {},
   );
 
-  const events = live ? liveResources.events : previewEvents;
-  const [selectedEventId, setSelectedEventId] = useState(null);
-  const [liveEventDetail, setLiveEventDetail] = useState(null);
+  // Overview Telemetry Window & Stream
+  const [timeWindow, setTimeWindow] = useState("24h");
+  const [previewStreamActive, setPreviewStreamActive, clearStreamActive] =
+    useScopedValue(scope, "project-stream-active", true);
+  // Production state is intentionally in-memory and scoped to the project, not
+  // the disabled preview-storage setter. Pausing never pauses event delivery.
+  const [productionStreams,setProductionStreams]=useState<Record<string,boolean>>({});
+  const liveStreamActive=live?(productionStreams[scope]??true):previewStreamActive;
+  const setLiveStreamActive=(update:boolean|((v:boolean)=>boolean))=>{
+    if(!live){setPreviewStreamActive(update);return;}
+    setProductionStreams(prev=>({...prev,[scope]:typeof update==='function'?update(prev[scope]??true):update}));
+  };
+  // Delivery Inspector State
+  const [logQuery, setLogQuery] = useState("");
+  const [logSearchScope, setLogSearchScope] = useState("all");
+  const [logStatusFilter, setLogStatusFilter] = useState("All");
+  const [logHttpClassFilter, setLogHttpClassFilter] = useState("All");
+  const [logSourceFilter, setLogSourceFilter] = useState("All");
+  const [logDestinationFilter, setLogDestinationFilter] = useState("All");
+
+  // Keep every query in the exact authenticated project/environment/actor.
+  // A filter or scope change never presents previous-query data, and an
+  // unsupported raw-content scope is not treated as "no matching records".
+  const searchParams = new URLSearchParams({section:"logs", project:activeProjectId});
+  const query = logQuery.trim();
+  const status = {"Delivered":"delivered","Failed / DLQ":"failed","Pending":"pending","Delivering":"delivering"}[logStatusFilter];
+  const responseScope=logSearchScope==="response";
+  const responseCode=responseScope && /^[1-5]\d\d$/.test(query)?Number(query):null;
+  const incompatibleHTTP=responseCode!==null && (
+    (logHttpClassFilter==="429" && responseCode!==429) ||
+    (logHttpClassFilter==="2xx" && Math.floor(responseCode/100)!==2) ||
+    (logHttpClassFilter==="5xx" && Math.floor(responseCode/100)!==5)
+  );
+  const unsupportedSearch = live && Boolean(query) && (
+    !["all","response"].includes(logSearchScope) ||
+    (responseScope && responseCode===null) || incompatibleHTTP
+  );
+  if (responseScope && responseCode!==null) searchParams.set("http_status",String(responseCode));
+  else if (query) searchParams.set("q", query);
+  if(status) searchParams.set("status",status);
+  if(["api","incoming","replay"].includes(logSourceFilter))searchParams.set("origin",logSourceFilter);
+  if(logDestinationFilter!=="All")searchParams.set("endpoint",logDestinationFilter);
+  if(responseCode===null){
+    if(logHttpClassFilter==="429")searchParams.set("http_status","429");
+    else if(["2xx","5xx"].includes(logHttpClassFilter))searchParams.set("http_class",logHttpClassFilter);
+  }
+  const searchKey = JSON.stringify([resourceIdentity,searchParams.toString(),logSearchScope]);
+  const [savedLogPage,setSavedLogPage]=useState({key:"",page:1});
+  const logPage=savedLogPage.key===searchKey?savedLogPage.page:1;
+  const setLogPage=(value:number)=>setSavedLogPage({key:searchKey,page:Math.max(1,value)});
+  const useServerHistory=Boolean(live && activeNav==="logs" && resourceIdentity && activeProjectId && (searchParams.size>2 || logPage>1));
+  const historyKey=searchKey+":"+logPage;
+  searchParams.set("page",String(logPage));
+  const searchURL="/api/dashboard/live?"+searchParams.toString();
+  const [retainedSearch,setRetainedSearch]=useState(null);
+  const matchedHistory=!liveResources.historyDenied&&retainedSearch?.key===historyKey?retainedSearch:null;
+  const lastScheduledSearch=useRef(null);
+  // A paused stream cancels background debounce/fetch. Explicit filters are
+  // still usable while paused; unrelated resource renders never invalidate
+  // this retained query. Only a genuine history revision can refresh it.
+  const streamHistoryRevision=liveStreamActive?liveResources.historyRevision:null;
+  useEffect(()=>{
+    if(!useServerHistory || unsupportedSearch || liveResources.historyDenied){
+      lastScheduledSearch.current=null;
+      if(liveResources.historyDenied)setRetainedSearch(null);
+      return;
+    }
+    const prior=lastScheduledSearch.current;
+    const explicit=prior?.key!==historyKey || !matchedHistory;
+    if(!explicit && (!liveStreamActive || prior?.revision===streamHistoryRevision))return;
+    lastScheduledSearch.current={key:historyKey,revision:streamHistoryRevision};
+    const controller=new AbortController();
+    const timer=setTimeout(()=>{
+      liveRequest(searchURL,{signal:controller.signal}).then(data=>{
+        if(controller.signal.aborted)return;
+        if(!Array.isArray(data?.results)||!Number.isSafeInteger(data.count)||data.count<0)throw Error("Invalid history receipt");
+        setRetainedSearch({key:historyKey,events:data.results.map(ev=>liveEventRecord(ev)),count:data.count,hasNext:data.hasNext===true,hasPrevious:data.hasPrevious===true});
+      }).catch(error=>{
+        if(controller.signal.aborted)return;
+        if([401,403,404,410].includes(error?.status)){
+          // A directly denied retained query revokes the same scoped history
+          // view even when SSE is paused. Clear the base list and open drawer.
+          liveResources.discardHistory();
+          setRetainedSearch(null);
+          if(error.status===401)window.location.replace("/login");
+          return;
+        }
+        setRetainedSearch({key:historyKey,error:true,events:[],count:null});
+      });
+    },250);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveStreamActive,streamHistoryRevision,liveResources.historyDenied,liveResources.discardHistory,matchedHistory]);
+  const liveSearchState=live&&activeNav==="logs"?{
+    page:logPage, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
+    hasNext:useServerHistory?matchedHistory?.hasNext===true:(liveResources.eventCount??0)>liveResources.events.length,
+    hasPrevious:useServerHistory&&matchedHistory?.hasPrevious===true,
+    notice:liveResources.historyDenied?"Live access expired or unavailable.":unsupportedSearch?(incompatibleHTTP?"The exact status conflicts with the HTTP filter. Adjust the filter.":responseScope?"Enter an exact HTTP status between 100 and 599.":"This content scope is not available in live history. Choose metadata or exact HTTP status."):
+      useServerHistory&&!matchedHistory?"Searching retained events…":matchedHistory?.error&&useServerHistory?"Could not read retained events. Try again.":null,
+  }:null;
+  const events = live ? useServerHistory ? (unsupportedSearch||liveResources.historyDenied?[]:matchedHistory?.events??[]) : liveResources.events : previewEvents;
+
+  // Bind a selected drawer and its retained payload to the same authenticated
+  // actor/role, project and mode as the list. SSE denial invalidates both
+  // immediately, even if a detail request is still in flight.
+  const detailScope=live
+    ? resourceIdentity&&activeProjectId&&!liveResources.historyDenied?JSON.stringify([resourceIdentity,activeProjectId]):""
+    : "preview:"+scope;
+  const [selectedDelivery,setSelectedDelivery]=useState(null);
+  const selectedEventId=detailScope&&selectedDelivery?.scope===detailScope?selectedDelivery.id:null;
+  const setSelectedEventId=(id)=>setSelectedDelivery(detailScope&&id?{scope:detailScope,id}:null);
+  const [storedEventDetail, setLiveEventDetail] = useState(null);
+  const liveEventDetail=live&&detailScope&&storedEventDetail?.scope===detailScope&&
+    storedEventDetail?.id===selectedEventId?storedEventDetail:null;
+  useEffect(()=>{
+    setSelectedDelivery(prior=>prior?.scope===detailScope?prior:null);
+  },[detailScope]);
   useEffect(() => {
-    if (!live || !activeProjectId || !selectedEventId) return;
+    if (!live || !detailScope || !activeProjectId || !selectedEventId) {
+      setLiveEventDetail(null);
+      return;
+    }
     const controller = new AbortController();
     liveRequest(
       "/api/dashboard/live?" +
@@ -255,6 +371,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
       .then((data) => {
         if (!controller.signal.aborted && data?.event?.id === selectedEventId)
           setLiveEventDetail({
+            scope: detailScope,
             project: activeProjectId,
             id: selectedEventId,
             record: liveEventRecord(data.event, data),
@@ -264,7 +381,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
         if (!controller.signal.aborted) setLiveEventDetail(null);
       });
     return () => controller.abort();
-  }, [live, activeProjectId, selectedEventId]);
+  }, [live, detailScope, activeProjectId, selectedEventId]);
 
   // Inbound Sources High-Scale Filtering, View Mode & Pagination
   const [sourceQuery, setSourceQuery] = useState("");
@@ -280,26 +397,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [newSourceProvider, setNewSourceProvider] = useState("Stripe");
   const SOURCES_PER_PAGE = 12;
 
-  // Delivery Inspector State
-  const [logQuery, setLogQuery] = useState("");
-  const [logSearchScope, setLogSearchScope] = useState("all");
-  const [logStatusFilter, setLogStatusFilter] = useState("All");
-  const [logHttpClassFilter, setLogHttpClassFilter] = useState("All");
-  const [logSourceFilter, setLogSourceFilter] = useState("All");
-  const [logDestinationFilter, setLogDestinationFilter] = useState("All");
 
-  // Overview Telemetry Window & Stream
-  const [timeWindow, setTimeWindow] = useState("24h");
-  const [previewStreamActive, setPreviewStreamActive, clearStreamActive] =
-    useScopedValue(scope, "project-stream-active", true);
-  // Production state is intentionally in-memory and scoped to the project, not
-  // the disabled preview-storage setter. Pausing never pauses event delivery.
-  const [productionStreams,setProductionStreams]=useState<Record<string,boolean>>({});
-  const liveStreamActive=live?(productionStreams[scope]??true):previewStreamActive;
-  const setLiveStreamActive=(update:boolean|((v:boolean)=>boolean))=>{
-    if(!live){setPreviewStreamActive(update);return;}
-    setProductionStreams(prev=>({...prev,[scope]:typeof update==='function'?update(prev[scope]??true):update}));
-  };
   const deliveryStreamStatus=useDeliveryStream(
     live && liveStreamActive && liveResources.historySettled && (activeNav==='overview'||activeNav==='logs'),
     activeProjectId,liveResources.refreshEvents,liveResources.discardHistory,
@@ -644,6 +742,8 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     newSourceProvider,
     setNewSourceProvider,
     SOURCES_PER_PAGE,
+    liveSearchState,
+    setLogPage,
     logQuery,
     setLogQuery,
     logSearchScope,

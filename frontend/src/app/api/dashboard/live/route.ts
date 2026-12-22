@@ -884,8 +884,12 @@ function eventSummary(value:unknown) {
   if(!record(value)||typeof value.id!=="string"||!uuid.test(value.id)||
     typeof value.event_type!=="string"||!eventStates.includes(String(value.status))||!pollingProgress(value))return null;
   const keys=["id","endpoint","destination_name","replayed_from","event_type","status","attempt_count","last_error",
-    "next_attempt_at","created_at","delivered_at","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at","transport","polling"];
-  return Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
+    "next_attempt_at","created_at","delivered_at","idempotency_key","last_http_status","last_receiver_response_ms","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at","transport","polling"];
+  const summary=Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
+  if (typeof value.payload_preview === "string" && value.payload_preview.length <= 321 &&
+      !["held_for_credits","expired_for_credits"].includes(String(value.status)))
+    summary.payload_preview=value.payload_preview;
+  return summary;
 }
 async function inspectorRead(token:string,projectId:string,section:string,query:URLSearchParams, inventory: Awaited<ReturnType<typeof read>>){
   if(inventory.status!==200)return failure(inventory.status);
@@ -905,15 +909,15 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       const summary=eventSummary(data);
       if(!summary)return failure(502);
       const fields=["attempt_number","status_code","duration_ms","internal_pre_dispatch_ms","receiver_response_ms","due_wait_ms",
-        "created_at","request_method","request_url","request_headers","request_body","response_headers","response_body","error"];
+        "created_at","request_method","request_url","request_headers","request_body","response_headers","response_body","error","request_signing_protocol","observed_dns_ms","observed_connect_ms","observed_tls_ms"];
       const attempts=data.attempts.map(a=>Object.fromEntries(fields.filter(k=>Object.hasOwn(a,k)).map(k=>[k,a[k]])));
       // The backend's SafeEventDetail serializer already redacts payload and trace data.
       // Preserve the exact returned JSON for display instead of rounding numeric IDs.
       return reply({event:summary,endpoint_url:data.endpoint_url,payload_json:rawObjectMember(raw,"payload"),
-        attempts,inbound:record(data.inbound)?Object.fromEntries(["message_id","source_name","provider","received_at","route_count"].filter(k=>Object.hasOwn(data.inbound as Row,k)).map(k=>[k,(data.inbound as Row)[k]])):null});
+        attempts,inbound:record(data.inbound)?Object.fromEntries(["message_id","source_id","source_name","provider","received_at","route_count"].filter(k=>Object.hasOwn(data.inbound as Row,k)).map(k=>[k,(data.inbound as Row)[k]])):null});
     }catch{return failure(503);}
   }
-  const permitted=["section","project","page","q","status","origin","event_type","http_status","from_date","to_date"];
+  const permitted=["section","project","page","q","status","origin","event_type","http_status","http_class","endpoint","from_date","to_date"];
   if([...query.keys()].some(k=>!permitted.includes(k)||query.getAll(k).length!==1))return failure(400);
   const page=query.get("page")??"1";
   if(!/^[1-9]\d{0,5}$/.test(page))return failure(400);
@@ -925,6 +929,8 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
     if(key==="status"&&!eventStates.includes(value))return failure(400);
     if(key==="origin"&&!["api","incoming","replay"].includes(value))return failure(400);
     if(key==="http_status"&&!/^[1-5]\d\d$/.test(value))return failure(400);
+    if(key==="http_class"&&(!["2xx","5xx"].includes(value)||query.has("http_status")))return failure(400);
+    if(key==="endpoint"&&!uuid.test(value))return failure(400);
     if((key==="from_date"||key==="to_date")&&!/^\d{4}-\d{2}-\d{2}$/.test(value))return failure(400);
     params.set(key,value);
   }

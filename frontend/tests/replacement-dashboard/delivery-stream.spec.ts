@@ -33,6 +33,7 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   await page.route('**/api/dashboard/live**',r=>{
     const section=new URL(r.request().url()).searchParams.get('section');
     if(section==='logs'){logs++;return r.fulfill({json:{results:[row()],count:1,page:1,hasNext:false}});}
+    if(section==='event-detail')return r.fulfill({json:{event:row(),endpoint_url:'https://receiver.example.invalid',payload_json:'{"fixture":"private"}',attempts:[]}});
     if(section==='destinations')return r.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
     if(section==='sources')return r.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:100}},metrics:null}});
@@ -53,7 +54,7 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   const stopped=logs;version=2;await emit(0,'invalidate');await page.waitForTimeout(350);expect(logs).toBe(stopped);
   const nav=page.locator('nav');await nav.getByRole('button',{name:/Delivery Inspector/}).click();
   await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
-  const search=page.getByPlaceholder(/Query event IDs/);await search.fill('invoice.paid');
+  const search=page.getByPlaceholder(/Search event IDs, types, destination, idempotency or HTTP status/);await search.fill('invoice.paid');
   await page.getByRole('button',{name:'Resume',exact:true}).click();
   await expect.poll(async()=>(await streams()).length).toBe(2);
   await emit(1,'ready');
@@ -78,6 +79,67 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   await expect.poll(async()=>(await streams())[activeIndex].closed).toBe(true);
   const frozen=logs;version=4;await emit(activeIndex,'invalidate');await page.waitForTimeout(350);expect(logs).toBe(frozen);
   await expect(page.getByText('invoice.paid.v3',{exact:true})).toBeVisible();
+  // Explicitly changing the query remains usable while paused.
+  const manualQuery=page.waitForRequest(req=>new URL(req.url()).searchParams.get('q')==='invoice.paid.v4');
+  await search.fill('invoice.paid.v4');
+  await manualQuery;
+  await expect(page.getByText('invoice.paid.v4',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
+  await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
+  // Revocation must remove a previously loaded drawer as well as the list.
+  await page.getByRole('button',{name:'Resume',exact:true}).click();
+  activeIndex++;
+  await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
+  await emit(activeIndex,'ready');
+  await expect(page.getByText('Live updates active',{exact:true})).toBeVisible();
+  await page.getByText(event,{exact:true}).click();
+  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toBeVisible();
+  await emit(activeIndex,'denied');
+  await expect.poll(async()=>(await streams())[activeIndex].closed).toBe(true);
+  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toHaveCount(0);
+  await expect(page.getByText(event,{exact:true})).toHaveCount(0);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
+});
+
+test('a direct retained query denial clears an open drawer while the stream is paused',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.addInitScript(()=>{
+    class FixtureSource extends EventTarget{
+      closed=false;onerror:any=null;
+      close(){this.closed=true;}
+    }
+    (window as any).EventSource=FixtureSource;
+  });
+  const row={id:event,event_type:'invoice.paid',endpoint,destination_name:'Fixture Receiver',origin:'api',status:'delivered',attempt_count:1,created_at:'2026-12-21T10:00:00Z'};
+  await page.route('**/api/dashboard/account?*',r=>r.fulfill({status:503,json:{detail:'Unavailable'}}));
+  await page.route('**/api/dashboard/live**',r=>{
+    const query=new URL(r.request().url()).searchParams;
+    const section=query.get('section');
+    if(section==='logs'&&query.get('q')==='invoice.denied')return r.fulfill({status:403,json:{detail:'Forbidden'}});
+    if(section==='logs')return r.fulfill({json:{results:[row],count:1,page:1,hasNext:false}});
+    if(section==='event-detail')return r.fulfill({json:{event:row,endpoint_url:'https://receiver.example.invalid',payload_json:'{"fixture":"private"}',attempts:[]}});
+    if(section==='destinations')return r.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
+    if(section==='sources')return r.fulfill({json:{sources:[],routes:[],capabilities:{}}});
+    if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:100}},metrics:null}});
+    return r.fulfill({json:{user:{id:1,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:account,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:project,account_id:account,account_name:'Fixture Workspace',name:'Fixture Project',slug:'fixture-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard?mode=production&section=logs');
+  await page.locator('nav').getByRole('button',{name:/Delivery Inspector/}).click();
+  await expect(page.getByText(event,{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Pause',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
+  await page.getByText(event,{exact:true}).click();
+  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toBeVisible();
+  const request=page.waitForRequest(req=>new URL(req.url()).searchParams.get('q')==='invoice.denied');
+  // Force the retained query state change with the drawer open. No SSE event
+  // or fresh session bootstrap can signal the denial in this paused fixture.
+  await page.getByPlaceholder(/Search event IDs, types, destination, idempotency or HTTP status/).fill('invoice.denied',{force:true});
+  await request;
+  // The shared primary-resource gate hides the denied Inspector section and
+  // presents the visible retry status instead; assert both states and no data.
+  await expect(page.getByRole('status').filter({hasText:'Project data is temporarily unavailable.'})).toBeVisible();
+  await expect(page.getByText('Live access expired or unavailable.',{exact:true})).toHaveCount(1);
+  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toHaveCount(0);
+  await expect(page.getByText(event,{exact:true})).toHaveCount(0);
 });
