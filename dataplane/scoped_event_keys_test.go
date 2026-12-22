@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScopedEventKeyProductionFence(t *testing.T) {
@@ -15,7 +17,7 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	owner := seedTenant(t, ctx, pool, 20)
 	foreign := seedTenant(t, ctx, pool, 20)
 	store := postgresStore{pool}
-	handler := (api{publicV2API: true, writes: store, reads: store,
+	handler := (api{publicProjectAPI: true, publicV2API: true, writes: store, reads: store,
 		admission:                newRuntimeAdmission(store, false),
 		scopedKeyCapability:      store.scopedEventKeyCapability,
 		scopedProjectCapability:  store.scopedProjectKeyCapability,
@@ -33,6 +35,14 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		if rec.Code != want {
 			t.Fatalf("%s %s: %d want %d: %s", method, path, rec.Code, want, rec.Body)
+		}
+		marker := rec.Header().Get("X-Hookstride-Private-Scoped-Key-V2")
+		if strings.HasPrefix(path, "/internal/v2/scoped-key-capabilities/") {
+			if marker != "1" || rec.Header().Get("X-Hookstride-Data-Plane") != "go" {
+				t.Fatal("private scoped receipt lost canonical marker")
+			}
+		} else if marker != "" {
+			t.Fatal("private receipt marker escaped canonical route")
 		}
 		return rec.Body.Bytes()
 	}
@@ -118,6 +128,7 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	}
 	const cap = "/api/v1/scoped-event-key-capability/"
 	send("GET", cap, dashboardToken, owner.project, "", "", 401)
+	send("GET", "/internal/v2/scoped-key-capabilities/event/", dashboardToken, owner.project, "", "", 401)
 	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET scoped_event_key_generation=config_generation
         WHERE id=$1::uuid`, owner.project); err != nil {
 		t.Fatal(err)
@@ -128,9 +139,16 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	}
 	send("GET", cap, dashboardToken, foreign.project, "", "", 401)
 	send("GET", cap, read, owner.project, "", "", 401)
+	if err := json.Unmarshal(send("GET", "/internal/v2/scoped-key-capabilities/event/", dashboardToken, owner.project, "", "", 200), &available); err != nil || !available.Available {
+		t.Fatalf("canonical private event capability unavailable: %v", err)
+	}
+	send("GET", "/internal/v2/scoped-key-capabilities/event/", dashboardToken, foreign.project, "", "", 401)
+	send("GET", "/internal/v2/scoped-key-capabilities/event/", read, owner.project, "", "", 401)
+	send("GET", "/go/api/v1/scoped-event-key-capability/", dashboardToken, owner.project, "", "", 404)
 	send("GET", "/api/v2/scoped-event-key-capability/", dashboardToken, owner.project, "", "", 404)
 	const capV2 = "/api/v1/scoped-project-key-capability/"
 	send("GET", capV2, dashboardToken, owner.project, "", "", 401)
+	send("GET", "/internal/v2/scoped-key-capabilities/project/", dashboardToken, owner.project, "", "", 401)
 	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET scoped_project_key_generation=config_generation
         WHERE id=$1::uuid`, owner.project); err != nil {
 		t.Fatal(err)
@@ -140,9 +158,16 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	}
 	send("GET", capV2, dashboardToken, foreign.project, "", "", 401)
 	send("GET", capV2, read, owner.project, "", "", 401)
+	if err := json.Unmarshal(send("GET", "/internal/v2/scoped-key-capabilities/project/", dashboardToken, owner.project, "", "", 200), &available); err != nil || !available.Available {
+		t.Fatalf("canonical private project capability unavailable: %v", err)
+	}
+	send("GET", "/internal/v2/scoped-key-capabilities/project/", dashboardToken, foreign.project, "", "", 401)
+	send("GET", "/internal/v2/scoped-key-capabilities/project/", read, owner.project, "", "", 401)
+	send("GET", "/go/api/v1/scoped-project-key-capability/", dashboardToken, owner.project, "", "", 404)
 	send("GET", "/api/v2/scoped-project-key-capability/", dashboardToken, owner.project, "", "", 404)
 	const capV3 = "/api/v1/scoped-resource-key-capability/"
 	send("GET", capV3, dashboardToken, owner.project, "", "", 401)
+	send("GET", "/internal/v2/scoped-key-capabilities/resource/", dashboardToken, owner.project, "", "", 401)
 	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET scoped_resource_key_generation=config_generation
         WHERE id=$1::uuid`, owner.project); err != nil {
 		t.Fatal(err)
@@ -166,6 +191,11 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	}
 	if err := json.Unmarshal(send("GET", cap, dashboardToken, owner.project, "", "", 200), &available); err != nil || available.Available {
 		t.Fatalf("stale publisher generation incorrectly available: %v", err)
+	}
+	for _, kind := range []string{"event", "project", "resource"} {
+		if err := json.Unmarshal(send("GET", "/internal/v2/scoped-key-capabilities/"+kind+"/", dashboardToken, owner.project, "", "", 200), &available); err != nil || available.Available {
+			t.Fatalf("stale canonical %s receipt incorrectly available: %v", kind, err)
+		}
 	}
 	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET scoped_event_key_generation=config_generation
         WHERE id=$1::uuid`, owner.project); err != nil {
@@ -214,4 +244,39 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	send("POST", path+result.ID+"/replay/", replay, "", "revoked-replay", "", 401)
+}
+
+func TestScopedCapabilityAliasesShareCapacity(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	defer close(release)
+	handler := (api{scopedKeyCapability: func(ctx context.Context, _ [32]byte, _ string) (bool, error) {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return true, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}}).routes()
+	request := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer whdr_"+strings.Repeat("f", 64))
+		req.Header.Set("X-Hookstride-Project", "10000000-0000-4000-8000-000000000001")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	for range 2 {
+		go request("/api/v1/scoped-event-key-capability/")
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("legacy receipt handler did not acquire bounded slot")
+		}
+	}
+	rec := request("/internal/v2/scoped-key-capabilities/event/")
+	if rec.Code != 503 || rec.Header().Get("X-Hookstride-Private-Scoped-Key-V2") != "1" {
+		t.Fatalf("canonical receipt bypassed shared capacity: %d", rec.Code)
+	}
 }

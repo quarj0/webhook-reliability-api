@@ -88,18 +88,26 @@ func (a api) routes() http.Handler {
 		// The old cursor route remains only for isolated dormant fixtures.
 		mux.Handle("/api/v2/polling/", pollingRoutes(a.polling))
 	}
-	// Private dashboard route: never add a /go public alias.
+	// Private scoped-key receipts: preserve old callers during Django-first
+	// rollout without registering either public /api/v2 or /go aliases.
+	// Both spellings share one bounded handler, so rotation cannot double capacity.
+	scopedReceiptRoute := func(legacy, canonical string, view http.HandlerFunc) {
+		handler := bounded(make(chan struct{}, 2), view)
+		mux.HandleFunc("GET /api/v1/"+legacy+"/{$}", handler)
+		mux.HandleFunc("GET /internal/v2/scoped-key-capabilities/"+canonical+"/{$}",
+			func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Hookstride-Private-Scoped-Key-V2", "1")
+				handler(w, r)
+			})
+	}
 	if a.scopedKeyCapability != nil {
-		mux.HandleFunc("GET /api/v1/scoped-event-key-capability/{$}",
-			bounded(make(chan struct{}, 2), a.scopedEventKeyCapabilityView))
+		scopedReceiptRoute("scoped-event-key-capability", "event", a.scopedEventKeyCapabilityView)
 	}
 	if a.scopedResourceCapability != nil {
-		mux.HandleFunc("GET /api/v1/scoped-resource-key-capability/{$}",
-			bounded(make(chan struct{}, 2), a.scopedResourceKeyCapabilityView))
+		scopedReceiptRoute("scoped-resource-key-capability", "resource", a.scopedResourceKeyCapabilityView)
 	}
 	if a.scopedProjectCapability != nil {
-		mux.HandleFunc("GET /api/v1/scoped-project-key-capability/{$}",
-			bounded(make(chan struct{}, 2), a.scopedProjectKeyCapabilityView))
+		scopedReceiptRoute("scoped-project-key-capability", "project", a.scopedProjectKeyCapabilityView)
 	}
 	if a.previewAuthorization != nil {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
