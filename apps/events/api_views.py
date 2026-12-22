@@ -6,7 +6,7 @@ from datetime import UTC, datetime, time, timedelta
 
 from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
@@ -19,7 +19,7 @@ from rest_framework.response import Response
 from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
 from apps.events import go_dashboard_replay, go_history
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from apps.webhooks.models import DeliveryAttempt, Event
@@ -270,34 +270,100 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
         return response
 
 
+_LEGACY_MANUAL_REPLAY_ACTION = "project.legacy_manual_replay"
+
+
+def _replay_audit(project, actor, request_id, action):
+    return WorkspaceAuditEvent.objects.filter(
+        account_id=project.account_id, actor=actor, action=action, subject=str(request_id),
+    ).first()
+
+
+def _legacy_v2_replay(project, actor, event_id, request_id):
+    expected = {"project_id": str(project.pk), "source_id": str(event_id)}
+    prior = _replay_audit(project, actor, request_id, _LEGACY_MANUAL_REPLAY_ACTION)
+    if prior is not None:
+        metadata = prior.metadata
+        if not isinstance(metadata, dict) or any(
+            metadata.get(key) != value for key, value in expected.items()
+        ):
+            raise ValidationError("This replay request ID was used for another selection.")
+        try:
+            replay_id = str(uuid.UUID(metadata["replay_id"]))
+            if replay_id != metadata["replay_id"] or replay_id == str(event_id):
+                raise ValueError
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise go_dashboard_replay.GoReplayUnavailable from None
+        return Response(
+            {"source_id": str(event_id), "id": replay_id, "status": 200},
+            headers={"Cache-Control": "private, no-store"},
+        )
+    # A previous uncertain Go request must never become a newly admitted
+    # Django replay if the deployment later rolls back ownership.
+    go_prior = _replay_audit(project, actor, request_id, "project.go_manual_replay_requested")
+    if go_prior is not None:
+        if go_prior.metadata != {
+            "project_id": str(project.pk), "source_ids": [str(event_id)],
+        }:
+            raise ValidationError("This replay request ID was used for another selection.")
+        raise go_dashboard_replay.GoReplayUnavailable
+    source = get_object_or_404(
+        Event.objects.select_for_update().select_related("endpoint"),
+        pk=event_id, endpoint__project=project,
+    )
+    if source.status not in {Event.Status.DELIVERED, Event.Status.FAILED}:
+        raise go_dashboard_replay.GoReplayConflict
+    consume_event_quota(project)
+    replay = Event.objects.create(
+        endpoint=source.endpoint, replayed_from=source,
+        event_type=source.event_type, payload=source.payload,
+    )
+    WorkspaceAuditEvent.objects.create(
+        account_id=project.account_id, actor=actor, action=_LEGACY_MANUAL_REPLAY_ACTION,
+        subject=str(request_id), metadata={**expected, "replay_id": str(replay.pk)},
+    )
+    transaction.on_commit(lambda: deliver_event.delay(str(replay.pk)), robust=True)
+    return Response(
+        {"source_id": str(event_id), "id": str(replay.pk), "status": 201},
+        status=201, headers={"Cache-Control": "private, no-store"},
+    )
+
+
 class ProjectEventReplayView(ControlPlaneAuthenticatedView):
     @extend_schema(request=go_dashboard_replay.ManualReplayInput, responses={200: dict, 201: dict})
     def post(self, request, project_id, event_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        if go_history.uses_go_history(project):
+        if request.path.startswith("/control/v2/"):
             form = go_dashboard_replay.ManualReplayInput(data=request.data)
             form.is_valid(raise_exception=True)
             request_id = form.validated_data["request_id"]
             with transaction.atomic():
+                # Lock actor, exact workspace/project and membership before
+                # deciding the current authority or reserving any replay.
+                project = go_dashboard_replay.locked_replay_project(
+                    request, project_id, require_go=False,
+                )
+                prior_legacy = _replay_audit(
+                    project, request.user, request_id, _LEGACY_MANUAL_REPLAY_ACTION,
+                )
+                if prior_legacy is not None or not go_history.uses_go_history(project):
+                    return _legacy_v2_replay(project, request.user, event_id, request_id)
+                if project.django_admission_epoch is None:
+                    raise Http404
+                return self._go_replay(project, request.user, event_id, request_id)
+        if go_history.uses_go_history(project):
+            form = go_dashboard_replay.ManualReplayInput(data=request.data)
+            form.is_valid(raise_exception=True)
+            with transaction.atomic():
                 project = go_dashboard_replay.locked_replay_project(request, project_id)
-                go_dashboard_replay.reserve_selection(
-                    project, request.user, request_id, [event_id], bulk=False,
+                return self._go_replay(
+                    project, request.user, event_id, form.validated_data["request_id"],
                 )
-                try:
-                    code, receipt = go_dashboard_replay.replay(project, event_id, request_id)
-                except go_dashboard_replay.GoReplayUnavailable as exc:
-                    # Commit the pinned request selection even if Go accepted
-                    # the replay before the receipt was lost in transit.
-                    return Response({"detail": str(exc.detail)}, status=503,
-                                    headers={"Cache-Control": "private, no-store"})
-                return Response(
-                    receipt, status=code, headers={"Cache-Control": "private, no-store"},
-                )
+        # Preserve the explicit legacy control/v1 compatibility response;
+        # canonical v2 always uses a minimal, idempotent acceptance receipt.
         source = get_object_or_404(
-            Event.objects.select_related("endpoint"),
-            pk=event_id,
-            endpoint__project=project,
+            Event.objects.select_related("endpoint"), pk=event_id, endpoint__project=project,
         )
         if source.status not in {Event.Status.DELIVERED, Event.Status.FAILED}:
             return Response(
@@ -310,15 +376,25 @@ class ProjectEventReplayView(ControlPlaneAuthenticatedView):
         with transaction.atomic():
             consume_event_quota(project)
             replay = Event.objects.create(
-                endpoint=source.endpoint,
-                replayed_from=source,
-                event_type=source.event_type,
-                payload=source.payload,
+                endpoint=source.endpoint, replayed_from=source,
+                event_type=source.event_type, payload=source.payload,
             )
             transaction.on_commit(
-                lambda: deliver_event.delay(str(replay.id)), robust=True
+                lambda: deliver_event.delay(str(replay.id)), robust=True,
             )
         return Response(EventSerializer(replay).data, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _go_replay(project, actor, event_id, request_id):
+        go_dashboard_replay.reserve_selection(project, actor, request_id, [event_id], bulk=False)
+        try:
+            code, receipt = go_dashboard_replay.replay(project, event_id, request_id)
+        except go_dashboard_replay.GoReplayUnavailable as exc:
+            # Commit the pinned request selection even if Go accepted
+            # the replay before the receipt was lost in transit.
+            return Response({"detail": str(exc.detail)}, status=503,
+                            headers={"Cache-Control": "private, no-store"})
+        return Response(receipt, status=code, headers={"Cache-Control": "private, no-store"})
 
 
 class ProjectDeliveryStatsView(ControlPlaneAuthenticatedView):
