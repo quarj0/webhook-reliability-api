@@ -1,0 +1,48 @@
+# Scoped project resource API (v2)
+
+This contract is a separate resource-management audience, not a dashboard login
+or operator administration API. Every operation requires a matching project
+UUID and exact explicit scope. A write grant does not imply read. The
+`whrks_` credential is passed as `Authorization: Bearer <key>`. Legacy
+full-project API keys and dashboard access tokens cannot use this audience.
+Go delivery, ingestion and event metrics keep their existing canonical v2 URLs.
+
+The dedicated path prefix is `/control/v2/project-api/{project_id}/`.
+
+| Operation | Path relative to prefix | Required scope |
+| --- | --- | --- |
+| GET | destinations/ | destinations:read |
+| GET | destinations/{destination_id}/ | destinations:read |
+| POST | destinations/ | destinations:write |
+| PATCH | destinations/{destination_id}/ | destinations:write |
+| GET | sources/ | sources:read |
+| GET | sources/{source_id}/state/ | sources:read |
+| POST | sources/ | sources:write |
+| PATCH | sources/{source_id}/ | sources:write |
+| PATCH | sources/{source_id}/state/ | sources:write |
+| GET | routes/ | routes:read |
+| POST | routes/ | routes:write |
+| PATCH, DELETE | routes/{route_id}/ | routes:write |
+| GET | bindings/ | routes:read |
+| POST | bindings/ | routes:write |
+| DELETE | bindings/{binding_id}/ | routes:write |
+| GET | alerts/ | alerts:read |
+| PUT | alerts/ | alerts:write |
+| GET | usage/ | usage:read |
+
+All existing project, workspace, plan, runtime and lifecycle restrictions
+continue to apply. Destination writes manage HTTP destinations only; creating
+a destination returns its new signing secret once. Existing secrets, secret
+rotation, polling credentials, automatic replay configuration and delivery
+transforms are not granted. Source writes cannot rotate secrets or delete
+retained history; creating a default route additionally needs routes:write.
+Source volume and sorting require metrics:read. Alert writes only enable or
+disable an existing verified owner-controlled failure-alert recipient; they
+cannot create/change recipients, opt into paid notification purchases, or
+impersonate an account. Historical v1 resource routes are not a fallback for
+explicit management grants.
+
+**Rollout fence:** this route foundation does not extend credential issuance.
+The existing narrow scoped-key catalog remains authoritative until the
+database scope constraint, Go projection, capability protocol and issuance
+policy have been extended and independently verified.

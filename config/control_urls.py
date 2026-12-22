@@ -13,6 +13,7 @@ def control_urlpatterns():
             "control/v1/",
             include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
         ))
+    routes.append(path("control/v2/project-api/", include("apps.api_keys.project_urls")))
     routes.append(path("control/v2/", include("apps.destinations.polling_urls")))
     routes.append(path("control/v2/", include("apps.controlplane.urls")))
     return routes

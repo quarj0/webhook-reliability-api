@@ -48,6 +48,18 @@ STAGED_PROJECT_SCOPES = frozenset({
 # path-prefix match. Registration-key issuance remains legacy-only.
 # Staged sensitive methods require their own exact operation grant.
 DJANGO_ROUTE_SCOPES = {
+    # Dedicated v2 project-token routes, not user/session or legacy grants.
+    "project-key-destinations": {"GET": "destinations:read", "POST": "destinations:write"},
+    "project-key-destination": {"GET": "destinations:read", "PATCH": "destinations:write"},
+    "project-key-sources": {"GET": "sources:read", "POST": "sources:write"},
+    "project-key-source": {"PATCH": "sources:write"},
+    "project-key-source-state": {"GET": "sources:read", "PATCH": "sources:write"},
+    "project-key-routes": {"GET": "routes:read", "POST": "routes:write"},
+    "project-key-route": {"PATCH": "routes:write", "DELETE": "routes:write"},
+    "project-key-bindings": {"GET": "routes:read", "POST": "routes:write"},
+    "project-key-binding": {"DELETE": "routes:write"},
+    "project-key-alerts": {"GET": "alerts:read", "PUT": "alerts:write"},
+    "project-key-usage": {"GET": "usage:read"},
     "project-detail": {"GET": "usage:read"},
     "usage": {"GET": "usage:read"},
     "endpoint-list-create": {"GET": "destinations:read", "POST": "destinations:write"},

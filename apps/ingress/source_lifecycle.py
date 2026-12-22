@@ -127,6 +127,11 @@ def _locked_source(project, source_id):
 
 
 def _authorize_locked(request, project):
+    from apps.api_keys.project_access import is_resource_request, reauthorize_resource_key
+
+    if is_resource_request(request):
+        reauthorize_resource_key(request, project.pk)
+        return
     # Account, project and source are already locked. Serialize user and token
     # changes in the same order as session revocation; lock membership too.
     user = get_user_model().objects.select_for_update(no_key=True).filter(
@@ -150,6 +155,13 @@ def _authorize_locked(request, project):
 
 
 def _reauthenticate(request, token_id):
+    from apps.api_keys.project_access import is_resource_request, reauthorize_resource_key
+
+    if is_resource_request(request):
+        if request.auth.pk != token_id:
+            raise AuthenticationFailed("Invalid or expired project API key.")
+        reauthorize_resource_key(request, request.auth.project_id)
+        return
     result = ControlPlaneTokenAuthentication().authenticate(request)
     if result is None or result[1].pk != token_id:
         raise AuthenticationFailed("Invalid or expired control-plane token.")

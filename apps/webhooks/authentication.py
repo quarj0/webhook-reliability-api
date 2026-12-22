@@ -125,15 +125,28 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
         if api_key.scopes is None:
             _require_legacy_project_operation(route, request.method)
         require_django_key_scope(api_key.scopes, route_name=route, method=request.method)
+        self.require_route_audience(api_key, route, request.method)
 
+        self.record_last_use(api_key)
+        return APIKeyPrincipal(api_key), api_key
+
+    def require_route_audience(self, api_key, route, method):
+        # New management grants belong to the dedicated resource audience,
+        # never the historical v1 mutation implementations.
+        if api_key.scopes is not None and route not in {
+            "event-list-create", "event-fanout", "event-detail", "event-replay",
+            "delivery-stats", "delivery-window-metrics", "ingress-messages",
+            "ingress-message-detail", "ingress-message-redispatch", "ingress-stats",
+        }:
+            raise PermissionDenied("Use the dedicated v2 project resource API.")
+
+    def record_last_use(self, api_key):
         now = timezone.now()
         if api_key.last_used_at is None or api_key.last_used_at < now - timedelta(
             minutes=5
         ):
             APIKey.objects.filter(pk=api_key.pk).update(last_used_at=now)
             api_key.last_used_at = now
-
-        return APIKeyPrincipal(api_key), api_key
 
     def authenticate_header(self, request) -> str:
         return self.keyword
