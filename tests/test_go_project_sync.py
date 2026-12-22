@@ -1480,6 +1480,7 @@ def test_scoped_event_key_control_to_go_projection(
         scoped_event_keys_available,
         scoped_go_digest,
         scoped_project_keys_available,
+        scoped_resource_keys_available,
     )
     from apps.controlplane.go_history_key import fleet_history_token
     from apps.controlplane.go_project_sync import (
@@ -1503,7 +1504,7 @@ def test_scoped_event_key_control_to_go_projection(
 
     # Only the public edge network call is redirected to this real loopback
     # Go fixture. Private scoped capability and projection are exercised live.
-    def local_public_edge(*, project_scopes=False):
+    def local_public_edge(*, project_scopes=False, resource_scopes=False):
         response = client.get("/api/v2/health/")
         return (
             response.status_code == 200
@@ -1511,11 +1512,16 @@ def test_scoped_event_key_control_to_go_projection(
             and (not project_scopes or response.headers.get(
                 "X-Hookstride-Scoped-Project-Keys"
             ) == "whrks-v2")
+            and (not resource_scopes or response.headers.get(
+                "X-Hookstride-Scoped-Resource-Keys"
+            ) == "whrks-v3")
         )
 
     monkeypatch.setattr(
         "apps.api_keys.capabilities.public_scoped_event_edge_available", local_public_edge,
     )
+
+    monkeypatch.setattr("apps.api_keys.capabilities.public_resource_edge_available", lambda: True)
 
     with psycopg.connect(dsn) as target:
         target.execute(
@@ -1633,6 +1639,17 @@ def test_scoped_event_key_control_to_go_projection(
         assert client.post(path + "replay/", headers=replay_headers).status_code == 201
         assert client.post(path + "replay/", headers=replay_headers).status_code == 200
         assert client.get(path, headers=replay_headers).status_code == 404
+        assert scoped_resource_keys_available(project)
+        management, management_raw = APIKey.issue(
+            project=project, name="Management", scopes=["destinations:read", "usage:read"],
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        project_keys()
+        management_headers = {"Authorization": f"Bearer {management_raw}"}
+        assert client.get(path, headers=management_headers).status_code == 404
+        denied = client.post("/api/v2/events/", headers=management_headers, json=body)
+        assert denied.status_code == 401
+        management.revoke()
         replay.revoke()
         metrics.revoke()
         project_keys()
@@ -1645,6 +1662,7 @@ def test_scoped_event_key_control_to_go_projection(
             )
         assert not scoped_event_keys_available(project)
         assert not scoped_project_keys_available(project)
+        assert not scoped_resource_keys_available(project)
     finally:
         # Drop only the test-added authority column, never a deployed schema.
         with psycopg.connect(dsn) as target:

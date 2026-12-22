@@ -19,7 +19,8 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	other := seedTenant(t, ctx, pool, 100)
 	if _, err := pool.Exec(ctx, `
 		ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_event_scopes_only;
-		ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_project_scopes_v2
+		ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_project_scopes_v2;
+		ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_project_scopes_v3
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -28,45 +29,13 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 		defer cancel()
 		if _, err := pool.Exec(cleanup, `
 			DELETE FROM hookstride_data.api_keys WHERE scopes IS NOT NULL;
-			ALTER TABLE hookstride_data.api_keys ADD CONSTRAINT go_api_key_event_scopes_only
-			 CHECK (
-               scopes IS NULL OR scopes IN (
-                   ARRAY['events:read']::text[],
-                   ARRAY['events:replay']::text[],
-                   ARRAY['events:write']::text[],
-                   ARRAY['metrics:read']::text[],
-                   ARRAY['events:read','events:replay']::text[],
-                   ARRAY['events:read','events:write']::text[],
-                   ARRAY['events:read','metrics:read']::text[],
-                   ARRAY['events:replay','events:write']::text[],
-                   ARRAY['events:replay','metrics:read']::text[],
-                   ARRAY['events:write','metrics:read']::text[],
-                   ARRAY['events:read','events:replay','events:write']::text[],
-                   ARRAY['events:read','events:replay','metrics:read']::text[],
-                   ARRAY['events:read','events:write','metrics:read']::text[],
-                   ARRAY['events:replay','events:write','metrics:read']::text[],
-                   ARRAY['events:read','events:replay','events:write','metrics:read']::text[]
-               )
-            );
-			ALTER TABLE hookstride_data.api_keys ADD CONSTRAINT go_api_key_project_scopes_v2 CHECK (
-               scopes IS NULL OR scopes IN (
-                   ARRAY['events:read']::text[],
-                   ARRAY['events:replay']::text[],
-                   ARRAY['events:write']::text[],
-                   ARRAY['metrics:read']::text[],
-                   ARRAY['events:read','events:replay']::text[],
-                   ARRAY['events:read','events:write']::text[],
-                   ARRAY['events:read','metrics:read']::text[],
-                   ARRAY['events:replay','events:write']::text[],
-                   ARRAY['events:replay','metrics:read']::text[],
-                   ARRAY['events:write','metrics:read']::text[],
-                   ARRAY['events:read','events:replay','events:write']::text[],
-                   ARRAY['events:read','events:replay','metrics:read']::text[],
-                   ARRAY['events:read','events:write','metrics:read']::text[],
-                   ARRAY['events:replay','events:write','metrics:read']::text[],
-                   ARRAY['events:read','events:replay','events:write','metrics:read']::text[]
-               )
-            )
+			ALTER TABLE hookstride_data.api_keys
+                ADD CONSTRAINT go_api_key_event_scopes_only
+                    CHECK (hookstride_data.valid_project_scope_set(scopes)),
+                ADD CONSTRAINT go_api_key_project_scopes_v2
+                    CHECK (hookstride_data.valid_project_scope_set(scopes)),
+                ADD CONSTRAINT go_api_key_project_scopes_v3
+                    CHECK (hookstride_data.valid_project_scope_set(scopes))
 		`); err != nil {
 			t.Errorf("restore disposable key fence: %v", err)
 		}

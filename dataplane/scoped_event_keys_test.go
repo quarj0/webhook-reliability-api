@@ -16,10 +16,11 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	foreign := seedTenant(t, ctx, pool, 20)
 	store := postgresStore{pool}
 	handler := (api{publicV2API: true, writes: store, reads: store,
-		admission:               newRuntimeAdmission(store, false),
-		scopedKeyCapability:     store.scopedEventKeyCapability,
-		scopedProjectCapability: store.scopedProjectKeyCapability,
-		metrics:                 newCachedDeliveryMetrics(store),
+		admission:                newRuntimeAdmission(store, false),
+		scopedKeyCapability:      store.scopedEventKeyCapability,
+		scopedProjectCapability:  store.scopedProjectKeyCapability,
+		scopedResourceCapability: store.scopedResourceKeyCapability,
+		metrics:                  newCachedDeliveryMetrics(store),
 	}).routes()
 	send := func(method, path, token, project, idem, body string, want int) []byte {
 		t.Helper()
@@ -95,7 +96,7 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 		t.Fatal("scoped credential silently downgraded to legacy")
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.api_keys(digest,project_id,scopes)
-        VALUES($1,$2::uuid,ARRAY['alerts:write'])`, make([]byte, 32), owner.project); err == nil {
+        VALUES($1,$2::uuid,ARRAY['secrets:rotate'])`, make([]byte, 32), owner.project); err == nil {
 		t.Fatal("independent staged grant unexpectedly issuable")
 	}
 
@@ -140,6 +141,26 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	send("GET", capV2, dashboardToken, foreign.project, "", "", 401)
 	send("GET", capV2, read, owner.project, "", "", 401)
 	send("GET", "/api/v2/scoped-project-key-capability/", dashboardToken, owner.project, "", "", 404)
+	const capV3 = "/api/v1/scoped-resource-key-capability/"
+	send("GET", capV3, dashboardToken, owner.project, "", "", 401)
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET scoped_resource_key_generation=config_generation
+        WHERE id=$1::uuid`, owner.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(send("GET", capV3, dashboardToken, owner.project, "", "", 200), &available); err != nil || !available.Available {
+		t.Fatalf("exact v3 capability unavailable: %v", err)
+	}
+	send("GET", capV3, dashboardToken, foreign.project, "", "", 401)
+	send("GET", "/api/v2/scoped-resource-key-capability/", dashboardToken, owner.project, "", "", 404)
+	management := "whrks_" + strings.Repeat("e", 16) + "_" + strings.Repeat("f", 43)
+	insert(management, []string{"alerts:read", "destinations:write", "routes:read", "sources:write", "usage:read"})
+	send("POST", path, management, "", "management-cannot-send", body, 401)
+	send("GET", path+result.ID+"/", management, "", "", "", 404)
+	for _, invalid := range [][]string{{}, {"usage:read", "usage:read"}, {"usage:read", "alerts:read"}, {"*"}} {
+		if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.api_keys(digest,project_id,scopes) VALUES($1,$2::uuid,$3)`, make([]byte, 32), owner.project, invalid); err == nil {
+			t.Fatal("noncanonical scope set accepted")
+		}
+	}
 	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET config_generation=2 WHERE id=$1::uuid`, owner.project); err != nil {
 		t.Fatal(err)
 	}

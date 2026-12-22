@@ -312,7 +312,9 @@ def sync_api_keys(cursor, project_id, keys, *, key_scopes=None):
     digests = {digest for digest, _ in keys}
     grants = dict.fromkeys(digests) if key_scopes is None else key_scopes
     if set(grants) != digests or any(
-        scopes is not None and not issuable_project_scopes(scopes) for scopes in grants.values()
+        scopes is not None
+        and (not issuable_project_scopes(scopes) or scopes != sorted(scopes))
+        for scopes in grants.values()
     ):
         raise ProjectSyncConflict("Invalid or incomplete API key scope projection.")
     # The explicit family uses a domain-separated lookup digest. Older
@@ -386,6 +388,25 @@ def mark_scoped_event_key_projection(cursor, project_id):
         )
         if cursor.rowcount != 1:
             raise ProjectSyncConflict("Scoped project key publisher authority changed.")
+    cursor.execute("""SELECT EXISTS (
+        SELECT FROM pg_constraint WHERE conrelid='hookstride_data.api_keys'::regclass
+        AND conname='go_api_key_project_scopes_v3' AND convalidated
+    ) AND EXISTS (
+        SELECT FROM pg_attribute WHERE attrelid='hookstride_data.projects'::regclass
+        AND attname='scoped_resource_key_generation' AND NOT attisdropped
+    )""")
+    if cursor.fetchone()[0]:
+        cursor.execute(
+            """UPDATE hookstride_data.projects
+               SET scoped_resource_key_generation = config_generation
+               WHERE id = %s AND scoped_project_key_generation = config_generation
+                 AND active AND environment='production'
+                 AND config_expires_at > statement_timestamp()
+                 AND delivery_authority_handoff_epoch IS NOT NULL""",
+            (project_id,),
+        )
+        if cursor.rowcount != 1:
+            raise ProjectSyncConflict("Scoped resource key publisher authority changed.")
 
 
 def sync_destinations(cursor, project_id, destinations):

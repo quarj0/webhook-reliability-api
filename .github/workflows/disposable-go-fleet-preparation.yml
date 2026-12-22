@@ -6,6 +6,13 @@ on:
       - .github/workflows/disposable-go-fleet-preparation.yml
       - apps/controlplane/go_fleet_preparation.py
       - apps/controlplane/go_project_sync.py
+      - apps/api_keys/**
+      - apps/webhooks/authentication.py
+      - apps/webhooks/schema.py
+      - config/control_urls.py
+      - tests/test_project_key_management_routes.py
+      - tests/test_scoped_event_key_issuance.py
+      - tests/test_go_key_scope_projection.py
       - apps/controlplane/go_inbound_sync.py
       - apps/events/history_revision.py
       - tests/test_delivery_history_revision.py
@@ -213,7 +220,7 @@ jobs:
         run: |
           set -euo pipefail
           export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
-          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/route-lifecycle.xml" tests/test_route_lifecycle.py tests/test_routing_preview.py tests/test_native_advanced_routing.py tests/test_delivery_history_revision.py tests/test_dashboard_source_lifecycle.py tests/test_incoming_sources_capability_contract.py
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/route-lifecycle.xml" tests/test_route_lifecycle.py tests/test_routing_preview.py tests/test_native_advanced_routing.py tests/test_delivery_history_revision.py tests/test_dashboard_source_lifecycle.py tests/test_incoming_sources_capability_contract.py tests/test_project_key_management_routes.py tests/test_scoped_event_key_issuance.py tests/test_go_key_scope_projection.py
           uv run python - <<'PYTEST'
           import os
           from pathlib import Path
@@ -221,6 +228,12 @@ jobs:
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "route-lifecycle.xml").findall(".//testcase")
           expected = {
               "test_management_mutations_acknowledge_exact_projection_and_preserve_scope",
+              "test_reads_require_exact_grant_and_project",
+              "test_managed_source_and_route_mutations_use_real_scoped_records",
+              "test_database_rejects_unknown_duplicate_unsorted_or_empty_grants",
+              "test_all_thirteen_scopes_are_issuable_only_with_exact_v3_receipts",
+              "test_developer_cannot_issue_or_rotate_owner_alert_permissions",
+              "test_projection_preserves_full_canonical_public_scope_set",
               "test_plan_role_association_and_legacy_scope_are_enforced",
               "test_existing_route_write_contract_advances_publication_revision",
               "test_invalid_conditions_do_not_expose_exception_details",

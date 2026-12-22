@@ -46,21 +46,34 @@ class ScopedEventKeyIssuanceTests(TestCase):
         self.control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
         self.root = f"/control/v2/projects/{self.project.pk}/api-keys/"
 
-    def _mock_capability(self, available=True, project=None, project_scopes=False):
+    def _mock_capability(self, available=True, project=None, project_scopes=False,
+                         resource_scopes=False):
         project = project or self.project
         value = {"available": available, "project": str(project.pk), "protocol": "whrks-v1"}
 
         def deliver(request):
             if request.url.host == "api-dev.hookstride.com":
+                if request.url.path == "/control/v2/project-api/capability/":
+                    return httpx.Response(200, headers={
+                        "X-Hookstride-Scoped-Resource-Keys": "whrks-v3",
+                    }) if resource_scopes else httpx.Response(503)
                 self.assertEqual(request.url.path, "/api/v2/health/")
                 return httpx.Response(
                     200, headers={"X-Hookstride-Data-Plane": "go",
                                   "X-Hookstride-Scoped-Event-Keys": "whrks-v1",
                                   **({"X-Hookstride-Scoped-Project-Keys": "whrks-v2"}
-                                      if project_scopes else {})},
+                                      if project_scopes or resource_scopes else {}),
+                                  **({"X-Hookstride-Scoped-Resource-Keys": "whrks-v3"}
+                                      if resource_scopes else {})},
                 )
+            if request.url.path == "/api/v1/scoped-resource-key-capability/":
+                if not resource_scopes:
+                    return httpx.Response(404)
+                self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
+                return httpx.Response(200, json={**value, "protocol": "whrks-v3"},
+                                      headers={"X-Hookstride-Data-Plane": "go"})
             if request.url.path == "/api/v1/scoped-project-key-capability/":
-                if not project_scopes:
+                if not (project_scopes or resource_scopes):
                     return httpx.Response(404)
                 self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
                 self.assertTrue(request.headers["Authorization"].startswith("Bearer whdr_"))
@@ -184,3 +197,49 @@ class ScopedEventKeyIssuanceTests(TestCase):
     @override_settings(GO_INBOUND_ORIGIN="https://api.hookstride.com")
     def test_production_never_activates_from_dev_flag(self):
         self.assertFalse(scoped_event_keys_available(self.project))
+
+    def test_all_thirteen_scopes_are_issuable_only_with_exact_v3_receipts(self):
+        from apps.api_keys.scopes import SCOPE_DESCRIPTIONS
+
+        requested = list(SCOPE_DESCRIPTIONS)
+        with self._mock_capability(project_scopes=True):
+            self.assertEqual(self.control.post(self.root, {
+                "name": "Blocked", "scopes": requested, "expires_days": 30,
+            }, format="json").status_code, 400)
+        with self._mock_capability(resource_scopes=True):
+            catalog = self.control.get(self.root + "scopes/")
+            self.assertEqual(
+                {item["id"] for item in catalog.data["scopes"] if item["available"]},
+                set(requested),
+            )
+            response = self.control.post(self.root, {
+                "name": "All scopes", "scopes": requested, "expires_days": 30,
+            }, format="json")
+            self.assertEqual(response.status_code, 201, response.data)
+            key = APIKey.objects.get(pk=response.data["api_key"]["id"])
+            self.assertEqual(key.scopes, sorted(requested))
+
+
+    def test_developer_cannot_issue_or_rotate_owner_alert_permissions(self):
+        user = get_user_model().objects.create_user(username="developer@example.invalid")
+        AccountMembership.objects.create(account=self.project.account, user=user, role="developer")
+        UserMFA.objects.create(user=user, encrypted_secret="test-only", confirmed_at=timezone.now())
+        _, token = ControlToken.issue(
+            user=user, name="Developer test", expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=True,
+        )
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        with self._mock_capability(resource_scopes=True):
+            response = client.post(self.root, {
+                "name": "Denied", "scopes": ["alerts:write"], "expires_days": 30,
+            }, format="json")
+            self.assertEqual(response.status_code, 403)
+            created = self.control.post(self.root, {
+                "name": "Owner", "scopes": ["alerts:write"], "expires_days": 30,
+            }, format="json")
+            self.assertEqual(created.status_code, 201, created.data)
+            key_id = created.data["api_key"]["id"]
+            self.assertEqual(
+                client.post(self.root + f"{key_id}/rotate/", {}, format="json").status_code, 403,
+            )

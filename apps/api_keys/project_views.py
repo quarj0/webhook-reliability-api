@@ -2,12 +2,16 @@
 
 from datetime import timedelta
 
+from django.conf import settings
+from django.db import connection
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.alerts.models import FailureAlertOutbox, FailureAlertPreference
 from apps.alerts.tasks import owner_is_verified
@@ -24,11 +28,15 @@ from apps.ingress.control_api import (
     delete_workspace_reference_binding,
     shopify_ingest_origin,
 )
+from apps.ingress.models import IncomingSource
+from apps.ingress.native_setup import NATIVE_SETUP_PROVIDERS
 from apps.ingress.route_lifecycle import (
     IncomingRouteLifecycleCollectionView,
     IncomingRouteLifecycleDetailView,
+    RouteLifecycleEditInput,
 )
 from apps.ingress.source_lifecycle import IncomingSourceLifecycleView
+from apps.ingress.source_volume import source_volume_24h
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Endpoint
 from apps.webhooks.serializers import (
@@ -99,6 +107,11 @@ class ProjectKeySourcesView(ProjectResourceMixin, IncomingSourcesView):
             request.auth.scopes, "routes:write",
         ):
             raise PermissionDenied("Creating a default route also requires routes:write.")
+        provider = request.data.get("provider")
+        if not isinstance(provider, str) or provider not in (
+            {"custom", "shopify"} | set(NATIVE_SETUP_PROVIDERS)
+        ):
+            raise ValidationError("Choose a supported Go ingress provider.")
         if not shopify_ingest_origin(resource_project(request, project_id)):
             raise ValidationError("Go ingress is unavailable for this project.")
         return super().post(request, project_id)
@@ -129,7 +142,12 @@ class ProjectKeyRoutesView(ProjectResourceMixin, IncomingRouteLifecycleCollectio
 
 
 class ProjectKeyRouteView(ProjectResourceMixin, IncomingRouteLifecycleDetailView):
-    pass
+    @extend_schema(request=RouteLifecycleEditInput, responses={200: dict, 202: dict})
+    def patch(self, request, project_id, route_id):
+        response = super().patch(request, project_id, route_id)
+        if response.status_code < 400 and not key_allows_scope(request.auth.scopes, "routes:read"):
+            response.data.pop("route", None)
+        return response
 
 
 class ProjectKeyBindingsView(ProjectResourceMixin, IncomingBindingsView):
@@ -203,3 +221,57 @@ class ProjectKeyUsageView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
         usage = get_current_usage(project)
         allowance = usage_snapshot(project, current=usage)
         return Response(UsageMonthlySerializer(usage, context={"allowance": allowance}).data)
+
+
+class ProjectKeyResourceCapabilityView(APIView):
+    """Global public edge readiness receipt; never exposes tenant data."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    @extend_schema(responses={200: dict, 503: dict}, auth=[])
+    def get(self, request):
+        ready = False
+        if settings.WEBHOOK_INGRESS_ENABLED:
+            with connection.cursor() as cursor:
+                if connection.vendor == "postgresql":
+                    cursor.execute("""
+                        SELECT EXISTS (
+                            SELECT FROM pg_constraint
+                            WHERE conrelid='webhooks_apikey'::regclass
+                                AND conname='wh_api_key_project_scopes_v3' AND convalidated
+                        )
+                    """)
+                elif connection.vendor == "sqlite":
+                    cursor.execute("""
+                        SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='trigger'
+                            AND name='wh_api_key_project_scopes_v3')
+                    """)
+                else:
+                    return Response(status=503, headers={"Cache-Control": "private, no-store"})
+                ready = bool(cursor.fetchone()[0])
+        return Response(
+            {"available": ready}, status=200 if ready else 503,
+            headers={
+                "Cache-Control": "private, no-store",
+                **({"X-Hookstride-Scoped-Resource-Keys": "whrks-v3"} if ready else {}),
+            },
+        )
+
+
+class ProjectKeySourceMetricsView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
+    @extend_schema(responses={200: dict})
+    def get(self, request, project_id):
+        project = resource_project(request, project_id)
+        sources = list(IncomingSource.objects.filter(project=project).only(
+            "pk", "provider", "go_managed", "project_id",
+        ))
+        end = timezone.now()
+        volume = source_volume_24h(project, sources, window_end=end)
+        return Response({
+            "window": "24h", "as_of": end,
+            "sources": [
+                {"id": str(source.pk), "accepted": volume.get(str(source.pk))}
+                for source in sources
+            ],
+        })
