@@ -14,7 +14,10 @@ from apps.webhooks.models import Project
 PROJECT_SCOPED_ROUTES = frozenset(
     {
         "control-api-key-scopes",
+        "control-billing-capacity-quote",
+        "control-billing-capacity-quote-verify",
         "control-billing-checkout",
+        "control-billing-commercial-entitlements",
         "control-billing-flex-checkout",
         "control-billing-overview",
         "control-billing-renewal",

@@ -1,0 +1,292 @@
+"""Exercises real owner/share scope; no payment provider may be called."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.billing.capacity_quote import capacity_catalog, capacity_selection, catalog_revision
+from apps.billing.models import WorkspaceEnterpriseContract
+from apps.controlplane.base import _issue_control_token
+from apps.controlplane.models import AccountMembership, BillingRecord, UserMFA
+from apps.controlplane.passwordless import verified_user
+from apps.ingress import models as testing_models
+from apps.security.mfa import _encrypt
+from apps.security.models import WorkspaceSAMLBinding
+from apps.security.saml_login import _issue_scoped_token
+from apps.webhooks.models import Project
+from tests import test_saml_workspace_login as saml_fixture
+from tests.enterprise_fixtures import enterprise_contract
+from tests.project_fixtures import create_test_project
+
+
+def _path(project, kind="capacity-quotes/"):
+    return f"/control/v2/projects/{project.pk}/billing/{kind}"
+
+
+def _client(user):
+    UserMFA.objects.get_or_create(
+        user=user,
+        defaults={
+            "encrypted_secret": _encrypt("ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP"),
+            "confirmed_at": timezone.now(),
+        },
+    )
+    _, raw = _issue_control_token(user, mfa_verified=True)
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+    return client
+
+
+@override_settings(
+    WEBHOOK_FREE_LOG_RETENTION_DAYS=7,
+    WEBHOOK_EVENT_RETENTION_DAYS=30,
+    WEBHOOK_TEAM_LOG_RETENTION_DAYS=90,
+    HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT=None,
+    HOOKSTRIDE_FLEX_ACTIVE_DESTINATION_LIMIT=None,
+    HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=None,
+    HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT=None,
+    HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT=None,
+)
+class BillingCapacityQuoteTests(TestCase):
+    def setUp(self):
+        self.owner = verified_user(
+            email="capacity-owner@example.invalid",
+            workspace_name="Capacity fixture",
+        )
+        self.project = create_test_project(self.owner)
+        self.client = _client(self.owner)
+        for method in ("get", "post"):
+            denied_provider = patch(
+                f"apps.billing.views.httpx.{method}", side_effect=AssertionError
+            )
+            denied_provider.start()
+            self.addCleanup(denied_provider.stop)
+
+    def post(self, data, *, client=None, project=None, kind="capacity-quotes/"):
+        return (client or self.client).post(
+            _path(project or self.project, kind),
+            data,
+            format="json",
+            secure=True,
+        )
+
+    def test_canonical_capacity_selection_and_verified_quote_are_non_payable(self):
+        quote = self.post(
+            {
+                "resources": {
+                    "project_destinations": 4,
+                    "workspace_projects": 2,
+                    "retention_days": 14,
+                }
+            },
+        )
+        self.assertEqual(quote.status_code, 200, quote.data)
+        self.assertEqual(quote["Cache-Control"], "private, no-store")
+        body = quote.json()
+        self.assertEqual(body["standard_fit"], "flex")
+        self.assertFalse(body["payment_available"])
+        self.assertFalse(body["commercial_review_required"])
+        self.assertNotIn("currency", body)
+        self.assertNotIn("amount_minor", body)
+        self.assertEqual(body["options"][0]["plan_code"], "free")
+        self.assertEqual(
+            {row["resource"] for row in body["options"][0]["unmet"]},
+            {"project_destinations", "workspace_projects", "retention_days"},
+        )
+        verified = self.post({"quote": body["quote"]}, kind="capacity-quotes/verify/")
+        self.assertEqual(verified.status_code, 200, verified.data)
+        self.assertEqual(
+            verified.json(), {key: value for key, value in body.items() if key != "quote"}
+        )
+        self.assertEqual(BillingRecord.objects.count(), 0)
+        entitlement = self.client.get(_path(self.project, "commercial-entitlements/"), secure=True)
+        self.assertEqual(entitlement.json()["resource_plan"], "free")
+        self.assertFalse(entitlement.json()["enterprise_contract"]["approved"])
+
+    def test_package_features_and_contracts_do_not_sell_or_auto_grant_resources(self):
+        reply = self.post(
+            {"resources": {"project_destinations": 99}, "enterprise_features": ["mtls"]}
+        )
+        self.assertEqual(reply.status_code, 200, reply.data)
+        data = reply.json()
+        self.assertIsNone(data["standard_fit"])
+        self.assertIsNone(data["lowest_standard_resource_fit"])
+        self.assertTrue(data["commercial_review_required"])
+        approved = enterprise_contract(self.project.account)
+        path = _path(self.project, "commercial-entitlements/")
+        active = self.client.get(path, secure=True)
+        info = active.json()["enterprise_contract"]
+        self.assertEqual(info["features"], ["mtls", "saml_sso"])
+        self.assertTrue(info["approved"])
+        self.assertIsNone(info["custom_resource_limits"])
+        self.assertNotIn(approved.reference, active.content.decode())
+        self.assertEqual(active.json()["workspace_projects"], {"active": 1, "limit": 1})
+        self.assertFalse(active.json()["payment_available"])
+        for status in (
+            WorkspaceEnterpriseContract.Status.REVOKED,
+            WorkspaceEnterpriseContract.Status.SUPERSEDED,
+        ):
+            approved.status = status
+            approved.save(update_fields=["status"])
+            self.assertFalse(
+                self.client.get(path, secure=True).json()["enterprise_contract"]["approved"]
+            )
+        approved.delete()
+        enterprise_contract(self.project.account, expired=True)
+        self.assertFalse(
+            self.client.get(path, secure=True).json()["enterprise_contract"]["approved"]
+        )
+        self.assertEqual(BillingRecord.objects.count(), 0)
+
+    def test_project_actor_testing_and_canonical_control_path_are_exact(self):
+        data = {"resources": {"workspace_projects": 2}}
+        quote = self.post(data).json()["quote"]
+        member = get_user_model().objects.create_user(
+            username="capacity-viewer@example.invalid",
+            email="capacity-viewer@example.invalid",
+        )
+        AccountMembership.objects.create(
+            account=self.project.account,
+            user=member,
+            role=AccountMembership.Role.VIEWER,
+        )
+        self.assertEqual(self.post(data, client=_client(member)).status_code, 404)
+        self.assertEqual(self.post(data, client=APIClient()).status_code, 401)
+        sibling = Project.objects.create(
+            account=self.project.account, name="Sibling", slug="sibling"
+        )
+        self.assertEqual(
+            self.post(
+                {"quote": quote}, project=sibling, kind="capacity-quotes/verify/"
+            ).status_code,
+            404,
+        )
+        foreign = verified_user(
+            email="capacity-foreign@example.invalid",
+            workspace_name="Different fixture",
+        )
+        foreign_project = create_test_project(foreign)
+        self.assertEqual(
+            self.post(
+                {"quote": quote},
+                client=_client(foreign),
+                project=foreign_project,
+                kind="capacity-quotes/verify/",
+            ).status_code,
+            404,
+        )
+        testing = testing_models.TestingWorkspaceProject.objects.create(
+            account=self.project.account,
+            name="Simulation",
+        )
+        self.assertEqual(self.post(data, project=testing).status_code, 404)
+        self.assertEqual(
+            self.client.post(
+                _path(self.project).replace("/control/v2/", "/control/v1/"),
+                data,
+                format="json",
+                secure=True,
+            ).status_code,
+            404,
+        )
+        AccountMembership.objects.filter(account=self.project.account, user=self.owner).update(
+            is_active=False,
+        )
+        self.assertEqual(
+            self.post({"quote": quote}, kind="capacity-quotes/verify/").status_code, 404
+        )
+
+    def test_expiry_tampering_policy_drift_and_unknown_inputs_fail_closed(self):
+        requirements = {"resources": {"project_destinations": 4}}
+        quote = self.post(requirements).json()["quote"]
+        wrong_signature = (
+            f"{quote[:10]}x{quote[11:]}" if quote[10] != "x" else f"{quote[:10]}y{quote[11:]}"
+        )
+        self.assertEqual(
+            self.post({"quote": wrong_signature}, kind="capacity-quotes/verify/").status_code,
+            404,
+        )
+        with self.settings(HOOKSTRIDE_FLEX_ACTIVE_DESTINATION_LIMIT=3):
+            stale = self.post({"quote": quote}, kind="capacity-quotes/verify/")
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(stale.json()["code"], "QUOTE_POLICY_CHANGED")
+            self.assertEqual(self.post(requirements).json()["standard_fit"], "team")
+        with patch(
+            "apps.billing.capacity_quote_api.timezone.now",
+            return_value=timezone.now() + timedelta(minutes=16),
+        ):
+            expired = self.post({"quote": quote}, kind="capacity-quotes/verify/")
+            self.assertEqual(expired.status_code, 410)
+        for bad in (
+            {},
+            {"resources": {"requests_per_second": 1000}},
+            {"resources": {"project_destinations": 0}},
+            {**requirements, "price": 50},
+            {"enterprise_features": ["mtls", "mtls"]},
+            {"enterprise_features": ["dedicated_region"]},
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.post(bad).status_code, 400)
+
+    def test_policy_digest_and_selection_are_order_independent_and_clamp_unsafe_overrides(self):
+        lhs = {"resources": {"retention_days": 14, "project_sources": 2}}
+        rhs = {"resources": {"project_sources": 2, "retention_days": 14}}
+        left = self.post(lhs).json()
+        right = self.post(rhs).json()
+        self.assertEqual(
+            {key: value for key, value in left.items() if key != "quote"},
+            {key: value for key, value in right.items() if key != "quote"},
+        )
+        with self.settings(
+            HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False,
+            HOOKSTRIDE_FLEX_ACTIVE_DESTINATION_LIMIT=9000,
+        ):
+            self.assertEqual(capacity_catalog()["flex"]["project_destinations"], 10)
+        catalog = capacity_catalog()
+        original = catalog_revision(catalog)
+        catalog["team"]["retention_days"] = None
+        self.assertNotEqual(catalog_revision(catalog), original)
+        out = capacity_selection(catalog, resources={"retention_days": 50}, enterprise_features=[])
+        self.assertIsNone(out["standard_fit"])
+        self.assertEqual(out["options"][-1]["unmet"][0]["reason"], "unverified_policy")
+
+
+configured = saml_fixture.configured
+
+
+@pytest.mark.django_db
+def test_bound_saml_token_is_not_global_even_for_same_owner_across_workspaces(configured):
+    _, _, project, other, owner, *_ = configured
+    binding = WorkspaceSAMLBinding.objects.get(membership=owner)
+    token = _issue_scoped_token(binding, None)["token"]
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    quote = client.post(
+        _path(project),
+        {"resources": {"workspace_projects": 2}},
+        format="json",
+        secure=True,
+    )
+    assert quote.status_code == 200, quote.content
+    assert client.get(_path(project, "commercial-entitlements/"), secure=True).status_code == 200
+    assert client.get(_path(other, "commercial-entitlements/"), secure=True).status_code == 403
+    inside = client.post(
+        _path(project, "capacity-quotes/verify/"),
+        {"quote": quote.json()["quote"]},
+        format="json",
+        secure=True,
+    )
+    assert inside.status_code == 200, inside.content
+    outside = client.post(
+        _path(other, "capacity-quotes/verify/"),
+        {"quote": quote.json()["quote"]},
+        format="json",
+        secure=True,
+    )
+    assert outside.status_code == 403
+    assert BillingRecord.objects.count() == 0
