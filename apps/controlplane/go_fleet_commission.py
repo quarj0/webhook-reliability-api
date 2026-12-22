@@ -39,6 +39,7 @@ from apps.controlplane.go_delivery_sync import (
     record_dispatch_projection_receipts,
     sync_destination_delivery,
     sync_destination_dispatch_policies,
+    sync_retry_receiver_identities,
 )
 from apps.controlplane.go_history_key import (
     fleet_history_token,
@@ -600,6 +601,9 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 sync_destinations(cursor, project_id, config.destinations)
                 sync_destination_dispatch_policies(
                     cursor, project_id, epoch, config.dispatch_policies,
+                )
+                sync_retry_receiver_identities(
+                    cursor, project_id, epoch, config.dispatch_receivers,
                 )
                 # Ordinary publication may expire a required config but
                 # it must never overwrite it or refresh its TLS credentials.

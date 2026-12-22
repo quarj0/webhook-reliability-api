@@ -29,6 +29,8 @@ type deliveryResult struct {
 	commissionedReplay                              bool
 	commissioned                                    bool
 	securityPolicyVersion                           int
+	terminalReason, blockReason                     string
+	skipAttempt                                     bool
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -41,6 +43,7 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	defer tx.Rollback(ctx)
 
 	var project, destination string
+	var checkedAt time.Time
 	// Qualify expiry after obtaining the row lock. A lease can expire while
 	// waiting for another transaction even if its token is still unchanged.
 	err = tx.QueryRow(ctx, `
@@ -49,15 +52,20 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 			FROM hookstride_data.delivery_outbox
 			WHERE event_id = $1::uuid AND lease_token = $2::uuid FOR UPDATE
 		)
-		SELECT scope_project::text, scope_destination::text FROM locked
+		SELECT scope_project::text, scope_destination::text, clock_timestamp() FROM locked
 		WHERE available_at > clock_timestamp()`,
 		job.id, job.lease,
-	).Scan(&project, &destination)
+	).Scan(&project, &destination, &checkedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if job.frozenRetry != nil && result.outcome == "retry" {
+		if age := job.frozenRetry.age(); age != 0 && !checkedAt.Add(result.retryDelay).Before(job.createdAt.Add(age)) {
+			result.outcome, result.terminalReason, result.retryDelay = "failed", "retry_age_exhausted", 0
+		}
 	}
 	if result.adaptivePermit {
 		if err := releaseAdaptivePermit(ctx, tx, job, result); err != nil {
@@ -69,7 +77,7 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 		}
 	}
 	completedAttempts := job.attempt
-	if result.outcome == "deferred" {
+	if result.outcome == "deferred" || result.skipAttempt {
 		completedAttempts--
 	} else if err := recordDeliveryAttempt(ctx, tx, job, result); err != nil {
 		return false, err
@@ -77,7 +85,10 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if err := recordCircuitResult(ctx, tx, result.circuit, result); err != nil {
 		return false, err
 	}
-	if result.commissionedReplay {
+	if result.skipAttempt || result.terminalReason != "" {
+		// A local eligibility decision is not a recovery signal. A frozen
+		// terminal result cannot create a new same-ID recovery entitlement.
+	} else if result.commissionedReplay {
 		if replayableReceiverOutage(result) || confirmedReplayRecovery(result) {
 			if _, err := advanceCommissionedLeaseReplay(ctx, tx, job, result.receiverRetryAfter); err != nil {
 				return false, err
@@ -101,7 +112,14 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if err != nil {
 		return false, err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE hookstride_data.events SET status = $2 WHERE id = $1::uuid", job.id, status); err != nil {
+	if len(job.retrySnapshot) != 0 {
+		_, err = tx.Exec(ctx, `UPDATE hookstride_data.events
+			SET status=$2,terminal_reason=NULLIF($3,''),dispatch_block_reason=NULLIF($4,'')
+			WHERE id=$1::uuid`, job.id, status, result.terminalReason, result.blockReason)
+	} else {
+		_, err = tx.Exec(ctx, "UPDATE hookstride_data.events SET status=$2 WHERE id=$1::uuid", job.id, status)
+	}
+	if err != nil {
 		return false, err
 	}
 	if status == "failed" && result.terminalNotice && len(job.autoReplayPolicy) == 0 {

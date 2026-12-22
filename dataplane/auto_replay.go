@@ -31,7 +31,7 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 	// A recent real 2xx must be from work claimed after the terminal failure,
 	// not a slow concurrent delivery that was already in flight.
 	const eligible = `
-		  e.recovery_policy=$3 AND e.status='failed' AND e.recovery_replayed_at IS NULL
+		  e.recovery_policy=$3 AND e.status='failed' AND e.terminal_reason IS NULL AND e.recovery_replayed_at IS NULL
 		  AND e.recovery_replay_count=0
 		  AND e.recovery_failed_at>=clock_timestamp()-$4::interval
 		  AND e.recovery_due_at<=clock_timestamp()
@@ -108,7 +108,8 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 		  SET status='pending', recovery_replayed_at=clock_timestamp(),
 		      recovery_replay_count=e.recovery_replay_count+1
 		  WHERE e.id=$1::uuid AND e.project_id=$3::uuid AND e.destination_id=$4::uuid
-		    AND e.status='failed' AND e.recovery_replayed_at IS NULL AND e.recovery_replay_count=0
+		    AND e.status='failed' AND e.terminal_reason IS NULL
+		    AND e.recovery_replayed_at IS NULL AND e.recovery_replay_count=0
 		    AND e.recovery_failed_at>clock_timestamp()-$5::interval
 		    AND NOT EXISTS (SELECT FROM hookstride_data.events manual
 		      WHERE manual.project_id=e.project_id AND manual.replayed_from=e.id)

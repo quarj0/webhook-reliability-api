@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -89,6 +90,7 @@ func (s postgresStore) reserveManagedDispatch(ctx context.Context, project strin
 	var now, cursor time.Time
 	var blocked *time.Time
 	var exact bool
+	var receiverHash []byte
 	err = tx.QueryRow(ctx, `
 		SELECT l.concurrency,l.generation,l.policy_revision,COALESCE(l.policy_handoff::text,''),
 		       COALESCE(l.next_send_at,'epoch'),COALESCE(l.rate_interval_us,0),l.blocked_until,
@@ -96,7 +98,7 @@ func (s postgresStore) reserveManagedDispatch(ctx context.Context, project strin
 		       COALESCE(q.handoff_epoch=p.delivery_authority_handoff_epoch, q.revision IS NULL),
 		       COALESCE(p.delivery_authority_handoff_epoch::text,''),
 		       COALESCE((q.period_seconds::bigint*1000000 + q.requests - 1) / q.requests,0),
-		       COALESCE(q.burst,1)
+		       COALESCE(q.burst,1),d.retry_receiver_sha256
 		FROM hookstride_data.destination_dispatch_limits l
 		JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(l.project_id,l.destination_id)
 		JOIN hookstride_data.projects p ON p.id=d.project_id
@@ -107,12 +109,15 @@ func (s postgresStore) reserveManagedDispatch(ctx context.Context, project strin
 		  AND m.expires_at>clock_timestamp() AND p.config_expires_at>clock_timestamp()
 		FOR UPDATE OF l`, project, job.destination).Scan(
 		&capacity, &generation, &stateRevision, &stateHandoff, &cursor, &previousUS, &blocked,
-		&mode, &cap, &revision, &exact, &handoff, &intervalUS, &burst)
+		&mode, &cap, &revision, &exact, &handoff, &intervalUS, &burst, &receiverHash)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!exact || handoff != *authority)) {
 		return managedDispatch{reason: "destination_policy_unavailable", delay: time.Second}, nil
 	}
 	if err != nil {
 		return denied, err
+	}
+	if job.frozenRetry != nil && !bytes.Equal(job.retryReceiver, receiverHash) {
+		return managedDispatch{reason: "receiver_identity_changed", delay: infrastructureDelay}, nil
 	}
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp(), (SELECT count(*)
 		FROM hookstride_data.destination_permits WHERE project_id=$1::uuid

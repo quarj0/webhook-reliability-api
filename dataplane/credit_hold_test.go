@@ -293,6 +293,19 @@ func TestCreditHoldSignedInboundFanoutUnitsAndSnapshot(t *testing.T) {
 	ctx, pool := deliveryTestDatabase(t)
 	tenant := seedTenant(t, ctx, pool, 1)
 	workspace := seedCreditHoldWorkspace(t, ctx, pool, 0, 8, tenant)
+	handoff := dispatchFixtureAuthority(t, ctx, pool, tenant)
+	for i, destination := range tenant.endpoints {
+		dispatchFixtureExec(t, ctx, pool, `UPDATE hookstride_data.destinations SET retry_receiver_sha256=$3
+			WHERE project_id=$1::uuid AND id=$2::uuid`, tenant.project, destination,
+			retryFixtureHash(fmt.Sprintf("https://receiver.example.invalid/fanout/%d", i)))
+		mode := `{"mode":"standard"}`
+		if i == 0 {
+			mode = customRetryFixture
+		}
+		dispatchFixtureExec(t, ctx, pool, `INSERT INTO hookstride_data.destination_delivery_policies
+			(project_id,destination_id,handoff_epoch,revision,retry_policy)
+			VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5::jsonb)`, tenant.project,destination,handoff,i+1,mode)
+	}
 	master := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{19}, 32))
 	managed, err := configureRuntimeManagedInbound(pool, "", master, true, true, true, false)
 	if err != nil {
@@ -350,11 +363,21 @@ func TestCreditHoldSignedInboundFanoutUnitsAndSnapshot(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.workspace_intake_grants SET allocated=1 WHERE workspace_id=$1", workspace); err != nil {
 		t.Fatal(err)
 	}
+	dispatchFixtureExec(t, ctx, pool, `UPDATE hookstride_data.destination_delivery_policies
+		SET retry_policy='{"mode":"extended"}',revision=revision+10 WHERE project_id=$1::uuid`, tenant.project)
 	var ok bool
 	if err := pool.QueryRow(ctx, "SELECT hookstride_data.fund_credit_hold($1)", holdID).Scan(&ok); err != nil || !ok {
 		t.Fatalf("inbound fanout funding %v %v", ok, err)
 	}
 	expectCreditCounts(t, ctx, pool, workspace, 1, 0, 2)
+	var frozen int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM hookstride_data.events
+		WHERE project_id=$1::uuid AND credit_hold_id=$2::uuid AND
+		  ((destination_id=$3::uuid AND retry_policy_revision=1 AND retry_snapshot->>'mode'='custom')
+		    OR (destination_id=$4::uuid AND retry_policy_revision=2 AND retry_snapshot->>'mode'='standard'))`,
+		tenant.project,holdID,tenant.endpoints[0],tenant.endpoints[1]).Scan(&frozen); err != nil || frozen != 2 {
+		t.Fatalf("signed inbound fan-out did not retain each exact retry policy after funding: %d %v",frozen,err)
+	}
 }
 
 func TestCreditHoldFundedRetriesAtZeroBalance(t *testing.T) {

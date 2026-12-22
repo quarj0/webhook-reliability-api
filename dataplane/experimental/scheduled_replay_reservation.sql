@@ -107,6 +107,7 @@ BEGIN
        AND e.created_at >= config.auto_replay_activated_at
        AND e.recovery_due_at <= checked_at
        AND e.recovery_due_at > checked_at - interval '48 hours'
+       AND e.terminal_reason IS NULL
        AND e.recovery_failed_at > checked_at - interval '48 hours'
        AND e.recovery_failed_at <= e.recovery_due_at
        AND greatest(e.recovery_replay_count, (e.recovery_replayed_at IS NOT NULL)::integer) < policy.cap
@@ -129,6 +130,7 @@ BEGIN
         FROM last_attempt a
         WHERE e.id = candidate AND e.project_id = p AND e.destination_id = d AND e.status = 'failed'
           AND a.outcome = 'failed' AND a.failure_type = 'receiver_http' AND a.http_status BETWEEN 500 AND 599
+          AND e.terminal_reason IS NULL
           AND e.recovery_failed_at > clock_timestamp() - interval '48 hours'
           AND least(policy.expires_at, config.expires_at, auth.config_expires_at) > clock_timestamp()
           AND hookstride_data.replay_grant_valid(p)

@@ -109,7 +109,20 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	var permit *circuitPermit
 	allowed := true
 	var managedDenial managedDispatch
-	if w.managedDispatchPolicy {
+	var preflight *deliveryResult
+	job.frozenRetry, err = decodeFrozenDeliveryRetry(job.retrySnapshot, job.retryRevision, job.retryReceiver)
+	if err != nil {
+		preflight = &deliveryResult{outcome: "deferred", failureType: "retry_policy_unavailable",
+			blockReason: "retry_policy_unavailable", retryDelay: infrastructureDelay}
+		err = nil
+	} else if job.frozenRetry != nil {
+		if why := job.frozenRetry.beforeRetry(job.attempt, job.claimClock, job.createdAt); why != "" {
+			preflight = &deliveryResult{outcome: "failed", terminalReason: why, skipAttempt: true}
+		}
+	}
+	if preflight != nil {
+		allowed = false
+	} else if w.managedDispatchPolicy {
 		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
 		managedDenial, err = w.store.reserveManagedDispatch(gateCtx, w.target.scope.project, *job)
 		cancelGate()
@@ -132,8 +145,13 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 		cancelGate()
 	}
 	if err == nil {
-		if !allowed && w.managedDispatchPolicy {
+		if preflight != nil {
+			result = *preflight
+		} else if !allowed && w.managedDispatchPolicy {
 			result = deliveryResult{outcome: "deferred", failureType: managedDenial.reason, retryDelay: managedDenial.delay + 17*time.Millisecond}
+			if managedDenial.reason == "receiver_identity_changed" {
+				result.blockReason = managedDenial.reason
+			}
 		} else if !allowed {
 			result = deliveryResult{outcome: "deferred", failureType: "destination_concurrency", retryDelay: deliveryPollInterval}
 		} else if w.circuit && permit == nil {
@@ -203,6 +221,10 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 			return result, nil
 		}
 	}
+	if job.frozenRetry != nil && !frozenReceiverMatches(job.retryReceiver, target.url) {
+		return deliveryResult{outcome: "deferred", failureType: "receiver_identity_changed",
+			blockReason: "receiver_identity_changed", retryDelay: infrastructureDelay}, nil
+	}
 	if job.mtlsRequired != (target.mtls != nil) {
 		result.failureType = "destination_config_unavailable"
 		result.classify(job.attempt, "", time.Now())
@@ -235,6 +257,27 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 	}
 	if err != nil {
 		return result, err
+	}
+
+	var authorityTime time.Time
+	if job.frozenRetry != nil {
+		checkCtx, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
+		reason, observed, err := w.store.verifyFrozenReceiver(checkCtx, job, target.scope)
+		cancel()
+		if err != nil {
+			return result, err
+		}
+		if reason != "" {
+			deferred := deliveryResult{outcome: "deferred", failureType: reason, retryDelay: infrastructureDelay}
+			if reason == "receiver_identity_changed" {
+				deferred.blockReason = reason
+			}
+			return deferred, nil
+		}
+		authorityTime = observed
+		if why := job.frozenRetry.beforeRetry(job.attempt, authorityTime, job.createdAt); why != "" {
+			return deliveryResult{outcome: "failed", terminalReason: why, skipAttempt: true}, nil
+		}
 	}
 
 	sentAt := time.Now()
@@ -307,8 +350,14 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 	}
 	duration := time.Since(sentAt).Microseconds()
 	result.dispatchDurationUS = &duration
-	result.receiverRetryAfter = max(0, requestedDelay(retryAfter, headersAt))
-	if w.extendedRecovery {
+	classifyAt := headersAt
+	if !authorityTime.IsZero() {
+		classifyAt = authorityTime.Add(headersAt.Sub(sentAt))
+	}
+	result.receiverRetryAfter = max(0, requestedDelay(retryAfter, classifyAt))
+	if job.frozenRetry != nil {
+		job.frozenRetry.classify(&result, job.attempt, retryAfter, classifyAt, job.createdAt)
+	} else if w.extendedRecovery {
 		result.classifyExtended(job.attempt, retryAfter, headersAt, job.createdAt)
 	} else {
 		result.classify(job.attempt, retryAfter, headersAt)

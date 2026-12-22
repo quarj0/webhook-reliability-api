@@ -170,7 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|ManagedDestinationRateRaceAndPolicyDebt|ManagedDestinationDefaultsCircuitAndSignedRetryAfter|ManagedDestinationRestrictedWorkerHalfOpen)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|ManagedDestinationRateRaceAndPolicyDebt|ManagedDestinationDefaultsCircuitAndSignedRetryAfter|ManagedDestinationRestrictedWorkerHalfOpen|FrozenRetryContractAndRetryAfter|FrozenRetryAcceptedBeforeFundingAndManualReplayUsesCurrentPolicy|FrozenRetrySignedReceiverChangeAndExpiryMakeNoAttempt|CreditHoldSignedInboundFanoutUnitsAndSnapshot|ScheduledReservationRestrictedWorker|AutoReplayAfterReceiverRecovery)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -212,6 +212,12 @@ jobs:
               "TestManagedDestinationRateRaceAndPolicyDebt",
               "TestManagedDestinationDefaultsCircuitAndSignedRetryAfter",
               "TestManagedDestinationRestrictedWorkerHalfOpen",
+              "TestFrozenRetryContractAndRetryAfter",
+              "TestFrozenRetryAcceptedBeforeFundingAndManualReplayUsesCurrentPolicy",
+              "TestFrozenRetrySignedReceiverChangeAndExpiryMakeNoAttempt",
+              "TestCreditHoldSignedInboundFanoutUnitsAndSnapshot",
+              "TestScheduledReservationRestrictedWorker",
+              "TestAutoReplayAfterReceiverRecovery",
               "TestInboundMTLSExecuteOnlyPublisher",
               "TestRequiredMTLSDeliveryAuthorityNoDowngrade",
               "TestRequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody",
@@ -239,7 +245,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "destination-dispatch.xml").findall(".//testcase")
-          assert len(cases) == 4 and all(len(case) == 0 for case in cases), "dispatch fixture did not pass"
+          assert len(cases) == 5 and all(len(case) == 0 for case in cases), "dispatch fixture did not pass"
           PYTEST
       - name: Verify project delivery security posture and Testing isolation on PostgreSQL
         env:

@@ -1,3 +1,4 @@
+import hashlib
 import os
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -34,6 +35,7 @@ class IntakeConfiguration:
     delivery: tuple[tuple[UUID, bytes], ...] = ()
     delivery_replay_policies: dict[UUID, bytes] = field(default_factory=dict)
     dispatch_policies: tuple = ()
+    dispatch_receivers: tuple[tuple[UUID, bytes], ...] = ()
     inbound: tuple[tuple[UUID, bytes], ...] = ()
     inbound_revisions: dict[UUID, datetime] = field(default_factory=dict)
     trusted_reference_ids: frozenset[UUID] = frozenset()
@@ -145,9 +147,15 @@ def read_locked_configuration(
     if polling_destinations and not fleet:
         return IntakeConfiguration(disabled_reason="Polling requires a commissioned fleet.")
     destinations = destinations.filter(transport=Endpoint.Transport.HTTP)
-    destination_names = tuple(destinations.values_list("id", "name"))
+    destination_rows = tuple(destinations.values_list("id", "name", "url"))
+    destination_names = tuple((identifier, name) for identifier, name, _ in destination_rows)
     dispatch_policies = ()
+    dispatch_receivers = ()
     if fleet and project.django_admission_epoch:
+        dispatch_receivers = tuple(
+            (identifier, hashlib.sha256(b"hookstride:retry-receiver:v1\0" + url.encode()).digest())
+            for identifier, _, url in destination_rows
+        )
         from rest_framework.exceptions import ValidationError as APIPolicyError
 
         from apps.destinations.dispatch_policy import parse_dispatch_policy
@@ -253,6 +261,7 @@ def read_locked_configuration(
         delivery=delivery,
         delivery_replay_policies=replay_policies,
         dispatch_policies=dispatch_policies,
+        dispatch_receivers=dispatch_receivers,
         inbound=inbound,
         inbound_revisions=revisions,
         trusted_reference_ids=frozenset(trusted_reference_ids),

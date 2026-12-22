@@ -83,7 +83,7 @@ GRANT INSERT(project_id,last_sequence), UPDATE(last_sequence), SELECT(last_seque
 GRANT INSERT(project_id,sequence,destination_id,generation,kind,event_id)
     ON hookstride_data.recovery_notices TO hookstride_go_fleet_worker;
 GRANT INSERT ON hookstride_data.delivery_attempts TO hookstride_go_fleet_worker;
-GRANT UPDATE(status) ON hookstride_data.events TO hookstride_go_fleet_worker;
+GRANT UPDATE(status,terminal_reason,dispatch_block_reason) ON hookstride_data.events TO hookstride_go_fleet_worker;
 -- Deliberately no compatibility attestation here: only an operator who has
 -- verified the actual worker binary may attest the login.
 COMMIT;

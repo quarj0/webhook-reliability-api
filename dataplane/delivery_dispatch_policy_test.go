@@ -224,7 +224,7 @@ func TestManagedDestinationRestrictedWorkerHalfOpen(t *testing.T) {
 		       hookstride_data.delivery_outbox,hookstride_data.destination_delivery,
 		       hookstride_data.destination_delivery_policies TO dispatch_policy_fixture_worker;
 		GRANT UPDATE(lease_token,available_at) ON hookstride_data.delivery_outbox TO dispatch_policy_fixture_worker;
-		GRANT UPDATE(status) ON hookstride_data.events TO dispatch_policy_fixture_worker;
+		GRANT UPDATE(status,terminal_reason,dispatch_block_reason) ON hookstride_data.events TO dispatch_policy_fixture_worker;
 		GRANT SELECT,INSERT,UPDATE ON hookstride_data.destination_circuits,
 		       hookstride_data.destination_dispatch_limits TO dispatch_policy_fixture_worker;
 		GRANT SELECT,INSERT,DELETE ON hookstride_data.destination_permits TO dispatch_policy_fixture_worker`)
@@ -251,7 +251,7 @@ func TestManagedDestinationRestrictedWorkerHalfOpen(t *testing.T) {
 		t.Fatalf("restricted test connection unavailable: %v", err)
 	}
 	store := postgresStore{worker}
-	if !store.dispatchPolicyReady(ctx) {
+	if !store.dispatchPolicyReady(ctx) || !store.retrySnapshotReady(ctx) {
 		t.Fatal("restricted worker rejected compatible role/schema")
 	}
 	f := managedClaim(t, ctx, store, tenant)
