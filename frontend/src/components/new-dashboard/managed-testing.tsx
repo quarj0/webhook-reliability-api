@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LiveAccountMfa } from "./live-account-mfa";
+import { isPublicAccountId } from "@/lib/account-profile";
 import { DeliverySecurityCard } from "./security-section";
 import { liveRequest } from "./live-dashboard-api";
 import { TestingResourceExperience } from "./testing-resource-experience";
@@ -252,19 +253,19 @@ function Simulations({ workspace, project, studio }: {workspace: string; project
   </section>;
 }
 
-export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, onNavigate }: {
+export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, onNavigate, accountActor, authenticationMethod }: {
   state: State; nav: string; navTitle: string; inventoryLoading: boolean; onNavigate: (nav: string) => void;
+  accountActor?: string | null; authenticationMethod?: string | null;
 }) {
+  const actor = isPublicAccountId(accountActor) ? accountActor.toLowerCase() : null;
+  const method = ["Email code", "Google OAuth", "Password", "SAML SSO"].includes(authenticationMethod ?? "")
+    ? authenticationMethod : "Not reported";
   return <>
     {state.memberships.length > 1 && <label className="grid gap-1 max-w-xs text-xs">Testing workspace
       <select className={input} value={state.workspace?.account_id ?? ""} onChange={e => state.setWorkspace(e.target.value)}>
         {state.memberships.map(row => <option key={row.account_id} value={row.account_id}>{row.account_name}</option>)}
       </select>
     </label>}
-    {nav === "security" && <>
-      <section className={card}><h2 className="text-sm font-semibold">Account Security</h2><p className="text-xs text-zinc-400">Authenticator settings apply to your account in both modes. Testing API keys are isolated from Production.</p><LiveAccountMfa /></section>
-      <DeliverySecurityCard live={false} authenticated={true} projectId={null} />
-    </>}
     {nav === "billing" && <section className={card}>
       <h2 className="text-sm font-semibold">Billing in Testing</h2>
       <p className="text-xs text-zinc-400">Testing does not initiate payments or consume Production event credits.</p>
@@ -276,8 +277,8 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
         {state.workspace && <button type="button" className="text-xs text-indigo-300" onClick={state.refresh}>Retry</button>}
       </div> :
       nav === "projects" ? <ProjectEditor key={state.workspace?.account_id} state={state}/> :
-      state.project && state.workspace ? <TestingResourceExperience key={state.workspace.account_id+":"+state.project.id+":"+state.project.role}
-        workspace={state.workspace.account_id} project={state.project.id} role={state.project.role} nav={nav}
+      state.project && state.workspace ? <TestingResourceExperience key={state.workspace.account_id+":"+state.project.id+":"+state.project.role+":"+(actor??"view-only")}
+        workspace={state.workspace.account_id} project={state.project.id} role={state.project.role} actor={actor} nav={nav}
         fallback={["overview", "logs", "test-studio"].includes(nav) ?
           <Simulations key={state.project.id} workspace={state.workspace.account_id}
             project={state.project} studio={nav === "test-studio"}/> :
@@ -287,5 +288,17 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
       <section className={card}><p>No Testing projects yet.</p>
         <button type="button" className={primary} onClick={() => onNavigate("projects")}>Open Projects Settings</button>
       </section>)}
+    {nav === "security" && <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <section className={card}>
+        <h2 className="text-sm font-semibold">Authentication &amp; MFA</h2>
+        <p className="text-xs text-zinc-400">Authenticator settings apply to your account in both modes.</p>
+        <LiveAccountMfa />
+        <div className="flex items-center justify-between gap-3 py-2 text-xs">
+          <span className="text-zinc-300">Current sign-in method</span>
+          <span className="font-mono text-zinc-300">{method}</span>
+        </div>
+      </section>
+      <DeliverySecurityCard live={false} authenticated={true} projectId={null} />
+    </div>}
   </>;
 }

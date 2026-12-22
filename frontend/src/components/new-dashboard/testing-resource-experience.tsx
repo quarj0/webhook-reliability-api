@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from "react";
+import { TestingKeysSection } from "./testing-keys-section";
 import {inventory as readInventory,eventResult,receipt as readReceipt,resource as readResource,record,recoveryPolicy,recoveryResult,type Inventory,type Kind,type Resource,type Receipt,type Preview,type Outcome,type RecoveryPolicy,type RecoveryKind} from "@/lib/testing-resources";
 import {liveRequest} from "./live-dashboard-api";
 import {PlanUpgradeNotice,PlanUpgradeProvider} from "./plan-upgrade";
@@ -259,7 +260,7 @@ function TestingEvents({scope,inv,nav,role}:{scope:Scope;inv:Inventory;nav:strin
   </section>;
 }
 
-export function TestingResourceExperience({workspace,project,nav,role,fallback}:{workspace:string;project:string;nav:string;role:string;fallback:ReactNode}){
+export function TestingResourceExperience({workspace,project,nav,role,actor,fallback}:{workspace:string;project:string;nav:string;role:string;actor:string|null;fallback:ReactNode}){
   const [inv,setInv]=useState<Inventory|null>(null),[loading,setLoading]=useState(true),[version,setVersion]=useState(0);
   const scope={workspace,project};
   const kind=nav==="security"?"keys":nav==="routing"?"routes":nav==="sources"||nav==="destinations"?nav:null;
@@ -278,7 +279,8 @@ export function TestingResourceExperience({workspace,project,nav,role,fallback}:
       setDenied(false);
       setError("");
     }).catch(error=>{
-      if(controller.signal.aborted||unauthorized(error))return;
+      if(controller.signal.aborted)return;
+      if(unauthorized(error)){setInv(null);setDenied(true);setError("Testing resources could not be refreshed.");return;}
       const explicitlyDenied=[403,410].includes(error?.status);
       if(explicitlyDenied||error?.status===404)setInv(null);
       setDenied(explicitlyDenied);
@@ -287,6 +289,8 @@ export function TestingResourceExperience({workspace,project,nav,role,fallback}:
     return()=>controller.abort();
   },[workspace,project,version,needsInventory]);
   if(!needsInventory)return fallback;
+  if(kind==="keys")return <TestingKeysSection scope={scope} actor={actor} role={role} inventory={inv}
+    loading={loading} error={error} refresh={()=>setVersion(v=>v+1)}/>;
   if(loading)return <p className={card} role="status">Loading persisted Testing resources…</p>;
   const errorNotice=error&&<div role="status" className={card}>{error}{" "}
     <button className={button} type="button" onClick={()=>setVersion(v=>v+1)}>Retry</button></div>;

@@ -1407,7 +1407,7 @@ test('Testing security uses the real account MFA even when Testing project APIs 
   await page.route('**/api/dashboard/testing**',route=>route.fulfill({status:503}));
   await page.route('**/api/account/authenticator',route=>{accountReads++;return route.fulfill({json:{enabled:true,can_disable:false,can_rotate:false}});});
   await page.goto('/dashboard?mode=testing&section=security');
-  await expect(page.getByRole('heading',{name:'Account Security',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Authentication & MFA',exact:true})).toBeVisible();
   await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
   await expect(page.getByText('TOTP Authenticator App',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
