@@ -5,7 +5,7 @@ from uuid import UUID
 
 import psycopg
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 from psycopg import sql
 
@@ -62,6 +62,13 @@ class Command(BaseCommand):
     def _prepare(self, target, publisher, opts):
         with transaction.atomic(durable=True), target.transaction(), target.cursor() as cursor:
             _lock_target_workspace(cursor, opts["workspace"])
+            if opts.get("requested_generation") is not None:
+                cursor.execute("SET LOCAL lock_timeout = '1s'")
+                cursor.execute("SET LOCAL statement_timeout = '2s'")
+                if connection.vendor == "postgresql":
+                    with connection.cursor() as source_cursor:
+                        source_cursor.execute("SET LOCAL lock_timeout = '1s'")
+                        source_cursor.execute("SET LOCAL statement_timeout = '2s'")
             lock_workspace(opts["workspace"], require_active=True)
             project = (
                 Project.objects.select_for_update()

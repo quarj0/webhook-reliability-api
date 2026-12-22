@@ -46,6 +46,10 @@ class Migration(migrations.Migration):
             field=models.DateTimeField(blank=True, editable=False, null=True),
         ),
         migrations.AddField(
+            model_name="endpointmtlscredential", name="activation_last_attempt_at",
+            field=models.DateTimeField(blank=True, editable=False, null=True),
+        ),
+        migrations.AddField(
             model_name="projectmtlsentitlement", name="outbound_verified_until",
             field=models.DateTimeField(blank=True, editable=False, null=True),
         ),

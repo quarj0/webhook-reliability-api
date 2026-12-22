@@ -73,6 +73,7 @@ class EndpointMTLSCredential(models.Model):
     # Never clear on rotation, revocation or entitlement expiry.
     required_at = models.DateTimeField(null=True, blank=True, editable=False)
     activation_requested_at = models.DateTimeField(null=True, blank=True, editable=False)
+    activation_last_attempt_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [

@@ -145,7 +145,11 @@ the request is pending, **not** that a TLS handshake was verified.
 The pending request is stored on the credential, and PostgreSQL rejects
 resume or receiver URL changes even through older destination writers. The
 normal trusted fleet cycle retries only the actual current generation after
-its previous transaction commits. The Go marker is committed before Django
+its previous transaction commits. At most four pending requests are started
+per workspace cycle, with a two-second launch budget and short database
+statement/lock limits. Attempts are durably ordered least-recently attempted
+first, so a receiver that stays draining cannot starve later eligible
+requests. The Go marker is committed before Django
 acknowledges `required_at`; a failed or ambiguous receipt cannot permit signed-
 only operation. After acknowledgement, the customer can explicitly resume
 and validate an actual receiver handshake; this does not weaken revocation,

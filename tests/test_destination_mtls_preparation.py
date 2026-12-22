@@ -4,6 +4,7 @@ import base64
 import json
 import os
 from datetime import timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 from cryptography import x509
@@ -192,6 +193,68 @@ class DestinationMTLSPreparationTests(TestCase):
         self.assertEqual(credential.activation_requested_at, requested_at)
         self.assertIsNone(credential.required_at)
         self.assertTrue(self.client.get(self.url(), secure=True).data["activation_pending"])
+        old_generation = credential.generation
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code, 200,
+        )
+        credential.refresh_from_db()
+        self.assertNotEqual(credential.generation, old_generation)
+        self.assertEqual(credential.activation_requested_at, requested_at)
+        self.assertIsNone(credential.required_at)
+        contract.valid_until = timezone.now() - timedelta(seconds=1)
+        contract.save(update_fields=["valid_until"])
+        self.assertFalse(self.client.get(self.url(), secure=True).data["activation_available"])
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code, 403,
+        )
+        self.assertFalse(Endpoint.objects.get(pk=self.endpoint.pk).is_active)
+        retired_id = self.endpoint.pk
+        self.endpoint.delete()
+        distinct = Endpoint.objects.create(
+            project=self.project, name="Replacement", url="https://replacement.example.com",
+        )
+        self.assertNotEqual(retired_id, distinct.pk)
+        self.assertFalse(EndpointMTLSCredential.objects.filter(endpoint=distinct).exists())
+
+
+    def test_pending_retry_queue_is_bounded_and_does_not_starve_untouched_receivers(self):
+        from apps.destinations.mtls_activation import _attempt_pending_requests
+
+        agreement = self.grant()
+        now = timezone.now()
+        candidates = []
+        for index in range(6):
+            endpoint = Endpoint.objects.create(
+                project=self.project, name=f"Pending {index}",
+                url=f"https://example.com/{index}", is_active=False,
+            )
+            self.assertEqual(
+                self.client.put(self.url(endpoint=endpoint), identity(), format="json", secure=True)
+                .status_code, 200,
+            )
+            credential = EndpointMTLSCredential.objects.get(endpoint=endpoint)
+            credential.activation_requested_at = now + timedelta(seconds=index)
+            credential.save(update_fields=["activation_requested_at"])
+            candidates.append(endpoint.pk)
+        attempted = []
+        def unavailable(_command, _target, _publisher, opts):
+            attempted.append(opts["destination"])
+            raise CommandError("fixture receiver still draining")
+        with patch(
+            "apps.destinations.mtls_activation.Command._prepare", autospec=True,
+            side_effect=unavailable,
+        ):
+            _attempt_pending_requests(None, self.account.pk, "fixture", now=timezone.now())
+            self.assertEqual(attempted, candidates[:4])
+            attempted.clear()
+            _attempt_pending_requests(None, self.account.pk, "fixture", now=timezone.now())
+            self.assertEqual(attempted[:2], candidates[-2:])
+        self.assertEqual(
+            EndpointMTLSCredential.objects.filter(
+                endpoint_id__in=candidates, enterprise_contract=agreement,
+                required_at__isnull=True, activation_last_attempt_at__isnull=False,
+            ).count(), 6,
+        )
 
     def test_prepare_rotate_revoke_and_redact(self):
         self.grant()

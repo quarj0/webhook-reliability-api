@@ -5,16 +5,19 @@ import hashlib
 import json
 import os
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from queue import Queue
 from uuid import uuid4
 
 import psycopg
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.core.management.base import CommandError
-from django.db import IntegrityError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, connections, transaction
 from django.utils import timezone
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -271,8 +274,53 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         )
         # A customer request is durable while Go is paused but not yet
         # drained. A stale snapshot must never acknowledge another generation.
-        cred.activation_requested_at = timezone.now()
-        cred.save(update_fields=["activation_requested_at"])
+        if connection.vendor == "postgresql":
+            # The real UPDATE starts while POST's endpoint row lock is held.
+            # Its trigger must see the newly committed request even though
+            # the statement began before that request was visible.
+            started = Queue()
+            def racing_resume():
+                try:
+                    with transaction.atomic(), connection.cursor() as cursor:
+                        cursor.execute("SET LOCAL lock_timeout = '4s'")
+                        cursor.execute("SELECT pg_backend_pid()")
+                        started.put(cursor.fetchone()[0])
+                        cursor.execute(
+                            "UPDATE webhooks_endpoint SET is_active=true WHERE id=%s",
+                            (endpoint.pk,),
+                        )
+                except IntegrityError:
+                    return False
+                finally:
+                    connections.close_all()
+                return True
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                with transaction.atomic():
+                    Endpoint.objects.select_for_update().get(pk=endpoint.pk)
+                    cred.activation_requested_at = timezone.now()
+                    cred.save(update_fields=["activation_requested_at"])
+                    resume = executor.submit(racing_resume)
+                    pid = started.get(timeout=3)
+                    deadline = time.monotonic() + 2
+                    blocked = False
+                    while time.monotonic() < deadline:
+                        with connection.cursor() as cursor:
+                            cursor.execute("SELECT pg_stat_clear_snapshot()")
+                            cursor.execute(
+                                "SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s", (pid,),
+                            )
+                            row = cursor.fetchone()
+                        if row == ("Lock",):
+                            blocked = True
+                            break
+                        time.sleep(0.02)
+                    assert blocked
+                assert resume.result(timeout=5) is False
+            assert not Endpoint.objects.get(pk=endpoint.pk).is_active
+        else:
+            cred.activation_requested_at = timezone.now()
+            cred.save(update_fields=["activation_requested_at"])
         with pytest.raises(CommandError, match="pending credential request changed"):
             command._prepare(target, role, {**options, "requested_generation": uuid4()})
         if connection.vendor == "postgresql":
@@ -280,12 +328,33 @@ def test_mtls_scoped_fleet_projection_and_revoke(
                 Endpoint.objects.filter(pk=endpoint.pk).update(is_active=True)
             with pytest.raises(IntegrityError), transaction.atomic():
                 Endpoint.objects.filter(pk=endpoint.pk).update(url="https://other.example.org")
+            # Legacy direct SQL has no alternate scope or transport escape.
+            with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE webhooks_endpoint SET project_id=%s WHERE id=%s",
+                    (other.pk, endpoint.pk),
+                )
+            with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE webhooks_endpoint SET transport='polling' WHERE id=%s", (endpoint.pk,),
+                )
         _reconcile_verified_workspace(target, project.account_id, role)
         command._prepare(target, role, {**options, "destination": None, "inbound": True})
         cred.refresh_from_db()
         grant = ProjectMTLSEntitlement.objects.get(project=project)
         assert cred.required_at and grant.runtime_inbound and grant.runtime_outbound
         assert grant.outbound_verified_until > timezone.now()
+        assert cred.activation_last_attempt_at is not None
+        if connection.vendor == "postgresql":
+            with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE webhooks_endpoint SET project_id=%s WHERE id=%s",
+                    (other.pk, endpoint.pk),
+                )
+            with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE webhooks_endpoint SET transport='polling' WHERE id=%s", (endpoint.pk,),
+                )
         assert target.execute(
             "SELECT mtls_required,octet_length(config) FROM "
             "hookstride_data.destination_delivery "
