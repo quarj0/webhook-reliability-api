@@ -10,6 +10,9 @@ on:
       - 'tests/test_testing_workspace_resources.py'
       - 'tests/test_testing_workspace_deployment.py'
       - 'config/testing_workspace_*.py'
+      - 'config/settings.py'
+      - 'config/urls.py'
+      - 'apps/ingress/tasks.py'
       - 'docker-compose.coolify.staging*.yml'
       - '.github/workflows/testing-simulation-postgres.yml'
 permissions:

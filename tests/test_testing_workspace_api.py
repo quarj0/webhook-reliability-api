@@ -11,15 +11,21 @@ from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.ingress.models import TestingWorkspaceProject, TestingWorkspaceSimulation
 from apps.ingress.tasks import prune_testing_simulations
 from apps.webhooks.models import Account, Event, Project
+from config.testing_workspace_settings import (
+    DEV_API_HOST,
+    DEV_FRONTEND_HOST,
+    workspace_configuration,
+)
 
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
 def workspace(settings):
-    settings.TESTING_WORKSPACE_STAGING = True
+    verified_hosts = [DEV_API_HOST, DEV_FRONTEND_HOST]
+    settings.TESTING_WORKSPACE_STAGING = workspace_configuration(hosts=verified_hosts)
     settings.ROOT_URLCONF = "config.api_urls"
-    settings.TESTING_WORKSPACE_SIMULATION_ENABLED = True
+    settings.TESTING_WORKSPACE_SIMULATION_ENABLED = settings.TESTING_WORKSPACE_STAGING
     clear_url_caches()
     account = Account.objects.create(name="Isolated Testing", slug="workspace-testing-api")
     return account
