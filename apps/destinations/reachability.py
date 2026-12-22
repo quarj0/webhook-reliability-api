@@ -21,7 +21,10 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.go_history_key import history_key_digest
 from apps.controlplane.models import AccountMembership
-from apps.events.go_history import go_api_url
+from apps.destinations.private_tools_v2 import (
+    canonical_destination_tool_response,
+    private_destination_tools_url,
+)
 
 from .filtered_probe import probe_destination_url, seal_probe_url, validate_probe_url
 
@@ -97,11 +100,11 @@ def check_destination(project, url, *, force=False):
         if not delegated and not pilot:
             raise ValueError("No destination check credential for project")
         response = _client.post(
-            go_api_url(path, base_origin=settings.GO_DESTINATION_PROBE_ORIGIN),
+            private_destination_tools_url(path, base_origin=settings.GO_DESTINATION_PROBE_ORIGIN),
             headers={"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.pk)},
             json={"url": url},
         )
-        if response.headers.get("X-Hookstride-Data-Plane") != "go":
+        if not canonical_destination_tool_response(response):
             raise ValueError("Unexpected destination probe service")
         if response.status_code == 400:
             raise serializers.ValidationError({"url": "Enter a public HTTPS URL on port 443."})
