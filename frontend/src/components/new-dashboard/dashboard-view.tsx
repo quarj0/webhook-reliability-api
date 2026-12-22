@@ -6,6 +6,7 @@ import { useRef } from "react";
 import { CheckCircle2, FolderKanban, LogOut, Menu, Plus, Search, Send, X } from "lucide-react";
 import { LogoutButton } from "../logout-button";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
+import dynamic from "next/dynamic";
 import { pageTitles } from "./dashboard-navigation";
 import { DashboardSidebar } from "./dashboard-sidebar";
 import { DeliveryOverviewSection } from "./delivery-overview-section";
@@ -32,6 +33,11 @@ import { PlanUpgradeProvider } from "./plan-upgrade";
 import { replayReadinessMessage } from "@/lib/dashboard-manual-replay";
 
 type DashboardViewProps = { dashboard: Record<string, unknown> };
+
+const DashboardSupport = dynamic(() => import("./dashboard-support-section").then(module => module.DashboardSupportSection), {
+  ssr: false,
+  loading: () => <p role="status" className="text-xs text-zinc-400">Loading account support…</p>,
+});
 
 export function DashboardView({ dashboard }: DashboardViewProps) {
   // A paid delivery can be accepted even when its HTTP confirmation is lost.
@@ -492,7 +498,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
-          {(live || (testing && activeNav === 'workspace')) && activeNav !== 'account' &&
+          {(live || (testing && ['workspace','support'].includes(activeNav))) && activeNav !== 'account' &&
             (liveInventory.status !== "ready" ? (
               <div
                 role="status"
@@ -544,12 +550,14 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                   />
                 )}
 
+          {authenticated && activeNav === "support" && liveInventory.status === "ready" &&
+            <DashboardSupport accountId={liveInventory.account.id} />}
           {testing && activeNav === "alerts" && <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-2">
             <h2 className="text-sm font-semibold text-zinc-100">Alerts in Testing</h2>
             <p className="text-xs text-zinc-400">Testing does not send notifications. No Production recipients or delivery issues are copied here.</p>
             <a className="text-xs text-indigo-300 underline" href="/dashboard?mode=production&section=alerts">Open Production Alerts</a>
           </section>}
-          {testing && activeNav !== "account" && activeNav !== "workspace" && activeNav !== "alerts" && <ManagedTestingContent
+          {testing && activeNav !== "account" && activeNav !== "workspace" && activeNav !== "alerts" && activeNav !== "support" && <ManagedTestingContent
             state={testing} nav={activeNav} navTitle={pageTitles[activeNav]}
             inventoryLoading={liveInventory.status === "loading"} onNavigate={setActiveNav}
           />}
@@ -911,7 +919,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                   />
                 ))}
                 {/* Diagnostics and support tickets */}
-                {activeNav === "support" && (
+                {!authenticated && activeNav === "support" && (
                   <SupportSection
                     supportReply={supportReply}
                     supportPrompt={supportPrompt}
