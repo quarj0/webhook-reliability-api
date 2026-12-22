@@ -116,14 +116,10 @@ if not DEBUG and "*" in ALLOWED_HOSTS:
         "DJANGO_ALLOWED_HOSTS must not contain '*' in production."
     )
 
-TESTING_WORKSPACE_SIMULATION_ENABLED = env_optional_bool(
-    "HOOKSTRIDE_TESTING_WORKSPACE_SIMULATION_ENABLED", False,
-)
-TESTING_WORKSPACE_STAGING = workspace_configuration(
-    marker=os.getenv("HOOKSTRIDE_TESTING_WORKSPACE_STAGE", "").strip(),
-    enabled=TESTING_WORKSPACE_SIMULATION_ENABLED,
-    hosts=ALLOWED_HOSTS,
-)
+# Testing, including its scheduled cleanup, is standard on the verified
+# deployment. These are derived runtime facts, not independently set flags.
+TESTING_WORKSPACE_STAGING = workspace_configuration(hosts=ALLOWED_HOSTS)
+TESTING_WORKSPACE_SIMULATION_ENABLED = TESTING_WORKSPACE_STAGING
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -817,7 +813,7 @@ if ACCOUNT_ERASURE_ENABLED:
         "schedule": 60.0,
     }
 
-# Prune Testing metadata even after its API is disabled; never on the production URLconf.
+# Prune Testing metadata on the verified dev deployment only.
 if TESTING_WORKSPACE_STAGING:
     CELERY_BEAT_SCHEDULE["prune-testing-simulations"] = {
         "task": "apps.ingress.tasks.prune_testing_simulations",

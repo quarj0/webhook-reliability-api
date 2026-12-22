@@ -1,8 +1,9 @@
 # Isolated persistent Testing API
 
-Only the host-verified backend development runtime can mount and enable
-these routes. Its server-side feature setting defaults to off. No Production
-Compose, active control-plane URL, or Go datastore is changed. Testing projects use the existing Account and canonical active
+Testing is available by default to active accounts on the verified backend-dev
+deployment. There is no operator or workspace switch to enable it. Production
+deployment, live control-plane URLs, and the Go datastore are unchanged.
+Testing projects use the existing Account and canonical active
 AccountMembership; their IDs are not present in the generic Production
 Project table. This prevents all generic Production project lookup paths
 from accidentally acquiring Testing authority. Client architecture can keep
@@ -22,31 +23,43 @@ a shared project-facing interface but must dispatch by authoritative mode.
 
 History becomes invisible at its exact 48-hour cutoff. The staged Django Celery
 beat schedules an independent, bounded purge every five minutes for expired
-metadata, including inactive workspaces and after the API is toggled off.
-Physical deletion is asynchronous and backlog/outage can delay it. Route
-enablement requires a working staged Django worker and beat, verified disposable
-credentials, and dashboard BFF integration before hosted rollout.
+metadata, including inactive workspaces. Physical deletion is asynchronous and
+backlog or an outage can delay it. Verify a healthy Django worker and beat in
+each deployment that supports Testing; the authenticated dashboard BFF is its
+client.
 
-No browser mock or real network action is implemented by this API. Persistent Testing resources, isolated simulated execution and recovery rehearsals are exposed through the authenticated dashboard BFF. Commissioning remains a global infrastructure prerequisite, not a customer-specific feature license.
-Do not treat this API as commissioning for live provider callbacks.
+No browser mock or real network action is implemented by this API. Persistent
+Testing resources, isolated simulated execution and recovery rehearsals are
+exposed through the authenticated dashboard BFF. Do not treat sandbox receipts
+as evidence of live provider callbacks.
 
 
-## Coolify staging rehearsal
+## Supported Coolify dev deployment
 
-The existing source and registry Django staging variants share these values
-over the API, worker and beat. They do not alter DATABASE_URL, legacy
-HOOKSTRIDE_API_DEV, or the Go stack. All are default-off on a blank deployment.
-Commission the verified backend-dev deployment globally; each active workspace must independently pass normal membership, role and resource-plan checks:
-- HOOKSTRIDE_TESTING_WORKSPACE_STAGE=coolify-backend-dev
-- HOOKSTRIDE_TESTING_WORKSPACE_SIMULATION_ENABLED=1
-- DJANGO_ALLOWED_HOSTS must include `api-dev.hookstride.com`. The exact
-  frontend Worker host `hookstride-dev.quarjoba.workers.dev` and approved
-  internal hosts are optional; the frontend host alone, another Cloudflare
-  Worker, a wildcard or a production host are rejected.
+The source and registry staging manifests share the normal deployment
+configuration across Django API, worker, and beat. Their configured
+`DJANGO_ALLOWED_HOSTS` must include both `api-dev.hookstride.com` and
+`hookstride-dev.quarjoba.workers.dev`. The only optional companions are the
+approved internal hostnames `api`, `localhost`, `127.0.0.1`, and `[::1]`.
+One host alone, wildcards, foreign Workers, and a mixed production/dev
+configuration do not enable Testing. This check reads server settings at
+startup, not HTTP request headers.
+The old Testing stage and simulation environment flags are ignored. Neither a
+customer plan nor a workspace ID changes runtime availability; authenticated
+membership, role, and the existing Free/Flex/Team project caps still apply.
 
-First prove the staged runtime maps both variables on the Django API,
-worker and beat using Docker Compose's render-only acceptance fixture.
-After authorized deployment, verify the ordinary dev health routes, multiple independent authenticated workspaces' persistence/expiry, cross-workspace denial, no Production project or event writes, and the
-worker/beat purge. Turn off the API flag without removing the staging marker
-so cleanup still runs; remove the marker only after the intended cleanup.
-No existing Coolify app or host was changed to exercise these checks.
+Render both staging manifests without any Testing flags and verify the shared
+host configuration. After dev deployment, verify an authenticated project's
+persistence, separate 48-hour retention, cross-workspace denial and scheduled
+cleanup with disposable records. Rollouts and rollbacks do not migrate Testing
+data to another database or send anything to real receivers. If a rollback
+temporarily removes the cleanup schedule, keep Testing URLs unavailable on that
+revision and restore normal cleanup when redeploying; expired history remains
+filtered at read time in supporting revisions.
+
+Do not assume support on the production API origin. Before providing Testing by
+default there, prove the exact production v2 candidate has the isolated Django
+tables, no live endpoint or Go-admission path for sandbox data, the scoped BFF
+routes, a worker and beat running the bounded purge, capacity for the separate
+48-hour records, and a rehearsed rollback that preserves retention. This change
+does not activate production or alter credentials.

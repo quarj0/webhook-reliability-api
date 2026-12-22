@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import socket
 from datetime import timedelta
 from uuid import uuid4
 
@@ -43,7 +44,9 @@ def create(owner, root, kind, data):
     return response.json()
 
 
-def test_testing_persisted_routing_transforms_signing_and_metadata_only(workspace, settings):  # noqa: F811
+def test_testing_persisted_routing_transforms_signing_and_metadata_only(
+    workspace, settings, monkeypatch,  # noqa: F811
+):
     owner, testing_id, root = setup_workspace(workspace, settings)
     production = Project.objects.create(account=workspace, name="Production", slug="production")
     before = (Event.objects.count(), Endpoint.objects.count(), IncomingSource.objects.count())
@@ -87,7 +90,15 @@ def test_testing_persisted_routing_transforms_signing_and_metadata_only(workspac
         "payload": {"paid": True, "order_id": "fixture-1", "secret": "never-persist"},
         "http_status": 200,
     }
-    simulated = owner.post(root + "events/", data, format="json")
+    def no_external_socket(sock, address):
+        if sock.family in (socket.AF_INET, socket.AF_INET6):
+            assert address[0] in {"127.0.0.1", "::1"}, "Testing attempted a network delivery"
+        return real_connect(sock, address)
+
+    real_connect = socket.socket.connect
+    with monkeypatch.context() as patch:
+        patch.setattr(socket.socket, "connect", no_external_socket)
+        simulated = owner.post(root + "events/", data, format="json")
     assert simulated.status_code == 201, simulated.data
     result = simulated.json()
     assert result["receipt"]["project_id"] == testing_id
