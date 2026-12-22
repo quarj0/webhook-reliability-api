@@ -23,6 +23,14 @@ async function dashboardSession(context: BrowserContext) {
 const ticketId="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const reference="HS-ABCDEF123456";
 const accountHeader="x-hookstride-support-context";
+const ticket={id:ticketId,reference,subject:"Queued account request",status:"open",assigned:false,
+  updated_at:"2026-12-21T01:00:00Z",email_required:false,unread:false,satisfaction:null,description:"",
+  transcript:[],messages:[],next_page:null,last_staff_message_id:null};
+function queuedStream() {
+  return {contentType:"text/event-stream",body:"event: action\ndata: "+JSON.stringify({
+    kind:"human_handoff",ticket_id:ticketId,reference,status:"open",assigned:false,
+  })+"\n\n"};
+}
 const identity={user:{id:12,email:"fixture@example.invalid"},capabilities:{},
   memberships:[{account_id:workspaceId,account_name:"Support fixture workspace",role:"viewer"}],projects:[]};
 
@@ -42,7 +50,13 @@ for(const mode of ["production","testing"] as const){
       const req=r.request(),u=new URL(req.url());
       supportReads.push(u.pathname);
       expect(u.searchParams.has("project_id")).toBe(false);
-      if(u.pathname==="/api/support/human")return r.fulfill({json:{inbox_version:1,unread_count:0,accepts_inbox_tickets:true}});
+      if(u.pathname==="/api/support/human"){
+        if(u.searchParams.has("ticket")){
+          expect(u.searchParams.get("ticket")).toBe(ticketId);
+          return r.fulfill({json:ticket});
+        }
+        return r.fulfill({json:{unread_count:0}});
+      }
       if(u.pathname==="/api/support/projects")return r.fulfill({status:500,json:{}});
       expect(req.headers()[accountHeader]).toBe("account");
       if(req.method()==="GET")return r.fulfill({json:{messages:[]}});
@@ -50,9 +64,7 @@ for(const mode of ["production","testing"] as const){
       const body=req.postDataJSON();
       expect(body).toEqual({message:"Talk to a person",handoff_request_id:expect.any(String)});
       handoffs.push(body);
-      return r.fulfill({contentType:"text/event-stream",body:"event: action\ndata: "+JSON.stringify({
-        kind:"human_handoff",ticket_id:ticketId,reference,status:"open",assigned:false,
-      })+"\n\n"});
+      return r.fulfill(queuedStream());
     });
     await page.goto("/dashboard?mode="+mode+"&section=support&support_project_id="+production);
     await expect(page.getByRole("heading",{name:"Account support",exact:true})).toBeVisible();
@@ -64,15 +76,17 @@ for(const mode of ["production","testing"] as const){
     expect(handoffs).toEqual([]);
     await dialog.getByLabel("Your support question").fill("Talk to a human");
     await dialog.getByRole("button",{name:"Send question"}).click();
-    await expect(dialog.getByText("Ticket "+reference+" is queued",{exact:false})).toBeVisible();
-    await expect(dialog.getByText("No agent has joined this chat yet.",{exact:false})).toBeVisible();
+    await expect(dialog.getByText(reference,{exact:true})).toBeVisible();
+    await expect(dialog.getByText("Waiting for a support agent.",{exact:true})).toBeVisible();
     expect(handoffs).toHaveLength(1);
     expect(supportReads).not.toContain("/api/support/projects");
   });
 }
 
 test("signed-account support never falls through to guest when a cookie is missing",async ({request})=>{
-  const headers={origin:site,"content-type":"application/json",[accountHeader]:"account"};
+  // The production-mode Next fixture listens on loopback HTTP; the
+  // origin guard still requires a secure, exact matching host.
+  const headers={origin:"https://"+new URL(site).host,"content-type":"application/json",[accountHeader]:"account"};
   const ai=await request.get(site+"/api/support/ai",{headers});
   expect(ai.status()).toBe(401);
   expect(ai.headers()["cache-control"]).toContain("no-store");
@@ -81,12 +95,15 @@ test("signed-account support never falls through to guest when a cookie is missi
     category:"other",inbox_version:1,
   }});
   expect(ticket.status()).toBe(401);
+  expect(await ticket.json()).toEqual({detail:"Sign in again to use account support."});
   expect(ticket.headers()["cache-control"]).toContain("no-store");
 });
 
 test("account requests reject an explicitly supplied project instead of relaying it",async ({context})=>{
   await dashboardSession(context);
-  const headers={origin:site,"content-type":"application/json",[accountHeader]:"account"};
+  // The production-mode Next fixture listens on loopback HTTP; the
+  // origin guard still requires a secure, exact matching host.
+  const headers={origin:"https://"+new URL(site).host,"content-type":"application/json",[accountHeader]:"account"};
   const ai=await context.request.get(site+"/api/support/ai?project_id="+production,{headers});
   expect(ai.status()).toBe(403);
   expect(ai.headers()["cache-control"]).toContain("no-store");
@@ -95,4 +112,40 @@ test("account requests reject an explicitly supplied project instead of relaying
     category:"other",inbox_version:1,project_id:production,
   }});
   expect(ticket.status()).toBe(403);
+  expect(await ticket.json()).toEqual({detail:"Account support does not include project context."});
+});
+
+test("a lost account receipt retries the same request and conversation after dashboard navigation",async ({page,context})=>{
+  await dashboardSession(context);
+  await page.route("**/api/dashboard/live**",r=>r.fulfill({json:identity}));
+  const attempts:{handoff_request_id:string;conversation:string}[]=[];
+  await page.route("**/api/support/**", r=>{
+    const req=r.request(),u=new URL(req.url());
+    if(u.pathname==="/api/support/human")return r.fulfill({
+      json:u.searchParams.has("ticket")?ticket:{unread_count:0},
+    });
+    if(req.method()==="GET")return r.fulfill({json:{
+      conversation:attempts.length ? "another-account-conversation" : "bound-account-conversation",
+      messages:[{id:"prior",role:"user",content:"Prior account message"}],
+    }});
+    attempts.push(req.postDataJSON());
+    return attempts.length===1?r.fulfill({status:503,json:{detail:"Receipt interrupted."}}):r.fulfill(queuedStream());
+  });
+  for(const initial of [true,false]){
+    await page.goto("/dashboard?mode=production&section=support");
+    await page.getByRole("button",{name:"Contact support",exact:true}).click();
+    const chat=page.getByRole("dialog",{name:"Hookstride Support"});
+    await expect(chat.getByText("Prior account message",{exact:true})).toBeVisible();
+    await chat.getByLabel("Your support question").fill("Talk to a human");
+    await chat.getByRole("button",{name:"Send question"}).click();
+    if(initial) {
+      await expect(chat.getByRole("button",{name:"Retry handoff"})).toBeVisible();
+      await page.goto("/dashboard?mode=production&section=account");
+    } else {
+      await expect(chat.getByText("Waiting for a support agent.",{exact:true})).toBeVisible();
+    }
+  }
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].conversation).toBe("bound-account-conversation");
+  expect(attempts[1]).toEqual(attempts[0]);
 });

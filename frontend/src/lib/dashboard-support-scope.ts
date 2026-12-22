@@ -14,3 +14,28 @@ export function accountSupportDenied(status: 401 | 403) {
     status, headers: { "Cache-Control": "private, no-store" },
   });
 }
+
+type AccountHandoff = { id: string; conversation?: string };
+const accountHandoffKey = (accountId: number) => "hookstride:support:pending-account-handoff:" + accountId;
+
+export function readAccountHandoff(accountId: number): AccountHandoff | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(accountHandoffKey(accountId)) ?? "null") as AccountHandoff | null;
+    if (!value || typeof value.id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.id) ||
+        (value.conversation !== undefined && (typeof value.conversation !== "string" || !value.conversation || value.conversation.length > 500))) return null;
+    return value.conversation ? {id:value.id, conversation:value.conversation} : {id:value.id};
+  } catch { return null; }
+}
+
+export function rememberAccountHandoff(accountId: number, value: AccountHandoff) {
+  try {
+    sessionStorage.setItem(accountHandoffKey(accountId), JSON.stringify(value));
+    return readAccountHandoff(accountId)?.id === value.id;
+  } catch { return false; }
+}
+
+export function clearAccountHandoff(accountId: number, id: string) {
+  try {
+    if (readAccountHandoff(accountId)?.id === id) sessionStorage.removeItem(accountHandoffKey(accountId));
+  } catch { /* Keep an unconfirmed request bound rather than making a second one. */ }
+}

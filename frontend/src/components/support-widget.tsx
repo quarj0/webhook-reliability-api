@@ -19,11 +19,11 @@ import {
 } from "@/components/support-markdown";
 import { SupportProjectPicker } from "@/components/support-project-picker";
 import { HumanSupportThread } from "@/components/human-support-thread";
-import { accountSupportHeader, accountSupportValue } from "@/lib/dashboard-support-scope";
+import { accountSupportHeader, accountSupportValue, clearAccountHandoff, readAccountHandoff, rememberAccountHandoff } from "@/lib/dashboard-support-scope";
 import { HUMAN_HANDOFF_MESSAGE, explicitHumanRequest, extractHandoffContext, formatHandoffContext, handoffHref, handoffTicketId, handoffTopic, parseQueuedHandoff, stageSupportHandoff, type HandoffContext, type HandoffTopic, type QueuedHandoff } from "@/lib/support-handoff";
 
 type Handoff = { scope: string; topic: HandoffTopic; context: HandoffContext };
-type AutoHandoff = { scope: string; requestId: string; stage: "queuing" | "verify" | "retry" } |
+type AutoHandoff = { scope: string; requestId: string; stage: "queuing" | "verify" | "retry" | "unavailable" } |
   { scope: string; requestId: string; stage: "queued"; receipt: QueuedHandoff };
 
 
@@ -186,6 +186,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
   const contextualHandoff = handoff?.scope === scope ? handoff : null;
   const [autoHandoff, setAutoHandoff] = useState<AutoHandoff | null>(null);
   const activeAutoHandoff = autoHandoff?.scope === scope ? autoHandoff : null;
+  const [handoffStorageError, setHandoffStorageError] = useState(false);
   const handoffFlight = useRef<string | null>(null);
   const handoffRequest = useRef<{ id: string; scope: string; conversation?: string; projectId?: string } | null>(null);
   const activeTicketState = activeAutoHandoff?.stage === "queued" &&
@@ -223,12 +224,16 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
             } | null;
             const count = data?.unread_count;
             if (!cancelled) {
-              const valid =
-                data?.inbox_version === 1 &&
-                typeof data.accepts_inbox_tickets === "boolean" &&
+              // The older signed account endpoint returns only unread_count.
+              // Its authenticated tickets endpoint saves signed tickets in-app.
+              // An explicit version/capability response is never treated as legacy.
+              const legacyAccountInbox = accountOnly && data !== null &&
+                !Object.hasOwn(data, "inbox_version") && !Object.hasOwn(data, "accepts_inbox_tickets");
+              const modernInbox = data?.inbox_version === 1 && typeof data.accepts_inbox_tickets === "boolean";
+              const valid = (legacyAccountInbox || modernInbox) &&
                 typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
               setUnreadCount(valid ? count : null);
-              setAcceptsInboxTickets(valid && data.accepts_inbox_tickets === true);
+              setAcceptsInboxTickets(valid && (legacyAccountInbox || data?.accepts_inbox_tickets === true));
               if (!valid) setHumanTicket(null);
             }
           } else if (!cancelled) {
@@ -619,14 +624,28 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
     await sendQuestion(question);
   }
 
-  async function queueHumanHandoff(requestId: string, requestScope: string) {
+  async function queueHumanHandoff(attemptId: string, requestScope: string) {
     if (handoffFlight.current || liveScope.current !== requestScope) return;
-    handoffFlight.current = requestId;
-    if (handoffRequest.current?.id !== requestId || handoffRequest.current.scope !== requestScope) {
+    let requestId = attemptId;
+    if (dashboardAccountId !== undefined) {
+      const saved = readAccountHandoff(dashboardAccountId);
+      const bound = saved ?? {id:attemptId, conversation:conversation || undefined};
+      // Every replay must use the same request ID AND signed conversation.
+      // Retain it even across route/mode navigation and until the ticket is closed.
+      if (!saved && !rememberAccountHandoff(dashboardAccountId, bound)) {
+        setHandoffStorageError(true);
+        return;
+      }
+      setHandoffStorageError(false);
+      requestId = bound.id;
+      handoffRequest.current = {...bound, scope:requestScope};
+    } else if (handoffRequest.current?.id !== requestId || handoffRequest.current.scope !== requestScope) {
       handoffRequest.current = { id: requestId, scope: requestScope,
         conversation: conversation || undefined, projectId };
     }
     const requestContext = handoffRequest.current;
+    if (!requestContext) return;
+    handoffFlight.current = requestId;
     setAutoHandoff({ scope: requestScope, requestId, stage: "queuing" });
     try {
       const response = await requestSupport("/api/support/ai", {
@@ -641,6 +660,10 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
       if (liveScope.current !== requestScope) return;
       if (response.status === 401) {
         setAutoHandoff({ scope: requestScope, requestId, stage: "verify" });
+        return;
+      }
+      if (accountOnly && (response.status === 403 || response.status === 410)) {
+        setAutoHandoff({ scope: requestScope, requestId, stage: "unavailable" });
         return;
       }
       if (!response.ok || !response.body) throw new Error("Queue receipt unavailable");
@@ -660,6 +683,8 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
             if (message?.event !== "action") continue;
             const receipt = parseQueuedHandoff(message.data);
             if (receipt) {
+              if (dashboardAccountId !== undefined && (receipt.status === "resolved" || receipt.status === "closed"))
+                clearAccountHandoff(dashboardAccountId, requestId);
               setAutoHandoff({ scope: requestScope, requestId, stage: "queued", receipt });
               // A committed receipt can open the real inbox thread; its scoped
               // polling reflects staff assignment without claiming an agent joined.
@@ -1043,6 +1068,9 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
               canReturn={!activeTicketState || activeAutoHandoff?.stage !== "queued" || activeAutoHandoff.receipt.ticket_id !== humanTicket}
               onStatus={({ id, status, assigned }) => {
                 if (status !== "open" && status !== "in_progress" && status !== "resolved" && status !== "closed") return;
+                if (dashboardAccountId !== undefined && (status === "resolved" || status === "closed") &&
+                    activeAutoHandoff?.stage === "queued" && activeAutoHandoff.receipt.ticket_id === id)
+                  clearAccountHandoff(dashboardAccountId, activeAutoHandoff.requestId);
                 setAutoHandoff(previous => previous?.scope === scope && previous.stage === "queued" &&
                   previous.receipt.ticket_id === id &&
                   (previous.receipt.status !== status || previous.receipt.assigned !== assigned)
@@ -1325,6 +1353,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
                         </div>
                       </>
                     )}
+                    {activeAutoHandoff.stage === "unavailable" && <p role="status">This request could not be verified. Check My support tickets before creating another ticket.</p>}
                     {activeAutoHandoff.stage === "retry" && (
                       <>
                         <p>We couldn’t confirm whether your request was queued. Retrying won’t create a second ticket.</p>
@@ -1387,6 +1416,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: number
                 </div>
               )}
               <div className="hs-support-footer">
+                {handoffStorageError && <p role="alert">Could not preserve a safe retry in this browser. No request was sent.</p>}
                 <form className="hs-support-composer" onSubmit={send}>
                   <label
                     htmlFor="hs-support-question"

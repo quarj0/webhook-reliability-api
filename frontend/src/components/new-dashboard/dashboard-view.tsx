@@ -555,7 +555,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
             <p className="text-xs text-zinc-400">Testing does not send notifications. No Production recipients or delivery issues are copied here.</p>
             <a className="text-xs text-indigo-300 underline" href="/dashboard?mode=production&section=alerts">Open Production Alerts</a>
           </section>}
-          {testing && activeNav !== "account" && activeNav !== "workspace" && activeNav !== "alerts" && activeNav !== "billing" && activeNav !== "support" && <ManagedTestingContent
+          {testing && activeNav !== "account" && activeNav !== "workspace" && activeNav !== "alerts" && activeNav !== "support" && <ManagedTestingContent
             state={testing} nav={activeNav} navTitle={pageTitles[activeNav]}
             inventoryLoading={liveInventory.status === "loading"} onNavigate={setActiveNav}
           />}
