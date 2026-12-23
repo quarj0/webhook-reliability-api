@@ -6,15 +6,24 @@ not from the receipt. This deliberately does not accept an R2 admission
 receipt or authorize schema changes, routing or Go ownership.
 """
 
-from datetime import UTC, datetime, timedelta
 import re
+from datetime import UTC, datetime, timedelta
 
 from production_candidate_admission import REPOSITORY, _matches, _verified_r2_payload
 from production_legacy_bridge_roundtrip import (
-    BASE_CONFIG, BASE_DIFF_IDS, DIGEST, RECIPE_REVISION, RECIPE_SHA256,
+    BASE_CONFIG,
+    BASE_DIFF_IDS,
+    DIGEST,
+    RECIPE_REVISION,
+    RECIPE_SHA256,
 )
 from production_legacy_receipt_audit import (
-    ATTEMPT, IMAGE, JOB, RECEIPT_SHA256, REVISION, RUN,
+    ATTEMPT,
+    IMAGE,
+    JOB,
+    RECEIPT_SHA256,
+    REVISION,
+    RUN,
 )
 
 WORKFLOW = ".github/workflows/release2-legacy-bridge-publication.yml"
@@ -30,7 +39,9 @@ STEPS = {
 }
 OVERLAY = {
     "apps/billing/refunds.py": "8bbbc438386a6b76b4a14aa8b22a732989224300ce61322d685105cb76aafff7",
-    "apps/controlplane/templates/dashboard/billing.html": "f48bdd66341e725dd7fddb6290b9be30749ac9e465d83031f507321e66be3c77",
+    "apps/controlplane/templates/dashboard/billing.html": (
+        "f48bdd66341e725dd7fddb6290b9be30749ac9e465d83031f507321e66be3c77"
+    ),
 }
 
 
@@ -79,7 +90,9 @@ def verify_publication(
         )
     ended = job.get("completed_at")
     require(
-        isinstance(ended, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", ended),
+        isinstance(ended, str) and re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", ended,
+        ),
         "Invalid publication completion timestamp.",
     )
     require(
@@ -111,7 +124,9 @@ def verify_publication(
     }
     require(
         _matches(receipt, **expected)
-        and set(receipt) == set(expected) | {"bridge_image", "bridge_manifest_digest", "bridge_config_id"},
+        and set(receipt) == set(expected) | {
+            "bridge_image", "bridge_manifest_digest", "bridge_config_id",
+        },
         "Publication evidence fields do not match reviewed inputs.",
     )
     manifest, config = receipt["bridge_manifest_digest"], receipt["bridge_config_id"]
