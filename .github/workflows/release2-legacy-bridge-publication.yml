@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type publish-release2-legacy-bridge-only
+        description: Type initialize-release2-legacy-bridge-package-only or publish-release2-legacy-bridge-only
         required: true
         type: string
       reviewed_revision:
@@ -22,6 +22,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  initialize-package:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/main' && github.event.inputs.confirm == 'initialize-release2-legacy-bridge-package-only' && github.event.inputs.reviewed_revision == github.sha
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Initialize only an empty private bridge package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/legacy-bridge-bootstrap-auth
+          REVIEWED_REVISION: ${{ inputs.reviewed_revision }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$REVIEWED_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$REVIEWED_REVISION" = "$GITHUB_SHA"
+          test "$(gh api repos/quarj0/webhook-reliability-api/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          gh api repos/quarj0/webhook-reliability-api |
+            jq -e '.full_name == "quarj0/webhook-reliability-api" and .private == true' >/dev/null
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work" "$DOCKER_CONFIG"' EXIT
+          # Verify that this credential can actually read the existing package.
+          gh api users/quarj0/packages/container/hookstride-production-django |
+            jq -e '.visibility == "private" and .repository.full_name == "quarj0/webhook-reliability-api"' >/dev/null
+          endpoint=users/quarj0/packages/container/hookstride-production-django-legacy-bridge
+          if gh api --include "$endpoint" > "$work/response" 2> "$work/error"; then
+            echo "Bridge package already exists; no initialization performed."
+            exit 1
+          fi
+          grep -Eq '^HTTP/[^ ]+ 404([[:space:]]|$)' "$work/response"
+          # No checkout, source, historical image, secrets, or application
+          # files enter the build context. This image cannot run the service.
+          mkdir "$work/context"
+          cat > "$work/context/Dockerfile" <<'DOCKERFILE'
+          FROM scratch
+          LABEL org.opencontainers.image.source="https://github.com/quarj0/webhook-reliability-api"
+          LABEL io.hookstride.purpose="empty-package-initialization-not-deployable"
+          COPY marker /PACKAGE_INITIALIZATION_ONLY
+          DOCKERFILE
+          printf '%s\n' 'Empty registry initialization; not a Hookstride runtime.' > "$work/context/marker"
+          target="ghcr.io/quarj0/hookstride-production-django-legacy-bridge:initialize-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test ! -e "$DOCKER_CONFIG"
+          install -d -m0700 "$DOCKER_CONFIG"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          docker build --network=none --pull=false --platform linux/amd64 --tag "$target" "$work/context"
+          docker push "$target"
+          gh api "$endpoint" |
+            jq -e '.name == "hookstride-production-django-legacy-bridge" and .visibility == "private" and .repository.full_name == "quarj0/webhook-reliability-api"' >/dev/null
+          echo "PASS: Empty private package initialized. No bridge image or deployment authority."
   publish:
     if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/main' && github.event.inputs.confirm == 'publish-release2-legacy-bridge-only' && github.event.inputs.reviewed_revision == github.sha
     permissions:
