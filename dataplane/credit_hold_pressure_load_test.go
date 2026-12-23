@@ -110,7 +110,7 @@ func TestCreditHoldFundedIsolationLoad(t *testing.T) {
 	var exhausted []testTenant
 	workCredits := 0
 	if scenario == "all-funded" {
-		workCredits = 1000
+		workCredits = 5000
 	}
 	for range 24 {
 		tenant := seedTenant(t, ctx, pool, 0)
@@ -222,6 +222,21 @@ func TestCreditHoldFundedIsolationLoad(t *testing.T) {
 				t.Fatalf("unaccepted receipt persisted %t %v", exists, e)
 			}
 			rec := creditRequest(h, "POST", absent.path, absent.tenant.key, absent.id, absent.body)
+			// In the unprotected comparison a noisy tenant can fill its
+			// real buffer before this retry. A capacity denial is correct
+			// only if there is still no durable receipt for that key.
+			if profile == "unprotected" && rec.Code == 429 {
+				var denial struct {
+					Code string `json:"code"`
+				}
+				if json.Unmarshal(rec.Body.Bytes(), &denial) == nil && denial.Code == "CREDIT_HOLD_BUFFER_FULL" {
+					if e := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM hookstride_data.acceptance_receipts WHERE project_id=$1 AND idempotency_key=$2)", absent.tenant.project, absent.id).Scan(&exists); e != nil || exists {
+						t.Fatalf("full buffer accepted a denied retry: %t %v", exists, e)
+					}
+					t.Log("unprotected comparison legitimately reached its workspace capacity; retry remains unaccepted")
+					continue
+				}
+			}
 			if rec.Code != 202 {
 				t.Fatalf("same-key retry after pressure returned %d: %s", rec.Code, rec.Body.String())
 			}
@@ -265,13 +280,20 @@ func TestCreditHoldFundedIsolationLoad(t *testing.T) {
 	if os.Getenv("HOLD_PRESSURE_RECOVERY") == "1" && targetStatus == 202 {
 		recovery := pressureRun(h, time.Now().Add(100*time.Millisecond), len(exhausted), 40, exhausted, "empty-lane-recovery", false)
 		recovered, _ := pressureSummary(t, "same-writer dynamic recovery after surge; 1 per workspace", recovery, 202, 429)
+		capped := 0
 		for _, sample := range recovery {
 			if sample.code == 202 {
 				totalAcceptedUnits += sample.units
+			} else if profile == "unprotected" && sample.code == 429 && sample.reason == "CREDIT_HOLD_BUFFER_FULL" {
+				var exists bool
+				if e := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM hookstride_data.acceptance_receipts WHERE project_id=$1 AND idempotency_key=$2)", sample.tenant.project, sample.id).Scan(&exists); e != nil || exists {
+					t.Fatalf("full buffer accepted a denied recovery: %t %v", exists, e)
+				}
+				capped++
 			}
 		}
-		if recovered[202] != len(exhausted) {
-			t.Fatalf("not all scarce workspaces recovered after pressure: %v", recovered)
+		if recovered[202]+capped != len(exhausted) {
+			t.Fatalf("not all workspaces with capacity recovered after pressure: %v", recovered)
 		}
 	}
 	var active, consumed, fundedJobs, holdsQueued int

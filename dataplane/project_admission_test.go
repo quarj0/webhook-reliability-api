@@ -345,6 +345,12 @@ func TestDefaultRuntimeAdmissionProtectsQuietProjectWithoutFixedRate(t *testing.
 	if gate.authQueue == nil || gate.localQueue == nil || gate.rate != nil || gate.fair != nil {
 		t.Fatal("default must protect local auth/project capacity without a hard rate gate")
 	}
+	if gate.localQueue.capacity != 64 || gate.localQueue.perProject != 12 ||
+		gate.localQueue.maxWaiting != 32 || gate.localQueue.maxWaitingPerProject != 8 ||
+		gate.authQueue.capacity != 8 || gate.authQueue.maxWaiting != 8 ||
+		gate.authQueue.maxWaitingPerProject != 4 {
+		t.Fatal("runtime capacity and waiting bounds drifted from the validated profile")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	var noisyReleases []func()

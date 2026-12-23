@@ -126,4 +126,14 @@ The public API applies bounded per-credential authentication and canonical per-p
 
 `TestCreditHoldFundedIsolationLoad` is an opt-in, fresh disposable PostgreSQL laboratory fixture; it never targets a live URL. Set `HOOKSTRIDE_RUN_CREDIT_HOLD_PRESSURE=1`, `HOLD_PRESSURE_SKEW=1`, and `HOLD_PRESSURE_RECOVERY=1` and run only this test with the disposable loopback test database. For a comparison use a fresh database and `HOLD_PRESSURE_ADMISSION=unprotected`. The fixture measures all responses and accepted-response percentiles separately, records overload/retry status, checks every persisted hold and every funded debit/outbox against the acknowledgement counts, and checks recovery after pressure. No p99 promise is implied by a short local fixture.
 
-In an initial local run of 24 exhausted and 4 funded projects (48 funded requests/s) the unprotected profile accepted only 42/96 funded requests at 320 exhausted requests/s and 20/96 at 460/s; the protected local queue profile admitted 96/96 at both rates. All 24 exhausted projects could accept a fresh hold after the surge. These are fixture observations, not deployment capacity or production SLA claims.
+With PostgreSQL fsync, synchronous_commit, and full_page_writes on in a local nine-CPU fixture, 24 exhausted and four funded projects (48 funded requests/s) were offered mixed requests including fanout. At 320 and 460 exhausted requests/s the unprotected first-pass acceptance of funded requests was 55/96 and 26/96. The bounded admission profile admitted 96/96 at both rates; all 24 exhausted projects recovered and the ledger reconciled. Saturated workspaces may legitimately return a retryable capacity denial with no receipt.
+
+An independent, fixed-offered-rate canonical v2 intake experiment on the same class of fresh disposable database used 520 requests/s (five projects at 100/s, two at 10/s) for 30 seconds. Comparing bounded local admission budgets:
+
+| Per-project / global active slots | Acknowledged / offered | First-pass retryable 503 | Highest observed project p99 |
+| --- | ---: | ---: | ---: |
+| 4 / 32 | 13,904 / 15,600 | 1,696 | 1,779 ms |
+| 8 / 48 | 15,204 / 15,600 | 396 | 274 ms |
+| 12 / 64 | 15,448 / 15,600 | 152 | 206 ms |
+
+No accepted event was lost or duplicated and all acknowledged identities reconciled; however **none of these observed default-profile runs met a 100% first-pass admission gate at 520/s**. The 12/64 choice keeps work bounded with an unchanged 12-connection writer pool and no fixed request rate. It also admitted 96/96 funded requests during both exhausted-credit surge rates; funded p99 was 18.31 and 14.85 ms respectively. The same bounded profile admitted 96/96 quiet funded requests at every mixed surge rate with a separate entirely funded competing workload. The short runs, constrained WAL budget, and shared host are not production capacity or an SLA; storage checkpoints and concurrent pressure need longer intake and separate delivery tests on representative infrastructure. No live production configuration or deployment has changed.
