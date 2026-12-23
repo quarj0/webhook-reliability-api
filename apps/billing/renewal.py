@@ -35,6 +35,20 @@ def checkout_integration_identity():
     ).hexdigest()
 
 
+def payment_intent_integration_matches(reference, charge_id, identity):
+    """Only the reserved integration may reconcile a newly created payment intent."""
+    if not reference.startswith(PAYMENT_INTENT_PREFIX):
+        return True
+    if not identity or identity != checkout_integration_identity():
+        return False
+    from apps.billing.models import BillingCheckoutIntent
+
+    return BillingCheckoutIntent.objects.filter(
+        charge_id=charge_id,
+        integration_identity=identity,
+    ).exists()
+
+
 def note_unissued_checkout(reference, identity):
     """Only called when the initialization path never returned a checkout URL."""
     if identity and not reference.startswith(PREFIX):

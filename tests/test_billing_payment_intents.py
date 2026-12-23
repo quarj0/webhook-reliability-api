@@ -17,9 +17,10 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.billing.models import BillingCheckoutIntent
+from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.renewal import checkout_integration_identity
 from apps.billing.views import PaystackReferenceNotFound, _reconcile_verified_payment
-from apps.controlplane.models import AccountMembership, BillingRecord
+from apps.controlplane.models import AccountMembership, BillingRecord, BillingRefund
 from apps.controlplane.passwordless import verified_user
 from apps.ingress import models as testing_models
 from tests.project_fixtures import create_test_project
@@ -314,6 +315,56 @@ class BillingPaymentIntentTests(TestCase):
         self.assertEqual(receipt["status"], "succeeded")
         self.assertIsNone(receipt["authorization_url"])
         provider.assert_called_once()
+
+    @patch(API_PROVIDER, side_effect=initialize)
+    def test_unrelated_integration_cannot_settle_an_existing_intent(self, provider):
+        accepted = self.post().json()
+        reference = accepted["reference"]
+        verified = {"reference": reference, "status": "success", "amount": 1600, "currency": "GHS"}
+        with (
+            override_settings(PAYSTACK_SECRET_KEY="sk_test_different_fixture_never_used"),
+            patch(VERIFY_PROVIDER, return_value=verified) as verify,
+        ):
+            self.assertEqual(_reconcile_verified_payment(reference), "conflict")
+            verify.assert_not_called()
+        charge = BillingRecord.objects.get()
+        self.assertEqual(charge.status, BillingRecord.Status.UNVERIFIED)
+        self.assertIsNone(charge.credits_granted)
+        with patch(VERIFY_PROVIDER, return_value=verified):
+            self.assertEqual(_reconcile_verified_payment(reference), "succeeded")
+        self.assertEqual(BillingRecord.objects.get().credits_granted, 1000)
+
+    @patch(API_PROVIDER, side_effect=initialize)
+    def test_unrelated_integration_cannot_reverse_an_existing_intent(self, provider):
+        accepted = self.post().json()
+        reference = accepted["reference"]
+        verified = {
+            "reference": reference, "status": "success",
+            "amount": 1600, "currency": "GHS", "id": 123,
+        }
+        with patch(VERIFY_PROVIDER, return_value=verified):
+            self.assertEqual(_reconcile_verified_payment(reference), "succeeded")
+        refund = {
+            "id": 321, "transaction": 123, "amount": 1600,
+            "currency": "GHS", "status": "processed", "reference": "refund-fixture",
+        }
+        kwargs = {
+            "reference": reference, "refund_reference": "refund-fixture",
+            "amount_minor": 1600, "currency": "GHS",
+        }
+        with (
+            override_settings(PAYSTACK_SECRET_KEY="sk_test_different_fixture_never_used"),
+            patch(VERIFY_PROVIDER, return_value=verified) as verify,
+        ):
+            self.assertEqual(reconcile_paystack_refund(**kwargs), "mismatch")
+            verify.assert_not_called()
+        self.assertFalse(BillingRefund.objects.exists())
+        self.assertEqual(BillingRecord.objects.get().status, BillingRecord.Status.SUCCEEDED)
+        with patch(VERIFY_PROVIDER, side_effect=[verified, [refund]]):
+            self.assertEqual(reconcile_paystack_refund(**kwargs), "processed")
+        self.assertEqual(BillingRefund.objects.count(), 1)
+        self.assertEqual(BillingRecord.objects.get().status, BillingRecord.Status.REFUNDED)
+
 
 
 @CONFIG

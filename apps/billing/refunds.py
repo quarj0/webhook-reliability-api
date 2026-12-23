@@ -12,7 +12,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.billing.go_escrow_balances import escrow_requires_refund_review, request_refund_seal
-from apps.billing.renewal import clear_renewal
+from apps.billing.renewal import (
+    checkout_integration_identity,
+    clear_renewal,
+    payment_intent_integration_matches,
+)
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
     BillingRecord,
@@ -51,6 +55,9 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     if charge is None:
         # Another application's Paystack payment must not touch Hookstride data.
         return "unknown"
+    identity = checkout_integration_identity()
+    if not payment_intent_integration_matches(reference, charge.pk, identity):
+        return "mismatch"
     amount_minor = _as_minor(amount_minor)
     if amount_minor is None or not isinstance(currency, str):
         return "invalid"
@@ -95,6 +102,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             return "mismatch"
         with transaction.atomic():
             record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+            if not payment_intent_integration_matches(reference, record.pk, identity):
+                return "mismatch"
             workspace_id = record.subscription.project.account_id
             lock_workspace(workspace_id)
             processed = False
@@ -155,6 +164,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     with transaction.atomic():
         # Match payment settlement: charge, workspace, then subscription.
         record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+        if not payment_intent_integration_matches(reference, record.pk, identity):
+            return "mismatch"
         workspace_id = record.subscription.project.account_id
         lock_workspace(workspace_id)
         subscription = ProjectSubscription.objects.select_for_update().get(

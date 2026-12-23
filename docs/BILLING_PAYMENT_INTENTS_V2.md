@@ -52,3 +52,7 @@ that the provider test checkout returns an HTTPS `*.paystack.com` authorization
 link, the edge preserves `Idempotency-Key`, and the standard reconciler operates
 with the same integration as initialization. Do not ship or configure commercial
 price changes, a new metered mandate, or charge/refund operations from this draft.
+
+### Provider integration continuity
+
+New intent references settle or reverse credits only under the integration identity persisted at reservation. An unavailable or changed integration and a missing intent anchor fail closed; they do not mark the payment failed or issue a replacement charge. Reconcile outstanding payments against the original verified integration before changing payment credentials; otherwise hold them for explicit operator reconciliation. Historical non-intent references retain their existing verification behavior.

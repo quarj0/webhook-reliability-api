@@ -33,6 +33,7 @@ from apps.billing.renewal import (
     clear_renewal,
     note_absent_checkout,
     note_unissued_checkout,
+    payment_intent_integration_matches,
     reserve_checkout,
 )
 from apps.billing.signatures import verify_paystack_signature
@@ -343,6 +344,8 @@ def _reconcile_verified_payment(reference):
         return "conflict"
 
     identity = checkout_integration_identity()
+    if not payment_intent_integration_matches(reference, record.pk, identity):
+        return "conflict"
     try:
         payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
     except PaystackReferenceNotFound:
@@ -359,6 +362,8 @@ def _reconcile_verified_payment(reference):
         if record.status == BillingRecord.Status.SUCCEEDED:
             return "already"
         if record.status == BillingRecord.Status.REFUNDED:
+            return "conflict"
+        if not payment_intent_integration_matches(reference, record.pk, identity):
             return "conflict"
         if not isinstance(payment, dict):
             return "mismatch"
