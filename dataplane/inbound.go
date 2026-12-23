@@ -108,16 +108,29 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 	}
 	if isInboundBatchProvider(src.Provider) {
 		messages, err := parseInboundBatch(src, body)
-		if err != nil {
+		var results []inboundResult
+		if errors.Is(err, errStoredPayloadBudget) {
+			reader, ok := a.inbound.(historicalInboundReceiptReader)
+			if !ok {
+				writeError(w, 400, errStoredPayloadBudget.Error())
+				return
+			}
+			results, err = reader.readHistoricalInboundReceipts(r.Context(), src, messages)
+			if errors.Is(err, errHistoricalReceiptMissing) {
+				writeError(w, 400, errStoredPayloadBudget.Error())
+				return
+			}
+		} else if err != nil {
 			writeError(w, 400, err.Error())
 			return
+		} else {
+			store, ok := a.inbound.(inboundBatchAcceptor)
+			if !ok {
+				writeError(w, 503, "batched inbound intake is unavailable")
+				return
+			}
+			results, err = store.acceptInboundBatch(r.Context(), src, messages)
 		}
-		store, ok := a.inbound.(inboundBatchAcceptor)
-		if !ok {
-			writeError(w, 503, "batched inbound intake is unavailable")
-			return
-		}
-		results, err := store.acceptInboundBatch(r.Context(), src, messages)
 		if err != nil {
 			writeStoreError(w, err)
 			return
@@ -133,7 +146,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg, err := parseInboundContent(src, body, media)
-	if err != nil {
+	if err != nil && !errors.Is(err, errStoredPayloadBudget) {
 		writeError(w, 400, err.Error())
 		return
 	}
@@ -141,7 +154,25 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		// The verifier authenticated the exact, unique Webhook-Id value.
 		msg.Key = r.Header.Get("Webhook-Id")
 	}
-	result, err := a.inbound.acceptInbound(r.Context(), src, msg)
+	var result inboundResult
+	if errors.Is(err, errStoredPayloadBudget) {
+		reader, ok := a.inbound.(historicalInboundReceiptReader)
+		if !ok {
+			writeError(w, 400, errStoredPayloadBudget.Error())
+			return
+		}
+		var results []inboundResult
+		results, err = reader.readHistoricalInboundReceipts(r.Context(), src, []inboundMessage{msg})
+		if errors.Is(err, errHistoricalReceiptMissing) {
+			writeError(w, 400, errStoredPayloadBudget.Error())
+			return
+		}
+		if err == nil {
+			result = results[0]
+		}
+	} else {
+		result, err = a.inbound.acceptInbound(r.Context(), src, msg)
+	}
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -275,11 +306,11 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 }
 
 func routeInboundMessage(src inboundSource, msg inboundMessage, data map[string]json.RawMessage) (inboundMessage, error) {
-	if _, err := storedRawJSONBytes(msg.Body); err != nil {
-		return msg, err
-	}
 	if len(msg.Type) == 0 || len(msg.Type) > 160 || strings.ContainsFunc(msg.Type, func(r rune) bool { return r < 32 || r > 126 }) {
 		return msg, errors.New("invalid event type")
+	}
+	if _, err := storedRawJSONBytes(msg.Body); err != nil {
+		return msg, err
 	}
 	if src.ReferenceRouting {
 		msg.Reference = signedInboundReference(data, src.ReferencePath)

@@ -32,10 +32,11 @@ compact input limit is unchanged.
 Require the normal reviewed schema initialization before deploying a binary
 that calls the pure helper. No historical rows are rewritten or purged, no
 customer data is inspected, and no live deployment or commercial action is
-part of this draft. Historical over-budget retransmission through the new
-admission guard remains a rejected request; a prior durable event's identity
-is preserved in its already existing history. Confirm receipt-aware rejection
-behavior before retiring compatibility.
+part of this draft. The stacked historical-receipt follow-up now confirms
+an exact previously accepted over-budget retransmission using a read-only
+receipt lookup. New over-budget input remains rejected. Authorization,
+fingerprint, scope, and the complete signed batch must all match; no new
+receipt, quota debit or outbox write occurs.
 
 Disposable PostgreSQL fixtures verify exact text sizing, protected historical
 detail/export/replay, a terminal preparation failure with no HTTP request,

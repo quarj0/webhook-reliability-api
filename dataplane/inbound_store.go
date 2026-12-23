@@ -26,43 +26,9 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	var limit *int64
-	var pollingCommissioned bool
-	err = tx.QueryRow(ctx, `SELECT monthly_limit,(environment='production' AND polling_admission_epoch IS NOT NULL) FROM hookstride_data.projects WHERE id=$1 AND active AND ((NOT $2 AND config_expires_at IS NULL) OR config_expires_at>transaction_timestamp()) FOR SHARE`, source.Project, source.snapshot != nil).Scan(&limit, &pollingCommissioned)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errDestination
-	}
+	limit, pollingCommissioned, err := lockInboundScope(ctx, tx, source)
 	if err != nil {
 		return nil, err
-	}
-	if source.snapshot != nil {
-		var current bool
-		err := tx.QueryRow(ctx, `
-			SELECT true FROM hookstride_data.inbound_source_configs
-			WHERE id = $1 AND project_id = $2 AND config = $3
-			  AND expires_at > transaction_timestamp()
-			FOR SHARE`, source.ID, source.Project, source.snapshot).Scan(&current)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, errDestination
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	if source.activation != "" {
-		// Ownership may have changed between source lookup and delivery acceptance.
-		var current bool
-		err := tx.QueryRow(ctx, `
-			SELECT true FROM hookstride_data.managed_inbound_authority
-			WHERE project_id = $1 AND activation_id = $2
-			  AND prepared_allocation_id IS NULL AND expires_at > clock_timestamp()
-			FOR SHARE`, source.Project, source.activation).Scan(&current)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, errDestination
-		}
-		if err != nil {
-			return nil, err
-		}
 	}
 	if source.ReferenceRouting {
 		if source.activation == "" || source.snapshot == nil {
@@ -128,6 +94,50 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 		return nil, err
 	}
 	return results, tx.Commit(ctx)
+}
+
+// lockInboundScope is shared by fresh admission and historical receipt
+// confirmation. Neither path can trust a stale source snapshot or activation.
+func lockInboundScope(ctx context.Context, tx pgx.Tx, source inboundSource) (*int64, bool, error) {
+	var limit *int64
+	var pollingCommissioned bool
+	err := tx.QueryRow(ctx, `SELECT monthly_limit,(environment='production' AND polling_admission_epoch IS NOT NULL) FROM hookstride_data.projects WHERE id=$1 AND active AND ((NOT $2 AND config_expires_at IS NULL) OR config_expires_at>transaction_timestamp()) FOR SHARE`, source.Project, source.snapshot != nil).Scan(&limit, &pollingCommissioned)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, errDestination
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if source.snapshot != nil {
+		var current bool
+		err := tx.QueryRow(ctx, `
+			SELECT true FROM hookstride_data.inbound_source_configs
+			WHERE id = $1 AND project_id = $2 AND config = $3
+			  AND expires_at > transaction_timestamp()
+			FOR SHARE`, source.ID, source.Project, source.snapshot).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, errDestination
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if source.activation != "" {
+		// Ownership may have changed between source lookup and delivery acceptance.
+		var current bool
+		err := tx.QueryRow(ctx, `
+			SELECT true FROM hookstride_data.managed_inbound_authority
+			WHERE project_id = $1 AND activation_id = $2
+			  AND prepared_allocation_id IS NULL AND expires_at > clock_timestamp()
+			FOR SHARE`, source.Project, source.activation).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, errDestination
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return limit, pollingCommissioned, nil
 }
 
 func writeInboundItems(ctx context.Context, tx pgx.Tx, source inboundSource, messages []inboundMessage, order []int, limit *int64) ([]inboundResult, error) {
@@ -216,16 +226,8 @@ func reserveInboundItem(ctx context.Context, tx pgx.Tx, source inboundSource, ms
 	err := tx.QueryRow(ctx, `INSERT INTO hookstride_data.inbound_receipts(project_id,source_id,external_id,fingerprint,routed)
  VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id::text`, source.Project, source.ID, msg.Key, msg.Fingerprint[:], result.Routed).Scan(&result.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var digest []byte
-		err = tx.QueryRow(ctx, `SELECT id::text,fingerprint,routed,COALESCE(CASE WHEN credit_hold_status='held_for_credits' AND credit_hold_expires_at<=clock_timestamp() THEN 'expired_for_credits' ELSE credit_hold_status END,''),credit_hold_expires_at FROM hookstride_data.inbound_receipts WHERE project_id=$1 AND source_id=$2 AND external_id=$3`, source.Project, source.ID, msg.Key).Scan(&result.ID, &digest, &result.Routed, &result.Status, &result.CreditHoldExpiresAt)
-		if err != nil {
-			return result, nil, err
-		}
-		if !bytes.Equal(digest, msg.Fingerprint[:]) {
-			return result, nil, errConflict
-		}
-		result.Duplicate = true
-		return result, nil, nil
+		result, err = readInboundItem(ctx, tx, source, msg)
+		return result, nil, err
 	}
 	if err != nil {
 		return result, nil, err
@@ -249,4 +251,19 @@ func reserveInboundItem(ctx context.Context, tx pgx.Tx, source inboundSource, ms
 		return result, items, nil
 	}
 	return result, nil, nil
+}
+
+func readInboundItem(ctx context.Context, tx pgx.Tx, source inboundSource, msg inboundMessage) (inboundResult, error) {
+	var result inboundResult
+	result.Type = msg.Type
+	var digest []byte
+	err := tx.QueryRow(ctx, "SELECT id::text,fingerprint,routed,COALESCE(CASE WHEN credit_hold_status='held_for_credits' AND credit_hold_expires_at<=clock_timestamp() THEN 'expired_for_credits' ELSE credit_hold_status END,''),credit_hold_expires_at FROM hookstride_data.inbound_receipts WHERE project_id=$1 AND source_id=$2 AND external_id=$3", source.Project, source.ID, msg.Key).Scan(&result.ID, &digest, &result.Routed, &result.Status, &result.CreditHoldExpiresAt)
+	if err != nil {
+		return result, err
+	}
+	if !bytes.Equal(digest, msg.Fingerprint[:]) {
+		return result, errConflict
+	}
+	result.Duplicate = true
+	return result, nil
 }

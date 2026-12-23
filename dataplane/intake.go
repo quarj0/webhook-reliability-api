@@ -66,7 +66,8 @@ func decodeOne(d *json.Decoder, dst any) error {
 
 func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byte, input acceptance) ([]event, int) {
 	items, err := normalizeDeliveries(input.Deliveries)
-	if err != nil {
+	budgetDenied := errors.Is(err, errStoredPayloadBudget)
+	if err != nil && !budgetDenied {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, 0
 	}
@@ -79,6 +80,23 @@ func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byt
 			return nil, 0
 		}
 		input.Fingerprint = sha256.Sum256(raw)
+	}
+	if budgetDenied {
+		// Historical accepted retries still confirm their exact durable
+		// identity. This path can only read a receipt; new unsafe keys never
+		// create any reservation, charge, event, or delivery.
+		if lookup, ok := a.writes.(historicalOutboundReceiptReader); ok && input.Key != "" {
+			accepted, lookupErr := lookup.readHistoricalOutboundReceipt(r.Context(), digest, input)
+			if lookupErr == nil {
+				return accepted, http.StatusOK
+			}
+			if !errors.Is(lookupErr, errHistoricalReceiptMissing) {
+				writeStoreError(w, lookupErr)
+				return nil, 0
+			}
+		}
+		writeError(w, http.StatusBadRequest, errStoredPayloadBudget.Error())
+		return nil, 0
 	}
 	accepted, duplicate, err := a.writes.accept(r.Context(), digest, input)
 	if err != nil {
