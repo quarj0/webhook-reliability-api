@@ -119,3 +119,11 @@ not an accepted operating envelope.
 
 No held event can reserve a new ledger, generate a surprise payment, bypass a
 signed ingress verification, or reset capacity by creating another project.
+
+### Isolated admission pressure experiment
+
+The public API applies bounded per-credential authentication and canonical per-project local concurrency protection by default. This is overload protection, not a plan restriction or a fixed per-project billing/request rate. An independently configured shared rate/writer profile retains its existing behavior.
+
+`TestCreditHoldFundedIsolationLoad` is an opt-in, fresh disposable PostgreSQL laboratory fixture; it never targets a live URL. Set `HOOKSTRIDE_RUN_CREDIT_HOLD_PRESSURE=1`, `HOLD_PRESSURE_SKEW=1`, and `HOLD_PRESSURE_RECOVERY=1` and run only this test with the disposable loopback test database. For a comparison use a fresh database and `HOLD_PRESSURE_ADMISSION=unprotected`. The fixture measures all responses and accepted-response percentiles separately, records overload/retry status, checks every persisted hold and every funded debit/outbox against the acknowledgement counts, and checks recovery after pressure. No p99 promise is implied by a short local fixture.
+
+In an initial local run of 24 exhausted and 4 funded projects (48 funded requests/s) the unprotected profile accepted only 42/96 funded requests at 320 exhausted requests/s and 20/96 at 460/s; the protected local queue profile admitted 96/96 at both rates. All 24 exhausted projects could accept a fresh hold after the surge. These are fixture observations, not deployment capacity or production SLA claims.

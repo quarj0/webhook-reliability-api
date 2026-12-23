@@ -105,9 +105,9 @@ func main() {
 	if err != nil || !schemaReady {
 		log.Fatal("data-plane schema is unavailable")
 	}
-	admissionEnabled := os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" ||
-		os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1"
-	historyMax, authMax, err := admissionReaderBudget(os.Getenv("HOOKSTRIDE_GO_AUTH_POOL_MAX_CONNS"), admissionEnabled)
+	// Public project writes always have bounded, tenant-scoped admission.
+	// Pool splitting remains a deployment capacity choice, not a feature gate.
+	historyMax, authMax, err := admissionReaderBudget(os.Getenv("HOOKSTRIDE_GO_AUTH_POOL_MAX_CONNS"), true)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -172,24 +172,20 @@ func main() {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
 	}
 	intake := newGroupedIntake(postgresStore{writer})
-	var admission *projectAdmission
-	if admissionEnabled {
-		admission = newRuntimeAdmission(postgresStore{ingressReader}, os.Getenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT") == "1")
-		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
-			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
-			admission.enableBoundedLocalWait()
+	admission := newDefaultRuntimeAdmission(postgresStore{ingressReader})
+	if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
+		admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
+		if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
+			admission.rateRetryAfter = "1"
+		}
+		admission.rate = func(ctx context.Context, project string) (bool, error) {
 			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
-				admission.rateRetryAfter = "1"
+				return (postgresStore{writer}).takeProjectToken(ctx, project, 100*time.Millisecond, 60)
 			}
-			admission.rate = func(ctx context.Context, project string) (bool, error) {
-				if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
-					return (postgresStore{writer}).takeProjectToken(ctx, project, 100*time.Millisecond, 60)
-				}
-				return (postgresStore{writer}).takeProjectRequest(ctx, project, 600)
-			}
-			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" && os.Getenv("HOOKSTRIDE_GO_GROUPED_RATE") == "1" {
-				admission.rate = newGroupedProjectRate(postgresStore{writer}, 100*time.Millisecond, 60).take
-			}
+			return (postgresStore{writer}).takeProjectRequest(ctx, project, 600)
+		}
+		if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" && os.Getenv("HOOKSTRIDE_GO_GROUPED_RATE") == "1" {
+			admission.rate = newGroupedProjectRate(postgresStore{writer}, 100*time.Millisecond, 60).take
 		}
 	}
 	var previewAuthorization func(context.Context, [32]byte, string) error
