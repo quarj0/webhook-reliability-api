@@ -6,6 +6,7 @@ not from the receipt. This deliberately does not accept an R2 admission
 receipt or authorize schema changes, routing or Go ownership.
 """
 
+import hashlib
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -144,4 +145,9 @@ def verify_publication(
         "image": receipt["bridge_image"],
         "publication_job": job_id,
         "publication_revision": reviewed_revision,
+        "publication_workflow_id": workflow_id,
+        "publication_run": run_id,
+        "publication_attempt": attempt,
+        "publication_sha256": hashlib.sha256(data).hexdigest(),
+        "bridge_config_id": config,
     }
