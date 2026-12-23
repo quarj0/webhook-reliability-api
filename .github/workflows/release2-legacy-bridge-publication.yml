@@ -9,6 +9,10 @@ on:
         description: Type publish-release2-legacy-bridge-only
         required: true
         type: string
+      reviewed_revision:
+        description: Exact reviewed main commit SHA (not a branch or tag)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/main' && github.event.inputs.confirm == 'publish-release2-legacy-bridge-only'
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/main' && github.event.inputs.confirm == 'publish-release2-legacy-bridge-only' && github.event.inputs.reviewed_revision == github.sha
     permissions:
       contents: read
       packages: write
@@ -230,6 +234,19 @@ jobs:
           ref: 82e56c434267d9008e576482a492a88223f61c4a
           path: reviewed-verifier
           persist-credentials: false
+      - name: Verify existing private bridge package and reviewed revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_REVISION: ${{ inputs.reviewed_revision }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$REVIEWED_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$REVIEWED_REVISION" = "$GITHUB_SHA"
+          test "$(gh api repos/quarj0/webhook-reliability-api/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          # A missing or inaccessible package is a hard stop, not permission
+          # to create an unreviewed package or change its visibility.
+          gh api users/quarj0/packages/container/hookstride-production-django-legacy-bridge |
+            jq -e '.name == "hookstride-production-django-legacy-bridge" and .visibility == "private" and .repository.full_name == "quarj0/webhook-reliability-api"' >/dev/null
       - name: Publish isolated bridge and verify registry round trip
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/legacy-bridge-registry-auth
@@ -238,7 +255,7 @@ jobs:
           set -Eeuo pipefail
           [[ "$BRIDGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
           test "$(git -C reviewed-verifier rev-parse HEAD)" = "82e56c434267d9008e576482a492a88223f61c4a"
-          target="ghcr.io/quarj0/hookstride-release2-legacy-bridge:run-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}"
+          target="ghcr.io/quarj0/hookstride-production-django-legacy-bridge:run-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}"
           work=$(mktemp -d)
           trap 'rm -rf -- "$work"' EXIT
           docker image inspect "$BRIDGE_ID" > "$work/built.json"
@@ -253,6 +270,7 @@ jobs:
           docker image save -o "$work/base.tar" "$BASE"
           docker image save -o "$work/bridge.tar" "$bridge_ref"
           PYTHONPATH="$PWD/reviewed-verifier/scripts/ops" python3 -B -P - "$work" "$digest" "$bridge_ref" <<'PY'
+          import hashlib
           import json
           import os
           from pathlib import Path
@@ -293,6 +311,18 @@ jobs:
           )
           result.update({
               "bridge_image": bridge_ref,
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "publication_workflow": ".github/workflows/release2-legacy-bridge-publication.yml",
+              "historical_run": 49189382812,
+              "historical_attempt": 1,
+              "historical_job": 151323146947,
+              "historical_revision": os.environ["LEGACY"],
+              "historical_config_id": os.environ["REGISTRY_CONFIG"],
+              "historical_diff_ids_sha256": os.environ["SERVING_DIFF_IDS_SHA256"],
+              "overlay_sha256": {
+                  "apps/billing/refunds.py": "8bbbc438386a6b76b4a14aa8b22a732989224300ce61322d685105cb76aafff7",
+                  "apps/controlplane/templates/dashboard/billing.html": "f48bdd66341e725dd7fddb6290b9be30749ac9e465d83031f507321e66be3c77",
+              },
               "publication_run": int(os.environ["GITHUB_RUN_ID"]),
               "publication_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
               "publication_revision": os.environ["GITHUB_SHA"],
@@ -302,7 +332,15 @@ jobs:
           raw = json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n"
           Path(os.environ["RUNNER_TEMP"], "legacy-bridge-publication.json").write_text(raw)
           print(raw, end="")
+          print("Hookstride legacy bridge publication SHA256:", hashlib.sha256(raw.encode()).hexdigest())
           PY
+      - name: Recheck package privacy after publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api users/quarj0/packages/container/hookstride-production-django-legacy-bridge |
+            jq -e '.name == "hookstride-production-django-legacy-bridge" and .visibility == "private" and .repository.full_name == "quarj0/webhook-reliability-api"' >/dev/null
       - name: Preserve publication evidence (not an admission receipt)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
