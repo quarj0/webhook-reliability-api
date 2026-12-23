@@ -108,9 +108,8 @@ class PublicationReaderTests(unittest.TestCase):
         self.client.metadata.side_effect = [
             self.run, self.jobs, self.artifacts, {"id": 999},
         ]
-        with patch.object(reader, "verify_publication"):
-            with self.assertRaises(ValueError):
-                self.retrieve()
+        with patch.object(reader, "verify_publication"), self.assertRaises(ValueError):
+            self.retrieve()
 
 
 if __name__ == "__main__":
