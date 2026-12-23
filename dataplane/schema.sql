@@ -1,5 +1,96 @@
 CREATE SCHEMA IF NOT EXISTS hookstride_data;
 
+
+-- Bound the actual JSONB text size without serializing containers. Numeric
+-- values are expanded only one scalar at a time (PostgreSQL numeric itself
+-- has finite precision/scale). Match the intake nesting and per-value
+-- materialization budget. NULL is explicit "not safe to materialize".
+-- Pure invoker helpers read no tables and confer no additional authority.
+CREATE OR REPLACE FUNCTION hookstride_data.bounded_payload_text_size(
+    input jsonb, max_bytes integer, depth integer DEFAULT 0
+) RETURNS integer
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE SET search_path TO pg_catalog AS $function$
+DECLARE
+    kind text;
+    key_name text;
+    child jsonb;
+    total integer := 2;
+    size integer;
+    first_item boolean := true;
+BEGIN
+    IF max_bytes < 0 OR max_bytes > 1048576 OR depth < 0 OR depth > 128 THEN
+        RETURN NULL;
+    END IF;
+    -- The empty JSONB path detoasts without textual numeric expansion.
+    -- Bound non-API/direct imports too, including compressed giant strings.
+    IF depth=0 AND pg_column_size(input #> '{}'::text[]) > 4194304 THEN
+        RETURN NULL;
+    END IF;
+    kind := jsonb_typeof(input);
+    IF kind = 'array' THEN
+        IF total > max_bytes THEN RETURN NULL; END IF;
+        FOR child IN SELECT a.value FROM jsonb_array_elements(input) a(value) LOOP
+            IF NOT first_item THEN total := total + 2; END IF;
+            first_item := false;
+            IF depth>=128 OR total>max_bytes THEN RETURN NULL; END IF;
+            IF jsonb_typeof(child) IN ('array','object') THEN
+                size := hookstride_data.bounded_payload_text_size(child, max_bytes-total, depth+1);
+                IF size IS NULL THEN RETURN NULL; END IF;
+            ELSE
+                IF jsonb_typeof(child)='string' AND octet_length(child #>> '{}'::text[])>max_bytes-total
+                THEN RETURN NULL; END IF;
+                size := octet_length(child::text);
+            END IF;
+            total := total + size;
+            IF total>max_bytes THEN RETURN NULL; END IF;
+        END LOOP;
+    ELSIF kind = 'object' THEN
+        IF total > max_bytes THEN RETURN NULL; END IF;
+        FOR key_name, child IN SELECT a.key, a.value FROM jsonb_each(input) a LOOP
+            IF NOT first_item THEN total := total + 2; END IF;
+            first_item := false;
+            IF octet_length(key_name)>max_bytes-total THEN RETURN NULL; END IF;
+            total := total + octet_length(to_jsonb(key_name)::text) + 2;
+            IF depth>=128 OR total>max_bytes THEN RETURN NULL; END IF;
+            IF jsonb_typeof(child) IN ('array','object') THEN
+                size := hookstride_data.bounded_payload_text_size(child, max_bytes-total, depth+1);
+                IF size IS NULL THEN RETURN NULL; END IF;
+            ELSE
+                IF jsonb_typeof(child)='string' AND octet_length(child #>> '{}'::text[])>max_bytes-total
+                THEN RETURN NULL; END IF;
+                size := octet_length(child::text);
+            END IF;
+            total := total + size;
+            IF total>max_bytes THEN RETURN NULL; END IF;
+        END LOOP;
+    ELSE
+        IF kind='string' AND octet_length(input #>> '{}'::text[])>max_bytes
+        THEN RETURN NULL; END IF;
+        total := octet_length(input::text);
+    END IF;
+    IF total > max_bytes THEN RETURN NULL; END IF;
+    RETURN total;
+END;
+$function$;
+
+-- Preserve the ordered polling frontier: an unavailable first item is an
+-- explicit conflict, never a fabricated null, cursor advance or lease.
+CREATE OR REPLACE FUNCTION hookstride_data.polling_payload_text_size(
+    input jsonb, required boolean
+) RETURNS integer
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE SET search_path TO pg_catalog AS $function$
+DECLARE
+    size integer;
+BEGIN
+    size := hookstride_data.bounded_payload_text_size(input,1048576);
+    IF size IS NULL AND required THEN
+        RAISE EXCEPTION USING ERRCODE='HSP07',MESSAGE='stored polling payload unavailable';
+    END IF;
+    RETURN size;
+END;
+$function$;
+
+
 CREATE TABLE IF NOT EXISTS hookstride_data.projects (
     id uuid PRIMARY KEY,
     active boolean NOT NULL DEFAULT true,

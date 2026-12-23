@@ -115,27 +115,39 @@ func readExportDetails(ctx context.Context, tx pgx.Tx, digest [32]byte, summarie
 	for i, item := range identifiers {
 		ids[i] = item.ID
 	}
-	rows, err := tx.Query(ctx, eventDetailSQL+`
-SELECT record FROM detail ORDER BY created_at DESC, id DESC;`, digest[:], ids, projectKey)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var record json.RawMessage
-		if err := rows.Scan(&record); err != nil {
+	// Do not pre-adjudicate every potentially large history payload when the
+	// caller can use only a bounded export. The page order is already stable
+	// in this repeatable-read transaction.
+	const detailBatch = 4
+	for start := 0; start < len(ids); start += detailBatch {
+		end := min(start+detailBatch, len(ids))
+		rows, err := tx.Query(ctx, eventDetailSQL+`
+SELECT record FROM detail ORDER BY created_at DESC, id DESC;`, digest[:], ids[start:end], projectKey)
+		if err != nil {
 			return err
 		}
-		more, err := appendExportRecord(result, budget, record)
-		if err != nil || !more {
+		count := 0
+		for rows.Next() {
+			var record json.RawMessage
+			if err := rows.Scan(&record); err != nil {
+				rows.Close()
+				return err
+			}
+			count++
+			more, err := appendExportRecord(result, budget, record)
+			if err != nil || !more {
+				rows.Close()
+				return err
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
 			return err
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(result.Results) != len(ids) {
-		return errors.New("export records no longer authorized")
+		if count != end-start {
+			return errors.New("export records no longer authorized")
+		}
 	}
 	return nil
 }

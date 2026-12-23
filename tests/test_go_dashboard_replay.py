@@ -83,6 +83,17 @@ class GoDashboardReplayTests(TestCase):
             httpx.Client(transport=httpx.MockTransport(self.bridge)),
         )
 
+    def test_historical_payload_replay_conflict_is_not_reported_as_uncertain(self):
+        self.response_status = 409
+        self.response_item = {"code": "STORED_PAYLOAD_UNAVAILABLE"}
+        with self.bridge_client():
+            result = self.client.post(
+                self.single, {"request_id": self.request_id}, format="json",
+            )
+        self.assertEqual(result.status_code, 409, result.data)
+        self.assertEqual(result.data["code"], "STORED_PAYLOAD_UNAVAILABLE")
+        self.assertFalse(Event.objects.filter(endpoint__project=self.project).exists())
+
     def test_free_manual_replay_charges_only_go_and_reuses_receipt(self):
         with self.bridge_client():
             caps = self.client.get(self.bulk)

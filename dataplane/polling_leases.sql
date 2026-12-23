@@ -61,12 +61,16 @@ BEGIN
           AND (l.position IS NULL OR (l.acknowledged_at IS NULL AND
               (l.expires_at<=clock_timestamp() OR l.lease_epoch<>current_epoch)))
         ORDER BY i.position LIMIT batch_limit
+    ), ordered AS MATERIALIZED (
+        SELECT c.*,row_number() OVER(ORDER BY c.position) rn FROM candidates c
+    ), sized AS MATERIALIZED (
+        SELECT o.*,COALESCE(hookstride_data.polling_payload_text_size(o.payload,o.rn=1),max_bytes+1) AS payload_bytes
+        FROM ordered o
     ), bounded AS (
-        SELECT c.*,row_number() OVER(ORDER BY c.position) rn,
-            sum(octet_length(c.payload::text)::bigint+
-                octet_length(to_json(c.event_type)::text)+384)
-                OVER(ORDER BY c.position) bytes
-        FROM candidates c
+        SELECT s.*,sum(s.payload_bytes::bigint+
+                octet_length(to_json(s.event_type)::text)+384)
+                OVER(ORDER BY s.position) bytes
+        FROM sized s
     ), claimed AS (
         INSERT INTO hookstride_data.polling_group_leases AS l(
             project_id,destination_id,consumer_id,position,lease_id,lease_epoch,

@@ -27,6 +27,7 @@ type deliveryJob struct {
 	payloadContractSnapshot json.RawMessage
 	eventType               string
 	payload                 json.RawMessage
+	storedPayloadBlocked    bool
 	createdAt               time.Time
 	lease                   string
 	attempt                 int
@@ -106,7 +107,9 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 		)
 		UPDATE hookstride_data.events e SET status = 'delivering'
 		FROM claimed c WHERE e.id = c.event_id
-		RETURNING e.id::text, e.destination_id::text, c.config, e.event_type, e.payload, e.created_at, c.lease_token::text,
+		RETURNING e.id::text, e.destination_id::text, c.config, e.event_type,
+                      CASE WHEN hookstride_data.bounded_payload_text_size(e.payload,1048576) IS NOT NULL
+                           THEN e.payload END,e.created_at, c.lease_token::text,
 		          c.completed_attempts + 1,
 		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - e.created_at)) * 1000))::bigint,
 		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - c.due_at)) * 1000))::bigint,
@@ -123,5 +126,6 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 	if err != nil {
 		return nil, err
 	}
+	job.storedPayloadBlocked = job.payload == nil
 	return &job, nil
 }

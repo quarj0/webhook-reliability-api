@@ -166,6 +166,12 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 
 func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started time.Time) (deliveryResult, error) {
 	var result deliveryResult
+	if job.storedPayloadBlocked {
+		// A previously accepted oversized payload stays intact in storage.
+		// Record the existing terminal preparation-failure outcome, not an
+		// HTTP response or a truncated/altered delivery.
+		return deliveryResult{outcome: "failed", failureType: "stored_payload_budget"}, nil
+	}
 	if len(job.autoReplayPolicy) != 0 && w.commissioned && !w.commissionedReplay {
 		return deliveryResult{outcome: "failed", failureType: "auto_replay_unavailable"}, nil
 	}
