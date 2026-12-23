@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,6 +38,7 @@ type offeredResult struct {
 	ms          float64
 	queueMS     float64
 	requestMS   float64
+	serverMS    float64
 }
 
 // Fixed offered rate, independent of completion time. A full load-generator
@@ -165,7 +169,7 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 	store := &openLoopStore{ingressStore: newGroupedIntake(postgresStore{writer})}
 	store.observe(admission)
 	defer store.report(t, reader, writer)
-	server := httptest.NewServer(api{writes: store, reads: postgresStore{reader}, admission: admission}.routes())
+	server := httptest.NewServer(api{publicV2API: true, writes: store, reads: postgresStore{reader}, admission: admission}.routes())
 	defer server.Close()
 	client := server.Client()
 	client.Timeout = 6 * time.Second
@@ -186,7 +190,7 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 				dequeued := time.Now()
 				tenant := tenants[item.tenant]
 				body := fmt.Appendf(nil, `{"endpoint":%q,"event_type":"fixture.open_loop","payload":{"n":%d}}`, tenant.endpoints[0], item.number)
-				req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/v1/events/", bytes.NewReader(body))
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/v2/events/", bytes.NewReader(body))
 				if err != nil {
 					t.Error(err)
 					continue
@@ -209,10 +213,13 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 						result.failureKind = openLoopFailureKind(readErr)
 					} else if resp.StatusCode == 201 {
 						var accepted event
-						if json.Unmarshal(raw, &accepted) != nil || accepted.ID == "" {
+						_, rawTiming, found := strings.Cut(resp.Header.Get("Server-Timing"), "hookstride_intake;dur=")
+						ms, timingErr := strconv.ParseFloat(rawTiming, 64)
+						if json.Unmarshal(raw, &accepted) != nil || accepted.ID == "" || !found || timingErr != nil || ms < 0 || math.IsNaN(ms) || math.IsInf(ms, 0) {
 							result.code = "invalid_acknowledgement"
 						} else {
 							result.eventID = accepted.ID
+							result.serverMS = ms
 						}
 					} else if resp.StatusCode == 429 || resp.StatusCode == 503 {
 						if resp.Header.Get("Retry-After") == "" {
@@ -277,8 +284,8 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 	busyMu.Unlock()
 	close(results)
 	type stats struct {
-		accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int
-		latencies, queueLatencies, requestLatencies                                []float64
+		accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors       int
+		latencies, queueLatencies, requestLatencies, serverLatencies, rejectionLatencies []float64
 	}
 	totals := make([]stats, len(tenants))
 	outcomes := make([]map[string]offeredResult, len(tenants))
@@ -305,8 +312,10 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 		case r.status == 201:
 			s.accepted++
 			s.latencies = append(s.latencies, r.ms)
+			s.serverLatencies = append(s.serverLatencies, r.serverMS)
 		case r.status == 429:
 			s.throttled++
+			s.rejectionLatencies = append(s.rejectionLatencies, r.ms)
 			switch r.rejection {
 			case "PROJECT_RATE_LIMIT":
 				s.rateLimited++
@@ -315,6 +324,7 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 			}
 		case r.status == 503:
 			s.busy++
+			s.rejectionLatencies = append(s.rejectionLatencies, r.ms)
 		default:
 			s.errors++
 			t.Logf("unexpected HTTP outcome project=%d offer=%d status=%d latency_ms=%.2f", r.tenant, r.number, r.status, r.ms)
@@ -391,7 +401,16 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 		if len(s.queueLatencies) > 0 {
 			slices.Sort(s.queueLatencies)
 			slices.Sort(s.requestLatencies)
-			t.Logf("project=%d submitted=%d generator_queue_ms p50=%.2f p99=%.2f request_execution_ms p50=%.2f p99=%.2f", i, len(s.queueLatencies), loadPercentile(s.queueLatencies, .5), loadPercentile(s.queueLatencies, .99), loadPercentile(s.requestLatencies, .5), loadPercentile(s.requestLatencies, .99))
+			t.Logf("project=%d submitted=%d generator_queue_ms p50=%.2f p95=%.2f p99=%.2f request_execution_ms p50=%.2f p95=%.2f p99=%.2f", i, len(s.queueLatencies), loadPercentile(s.queueLatencies, .5), loadPercentile(s.queueLatencies, .95), loadPercentile(s.queueLatencies, .99), loadPercentile(s.requestLatencies, .5), loadPercentile(s.requestLatencies, .95), loadPercentile(s.requestLatencies, .99))
+		}
+		for _, category := range []struct {
+			name    string
+			samples []float64
+		}{{"accepted-server-ingestion", s.serverLatencies}, {"rejected-scheduled-to-response", s.rejectionLatencies}} {
+			if len(category.samples) > 0 {
+				slices.Sort(category.samples)
+				t.Logf("project=%d %s n=%d p50=%.2fms p95=%.2fms p99=%.2fms", i, category.name, len(category.samples), loadPercentile(category.samples, .5), loadPercentile(category.samples, .95), loadPercentile(category.samples, .99))
+			}
 		}
 		if len(s.latencies) > 0 {
 			slices.Sort(s.latencies)

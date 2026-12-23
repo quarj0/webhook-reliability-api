@@ -90,7 +90,7 @@ case "$mode" in
     load_status=0
     tests=(TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark)
     if [[ "$mode" == go-delivery-load ]]; then
-      tests=(TestDeliveryWakeupAfterCommit TestDeliveryLatencyUnderConcurrentIntake)
+      tests=(TestDeliveryWakeupAfterCommit TestDeliveryLatencyUnderConcurrentIntake TestV2MixedAcceptanceDelivery)
     fi
     if [[ "$mode" == go-reliability-test || "$mode" == go-ci-reliability ]]; then
       docker -H "$DOCKER_HOST" cp "$base/hookstride-soak" "$go_load_db:/tmp/hookstride-soak"
@@ -166,7 +166,7 @@ case "$mode" in
     fi
     for test_name in "${tests[@]}"; do
       docker -H "$DOCKER_HOST" exec \
-        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL -e HOOKSTRIDE_INTAKE_LOAD=1 -e HOOKSTRIDE_DELIVERY_LOAD=1 \
+        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL -e HOOKSTRIDE_INTAKE_LOAD=1 -e HOOKSTRIDE_DELIVERY_LOAD=1 -e HOOKSTRIDE_MIXED_LOAD=1 \
         "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run "^$test_name$" \
         -test.timeout=8m -test.v || load_status=1
     done
