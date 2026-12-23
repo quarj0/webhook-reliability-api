@@ -275,6 +275,9 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 }
 
 func routeInboundMessage(src inboundSource, msg inboundMessage, data map[string]json.RawMessage) (inboundMessage, error) {
+	if _, err := storedRawJSONBytes(msg.Body); err != nil {
+		return msg, err
+	}
 	if len(msg.Type) == 0 || len(msg.Type) > 160 || strings.ContainsFunc(msg.Type, func(r rune) bool { return r < 32 || r > 126 }) {
 		return msg, errors.New("invalid event type")
 	}
