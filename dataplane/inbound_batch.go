@@ -37,8 +37,12 @@ func parseInboundBatch(src inboundSource, body []byte) ([]inboundMessage, error)
 	if !utf8.Valid(body) {
 		return nil, invalid
 	}
+	var budgetErr error
 	if _, err := storedRawJSONBytes(body); err != nil {
-		return nil, err
+		if !errors.Is(err, errStoredPayloadBudget) {
+			return nil, err
+		}
+		budgetErr = err
 	}
 	var events []json.RawMessage
 	switch src.Provider {
@@ -110,12 +114,22 @@ func parseInboundBatch(src inboundSource, body []byte) ([]inboundMessage, error)
 		}
 		msg, err = routeInboundMessage(src, msg, fields)
 		if err != nil {
-			return nil, err
+			if !errors.Is(err, errStoredPayloadBudget) {
+				return nil, err
+			}
+			budgetErr = err
 		}
 		messages = append(messages, msg)
 	}
-	if err := validateStoredInboundWork(messages); err != nil {
-		return nil, err
+	if budgetErr == nil {
+		if err := validateStoredInboundWork(messages); err != nil {
+			if !errors.Is(err, errStoredPayloadBudget) {
+				return nil, err
+			}
+			budgetErr = err
+		}
 	}
-	return messages, nil
+	// Even if admission is denied, all canonical signed identities are
+	// present for an all-or-nothing historical duplicate confirmation.
+	return messages, budgetErr
 }

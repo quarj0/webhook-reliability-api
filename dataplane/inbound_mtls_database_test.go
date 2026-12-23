@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -107,9 +108,9 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
 		t.Cleanup(tr.CloseIdleConnections)
 		return &http.Client{Transport: tr, Timeout: 3 * time.Second}
 	}
-	send := func(client *http.Client, path, rawToken, endpoint, idem string, status int) {
+	sendPayload := func(client *http.Client, path, rawToken, endpoint, idem, payload string, status int) []byte {
 		t.Helper()
-		body := fmt.Sprintf("{\"endpoint\":%q,\"event_type\":\"mtls.fixture\",\"payload\":{}}", endpoint)
+		body := fmt.Sprintf("{\"endpoint\":%q,\"event_type\":\"mtls.fixture\",\"payload\":%s}", endpoint, payload)
 		req, err := http.NewRequest(http.MethodPost, server.URL+path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
@@ -124,16 +125,20 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
 				resp.Body.Close()
 				t.Fatal("missing client certificate accepted")
 			}
-			return
+			return nil
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode != status {
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			t.Fatalf("got %d want %d: %s", resp.StatusCode, status, b)
 		}
+		return b
+	}
+	send := func(client *http.Client, path, rawToken, endpoint, idem string, status int) {
+		sendPayload(client, path, rawToken, endpoint, idem, "{}", status)
 	}
 	valid := newClient(clientPair)
 	const path = "/api/v2/events/"
@@ -144,14 +149,39 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
 	send(valid, "/api/v2/events/export/", token, tenant.endpoints[0], "read", 404)
 	send(valid, path, token, tenant.endpoints[0], "allowed", 201)
 	send(valid, path, token, tenant.endpoints[0], "allowed", 200)
+	// Simulate a formerly accepted over-budget payload under the bound
+	// internal write scope. The exact historical receipt is available only
+	// to the live authenticated certificate and cannot disclose a payload.
+	over := numericExpansionFixture(9)
+	items, normalizeErr := normalizeDeliveries([]delivery{{tenant.endpoints[0], "mtls.fixture", json.RawMessage(over)}})
+	if !errors.Is(normalizeErr, errStoredPayloadBudget) {
+		t.Fatal(normalizeErr)
+	}
+	canonical, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, err := store.accept(ctx, internal, acceptance{
+		Scope: tenant.endpoints[0], Key: "old-budget", Deliveries: items, WithDetail: true, Fingerprint: sha256.Sum256(canonical),
+	})
+	if err != nil || len(history) != 1 {
+		t.Fatalf("historical fixture: %v", err)
+	}
+	sendPayload(newClient(otherPair), path, token, tenant.endpoints[0], "old-budget", over, 401)
+	prior := sendPayload(valid, path, token, tenant.endpoints[0], "old-budget", over, 200)
+	if !strings.Contains(string(prior), history[0].ID) || strings.Contains(string(prior), `"payload"`) {
+		t.Fatalf("bound receipt missing or disclosed payload: %s", prior)
+	}
+	sendPayload(valid, path, token, tenant.endpoints[0], "new-budget", over, 400)
 	// Same TLS client with existing reusable connection must revalidate each request.
 	mustExec("UPDATE hookstride_data.inbound_mtls_keys SET revoked_at=now() WHERE external_digest=$1", external[:])
 	send(valid, path, token, tenant.endpoints[0], "revoked", 401)
+	sendPayload(valid, path, token, tenant.endpoints[0], "old-budget", over, 401)
 	var events, outbox, used int
 	if err := pool.QueryRow(ctx, `SELECT
         (SELECT count(*) FROM hookstride_data.events WHERE project_id IN($1::uuid,$2::uuid)),
         (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project IN($1::uuid,$2::uuid)),
-        (SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$3::uuid)`, tenant.project, foreign.project, workspace).Scan(&events, &outbox, &used); err != nil || events != 1 || outbox != 1 || used != 1 {
+        (SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$3::uuid)`, tenant.project, foreign.project, workspace).Scan(&events, &outbox, &used); err != nil || events != 2 || outbox != 2 || used != 2 {
 		t.Fatalf("denies or duplicate mutated durable accounting: %d/%d/%d %v", events, outbox, used, err)
 	}
 }

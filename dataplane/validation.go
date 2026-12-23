@@ -16,6 +16,7 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-
 
 func normalizeDeliveries(items []delivery) ([]delivery, error) {
 	seen := make(map[string]struct{}, len(items))
+	var budgetErr error
 	for i := range items {
 		item := &items[i]
 		if !uuidPattern.MatchString(item.Endpoint) {
@@ -32,12 +33,15 @@ func normalizeDeliveries(items []delivery) ([]delivery, error) {
 		}
 		payload, err := canonicalPayload(item.Payload)
 		if err != nil {
-			return nil, err
+			if !errors.Is(err, errStoredPayloadBudget) {
+				return nil, err
+			}
+			budgetErr = err
 		}
 		item.Payload = payload
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Endpoint < items[j].Endpoint })
-	return items, nil
+	return items, budgetErr
 }
 
 func canonicalPayload(raw json.RawMessage) (json.RawMessage, error) {
@@ -61,7 +65,9 @@ func canonicalPayload(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, errors.New("payload is too large")
 	}
 	if _, err := storedJSONBytes(value, len(data)); err != nil {
-		return nil, err
+		// Keep only compact canonical bytes for an exact, read-only lookup
+		// of a pre-budget receipt. Error callers must never admit these.
+		return data, err
 	}
 	return data, nil
 }
