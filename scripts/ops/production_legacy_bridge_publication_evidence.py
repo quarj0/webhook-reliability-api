@@ -77,7 +77,9 @@ def verify_publication(
         type(job_id) is int and job_id > 0
         and _matches(job, run_id=run_id, run_attempt=attempt, head_sha=reviewed_revision,
                      status="completed", conclusion="success")
-        and job.get("check_run_url") == f"https://api.github.com/repos/{REPOSITORY}/check-runs/{job_id}",
+        and job.get("check_run_url") == (
+            f"https://api.github.com/repos/{REPOSITORY}/check-runs/{job_id}"
+        ),
         "Publication job does not match the exact attempt.",
     )
     steps = job.get("steps")
