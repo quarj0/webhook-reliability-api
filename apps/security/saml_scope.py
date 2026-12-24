@@ -20,6 +20,8 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-billing-commercial-entitlements",
         "control-billing-flex-checkout",
         "control-billing-overview",
+        "control-billing-pricing-preview",
+        "control-billing-pricing-preview-verify",
         "control-billing-renewal",
         "control-billing-usd-checkout",
         "control-billing-usd-quote",
