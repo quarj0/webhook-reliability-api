@@ -19,6 +19,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
+from apps.billing.enterprise_contracts import active_enterprise_contract
+from apps.billing.workspace_entitlements import effective_resource_plan
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
@@ -47,6 +49,8 @@ TOKEN = re.compile(r"whpor_[A-Za-z0-9_-]{43}")
 EVENT_TYPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
 ROLE = AccountMembership.Role
 MAX_PAGE = 50
+STANDARD_BRAND_NAME = "Hookstride"
+STANDARD_ACCENT_COLOR = "#4f46e5"
 
 
 def origin(value):
@@ -251,10 +255,24 @@ def merchant(request, project_id):
     return project, token
 
 
-def config_data(config):
+def white_label_available(project):
+    """Use actual workspace purchase/contract authority, never a rollout flag or quote."""
+    return effective_resource_plan(project.account_id) in ("flex", "team") or (
+        active_enterprise_contract(project.account_id) is not None
+    )
+
+
+def branding_data(config, paid):
     return {
-        "brand_name": config.brand_name,
-        "accent_color": config.accent_color,
+        "brand_name": config.brand_name if paid else STANDARD_BRAND_NAME,
+        "accent_color": config.accent_color if paid else STANDARD_ACCENT_COLOR,
+        "white_label_available": paid,
+    }
+
+
+def config_data(config, paid):
+    return {
+        **branding_data(config, paid),
         "origins": config.origins,
         "event_types": config.event_types,
     }
@@ -313,7 +331,7 @@ class ConfigView(MerchantView):
     def get(self, request, project_id):
         project, _ = merchant(request, project_id)
         config = get_object_or_404(PortalConfig, project=project)
-        return Response(config_data(config))
+        return Response(config_data(config, white_label_available(project)))
 
     @extend_schema(request=PortalConfigInput, responses=dict)
     @transaction.atomic
@@ -321,9 +339,36 @@ class ConfigView(MerchantView):
         project, token = merchant(request, project_id)
         data = PortalConfigInput(data=request.data)
         data.is_valid(raise_exception=True)
-        config, _ = PortalConfig.objects.update_or_create(
-            project=project, defaults=data.validated_data
-        )
+        values = data.validated_data
+        paid = white_label_available(project)
+        if not paid and (
+            values["brand_name"] != STANDARD_BRAND_NAME
+            or values["accent_color"].lower() != STANDARD_ACCENT_COLOR
+        ):
+            raise PermissionDenied(
+                {
+                    "detail": "White-label branding requires an active paid plan.",
+                    "code": "PLAN_FEATURE_REQUIRED",
+                    "feature": "white_label_portal",
+                },
+            )
+        if paid:
+            config, _ = PortalConfig.objects.update_or_create(project=project, defaults=values)
+        else:
+            # A downgrade never deletes purchased branding configuration. Free
+            # portals render standard branding; edits to origins/types still work.
+            config, created = PortalConfig.objects.select_for_update().get_or_create(
+                project=project,
+                defaults={
+                    **values,
+                    "brand_name": STANDARD_BRAND_NAME,
+                    "accent_color": STANDARD_ACCENT_COLOR,
+                },
+            )
+            if not created:
+                config.origins = values["origins"]
+                config.event_types = values["event_types"]
+                config.save(update_fields=["origins", "event_types"])
         # Removed origins and types must not silently resurrect on later re-add.
         PortalSession.objects.filter(binding__config=config, revoked_at__isnull=True).exclude(
             origin__in=config.origins
@@ -593,14 +638,13 @@ class PortalSessionView(PortalView):
     @extend_schema(responses=dict)
     @transaction.atomic
     def get(self, request):
-        _, binding, _, session, _ = authenticate(request)
+        project, binding, _, session, _ = authenticate(request)
         return Response(
             {
                 "id": str(session.pk),
                 "expires_at": session.expires_at,
                 "scopes": session.scopes,
-                "brand_name": binding.config.brand_name,
-                "accent_color": binding.config.accent_color,
+                **branding_data(binding.config, white_label_available(project)),
             }
         )
 

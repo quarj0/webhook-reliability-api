@@ -1,7 +1,8 @@
 # Customer portal backend v2 (draft)
 
-This API is an opt-in **merchant security configuration**, not a new plan,
-price, workspace allowlist or release switch. Production HTTP destinations
+This API provides merchant security configuration and server-enforced
+plan-based white-label branding, not new prices, a workspace allowlist or a
+release switch. Production HTTP destinations
 retain their existing project quota, signing, reachability and delivery rules.
 No frontend code or live customer state is included.
 
@@ -13,8 +14,14 @@ MFA and workspace SAML scope. Paths are rooted at
 
 - `PUT portal/config/`: exact HTTPS embedding origins (one to ten), plain
   brand name, six-digit accent color, and up to 100 explicit event types.
-  No remote image fetching, arbitrary HTML/CSS, wildcard origins or DNS
-  ownership claims. Removing origins revokes their existing sessions;
+  Brand customization requires an active Flex/Team purchase or an actual
+  approved current Custom/Enterprise contract, independent of legacy global
+  entitlement rollout settings. Free retains the standard Hookstride
+  brand and indigo accent (#4f46e5); a new custom-brand write returns
+  403 PLAN_FEATURE_REQUIRED / white_label_portal. A dormant paid brand is
+  retained on downgrade: standard branding edits still allow origin/type
+  changes but never overwrite dormant branding. No remote image fetching,
+  arbitrary HTML/CSS, wildcard origins or DNS ownership claims. Removing origins revokes their existing sessions;
   removing event types removes matching subscriptions.
 - `POST portal/bindings/`: immutable exclusive assignment of an existing
   **dedicated** HTTP destination to an opaque merchant customer reference.
@@ -51,7 +58,12 @@ project, binding, HTTP destination, origin, grant expiry and scope.
 Tokens are not renewable by a customer. Explicit revocation and removed
 origins never resurrect grants.
 
-- `GET session/`: brand name, accent, expiry and granted scopes.
+- `GET session/`: current effective brand name, accent, white_label_available,
+  expiry and granted scopes. Every session read re-resolves actual current
+  workspace eligibility under its project lock; stale grants, quotes, other
+  workspaces, cancelled purchases and expired agreements cannot yield
+  premium branding. Existing customer credentials still have their original
+  ordinary scoped capabilities on a downgrade.
 - `GET destination/` (`destinations:read`): safe URL projection and selected/
   approved event types; no URL credential, signing secret or receiver auth.
 - `PATCH destination/` (`destinations:write`): approved receiver origins
@@ -85,8 +97,9 @@ are bounded by address and verified binding, with stricter writes. The
 merchant's existing workspace audit records issuance, revocation, config,
 subscription changes, destination update, replay and accepted test;
 the issuing actor is explicitly tied to the session and no raw token,
-receiver URL or payload is logged. No new commercial entitlement is
-introduced. Future customer-owned custom domains, logos or automatic
+receiver URL or payload is logged. Paid branding entitlement uses the existing purchase/contract
+authority; it cannot create or change a commercial purchase, invoice, plan
+price, quota, customer grant or payment. Future customer-owned custom domains, logos or automatic
 publisher fanout require a separately approved product/security contract.
 
 Before deployment, review actual Go integration with the exact Studio

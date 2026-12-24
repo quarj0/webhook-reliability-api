@@ -7,9 +7,11 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
-from apps.customer_portal.models import PortalBinding, PortalSession
+from apps.billing.models import WorkspaceEnterpriseContract
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
+from apps.customer_portal.models import PortalBinding, PortalConfig, PortalSession
 from apps.webhooks.models import Account, Endpoint, Event, Project
+from tests.enterprise_fixtures import enterprise_contract
 
 
 @override_settings(DASHBOARD_OPTIONAL_MFA=True)
@@ -17,6 +19,13 @@ class PortalTests(TestCase):
     def setUp(self):
         self.account = Account.objects.create(name="Merchant", slug="merchant")
         self.project = Project.objects.create(account=self.account, name="Portal", slug="portal")
+        self.paid = ProjectSubscription.objects.create(
+            project=self.project,
+            provider=ProjectSubscription.Provider.DIRECT,
+            plan_code="flex",
+            status=ProjectSubscription.Status.ACTIVE,
+            metadata={"flex_credits": 5000},
+        )
         self.actor = get_user_model().objects.create_user(username="merchant")
         UserMFA.objects.create(user=self.actor, enrollment_deferred=True)
         self.member = AccountMembership.objects.create(
@@ -378,3 +387,101 @@ class PortalTests(TestCase):
         self.assertEqual(
             customer_b.get(self.portal + "destination/").data["event_types"], ["invoice.paid"]
         )
+
+    def test_paid_branding_downgrade_and_repurchase_preserve_existing_state(self):
+        path = self.base + "portal/config/"
+        session_path = self.portal + "session/"
+        original = self.customer.get(session_path)
+        self.assertEqual(original.data["brand_name"], "Merchant")
+        self.assertTrue(original.data["white_label_available"])
+        self.paid.status = ProjectSubscription.Status.CANCELLED
+        self.paid.save(update_fields=["status"])
+        with self.settings(HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False):
+            for result in (self.merchant.get(path), self.customer.get(session_path)):
+                self.assertEqual(result.status_code, 200, result.data)
+                self.assertEqual(result.data["brand_name"], "Hookstride")
+                self.assertEqual(result.data["accent_color"], "#4f46e5")
+                self.assertFalse(result.data["white_label_available"])
+            custom = {
+                "brand_name": "No longer eligible",
+                "accent_color": "#ffffff",
+                "origins": [self.origin],
+                "event_types": ["invoice.paid"],
+            }
+            denied = self.merchant.put(path, custom, format="json")
+            self.assertEqual(denied.status_code, 403)
+            self.assertEqual(denied.data["code"], "PLAN_FEATURE_REQUIRED")
+            standard = self.merchant.put(
+                path,
+                {
+                    **custom,
+                    "brand_name": "Hookstride",
+                    "accent_color": "#4f46e5",
+                    "event_types": ["invoice.paid", "invoice.refunded"],
+                },
+                format="json",
+            )
+            self.assertEqual(standard.status_code, 200)
+            self.assertFalse(standard.data["white_label_available"])
+        config = PortalConfig.objects.get(project=self.project)
+        self.assertEqual(config.brand_name, "Merchant")
+        self.assertEqual(config.accent_color, "#123456")
+        self.assertEqual(config.event_types, ["invoice.paid", "invoice.refunded"])
+        # The same portal bearer retains ordinary scoped capabilities, not paid branding.
+        self.assertEqual(self.customer.get(self.portal + "events/").status_code, 200)
+        self.paid.status = ProjectSubscription.Status.ACTIVE
+        self.paid.save(update_fields=["status"])
+        self.assertTrue(self.customer.get(session_path).data["white_label_available"])
+        self.assertEqual(self.customer.get(session_path).data["brand_name"], "Merchant")
+        self.paid.refresh_from_db()
+        self.assertEqual(self.paid.metadata, {"flex_credits": 5000})
+
+    def test_branding_eligibility_uses_only_actual_current_workspace_terms(self):
+        path = self.portal + "session/"
+        self.paid.plan_code = "team"
+        self.paid.current_period_end = timezone.now() + timedelta(days=1)
+        self.paid.save(update_fields=["plan_code", "current_period_end"])
+        self.assertTrue(self.customer.get(path).data["white_label_available"])
+        self.paid.current_period_end = timezone.now() - timedelta(seconds=1)
+        self.paid.save(update_fields=["current_period_end"])
+        self.assertFalse(self.customer.get(path).data["white_label_available"])
+        contract = enterprise_contract(self.account)
+        self.assertTrue(self.customer.get(path).data["white_label_available"])
+        contract.status = WorkspaceEnterpriseContract.Status.REVOKED
+        contract.save(update_fields=["status"])
+        self.assertFalse(self.customer.get(path).data["white_label_available"])
+        enterprise_contract(self.account, expired=True)
+        foreign = Account.objects.create(name="Other paid workspace", slug="other-paid")
+        foreign_project = Project.objects.create(
+            account=foreign, name="Foreign paid", slug="foreign-paid"
+        )
+        ProjectSubscription.objects.create(
+            project=foreign_project,
+            provider=ProjectSubscription.Provider.DIRECT,
+            plan_code="team",
+            current_period_end=timezone.now() + timedelta(days=1),
+        )
+        enterprise_contract(foreign)
+        self.assertFalse(self.customer.get(path).data["white_label_available"])
+
+    def test_free_can_configure_only_standard_branding_and_no_global_bypass(self):
+        self.paid.status = ProjectSubscription.Status.CANCELLED
+        self.paid.save(update_fields=["status"])
+        project = Project.objects.create(
+            account=self.account, name="Free fixture", slug="free-fixture"
+        )
+        path = f"/control/v2/projects/{project.pk}/portal/config/"
+        payload = {
+            "brand_name": "Merchant",
+            "accent_color": "#123456",
+            "origins": [self.origin],
+            "event_types": ["invoice.paid"],
+        }
+        with self.settings(HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False):
+            self.assertEqual(self.merchant.put(path, payload, format="json").status_code, 403)
+            self.assertFalse(PortalConfig.objects.filter(project=project).exists())
+            payload.update(brand_name="Hookstride", accent_color="#4F46E5")
+            result = self.merchant.put(path, payload, format="json")
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertFalse(result.data["white_label_available"])
+            self.assertEqual(result.data["accent_color"], "#4f46e5")
