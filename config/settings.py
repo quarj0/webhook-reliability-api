@@ -682,6 +682,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.alerts.tasks.reconcile_failure_alerts",
         "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 300.0,
     },
+    "observe-configured-incident-rules": {
+        "task": "apps.alerts.incident_schedule.observe_due_incident_rules",
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 10.0,
+    },
     "prune-expired-terminal-events": {
         "task": "apps.webhooks.tasks.prune_expired_terminal_events",
         "schedule": 24 * 60 * 60,
@@ -754,6 +758,7 @@ GO_POLLING_TARGET_ID = env_optional_text("HOOKSTRIDE_GO_FLEET_TARGET_ID", "")
 # Alert availability is further gated by project ownership, plan and preference.
 GO_RECOVERY_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)
 GO_TERMINAL_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", True)
+CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.incident_schedule")
 if GO_RECOVERY_ALERTS_ENABLED or GO_TERMINAL_ALERTS_ENABLED:
     CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
 if GO_RECOVERY_ALERTS_ENABLED:

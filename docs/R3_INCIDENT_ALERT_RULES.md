@@ -91,7 +91,42 @@ The internal Django adapter validates the exact receipt, duplicate JSON
 fields, fresh scope, bounds, known observation kind and complete counts. It
 reads only already enabled, verified owner/configured-channel rules, and
 revalidates authorization and revision in the locked evaluator after reading.
-No public observation POST, scheduled task, provider sends or notification
-billing is wired; a future operator must first verify closed-window evidence
-and an approved dispatch policy. New occurrence rows are logical transitions
-only, not delivery or charge receipts.
+The separate non-sending scheduler records only logical transitions, not
+delivery or charge receipts. No public observation POST, provider sends or
+notification billing is wired. Future dispatch must bind each typed incident
+outbox to the exact occurrence and still-current rule, owner, recipient,
+channel generation and eligibility, reuse scoped notification reservation
+authority after explicit opt-in, and keep transport failure independent of
+event evaluation. Historical backlog measurement, settled quota observations
+and separately approved dispatch policy remain release dependencies.
+
+## Bounded scheduled observation (review-only)
+
+The ordinary Celery beat runs a non-sending observation task every ten seconds.
+Existing operational database-idle maintenance cadence is preserved (the idle
+profile cannot promise short-window coverage). No workspace, plan pilot or
+new global feature setting enables this task. It selects
+at most 64 oldest-due supported rules per tick, stops starting claims after
+eight seconds, and uses a short 45-second expiring database claim. A partial
+due index covers only enabled failure-rate and receiver-p95 rules. Each
+candidate has exact primary-key project/destination eligibility checks before
+the existing adapter's own locked authorization and narrow private Go read.
+Both adapter and evaluator check the scheduling token and rule revision; rule
+edits invalidate the token, and old writers preserve the due field's database
+default. No database lock spans the read. The evaluator's unique occurrence
+and window cursor still provide idempotence.
+
+Only fully post-configuration aligned windows are considered. The existing
+30-second settlement lag and freshness/denominator/candidate limits still
+apply. An unavailable or invalid receipt is retried without advancing the
+observation cursor and older-due peers can progress. A crashed claimant can
+be reclaimed after expiry; a late claimant cannot evaluate or reschedule a
+replaced claim. Actual wall time and receipt age are checked again after
+taking the rule lock, so database contention cannot reuse stale evidence or
+an expired but not yet replaced claim. Missing windows reset consecutive streaks, not produce
+invented zeroes; the bounded tick is not a promise that any offered number
+of rules meets its cadence. Measure capacity and add time/tenant-aware
+backpressure if required before advertising a window SLA. No notification
+reservation, mail, external provider call, checkout, paid activation, or
+billing mutation occurs. Rule API continues to report `configuration_only`
+for **dispatch** even when observations run.
