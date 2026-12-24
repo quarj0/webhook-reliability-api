@@ -74,6 +74,30 @@ func TestRetentionDrainRemovesBacklogBeyondOneBatchWithoutCrossingScope(t *testi
 	`, tenant.project, tenant.endpoints[0], foreign.project, foreign.endpoints[0]); err != nil {
 		t.Fatal(err)
 	}
+	// An old terminal event with queued/leased work or a recent completion
+	// still has a retention dependency. The repeated sweeps must keep both.
+	if _, err := pool.Exec(ctx, `
+		WITH queued AS (
+			INSERT INTO hookstride_data.events(project_id,destination_id,event_type,payload,status,created_at)
+			VALUES($1::uuid,$2::uuid,'queued-terminal','{}','failed',now()-interval '8 days')
+			RETURNING id
+		)
+		INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination,lease_token)
+		SELECT id,$1::uuid,$2::uuid,gen_random_uuid() FROM queued
+	`, tenant.project, tenant.endpoints[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		WITH finished AS (
+			INSERT INTO hookstride_data.events(project_id,destination_id,event_type,payload,status,created_at)
+			VALUES($1::uuid,$2::uuid,'recent-completion','{}','delivered',now()-interval '8 days')
+			RETURNING id
+		)
+		INSERT INTO hookstride_data.delivery_attempts(event_id,attempt_number,outcome,event_age_ms,internal_pre_dispatch_us)
+		SELECT id,1,'delivered',0,0 FROM finished
+	`, tenant.project, tenant.endpoints[0]); err != nil {
+		t.Fatal(err)
+	}
 	var deleted int64
 	pruneHistoryPage(ctx, []string{tenant.project}, func(c context.Context, p string) (int64, int64, error) {
 		n, r, err := pruneDeliveryHistory(c, pool, p)
@@ -87,7 +111,7 @@ func TestRetentionDrainRemovesBacklogBeyondOneBatchWithoutCrossingScope(t *testi
 		t.Fatalf("removed %d of 751", deleted)
 	}
 	var kept int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM hookstride_data.events WHERE project_id IN($1::uuid,$2::uuid)`, tenant.project, foreign.project).Scan(&kept); err != nil || kept != 4 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM hookstride_data.events WHERE project_id IN($1::uuid,$2::uuid)`, tenant.project, foreign.project).Scan(&kept); err != nil || kept != 6 {
 		t.Fatalf("kept=%d err=%v", kept, err)
 	}
 }

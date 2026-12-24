@@ -15,7 +15,17 @@ class NativePayloadCompressionTests(TestCase):
                 WHERE name='default_toast_compression'
             """)
             if not cursor.fetchone()[0]:
-                self.skipTest("PostgreSQL has no LZ4, default TOAST remains enabled")
+                cursor.execute("""
+                    SELECT count(*) FROM pg_catalog.pg_attribute
+                    WHERE (attrelid,attname) IN (
+                        ('webhooks_event'::regclass,'payload'),
+                        ('webhooks_deliveryattempt'::regclass,'request_body'),
+                        ('webhooks_deliveryattempt'::regclass,'response_body'),
+                        ('ingress_incomingmessage'::regclass,'payload')
+                    ) AND attstorage='x' AND attcompression<>'l'
+                """)
+                self.assertEqual(cursor.fetchone()[0], 4)
+                return
             cursor.execute("""
                 SELECT count(*) FROM pg_catalog.pg_attribute
                 WHERE (attrelid,attname) IN (

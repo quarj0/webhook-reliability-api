@@ -52,7 +52,11 @@ func TestPayloadTOASTCompressionPreservesAcceptedJSON(t *testing.T) {
 		t.Fatalf("expected native lz4, got %q", encoding)
 	}
 	if !lz4 {
-		t.Skip("server has no LZ4; default native TOAST retained")
+		if encoding == "l" {
+			t.Fatal("unsupported LZ4 was configured")
+		}
+		t.Log("server has no LZ4; default native TOAST retained")
+		return
 	}
 	tenant := seedTenant(t, ctx, pool, 3)
 	value := strings.Repeat("invoice-reference-", 10_000)
