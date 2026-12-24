@@ -25,6 +25,7 @@ from .issues import failure_http_status, is_muted, outbox_issue_muted
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
 from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
 from .policy import locked_window
+from .transport import EMAIL_RETRY_MAX_AGE, require_email_acceptance
 
 logger = logging.getLogger(__name__)
 MAX_PAID_TEST_EMAILS_PER_HOUR = 5
@@ -141,7 +142,29 @@ def _send_email(outbox):
         json=_safe_message(outbox),
         timeout=10,
     )
-    response.raise_for_status()
+    require_email_acceptance(response)
+
+
+def _legacy_failure_send_authorized(outbox, preference):
+    return bool(
+        preference is not None
+        and preference.enabled
+        and preference.owner_id == outbox.owner_id
+        and preference.project_id == outbox.project_id
+        and owner_is_verified(preference)
+        and outbox.recipient_email.casefold() == preference.owner.email.strip().casefold()
+        and (not outbox.go_event_id or go_terminal_alerts_enabled(preference.project))
+        and active_channel(outbox)
+        and not outbox_issue_muted(outbox)
+    )
+
+
+def _suppress_failure(outbox):
+    outbox.status = FailureAlertOutbox.Status.SUPPRESSED
+    outbox.lease_id = None
+    outbox.lease_until = None
+    outbox.next_attempt_at = None
+    outbox.save(update_fields=["status", "lease_id", "lease_until", "next_attempt_at"])
 
 
 @shared_task(ignore_result=True)
@@ -164,9 +187,9 @@ def deliver_failure_alerts():
             outbox = (
                 FailureAlertOutbox.objects.select_for_update()
                 .select_related("owner", "project__account")
-                .get(pk=outbox_id)
+                .filter(pk=outbox_id).first()
             )
-            if outbox.status not in (
+            if outbox is None or outbox.status not in (
                 FailureAlertOutbox.Status.PENDING, FailureAlertOutbox.Status.SENDING
             ):
                 continue
@@ -183,19 +206,13 @@ def deliver_failure_alerts():
                 .filter(project=outbox.project, enabled=True, owner=outbox.owner)
                 .first()
             )
-            if (
-                pref is None or not owner_is_verified(pref)
-                or outbox.recipient_email.casefold() != pref.owner.email.strip().casefold()
-                or (outbox.go_event_id and not go_terminal_alerts_enabled(outbox.project))
-                or not active_channel(outbox)
-                or outbox_issue_muted(outbox)
-            ):
-                outbox.status = FailureAlertOutbox.Status.SUPPRESSED
-                outbox.lease_id = None
-                outbox.lease_until = None
-                outbox.save(update_fields=["status", "lease_id", "lease_until"])
+            if not _legacy_failure_send_authorized(outbox, pref):
+                _suppress_failure(outbox)
                 continue
-            if outbox.attempts >= MAX_SEND_ATTEMPTS:
+            if outbox.attempts >= MAX_SEND_ATTEMPTS or (
+                outbox.channel_kind == "email" and outbox.attempts > 0
+                and outbox.created_at <= timezone.now() - EMAIL_RETRY_MAX_AGE
+            ):
                 outbox.status = FailureAlertOutbox.Status.EXHAUSTED
                 outbox.lease_id = None
                 outbox.lease_until = None
@@ -208,9 +225,24 @@ def deliver_failure_alerts():
             outbox.lease_until = timezone.now() + timedelta(seconds=SEND_LEASE_SECONDS)
             outbox.attempts += 1
             outbox.save(update_fields=["status", "lease_id", "lease_until", "attempts"])
-        # A pause may have invalidated the claim while the DB lock was released.
+        # Current owner, opt-in, issue, channel and Go authority may have changed
+        # since the reservation. Repeat the checks without holding DB locks
+        # across provider I/O, then prove the exact lease is still live.
+        pref = FailureAlertPreference.objects.select_related("owner", "project__account").filter(
+            project_id=outbox.project_id, enabled=True, owner_id=outbox.owner_id,
+        ).first()
+        if not _legacy_failure_send_authorized(outbox, pref):
+            with transaction.atomic():
+                current = FailureAlertOutbox.objects.select_for_update().filter(
+                    pk=outbox_id, status=FailureAlertOutbox.Status.SENDING, lease_id=claim,
+                    lease_until__gt=timezone.now(),
+                ).first()
+                if current is not None:
+                    _suppress_failure(current)
+            continue
         if not FailureAlertOutbox.objects.filter(
-            pk=outbox_id, status=FailureAlertOutbox.Status.SENDING, lease_id=claim
+            pk=outbox_id, status=FailureAlertOutbox.Status.SENDING, lease_id=claim,
+            lease_until__gt=timezone.now(),
         ).exists():
             continue
         try:
@@ -223,8 +255,10 @@ def deliver_failure_alerts():
             accepted = False
             logger.warning("Delivery alert notification deferred (%s)", type(exc).__name__)
         with transaction.atomic():
-            current = FailureAlertOutbox.objects.select_for_update().get(pk=outbox_id)
-            if current.lease_id != claim:
+            current = FailureAlertOutbox.objects.select_for_update().filter(
+                pk=outbox_id, lease_id=claim,
+            ).first()
+            if current is None:
                 continue
             current.lease_id = None
             current.lease_until = None
@@ -331,6 +365,6 @@ def send_test_failure_alert(project_id, owner_id, window_id=None, test_ordinal=1
             },
             timeout=10,
         )
-        response.raise_for_status()
-    except httpx.HTTPError as exc:
+        require_email_acceptance(response)
+    except (httpx.HTTPError, RuntimeError) as exc:
         logger.warning("Delivery alert test deferred (%s)", type(exc).__name__)

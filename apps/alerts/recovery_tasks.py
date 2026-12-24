@@ -34,6 +34,7 @@ from .tasks import (
     go_terminal_alerts_enabled,
     owner_is_verified,
 )
+from .transport import require_email_acceptance
 
 logger = logging.getLogger(__name__)
 Status = FailureAlertOutbox.Status
@@ -244,7 +245,7 @@ def send_recovery_email(notice):
         },
         json=safe_recovery_message(notice), timeout=10,
     )
-    response.raise_for_status()
+    require_email_acceptance(response)
 
 
 def suppress(notice):
