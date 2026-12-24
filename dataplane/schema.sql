@@ -323,6 +323,27 @@ CREATE TABLE IF NOT EXISTS hookstride_data.events (
     FOREIGN KEY (project_id, destination_id) REFERENCES hookstride_data.destinations(project_id, id)
 );
 
+-- PostgreSQL owns the lossless TOAST representation; JSONB decoding,
+-- equality, replay, HMAC rendering and old tuples remain unchanged. Only
+-- subsequent writes may use LZ4. Do not rewrite retained data or add a
+-- second compressed copy. PostgreSQL builds without LZ4 keep native pglz
+-- (or their explicit existing setting).
+DO $payload_compression$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.pg_settings
+        WHERE name = 'default_toast_compression' AND 'lz4' = ANY(enumvals)
+    ) AND EXISTS (
+        SELECT 1 FROM pg_catalog.pg_attribute
+        WHERE attrelid = 'hookstride_data.events'::regclass
+          AND attname = 'payload' AND NOT attisdropped
+          AND attstorage = 'x' AND attcompression <> 'l'
+    ) THEN
+        ALTER TABLE hookstride_data.events ALTER COLUMN payload SET COMPRESSION lz4;
+    END IF;
+END;
+$payload_compression$;
+
 CREATE INDEX IF NOT EXISTS events_project_created_idx
     ON hookstride_data.events(project_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS events_project_status_created_idx
