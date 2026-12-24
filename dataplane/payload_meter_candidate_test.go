@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -308,7 +309,7 @@ func TestCandidateRetainedCapConcurrentWorkspaceAndHistoricalGuard(t *testing.T)
 		err := <-ch
 		if err == nil {
 			accepted++
-		} else if claimAuthoritySQLState(err, "HSB11") {
+		} else if claimAuthoritySQLState(err, "HSB11") || claimAuthoritySQLState(err, "HSB12") {
 			rejected++
 		} else {
 			t.Fatal(err)
@@ -373,4 +374,134 @@ func TestCandidateRetainedCapSignedInboundTransformAndFanout(t *testing.T) {
 	`, owner.project, workspace).Scan(&used, &actual, &events, &receipts, &legacyUsed); err != nil || used != actual || events != 2 || receipts != 1 || legacyUsed != 1 {
 		t.Fatalf("inbound copies/receipt accounting %d %d %d %d %d %v", used, actual, events, receipts, legacyUsed, err)
 	}
+}
+
+func TestCandidateRetainedCapNoWaitInversionAndCreditHoldLifecycle(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	installCandidatePayloadSchema(t, ctx, pool)
+	owner, sibling := seedTenant(t, ctx, pool, 1), seedTenant(t, ctx, pool, 1)
+	workspace := seedCreditHoldWorkspace(t, ctx, pool, 0, 5, owner, sibling)
+	if _, err := pool.Exec(ctx, `SELECT hookstride_data.candidate_create_empty_retention_budget($1::uuid,gen_random_uuid(),gen_random_uuid(),1024)`, workspace); err != nil {
+		t.Fatal(err)
+	}
+	store := postgresStore{pool}
+	h := (api{publicV2API: true, writes: newGroupedIntake(store), reads: store}).routes()
+	body := func(tenant testTenant) string {
+		return fmt.Sprintf(`{"endpoint":"%s","event_type":"fixture","payload":{"data":"synthetic"}}`, tenant.endpoints[0])
+	}
+	send := func(tenant testTenant, key string) *httptest.ResponseRecorder {
+		return creditRequest(h, "POST", "/api/v2/events/", tenant.key, key, body(tenant))
+	}
+	readUsed := func() int {
+		t.Helper()
+		var used int
+		if err := pool.QueryRow(ctx, "SELECT used_payload_bytes FROM hookstride_data.candidate_retained_budgets WHERE workspace_id=$1::uuid", workspace).Scan(&used); err != nil {
+			t.Fatal(err)
+		}
+		return used
+	}
+	lockCap := func() pgx.Tx {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, "SELECT budget_id FROM hookstride_data.candidate_retained_budgets WHERE workspace_id=$1::uuid FOR UPDATE", workspace); err != nil {
+			tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+		return tx
+	}
+	// A holder of the cap can need a grant already held by another
+	// transaction. That transaction must reject rather than wait for cap.
+	a := lockCap()
+	defer a.Rollback(ctx)
+	b, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Rollback(ctx)
+	if _, err = b.Exec(ctx, "SELECT workspace_id FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$1::uuid FOR SHARE", workspace); err != nil {
+		t.Fatal(err)
+	}
+	busyCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if _, err = b.Exec(busyCtx, `INSERT INTO hookstride_data.events(project_id,destination_id,event_type,payload)
+	VALUES($1::uuid,$2::uuid,'fixture','{"data":"synthetic"}')`, owner.project, owner.endpoints[0]); !claimAuthoritySQLState(err, "HSB12") {
+		t.Fatalf("cap wait cycle was not broken: %v", err)
+	}
+	if err = b.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.Exec(busyCtx, "SELECT workspace_id FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$1::uuid FOR UPDATE", workspace); err != nil {
+		t.Fatalf("grant was blocked after rollback: %v", err)
+	}
+	if err = a.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The real grouped public path falls back to individual adjudication.
+	// It returns retryable storage pressure, not credit exhaustion/hidden held work.
+	a = lockCap()
+	w := send(owner, "busy")
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "RETAINED_CAPACITY_BUSY") || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("busy response %d %s", w.Code, w.Body.String())
+	}
+	if err = a.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	expectCreditCounts(t, ctx, pool, workspace, 0, 0, 0)
+	var leaked int
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.acceptance_receipts WHERE project_id=$1::uuid", owner.project).Scan(&leaked); err != nil || leaked != 0 || readUsed() != 0 {
+		t.Fatalf("busy admission leaked rows %d %v", leaked, err)
+	}
+
+	first := creditEvent(t, send(owner, "busy"), 202)
+	initial := readUsed()
+	if initial <= 4 {
+		t.Fatalf("held payload not measured: %d", initial)
+	}
+	var firstHold string
+	if err = pool.QueryRow(ctx, "SELECT credit_hold_id::text FROM hookstride_data.events WHERE id=$1::uuid", first.ID).Scan(&firstHold); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE hookstride_data.workspace_intake_grants SET allocated=1 WHERE workspace_id=$1::uuid", workspace); err != nil {
+		t.Fatal(err)
+	}
+	var funded bool
+	if err = pool.QueryRow(ctx, "SELECT hookstride_data.fund_credit_hold($1::uuid)", firstHold).Scan(&funded); err != nil || !funded || readUsed() != initial {
+		t.Fatalf("funding duplicated storage %v %v", funded, err)
+	}
+	second := creditEvent(t, send(sibling, "expire"), 202)
+	var secondHold string
+	if err = pool.QueryRow(ctx, "SELECT credit_hold_id::text FROM hookstride_data.events WHERE id=$1::uuid", second.ID).Scan(&secondHold); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE hookstride_data.credit_holds SET created_at=now()-interval '2 hours',expires_at=now()-interval '1 second' WHERE id=$1::uuid", secondHold); err != nil {
+		t.Fatal(err)
+	}
+	before := readUsed()
+	if before != 2*initial {
+		t.Fatalf("second retained amount %d want %d", before, 2*initial)
+	}
+	a = lockCap()
+	if _, err = pool.Exec(ctx, "SELECT hookstride_data.expire_credit_hold($1::uuid)", secondHold); !claimAuthoritySQLState(err, "HSB12") {
+		t.Fatalf("expiry cap contention: %v", err)
+	}
+	if err = a.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	var payloadPresent bool
+	if err = pool.QueryRow(ctx, "SELECT status,payload<>'null'::jsonb FROM hookstride_data.events WHERE id=$1::uuid", second.ID).Scan(&status, &payloadPresent); err != nil || status != "held_for_credits" || !payloadPresent || readUsed() != before {
+		t.Fatalf("failed expiry deleted accepted data: %s %v %v", status, payloadPresent, err)
+	}
+	var expired bool
+	if err = pool.QueryRow(ctx, "SELECT hookstride_data.expire_credit_hold($1::uuid)", secondHold).Scan(&expired); err != nil || !expired || readUsed() != initial+4 {
+		t.Fatalf("expiry accounting %v %v", expired, err)
+	}
+	if e := creditEvent(t, send(sibling, "expire"), 200); e.ID != second.ID || e.Status != "expired_for_credits" {
+		t.Fatalf("expiry receipt changed: %+v", e)
+	}
+	expectCreditCounts(t, ctx, pool, workspace, 1, 0, 1)
 }

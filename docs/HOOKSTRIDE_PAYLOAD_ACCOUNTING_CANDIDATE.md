@@ -33,7 +33,10 @@ production migration executes this SQL.
   JSONB calculation from #1192; payload updates and deletions converge the
   row ledger. A full or unavailable cap produces 503/Retry-After (not quota
   exhaustion and not a credit hold), aborts the entire acceptance, and never
-  deletes or shortens existing retained data. Grouped intake falls back to
+  deletes or shortens existing retained data. A conflicting cap-row lock
+  uses NOWAIT and returns distinct retryable 503/Retry-After: 1 instead of
+  introducing a blocking edge into the existing grant/runtime/stream graph;
+  failed expiry/retention similarly rolls back and can be retried. Grouped intake falls back to
   separate adjudication rather than rejecting every peer in a group.
 * Native compression and fair retention PR #1202 are independent. This
   candidate accounts actual materialized logical bytes before compression,
@@ -46,8 +49,10 @@ HTTP paths and signed custom inbound with transformation. Tests cover
 cross-project workspace contention and unrelated workspaces, legacy/new
 mixed lots, single immutable same-key charge under concurrent requests,
 receipt conflict, exhaustion and rollback including actual Go event
-acceptance, transformed copies, and ordinary terminal retention preserving
-deduplication receipts. Static and hosted tests do not imply that a new
+acceptance, transformed copies, ordinary terminal retention preserving
+deduplication receipts, deterministic cap→grant / grant→cap inversion with
+NOWAIT rollback, and real credit-hold creation/release/expiry (including
+failed expiry retains payload and reservation). Static and hosted tests do not imply that a new
 commercial Plan is active.
 
 ## Exact release dependencies; do not enable in isolation
@@ -99,8 +104,11 @@ commercial Plan is active.
    triggers lock the retained workspace budget; the eventual release must
    use one consistent project/workspace/cap/grant/lot/receipt order across
    all paths and validate concurrent grouped intake, hold release/expiry,
-   poll lease and replay. Fixture tests deliberately do not activate this
-   path. Deadlocks must roll back/retry rather than confirm an event.
+   poll lease and replay. The isolated candidate takes cap rows with NOWAIT so pressure
+   cannot introduce a new blocking cap wait cycle; the distinct retryable
+   response does not falsely mark acceptance. The exact workload and retry
+   behavior under contention remain a release gate. Deadlocks must roll
+   back/retry rather than confirm an event.
 7. Measure physical retained capacity and operating margins on the actual
    topology (including large incompressible payloads, fan-out, WAL, vacuum,
    monitoring, storage, backups, future AWS and paid providers). Agree the

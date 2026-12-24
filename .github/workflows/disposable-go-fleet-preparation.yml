@@ -388,7 +388,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^TestCandidate(MeterMixedLotsIdempotencyAndRollback|MeterConcurrentReceiptChoosesOneImmutableLot|RetainedCapActualAdmissionAndPrune|RetainedCapConcurrentWorkspaceAndHistoricalGuard|RetainedCapSignedInboundTransformAndFanout)$' . > "$RUNNER_TEMP/candidate-payload-accounting.jsonl" || { cat "$RUNNER_TEMP/candidate-payload-accounting.jsonl"; exit 1; }
+          go test -json -count=1 -run '^TestCandidate(MeterMixedLotsIdempotencyAndRollback|MeterConcurrentReceiptChoosesOneImmutableLot|RetainedCapActualAdmissionAndPrune|RetainedCapConcurrentWorkspaceAndHistoricalGuard|RetainedCapSignedInboundTransformAndFanout|RetainedCapNoWaitInversionAndCreditHoldLifecycle)$' . > "$RUNNER_TEMP/candidate-payload-accounting.jsonl" || { cat "$RUNNER_TEMP/candidate-payload-accounting.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/candidate-payload-accounting.jsonl"
           python - <<'PYCODE'
           import json, os
@@ -397,7 +397,7 @@ jobs:
           expected = {"TestCandidate" + name for name in (
               "MeterMixedLotsIdempotencyAndRollback", "MeterConcurrentReceiptChoosesOneImmutableLot",
               "RetainedCapActualAdmissionAndPrune", "RetainedCapConcurrentWorkspaceAndHistoricalGuard",
-              "RetainedCapSignedInboundTransformAndFanout",
+              "RetainedCapSignedInboundTransformAndFanout", "RetainedCapNoWaitInversionAndCreditHoldLifecycle",
           )}
           assert expected <= {event.get("Test") for event in events if event.get("Action") == "pass"}
           PYCODE

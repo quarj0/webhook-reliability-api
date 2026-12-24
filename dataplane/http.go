@@ -294,6 +294,11 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"detail": errNotReplayable.Error(), "code": "EVENT_NOT_REPLAYABLE",
 		})
+	case errors.As(err, &pgErr) && pgErr.Code == "HSB12":
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"code": "RETAINED_CAPACITY_BUSY", "detail": "Acceptance could not be confirmed because storage capacity is busy; retry.",
+		})
 	case errors.As(err, &pgErr) && pgErr.Code == "HSB11":
 		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{

@@ -243,6 +243,16 @@ BEGIN
         DELETE FROM hookstride_data.candidate_retained_payload_rows r
         WHERE r.event_id=OLD.id AND r.project_id=OLD.project_id RETURNING r.* INTO prior;
         IF FOUND THEN
+            BEGIN
+                PERFORM 1 FROM hookstride_data.candidate_retained_budgets b
+                WHERE b.workspace_id=prior.workspace_id AND b.budget_id=prior.budget_id
+                FOR UPDATE NOWAIT;
+            EXCEPTION WHEN lock_not_available THEN
+                RAISE EXCEPTION USING ERRCODE='HSB12',MESSAGE='retained payload capacity busy';
+            END;
+            IF NOT FOUND THEN
+                RAISE EXCEPTION USING ERRCODE='HSB11',MESSAGE='retained payload budget missing';
+            END IF;
             UPDATE hookstride_data.candidate_retained_budgets b
             SET used_payload_bytes=b.used_payload_bytes-prior.payload_bytes
             WHERE b.workspace_id=prior.workspace_id AND b.budget_id=prior.budget_id
@@ -267,8 +277,15 @@ BEGIN
             RAISE EXCEPTION USING ERRCODE='HSB11',MESSAGE='retained payload scope changed';
         END IF;
     END IF;
-    SELECT b.budget_id INTO current_budget FROM hookstride_data.candidate_retained_budgets b
-    WHERE b.workspace_id=owner_id FOR UPDATE;
+    -- Never introduce a blocking cap-row edge into the existing grant,
+    -- hold, polling, receipt or workspace lock graph. Any conflicting
+    -- storage reservation is rolled back and retried as temporary pressure.
+    BEGIN
+        SELECT b.budget_id INTO current_budget FROM hookstride_data.candidate_retained_budgets b
+        WHERE b.workspace_id=owner_id FOR UPDATE NOWAIT;
+    EXCEPTION WHEN lock_not_available THEN
+        RAISE EXCEPTION USING ERRCODE='HSB12',MESSAGE='retained payload capacity busy';
+    END;
     IF NOT FOUND THEN
         IF prior.event_id IS NOT NULL THEN
             RAISE EXCEPTION USING ERRCODE='HSB11',MESSAGE='retained payload budget missing';
