@@ -239,6 +239,8 @@ jobs:
               "test_legacy_insert_default_and_network_read_without_transaction",
               "test_schedule_registered_and_only_current_supported_rules_evaluated",
               "test_claim_replaced_during_private_read_rejects_stale_observation_not_rule",
+              "test_actual_postgresql_scope_lock_wait_fences_stale_claim_or_receipt[16]",
+              "test_actual_postgresql_scope_lock_wait_fences_stale_claim_or_receipt[46]",
           }
           assert required <= {case.get("name") for case in cases if len(case) == 0}
           assert not any(case.find("skipped") is not None for case in cases), "Unexpected incident test skip"

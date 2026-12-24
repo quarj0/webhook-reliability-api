@@ -92,9 +92,11 @@ def finish_claim(claim, now):
         return
     rule = IncidentAlertRule.objects.select_for_update().filter(
         pk=claim.rule_id, revision=claim.revision, enabled=True,
-        observation_claim=claim.token, observation_due_at__gt=now,
+        observation_claim=claim.token,
     ).first()
-    if rule is None:
+    # A lock wait can outlive the claim even when nobody has replaced it.
+    now = max(now, timezone.now())
+    if rule is None or rule.observation_due_at <= now:
         return
     observed_end = IncidentAlertState.objects.filter(
         rule=rule, revision=claim.revision,

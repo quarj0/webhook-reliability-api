@@ -1,17 +1,19 @@
 """Bounded, durable non-sending schedule for authoritative closed windows."""
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier
+from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import httpx
 import pytest
 from django.conf import settings
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, transaction
 from django.test import TestCase
 
 from apps.alerts.incident_observations import observe_configured_incident_rule
+from apps.alerts.incident_rules import locked_scope
 from apps.alerts.incident_schedule import (
     CLAIM_SECONDS,
     RETRY_SECONDS,
@@ -31,6 +33,7 @@ from apps.alerts.models import (
     IncidentAlertState,
     RecoveryAlertOutbox,
 )
+from apps.webhooks.models import Account
 from tests.test_incident_alert_rules import KIND, RULE, configured, fixture, start_after_now
 
 
@@ -248,6 +251,45 @@ class IncidentScheduleTests(TestCase):
         self.assertIsNone(IncidentAlertState.objects.get(rule=self.rule).last_window_end)
         self.assert_non_sending()
 
+    def test_lock_wait_rechecks_live_claim_and_receipt_freshness_under_rule_lock(self):
+        now = start_after_now()+timedelta(seconds=SETTLE_SECONDS+1)
+        for delay in (16, CLAIM_SECONDS+1):
+            with self.subTest(delay=delay):
+                IncidentAlertRule.objects.filter(pk=self.rule.pk).update(
+                    observation_due_at=now, observation_claim=None,
+                )
+                claim = claim_next(now)
+                clock = [now]
+
+                def delayed_scope(*, clock=clock, delay=delay, **scope):
+                    result = locked_scope(**scope)
+                    clock[0] += timedelta(seconds=delay)
+                    return result
+
+                with (
+                    patch("django.utils.timezone.now", side_effect=lambda clock=clock: clock[0]),
+                    patch("apps.alerts.incident_rules.locked_scope", side_effect=delayed_scope),
+                    httpx.Client(transport=httpx.MockTransport(
+                        lambda r: self.receipt(r, now),
+                    )) as transport,
+                    patch("apps.events.go_history._client", transport),
+                ):
+                    observe_configured_incident_rule(
+                        self.rule.pk, scheduler_claim=(claim.token, claim.revision),
+                    )
+                self.assertIsNone(IncidentAlertState.objects.get(rule=self.rule).last_window_end)
+                self.assert_non_sending()
+
+    def test_finalize_cannot_clear_claim_which_expired_during_lock_wait(self):
+        now = start_after_now()+timedelta(seconds=SETTLE_SECONDS+1)
+        claim = claim_next(now)
+        after_expiry = now+timedelta(seconds=CLAIM_SECONDS+1)
+        with patch("django.utils.timezone.now", return_value=after_expiry):
+            finish_claim(claim, now)
+        self.rule.refresh_from_db()
+        self.assertEqual(self.rule.observation_claim, claim.token)
+        self.assertEqual(self.rule.observation_due_at, now+timedelta(seconds=CLAIM_SECONDS))
+
     def test_slow_private_receipt_and_tick_deadline_do_not_advance_or_start_extra_work(self):
         now = start_after_now()+timedelta(seconds=SETTLE_SECONDS+1)
         claim = claim_next(now)
@@ -373,3 +415,88 @@ def test_legacy_insert_default_and_network_read_without_transaction():
         stream.assert_called_once()
     assert not IncidentAlertOccurrence.objects.exists()
     assert not FailureAlertRateWindow.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("delay", [16, CLAIM_SECONDS+1])
+def test_actual_postgresql_scope_lock_wait_fences_stale_claim_or_receipt(delay):
+    """Proof of real row-lock wait; advance a deterministic app clock under contention."""
+    if connection.vendor != "postgresql":
+        pytest.skip("Actual PostgreSQL row-lock wait required.")
+    client, project, destination, _, path = fixture("lock-wait-schedule")
+    rule = configured(client, path)
+    now = start_after_now()+timedelta(seconds=SETTLE_SECONDS+1)
+    claim = claim_next(now)
+    clock = [now]
+    read_ready = Event()
+    lock_held = Event()
+    backend = []
+
+    def read(request):
+        assert request.headers["X-Hookstride-Project"] == str(project.pk)
+        read_ready.set()
+        assert lock_held.wait(timeout=5)
+        end = latest_closed_end(now, 60)
+        return httpx.Response(200, headers={
+            "X-Hookstride-Data-Plane": "go", "X-Hookstride-Private-History-V2": "1",
+            "Cache-Control": "private, no-store",
+        }, json={
+            "project": str(project.pk), "destination": str(destination.pk),
+            "kind": "http_response_attempt_outcomes_v1",
+            "window_start": (end-timedelta(seconds=60)).isoformat(),
+            "window_end": end.isoformat(), "observed_at": now.isoformat(),
+            "served_at": now.isoformat(), "observation_age_ms": 0,
+            "complete": True, "reason": "complete", "http_responses": 10,
+            "non_success_responses": 9, "receiver_timing_samples": 10, "receiver_p95_us": 900000,
+        })
+
+    def worker():
+        close_old_connections()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                backend.append(cursor.fetchone()[0])
+            return observe_configured_incident_rule(
+                rule.pk, scheduler_claim=(claim.token, claim.revision),
+            )
+        finally:
+            close_old_connections()
+
+    with (
+        patch("django.utils.timezone.now", side_effect=lambda: clock[0]),
+        patch("django.conf.settings.GO_DASHBOARD_ORIGIN", "https://go-private.example.test"),
+        patch("django.conf.settings.GO_DASHBOARD_READ_TOKEN", "whdr_"+"a"*64),
+        httpx.Client(transport=httpx.MockTransport(read)) as transport,
+        patch("apps.events.go_history._client", transport),
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        future = pool.submit(worker)
+        assert read_ready.wait(timeout=5)
+        with transaction.atomic():
+            Account.objects.select_for_update().get(pk=project.account_id)
+            lock_held.set()
+            # The adapter already completed its unlocked private request before
+            # the evaluator waits for this real PostgreSQL account lock.
+            cutoff = time.monotonic()+5
+            waiting = False
+            while time.monotonic() < cutoff:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_stat_clear_snapshot()")
+                    cursor.execute(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s", backend,
+                    )
+                    row = cursor.fetchone()
+                if row == ("Lock",):
+                    waiting = True
+                    break
+                time.sleep(.02)
+            assert waiting and not future.done()
+            clock[0] += timedelta(seconds=delay)
+        assert future.result(timeout=5) is None
+
+    assert IncidentAlertState.objects.get(rule=rule).last_window_end is None
+    for model in (
+        IncidentAlertOccurrence, FailureAlertOutbox, RecoveryAlertOutbox,
+        AlertChannelDelivery, FailureAlertRateWindow,
+    ):
+        assert not model.objects.exists()

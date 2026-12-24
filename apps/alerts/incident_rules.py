@@ -31,6 +31,7 @@ from .tasks import owner_is_verified
 
 # Serialization/evaluation engineering bounds, not pricing or plan features.
 MAX_VALUE = 2**31 - 1
+MAX_VERIFIED_RECEIPT_AGE = timedelta(seconds=15)
 KIND_MAX = {kind: 10000 if kind == "failure_rate_bps" else MAX_VALUE
             for kind in IncidentAlertRule.Kind.values}
 RULE_FIELDS = ("enabled", "enter_threshold", "exit_threshold", "window_seconds",
@@ -184,10 +185,18 @@ def evaluate_verified_window(rule_id, observation, *, now=None, scheduler_claim=
     ).first()
     if rule is None or not rule.enabled:
         return None
-    if scheduler_claim is not None and (
-        (rule.observation_claim, rule.revision) != scheduler_claim or rule.observation_due_at <= now
-    ):
-        return None
+    if scheduler_claim is not None:
+        # A database lock wait may outlive the receipt/claim freshness that
+        # the adapter proved before this transaction. Check current wall
+        # time again under the exact rule lock, before touching evaluator state.
+        now = max(now, timezone.now())
+        if (
+            (rule.observation_claim, rule.revision) != scheduler_claim
+            or rule.observation_due_at <= now
+            or not valid_window(rule, observation, now)
+            or now - observation.observed_at > MAX_VERIFIED_RECEIPT_AGE
+        ):
+            return None
     if not valid_rule(rule.kind, {field: getattr(rule, field) for field in RULE_FIELDS}):
         return None
     state, _ = IncidentAlertState.objects.select_for_update().get_or_create(

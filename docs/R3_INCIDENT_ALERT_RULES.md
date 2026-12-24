@@ -121,7 +121,9 @@ Only fully post-configuration aligned windows are considered. The existing
 apply. An unavailable or invalid receipt is retried without advancing the
 observation cursor and older-due peers can progress. A crashed claimant can
 be reclaimed after expiry; a late claimant cannot evaluate or reschedule a
-replaced claim. Missing windows reset consecutive streaks, not produce
+replaced claim. Actual wall time and receipt age are checked again after
+taking the rule lock, so database contention cannot reuse stale evidence or
+an expired but not yet replaced claim. Missing windows reset consecutive streaks, not produce
 invented zeroes; the bounded tick is not a promise that any offered number
 of rules meets its cadence. Measure capacity and add time/tenant-aware
 backpressure if required before advertising a window SLA. No notification

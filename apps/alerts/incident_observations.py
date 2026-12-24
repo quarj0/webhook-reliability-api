@@ -16,6 +16,7 @@ from apps.events import go_history
 
 from .incident_rules import (
     KIND_MAX,
+    MAX_VERIFIED_RECEIPT_AGE,
     RULE_FIELDS,
     VerifiedIncidentWindow,
     authority_stamp,
@@ -29,7 +30,6 @@ MAX_RECEIPT_BYTES = 4096
 MAX_RECEIPT_READ_SECONDS = 5
 MAX_COMMITTED_RESPONSES = 20000
 SETTLE_SECONDS = 30
-MAX_RECEIPT_AGE = timedelta(seconds=15)
 SUPPORTED = {"failure_rate_bps", "receiver_p95_ms"}
 RECEIPT_FIELDS = {
     "project", "destination", "kind", "window_start", "window_end",
@@ -103,7 +103,7 @@ def _verified_window(rule, receipt, end, now):
             _timestamp(receipt["window_end"]) != end
             or start != end - timedelta(seconds=rule.window_seconds)
             or not end + timedelta(seconds=SETTLE_SECONDS) <= observed <= served <= now
-            or now - observed > MAX_RECEIPT_AGE
+            or now - observed > MAX_VERIFIED_RECEIPT_AGE
             or now - end > timedelta(seconds=2 * rule.window_seconds)
             or type(age) is not int or age < 0
             or abs(age - int((served-observed).total_seconds()*1000)) > 1
