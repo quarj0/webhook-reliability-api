@@ -377,7 +377,7 @@ class ConfigView(MerchantView):
             event_type__in=config.event_types
         ).delete()
         audit(project, token, "configuration", project.pk)
-        return Response(config_data(config))
+        return Response(config_data(config, paid))
 
 
 class BindingView(MerchantView):
