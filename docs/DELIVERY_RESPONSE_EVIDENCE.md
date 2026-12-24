@@ -35,7 +35,8 @@ subsequent row write must pass). Install the reviewed additive schema before
 running a new worker or reader; older writer explicit-column inserts keep
 both fields null. Same project/destination/event authority, receipt,
 retry/classification, quota, retention and export budgets remain unchanged.
-The Django bridge independently validates the excerpt's fixed vocabulary and
+The Go direct detail and export revalidate the stored vocabulary and state, including malformed historical evidence predating a constraint. The
+Django bridge independently validates the excerpt's fixed vocabulary and
 state, rejecting malformed/mixed-version evidence rather than forwarding it.
 Existing event retention deletes the diagnostic with its attempt, preserving
 the compact acceptance receipt as before. No new feature flag, entitlement,

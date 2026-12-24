@@ -49,12 +49,17 @@ CREATE OR REPLACE FUNCTION hookstride_data.valid_response_body_excerpt(excerpt j
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
 DECLARE field record;
 BEGIN
-    IF excerpt IS NULL OR jsonb_typeof(excerpt) <> 'object' OR excerpt = '{}'::jsonb
-       OR octet_length(excerpt::text) > 512 THEN
+    -- A malformed historical row must not force expansion of a large
+    -- stored JSON value. Check storage and exact safe fields before rendering.
+    IF excerpt IS NULL OR pg_column_size(excerpt) > 1024 THEN
+        RETURN false;
+    END IF;
+    IF jsonb_typeof(excerpt) <> 'object' OR excerpt = '{}'::jsonb THEN
         RETURN false;
     END IF;
     FOR field IN SELECT key, value FROM jsonb_each(excerpt) LOOP
-        IF field.key NOT IN ('ok','success','retryable','status','code','error','error_code','message') THEN
+        IF field.key NOT IN ('ok','success','retryable','status','code','error','error_code','message')
+           OR pg_column_size(field.value) > 96 THEN
             RETURN false;
         END IF;
         IF jsonb_typeof(field.value) = 'string' AND field.value #>> '{}' IN (
@@ -68,13 +73,44 @@ BEGIN
         IF field.key IN ('ok','success','retryable') AND jsonb_typeof(field.value) = 'boolean' THEN
             CONTINUE;
         END IF;
-        IF field.key IN ('status','code','error_code') AND jsonb_typeof(field.value) = 'number'
-           AND field.value::text ~ '^[1-5][0-9]{2}$' THEN
-            CONTINUE;
+        IF field.key IN ('status','code','error_code') AND jsonb_typeof(field.value) = 'number' THEN
+            IF field.value::numeric BETWEEN 100 AND 599 AND scale(field.value::numeric) = 0 THEN
+                CONTINUE;
+            END IF;
         END IF;
         RETURN false;
     END LOOP;
-    RETURN true;
+    RETURN octet_length(excerpt::text) <= 512;
+END;
+$$;
+
+-- The same fixed vocabulary protects Go's direct reads and both export
+-- audiences even if a malformed row predates a NOT VALID constraint. Null
+-- means absent or untrusted evidence, never an observed empty body.
+CREATE OR REPLACE FUNCTION hookstride_data.safe_response_body_state(
+    status_code smallint, body_state text, excerpt jsonb
+) RETURNS text LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
+BEGIN
+    IF body_state IS NULL OR status_code IS NULL OR status_code NOT BETWEEN 100 AND 599 THEN
+        RETURN NULL;
+    END IF;
+    IF body_state IN ('empty','over_budget','unreadable','unsupported_content','invalid_json','redacted') THEN
+        IF excerpt IS NULL THEN
+            RETURN body_state;
+        END IF;
+        RETURN NULL;
+    END IF;
+    IF body_state NOT IN ('redacted_json','safe_text') OR NOT hookstride_data.valid_response_body_excerpt(excerpt) THEN
+        RETURN NULL;
+    END IF;
+    IF body_state = 'safe_text' THEN
+        IF excerpt = jsonb_build_object('message',excerpt->>'message')
+           AND excerpt->>'message' <> '[REDACTED]' THEN
+            RETURN body_state;
+        END IF;
+        RETURN NULL;
+    END IF;
+    RETURN body_state;
 END;
 $$;
 
@@ -108,17 +144,8 @@ BEGIN
           AND conname='delivery_attempt_response_state_safe') THEN
         ALTER TABLE hookstride_data.delivery_attempts ADD CONSTRAINT delivery_attempt_response_state_safe
             CHECK (
-                CASE
-                    WHEN response_body_state IS NULL THEN response_body_excerpt IS NULL
-                    WHEN http_status IS NULL OR http_status NOT BETWEEN 100 AND 599 THEN false
-                    WHEN response_body_state = 'redacted_json' THEN response_body_excerpt IS NOT NULL
-                    WHEN response_body_state = 'safe_text' THEN response_body_excerpt IS NOT NULL
-                        AND response_body_excerpt = jsonb_build_object('message',response_body_excerpt->>'message')
-                        AND response_body_excerpt->>'message' <> '[REDACTED]'
-                    WHEN response_body_state IN ('empty','over_budget','unreadable','unsupported_content','invalid_json','redacted')
-                        THEN response_body_excerpt IS NULL
-                    ELSE false
-                END IS TRUE
+                (response_body_state IS NULL AND response_body_excerpt IS NULL)
+                OR hookstride_data.safe_response_body_state(http_status,response_body_state,response_body_excerpt) IS NOT NULL
             ) NOT VALID;
     END IF;
 END;

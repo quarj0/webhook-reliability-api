@@ -330,7 +330,7 @@ func TestDeliveryResponseEvidenceCanonicalV2SignedTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `ALTER TABLE hookstride_data.delivery_attempts DROP COLUMN response_body_state, DROP COLUMN response_body_excerpt; DROP FUNCTION hookstride_data.valid_response_body_excerpt(jsonb)`, pgx.QueryExecModeSimpleProtocol); err != nil {
+	if _, err := tx.Exec(ctx, `ALTER TABLE hookstride_data.delivery_attempts DROP COLUMN response_body_state, DROP COLUMN response_body_excerpt; DROP FUNCTION hookstride_data.safe_response_body_state(smallint,text,jsonb); DROP FUNCTION hookstride_data.valid_response_body_excerpt(jsonb)`, pgx.QueryExecModeSimpleProtocol); err != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatal(err)
 	}
@@ -342,6 +342,52 @@ func TestDeliveryResponseEvidenceCanonicalV2SignedTLS(t *testing.T) {
 	if err := tx.QueryRow(ctx, `SELECT response_body_excerpt IS NULL AND response_body_state IS NULL FROM hookstride_data.delivery_attempts WHERE event_id=$1::uuid`, old).Scan(&unknown); err != nil || !unknown {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("historical row fabricated on forward migration: %v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A rollback-only transaction introduces malformed historical rows as
+	// if a partial schema had existed before its NOT VALID constraints.
+	// Both scoped detail and the real detailed-export read must return
+	// unknown, not leak stored text or manufacture an empty response.
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `ALTER TABLE hookstride_data.delivery_attempts DROP CONSTRAINT delivery_attempt_response_state_safe, DROP CONSTRAINT delivery_attempt_response_excerpt_safe`); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []struct {
+		status      any
+		state, body string
+	}{
+		{200, "redacted_json", `{"message":"receiver-private-raw"}`},
+		{200, "redacted_json", `{"status":"ok","unknown":"receiver-private-raw"}`},
+		{200, "safe_text", `{"message":"receiver-private-raw"}`},
+		{200, "redacted_json", `{"code":1e100000}`},
+		{200, "redacted_json", `{"code":200.0}`},
+		{200, "empty", `{"message":"ok"}`},
+		{200, "receiver-private-state", `{"message":"ok"}`},
+		{nil, "safe_text", `{"message":"ok"}`},
+		{200, "redacted_json", `{"message":"` + strings.Repeat("receiver-private", 10000) + `"}`},
+	} {
+		if _, err := tx.Exec(ctx, `UPDATE hookstride_data.delivery_attempts SET http_status=$2,response_body_state=$3,response_body_excerpt=$4::jsonb WHERE event_id=$1::uuid`, old, invalid.status, invalid.state, invalid.body); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := queryEventDetail(ctx, tx, digest, old)
+		if err != nil || strings.Contains(string(raw), "receiver-private") || json.Unmarshal(raw, &detail) != nil || len(detail.Attempts) != 1 || detail.Attempts[0].State != nil || detail.Attempts[0].Body != "" {
+			t.Fatalf("malformed old diagnostic exposed on detail: %v", err)
+		}
+		result := eventExport{}
+		budget := maxExportRecordBytes
+		summaries := json.RawMessage(`[{"id":"` + old + `"}]`)
+		if err := readExportDetails(ctx, tx, digest, summaries, &result, &budget, false); err != nil || len(result.Results) != 1 || strings.Contains(string(result.Results[0]), "receiver-private") || json.Unmarshal(result.Results[0], &detail) != nil || len(detail.Attempts) != 1 || detail.Attempts[0].State != nil || detail.Attempts[0].Body != "" {
+			t.Fatalf("malformed old diagnostic exposed on export: %v", err)
+		}
+		if _, err := queryEventDetail(ctx, tx, digest, foreign); !errors.Is(err, errNotFound) {
+			t.Fatalf("malformed diagnostic bypassed foreign tenant scope: %v", err)
+		}
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)

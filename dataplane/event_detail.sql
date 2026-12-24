@@ -59,16 +59,20 @@ LEFT JOIN LATERAL (
                    'internal_pre_dispatch_ms', a.internal_pre_dispatch_us / 1000.0,
                    'due_wait_ms', a.due_wait_ms,
                    'receiver_response_ms', a.receiver_response_us / 1000.0,
-                   'response_body', CASE a.response_body_state
+                   'response_body', CASE evidence.state
                        WHEN 'safe_text' THEN COALESCE(a.response_body_excerpt->>'message', '')
                        WHEN 'redacted_json' THEN COALESCE(a.response_body_excerpt::text, '')
                        ELSE '' END,
-                   'response_body_state', a.response_body_state,
+                   'response_body_state', evidence.state,
                    'error', COALESCE(a.failure_type, ''),
                    'created_at', a.finished_at
                ) ORDER BY a.attempt_number DESC
            ) AS attempts
-    FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
+    FROM hookstride_data.delivery_attempts a
+    CROSS JOIN LATERAL (
+        SELECT hookstride_data.safe_response_body_state(a.http_status,a.response_body_state,a.response_body_excerpt) AS state
+    ) evidence
+    WHERE a.event_id = e.id
 ) history ON true
 
 LEFT JOIN LATERAL (
