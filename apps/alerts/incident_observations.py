@@ -1,9 +1,10 @@
 """Read-only adapter for exact private Go incident observation receipts.
 
-No scheduled runner, public observation input, notification send, or budget
-reservation is installed by this module.
+No public observation input, notification send, or budget reservation is
+installed by this module. The separately bounded scheduler may claim this read.
 """
 import json
+import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -25,6 +26,7 @@ from .incident_rules import (
 from .models import IncidentAlertRule
 
 MAX_RECEIPT_BYTES = 4096
+MAX_RECEIPT_READ_SECONDS = 5
 MAX_COMMITTED_RESPONSES = 20000
 SETTLE_SECONDS = 30
 MAX_RECEIPT_AGE = timedelta(seconds=15)
@@ -64,18 +66,19 @@ def _read(project, destination_id, end, seconds):
         "Authorization": f"Bearer {go_history.project_history_token(project)}",
         "X-Hookstride-Project": str(project.pk),
     }
+    deadline = time.monotonic() + MAX_RECEIPT_READ_SECONDS
     with go_history._client.stream("GET", url, params={
         "end": str(int(end.timestamp())), "window_seconds": str(seconds),
     }, headers=headers) as response:
         if (
-            response.status_code != 200
+            time.monotonic() >= deadline or response.status_code != 200
             or response.headers.get("X-Hookstride-Data-Plane") != "go"
             or response.headers.get("X-Hookstride-Private-History-V2") != "1"
         ):
             return None
         body = bytearray()
         for chunk in response.iter_bytes():
-            if len(body) + len(chunk) > MAX_RECEIPT_BYTES:
+            if time.monotonic() >= deadline or len(body) + len(chunk) > MAX_RECEIPT_BYTES:
                 return None
             body.extend(chunk)
         return json.loads(body, object_pairs_hook=_unique_fields)
@@ -137,7 +140,7 @@ def _verified_window(rule, receipt, end, now):
 
 
 @transaction.atomic
-def _eligible_rule(rule_id):
+def _eligible_rule(rule_id, *, scheduler_claim=None):
     hint = IncidentAlertRule.objects.filter(pk=rule_id, enabled=True, kind__in=SUPPORTED).values(
         "project_id", "destination_id", "owner_id",
     ).first()
@@ -160,12 +163,17 @@ def _eligible_rule(rule_id):
         rule.kind, {field: getattr(rule, field) for field in RULE_FIELDS},
     ):
         return None
+    if scheduler_claim is not None and (
+        (rule.observation_claim, rule.revision) != scheduler_claim
+        or rule.observation_due_at <= timezone.now()
+    ):
+        return None
     return project, rule
 
 
-def observe_configured_incident_rule(rule_id, *, now=None):
+def observe_configured_incident_rule(rule_id, *, now=None, scheduler_claim=None):
     """Internal opt-in read; no locks during Go I/O and no external notification."""
-    scope = _eligible_rule(rule_id)
+    scope = _eligible_rule(rule_id, scheduler_claim=scheduler_claim)
     if scope is None:
         return None
     project, rule = scope
@@ -184,4 +192,6 @@ def observe_configured_incident_rule(rule_id, *, now=None):
         return None
     # The evaluator repeats exact current member, preference, channel,
     # revision and project/destination checks under the state row lock.
-    return evaluate_verified_window(rule.pk, observation, now=checked_at)
+    return evaluate_verified_window(
+        rule.pk, observation, now=checked_at, scheduler_claim=scheduler_claim,
+    )

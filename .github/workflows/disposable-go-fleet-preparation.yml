@@ -5,6 +5,9 @@ on:
     paths:
       - .github/workflows/disposable-go-fleet-preparation.yml
       - apps/controlplane/go_fleet_preparation.py
+      - apps/alerts/incident_*.py
+      - apps/alerts/migrations/0019_incident_observation_schedule.py
+      - tests/test_incident_*.py
       - apps/controlplane/go_project_sync.py
       - apps/api_keys/**
       - apps/webhooks/authentication.py
@@ -217,6 +220,29 @@ jobs:
           assert expected <= passed, "A required PostgreSQL test did not pass"
           assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
           PY
+      - name: Verify bounded incident observation scheduling on PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/incident-observation.xml" tests/test_incident_alert_rules.py tests/test_incident_observation_adapter.py tests/test_incident_observation_schedule.py
+          uv run python - <<'PYTEST'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "incident-observation.xml").findall(".//testcase")
+          required = {
+              "test_concurrent_scheduler_claims_one_rule_once_and_reclaims_after_expiry",
+              "test_legacy_insert_default_and_network_read_without_transaction",
+              "test_schedule_registered_and_only_current_supported_rules_evaluated",
+              "test_claim_replaced_during_private_read_rejects_stale_observation_not_rule",
+          }
+          assert required <= {case.get("name") for case in cases if len(case) == 0}
+          assert not any(case.find("skipped") is not None for case in cases), "Unexpected incident test skip"
+          PYTEST
       - name: Verify project delivery security posture and Testing isolation on PostgreSQL
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}

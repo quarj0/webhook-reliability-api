@@ -2,6 +2,8 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Now
+from django.utils import timezone
 
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
@@ -414,8 +416,21 @@ class IncidentAlertRule(models.Model):
     open_windows = models.PositiveSmallIntegerField()
     close_windows = models.PositiveSmallIntegerField()
     updated_at = models.DateTimeField(auto_now=True)
+    # A due time becomes the lease expiry while a scheduler claim is live.
+    # The database default preserves older writers during the rolling upgrade.
+    observation_due_at = models.DateTimeField(
+        default=timezone.now, db_default=Now(), editable=False,
+    )
+    observation_claim = models.UUIDField(null=True, editable=False)
 
     class Meta:
+        indexes = [
+            models.Index(
+                fields=["observation_due_at", "id"],
+                condition=models.Q(enabled=True, kind__in=["failure_rate_bps", "receiver_p95_ms"]),
+                name="alert_incident_observation_due",
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["project", "destination", "kind"], name="alert_incident_rule_scope",

@@ -5,6 +5,7 @@ dispatch are not part of this API.
 """
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -118,7 +119,12 @@ class ProjectIncidentAlertRuleView(_ProjectIncidentAlertScope):
             rule.owner = request.user
             for field, value in fields.items():
                 setattr(rule, field, value)
-            rule.save(update_fields=[*RULE_FIELDS, "owner", "revision", "updated_at"])
+            rule.observation_due_at = timezone.now()
+            rule.observation_claim = None
+            rule.save(update_fields=[
+                *RULE_FIELDS, "owner", "revision", "updated_at",
+                "observation_due_at", "observation_claim",
+            ])
         IncidentAlertState.objects.update_or_create(rule=rule, defaults={
             "revision": rule.revision, "authority_stamp": stamp or "",
             "authority_since": rule.updated_at, "last_window_end": None,

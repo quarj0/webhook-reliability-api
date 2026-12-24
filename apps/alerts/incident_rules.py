@@ -166,7 +166,7 @@ def valid_window(rule, window, now):
 
 
 @transaction.atomic
-def evaluate_verified_window(rule_id, observation, *, now=None):
+def evaluate_verified_window(rule_id, observation, *, now=None, scheduler_claim=None):
     """Persist at most one logical occurrence. No outbox or external sender."""
     now = now or timezone.now()
     hint = IncidentAlertRule.objects.filter(pk=rule_id).values(
@@ -183,6 +183,10 @@ def evaluate_verified_window(rule_id, observation, *, now=None):
         pk=rule_id, project=project, destination=destination, owner_id=hint["owner_id"],
     ).first()
     if rule is None or not rule.enabled:
+        return None
+    if scheduler_claim is not None and (
+        (rule.observation_claim, rule.revision) != scheduler_claim or rule.observation_due_at <= now
+    ):
         return None
     if not valid_rule(rule.kind, {field: getattr(rule, field) for field in RULE_FIELDS}):
         return None
