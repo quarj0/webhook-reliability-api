@@ -206,7 +206,6 @@ export function DocsShell({
             className="brand"
             href="/docs"
             onClick={() => setNavOpen(false)}
-            aria-label="Hookstride documentation"
           >
             <span className="brand-mark" aria-hidden="true">
               W<span>.</span>

@@ -265,7 +265,7 @@ res.raise_for_status()`,
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>
-            <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-zinc-300">
+            <pre tabIndex={0} className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-zinc-300">
               <code>{snippets[lang]}</code>
             </pre>
           </div>
@@ -325,7 +325,7 @@ res.raise_for_status()`,
                 <div className="mb-1 font-mono text-[10px] uppercase text-zinc-500">
                   Signed string
                 </div>
-                <pre className="overflow-x-auto rounded-lg border border-zinc-800 bg-[#111114] p-2.5 font-mono text-[11px] text-zinc-300">
+                <pre tabIndex={0} className="overflow-x-auto rounded-lg border border-zinc-800 bg-[#111114] p-2.5 font-mono text-[11px] text-zinc-300">
                   <code>{`${timestamp}.${rawBody}`}</code>
                 </pre>
               </div>

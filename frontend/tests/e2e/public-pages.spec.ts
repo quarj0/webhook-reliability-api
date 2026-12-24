@@ -154,3 +154,65 @@ test("public pages follow OS theme until explicit choice and restore non-public 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
+
+test("public action controls, method labels and horizontal code examples remain readable and keyboard reachable", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+    for (const action of [
+      page.getByRole("link", { name: "Get started", exact: false }).first(),
+      page.getByRole("link", { name: "Start building free" }),
+    ]) {
+      const contrast = await action.evaluate(element => {
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        function luminance(color: string) {
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+          const linear = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => {
+            const channel = value / 255;
+            return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+        }
+        const style = getComputedStyle(element);
+        const text = luminance(style.color), background = luminance(style.backgroundColor);
+        return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+      });
+      expect(contrast).toBeGreaterThanOrEqual(4.5);
+    }
+    const example = page.locator("main pre").first();
+    await expect(example).toHaveAttribute("tabindex", "0");
+    await example.focus();
+    await expect(example).toBeFocused();
+    await page.goto("/docs/reference");
+    const methods = page.locator("[data-endpoint-card] summary :is(.method-get, .method-post, .method-patch, .method-delete)");
+    await expect(methods.first()).toBeVisible();
+    for (const badge of await methods.all()) {
+      const ratio = await badge.evaluate(element => {
+        const lum = (color: string) => {
+          const rgb = color.match(/\d+(?:\.\d+)?/g)!.slice(0, 3).map(Number);
+          const channels = rgb.map(value => {
+            const channel = value / 255;
+            return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+          });
+          return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+        };
+        const s = getComputedStyle(element), text = lum(s.color), bg = lum(s.backgroundColor);
+        return (Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05);
+      });
+      expect(ratio).toBeGreaterThanOrEqual(4.5);
+    }
+    await page.goto("/docs");
+    const docExample = page.locator("pre.guide-code").first();
+    await expect(docExample).toHaveAttribute("tabindex", "0");
+    await docExample.focus();
+    await expect(docExample).toBeFocused();
+    await page.goto("/compare");
+    const matrix = page.getByRole("region", { name: "Capability comparison table (scroll horizontally)" });
+    await matrix.focus();
+    await expect(matrix).toBeFocused();
+  }
+});

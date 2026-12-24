@@ -150,7 +150,7 @@ export function PublicComparisonMatrix() {
           ))}
         </div>
 
-        <section className="overflow-x-auto rounded-2xl border border-zinc-800/90 bg-[#111113]">
+        <section tabIndex={0} aria-label="Capability comparison table (scroll horizontally)" className="overflow-x-auto rounded-2xl border border-zinc-800/90 bg-[#111113]">
           <table className="min-w-full divide-y divide-zinc-800/80 text-left text-xs">
             <thead className="bg-[#0c0c0e] font-mono text-[10px] uppercase text-zinc-400">
               <tr>

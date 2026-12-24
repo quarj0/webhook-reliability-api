@@ -198,7 +198,7 @@ export default function HookstrideHomePage() {
               </button>
             </div>
             <p className="px-4 pt-3 text-xs text-zinc-400">API v2 example; verify your environment’s availability before migrating from v1. Replace the placeholders; no request is sent here.</p>
-            <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-300">
+            <pre tabIndex={0} className="overflow-x-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-300">
               <code>{CODE_SNIPPETS[activeTab]}</code>
             </pre>
           </div>

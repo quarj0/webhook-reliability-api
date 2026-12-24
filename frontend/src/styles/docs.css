@@ -7,7 +7,7 @@
     --panel: #fff;
     --ink: #172532;
     --text: #192b3a;
-    --muted: #667985;
+    --muted: #596a74;
     --border: #e2e9e8;
     --accent: #e86c48;
     --accent-soft: #fff0e7;
@@ -535,11 +535,11 @@
   }
   .art-delivered small {
     font-size: 10px;
-    color: #738c90;
+    color: #52616a;
     font-weight: 500;
   }
   .art-success {
-    color: #269e81;
+    color: #176548;
     font:
       700 11px ui-monospace,
       monospace;
@@ -696,7 +696,7 @@
     position: absolute;
     top: 21px;
     right: 22px;
-    color: #a5b3b9;
+    color: var(--muted);
     font:
       11px ui-monospace,
       monospace;
@@ -971,19 +971,19 @@
   }
   .method-get {
     background: #e5f5f7;
-    color: #167a87;
+    color: #126673;
   }
   .method-post {
     background: #e3f7eb;
-    color: #16885a;
+    color: #176548;
   }
   .method-patch {
     background: #fff4da;
-    color: #a96a12;
+    color: #80520d;
   }
   .method-delete {
     background: #ffebe8;
-    color: #c14b4b;
+    color: #a52f37;
   }
   .endpoint-summary {
     display: flex;
@@ -1547,3 +1547,6 @@
 .docs-app .docs-copy-icon[data-copy-state="copied"] [data-copy-glyph="copy"],.docs-app .docs-copy-icon[data-copy-state="failed"] [data-copy-glyph="copy"] {display:none;}
 .docs-app .docs-copy-icon[data-copy-state="copied"] [data-copy-glyph="check"],.docs-app .docs-copy-icon[data-copy-state="failed"] [data-copy-glyph="error"] {display:inline;}
 .docs-app .docs-copy-icon:focus-visible {outline:2px solid currentColor;outline-offset:2px;}
+
+/* Light-mode docs kicker text retains the warm accent with AA contrast. */
+.docs-app:not([data-theme="dark"]) .kicker { color: #a94e35; }

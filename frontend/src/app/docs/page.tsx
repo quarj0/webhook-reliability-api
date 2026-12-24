@@ -29,7 +29,7 @@ function productionExample(
 
 function CodeBlock({ id, children }: { id: string; children: string }) {
   return (
-    <pre className="guide-code">
+    <pre tabIndex={0} className="guide-code">
       <code id={id}>{children}</code>
     </pre>
   );

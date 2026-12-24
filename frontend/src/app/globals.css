@@ -3679,9 +3679,9 @@ html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="opacity-60"
   opacity: 0.9 !important;
 }
 html:not([data-theme="dark"]) :is(.public-shell, .docs-app) :is(
-  [class~="text-orange-300"], [class~="text-orange-400"], [class~="text-orange-500"]
+  [class~="text-orange-200"], [class~="text-orange-300"], [class~="text-orange-400"], [class~="text-orange-500"]
 ) {
-  color: #a94e35 !important;
+  color: #873b27 !important;
 }
 html:not([data-theme="dark"]) :is(.public-shell, .docs-app) :is(
   [class~="text-indigo-300"], [class~="text-indigo-400"]
@@ -3710,6 +3710,7 @@ html:not([data-theme="dark"]) :is(.public-shell) :is(
 }
 html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="bg-orange-500"] {
   background-color: #a94e35 !important;
+  color: #fff !important;
 }
 html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="bg-orange-500"]:hover {
   background-color: #873b27 !important;
@@ -3718,4 +3719,16 @@ html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="bg-orange-5
 /* Keep small public helper text readable against dark utility surfaces. */
 html[data-theme="dark"] :is(.public-shell, .docs-app) [class~="text-zinc-500"] {
   color: #a1a1aa !important;
+}
+
+/* Preserve the signature orange surfaces with AA-readable button text. */
+html[data-theme="dark"] :is(.public-shell, .docs-app) :is(
+  [class~="bg-orange-500"], [class~="bg-[#ff8b65]"]
+) { color: #172532 !important; }
+:is(.public-shell, .docs-app) :is(pre, section)[tabindex="0"]:focus-visible {
+  outline: 3px solid #b95332;
+  outline-offset: 3px;
+}
+html[data-theme="dark"] :is(.public-shell, .docs-app) :is(pre, section)[tabindex="0"]:focus-visible {
+  outline-color: #ff9169;
 }
