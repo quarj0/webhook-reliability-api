@@ -25,7 +25,9 @@ def require_fixture():
     ):
         raise RuntimeError("Only the disposable loopback fixture is permitted")
     with connection.cursor() as cur:
-        cur.execute("SELECT current_database(), current_user, current_setting('server_version_num')")
+        cur.execute(
+            "SELECT current_database(), current_user, current_setting('server_version_num')"
+        )
         assert cur.fetchone() == ("r2_legacy_synthetic", "fixture", "180007")
         assert connection.connection.info.hostaddr == "127.0.0.1"
 
@@ -60,7 +62,9 @@ def main():
         )
         elapsed = time.monotonic() - started
         if result.returncode == 0 or "canceling statement due to lock timeout" not in result.stderr:
-            raise RuntimeError("Expected exact migration lock timeout, not success or unrelated failure")
+            raise RuntimeError(
+                "Expected exact migration lock timeout, not success or unrelated failure"
+            )
         assert 4 <= elapsed < 120
     assert snapshot() == before, "Failed migration changed the applied history or seeded billing"
     print(f"PASS: Conflicting legacy transaction aborted migration after {elapsed:.3f}s")
