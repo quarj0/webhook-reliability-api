@@ -103,9 +103,13 @@ test("landing page and sign-in are accessible", async ({ page }) => {
     page.getByRole("heading", { name: /Webhook infrastructure\s*for both directions\./i, level: 1 }),
   ).toBeVisible();
   await page
-    .getByRole("link", { name: /Get started for free/i })
+    .getByRole("link", { name: /Start building free/i })
     .first()
     .click();
+  await expect(page).toHaveURL(/\/login\?signup=1$/);
+  await expect(page.getByRole("heading", { name: "Start sending webhooks" })).toBeVisible();
+  await page.goto("/");
+  await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(
     page.getByRole("heading", { name: "Sign in to your workspace" }),

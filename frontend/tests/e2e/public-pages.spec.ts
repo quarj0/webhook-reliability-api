@@ -65,6 +65,7 @@ test("new homepage keeps public navigation and docs reachable", async ({ page })
   await expect(page.locator("#api-key-scopes tbody tr")).toHaveCount(13);
   await page.goto("/docs/reference", { waitUntil: "domcontentloaded" });
   await expect(page.locator("#endpoint-search")).toBeVisible();
+  await expect(page.getByRole("link", { name: "deployed v1 documentation" })).toHaveAttribute("href", "https://api.hookstride.com/docs/");
 });
 
 test("homepage fits mobile and honors reduced motion and dark theme", async ({ page }) => {
@@ -108,4 +109,48 @@ test("API reference uses canonical v2 paths and control-token configuration snip
   const reference = page.getByRole("link", { name: "Register a trusted reference →", exact: true });
   await expect(reference).toHaveAttribute("href", "#endpoint-post-control-v2-projects-project-id-incoming-bindings");
   await expect(page.locator("#endpoint-post-control-v2-projects-project-id-incoming-bindings")).toHaveCount(1);
+});
+
+test("public pages follow OS theme until explicit choice and restore non-public default", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
+  const footerTextContrast = () => page.getByText("Hookstride — Bidirectional webhook delivery & replay.", { exact: true }).evaluate(element => {
+    function luminance(color: string) {
+      const rgb = color.match(/\d+(?:\.\d+)?/g)!.slice(0, 3).map(Number);
+      const linear = rgb.map(value => {
+        const channel = value / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+    }
+    const text = luminance(getComputedStyle(element).color);
+    const background = luminance(getComputedStyle(element.closest("footer")!).backgroundColor);
+    return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+  });
+  await expect.poll(footerTextContrast).toBeGreaterThanOrEqual(4.5);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect.poll(footerTextContrast).toBeGreaterThanOrEqual(4.5);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("link", { name: "Explore docs" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.goto("/");
+  await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });

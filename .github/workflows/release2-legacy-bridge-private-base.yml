@@ -1,0 +1,219 @@
+name: Release 2 verified private legacy base rehearsal
+
+on:
+  push:
+    branches: [review/release2-legacy-bridge-oci]
+    paths: [.github/workflows/release2-legacy-bridge-private-base.yml]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  private-base:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/release2-legacy-bridge-oci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LEGACY: 4552257e5bde3a27531fddf874589ad0f4b36532
+      RECIPE_REV: 7664b0fde995856835c5ee3c2163a901cccc5b3d
+      PLATFORM: linux/amd64
+      BASE: ghcr.io/quarj0/hookstride-production-django@sha256:8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d
+      SERVING_IMAGE_ID: sha256:8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d
+      SERVING_DRIVER_TYPE: io.containerd.snapshotter.v1
+      SERVING_DIFF_IDS_SHA256: 417c562df8535efc0371d4c0312072c741d554be93a2d66de311ac72e05022b3
+      REGISTRY_CONFIG: sha256:e93c973377c3d9dd0a0ec1838a0081b60ec4db7b657ba04647073381d5468626
+      RECIPE_HASH: 4dfb2f874585553cb295812b77217cc6962c0450465c2d8f09f87ae8a25d660a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7664b0fde995856835c5ee3c2163a901cccc5b3d
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pull only the exact verified legacy base
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/historical-base-registry-read-auth
+          PACKAGE_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test ! -e "$DOCKER_CONFIG"
+          install -d -m0700 "$DOCKER_CONFIG"
+          printf '%s' "$PACKAGE_READ_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          unset PACKAGE_READ_TOKEN
+          docker pull --platform "$PLATFORM" "$BASE" >/dev/null
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          docker buildx imagetools inspect --raw "$BASE" > "$work/base.manifest.json"
+          docker image save -o "$work/base.tar" "$BASE"
+          python3 -B -P - "$work" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import tarfile
+
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          def sha256(raw):
+              return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+          work = Path(sys.argv[1])
+          ref = os.environ["BASE"]
+          registry_config = os.environ["REGISTRY_CONFIG"]
+          expected_manifest = ref.rsplit("@", 1)[1]
+          raw = (work / "base.manifest.json").read_bytes()
+          require(len(raw) <= 1 << 20, "Oversized raw image manifest")
+          if raw.endswith(b"\n") and sha256(raw) != expected_manifest:
+              # Some display wrappers append a newline. Accept only if the exact
+              # preceding bytes hash to the already approved descriptor.
+              raw = raw[:-1]
+          require(sha256(raw) == expected_manifest, "Raw registry manifest digest mismatch")
+          doc = json.loads(raw)
+          require(doc.get("mediaType") == "application/vnd.docker.distribution.manifest.v2+json"
+                  and doc.get("schemaVersion") == 2 and "manifests" not in doc,
+                  "Require the exact single-platform Docker v2 manifest")
+          require(doc.get("config", {}).get("digest") == registry_config,
+                  "Registry config descriptor mismatch")
+          with tarfile.open(work / "base.tar", "r:") as archive:
+              saved_manifest = json.load(archive.extractfile("manifest.json"))
+              require(len(saved_manifest) == 1, "Expected one saved platform manifest")
+              config_node = archive.getmember(saved_manifest[0]["Config"])
+              require(config_node.isfile() and 0 < config_node.size <= 1 << 20,
+                      "Unexpected saved image config")
+              config_bytes = archive.extractfile(config_node).read()
+          require(sha256(config_bytes) == registry_config
+                  and len(config_bytes) == doc["config"]["size"],
+                  "Retrieved config did not match the raw registry config descriptor")
+          config = json.loads(config_bytes)
+          platform = config.get("os", "") + "/" + config.get("architecture", "")
+          require(platform == os.environ["PLATFORM"]
+                  and config.get("config", {}).get("Labels", {}).get("org.opencontainers.image.revision") == os.environ["LEGACY"],
+                  "Wrong registry platform or release revision")
+          layers = config["rootfs"]["diff_ids"]
+          require(config["rootfs"]["type"] == "layers"
+                  and isinstance(layers, list) and 0 < len(layers) == len(doc["layers"])
+                  and all(isinstance(layer, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", layer) for layer in layers),
+                  "Malformed config layer order")
+          inspect = json.loads(subprocess.check_output(["docker", "image", "inspect", ref]))[0]
+          require(inspect["Id"] == registry_config and inspect["RootFS"]["Layers"] == layers
+                  and ref in (inspect.get("RepoDigests") or []),
+                  "Hosted classic Docker image evidence mismatched verified raw config")
+          ordered_hash = sha256((json.dumps(layers, separators=(",", ":")) + "\n").encode())
+          print(json.dumps({"image_manifest_digest": expected_manifest,
+                            "registry_platform_config_id": registry_config,
+                            "platform": platform,
+                            "ordered_diff_ids_sha256": ordered_hash.removeprefix("sha256:"),
+                            "layer_count": len(layers)}, sort_keys=True))
+          require(os.environ["SERVING_DRIVER_TYPE"] == "io.containerd.snapshotter.v1"
+                  and os.environ["SERVING_IMAGE_ID"] == expected_manifest,
+                  "Serving ID can denote a manifest only for the confirmed containerd image store")
+          require(os.environ["SERVING_DIFF_IDS_SHA256"] == ordered_hash.removeprefix("sha256:"),
+                  "Serving containerd rootfs layer order does not match the exact registry config")
+          print("PASS: Serving manifest identity and hosted platform config independently reconciled")
+          PY
+      - name: Build locally and verify the exact overlay without publishing
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/historical-base-registry-read-auth
+        run: |
+          set -Eeuo pipefail
+          helper="$PWD/scripts/ci/legacy_bridge"
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          test "$(git rev-parse HEAD)" = "$RECIPE_REV"
+          python3 -B "$helper/prepare_legacy_bridge.py" --repo "$PWD" --patches "$helper/bridge-patches" \
+            --output "$work/context" --legacy-base "$BASE" --bridge-revision "$RECIPE_REV" --platform "$PLATFORM"
+          test "$(sha256sum "$work/context/recipe.json" | cut -d' ' -f1)" = "$RECIPE_HASH"
+          docker build --network=none --pull=false --platform "$PLATFORM" --iidfile "$work/bridge.id" "$work/context"
+          bridge=$(cat "$work/bridge.id")
+          docker image save -o "$work/local-bridge.tar" "$bridge"
+          PYTHONPATH="$helper" python3 -B -P - "$bridge" "$work/local-bridge.tar" <<'PY'
+          from pathlib import Path
+          import hashlib
+          import json
+          import os
+          import subprocess
+          import sys
+          import tarfile
+          from prepare_legacy_bridge import FILES
+
+          def inspect(image):
+              return json.loads(subprocess.check_output(["docker", "image", "inspect", image]))[0]
+
+          def require(condition):
+              if not condition:
+                  raise ValueError("Exact historical image or bridge proof did not match")
+
+          image, archive_path = sys.argv[1:]
+          base, bridge = inspect(os.environ["BASE"]), inspect(image)
+          legacy, revision = os.environ["LEGACY"], os.environ["RECIPE_REV"]
+          recipe = os.environ["RECIPE_HASH"]
+          require(base["Id"] == os.environ["REGISTRY_CONFIG"])
+          require(bridge["Id"] == image and bridge["Id"] != base["Id"])
+          require({k: base[k] for k in ("Os", "Architecture")} == {k: bridge[k] for k in ("Os", "Architecture")})
+          require(bridge["RootFS"]["Layers"][:-2] == base["RootFS"]["Layers"])
+          baseline = dict(base["Config"])
+          labels = dict(baseline.get("Labels") or {})
+          require(labels.get("org.opencontainers.image.revision") == legacy)
+          labels.update({"org.opencontainers.image.revision": revision,
+                         "io.hookstride.legacy.bridge.recipe.sha256": recipe,
+                         "io.hookstride.legacy.bridge.base.revision": legacy})
+          baseline["Labels"] = labels
+          require(baseline == bridge["Config"])
+          expected = {f"app/{path}": data[3] for path, data in FILES.items()}
+          with tarfile.open(Path(archive_path), "r:") as outer:
+              conf = json.load(outer.extractfile("manifest.json"))
+              require(len(conf) == 1 and len(conf[0]["Layers"]) == len(bridge["RootFS"]["Layers"]))
+              require("sha256:" + hashlib.sha256(outer.extractfile(conf[0]["Config"]).read()).hexdigest() == image)
+              observed = {}
+              for layer in conf[0]["Layers"][-2:]:
+                  paths = set()
+                  with tarfile.open(fileobj=outer.extractfile(layer), mode="r|*") as body:
+                      for entry in body:
+                          path = entry.name.removeprefix("./").rstrip("/")
+                          if entry.isdir():
+                              require(not path or any(p.startswith(path + "/") for p in expected))
+                              continue
+                          require(entry.isfile() and path in expected and path not in observed)
+                          require((entry.uid, entry.gid, entry.mode) == (10001, 10001, 0o444))
+                          require(entry.size <= 1 << 20)
+                          observed[path] = hashlib.sha256(body.extractfile(entry).read()).hexdigest()
+                          paths.add(path)
+                  require(len(paths) == 1)
+              require(observed == expected)
+          for path, versions in FILES.items():
+              for ref, wanted in ((os.environ["BASE"], versions[2]), (image, versions[3])):
+                  # Execute only Python from approved digest-derived images,
+                  # no access to any network, production env, or writable root.
+                  actual = subprocess.check_output([
+                      "docker", "run", "--rm", "--network=none", "--read-only",
+                      "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=10001:10001",
+                      "--entrypoint=python", ref, "-IB", "-c",
+                      "import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(p.read_bytes()).hexdigest())",
+                      "/app/" + path], text=True).strip()
+                  require(actual == wanted)
+          print(json.dumps({
+              "kind": "verified-private-base-local-build-only",
+              "legacy_revision": legacy,
+              "base": os.environ["BASE"],
+              "base_config_id": base["Id"],
+              "serving_image_id": os.environ["SERVING_IMAGE_ID"],
+              "serving_driver_type": os.environ["SERVING_DRIVER_TYPE"],
+              "serving_ordered_diff_ids_sha256": os.environ["SERVING_DIFF_IDS_SHA256"],
+              "bridge_config_id": image,
+              "recipe_revision": revision,
+              "recipe_sha256": recipe,
+              "hosted_run": os.environ["GITHUB_RUN_ID"],
+              "hosted_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "published": False,
+          }, sort_keys=True))
+          PY
+      - name: Remove ephemeral registry reader config
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/historical-base-registry-read-auth
+        if: always()
+        run: rm -f -- "$DOCKER_CONFIG/config.json"

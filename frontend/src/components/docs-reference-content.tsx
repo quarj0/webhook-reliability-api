@@ -54,7 +54,7 @@ export async function ReferenceContent({
                 ? "Everything you need to integrate, manage, and troubleshoot."
                 : "Documented integration and management operations. Availability depends on your project and environment. Project API keys and short-lived control tokens are different credentials."}
             </p>
-            <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes. For migration from legacy configuration, use a control token and explicit project ID, not a project delivery key. Production may still serve existing v1 routes pending cutover. Validate live v2 health and endpoint availability before migrating; this is the v2 reference, not a production deployment receipt.</p>
+            <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes. For migration from legacy configuration, use a control token and explicit project ID, not a project delivery key. Production may still serve existing v1 routes pending cutover. For existing production integrations, use the <a className="underline" href="https://api.hookstride.com/docs/">deployed v1 documentation</a> while those routes remain active. Validate live v2 health and endpoint availability before migrating; this is the v2 reference, not a production deployment receipt.</p>
           </div>
         </div>
         {!embedded && (
@@ -412,6 +412,47 @@ export async function ReferenceContent({
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="guide-grid">
+          <article className="info-card">
+            <h3>Request rate limits</h3>
+            <p>
+              The existing standard project-key delivery API has a default limit of
+              600 requests per minute per project. This is a request limit,
+              not an event allowance or a guaranteed delivery throughput.
+              Other endpoints and intake paths may have separate limits.
+            </p>
+            <p>
+              On a temporary HTTP 429, honor the Retry-After header when
+              supplied. Otherwise, use capped exponential backoff with jitter
+              and reduce concurrent requests.
+            </p>
+          </article>
+          <article className="info-card">
+            <h3>Event allowances and safe retries</h3>
+            <p>
+              An HTTP 429 with code EVENT_QUOTA_EXCEEDED means the event
+              allowance is exhausted, not that a short retry delay will help.
+              Check the active allowance before sending new events. For HTTP
+              402, review the available Flex credits in Billing.
+            </p>
+            <p>
+              When retrying an uncertain event submission, reuse its original
+              idempotency key and unchanged request body. For legacy v1 delivery, manual replay creates a new billable event;
+              it is not an idempotent submission retry. Verify current plan
+              terms before using v2 replay.
+            </p>
+          </article>
+          <article className="info-card">
+            <h3>Delivery history and export</h3>
+            <p>
+              Export available event records before they expire. Delivery
+              history is not a permanent archive; maintain your own records
+              when your application needs long-term audit evidence.
+              See the <Link href="/privacy">Privacy Policy</Link> for
+              retention and deletion information.
+            </p>
+          </article>
         </div>
         <p className="muted-caption">
           Examples are illustrative and never contain real API keys.

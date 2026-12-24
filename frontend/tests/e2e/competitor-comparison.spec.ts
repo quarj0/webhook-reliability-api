@@ -14,7 +14,10 @@ for (const [slug, title, competitor] of [
     await expect(table.getByRole("columnheader", { name: competitor })).toHaveCount(1);
     await expect(table.getByRole("rowheader", { name: "Routing and fan-out" })).toBeVisible();
     await expect(table.getByRole("rowheader", { name: "Payload transformations" })).toBeVisible();
-    await expect(table.getByRole("rowheader", { name: "Replay and recovery" })).toBeVisible();
+    const replay = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Replay and polling" }) });
+    await expect(replay).toContainText(/manual replay/i);
+    await expect(replay).toContainText(/automatic recovery/i);
+    await expect(replay).toContainText(/polling/i);
     for (const cell of await table.getByRole("cell").all()) {
       await expect(cell).toHaveText(/\S/);
     }

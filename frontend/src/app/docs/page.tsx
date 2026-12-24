@@ -63,7 +63,7 @@ export default async function DocsPage() {
   return (
     <DocsShell reference>
       <main id="main" className="hs-docs-main">
-        <aside role="note" className="rounded-xl border border-orange-500/50 p-4 text-sm"><strong>API v2 rollout:</strong> Production may still serve the existing v1 API until cutover. Check the live health and endpoint availability before migrating integration traffic; this reference describes the v2 contract.</aside>
+        <aside role="note" className="rounded-xl border border-orange-500/50 p-4 text-sm"><strong>API v2 rollout:</strong> The v2 contract is documented for migration planning; production may still serve v1 until cutover. Existing production clients should use the <a className="underline" href="https://api.hookstride.com/docs/">deployed v1 documentation</a> while those routes remain active. Check live health and endpoint availability before migrating.</aside>
         <section id="overview" className="hero">
           <div className="hero-copy">
             <div className="eyebrow">

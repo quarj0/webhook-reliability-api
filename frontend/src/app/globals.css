@@ -3663,7 +3663,7 @@ html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="text-zinc-4
   color: #52616a !important;
 }
 html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="text-zinc-500"] {
-  color: #68757c !important;
+  color: #59656c !important;
 }
 html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="border-zinc-800"],
 html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class*="border-zinc-700"] {
@@ -3713,4 +3713,9 @@ html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="bg-orange-5
 }
 html:not([data-theme="dark"]) :is(.public-shell, .docs-app) [class~="bg-orange-500"]:hover {
   background-color: #873b27 !important;
+}
+
+/* Keep small public helper text readable against dark utility surfaces. */
+html[data-theme="dark"] :is(.public-shell, .docs-app) [class~="text-zinc-500"] {
+  color: #a1a1aa !important;
 }
