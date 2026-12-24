@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -280,8 +279,8 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		result.status = &response.StatusCode
 		result.responseHeaderEvidence = deliveryResponseEvidence(response)
 		retryAfter = response.Header.Get("Retry-After")
-		// Reuse connections for small responses without retaining receiver data.
-		_, _ = io.CopyN(io.Discard, response.Body, 4096)
+		// Keep bounded, credential-safe diagnostics within the original drain budget.
+		result.responseBodyExcerpt, result.responseBodyState = readDeliveryResponseEvidence(response)
 		_ = response.Body.Close()
 	} else {
 		switch {

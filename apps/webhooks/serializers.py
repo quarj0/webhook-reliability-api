@@ -6,6 +6,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
+from apps.events.response_evidence import RESPONSE_BODY_STATES
 
 from .allowances import usage_snapshot
 from .log_redaction import (
@@ -320,6 +321,9 @@ class SafeDeliveryAttemptSerializer(serializers.ModelSerializer):
     request_body = serializers.SerializerMethodField()
     response_headers = serializers.SerializerMethodField()
     response_body = serializers.SerializerMethodField()
+    response_body_state = serializers.ChoiceField(
+        choices=RESPONSE_BODY_STATES, allow_null=True, read_only=True, default=None,
+    )
     error = serializers.SerializerMethodField()
 
     class Meta:
@@ -337,6 +341,7 @@ class SafeDeliveryAttemptSerializer(serializers.ModelSerializer):
             "request_body",
             "response_headers",
             "response_body",
+            "response_body_state",
             "error",
         ]
 

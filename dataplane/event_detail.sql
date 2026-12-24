@@ -59,7 +59,11 @@ LEFT JOIN LATERAL (
                    'internal_pre_dispatch_ms', a.internal_pre_dispatch_us / 1000.0,
                    'due_wait_ms', a.due_wait_ms,
                    'receiver_response_ms', a.receiver_response_us / 1000.0,
-                   'response_body', '',
+                   'response_body', CASE a.response_body_state
+                       WHEN 'safe_text' THEN COALESCE(a.response_body_excerpt->>'message', '')
+                       WHEN 'redacted_json' THEN COALESCE(a.response_body_excerpt::text, '')
+                       ELSE '' END,
+                   'response_body_state', a.response_body_state,
                    'error', COALESCE(a.failure_type, ''),
                    'created_at', a.finished_at
                ) ORDER BY a.attempt_number DESC
