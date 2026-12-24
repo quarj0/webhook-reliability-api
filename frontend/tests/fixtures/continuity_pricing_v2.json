@@ -1,0 +1,1037 @@
+{
+  "catalog": {
+    "catalog_version": "continuity-draft-2",
+    "currency": "USD",
+    "payment_available": false,
+    "commercial_review_required": true,
+    "rate_unit": 100000,
+    "max_monthly_units": 10000000,
+    "credit_unit_policy": {
+      "policy_id": "payload-64kib-v1",
+      "legacy_policy_id": "event-v1",
+      "unit_bytes": 65536,
+      "max_payload_bytes": 262144,
+      "min_units": 1,
+      "max_units": 4
+    },
+    "plans": {
+      "free": {
+        "base_cents": 0,
+        "included_units": 50000,
+        "workspace_projects": 1,
+        "retention_days": 7,
+        "billing_period": "monthly",
+        "white_label_portal": false,
+        "enterprise_security": false,
+        "manual_replay": true,
+        "auto_replay": false,
+        "credit_buffer": true,
+        "circuit_protection": true
+      },
+      "flex": {
+        "base_cents": 500,
+        "included_units": 25000,
+        "workspace_projects": 3,
+        "retention_days": 30,
+        "billing_period": "prepaid_pack",
+        "white_label_portal": true,
+        "enterprise_security": false,
+        "manual_replay": true,
+        "auto_replay": true,
+        "credit_buffer": true,
+        "circuit_protection": true
+      },
+      "team": {
+        "base_cents": 3500,
+        "included_units": 250000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "billing_period": "monthly",
+        "white_label_portal": true,
+        "enterprise_security": false,
+        "manual_replay": true,
+        "auto_replay": true,
+        "credit_buffer": true,
+        "circuit_protection": true
+      },
+      "custom": {
+        "base_cents": 10000,
+        "included_units": 1000000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "billing_period": "monthly",
+        "white_label_portal": true,
+        "enterprise_security": true,
+        "manual_replay": true,
+        "auto_replay": true,
+        "credit_buffer": true,
+        "circuit_protection": true
+      }
+    },
+    "flex_packages": [
+      {
+        "event_units": 25000,
+        "amount_cents": 500
+      },
+      {
+        "event_units": 100000,
+        "amount_cents": 1250
+      },
+      {
+        "event_units": 250000,
+        "amount_cents": 2450
+      },
+      {
+        "event_units": 1000000,
+        "amount_cents": 6200
+      }
+    ],
+    "team_bands": [
+      {
+        "upper_units": 5000000,
+        "rate_cents": 300
+      },
+      {
+        "upper_units": 10000000,
+        "rate_cents": 200
+      }
+    ],
+    "custom_bands": [
+      {
+        "upper_units": 5000000,
+        "rate_cents": 200
+      },
+      {
+        "upper_units": 10000000,
+        "rate_cents": 150
+      }
+    ],
+    "custom": {
+      "project_addon_cents": 200,
+      "retention_addon_cents_per_rate_unit": 75,
+      "retention_step_days": 30,
+      "throughput_addon_cents_per_step": 2000,
+      "throughput_step": 25,
+      "included_delivery_capacity_per_second": 50,
+      "max_workspace_projects": 50,
+      "max_retention_days": 360,
+      "max_delivery_capacity_per_second": 200
+    }
+  },
+  "vectors": [
+    {
+      "request": {
+        "plan": "free",
+        "event_units": 50000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "free",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 50000,
+        "capacity_units": 50000,
+        "workspace_projects": 1,
+        "retention_days": 7,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 0,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "flex",
+        "event_units": 25000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "flex",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "prepaid_pack",
+        "event_units": 25000,
+        "capacity_units": 25000,
+        "workspace_projects": 3,
+        "retention_days": 30,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "prepaid_credits",
+            "amount_cents": 500
+          }
+        ],
+        "amount_cents": 500,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "flex",
+        "event_units": 100000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "flex",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "prepaid_pack",
+        "event_units": 100000,
+        "capacity_units": 100000,
+        "workspace_projects": 3,
+        "retention_days": 30,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "prepaid_credits",
+            "amount_cents": 1250
+          }
+        ],
+        "amount_cents": 1250,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "flex",
+        "event_units": 250000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "flex",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "prepaid_pack",
+        "event_units": 250000,
+        "capacity_units": 250000,
+        "workspace_projects": 3,
+        "retention_days": 30,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "prepaid_credits",
+            "amount_cents": 2450
+          }
+        ],
+        "amount_cents": 2450,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "flex",
+        "event_units": 1000000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "flex",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "prepaid_pack",
+        "event_units": 1000000,
+        "capacity_units": 1000000,
+        "workspace_projects": 3,
+        "retention_days": 30,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "prepaid_credits",
+            "amount_cents": 6200
+          }
+        ],
+        "amount_cents": 6200,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 0
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 0,
+        "capacity_units": 250000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 3500,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 250000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 250000,
+        "capacity_units": 250000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 3500,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 250001
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 250001,
+        "capacity_units": 250001,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 3500,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 250167
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 250167,
+        "capacity_units": 250167,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 1
+          }
+        ],
+        "amount_cents": 3501,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 500000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 500000,
+        "capacity_units": 500000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 750
+          }
+        ],
+        "amount_cents": 4250,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 1000000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 1000000,
+        "capacity_units": 1000000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 2250
+          }
+        ],
+        "amount_cents": 5750,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 3000000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 3000000,
+        "capacity_units": 3000000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 8250
+          }
+        ],
+        "amount_cents": 11750,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 4999999
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 4999999,
+        "capacity_units": 4999999,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 14250
+          }
+        ],
+        "amount_cents": 17750,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 5000000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 5000000,
+        "capacity_units": 5000000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 14250
+          }
+        ],
+        "amount_cents": 17750,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 5000001
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 5000001,
+        "capacity_units": 5000001,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 14250
+          }
+        ],
+        "amount_cents": 17750,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "team",
+        "event_units": 10000000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "team",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 10000000,
+        "capacity_units": 10000000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": null,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 3500
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 24250
+          }
+        ],
+        "amount_cents": 27750,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 0
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 0,
+        "capacity_units": 1000000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": 50,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 10000,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 1000000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 1000000,
+        "capacity_units": 1000000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": 50,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 10000,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 1000001
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 1000001,
+        "capacity_units": 1000001,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": 50,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 10000,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 5000000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 5000000,
+        "capacity_units": 5000000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": 50,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 8000
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 18000,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 5000001
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 5000001,
+        "capacity_units": 5000001,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": 50,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 8000
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 18000,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 10000000
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 10000000,
+        "capacity_units": 10000000,
+        "workspace_projects": 10,
+        "retention_days": 90,
+        "delivery_capacity_per_second": 50,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 15500
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 25500,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 3000000,
+        "workspace_projects": 15,
+        "retention_days": 120,
+        "delivery_capacity_per_second": 100
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 3000000,
+        "capacity_units": 3000000,
+        "workspace_projects": 15,
+        "retention_days": 120,
+        "delivery_capacity_per_second": 100,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 4000
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 1000
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 2250
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 4000
+          }
+        ],
+        "amount_cents": 21250,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 1000001,
+        "workspace_projects": 10,
+        "retention_days": 120,
+        "delivery_capacity_per_second": 50
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 1000001,
+        "capacity_units": 1000001,
+        "workspace_projects": 10,
+        "retention_days": 120,
+        "delivery_capacity_per_second": 50,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 750
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 10750,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 1000200,
+        "retention_days": 120
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 1000200,
+        "capacity_units": 1000200,
+        "workspace_projects": 10,
+        "retention_days": 120,
+        "delivery_capacity_per_second": 50,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 751
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 10751,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    },
+    {
+      "request": {
+        "plan": "custom",
+        "event_units": 0,
+        "retention_days": 120
+      },
+      "quote": {
+        "catalog_version": "continuity-draft-2",
+        "plan": "custom",
+        "credit_unit_policy_id": "payload-64kib-v1",
+        "currency": "USD",
+        "billing_period": "monthly",
+        "event_units": 0,
+        "capacity_units": 1000000,
+        "workspace_projects": 10,
+        "retention_days": 120,
+        "delivery_capacity_per_second": 50,
+        "line_items": [
+          {
+            "code": "base",
+            "amount_cents": 10000
+          },
+          {
+            "code": "additional_event_units",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_projects",
+            "amount_cents": 0
+          },
+          {
+            "code": "additional_retention",
+            "amount_cents": 750
+          },
+          {
+            "code": "additional_delivery_capacity",
+            "amount_cents": 0
+          }
+        ],
+        "amount_cents": 10750,
+        "payment_available": false,
+        "commercial_review_required": true
+      }
+    }
+  ]
+}
