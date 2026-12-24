@@ -20,10 +20,12 @@ var eventListSQL string
 
 type eventListOptions struct {
 	sourceID, status, eventType, endpoint, origin, search, eventID, idempotencyKey string
-	httpStatus                                                     int
-	from, until                                                    *time.Time
-	limit, offset                                                  int64
-	export                                                         bool
+	httpStatus                                                                     int
+	from, until                                                                    *time.Time
+	limit, offset                                                                  int64
+	export                                                                         bool
+	projectExport                                                                  bool
+	dashboardPreview                                                               bool
 }
 
 type eventListPage struct {
@@ -40,6 +42,20 @@ func (a api) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	options, invalid := parseEventList(r.URL.Query())
+	if preview, present := r.URL.Query()["preview"]; present {
+		if len(preview) != 1 || preview[0] != "1" {
+			writeError(w, http.StatusBadRequest, "invalid dashboard preview request")
+			return
+		}
+		// Private dashboard capability only; never enable payload projection
+		// via a customer API key or public API alias.
+		privateDigest, allowed := dashboardHistoryKeyDigest(r)
+		if !allowed || privateDigest != digest || (r.URL.Path != "/api/v1/events/" && r.URL.Path != privateHistoryV2Base+"events/") {
+			writeStoreError(w, errAuthorization)
+			return
+		}
+		options.dashboardPreview = true
+	}
 	if invalid != nil {
 		writeJSON(w, http.StatusBadRequest, invalid)
 		return
@@ -75,7 +91,7 @@ func parseEventList(query url.Values) (eventListOptions, map[string]string) {
 		return options, map[string]string{"source_id": "Invalid source UUID."}
 	}
 	switch options.status {
-	case "", "pending", "delivering", "delivered", "failed":
+	case "", "pending", "delivering", "delivered", "failed", "held_for_credits", "expired_for_credits":
 	default:
 		return options, map[string]string{"status": "Invalid event status."}
 	}
@@ -104,6 +120,16 @@ func parseEventList(query url.Values) (eventListOptions, map[string]string) {
 			return options, map[string]string{"http_status": "Use an HTTP status between 100 and 599."}
 		}
 		options.httpStatus = code
+	}
+	if raw := query.Get("http_class"); raw != "" {
+		if options.httpStatus != 0 || (raw != "2xx" && raw != "5xx") {
+			return options, map[string]string{"http_class": "Choose 2xx or 5xx without an exact status."}
+		}
+		if raw == "2xx" {
+			options.httpStatus = -2
+		} else {
+			options.httpStatus = -5
+		}
 	}
 	if raw := query.Get("from_date"); raw != "" {
 		day, err := time.Parse(time.DateOnly, raw)
@@ -149,7 +175,7 @@ func queryEventList(ctx context.Context, db eventDetailQuerier, digest [32]byte,
 	var page eventListPage
 	err := db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
 		options.endpoint, options.origin, options.search, options.eventID, options.httpStatus,
-		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey,
+		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey, options.projectExport, options.dashboardPreview,
 	).Scan(&page.Count, &page.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return eventListPage{}, errAuthorization

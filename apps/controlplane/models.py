@@ -18,6 +18,23 @@ def generate_control_token_material() -> tuple[str, str, str]:
     return raw_token, prefix, digest
 
 
+class UserPublicIdentity(models.Model):
+    """An opaque, account-wide customer identifier distinct from the login PK."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.DB_CASCADE,
+        primary_key=True, related_name="public_identity",
+    )
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+
+    @classmethod
+    def for_user(cls, user):
+        # The uniqueness of the OneToOneField serializes concurrent first reads.
+        # New accounts and rows created during the backfill get the same stable ID.
+        row, _ = cls.objects.get_or_create(user=user)
+        return row.public_id
+
+
 class AccountMembership(models.Model):
     class Role(models.TextChoices):
         OWNER = "owner", "Owner"
@@ -54,6 +71,12 @@ class AccountMembership(models.Model):
 
 
 class ControlToken(models.Model):
+    class LoginMethod(models.TextChoices):
+        EMAIL_CODE = "email_code", "Email code"
+        GOOGLE = "google", "Google"
+        PASSWORD = "password", "Password"
+        SAML = "saml", "SAML SSO"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -70,6 +93,12 @@ class ControlToken(models.Model):
     revoked_at = models.DateTimeField(null=True, blank=True)
     mfa_verified_at = models.DateTimeField(null=True, blank=True)
     dashboard_without_mfa = models.BooleanField(default=False)
+    login_ip = models.GenericIPAddressField(null=True, blank=True, editable=False)
+    login_method = models.CharField(
+        choices=LoginMethod.choices, max_length=12, null=True, editable=False,
+    )
+    login_device = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    login_metadata_source = models.CharField(max_length=20, null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -78,11 +107,16 @@ class ControlToken(models.Model):
             models.Index(
                 fields=["user", "created_at"], name="ctl_token_user_created_idx"
             ),
+            models.Index(
+                fields=["expires_at"], name="ctl_session_metadata_exp_idx",
+                condition=models.Q(login_metadata_source__isnull=False),
+            ),
         ]
 
     @classmethod
     def issue(
-        cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False
+        cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False,
+        login_ip=None, login_device=None, login_metadata_source=None, login_method=None,
     ) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
@@ -94,6 +128,14 @@ class ControlToken(models.Model):
             expires_at=expires_at,
             mfa_verified_at=timezone.now() if mfa_verified else None,
             dashboard_without_mfa=dashboard_without_mfa,
+            login_method=(
+                login_method
+                if name == "Dashboard session" and login_method in cls.LoginMethod.values
+                else None
+            ),
+            login_ip=login_ip if name == "Dashboard session" else None,
+            login_device=login_device if name == "Dashboard session" else None,
+            login_metadata_source=login_metadata_source if name == "Dashboard session" else None,
         )
         return token, raw_token
 
@@ -110,12 +152,16 @@ class ControlToken(models.Model):
 
     @property
     def masked_token(self) -> str:
-        return f"whrctl_{self.prefix}_...{self.last_four}"
+        family = "whrsam" if self.login_method == self.LoginMethod.SAML else "whrctl"
+        return f"{family}_{self.prefix}_...{self.last_four}"
 
     def revoke(self) -> None:
         self.is_active = False
         self.revoked_at = timezone.now()
-        self.save(update_fields=["is_active", "revoked_at"])
+        self.login_ip = self.login_device = self.login_metadata_source = None
+        self.save(update_fields=[
+            "is_active", "revoked_at", "login_ip", "login_device", "login_metadata_source",
+        ])
 
     def __str__(self) -> str:
         return f"{self.user} / {self.name} ({self.masked_token})"
@@ -458,3 +504,17 @@ class RetainedFinancialRecord(models.Model):
     payment_id = models.UUIDField(unique=True)
     details = models.JSONField()
     expires_at = models.DateTimeField(db_index=True)
+
+
+class AccountEmailChange(models.Model):
+    """Pending email change bound to the initiating dashboard session."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="email_change"
+    )
+    session = models.ForeignKey(ControlToken, null=True, on_delete=models.SET_NULL)
+    new_email = models.EmailField(max_length=254)
+    code_digest = models.CharField(max_length=64)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)

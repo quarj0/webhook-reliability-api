@@ -15,8 +15,8 @@ export const metadata: Metadata = publicMetadata(
   "/docs",
 );
 
-const receiver = `curl -X POST 'https://api.example.com/api/v1/endpoints/' \\
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
+const receiver = `curl -X POST 'https://api.example.com/control/v2/projects/PROJECT_UUID/destinations/' \\
+  -H "Authorization: Bearer $HOOKSTRIDE_CONTROL_TOKEN" \\
   -H "Content-Type: application/json" \\
   -d '{"name":"Task notifications","url":"https://your-app.example.com/webhooks/hookstride"}'`;
 function productionExample(
@@ -105,7 +105,7 @@ export default async function DocsPage() {
             <div className="art-card art-event">
               <span className="art-kicker">01 / EVENT ACCEPTED</span>
               <span className="art-event-name">task.updated</span>
-              <span className="art-mini">POST /api/v1/events/</span>
+              <span className="art-mini">POST /api/v2/events/</span>
             </div>
             <div className="art-connector">
               <i />
@@ -506,7 +506,7 @@ export default async function DocsPage() {
             <div className="info-card">
               <h3>Send to multiple destinations (optional)</h3>
               <p>
-                Use <code>POST /api/v1/events/fanout/</code> to notify two or
+                Use <code>POST /api/v2/events/fanout/</code> to notify two or
                 more destinations. Each destination can have its own event type
                 and payload, even when both destinations use the same URL. You
                 can also send the same event to every destination with
@@ -521,13 +521,13 @@ export default async function DocsPage() {
                   Example 1: Same event and payload for all destinations
                 </strong>
               </p>
-              <CodeBlock id="guide-send-fanout-shared">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
+              <CodeBlock id="guide-send-fanout-shared">{`curl -X POST '${baseUrl}/api/v2/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
               <p>
                 <strong>
                   Example 2: Different event and payload for each destination
                 </strong>
               </p>
-              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
+              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v2/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
             </div>
             <h3 className="guide-subheading">
               cURL: task collaboration event{" "}
@@ -538,7 +538,7 @@ export default async function DocsPage() {
                 aria-label="Copy task update cURL example"
               ><DocsCopyGlyph /></button>
             </h3>
-            <CodeBlock id="guide-send-task">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: task-T-104-updated' -d '{"endpoint":"DESTINATION_UUID","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}'`}</CodeBlock>
+            <CodeBlock id="guide-send-task">{`curl -X POST '${baseUrl}/api/v2/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: task-T-104-updated' -d '{"endpoint":"DESTINATION_UUID","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}'`}</CodeBlock>
             <h3 className="guide-subheading">
               cURL: IoT gateway alert{" "}
               <button
@@ -548,7 +548,7 @@ export default async function DocsPage() {
                 aria-label="Copy IoT event cURL example"
               ><DocsCopyGlyph /></button>
             </h3>
-            <CodeBlock id="guide-send-sensor">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
+            <CodeBlock id="guide-send-sensor">{`curl -X POST '${baseUrl}/api/v2/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
             <h3 className="guide-subheading">
               Python backend (FastAPI, Django or other services){" "}
               <button
@@ -730,7 +730,7 @@ export default async function DocsPage() {
                       </Link>
                       . Store in the <strong>sending backend</strong> as{" "}
                       <code>HOOKSTRIDE_API_KEY</code>, used for{" "}
-                      <code>POST /api/v1/events/</code>.
+                      <code>POST /api/v2/events/</code>.
                     </td>
                   </tr>
                   <tr>
@@ -949,7 +949,7 @@ export default async function DocsPage() {
             <div className="info-card">
               <h3>Gateway URL format</h3>
               <div className="inline-code multi-line">
-                {baseUrl}/ingest/v1/SOURCE_UUID/
+                {baseUrl}/ingest/v2/SOURCE_UUID/
               </div>
               <p className="muted-caption">
                 Use the webhook URL shown in Connections, not the outgoing API
@@ -961,18 +961,16 @@ export default async function DocsPage() {
             <div className="info-card">
               <h3>Trusted reference routing</h3>
               <p>
-                Sharing one sender account across several applications? Register
-                each operation&apos;s reference from its owning backend before
-                the sender creates it. When a signed webhook arrives, the
-                gateway routes it only to the destination bound to that
-                reference—not to every application.
+                Existing reference-mode integrations can register a reference from
+                an authorized backend before the sender creates it.
+                Go-managed event-rule sources do not support this mode.
               </p>
               <p className="muted-caption">
-                Use a project API key or a limited registration key for the
-                trusted registration request. An untrusted application ID in a
-                webhook payload cannot select the destination.
+                Use a control token and explicit project ID for reference configuration.
+                No public v2 reference-registration callback or binding deletion
+                API is available; preserve existing integrations until migration.
               </p>
-              <a className="guide-link" href="#ingress">
+              <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-bindings">
                 Register an application reference →
               </a>
             </div>
@@ -982,7 +980,7 @@ export default async function DocsPage() {
               <pre className="json-preview"><code>{JSON.stringify({"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}, null, 2)}</code></pre>
               <p>Use <code>eq</code> for typed scalar equality and <code>exists</code> to check field presence, including explicit null. Missing fields do not match equality. Numbers, strings and booleans are distinct. Use dotted object paths, not arrays or scripts. Do not combine advanced conditions with the legacy field selector.</p>
               <p>Availability is source-specific. API integrations must first check the selected source advertises advanced_conditions: true and confirm the returned saved conditions before submitting events. If the capability is absent or false, use the supported routing options.</p>
-              <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-incoming-routes">Routing API example →</a>
+              <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-routes">Routing API example →</a>
             </div>
             <div className="info-card" id="destination-payload-format">
               <h3>Choose a destination payload format</h3>
@@ -996,12 +994,12 @@ export default async function DocsPage() {
                 <p>Verify the Hookstride signature against the exact bytes your receiver gets, using that destination’s signing secret rather than the upstream provider’s secret.</p>
                 <pre className="json-preview"><code>{JSON.stringify({"payload_format":"mapped","field_map":{"order_id":"payload.data.id","event":"event.type"},"event_type":"order.completed","payload":{"data":{"id":"example-123","status":"paid"}}}, null, 2)}</code></pre>
                 <p>Where Preview delivery payload is available, use a synthetic sample and select Preview JSON before saving delivery settings. API integrations must first check preview availability. The preview returns the rendered body and byte count with fixed example event metadata. It never sends a webhook, creates an event, saves configuration or consumes event allowance.</p>
-                <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-delivery-preview">Preview API example →</a>
+                <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-delivery-preview">Preview API example →</a>
                 <p>
                   Use the API to{" "}
-                  <Link href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">read delivery settings</Link>
+                  <Link href="/docs/reference#endpoint-get-control-v2-projects-project-id-destinations-destination-id-delivery">read delivery settings</Link>
                   {" "}or{" "}
-                  <Link href="/docs/reference#endpoint-put-api-v1-destinations-id-delivery">update the payload format</Link>.
+                  <Link href="/docs/reference#endpoint-post-control-v2-projects-project-id-destinations-destination-id-delivery">update the payload format</Link>.
                 </p>
               </div>
             </div>
@@ -1023,9 +1021,9 @@ export default async function DocsPage() {
                 provider&apos;s original signature.
               </p>
               <p>
-                <a className="guide-link" href="#endpoint-post-api-v1-events-fanout">Fan-out API →</a>
+                <a className="guide-link" href="#endpoint-post-api-v2-events-fanout">Fan-out API →</a>
                 {" · "}
-                <a className="guide-link" href="#endpoint-put-api-v1-destinations-id-delivery">Delivery contract API →</a>
+                <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-destinations-destination-id-delivery">Delivery contract API →</a>
                 {" · "}
                 <Link className="guide-link" href="/integrations#routing-title">Integration overview →</Link>
               </p>
@@ -1109,7 +1107,7 @@ export default async function DocsPage() {
                   A new replay consumes allowance. Check that your receiver can
                   safely process repeated business events.
                 </p>
-                <a className="guide-link" href="#endpoint-post-api-v1-events-id-replay">
+                <a className="guide-link" href="#endpoint-post-api-v2-events-id-replay">
                   Replay API reference →
                 </a>
               </article>
@@ -1125,7 +1123,7 @@ export default async function DocsPage() {
                   These are attempt averages, not a service-level latency
                   promise or a substitute for end-to-end application timing.
                 </p>
-                <a className="guide-link" href="#endpoint-get-api-v1-delivery-metrics">
+                <a className="guide-link" href="#endpoint-get-api-v2-delivery-metrics">
                   Metrics API reference →
                 </a>
               </article>

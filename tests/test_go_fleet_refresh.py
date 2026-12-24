@@ -23,9 +23,11 @@ def refresh(tmp_path):
         '  exit "${CHECK_EXIT:-0}"\n'
         'fi\n'
         'if [ "$2" = prepare_go_fleet ]; then exit "${PREPARE_EXIT:-0}"; fi\n'
+        'if [ "$2" = sweep_go_credit_holds ]; then exit "${SWEEP_EXIT:-0}"; fi\n'
         'if [ "$2" = sync_go_project ]; then\n'
         '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}" || exit 1\n'
         '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS:-}" || exit 1\n'
+        '  test -z "${HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN:-}" || exit 1\n'
         'fi\n'
     )
     python.chmod(0o700)
@@ -51,6 +53,7 @@ def test_fleet_refresh_discovers_all_projects_without_a_pilot(refresh):
         f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
 
@@ -67,6 +70,7 @@ def test_fleet_refresh_discards_retired_injected_settings(refresh, settings):
         f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
 
@@ -79,6 +83,7 @@ def test_failed_target_preparation_does_not_run_legacy_sync(refresh):
     assert calls == [
         f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
 
@@ -98,6 +103,7 @@ def test_unbound_refresh_does_not_publish_history_credentials(refresh):
     result, calls = refresh(
         HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN="whdr_" + "ab" * 32,
         HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS="{}",
+        HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN="whrr_" + "cd" * 32,
     )
     assert result.returncode == 0, result.stderr
     assert calls == ["manage.py sync_go_project --enable-delivery --allow-idle"]
@@ -106,4 +112,20 @@ def test_unbound_refresh_does_not_publish_history_credentials(refresh):
 def test_failed_preflight_prevents_preparation_and_commissioning(refresh):
     result, calls = refresh(HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, CHECK_EXIT="1")
     assert result.returncode != 0
-    assert calls == [f"manage.py commission_go_fleet --check --expected-target-id {TARGET}"]
+    assert calls == [
+        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
+    ]
+
+
+
+def test_hold_sweep_failure_never_makes_funded_runtime_unhealthy(refresh):
+    result, calls = refresh(HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, SWEEP_EXIT="1")
+    assert result.returncode == 0, result.stderr
+    assert "existing funded delivery is unaffected" in result.stderr
+    assert calls == [
+        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
+    ]

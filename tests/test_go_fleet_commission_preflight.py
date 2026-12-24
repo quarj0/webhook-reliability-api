@@ -63,3 +63,20 @@ def test_apply_rejects_unprivileged_role_check_failure(preflight):
     guards.assert_not_called()
     account.objects.filter.assert_not_called()
     commission.assert_not_called()
+
+
+@pytest.mark.parametrize("dsn", [
+    "postgresql://hookstride_go_fleet_publisher:fixture@example.invalid/hookstride_go_staging?sslmode=require",
+    "postgresql://owner:fixture@127.0.0.1/hookstride_go_staging?sslmode=disable",
+    "postgresql://hookstride_go_fleet_publisher:fixture@127.0.0.1/production?sslmode=disable",
+])
+def test_polling_rejects_unpinned_publisher_before_workspace_scan(preflight, monkeypatch, dsn):
+    identity, guards, commission, account, cursor = preflight
+    monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_POLLING_PUBLISHER_DSN", dsn)
+    monkeypatch.setenv("HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN", "hookstride_go_fleet_publisher")
+    with pytest.raises(CommandError, match="pinned, separate staging publisher"):
+        Command().handle(check=True, apply=False, expected_target_id=TARGET)
+    identity.assert_not_called()
+    guards.assert_not_called()
+    account.objects.filter.assert_not_called()
+    commission.assert_not_called()

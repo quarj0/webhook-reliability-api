@@ -44,7 +44,14 @@ CREATE TABLE IF NOT EXISTS hookstride_data.delivery_attempts (
 
 ALTER TABLE hookstride_data.delivery_attempts
     ADD COLUMN IF NOT EXISTS due_wait_ms bigint CHECK (due_wait_ms >= 0),
-    ADD COLUMN IF NOT EXISTS failure_type text;
+    ADD COLUMN IF NOT EXISTS failure_type text,
+    ADD COLUMN IF NOT EXISTS dispatch_duration_us bigint CHECK (dispatch_duration_us >= 0),
+    ADD COLUMN IF NOT EXISTS observed_dns_us bigint CHECK (observed_dns_us >= 0),
+    ADD COLUMN IF NOT EXISTS observed_connect_us bigint CHECK (observed_connect_us >= 0),
+    ADD COLUMN IF NOT EXISTS observed_tls_us bigint CHECK (observed_tls_us >= 0),
+    ADD COLUMN IF NOT EXISTS request_signing_protocol text CHECK (request_signing_protocol IN ('hookstride_hmac','standard_webhooks')),
+    ADD COLUMN IF NOT EXISTS request_header_evidence jsonb,
+    ADD COLUMN IF NOT EXISTS response_header_evidence jsonb;
 
 -- Optional transactional wake-up hint. The outbox remains the durable source
 -- of truth. One statement-level notification (not one per event) also covers
@@ -161,7 +168,27 @@ ALTER TABLE hookstride_data.events
     ADD COLUMN IF NOT EXISTS recovery_snapshot jsonb,
     ADD COLUMN IF NOT EXISTS recovery_failed_at timestamptz,
     ADD COLUMN IF NOT EXISTS recovery_due_at timestamptz,
-    ADD COLUMN IF NOT EXISTS recovery_replayed_at timestamptz;
+    ADD COLUMN IF NOT EXISTS recovery_replayed_at timestamptz,
+    ADD COLUMN IF NOT EXISTS recovery_replay_count smallint NOT NULL DEFAULT 0;
+-- Existing rows receive the known-safe default. Enforce bounds on all writes
+-- without forcing a full retained-events scan under the schema migration lock.
+DO $migration$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'hookstride_data.events'::regclass
+          AND conname = 'events_recovery_replay_count_bounds'
+    ) THEN
+        ALTER TABLE hookstride_data.events
+            ADD CONSTRAINT events_recovery_replay_count_bounds
+            CHECK (recovery_replay_count BETWEEN 0 AND 10) NOT VALID;
+    END IF;
+END;
+$migration$;
+-- Older workers recorded only recovery_replayed_at. Keep that marker as an
+-- independent exclusion for the current one-replay policy, and treat it as
+-- at least one consumed replay for any later configurable-cap calculation.
+-- Do not scan and rewrite retained event payload rows for this migration.
 ALTER TABLE hookstride_data.delivery_outbox
     ADD COLUMN IF NOT EXISTS auto_replay_policy bytea;
 -- Configuration sync atomically projects the same opaque policy identity it

@@ -62,11 +62,11 @@ func (s postgresStore) poll(ctx context.Context, digest [32]byte, target polling
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, `
 		SELECT b.item_position,b.item_event_id::text,e.event_type,b.item_payload,e.created_at
-		FROM hookstride_data.poll_with_credential($1,$2::uuid,$3::uuid,$4::uuid,$5) b
+		FROM hookstride_data.poll_with_credential_bounded($1,$2::uuid,$3::uuid,$4::uuid,$5,$6) b
 		JOIN hookstride_data.events e ON e.id=b.item_event_id
 		  AND e.project_id=$2::uuid AND e.destination_id=$3::uuid
 		ORDER BY b.item_position
-	`, digest[:], target.project, target.destination, target.consumer, limit)
+	`, digest[:], target.project, target.destination, target.consumer, limit, defaultMaxPollBatchBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +114,9 @@ func writePollingError(w http.ResponseWriter, err error) {
 		case "HSP01":
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "POLLING_RETENTION_GAP", "detail": "consumer fell behind retained events"})
 			return
+		case "HSP06":
+			writeJSON(w, http.StatusConflict, map[string]string{"code": "POLLING_LEASE_EXPIRED", "detail": "polling lease is stale or unavailable"})
+			return
 		case "HSP02":
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "POLLING_ACK_OUT_OF_RANGE", "detail": "position exceeds delivered window"})
 			return
@@ -137,9 +140,25 @@ func parsePollingBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return decoder.Decode(&extra) == io.EOF
 }
 
+func writeJSONNoEscape(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(body)
+}
+
+func pollingRoutes(store pollingStore) http.Handler {
+	return pollingRoutesWithLimiter(
+		store,
+		newPollingRateLimiter(defaultEmptyPollRateLimit, defaultEmptyPollRateWindow, defaultPollingLimiterMaxKey),
+	)
+}
+
 // Isolated route registration for acceptance tests. Do not attach this mux to
 // the public runtime until routing, retention, entitlement and gateway gates pass.
-func pollingRoutes(store pollingStore) http.Handler {
+func pollingRoutesWithLimiter(store pollingStore, emptyLimiter *pollingRateLimiter) http.Handler {
 	mux := http.NewServeMux()
 	handle := func(ack bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -190,10 +209,25 @@ func pollingRoutes(store pollingStore) http.Handler {
 				writePollingError(w, err)
 				return
 			}
+			if len(events) == 0 && emptyLimiter != nil {
+				scopeKey := strings.ToLower(target.project) + ":" + strings.ToLower(target.destination) + ":" + strings.ToLower(target.consumer)
+				if allowed, retryAfter := emptyLimiter.allow(scopeKey, time.Now().UTC()); !allowed {
+					secs := int(retryAfter.Seconds())
+					if secs < 1 {
+						secs = 1
+					}
+					w.Header().Set("Retry-After", strconv.Itoa(secs))
+					writeJSON(w, http.StatusTooManyRequests, map[string]string{
+						"code":   "POLLING_RATE_LIMITED",
+						"detail": "too many empty polls",
+					})
+					return
+				}
+			}
 			if events == nil {
 				events = []pollingEvent{}
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"events": events})
+			writeJSONNoEscape(w, http.StatusOK, map[string]any{"events": events})
 		}
 	}
 	slots := make(chan struct{}, 4)

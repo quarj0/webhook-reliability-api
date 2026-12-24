@@ -13,6 +13,25 @@ def control_urlpatterns():
             "control/v1/",
             include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
         ))
+    from apps.ingress.control_api import IncomingBindingDetailView, IncomingRegistrationRotateView
+    from apps.ingress.registration import V2RegisterReferenceView
+
+    routes.append(path(
+        "control/v2/incoming/register-reference/", V2RegisterReferenceView.as_view(),
+        name="control-v2-register-reference",
+    ))
+    routes.append(path(
+        "control/v2/projects/<uuid:project_id>/incoming/registration-keys/<uuid:key_id>/rotate/",
+        IncomingRegistrationRotateView.as_view(),
+        name="control-v2-incoming-registration-rotate",
+    ))
+    routes.append(path(
+        "control/v2/projects/<uuid:project_id>/incoming/bindings/<uuid:binding_id>/",
+        IncomingBindingDetailView.as_view(),
+        name="control-v2-incoming-binding-detail",
+    ))
+    routes.append(path("control/v2/project-api/", include("apps.api_keys.project_urls")))
+    routes.append(path("control/v2/", include("apps.destinations.polling_urls")))
     routes.append(path("control/v2/", include("apps.controlplane.urls")))
     return routes
 

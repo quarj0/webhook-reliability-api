@@ -14,11 +14,12 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-mtls-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-probe-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
-	command, err := stagingRuntimeCommand(os.Args[1])
+	originalCommand := os.Args[1]
+	command, err := stagingRuntimeCommand(originalCommand)
 	if err != nil {
 		log.Fatal("could not clear retired staging project selectors")
 	}
@@ -32,12 +33,17 @@ func main() {
 			log.Fatal("Go data plane health check failed")
 		}
 		return
+	case "check-probe-health":
+		if err := checkDestinationProbeHealth(); err != nil {
+			log.Fatal("Go destination probe health check failed")
+		}
+		return
 	case "check-worker-network":
 		if err := checkWorkerNetwork(); err != nil {
 			log.Fatal(err)
 		}
 		return
-	case "serve", "serve-public-ingress", "init-schema", "deliver-synthetic", "deliver-project":
+	case "serve", "serve-public-ingress", "serve-mtls-ingress", "init-schema", "deliver-synthetic", "deliver-project":
 	default:
 		log.Fatal(usage)
 	}
@@ -49,6 +55,11 @@ func main() {
 	defer stop()
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+
+	if os.Args[1] == "serve-mtls-ingress" {
+		runInboundMTLSIngress(ctx, startup, dsn)
+		return
+	}
 
 	if os.Args[1] == "deliver-synthetic" {
 		runSyntheticWorker(ctx, startup, dsn)
@@ -72,6 +83,7 @@ func main() {
 	err = writer.QueryRow(startup, `
 		SELECT to_regclass('hookstride_data.events') IS NOT NULL
 		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
+		AND to_regclass('hookstride_data.delivery_history_revisions') IS NOT NULL
 		AND to_regclass('hookstride_data.history_keys') IS NOT NULL
 		AND EXISTS (
 			SELECT 1 FROM information_schema.columns
@@ -142,6 +154,20 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := addManagedNativePreview(managedSources,
+		os.Getenv("HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER"), originalCommand); err != nil {
+		log.Fatal(err)
+	}
+	if managedSources != nil && managedSources.commissioned &&
+		os.Getenv("HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT") == "1" {
+		var trustedReady bool
+		err = writer.QueryRow(startup, `
+			SELECT COALESCE(has_table_privilege(
+			    to_regclass('hookstride_data.inbound_reference_bindings')::oid,'SELECT'
+			),false)
+		`).Scan(&trustedReady)
+		managedSources.trustedReferenceReady = err == nil && trustedReady
+	}
 	if managedSources != nil && len(sources) > 0 {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
 	}
@@ -170,17 +196,50 @@ func main() {
 	if !idleSelection {
 		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
+	var dashboardReplayAuthorization func(context.Context, [32]byte, dashboardReplayScope, bool) (string, error)
+	if fleet && publicV2 && admission != nil {
+		dashboardReplayAuthorization = (postgresStore{ingressReader}).resolveDashboardReplayProject
+	}
+	// The staging role is optional until deliberately installed and the
+	// paired transport projection is commissioned. No primary DB fallback.
+	var polling *pollingLeaseEndpoint
+	if pollingDSN := os.Getenv("HOOKSTRIDE_GO_POLLING_RUNTIME_DATABASE_URL"); pollingDSN != "" {
+		if originalCommand != "staging-serve-public-ingress" || !fleet || idleSelection {
+			log.Fatal("polling runtime requires commissioned staging fleet ingress")
+		}
+		targetID := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
+		pollingPool, err := openPollingLeaseRuntimePool(startup, pollingDSN, targetID)
+		if err != nil {
+			log.Fatal("polling runtime authority unavailable")
+		}
+		defer pollingPool.Close()
+		polling = &pollingLeaseEndpoint{store: pollingLeaseRuntimeStore{pollingPool}, check: func(ctx context.Context) bool {
+			return pollingLeaseRuntimeReady(ctx, pollingPool, targetID)
+		}}
+		// Keep the trusted projection receipt fresh even while no consumer
+		// requests are arriving. An unavailable role expires fail-closed.
+		go maintainPollingLeaseRuntimeReceipt(ctx, pollingPool, targetID)
+	}
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
-			publicManagedIngress: os.Args[1] == "serve-public-ingress",
-			previewAuthorization: previewAuthorization,
-			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
-			publicV2API:          publicV2,
-			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
-			admission:            admission,
-			destinationHealthReader: postgresStore{metrics},
-			recoveryNoticeReader: postgresStore{metrics},
+			publicManagedIngress:     os.Args[1] == "serve-public-ingress",
+			previewAuthorization:     previewAuthorization,
+			scopedKeyCapability:      (postgresStore{ingressReader}).scopedEventKeyCapability,
+			scopedProjectCapability:  (postgresStore{ingressReader}).scopedProjectKeyCapability,
+			scopedResourceCapability: (postgresStore{ingressReader}).scopedResourceKeyCapability,
+			publicProjectAPI:         !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
+			publicV2API:              publicV2,
+			pollingLease:             polling,
+			writes:                   intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
+			admission:                      admission,
+			inboundVolumeReader:            postgresStore{metrics},
+			sourceStateReader:              postgresStore{metrics},
+			destinationHealthReader:        postgresStore{metrics},
+			destinationObservabilityReader: postgresStore{metrics},
+			throughputReader:               postgresStore{metrics},
+			recoveryNoticeReader:           postgresStore{metrics},
+			dashboardReplayAuthorization:   dashboardReplayAuthorization,
 			ready: func(ctx context.Context) error {
 				if err := writer.Ping(ctx); err != nil {
 					return err

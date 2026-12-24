@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS hookstride_data.polling_items (
 CREATE OR REPLACE FUNCTION hookstride_data.guard_polling_item_owner()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
 BEGIN
+    IF TG_OP='UPDATE' AND
+        (NEW.project_id,NEW.destination_id,NEW.position,NEW.event_id)
+        IS DISTINCT FROM (OLD.project_id,OLD.destination_id,OLD.position,OLD.event_id)
+    THEN
+        RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='polling item identity is immutable';
+    END IF;
     PERFORM 1 FROM hookstride_data.events
     WHERE id = NEW.event_id AND project_id = NEW.project_id
         AND destination_id = NEW.destination_id
@@ -43,7 +49,7 @@ END;
 $function$;
 DROP TRIGGER IF EXISTS polling_item_owner_guard ON hookstride_data.polling_items;
 CREATE TRIGGER polling_item_owner_guard
-BEFORE INSERT OR UPDATE OF event_id, project_id, destination_id
+BEFORE INSERT OR UPDATE OF event_id, project_id, destination_id, position
 ON hookstride_data.polling_items
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_polling_item_owner();
 
@@ -61,6 +67,10 @@ CREATE TABLE IF NOT EXISTS hookstride_data.polling_consumers (
         REFERENCES hookstride_data.polling_streams(project_id, destination_id),
     CHECK (acknowledged_position <= delivered_position)
 );
+
+ALTER TABLE hookstride_data.polling_consumers
+    ADD COLUMN IF NOT EXISTS last_fetch_at timestamptz,
+    ADD COLUMN IF NOT EXISTS last_ack_at timestamptz;
 
 -- An authoritative control-plane publisher will set the approved per-stream
 -- group limit. Zero is fail-closed until that publisher is commissioned.
@@ -193,7 +203,8 @@ BEGIN
     ), advanced AS (
         UPDATE hookstride_data.polling_consumers c
         SET delivered_position = GREATEST(c.delivered_position,
-            COALESCE((SELECT max(b.position) FROM batch b), c.delivered_position))
+            COALESCE((SELECT max(b.position) FROM batch b), c.delivered_position)),
+            last_fetch_at = clock_timestamp()
         WHERE c.project_id = target_project AND c.destination_id = target_destination
             AND c.id = target_consumer
         RETURNING c.id
@@ -231,7 +242,8 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = 'HSP02', MESSAGE = 'acknowledgement exceeds delivered window';
     END IF;
     acknowledged := GREATEST(acknowledged, requested_position);
-    UPDATE hookstride_data.polling_consumers SET acknowledged_position = acknowledged
+    UPDATE hookstride_data.polling_consumers SET acknowledged_position = acknowledged,
+        last_ack_at = clock_timestamp()
     WHERE project_id = target_project AND destination_id = target_destination AND id = target_consumer;
     RETURN acknowledged;
 END;
@@ -259,6 +271,17 @@ CREATE TABLE IF NOT EXISTS hookstride_data.polling_credentials (
 CREATE INDEX IF NOT EXISTS polling_credentials_consumer_idx
     ON hookstride_data.polling_credentials(project_id, destination_id, consumer_id);
 
+-- Opaque non-secret lifecycle handle, separate from the digest used by the
+-- authentication parser. Empty prefix is permitted for dormant older fixtures.
+ALTER TABLE hookstride_data.polling_credentials
+    ADD COLUMN IF NOT EXISTS credential_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    ADD COLUMN IF NOT EXISTS display_prefix text NOT NULL DEFAULT ''
+        CHECK(display_prefix = '' OR display_prefix ~ '^whpc_[a-f0-9]{8}\.\.\.[a-f0-9]{4}$');
+CREATE UNIQUE INDEX IF NOT EXISTS polling_credential_handle_idx
+    ON hookstride_data.polling_credentials(credential_id);
+CREATE INDEX IF NOT EXISTS polling_credential_metadata_idx
+    ON hookstride_data.polling_credentials(project_id, destination_id, consumer_id, created_at DESC, credential_id DESC);
+
 -- Caller supplies the digest of an independently parsed high-entropy polling
 -- token, never a digest from a project/history credential parser.
 -- Bind to the exact consumer and hold the credential lock until the
@@ -272,17 +295,44 @@ BEGIN
         OR action IS NULL OR action NOT IN ('read', 'ack') THEN
         RAISE EXCEPTION USING ERRCODE = 'HSP03', MESSAGE = 'invalid polling credential';
     END IF;
+    -- A non-locking scope check rejects random credentials before acquiring
+    -- stream/consumer locks. Recheck under the credential lock after waiting.
     PERFORM 1 FROM hookstride_data.polling_credentials k
-    JOIN hookstride_data.projects p ON p.id = k.project_id
-    JOIN hookstride_data.destinations d ON d.project_id = k.project_id
-        AND d.id = k.destination_id
     WHERE k.digest = key_digest AND k.project_id = target_project
         AND k.destination_id = target_destination AND k.consumer_id = target_consumer
         AND k.revoked_at IS NULL AND k.expires_at > clock_timestamp()
-        AND p.active AND (p.config_expires_at IS NULL OR p.config_expires_at > clock_timestamp())
-        AND d.active AND d.transport = 'polling'
+        AND CASE action WHEN 'read' THEN k.can_read WHEN 'ack' THEN k.can_ack ELSE false END;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP03', MESSAGE = 'invalid polling credential';
+    END IF;
+    -- Consistent project -> destination -> stream -> consumer -> credential
+    -- lock order for reads, acknowledgements, issuance, rotation and deletion.
+    PERFORM 1 FROM hookstride_data.projects p
+    JOIN hookstride_data.destinations d ON d.project_id = p.id
+    WHERE p.id = target_project AND p.active AND p.environment = 'production'
+        AND (p.config_expires_at IS NULL OR p.config_expires_at > clock_timestamp())
+        AND d.id = target_destination AND d.active AND d.transport = 'polling'
+    FOR SHARE OF p, d;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP03', MESSAGE = 'invalid polling credential';
+    END IF;
+    PERFORM 1 FROM hookstride_data.polling_streams
+    WHERE project_id = target_project AND destination_id = target_destination FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP03', MESSAGE = 'invalid polling credential';
+    END IF;
+    PERFORM 1 FROM hookstride_data.polling_consumers
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND id = target_consumer FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP03', MESSAGE = 'invalid polling credential';
+    END IF;
+    PERFORM 1 FROM hookstride_data.polling_credentials k
+    WHERE k.digest = key_digest AND k.project_id = target_project
+        AND k.destination_id = target_destination AND k.consumer_id = target_consumer
+        AND k.revoked_at IS NULL AND k.expires_at > clock_timestamp()
         AND CASE action WHEN 'read' THEN k.can_read WHEN 'ack' THEN k.can_ack ELSE false END
-    FOR SHARE OF k, p, d;
+    FOR SHARE;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE = 'HSP03', MESSAGE = 'invalid polling credential';
     END IF;
@@ -318,3 +368,264 @@ $function$;
 REVOKE ALL ON FUNCTION hookstride_data.authorize_polling_consumer(bytea, uuid, uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.poll_with_credential(bytea, uuid, uuid, uuid, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.ack_with_credential(bytea, uuid, uuid, uuid, bigint) FROM PUBLIC;
+
+-- Trusted control-plane provisioning primitives. No public execution grants.
+-- Lock order: project, destination, stream, consumer, credential. The caller
+-- must authenticate membership and resolve the current canonical workspace
+-- entitlement before publishing a group limit or invoking management.
+CREATE OR REPLACE FUNCTION hookstride_data.lock_polling_management_stream(
+    target_project uuid, target_destination uuid
+) RETURNS bigint LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE
+    initial_position bigint;
+BEGIN
+    PERFORM 1 FROM hookstride_data.projects
+    WHERE id = target_project AND active AND environment = 'production'
+        AND (config_expires_at IS NULL OR config_expires_at > clock_timestamp())
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling project unavailable';
+    END IF;
+    PERFORM 1 FROM hookstride_data.destinations
+    WHERE project_id = target_project AND id = target_destination AND active
+        AND transport = 'polling'
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling destination unavailable';
+    END IF;
+    SELECT retained_from - 1 INTO initial_position
+    FROM hookstride_data.polling_streams
+    WHERE project_id = target_project AND destination_id = target_destination
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling stream unavailable';
+    END IF;
+    RETURN initial_position;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.create_polling_consumer(
+    target_project uuid, target_destination uuid, consumer_name text
+) RETURNS uuid LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE
+    initial_position bigint;
+    consumer_id uuid;
+BEGIN
+    IF consumer_name IS NULL OR length(btrim(consumer_name)) NOT BETWEEN 1 AND 120
+        OR consumer_name <> btrim(consumer_name) OR consumer_name ~ '[[:cntrl:]]' THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling consumer name';
+    END IF;
+    initial_position := hookstride_data.lock_polling_management_stream(
+        target_project, target_destination);
+    -- New groups start at the oldest retained event, not a silently skipped
+    -- backlog. The capacity trigger atomically enforces the published limit.
+    INSERT INTO hookstride_data.polling_consumers
+        (project_id, destination_id, name, acknowledged_position, delivered_position)
+    VALUES (target_project, target_destination, consumer_name, initial_position, initial_position)
+    RETURNING id INTO consumer_id;
+    RETURN consumer_id;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.issue_polling_credential(
+    target_project uuid, target_destination uuid, target_consumer uuid,
+    key_digest bytea, allow_read boolean, allow_ack boolean, expiration timestamptz
+) RETURNS void LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    IF key_digest IS NULL OR octet_length(key_digest) <> 32
+        OR allow_read IS NULL OR allow_ack IS NULL OR NOT (allow_read OR allow_ack)
+        OR expiration IS NULL OR expiration <= clock_timestamp()
+        OR NOT isfinite(expiration) THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling credential grant';
+    END IF;
+    PERFORM hookstride_data.lock_polling_management_stream(target_project, target_destination);
+    PERFORM 1 FROM hookstride_data.polling_consumers
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND id = target_consumer FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling consumer unavailable';
+    END IF;
+    -- Bound credential fanout independently of paid group allowances. This is
+    -- an operational safety bound; rotation revokes its predecessor in the
+    -- same transaction before issuing the successor.
+    IF (SELECT count(*) FROM hookstride_data.polling_credentials
+        WHERE project_id = target_project AND destination_id = target_destination
+            AND consumer_id = target_consumer AND revoked_at IS NULL
+            AND expires_at > clock_timestamp()) >= 10 THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP05',
+            MESSAGE = 'polling credential capacity reached';
+    END IF;
+    INSERT INTO hookstride_data.polling_credentials
+        (digest, project_id, destination_id, consumer_id, can_read, can_ack, expires_at)
+    VALUES (key_digest, target_project, target_destination, target_consumer,
+        allow_read, allow_ack, expiration);
+END;
+$function$;
+
+-- Revocation is monotonic and remains possible for an inactive project.
+-- The complete ownership tuple prevents cross-consumer credential mutation.
+CREATE OR REPLACE FUNCTION hookstride_data.revoke_polling_credential(
+    target_project uuid, target_destination uuid, target_consumer uuid, key_digest bytea
+) RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    UPDATE hookstride_data.polling_credentials k
+    SET revoked_at = COALESCE(k.revoked_at, clock_timestamp())
+    FROM hookstride_data.projects p, hookstride_data.destinations d
+    WHERE k.digest = key_digest AND k.project_id = target_project
+        AND k.destination_id = target_destination AND k.consumer_id = target_consumer
+        AND p.id = k.project_id AND p.environment = 'production'
+        AND d.project_id = k.project_id AND d.id = k.destination_id AND d.transport = 'polling';
+    RETURN FOUND;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION hookstride_data.lock_polling_management_stream(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.create_polling_consumer(uuid, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.issue_polling_credential(uuid, uuid, uuid, bytea, boolean, boolean, timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.revoke_polling_credential(uuid, uuid, uuid, bytea) FROM PUBLIC;
+
+-- Bounded polling read: stops at max_bytes inside PostgreSQL using true
+-- uncompressed JSON byte length so delivered_position always matches the
+-- exact last event returned in the response. Always returns at least 1 item.
+CREATE OR REPLACE FUNCTION hookstride_data.read_polling_batch_bounded(
+    target_project uuid, target_destination uuid, target_consumer uuid,
+    batch_limit integer, max_bytes integer
+) RETURNS TABLE(item_position bigint, item_event_id uuid, item_payload jsonb)
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE
+    floor_position bigint;
+    acknowledged bigint;
+BEGIN
+    IF batch_limit IS NULL OR batch_limit < 1 OR batch_limit > 100 THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling batch size';
+    END IF;
+    IF max_bytes IS NULL OR max_bytes < 1024 OR max_bytes > 4194304 THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling batch byte limit';
+    END IF;
+    -- Consistent stream -> consumer lock order also coordinates retention.
+    SELECT retained_from INTO floor_position FROM hookstride_data.polling_streams
+    WHERE project_id = target_project AND destination_id = target_destination
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling stream unavailable';
+    END IF;
+    SELECT acknowledged_position INTO acknowledged FROM hookstride_data.polling_consumers
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND id = target_consumer
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling consumer unavailable';
+    END IF;
+    IF acknowledged < floor_position - 1 THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP01', MESSAGE = 'polling retention gap';
+    END IF;
+    RETURN QUERY
+    WITH candidates AS (
+        SELECT i.position, i.event_id, e.payload,
+            row_number() OVER (ORDER BY i.position) AS rn,
+            -- Count escaped quotes and backslashes in the printable ASCII type.
+            -- 256 covers UUID, timestamp, position, keys, delimiters and wrapper.
+            sum(pg_catalog.octet_length(e.payload::text)::bigint
+                + pg_catalog.octet_length(pg_catalog.to_json(e.event_type)::text) + 256)
+                OVER (ORDER BY i.position) AS running_bytes
+        FROM hookstride_data.polling_items i
+        JOIN hookstride_data.events e ON e.id = i.event_id
+            AND e.project_id = i.project_id AND e.destination_id = i.destination_id
+        WHERE i.project_id = target_project AND i.destination_id = target_destination
+            AND i.position > acknowledged
+        ORDER BY i.position
+        LIMIT batch_limit
+    ), batch AS MATERIALIZED (
+        SELECT c.position, c.event_id, c.payload
+        FROM candidates c
+        WHERE c.rn = 1 OR c.running_bytes <= max_bytes
+    ), advanced AS (
+        UPDATE hookstride_data.polling_consumers pc
+        SET delivered_position = GREATEST(pc.delivered_position,
+            COALESCE((SELECT max(b.position) FROM batch b), pc.delivered_position)),
+            last_fetch_at = clock_timestamp()
+        WHERE pc.project_id = target_project AND pc.destination_id = target_destination
+            AND pc.id = target_consumer
+        RETURNING pc.id
+    )
+    SELECT b.position, b.event_id, b.payload FROM batch b CROSS JOIN advanced
+    ORDER BY b.position;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.poll_with_credential_bounded(
+    key_digest bytea, target_project uuid, target_destination uuid,
+    target_consumer uuid, batch_limit integer, max_bytes integer
+) RETURNS TABLE(item_position bigint, item_event_id uuid, item_payload jsonb)
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    PERFORM hookstride_data.authorize_polling_consumer(
+        key_digest, target_project, target_destination, target_consumer, 'read');
+    RETURN QUERY SELECT * FROM hookstride_data.read_polling_batch_bounded(
+        target_project, target_destination, target_consumer, batch_limit, max_bytes);
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION hookstride_data.read_polling_batch_bounded(uuid, uuid, uuid, integer, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.poll_with_credential_bounded(bytea, uuid, uuid, uuid, integer, integer) FROM PUBLIC;
+
+-- Trusted publisher primitive; deliberately not called by the old HTTP-only
+-- configuration publisher. Only canonical Free/Flex/Team allocations or zero
+-- (no allocation) can be projected until approved custom contracts exist.
+CREATE OR REPLACE FUNCTION hookstride_data.sync_polling_stream(
+    target_project uuid, target_destination uuid, approved_group_limit integer
+) RETURNS void LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    IF approved_group_limit IS NULL OR approved_group_limit NOT IN (0, 1, 3, 10) THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling group allocation';
+    END IF;
+    PERFORM 1 FROM hookstride_data.projects
+    WHERE id = target_project AND active AND environment = 'production'
+        AND config_expires_at > clock_timestamp() FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling project unavailable';
+    END IF;
+    PERFORM 1 FROM hookstride_data.destinations
+    WHERE project_id = target_project AND id = target_destination AND active
+        AND transport = 'polling' FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling destination unavailable';
+    END IF;
+    INSERT INTO hookstride_data.polling_streams(project_id, destination_id, consumer_group_limit)
+    VALUES(target_project, target_destination, approved_group_limit)
+    ON CONFLICT(project_id, destination_id) DO UPDATE
+    SET consumer_group_limit = EXCLUDED.consumer_group_limit;
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.sync_polling_stream(uuid, uuid, integer) FROM PUBLIC;
+
+-- Explicitly deleting a consumer relinquishes only that group's offsets and
+-- credentials, never the stream or its accepted events. Allow cleanup of a
+-- paused/uncommissioned destination, still bound to its exact ownership.
+CREATE OR REPLACE FUNCTION hookstride_data.delete_polling_consumer(
+    target_project uuid, target_destination uuid, target_consumer uuid
+) RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    PERFORM 1 FROM hookstride_data.projects p
+    JOIN hookstride_data.destinations d ON d.project_id = p.id
+    WHERE p.id = target_project AND p.environment = 'production'
+        AND d.id = target_destination AND d.transport = 'polling'
+    FOR SHARE OF p, d;
+    IF NOT FOUND THEN RETURN false; END IF;
+    PERFORM 1 FROM hookstride_data.polling_streams
+    WHERE project_id = target_project AND destination_id = target_destination FOR UPDATE;
+    IF NOT FOUND THEN RETURN false; END IF;
+    PERFORM 1 FROM hookstride_data.polling_consumers
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND id = target_consumer FOR UPDATE;
+    IF NOT FOUND THEN RETURN false; END IF;
+    DELETE FROM hookstride_data.polling_credentials
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND consumer_id = target_consumer;
+    DELETE FROM hookstride_data.polling_consumers
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND id = target_consumer;
+    RETURN FOUND;
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.delete_polling_consumer(uuid, uuid, uuid) FROM PUBLIC;

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from apps.controlplane.models import (
@@ -246,3 +246,130 @@ class OwnershipAndInvitationsTests(TestCase):
             ).count(),
             1,
         )
+
+    @patch("apps.security.passwordless._mail")
+    def test_admin_cannot_revoke_owner_admin_invitation(self, mail):
+        grant_test_team(self.account)
+        self.member.role = AccountMembership.Role.ADMIN
+        self.member.save(update_fields=["role"])
+        self.enable_mfa(self.new_owner)
+        admin_token = self.issue_token(self.new_owner)
+        invitation = send_invitation(
+            account=self.account, email="pending-admin@example.com",
+            role=AccountMembership.Role.ADMIN, invited_by=self.owner,
+            base_url="https://hookstride.com",
+        )
+        path = self.url + f"/invitations/{invitation.pk}/revoke/"
+        self.assertEqual(self.post(path, {}, token=admin_token).status_code, 403)
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.revoked_at)
+        self.assertEqual(self.post(path, {}).status_code, 200)
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.revoked_at)
+
+    def test_actor_demoted_after_initial_check_cannot_remove_member(self):
+        from apps.billing.workspace_entitlements import lock_workspace
+        self.member.role = AccountMembership.Role.ADMIN
+        self.member.save(update_fields=["role"])
+        self.enable_mfa(self.new_owner)
+        admin_token = self.issue_token(self.new_owner)
+        target = get_user_model().objects.create_user(
+            username="target@example.com", email="target@example.com"
+        )
+        target_member = AccountMembership.objects.create(account=self.account, user=target,
+            role=AccountMembership.Role.VIEWER)
+        def demote_on_lock(account_id, **kwargs):
+            lock_workspace(account_id, **kwargs)
+            AccountMembership.objects.filter(pk=self.member.pk).update(role=AccountMembership.Role.VIEWER)
+        with patch("apps.workspaces.api_views.lock_workspace", side_effect=demote_on_lock):
+            response = self.post(
+                self.url + f"/members/{target_member.pk}/", {"action": "remove"}, token=admin_token
+            )
+        self.assertEqual(response.status_code, 403)
+        target_member.refresh_from_db()
+        self.assertTrue(target_member.is_active)
+
+
+# Transactional PostgreSQL fixture: an unrelated admin may hold its user lock
+# while waiting on the workspace. Transfer must not lock that unrelated user.
+@override_settings(DEBUG=True, HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com")
+class WorkspaceTransferLockOrderTests(TransactionTestCase):
+    def test_transfer_does_not_lock_unrelated_admin_user(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event, current_thread
+
+        from django.db import close_old_connections, connection, connections
+        from django.test import Client
+
+        from apps.billing.workspace_entitlements import lock_workspace
+
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL row locks required")
+        cache.clear()
+        owner = verified_user(email="locking-owner@example.com", workspace_name="Locks")
+        account = AccountMembership.objects.get(user=owner).account
+        accounts = get_user_model().objects
+        recipient = accounts.create_user(username="locking-recipient@example.com",
+                                         email="locking-recipient@example.com")
+        admin = accounts.create_user(username="locking-admin@example.com",
+                                     email="locking-admin@example.com")
+        viewer = accounts.create_user(username="locking-viewer@example.com")
+        recipient_member = AccountMembership.objects.create(
+            account=account, user=recipient, role=AccountMembership.Role.VIEWER
+        )
+        AccountMembership.objects.create(
+            account=account, user=admin, role=AccountMembership.Role.ADMIN
+        )
+        viewer_member = AccountMembership.objects.create(
+            account=account, user=viewer, role=AccountMembership.Role.VIEWER
+        )
+        for user in (owner, recipient, admin):
+            _, secret = start_enrollment(user)
+            UserMFA.objects.filter(user=user).update(confirmed_at=timezone.now())
+            if user == owner:
+                owner_code = _totp(secret, int(time.time()) // 30)
+        tokens = {}
+        for user in (owner, admin):
+            _, tokens[user.pk] = ControlToken.issue(
+                user=user, name="Test privileged session",
+                expires_at=timezone.now() + timedelta(hours=1), mfa_verified=True,
+            )
+        transfer_locked, admin_entered = Event(), Event()
+
+        def coordinated_lock(account_id, **kwargs):
+            if current_thread().name.startswith("transfer"):
+                lock_workspace(account_id, **kwargs)
+                transfer_locked.set()
+                if not admin_entered.wait(5):
+                    raise RuntimeError("Admin did not reach workspace lock")
+            else:
+                admin_entered.set()
+                lock_workspace(account_id, **kwargs)
+
+        def call(user_id, suffix, body):
+            close_old_connections()
+            try:
+                return Client().post(
+                    f"/control/v2/workspaces/{account.pk}/{suffix}", json.dumps(body),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION="Bearer " + tokens[user_id],
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with (
+            patch("apps.workspaces.api_views.lock_workspace", side_effect=coordinated_lock),
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="transfer") as transfer,
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="admin") as mutation,
+        ):
+            first = transfer.submit(call, owner.pk, "owner/transfer/", {
+                "member_id": str(recipient_member.pk), "confirm_email": recipient.email,
+                "code": owner_code,
+            })
+            self.assertTrue(transfer_locked.wait(5))
+            second = mutation.submit(call, admin.pk, f"members/{viewer_member.pk}/",
+                                     {"action": "role", "role": "developer"})
+            self.assertEqual(first.result(timeout=8), 200)
+            self.assertEqual(second.result(timeout=8), 200)
+        viewer_member.refresh_from_db()
+        self.assertEqual(viewer_member.role, AccountMembership.Role.DEVELOPER)

@@ -6,12 +6,19 @@ on:
     paths:
       - 'apps/**'
       - 'config/**'
+      # Go-only pushes must have a replacement deployment candidate when they
+      # supersede an in-flight Django/Go staging rollout.
+      - 'dataplane/**'
+      - 'manage.py'
+      - '.dockerignore'
       - 'tests/**'
       - 'docker-compose.api-dev.yml'
       - 'docker-compose.*staging*.yml'
       - 'deploy/go-staging/**'
       - 'deploy/staging-pilot/**'
       - 'scripts/ci/staging-images.sh'
+      - 'scripts/ci/classify-staging-deploy.py'
+      - 'scripts/ci/deploy-coolify-staging.sh'
       - 'scripts/ci/check-go-staging-compose.py'
       - 'scripts/ci/organization-postgres-acceptance.sh'
       - '.github/workflows/organization-postgres-acceptance.yml'
@@ -176,6 +183,13 @@ jobs:
         run: uv run python scripts/hookstride_app_pilot.py
       - name: Lint backend
         run: uv run ruff check .
+      - name: Install XMLSec for SAML verification
+        run: |
+          # The runner also has unrelated third-party apt repositories; only
+          # use its signed Ubuntu distribution sources for this dependency.
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
+
       - name: Unit tests
         run: uv run pytest -q
       - name: Offline static compilation

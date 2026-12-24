@@ -21,20 +21,30 @@ type ingressStore interface {
 }
 
 type api struct {
-	sources              map[string]inboundSource
-	managedSources       *managedInboundSources
-	publicManagedIngress bool
-	publicProjectAPI     bool
-	publicV2API          bool
-	inbound              inboundAcceptor
-	writes               ingressStore
-	reads                ingressStore
-	metrics              deliveryMetricsStore
-	destinationHealthReader destinationHealthStore
-	recoveryNoticeReader recoveryNoticeStore
-	admission            *projectAdmission
-	ready                func(context.Context) error
-	previewAuthorization func(context.Context, [32]byte, string) error
+	sources                        map[string]inboundSource
+	managedSources                 *managedInboundSources
+	publicManagedIngress           bool
+	publicProjectAPI               bool
+	publicV2API                    bool
+	polling                        *pollingEndpoint
+	pollingLease                   *pollingLeaseEndpoint
+	scopedKeyCapability            func(context.Context, [32]byte, string) (bool, error)
+	scopedProjectCapability        func(context.Context, [32]byte, string) (bool, error)
+	scopedResourceCapability       func(context.Context, [32]byte, string) (bool, error)
+	inbound                        inboundAcceptor
+	writes                         ingressStore
+	reads                          ingressStore
+	metrics                        deliveryMetricsStore
+	inboundVolumeReader            inboundVolumeStore
+	sourceStateReader              sourceStateStore
+	destinationHealthReader        destinationHealthStore
+	destinationObservabilityReader destinationObservabilityStore
+	throughputReader               throughputReader
+	recoveryNoticeReader           recoveryNoticeStore
+	admission                      *projectAdmission
+	ready                          func(context.Context) error
+	previewAuthorization           func(context.Context, [32]byte, string) error
+	dashboardReplayAuthorization   func(context.Context, [32]byte, dashboardReplayScope, bool) (string, error)
 }
 
 func (a api) routes() http.Handler {
@@ -47,6 +57,12 @@ func (a api) routes() http.Handler {
 			publicReceive := func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
 				w.Header().Set("X-Hookstride-Managed-Ingress", "1")
+				if a.managedSources.commissioned && a.publicV2API {
+					w.Header().Set("X-Hookstride-Native-Setup", a.managedSources.nativeSetupHeader())
+					if a.managedSources.trustedReferenceReady {
+						w.Header().Set("X-Hookstride-Trusted-Reference", "v1")
+					}
+				}
 				receive(w, r)
 			}
 			mux.HandleFunc("POST /go/ingest/v1/{source}/{$}", publicReceive)
@@ -61,13 +77,70 @@ func (a api) routes() http.Handler {
 	mux.HandleFunc("GET /health/{$}", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, health)
 	})
-	// Private dashboard route: never add a /go public alias.
+	mux.HandleFunc("GET /api/v1/sources/catalog/{$}", a.sourceCatalog)
+	if a.publicV2API {
+		mux.HandleFunc("GET /api/v2/sources/catalog/{$}", a.sourceCatalog)
+	}
+	if a.publicV2API && a.pollingLease != nil {
+		mux.Handle("/api/v2/polling/", pollingLeaseRoutes(a.pollingLease))
+	} else if a.publicV2API && a.polling != nil {
+		// The old cursor route remains only for isolated dormant fixtures.
+		mux.Handle("/api/v2/polling/", pollingRoutes(a.polling))
+	}
+	// Private scoped-key receipts: preserve old callers during Django-first
+	// rollout without registering either public /api/v2 or /go aliases.
+	// Both spellings share one bounded handler, so rotation cannot double capacity.
+	scopedReceiptRoute := func(legacy, canonical string, view http.HandlerFunc) {
+		handler := bounded(make(chan struct{}, 2), view)
+		mux.HandleFunc("GET /api/v1/"+legacy+"/{$}", handler)
+		mux.HandleFunc("GET /internal/v2/scoped-key-capabilities/"+canonical+"/{$}",
+			func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Hookstride-Private-Scoped-Key-V2", "1")
+				handler(w, r)
+			})
+	}
+	if a.scopedKeyCapability != nil {
+		scopedReceiptRoute("scoped-event-key-capability", "event", a.scopedEventKeyCapabilityView)
+	}
+	if a.scopedResourceCapability != nil {
+		scopedReceiptRoute("scoped-resource-key-capability", "resource", a.scopedResourceKeyCapabilityView)
+	}
+	if a.scopedProjectCapability != nil {
+		scopedReceiptRoute("scoped-project-key-capability", "project", a.scopedProjectKeyCapabilityView)
+	}
 	if a.previewAuthorization != nil {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+		mux.HandleFunc("GET "+privateDestinationToolsV2Base+"payload-preview/{$}", privateDestinationToolsV2(preview))
+		mux.HandleFunc("POST "+privateDestinationToolsV2Base+"payload-preview/{$}", privateDestinationToolsV2(preview))
+		if a.managedSources != nil {
+			routingPreview := bounded(make(chan struct{}, 2), a.inboundRoutingPreview)
+			mux.HandleFunc("POST /api/v1/inbound-sources/{source}/routing-preview/{$}", routingPreview)
+			mux.HandleFunc("POST /internal/v2/inbound-sources/{source}/routing-preview/{$}",
+				func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("X-Hookstride-Private-Routing-Preview-V2", "1")
+					routingPreview(w, r)
+				})
+		}
 	}
-	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
+	// Distinct private routes only. Do not register with projectRoute, which
+	// creates public aliases and accepts ordinary customer API credentials.
+	if a.dashboardReplayAuthorization != nil && a.admission != nil {
+		a.registerDashboardReplayRoutes(mux)
+	}
+	privateHistoryRoute := func(path string, handler http.HandlerFunc) {
+		mux.HandleFunc("GET /api/v1/"+path, handler)
+		registerPrivateHistoryV2(mux, path, handler)
+	}
+	if a.inboundVolumeReader != nil {
+		privateHistoryRoute("inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))
+	}
+	exports := make(chan struct{}, 1)
+	privateHistoryRoute("events/export/{$}", bounded(exports, a.exportHistory))
+	if a.publicV2API {
+		mux.HandleFunc("GET /api/v2/events/export/{$}", bounded(exports, a.exportProjectHistory))
+	}
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
@@ -77,9 +150,9 @@ func (a api) routes() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
-	projectRoute := func(method, path string, handler http.HandlerFunc) {
+	projectRoute := func(method, path, scope string, handler http.HandlerFunc) {
 		if method == http.MethodPost && a.admission != nil {
-			handler = a.admission.wrap(handler)
+			handler = a.admission.wrap(scope, handler)
 		}
 		mux.HandleFunc(method+" "+path, handler)
 		publicHandler := func(w http.ResponseWriter, r *http.Request) {
@@ -97,17 +170,39 @@ func (a api) routes() http.Handler {
 			mux.HandleFunc(method+" "+strings.Replace(path, "/api/v1/", "/api/v2/", 1), publicHandler)
 		}
 	}
-	projectRoute("POST", "/api/v1/events/{$}", intakeTiming(bounded(singles, a.acceptSingle)))
-	projectRoute("POST", "/api/v1/events/fanout/{$}", intakeTiming(bounded(fanouts, a.acceptFanout)))
-	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
-	projectRoute("GET", "/api/v1/events/dead-letter/{$}", bounded(make(chan struct{}, 2), a.deadLetters))
-	projectRoute("POST", "/api/v1/events/bulk-replay/{$}", bounded(make(chan struct{}, 2), a.bulkReplay))
-	projectRoute("GET", "/api/v1/events/{$}", bounded(make(chan struct{}, 2), a.listEvents))
-	projectRoute("GET", "/api/v1/events/{id}/{$}", bounded(reads, a.lookup))
-	projectRoute("GET", "/api/v1/stats/{$}", bounded(make(chan struct{}, 1), a.eventStats))
-	projectRoute("GET", "/api/v1/delivery-metrics/{$}", bounded(make(chan struct{}, 2), a.deliveryMetrics))
-	mux.HandleFunc("GET /api/v1/destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
-	mux.HandleFunc("GET /api/v1/recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
+	if a.publicV2API {
+		test := bounded(make(chan struct{}, 2), a.sendScopedDestinationTest)
+		if a.admission != nil {
+			test = a.admission.wrap(admissionDestinationTestScope, test)
+		}
+		mux.HandleFunc("POST /api/v2/destinations/{id}/test/{$}", test)
+	}
+	projectRoute("POST", "/api/v1/events/{$}", admissionWriteScope, intakeTiming(bounded(singles, a.acceptSingle)))
+	projectRoute("POST", "/api/v1/events/fanout/{$}", admissionWriteScope, intakeTiming(bounded(fanouts, a.acceptFanout)))
+	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", admissionReplayScope, intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
+	projectRoute("GET", "/api/v1/events/dead-letter/{$}", "events:read", bounded(make(chan struct{}, 2), a.deadLetters))
+	projectRoute("POST", "/api/v1/events/bulk-replay/{$}", admissionBulkReplayScope, bounded(make(chan struct{}, 2), a.bulkReplay))
+	listHistory := bounded(make(chan struct{}, 2), a.listEvents)
+	projectRoute("GET", "/api/v1/events/{$}", "events:read", listHistory)
+	registerPrivateHistoryV2(mux, "events/{$}", listHistory)
+	lookupHistory := bounded(reads, a.lookup)
+	projectRoute("GET", "/api/v1/events/{id}/{$}", "events:read", lookupHistory)
+	registerPrivateHistoryV2(mux, "events/{id}/{$}", lookupHistory)
+	statsHistory := bounded(make(chan struct{}, 1), a.eventStats)
+	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", statsHistory)
+	registerPrivateHistoryV2(mux, "stats/{$}", statsHistory)
+	metricsHistory := bounded(make(chan struct{}, 2), a.deliveryMetrics)
+	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", metricsHistory)
+	registerPrivateHistoryV2(mux, "delivery-metrics/{$}", metricsHistory)
+	privateHistoryRoute("delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
+	// Private dashboard invalidation only; never register a public API alias.
+	privateHistoryRoute("delivery-history-revision/{$}", bounded(make(chan struct{}, 8), a.deliveryHistoryRevision))
+	// Project dashboard authority only, not a public customer API capability.
+	privateHistoryRoute("delivery-security/{$}", bounded(make(chan struct{}, 2), a.deliverySecurityPosture))
+	privateHistoryRoute("destinations/observability/{$}", bounded(make(chan struct{}, 2), a.destinationObservability))
+	privateHistoryRoute("inbound-sources/{id}/state/{$}", bounded(make(chan struct{}, 2), a.sourceState))
+	privateHistoryRoute("destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
+	privateHistoryRoute("recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
 	if a.publicProjectAPI {
 		mux.HandleFunc("GET /go/health/{$}", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -116,6 +211,21 @@ func (a api) routes() http.Handler {
 	}
 	if a.publicV2API {
 		mux.HandleFunc("GET /api/v2/health/{$}", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if a.pollingLease != nil && a.pollingLease.available(r.Context()) {
+				w.Header().Set("X-Hookstride-Polling-Stream", "whpc-lease-v1")
+			} else if a.pollingLease == nil && a.polling != nil && a.polling.available(r.Context()) {
+				w.Header().Set("X-Hookstride-Polling-Stream", "whpc-v1")
+			}
+			if a.scopedKeyCapability != nil {
+				w.Header().Set("X-Hookstride-Scoped-Event-Keys", "whrks-v1")
+			}
+			if a.scopedResourceCapability != nil {
+				w.Header().Set("X-Hookstride-Scoped-Resource-Keys", "whrks-v3")
+			}
+			if a.scopedProjectCapability != nil {
+				w.Header().Set("X-Hookstride-Scoped-Project-Keys", "whrks-v2")
+			}
 			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "runtime": "go", "api_version": "v2"})
 		})
 	}
@@ -132,7 +242,7 @@ func bounded(slots chan struct{}, next http.HandlerFunc) http.HandlerFunc {
 			defer func() { <-slots }()
 		default:
 			w.Header().Set("Retry-After", "1")
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code":"SERVICE_BUSY","detail":"service is busy"})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "SERVICE_BUSY", "detail": "service is busy"})
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -142,12 +252,21 @@ func bounded(slots chan struct{}, next http.HandlerFunc) http.HandlerFunc {
 }
 
 func keyDigest(r *http.Request) ([32]byte, bool) {
+	if identity, ok := boundMTLSFromContext(r.Context()); ok {
+		return identity.internal, true
+	}
 	scheme, token, present := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !present || !strings.EqualFold(scheme, "Bearer") || len(token) > 256 ||
-		!strings.HasPrefix(token, "whrk_") || strings.ContainsAny(token, " \t\r\n") {
+		(!strings.HasPrefix(token, "whrk_") && !scopedEventKeyPattern.MatchString(token)) || strings.ContainsAny(token, " \t\r\n") {
 		return [32]byte{}, false
 	}
-	return sha256.Sum256([]byte(token)), true
+	digest := sha256.Sum256([]byte(token))
+	if scopedEventKeyPattern.MatchString(token) {
+		// Old publishers know only the raw SHA256, so even a legacy NULL
+		// projection under that digest cannot authorize a scoped token.
+		digest = sha256.Sum256(append([]byte("hookstride:scoped-event-key:v1\x00"), digest[:]...))
+	}
+	return digest, true
 }
 
 func writeStoreError(w http.ResponseWriter, err error) {
@@ -171,7 +290,11 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"detail": errNotReplayable.Error(), "code": "EVENT_NOT_REPLAYABLE",
 		})
+	case errors.Is(err, errCreditHoldFull):
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "CREDIT_HOLD_BUFFER_FULL", "detail": "No event was accepted; credit hold capacity is full. Retry after replenishing credits or capacity becomes available."})
 	case errors.Is(err, errQuota):
+		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{
 			"detail": errQuota.Error(), "code": "EVENT_QUOTA_EXCEEDED",
 		})
@@ -181,7 +304,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "payload cannot be stored as JSON")
 	default:
 		w.Header().Set("Retry-After", "1")
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code":"REQUEST_UNCONFIRMED","detail":"request could not be confirmed"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "REQUEST_UNCONFIRMED", "detail": "request could not be confirmed"})
 	}
 }
 

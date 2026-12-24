@@ -154,3 +154,38 @@ These are proposed packaging decisions, not live entitlements or pricing changes
 - Required CI: old schema upgrade/rollback while no pull data exists; migration/retention safety after activation; concurrent publication and acknowledgement, crash before ack, duplicate ack, malicious cursor, independent consumers, tenant/environment isolation, revocation/expiry, routed inbound/outbound and mixed fan-out, quota exhaustion and downgrade, cleanup/deletion, bounded empty-poll and backlog load, worker exclusion, normal HTTP regressions, and full staging smoke tests. GitHub-hosted runners and no skipped required PostgreSQL tests. Once durable pull data exists, rollback must retain it and deny unsafe old runtimes. Merge independently reviewed slices into backend-dev; production via the normal release gate.
 
 Status: roadmap/architecture and proposed plan associations only; no runtime polling implementation or entitlement activation yet.
+
+
+## Dashboard live event streaming — architecture decision (2026-12-16)
+
+Use authenticated Server-Sent Events (SSE) for the dashboard's predominantly server-to-browser updates; keep customer pull delivery independent. This decision avoids periodic full-dashboard history queries and avoids maintaining a bidirectional WebSocket protocol where ordinary HTTP control mutations suffice. SSE does not acknowledge customer events, consume event units, or substitute for durable delivery. All plans get basic live status visibility; existing advanced analytics and retention entitlements remain authoritative.
+
+Implement a bounded Go notification fan-out with a shared cross-replica wake-up mechanism (evaluate existing Redis pub/sub and PostgreSQL LISTEN/NOTIFY against load and operational constraints). Notifications are small invalidation hints, not payloads or a durable ledger. Avoid a database query, connection or broker subscription per browser heartbeat or per delivered event per subscriber. Use a bounded per-instance subscription dispatcher, coalesce bursts by project/environment, deliver only authorized metadata, and use the existing indexed history APIs for initial snapshot and bounded catch-up. Treat lost notifications, slow subscribers, restart and reconnect as explicit resync cases; do not promise durable SSE replay until an ordered replay journal is actually implemented. Last-Event-ID is only meaningful with a proven resume contract; otherwise reconnect and refresh authoritative state. Do not silently miss updates during snapshot/subscribe handoff. Bound client queues, stream lifetimes, connection concurrency, per-account usage, heartbeat cadence and reconnect jitter; never hold a database transaction or pooled connection open for the client stream.
+
+Use a same-origin authenticated streaming gateway or fetch-based SSE with existing session authorization; do not place bearer credentials in URL query parameters. Enforce workspace membership, project and environment on connection and reauthorization; terminate on membership change, revocation or expiry. No production/test mixing, no raw secret or unrestricted payload streaming. Verify Cloudflare and gateway buffering, idle limits, timeouts, disconnect propagation, HTTP/2 multiplexing, browser reconnects, slow clients, burst load and resource costs at representative concurrency before enabling. A bounded foreground refresh is a fallback only, not the primary live transport. No additional Kafka/broker or separate paid service without measured need. Dashboard mutations continue over authenticated HTTP. This is an architectural decision, not an implemented SSE service.
+
+Checkpoint 2B: #911 merged at 8a3387c. Internal management SQL adds consumer creation at the oldest retained position, capacity-enforced admission, digest-only grant issuance with expiry and independent read/ack permissions, and monotonic scoped revocation. Test coverage extends the mandatory polling fixture. No public management API, trusted publisher integration, rotation transaction, role grant, or transport activation in this slice. The HTTP-only fence remains in force.
+
+Subsequent polling lifecycle preparation: opaque credential handles and masked
+metadata are separate from authentication digests. Management supports
+consumer inventory (retained backlog, acknowledgement/delivery positions,
+retention gap and last fetch/ack), scoped credential inventory and handle
+rotation/revocation, explicit group deletion without deleting accepted items,
+and bounded active credentials (10 per group, operational limit independent of
+the commercially approved group allocations). Trusted stream allocation
+accepts only canonical 0/1/3/10 values, retains offsets on downgrade, and
+requires commissioned matching Production-mode destination authority. Never
+allow a caller to choose its own plan or promote fixture limits. Lock order
+across authorization, poll/ack, rotation and deletion is project, destination,
+stream, consumer, credential, with the credential rechecked after waiting.
+These are owner-only dormant primitives; no public management or polling
+routes are enabled and the HTTP-only constraints remain until mixed transport,
+retention, entitlement projection, role grants and staged consumer acceptance
+are complete.
+
+
+## Testing execution contract — owner clarification
+
+Testing is a persistent server-side execution environment, not browser-local state. Use the existing PostgreSQL and Go infrastructure, separate project/environment identity and a finite, workspace-wide Testing grant independent of commercial Production usage. Browser storage is only for non-authoritative UI preferences/cache; do not store real credentials, quotas, logs, or configuration there. Testing runs actual routing, transformations, retry/replay and analytics; HTTP delivery is simulated by default using a persisted execution result rather than making a network request. No simulated result may enter Production history or billing. Use bounded shorter retention and cleanup, separate admission and concurrency limits, and SSE for live status in both modes. Exact Testing quota and retention numbers still require a product policy; never substitute Production credits or create an unbounded allowance. Shared identity/workspace management is authoritative, not a preview email challenge. Explicit future config promotion must copy configuration only, not credentials, payloads, offsets, logs or quota. Do not activate either environment's missing features until paired authorization, execution, accounting and UI tests pass.
+
+Testing budget foundation: new inactive, separate PostgreSQL workspace grant and environment-bound project mapping; atomic reservation refuses Production and missing/expired/exhausted grants. Mandatory rollback-only fixture checks shared Testing quota across two projects, isolation from Production consumption, rollback and expiry. Existing legacy Production accounting and activation constraint remain unchanged. Trusted publisher, actual acceptance wiring, simulated delivery path, independent quota policy/retention and browser integration remain outstanding. No new quota amounts are introduced (fixture values only).

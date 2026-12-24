@@ -1,4 +1,6 @@
-type DeliveryState = "pending" | "delivering" | "delivered" | "failed";
+import type { DeliveryEvent } from "@/lib/types";
+
+type DeliveryState = DeliveryEvent["status"];
 
 export type DeliveryGuidance = {
   title: string;
@@ -12,6 +14,16 @@ export function guidanceForDelivery(
   httpStatus: number | null,
   nextAttemptScheduled: boolean,
 ): DeliveryGuidance {
+  if (state === "held_for_credits")
+    return {
+      title: "Held for credits",
+      detail: "The event was accepted and is waiting for available credits before delivery. No attempt has been made.",
+    };
+  if (state === "expired_for_credits")
+    return {
+      title: "Expired while awaiting credits",
+      detail: "This event expired without delivery or charge. Its payload is no longer retained.",
+    };
   if (state === "delivered")
     return {
       title: "Delivered",

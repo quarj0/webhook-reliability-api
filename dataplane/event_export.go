@@ -19,7 +19,24 @@ type eventExport struct {
 }
 
 func (a api) exportHistory(w http.ResponseWriter, r *http.Request) {
+	a.exportForAudience(w, r, false)
+}
+
+func (a api) exportProjectHistory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeError(w, http.StatusMethodNotAllowed, "Use GET for export")
+		return
+	}
+	a.exportForAudience(w, r, true)
+}
+
+func (a api) exportForAudience(w http.ResponseWriter, r *http.Request, projectKey bool) {
+	w.Header().Set("Cache-Control", "no-store")
 	digest, ok := dashboardHistoryKeyDigest(r)
+	if projectKey {
+		digest, ok = keyDigest(r)
+	}
 	if !ok {
 		writeStoreError(w, errAuthorization)
 		return
@@ -37,6 +54,7 @@ func (a api) exportHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
+	options.projectExport = projectKey
 	result, err := a.reads.exportEvents(ctx, digest, options, format == "json")
 	if err != nil {
 		writeStoreError(w, err)
@@ -47,7 +65,7 @@ func (a api) exportHistory(w http.ResponseWriter, r *http.Request) {
 
 func (s postgresStore) exportEvents(ctx context.Context, digest [32]byte, options eventListOptions, detailed bool) (eventExport, error) {
 	options.limit, options.offset = 2000, 0
-	options.export = true
+	options.export = !options.projectExport
 	if detailed {
 		options.limit = 200
 	}
@@ -63,7 +81,7 @@ func (s postgresStore) exportEvents(ctx context.Context, digest [32]byte, option
 	result := eventExport{Results: make([]json.RawMessage, 0), Truncated: page.Count > options.limit}
 	budget := maxExportRecordBytes
 	if detailed && page.Count > 0 {
-		if err := readExportDetails(ctx, tx, digest, page.Results, &result, &budget); err != nil {
+		if err := readExportDetails(ctx, tx, digest, page.Results, &result, &budget, options.projectExport); err != nil {
 			return eventExport{}, err
 		}
 	} else if err := appendExportSummaries(page.Results, &result, &budget); err != nil {
@@ -86,7 +104,7 @@ func appendExportSummaries(data json.RawMessage, result *eventExport, budget *in
 	return nil
 }
 
-func readExportDetails(ctx context.Context, tx pgx.Tx, digest [32]byte, summaries json.RawMessage, result *eventExport, budget *int) error {
+func readExportDetails(ctx context.Context, tx pgx.Tx, digest [32]byte, summaries json.RawMessage, result *eventExport, budget *int, projectKey bool) error {
 	var identifiers []struct {
 		ID pgtype.UUID `json:"id"`
 	}
@@ -98,7 +116,7 @@ func readExportDetails(ctx context.Context, tx pgx.Tx, digest [32]byte, summarie
 		ids[i] = item.ID
 	}
 	rows, err := tx.Query(ctx, eventDetailSQL+`
-SELECT record FROM detail ORDER BY created_at DESC, id DESC;`, digest[:], ids)
+SELECT record FROM detail ORDER BY created_at DESC, id DESC;`, digest[:], ids, projectKey)
 	if err != nil {
 		return err
 	}

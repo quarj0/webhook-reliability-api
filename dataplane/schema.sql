@@ -17,6 +17,19 @@ ALTER TABLE hookstride_data.projects
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_expires_at timestamptz;
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_generation bigint
     NOT NULL DEFAULT 0 CHECK (config_generation >= 0);
+-- A fresh exact publisher generation is required before Django can issue a
+-- scoped event key. Old publishers increment config_generation but do not
+-- attest this column, so a mixed deployment cannot advertise availability.
+ALTER TABLE hookstride_data.projects
+    ADD COLUMN IF NOT EXISTS scoped_event_key_generation bigint
+    CHECK (scoped_event_key_generation IS NULL OR scoped_event_key_generation <= config_generation);
+-- Separate generation: an older publisher cannot attest the wider capability.
+ALTER TABLE hookstride_data.projects
+    ADD COLUMN IF NOT EXISTS scoped_project_key_generation bigint
+    CHECK (scoped_project_key_generation IS NULL OR scoped_project_key_generation <= config_generation);
+ALTER TABLE hookstride_data.projects
+    ADD COLUMN IF NOT EXISTS scoped_resource_key_generation bigint
+    CHECK (scoped_resource_key_generation IS NULL OR scoped_resource_key_generation <= config_generation);
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS log_retention_days integer NOT NULL DEFAULT 7
     CHECK (log_retention_days > 0);
 
@@ -26,6 +39,10 @@ CREATE TABLE IF NOT EXISTS hookstride_data.inbound_source_configs (
     config bytea NOT NULL,
     expires_at timestamptz NOT NULL
 );
+
+-- Publisher observation used by the dashboard's source lifecycle contract.
+ALTER TABLE hookstride_data.inbound_source_configs
+    ADD COLUMN IF NOT EXISTS control_revision timestamptz;
 
 CREATE INDEX IF NOT EXISTS inbound_source_configs_project_idx
     ON hookstride_data.inbound_source_configs(project_id);
@@ -51,31 +68,142 @@ CREATE TABLE IF NOT EXISTS hookstride_data.api_keys (
     revoked_at timestamptz
 );
 
--- A NULL grant preserves existing credential semantics. The temporary
--- constraint prevents mixed-version runtimes from accepting restricted keys.
-ALTER TABLE hookstride_data.api_keys
-    ADD COLUMN IF NOT EXISTS scopes text[]
-    CONSTRAINT go_api_key_legacy_scope_only CHECK (scopes IS NULL);
+-- Legacy NULL grants retain existing semantics. Only the new scoped event
+-- credential family is issuable; all other explicit grant combinations
+-- remain fenced even though the authorization vocabulary is broader.
+ALTER TABLE hookstride_data.api_keys ADD COLUMN IF NOT EXISTS scopes text[];
+DO $scope_constraint$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM pg_constraint WHERE conrelid='hookstride_data.api_keys'::regclass
+          AND conname='go_api_key_project_scopes_v2' AND convalidated
+    ) THEN
+        -- Keep the historical constraint name for old schema initializers.
+        -- The second validated constraint attests this exact widened schema.
+        ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT IF EXISTS go_api_key_event_scopes_only;
+        ALTER TABLE hookstride_data.api_keys
+            ADD CONSTRAINT go_api_key_event_scopes_only CHECK (
+               scopes IS NULL OR scopes IN (
+                   ARRAY['events:read']::text[],
+                   ARRAY['events:replay']::text[],
+                   ARRAY['events:write']::text[],
+                   ARRAY['metrics:read']::text[],
+                   ARRAY['events:read','events:replay']::text[],
+                   ARRAY['events:read','events:write']::text[],
+                   ARRAY['events:read','metrics:read']::text[],
+                   ARRAY['events:replay','events:write']::text[],
+                   ARRAY['events:replay','metrics:read']::text[],
+                   ARRAY['events:write','metrics:read']::text[],
+                   ARRAY['events:read','events:replay','events:write']::text[],
+                   ARRAY['events:read','events:replay','metrics:read']::text[],
+                   ARRAY['events:read','events:write','metrics:read']::text[],
+                   ARRAY['events:replay','events:write','metrics:read']::text[],
+                   ARRAY['events:read','events:replay','events:write','metrics:read']::text[]
+               )
+            );
+        ALTER TABLE hookstride_data.api_keys
+            ADD CONSTRAINT go_api_key_project_scopes_v2 CHECK (
+               scopes IS NULL OR scopes IN (
+                   ARRAY['events:read']::text[],
+                   ARRAY['events:replay']::text[],
+                   ARRAY['events:write']::text[],
+                   ARRAY['metrics:read']::text[],
+                   ARRAY['events:read','events:replay']::text[],
+                   ARRAY['events:read','events:write']::text[],
+                   ARRAY['events:read','metrics:read']::text[],
+                   ARRAY['events:replay','events:write']::text[],
+                   ARRAY['events:replay','metrics:read']::text[],
+                   ARRAY['events:write','metrics:read']::text[],
+                   ARRAY['events:read','events:replay','events:write']::text[],
+                   ARRAY['events:read','events:replay','metrics:read']::text[],
+                   ARRAY['events:read','events:write','metrics:read']::text[],
+                   ARRAY['events:replay','events:write','metrics:read']::text[],
+                   ARRAY['events:read','events:replay','events:write','metrics:read']::text[]
+               )
+            );
+    END IF;
+    ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT IF EXISTS go_api_key_legacy_scope_only;
+END;
+$scope_constraint$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.valid_project_scope_set(grants text[])
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $function$
+    SELECT CASE WHEN grants IS NULL THEN true
+        WHEN array_ndims(grants) IS DISTINCT FROM 1 THEN false
+        ELSE COALESCE(
+            cardinality(grants) > 0 AND array_position(grants, NULL::text) IS NULL
+            AND grants <@ ARRAY[
+                'alerts:read', 'alerts:write', 'destinations:read', 'destinations:write',
+                'events:read', 'events:replay', 'events:write', 'metrics:read', 'routes:read',
+                'routes:write', 'sources:read', 'sources:write', 'usage:read'
+            ]::text[]
+            AND grants = (SELECT array_agg(DISTINCT item COLLATE "C" ORDER BY item COLLATE "C")
+                          FROM unnest(grants) AS g(item)),
+            false
+        ) END;
+$function$;
+
+DO $resource_scope_constraint$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM pg_constraint WHERE conrelid='hookstride_data.api_keys'::regclass
+          AND conname='go_api_key_project_scopes_v3' AND convalidated
+    ) THEN
+        -- Retain the previous marker names with the same widened exact guard
+        -- so older readers can still issue only their own supported subset.
+        ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT IF EXISTS go_api_key_event_scopes_only;
+        ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT IF EXISTS go_api_key_project_scopes_v2;
+        ALTER TABLE hookstride_data.api_keys
+            ADD CONSTRAINT go_api_key_event_scopes_only
+                CHECK (hookstride_data.valid_project_scope_set(scopes)),
+            ADD CONSTRAINT go_api_key_project_scopes_v2
+                CHECK (hookstride_data.valid_project_scope_set(scopes)),
+            ADD CONSTRAINT go_api_key_project_scopes_v3
+                CHECK (hookstride_data.valid_project_scope_set(scopes));
+    END IF;
+END;
+$resource_scope_constraint$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.immutable_project_key_grants()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    IF NEW.digest IS DISTINCT FROM OLD.digest OR NEW.project_id IS DISTINCT FROM OLD.project_id
+       OR NEW.scopes IS DISTINCT FROM OLD.scopes THEN
+        RAISE EXCEPTION 'Project key identity and grants are immutable'
+            USING ERRCODE='23514', CONSTRAINT='immutable_project_key_grants';
+    END IF;
+    RETURN NEW;
+END;
+$function$;
+DROP TRIGGER IF EXISTS immutable_project_key_grants ON hookstride_data.api_keys;
+CREATE TRIGGER immutable_project_key_grants BEFORE UPDATE ON hookstride_data.api_keys
+    FOR EACH ROW EXECUTE FUNCTION hookstride_data.immutable_project_key_grants();
 
 CREATE OR REPLACE FUNCTION hookstride_data.key_scope_allowed(grants text[], required_scope text)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $function$
+    WITH catalog AS (
+        SELECT ARRAY[
+            'events:write', 'events:read', 'events:replay',
+            'destinations:read', 'destinations:write', 'sources:read', 'sources:write',
+            'routes:read', 'routes:write', 'metrics:read', 'alerts:read', 'alerts:write',
+            'usage:read', 'secrets:rotate', 'transforms:write', 'events:bulk-replay', 'events:export',
+            'destinations:test'
+        ]::text[] AS allowed
+    )
     SELECT CASE
+        WHEN required_scope IS NULL OR NOT required_scope = ANY(allowed) THEN false
         WHEN grants IS NULL THEN true
         WHEN array_ndims(grants) IS DISTINCT FROM 1 THEN false
         ELSE COALESCE(
             cardinality(grants) > 0
             AND array_position(grants, NULL::text) IS NULL
-            AND grants <@ ARRAY[
-                'events:write', 'events:read', 'events:replay',
-                'destinations:read', 'destinations:write', 'sources:read', 'sources:write',
-                'routes:read', 'routes:write', 'metrics:read', 'alerts:read', 'alerts:write',
-                'usage:read'
-            ]::text[]
+            AND grants <@ allowed
             AND cardinality(grants) = (SELECT count(DISTINCT grant_name) FROM unnest(grants) AS g(grant_name))
             AND required_scope = ANY(grants),
             false
         )
-    END;
+    END
+    FROM catalog;
 $function$;
 
 CREATE INDEX IF NOT EXISTS api_keys_active_project_idx
@@ -85,6 +213,20 @@ CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_read_keys (
     project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id),
     digest bytea NOT NULL UNIQUE CHECK (octet_length(digest) = 32)
 );
+
+-- Separate delegated dashboard writes from both public API credentials and
+-- dashboard history reads. A row binds the commissioned workspace, project,
+-- ownership handoff and exact current configuration generation.
+CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_replay_keys (
+    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
+    workspace_id uuid NOT NULL,
+    handoff_epoch uuid NOT NULL,
+    generation bigint NOT NULL CHECK (generation >= 0),
+    digest bytea NOT NULL UNIQUE CHECK (octet_length(digest) = 32),
+    bulk_allowed boolean NOT NULL,
+    expires_at timestamptz NOT NULL CHECK (isfinite(expires_at))
+);
+REVOKE ALL ON TABLE hookstride_data.dashboard_replay_keys FROM PUBLIC;
 
 -- Keep the four-column contract for old init-schema binaries during rollback.
 CREATE OR REPLACE VIEW hookstride_data.history_keys AS
@@ -96,7 +238,8 @@ CREATE OR REPLACE VIEW hookstride_data.history_keys AS
 CREATE OR REPLACE VIEW hookstride_data.scoped_history_keys AS
     SELECT digest, project_id, expires_at, revoked_at, scopes FROM hookstride_data.api_keys
     UNION ALL
-    SELECT digest, project_id, NULL::timestamptz, NULL::timestamptz, NULL::text[]
+    SELECT digest, project_id, NULL::timestamptz, NULL::timestamptz,
+           ARRAY['events:read', 'metrics:read']::text[]
     FROM hookstride_data.dashboard_read_keys;
 
 CREATE TABLE IF NOT EXISTS hookstride_data.destinations (
@@ -212,6 +355,29 @@ CREATE TABLE IF NOT EXISTS hookstride_data.inbound_receipts (
     routed int NOT NULL CHECK(routed >= 0),
     PRIMARY KEY(project_id,source_id,external_id)
 );
+
+-- Older receipts have no trustworthy acceptance timestamp. Add the nullable
+-- column without a default first so an upgrade never invents historic traffic.
+-- Once the column exists, all new receipts (including old API binaries) get a
+-- server-side transaction timestamp. Duplicate acceptance never rewrites it.
+ALTER TABLE hookstride_data.inbound_receipts
+    ADD COLUMN IF NOT EXISTS accepted_at timestamptz;
+ALTER TABLE hookstride_data.inbound_receipts
+    ALTER COLUMN accepted_at SET DEFAULT transaction_timestamp();
+
+-- Scope the rolling source-volume read by project and source before time.
+CREATE INDEX IF NOT EXISTS inbound_receipts_source_accepted_idx
+    ON hookstride_data.inbound_receipts(project_id,source_id,accepted_at)
+    WHERE accepted_at IS NOT NULL;
+
+-- Persist the start of trustworthy volume observation; repeated schema
+-- initialization must not reset the coverage window. This is not a quota ledger.
+CREATE TABLE IF NOT EXISTS hookstride_data.inbound_volume_epoch (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+    started_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+INSERT INTO hookstride_data.inbound_volume_epoch(singleton) VALUES(true)
+ON CONFLICT(singleton) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS hookstride_data.project_request_windows (
     project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,

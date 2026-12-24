@@ -10,8 +10,14 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
-from apps.api_keys.scopes import scope_catalog
+from apps.api_keys.capabilities import (
+    scoped_event_keys_available,
+    scoped_project_keys_available,
+    scoped_resource_keys_available,
+)
+from apps.api_keys.scopes import OWNER_ONLY_PROJECT_SCOPES, scope_catalog
 from apps.billing.resource_limits import active_api_key_limit, lock_api_key_capacity
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
@@ -23,12 +29,29 @@ from apps.controlplane.serializers import (
 from apps.webhooks.models import APIKey
 
 
+def _require_alert_owner(request, project):
+    lock_workspace(project.account_id, require_active=True)
+    _, membership = get_project_membership(request.user, project.pk)
+    require_role(membership, AccountMembership.Role.OWNER)
+
+
 class ProjectAPIKeyScopeCatalogView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=dict)
     def get(self, request, project_id):
-        _, membership = get_project_membership(request.user, project_id)
+        project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        return Response(scope_catalog(), headers={"Cache-Control": "private, no-store"})
+        resources = scoped_resource_keys_available(project)
+        project_scopes = resources or scoped_project_keys_available(project)
+        events = project_scopes or scoped_event_keys_available(project)
+        return Response(
+            scope_catalog(
+                scoped_events_available=events,
+                scoped_project_available=project_scopes,
+                scoped_resources_available=resources,
+                owner=membership.role == AccountMembership.Role.OWNER,
+            ),
+            headers={"Cache-Control": "private, no-store"},
+        )
 
 
 class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
@@ -51,8 +74,11 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        serializer = APIKeyIssueSerializer(data=request.data)
+        serializer = APIKeyIssueSerializer(data=request.data, context={"project": project})
         serializer.is_valid(raise_exception=True)
+
+        if OWNER_ONLY_PROJECT_SCOPES.intersection(serializer.validated_data.get("scopes") or []):
+            _require_alert_owner(request, project)
 
         expires_days = serializer.validated_data.get(
             "expires_days",
@@ -62,6 +88,7 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
             project=project,
             name=serializer.validated_data["name"],
             expires_at=timezone.now() + timedelta(days=expires_days) if expires_days > 0 else None,
+            scopes=serializer.validated_data.get("scopes"),
         )
 
         _audit_key(project=project, actor=request.user, api_key=api_key, action="api_key.created")
@@ -107,6 +134,8 @@ class ProjectAPIKeyRevokeView(ControlPlaneAuthenticatedView):
                     {"detail": "Cannot edit an expired or revoked key."},
                     status=status.HTTP_409_CONFLICT,
                 )
+            if OWNER_ONLY_PROJECT_SCOPES.intersection(api_key.scopes or []):
+                _require_alert_owner(request, project)
             changes = serializer.validated_data
             fields = []
             if "name" in changes:
@@ -178,15 +207,13 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
                     {"detail": "Cannot rotate an expired or revoked key."},
                     status=status.HTTP_409_CONFLICT,
                 )
-            if old.scopes is not None:
-                return Response(
-                    {"detail": "Scoped key rotation requires cross-stack authorization."},
-                    status=status.HTTP_409_CONFLICT,
-                )
+            if OWNER_ONLY_PROJECT_SCOPES.intersection(old.scopes or []):
+                _require_alert_owner(request, project)
             days = serializer.validated_data.get("expires_days")
             new, raw = APIKey.issue(
                 project=project, name=old.name, replacing=old,
                 expires_at=timezone.now() + timedelta(days=days) if days else old.expires_at,
+                scopes=old.scopes,
             )
             _audit_key(
                 project=project,

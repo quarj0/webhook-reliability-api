@@ -7,11 +7,11 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from apps.api_keys.scopes import SCOPE_DESCRIPTIONS, valid_explicit_scopes
+from apps.api_keys.scopes import SCOPE_DESCRIPTIONS, issuable_project_scopes
 from apps.webhooks.models import APIKey, Project
 from apps.webhooks.serializers import UsageMonthlySerializer
 
-from .models import AccountMembership, ControlToken, ProjectSubscription
+from .models import AccountMembership, ControlToken, ProjectSubscription, UserPublicIdentity
 
 User = get_user_model()
 USERNAME_MAX_LENGTH = User._meta.get_field("username").max_length
@@ -77,9 +77,17 @@ class LoginSerializer(serializers.Serializer):
 
 
 class UserSerializer(serializers.ModelSerializer):
+    public_id = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ["id", "email", "first_name", "last_name"]
+        # The old numeric field remains for existing Control API clients.
+        # Customer-facing dashboard adapters must use only public_id.
+        fields = ["id", "public_id", "email", "first_name", "last_name"]
+
+    @extend_schema_field(OpenApiTypes.UUID)
+    def get_public_id(self, user):
+        return str(UserPublicIdentity.for_user(user))
 
 
 class AccountMembershipSerializer(serializers.ModelSerializer):
@@ -298,13 +306,28 @@ class APIKeyIssueSerializer(serializers.Serializer):
     )
 
     def validate_scopes(self, value):
-        if not valid_explicit_scopes(value):
-            raise serializers.ValidationError("Specify a unique nonempty set of supported scopes.")
-        # Never issue a legacy key in response to an explicit restricted grant.
-        raise serializers.ValidationError(
-            "Scoped API keys are unavailable until cross-stack authorization is complete.",
-            code="scoped_keys_unavailable",
-        )
+        from apps.api_keys.capabilities import requested_scopes_available
+
+        if not issuable_project_scopes(value):
+            raise serializers.ValidationError(
+                "Only a unique nonempty set of supported project scopes is issuable.",
+            )
+        if not requested_scopes_available(self.context.get("project"), value):
+            raise serializers.ValidationError(
+                "Scoped API keys are unavailable until cross-stack authorization is complete.",
+                code="scoped_keys_unavailable",
+            )
+        return sorted(value)
+
+    def validate(self, attrs):
+        if (
+            not isinstance(self.initial_data, dict)
+            or set(self.initial_data) - {"name", "expires_days", "scopes"}
+        ):
+            raise serializers.ValidationError(
+                "Only name, expiration and exact scopes are accepted.",
+            )
+        return attrs
 
     def validate_name(self, value: str) -> str:
         value = value.strip()

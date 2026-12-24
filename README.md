@@ -412,7 +412,7 @@ Example response:
 }
 ```
 
-`Project.monthly_event_quota` is optional. When configured and exhausted, new events return `429` with code `EVENT_QUOTA_EXCEEDED`. Existing idempotent requests can still retrieve their original event without being charged again.
+`Project.monthly_event_quota` is optional. Legacy intake returns `429` with code `EVENT_QUOTA_EXCEEDED` when exhausted. Commissioned Go workspace intake can durably hold valid new events (outbound clients opt into HTTP 202 with `X-Hookstride-Accept-Held-Events: 1`) under the bounded [credit continuity contract](docs/CREDIT_HOLD_CONTINUITY.md) and responds with HTTP 202 plus a hold deadline; full or unready buffers remain retryable rejection. Existing funded deliveries and their normal retries continue, and same-key retries remain uncharged.
 
 ## Replay an event
 

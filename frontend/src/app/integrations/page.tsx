@@ -159,10 +159,9 @@ export default function IntegrationsPage() {
               <div>
                 <h3>Trusted reference routing</h3>
                 <p>
-                  When applications share a sender account, use restricted
-                  reference-registration keys to bind an event reference to its
-                  intended application rather than trusting user-supplied app
-                  names.
+                  Existing reference-mode integrations may use restricted
+                  registration keys; they are not supported by Go-managed event-rule
+                  sources. Use the scoped control API for configuration.
                 </p>
               </div>
               <div>
@@ -172,7 +171,7 @@ export default function IntegrationsPage() {
                   for several destinations, or set a different event type and
                   payload for each. Hookstride tracks each delivery separately.
                 </p>
-                <Link href="/docs/reference#endpoint-post-api-v1-events-fanout">
+                <Link href="/docs/reference#endpoint-post-api-v2-events-fanout">
                   Fan-out API →
                 </Link>
               </div>
@@ -197,7 +196,7 @@ export default function IntegrationsPage() {
                   when the receiver requires it. Hookstride still signs
                   each outgoing delivery.
                 </p>
-                <Link href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">
+                <Link href="/docs/reference#endpoint-get-control-v2-projects-project-id-destinations-destination-id-delivery">
                   Inspect delivery settings →
                 </Link>
               </div>

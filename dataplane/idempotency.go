@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -27,10 +28,11 @@ func reserveReceipt(ctx context.Context, tx pgx.Tx, project string, input accept
 
 func readReceipt(ctx context.Context, tx eventDetailQuerier, project string, input acceptance) ([]event, error) {
 	var fingerprint, result []byte
+	var databaseNow time.Time
 	err := tx.QueryRow(ctx, `
-		SELECT fingerprint, result FROM hookstride_data.acceptance_receipts
+		SELECT fingerprint, result,clock_timestamp() FROM hookstride_data.acceptance_receipts
 		WHERE project_id = $1::uuid AND scope = $2 AND idempotency_key = $3`,
-		project, input.Scope, input.Key).Scan(&fingerprint, &result)
+		project, input.Scope, input.Key).Scan(&fingerprint, &result, &databaseNow)
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +45,11 @@ func readReceipt(ctx context.Context, tx eventDetailQuerier, project string, inp
 	}
 	if len(accepted) == 0 {
 		return nil, errors.New("empty acceptance receipt")
+	}
+	for i := range accepted {
+		if accepted[i].Status == heldCreditStatus && accepted[i].CreditHoldExpiresAt != nil && !accepted[i].CreditHoldExpiresAt.After(databaseNow) {
+			accepted[i].Status = "expired_for_credits"
+		}
 	}
 	return accepted, nil
 }

@@ -66,6 +66,8 @@ SAFE_REQUEST_HEADERS = {
     "x-webhook-id",
     "x-webhook-event",
     "x-webhook-timestamp",
+    "webhook-id",
+    "webhook-timestamp",
     "accept",
     "x-request-id",
 }
@@ -80,15 +82,17 @@ PRIVATE_HEADERS = {
     "proxy-authorization",
     "x-api-key",
     "x-webhook-signature",
+    "webhook-signature",
     "cookie",
     "set-cookie",
 }
 CREDENTIAL_PATTERN = re.compile(
     r"(?i)(bearer\s+)[^\s,;]+|"
-    r"\b(whr(?:k|ctl|r)_[a-f0-9]{8,32}_[A-Za-z0-9_-]+|"
-    r"whdr_[a-f0-9]{64}|"
+    r"\b(whr(?:ks?|ctl|r)_[a-f0-9]{8,32}_[A-Za-z0-9_-]+|"
+    r"whdr_[a-f0-9]{64}|whsec_[A-Za-z0-9+/=]+|"
     r"sk_(?:live|test)_[A-Za-z0-9_-]+|"
     r"gh[pousr]_[A-Za-z0-9_-]+|"
+    r"whpc_[a-f0-9]{64}|"
     r"xox[baprs]-[A-Za-z0-9_-]+)\b|"
     r"(?i:\b(?:token|secret|password|api_key|authorization)\s*[:=]\s*)[^\s,;]+"
 )
@@ -197,6 +201,18 @@ def safe_value(value: object, *, depth: int = 0):
     if isinstance(value, (int, float, bool)) or value is None:
         return value
     return "[UNSUPPORTED]"
+
+
+def safe_payload_preview(value: object) -> str | None:
+    """A tiny, redacted display-only snippet; not a payload search oracle."""
+    try:
+        encoded = json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+        if len(encoded) > 4096:
+            return None
+        redacted = json.dumps(safe_value(value), ensure_ascii=True, separators=(",", ":"))
+        return redacted if len(redacted) <= 320 else redacted[:320] + "…"
+    except (ValueError, TypeError, RecursionError):
+        return None
 
 
 def safe_headers(headers, *, response: bool = False) -> dict:

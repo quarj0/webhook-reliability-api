@@ -18,7 +18,9 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	tenant := seedTenant(t, ctx, pool, 100)
 	other := seedTenant(t, ctx, pool, 100)
 	if _, err := pool.Exec(ctx, `
-		ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_legacy_scope_only
+		ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_event_scopes_only;
+		ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_project_scopes_v2;
+		ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_project_scopes_v3
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -27,8 +29,13 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 		defer cancel()
 		if _, err := pool.Exec(cleanup, `
 			DELETE FROM hookstride_data.api_keys WHERE scopes IS NOT NULL;
-			ALTER TABLE hookstride_data.api_keys ADD CONSTRAINT go_api_key_legacy_scope_only
-			CHECK (scopes IS NULL)
+			ALTER TABLE hookstride_data.api_keys
+                ADD CONSTRAINT go_api_key_event_scopes_only
+                    CHECK (hookstride_data.valid_project_scope_set(scopes)),
+                ADD CONSTRAINT go_api_key_project_scopes_v2
+                    CHECK (hookstride_data.valid_project_scope_set(scopes)),
+                ADD CONSTRAINT go_api_key_project_scopes_v3
+                    CHECK (hookstride_data.valid_project_scope_set(scopes))
 		`); err != nil {
 			t.Errorf("restore disposable key fence: %v", err)
 		}
@@ -47,9 +54,19 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	}
 	writer, reader, replayer, metrics := issue("events:write"), issue("events:read"),
 		issue("events:replay"), issue("metrics:read")
+	bulkReplayer := issue(admissionBulkReplayScope)
+	exporter := issue("events:export")
+	destinationTester := issue(admissionDestinationTestScope)
 	store := postgresStore{db: pool}
-	first := api{writes: newGroupedIntake(store), reads: store, publicV2API: true}.routes()
-	second := api{writes: newGroupedIntake(store), reads: store, publicV2API: true}.routes()
+	firstGate, secondGate := newRuntimeAdmission(store, false), newRuntimeAdmission(store, false)
+	rateCalls := map[string]int{}
+	rate := func(_ context.Context, project string) (bool, error) {
+		rateCalls[project]++
+		return true, nil
+	}
+	firstGate.rate, secondGate.rate = rate, rate
+	first := api{writes: newGroupedIntake(store), reads: store, admission: firstGate, publicV2API: true}.routes()
+	second := api{writes: newGroupedIntake(store), reads: store, admission: secondGate, publicV2API: true}.routes()
 	request := func(handler http.Handler, method, path, token, idem, body string, want int) []byte {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/v2/"+path, strings.NewReader(body))
@@ -84,8 +101,26 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	request(second, "GET", "events/", writer, "", "", 401)
 	request(first, "GET", path, reader, "", "", 200)
 	request(second, "GET", path, other.key, "", "", 404)
+	before := rateCalls[tenant.project]
 	request(first, "POST", "events/", reader, "denied", payload, 401)
 	request(second, "POST", path+"replay/", writer, "denied", "", 401)
+	request(first, "POST", "events/", replayer, "denied", payload, 401)
+	request(second, "POST", "events/bulk-replay/", metrics, "denied", "{}", 401)
+	bulk := fmt.Sprintf(`{"event_ids":[%q]}`, result.ID)
+	request(first, "POST", "events/bulk-replay/", replayer, "single-only", bulk, 401)
+	if rateCalls[tenant.project] != before || rateCalls[other.project] != 0 {
+		t.Fatalf("denied scope consumed project admission budget: %v", rateCalls)
+	}
+	// Valid identity plus write scope still cannot target another project's row.
+	foreignPayload := fmt.Sprintf(`{"endpoint":%q,"event_type":"scope.test","payload":{}}`, other.endpoints[0])
+	request(first, "POST", "events/", writer, "foreign-destination", foreignPayload, 400)
+	if rateCalls[other.project] != 0 {
+		t.Fatal("foreign project admission budget was charged")
+	}
+	var foreignEvents int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.events WHERE project_id=$1::uuid", other.project).Scan(&foreignEvents); err != nil || foreignEvents != 0 {
+		t.Fatalf("foreign project mutated: events=%d err=%v", foreignEvents, err)
+	}
 	request(first, "GET", "stats/", reader, "", "", 401)
 	request(second, "GET", "stats/", metrics, "", "", 200)
 	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.events SET status='failed' WHERE id=$1::uuid", result.ID); err != nil {
@@ -96,6 +131,48 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 		t.Fatal("replay-only key received original payload")
 	}
 	request(second, "POST", path+"replay/", replayer, "replay", "", 200)
+	request(first, "POST", path+"replay/", bulkReplayer, "bulk-only", "", 401)
+	bulkAccepted := request(second, "POST", "events/bulk-replay/", bulkReplayer, "bulk-accepted", bulk, 200)
+	var completed struct {
+		Results []bulkReplayItem `json:"results"`
+	}
+	if err := json.Unmarshal(bulkAccepted, &completed); err != nil || len(completed.Results) != 1 ||
+		completed.Results[0].Status != http.StatusCreated || completed.Results[0].EventID == "" {
+		t.Fatalf("standalone bulk grant did not replay eligible project event: %s", bulkAccepted)
+	}
+	foreignEvent := seedDelivery(t, ctx, store, other)
+	foreignBulk := fmt.Sprintf(`{"event_ids":[%q]}`, foreignEvent)
+	rejected := request(second, "POST", "events/bulk-replay/", bulkReplayer, "other-project", foreignBulk, 200)
+	completed.Results = nil
+	if err := json.Unmarshal(rejected, &completed); err != nil || len(completed.Results) != 1 ||
+		completed.Results[0].Status != http.StatusNotFound || completed.Results[0].EventID != "" {
+		t.Fatalf("bulk replay must be isolated to the credential's project: %s", rejected)
+	}
+	exportPath := "events/export/?export_type=json"
+	request(first, "GET", exportPath, reader, "", "", 401)
+	request(first, "GET", exportPath, tenant.key, "", "", 401)
+	request(first, "HEAD", exportPath, exporter, "", "", 405)
+	request(first, "POST", exportPath, exporter, "not-get", "", 405)
+	request(first, "GET", "events/", exporter, "", "", 401)
+	exported := request(first, "GET", exportPath+"&q="+result.ID, exporter, "", "", 200)
+	if !strings.Contains(string(exported), "fixture-marker") {
+		t.Fatalf("explicit export grant did not include the permitted record: %s", exported)
+	}
+	emptyExport := request(first, "GET", exportPath+"&q="+foreignEvent, exporter, "", "", 200)
+	if strings.Contains(string(emptyExport), foreignEvent) {
+		t.Fatalf("foreign event appeared in export: %s", emptyExport)
+	}
+	testDestination := "destinations/" + tenant.endpoints[0] + "/test/"
+	request(first, "POST", testDestination, writer, "test-not-write", "", 401)
+	request(first, "POST", testDestination, tenant.key, "test-not-legacy", "", 401)
+	request(first, "POST", "events/", destinationTester, "no-general-intake", payload, 401)
+	request(first, "POST", testDestination, destinationTester, "no-custom-body", "{}", 400)
+	request(first, "POST", "destinations/"+other.endpoints[0]+"/test/", destinationTester, "other-test", "", 400)
+	testResult := request(first, "POST", testDestination, destinationTester, "own-test", "", 202)
+	testRetry := request(second, "POST", testDestination, destinationTester, "own-test", "", 202)
+	if string(testResult) != string(testRetry) || !strings.Contains(string(testResult), "\"id\"") {
+		t.Fatalf("scoped destination test must return the same receipt on retry: %s, %s", testResult, testRetry)
+	}
 	digest := sha256.Sum256([]byte(writer))
 	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.api_keys SET revoked_at=now() WHERE digest=$1", digest[:]); err != nil {
 		t.Fatal(err)

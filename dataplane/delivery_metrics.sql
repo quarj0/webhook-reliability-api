@@ -3,11 +3,14 @@ WITH bounds AS (
            statement_timestamp() - make_interval(hours => $2::int * 24) AS window_start,
            CASE WHEN $2::int = 1 THEN interval '1 hour' ELSE interval '1 day' END AS step
 ), cohort AS (
-    SELECT e.id, e.status,
+    SELECT e.id, e.status, e.created_at,
            date_bin(b.step, e.created_at AT TIME ZONE 'UTC', timestamp '2000-01-01') AS bucket
     FROM bounds b
     JOIN hookstride_data.events e ON e.project_id = b.id
+    JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
+        AND d.transport='http'
     WHERE e.created_at BETWEEN b.window_start AND b.window_end
+      AND e.status NOT IN ('held_for_credits','expired_for_credits')
 ), bucket_counts AS (
     SELECT bucket, count(*) AS total,
            count(*) FILTER (WHERE status = 'delivered') AS delivered,
@@ -44,19 +47,26 @@ WITH bounds AS (
            ) AS recovered,
            count(a.receiver_response_us) AS with_response,
            count(a.due_wait_ms) AS with_due_wait,
+           count(a.dispatch_duration_us) AS with_duration,
+           round(avg(a.dispatch_duration_us) / 1000, 2)::double precision AS mean_duration,
            round(avg(a.internal_pre_dispatch_us) / 1000, 2)::double precision AS mean_internal,
            round(avg(a.receiver_response_us) / 1000, 2)::double precision AS mean_response,
-           round(avg(a.due_wait_ms), 2)::double precision AS mean_due_wait
+           round(avg(a.due_wait_ms), 2)::double precision AS mean_due_wait,
+           percentile_disc(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM (a.finished_at-e.created_at))*1000)
+               FILTER (WHERE e.status='delivered' AND a.outcome='delivered' AND a.finished_at>=e.created_at)::double precision AS end_to_end_p95
     FROM cohort e
     JOIN hookstride_data.delivery_attempts a ON a.event_id = e.id
 ), queue_work AS (
     SELECT e.status, e.created_at, coalesce(o.available_at, e.created_at) AS due_at,
            coalesce(o.available_at, e.created_at) <= b.window_end AS due,
-           o.lease_token IS NULL OR o.available_at <= b.window_end AS expired
+           o.lease_token IS NULL OR o.available_at <= b.window_end AS expired,
+           EXISTS(SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id=e.id AND a.outcome='retry') AS retried
     FROM bounds b
     JOIN hookstride_data.events e ON e.project_id = b.id
+    JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
+        AND d.transport='http'
     LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
-    WHERE e.status IN ('pending', 'delivering')
+    WHERE e.status IN ('pending', 'delivering','failed')
 ), queue AS (
     SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
            count(*) FILTER (WHERE status = 'pending' AND due) AS due_pending,
@@ -64,13 +74,15 @@ WITH bounds AS (
            count(*) FILTER (WHERE status = 'delivering' AND expired) AS expired_leases,
            min(created_at) FILTER (WHERE status = 'pending') AS oldest_pending,
            min(due_at) FILTER (WHERE status = 'pending' AND due) AS oldest_due,
-           min(due_at) FILTER (WHERE status = 'delivering' AND expired) AS oldest_expired
+           min(due_at) FILTER (WHERE status = 'delivering' AND expired) AS oldest_expired,
+           count(*) FILTER (WHERE status IN ('pending','delivering') AND retried) AS retrying,
+           count(*) FILTER (WHERE status='failed') AS failed
     FROM queue_work
 )
 SELECT b.id::text, b.window_start, b.window_end,
        e.total, e.delivered, e.failed, e.pending, a.recovered,
-       a.total, a.succeeded, a.with_response, a.with_due_wait,
-       a.mean_internal, a.mean_response, a.mean_due_wait,
+       a.total, a.succeeded, a.with_response, a.with_due_wait, a.with_duration, a.mean_duration,
+       a.mean_internal, a.mean_response, a.mean_due_wait, a.end_to_end_p95,
        q.pending, q.due_pending, q.delivering, q.expired_leases,
-       q.oldest_pending, q.oldest_due, q.oldest_expired, t.buckets
+       q.oldest_pending, q.oldest_due, q.oldest_expired, q.retrying, q.failed, t.buckets
 FROM bounds b CROSS JOIN events e CROSS JOIN attempts a CROSS JOIN queue q CROSS JOIN trend t;

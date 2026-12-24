@@ -46,7 +46,9 @@ DECLARE
     owner_id uuid;
     version_id uuid;
     project_environment text;
-    units bigint;
+    quota_delta bigint;
+    held_priority bigint := 0;
+    funding text;
 BEGIN
     IF TG_OP = 'UPDATE' AND (NEW.project_id <> OLD.project_id OR NEW.month <> OLD.month) THEN
         RAISE EXCEPTION 'usage identity cannot change';
@@ -65,14 +67,14 @@ BEGIN
     IF NOT FOUND THEN
         RETURN NEW; -- existing isolated pilot and fixture semantics
     END IF;
-    units := NEW.accepted;
+    quota_delta := NEW.accepted;
     IF TG_OP = 'UPDATE' THEN
-        units := NEW.accepted - OLD.accepted;
+        quota_delta := NEW.accepted - OLD.accepted;
     END IF;
-    IF units < 0 THEN
+    IF quota_delta < 0 THEN
         RAISE EXCEPTION 'workspace usage cannot decrease';
     END IF;
-    IF units = 0 THEN
+    IF quota_delta = 0 THEN
         RETURN NEW;
     END IF;
     -- Check freshness after locking the authoritative budget row. Expiry
@@ -88,10 +90,27 @@ BEGIN
     ) THEN
         RAISE EXCEPTION USING ERRCODE = 'HSB02', MESSAGE = 'project is outside the current grant';
     END IF;
+    -- When a top-up lands, preserve room for earlier ready holds rather
+    -- than letting new requests consume the reservation before reconciliation.
+    -- This is the same grant row and trigger, not another balance. Only the
+    -- trusted hold release function marks its exact locked receipt.
+    funding := current_setting('hookstride.credit_hold_funding',true);
+    IF funding IS NULL OR funding = '' THEN
+        -- Older isolated fixtures/rollout schemas do not have credit holds.
+        -- They retain ordinary escrow semantics until additive installation.
+        IF to_regprocedure('hookstride_data.credit_hold_priority_units(uuid)') IS NOT NULL THEN
+            held_priority := hookstride_data.credit_hold_priority_units(owner_id);
+        END IF;
+    ELSIF NOT EXISTS (SELECT 1 FROM hookstride_data.credit_holds h
+        WHERE h.id::text=funding AND h.project_id=NEW.project_id
+          AND h.workspace_id=owner_id AND h.state='held' AND h.units=quota_delta
+          AND h.expires_at>clock_timestamp()) THEN
+        RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='credit hold funding scope unavailable';
+    END IF;
     UPDATE hookstride_data.workspace_intake_grants
-    SET consumed = consumed + units
+    SET consumed = consumed + quota_delta
     WHERE workspace_id = owner_id AND month = NEW.month
-      AND sealed_at IS NULL AND expires_at > clock_timestamp() AND units <= allocated - consumed;
+      AND sealed_at IS NULL AND expires_at > clock_timestamp() AND quota_delta <= allocated - consumed - held_priority;
     IF NOT FOUND THEN
         IF EXISTS (SELECT 1 FROM hookstride_data.workspace_intake_grants
             WHERE workspace_id = owner_id AND month = NEW.month

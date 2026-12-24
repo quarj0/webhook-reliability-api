@@ -24,7 +24,7 @@ class OptionalDashboardMFATests(TestCase):
         )
 
     def skip(self):
-        challenge = issue_api_challenge(self.user)
+        challenge = issue_api_challenge(self.user, login_method=ControlToken.LoginMethod.GOOGLE)
         response = self.post("auth/mfa/defer/", {"challenge": challenge})
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(self.post("auth/mfa/defer/", {"challenge": challenge}).status_code, 400)
@@ -35,6 +35,7 @@ class OptionalDashboardMFATests(TestCase):
         session = ControlToken.objects.get(user=self.user)
         self.assertIsNone(session.mfa_verified_at)
         self.assertTrue(session.dashboard_without_mfa)
+        self.assertEqual(session.login_method, ControlToken.LoginMethod.GOOGLE)
         response = self.client.get("/control/v1/me/", HTTP_AUTHORIZATION=f"Bearer {token}")
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(self.post("security/management-token/", {}, token).status_code, 403)
@@ -53,6 +54,8 @@ class OptionalDashboardMFATests(TestCase):
             "/control/v1/me/", HTTP_AUTHORIZATION=f"Bearer {token}",
         ).status_code, 401)
         verified = response.json()["token"]
+        profile = self.client.get("/control/v2/me/", HTTP_AUTHORIZATION=f"Bearer {verified}")
+        self.assertEqual(profile.json()["user"]["authentication_method"], "google")
         rejected = self.post("security/authenticator/disable/", {"code": "000000000"}, verified)
         self.assertEqual(rejected.status_code, 400)
         self.assertEqual(
@@ -71,6 +74,9 @@ class OptionalDashboardMFATests(TestCase):
         )
         self.assertEqual(status.status_code, 200, status.content)
         self.assertFalse(status.json()["enabled"])
+        new_token = off.json()["token"]
+        profile = self.client.get("/control/v2/me/", HTTP_AUTHORIZATION=f"Bearer {new_token}")
+        self.assertEqual(profile.json()["user"]["authentication_method"], "google")
 
     def test_staff_cannot_skip(self):
         self.user.is_staff = True

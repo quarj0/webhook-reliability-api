@@ -3,16 +3,17 @@
 from urllib.parse import urlsplit
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
-from rest_framework.exceptions import PermissionDenied, Throttled
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, Throttled
 from rest_framework.response import Response
 
-from apps.billing.workspace_entitlements import can_invite, require_team_invitations
+from apps.billing.workspace_entitlements import can_invite, lock_workspace, require_team_invitations
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -23,6 +24,7 @@ from apps.controlplane.models import (
 )
 from apps.security.mfa import check_code
 from apps.security.passwordless import accept_invitation, email_address, send_invitation
+from apps.security.saml_scope import lock_testing_saml_scope
 
 
 class InviteSerializer(serializers.Serializer):
@@ -84,6 +86,26 @@ def _admin(user, account_id):
     return membership
 
 
+def _locked_admin(request, account_id):
+    # User -> workspace -> actor -> token, matching isolated Testing mutations.
+    # Reject stale actor privileges after the workspace lock.
+    _admin(request.user, account_id)
+    if not get_user_model().objects.select_for_update().filter(
+        pk=request.user.pk, is_active=True
+    ).exists():
+        raise AuthenticationFailed("Session expired or revoked.")
+    lock_workspace(account_id, require_active=True)
+    member = _admin(request.user, account_id)
+    token = ControlToken.objects.select_for_update().filter(
+        pk=request.auth.pk, user_id=request.user.pk,
+    ).first()
+    if token is None or not token.is_usable():
+        raise AuthenticationFailed("Session expired or revoked.")
+    if token.login_method == ControlToken.LoginMethod.SAML:
+        lock_testing_saml_scope(request, token, account_id, member.pk)
+    return member
+
+
 class WorkspaceTeamView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, account_id):
@@ -124,8 +146,9 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
         )
 
     @extend_schema(request=InviteSerializer, responses={201: dict})
+    @transaction.atomic
     def post(self, request, account_id):
-        member = _admin(request.user, account_id)
+        member = _locked_admin(request, account_id)
         require_team_invitations(account_id)
         serializer = InviteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -151,7 +174,7 @@ class WorkspaceMemberView(ControlPlaneAuthenticatedView):
     @extend_schema(request=MemberUpdateSerializer, responses={200: dict})
     @transaction.atomic
     def post(self, request, account_id, member_id):
-        acting = _admin(request.user, account_id)
+        acting = _locked_admin(request, account_id)
         serializer = MemberUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -203,13 +226,18 @@ class WorkspaceRevokeInvitationView(ControlPlaneAuthenticatedView):
     @extend_schema(request=None, responses={200: dict})
     @transaction.atomic
     def post(self, request, account_id, invite_id):
-        acting = _admin(request.user, account_id)
+        acting = _locked_admin(request, account_id)
         invitation = get_object_or_404(
             WorkspaceInvitation.objects.select_for_update(),
             pk=invite_id,
             account=acting.account,
             accepted_at__isnull=True,
         )
+        if (
+            invitation.role == AccountMembership.Role.ADMIN
+            and acting.role != AccountMembership.Role.OWNER
+        ):
+            raise PermissionDenied("Only the owner may revoke admin invitations.")
         if invitation.revoked_at is None:
             invitation.revoked_at = timezone.now()
             invitation.save(update_fields=["revoked_at"])
@@ -236,8 +264,9 @@ class WorkspaceAcceptInvitationView(ControlPlaneAuthenticatedView):
 
 class WorkspaceResendInvitationView(ControlPlaneAuthenticatedView):
     @extend_schema(request=None, responses={201: dict})
+    @transaction.atomic
     def post(self, request, account_id, invite_id):
-        acting = _admin(request.user, account_id)
+        acting = _locked_admin(request, account_id)
         require_team_invitations(account_id)
         with transaction.atomic():
             old = get_object_or_404(
@@ -303,10 +332,25 @@ class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
         serializer = TransferOwnerSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        # Lock exactly the two involved users in PK order *before* the workspace.
+        # Other admins may hold their own user lock while waiting for this
+        # workspace, so the subsequent membership lock must not lock joined users.
+        if _admin(request.user, account_id).role != AccountMembership.Role.OWNER:
+            raise PermissionDenied("Only the current owner can transfer ownership.")
+        target_user_id = AccountMembership.objects.filter(
+            pk=data["member_id"], account_id=account_id, is_active=True,
+        ).values_list("user_id", flat=True).first()
+        locked_user_ids = {request.user.pk}
+        if target_user_id is not None:
+            locked_user_ids.add(target_user_id)
+        active_users = set(get_user_model().objects.select_for_update().filter(
+            pk__in=locked_user_ids, is_active=True,
+        ).order_by("pk").values_list("pk", flat=True))
+        _locked_admin(request, account_id)
         # Lock account memberships so concurrent transfer attempts cannot
         # both pass the ownership check using a stale API token.
         members = list(
-            AccountMembership.objects.select_for_update()
+            AccountMembership.objects.select_for_update(of=("self",))
             .select_related("user", "account")
             .filter(account_id=account_id, account__is_active=True)
             .order_by("pk")
@@ -328,7 +372,8 @@ class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
             (m for m in members if m.pk == data["member_id"] and m.is_active),
             None,
         )
-        if target is None or target.pk == acting.pk:
+        if (target is None or target.pk == acting.pk
+            or target.user_id != target_user_id or target.user_id not in active_users):
             raise serializers.ValidationError(
                 {"member_id": "Choose another active member of this workspace."}
             )
@@ -336,8 +381,8 @@ class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
             raise serializers.ValidationError(
                 {"confirm_email": "The confirmation email does not match."}
             )
-        # The membership lock above also locks the joined user rows on
-        # PostgreSQL, serializing this check with self-service provisioning.
+        # The explicit recipient user lock above serializes this check with
+        # self-service provisioning without locking unrelated admins.
         if AccountMembership.objects.filter(
             user_id=target.user_id,
             role=AccountMembership.Role.OWNER,

@@ -28,10 +28,10 @@ def test_exact_cap_not_rounded_per_event():
 
 
 def test_band_boundary_and_existing_commitment():
-    assert fits(999_999, 1, 2250)
-    assert not fits(1_000_000, 1, 2250)
-    assert fits(1_000_000, 400, 2252, Fraction(1))
-    assert not fits(1_000_000, 401, 2252, Fraction(1))
+    assert fits(4_999_999, 1, 14250)
+    assert not fits(5_000_000, 1, 14250)
+    assert fits(5_000_000, 500, 14252, Fraction(1))
+    assert not fits(5_000_000, 501, 14252, Fraction(1))
 
 
 def test_enterprise_and_already_over_cap():
@@ -55,4 +55,4 @@ def test_invalid_commitments(bad):
 
 def test_reject_outside_catalog():
     with pytest.raises(ValueError):
-        fits(50_000_000, 1, 1_000_000)
+        fits(10_000_000, 1, 1_000_000)

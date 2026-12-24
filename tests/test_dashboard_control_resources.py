@@ -739,6 +739,57 @@ class DashboardResourceContractTests(TestCase):
             {"active": 0, "limit": 1},
         )
 
+    @override_settings(HOOKSTRIDE_FREE_REGISTRATION_KEY_LIMIT=1)
+    def test_reference_rotation_retires_old_key_without_using_another_slot(self):
+        from apps.ingress.models import ReferenceRegistrationKey
+
+        source = IncomingSource.objects.create(
+            project=self.production, name="Ref", provider="custom", routing="reference",
+            signing_secret="fixture-only",
+        )
+        keys = f"/control/v2/projects/{self.production.pk}/incoming/registration-keys/"
+        created = self.client.post(
+            keys, {"source": str(source.pk), "endpoint": str(self.endpoint.pk), "name": "App"},
+            format="json",
+        )
+        assert created.status_code == 201
+        rotate = f"{keys}{created.data['id']}/rotate/"
+        first = self.client.post(rotate, {"expires_days": 14}, format="json")
+        assert first.status_code == 201
+        assert first["Cache-Control"] == "private, no-store"
+        assert first.data["key"] != created.data["key"]
+        assert self.client.post(rotate, {}, format="json").status_code == 409
+        old = ReferenceRegistrationKey.objects.get(pk=created.data["id"])
+        new = ReferenceRegistrationKey.objects.get(pk=first.data["id"])
+        assert old.is_active is False
+        assert new.is_active
+        assert (new.source_id, new.endpoint_id) == (old.source_id, old.endpoint_id)
+        assert self.client.get(keys).data["capacity"] == {"active": 1, "limit": 1}
+        assert first.data["key"] not in str(self.client.get(keys).data)
+
+    def test_v2_reference_delete_waits_for_go_fence_and_checks_project_scope(self):
+        source = IncomingSource.objects.create(
+            project=self.production, name="Ref", provider="custom", routing="reference",
+            signing_secret="fixture-only", go_managed=True,
+        )
+        binding = ReferenceBinding.objects.create(
+            source=source, endpoint=self.endpoint, reference="retire-once",
+        )
+        base = "/control/v2/projects/"
+        local = f"{base}{self.production.pk}/incoming/bindings/{binding.pk}/"
+        foreign = f"{base}{self.foreign.pk}/incoming/bindings/{binding.pk}/"
+        with patch("apps.ingress.control_api.retire_reference_binding",
+                   side_effect=[False, True]) as retire:
+            assert self.client.delete(foreign).status_code == 404
+            retire.assert_not_called()
+            assert self.client.delete(local).status_code == 503
+            assert ReferenceBinding.objects.filter(pk=binding.pk).exists()
+            assert self.client.delete(local).status_code == 204
+            assert not ReferenceBinding.objects.filter(pk=binding.pk).exists()
+            assert self.client.delete(local).status_code == 404
+        assert retire.call_count == 2
+        assert retire.call_args.kwargs["binding"] == binding.pk
+
     def test_incoming_source_route_bindings_and_project_permissions(self):
         source = self.client.post(
             self.url("incoming/sources/"),

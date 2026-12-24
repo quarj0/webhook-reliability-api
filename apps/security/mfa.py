@@ -17,7 +17,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.controlplane.models import UserMFA
-from apps.security.passwordless import digest
+from apps.security.passwordless import digest, email_address
 
 
 def _encryption_key():
@@ -175,7 +175,15 @@ def session_mfa_verified(request):
     )
 
 
+def sign_in_identity_stamp(user):
+    """Invalidate pending proof when the primary identity/password generation changes."""
+    return digest(
+        f"mfa-identity:v1:{user.pk}:{email_address(user.email)}:{user.get_session_auth_hash()}"
+    )
+
+
 def start_session_mfa_challenge(request, user):
     """Require a verified second factor for an already authenticated session."""
     request.session["auth_mfa_pending_id"] = user.pk
     request.session["auth_mfa_pending_at"] = time.time()
+    request.session["auth_mfa_pending_identity"] = sign_in_identity_stamp(user)

@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 
 from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
@@ -180,3 +180,7 @@ urlpatterns = [
 
 if settings.DEBUG:
     urlpatterns.append(path("admin/", admin.site.urls))
+
+# The live deployment cannot enable this route through the legacy API_DEV flag.
+if settings.TESTING_WORKSPACE_STAGING:
+    urlpatterns.append(path("", include("config.testing_workspace_urls")))

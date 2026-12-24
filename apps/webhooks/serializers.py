@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
@@ -7,7 +8,14 @@ from rest_framework import serializers
 from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
 
 from .allowances import usage_snapshot
-from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
+from .log_redaction import (
+    safe_body,
+    safe_headers,
+    safe_payload_preview,
+    safe_text,
+    safe_url,
+    safe_value,
+)
 from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .payloads import validate_event_payload, validate_event_type
 from .security import validate_public_webhook_url
@@ -128,15 +136,18 @@ class EndpointSerializer(serializers.ModelSerializer):
             "name",
             "url",
             "is_active",
+            "signing_protocol",
+            "transport",
             "auto_replay_enabled",
             "auto_replay_available",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "signing_protocol", "transport", "created_at", "updated_at"]
 
     def get_auto_replay_available(self, obj: Endpoint) -> bool:
-        return self._auto_replay_available(obj.project)
+        return (obj.transport == Endpoint.Transport.HTTP
+                and self._auto_replay_available(obj.project))
 
     @staticmethod
     def _auto_replay_available(project):
@@ -147,6 +158,8 @@ class EndpointSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["auto_replay_enabled"] = data["auto_replay_available"] and data["auto_replay_enabled"]
+        if instance.transport == Endpoint.Transport.POLLING:
+            data["signing_protocol"] = None
         return data
 
     def _validate_auto_replay(self, project, validated_data):
@@ -156,6 +169,22 @@ class EndpointSerializer(serializers.ModelSerializer):
                     "Automatic replay requires Flex or Team with commissioned Go delivery."
                 ),
             })
+
+    def validate(self, attrs):
+        if "transport" in self.initial_data and self.initial_data["transport"] != (
+            self.instance.transport if self.instance is not None else Endpoint.Transport.HTTP
+        ):
+            raise serializers.ValidationError({"transport": "Use the polling destination API."})
+        if self.instance is not None and self.instance.transport == Endpoint.Transport.POLLING:
+            raise serializers.ValidationError({"transport": "Use the polling destination API."})
+        if (
+            self.instance is not None and "signing_protocol" in self.initial_data
+            and self.initial_data["signing_protocol"] != self.instance.signing_protocol
+        ):
+            raise serializers.ValidationError({
+                "signing_protocol": "Create a new destination to change its signing protocol.",
+            })
+        return attrs
 
     def validate_url(self, value: str) -> str:
         validate_public_webhook_url(value)
@@ -167,6 +196,22 @@ class EndpointSerializer(serializers.ModelSerializer):
         self._validate_auto_replay(project, validated_data)
         if lock_destination_capacity(project) and validated_data.get("is_active", True):
             require_destination_slot(project)
+        if validated_data.get("signing_protocol") == Endpoint.SigningProtocol.STANDARD_WEBHOOKS:
+            # The existing workspace-capacity lock precedes the project lock.
+            # Standard signing is available for every plan after the normal
+            # automatic Go handoff and encrypted storage are ready. The epoch
+            # is an authority fence, not a project license or manual opt-in.
+            # Old Go workers reject the versioned config instead of signing incorrectly.
+            current = Project.objects.select_for_update().get(
+                pk=project.pk, account_id=project.account_id,
+            )
+            if not (
+                current.django_admission_epoch
+                and settings.WEBHOOK_SIGNING_WRITE_MODE == "encrypted"
+            ):
+                raise serializers.ValidationError({
+                    "signing_protocol": "Standard Webhooks requires commissioned Go delivery.",
+                })
         return super().create(validated_data)
 
     @transaction.atomic
@@ -186,6 +231,10 @@ class EndpointSerializer(serializers.ModelSerializer):
 
 
 class EndpointCreateSerializer(EndpointSerializer):
+    signing_protocol = serializers.ChoiceField(
+        choices=Endpoint.SigningProtocol.choices, required=False,
+    )
+
     class Meta(EndpointSerializer.Meta):
         fields = [*EndpointSerializer.Meta.fields, "signing_secret"]
         read_only_fields = [*EndpointSerializer.Meta.read_only_fields, "signing_secret"]
@@ -319,6 +368,10 @@ def event_origin(event):
 
 
 class SafeEventListSerializer(serializers.ModelSerializer):
+    payload_preview = serializers.SerializerMethodField()
+    idempotency_key = serializers.SerializerMethodField()
+    last_http_status = serializers.SerializerMethodField()
+    last_receiver_response_ms = serializers.SerializerMethodField()
     destination_name = serializers.CharField(source="endpoint.name", read_only=True)
     origin = serializers.SerializerMethodField()
     last_error = serializers.SerializerMethodField()
@@ -343,7 +396,31 @@ class SafeEventListSerializer(serializers.ModelSerializer):
             "api_key_name",
             "api_key_identifier",
             "client_user_agent",
+            "idempotency_key",
+            "last_http_status",
+            "last_receiver_response_ms",
+            "payload_preview",
         ]
+
+    def get_payload_preview(self, obj) -> str | None:
+        if obj.status in {"held_for_credits", "expired_for_credits"}:
+            return None
+        return safe_payload_preview(obj.payload)
+
+    def get_idempotency_key(self, obj) -> str:
+        return safe_text(obj.idempotency_key or "", limit=255)
+
+    def get_last_http_status(self, obj) -> int | None:
+        if hasattr(obj, "last_http"):
+            return obj.last_http
+        latest = max(obj.attempts.all(), key=lambda a: a.attempt_number, default=None)
+        return latest.status_code if latest else None
+
+    def get_last_receiver_response_ms(self, obj) -> float | None:
+        if hasattr(obj, "last_receiver"):
+            return obj.last_receiver
+        latest = max(obj.attempts.all(), key=lambda a: a.attempt_number, default=None)
+        return latest.receiver_response_ms if latest else None
 
     def get_origin(self, obj) -> str:
         return event_origin(obj)

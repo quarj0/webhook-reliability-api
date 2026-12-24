@@ -1,12 +1,17 @@
+import json
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
 from apps.billing.continuity_pricing import (
     FLEX_PACKAGES,
     additional_usage_cents,
+    candidate_catalog,
     flex_package_cents,
     incremental_usage_cents,
+    payload_credit_units,
+    planning_quote,
     round_settlement_cents,
     subscription_quote_cents,
 )
@@ -19,12 +24,12 @@ from apps.billing.continuity_pricing import (
         ("team", 250_000, 3500),
         ("team", 500_000, 4250),
         ("team", 1_000_000, 5750),
-        ("team", 5_000_000, 15750),
-        ("team", 50_000_000, 70750),
+        ("team", 5_000_000, 17750),
+        ("team", 10_000_000, 27750),
         ("enterprise", 1_000_000, 10000),
-        ("enterprise", 5_000_000, 16000),
-        ("enterprise", 10_000_000, 22000),
-        ("enterprise", 500_000_000, 183000),
+        ("custom", 5_000_000, 18000),
+        ("custom", 10_000_000, 25500),
+        ("enterprise", 10_000_000, 25500),
     ],
 )
 def test_candidate_subscription_prices(plan, units, expected):
@@ -42,9 +47,9 @@ def test_flex_packages_discount_with_volume():
 
 
 def test_marginal_rate_changes_only_after_boundary():
-    assert incremental_usage_cents("team", 999_999, 1_000_000) == Fraction(3, 1000)
-    assert incremental_usage_cents("team", 1_000_000, 1_000_001) == Fraction(1, 400)
-    assert incremental_usage_cents("team", 999_999, 1_000_001) == Fraction(11, 2000)
+    assert incremental_usage_cents("team", 4_999_999, 5_000_000) == Fraction(3, 1000)
+    assert incremental_usage_cents("team", 5_000_000, 5_000_001) == Fraction(1, 500)
+    assert incremental_usage_cents("team", 4_999_999, 5_000_001) == Fraction(1, 200)
 
 
 def test_partition_independent_usage():
@@ -54,7 +59,7 @@ def test_partition_independent_usage():
         for a, b in zip(points, points[1:], strict=False)
     )
     assert debits == additional_usage_cents("team", points[-1])
-    assert round_settlement_cents(debits) == 12250
+    assert round_settlement_cents(debits) == 14250
 
 
 def test_round_once():
@@ -76,12 +81,118 @@ def test_reject_unsupported_quotes():
     with pytest.raises(ValueError):
         flex_package_cents(25_001)
     with pytest.raises(ValueError):
-        additional_usage_cents("team", 50_000_001)
+        additional_usage_cents("team", 10_000_001)
     with pytest.raises(ValueError):
-        additional_usage_cents("enterprise", 500_000_001)
+        additional_usage_cents("enterprise", 10_000_001)
     with pytest.raises(ValueError):
         additional_usage_cents("free", 0)
     with pytest.raises(ValueError):
         incremental_usage_cents("team", 10, 9)
     with pytest.raises(ValueError):
         round_settlement_cents(Fraction(-1))
+
+
+@pytest.mark.parametrize(
+    ("payload_bytes", "units"),
+    [
+        (0, 1),
+        (1, 1),
+        (65_535, 1),
+        (65_536, 1),
+        (65_537, 2),
+        (131_072, 2),
+        (131_073, 3),
+        (196_608, 3),
+        (196_609, 4),
+        (262_144, 4),
+    ],
+)
+def test_payload_units(payload_bytes, units):
+    assert payload_credit_units(payload_bytes) == units
+
+
+@pytest.mark.parametrize("bad", [-1, True, 1.0, "100", None, 262_145, 10**100])
+def test_reject_payload_unit_invalid(bad):
+    with pytest.raises(ValueError):
+        payload_credit_units(bad)
+
+
+def test_custom_example_and_selection():
+    quote = planning_quote(
+        "custom",
+        3_000_000,
+        workspace_projects=15,
+        retention_days=120,
+        delivery_capacity_per_second=100,
+    )
+    assert quote["amount_cents"] == 21_250
+    assert [row["amount_cents"] for row in quote["line_items"]] == [
+        10000,
+        4000,
+        1000,
+        2250,
+        4000,
+    ]
+    assert quote["payment_available"] is False
+    assert quote["commercial_review_required"] is True
+    assert planning_quote("custom", 500_000, retention_days=120)["amount_cents"] == 10750
+
+
+@pytest.mark.parametrize(
+    "quote_request",
+    [
+        {"plan": "free", "event_units": 50_001},
+        {"plan": "flex", "event_units": 25_001},
+        {"plan": "team", "event_units": 10_000_001},
+        {"plan": "custom", "event_units": 10_000_001},
+        {"plan": "custom", "event_units": 0, "workspace_projects": 9},
+        {"plan": "custom", "event_units": 0, "workspace_projects": 51},
+        {"plan": "custom", "event_units": 0, "workspace_projects": True},
+        {"plan": "custom", "event_units": 0, "retention_days": 100},
+        {"plan": "custom", "event_units": 0, "retention_days": 390},
+        {"plan": "custom", "event_units": 0, "delivery_capacity_per_second": 70},
+        {"plan": "custom", "event_units": 0, "delivery_capacity_per_second": 225},
+        {"plan": "team", "event_units": 250_000, "retention_days": 90},
+        {"plan": "free", "event_units": True},
+        {"plan": [], "event_units": 0},
+        {"plan": "enterprise", "event_units": 1_000_000},
+    ],
+)
+def test_quote_reject_malformed_or_unsupported(quote_request):
+    with pytest.raises(ValueError):
+        planning_quote(**quote_request)
+
+
+def test_candidate_catalog_is_versioned_and_stable():
+    original = candidate_catalog()
+    changed = candidate_catalog()
+    changed["plans"]["free"]["included_units"] = 1
+    assert original == candidate_catalog()
+    assert original["credit_unit_policy"]["policy_id"] == "payload-64kib-v1"
+    assert original["credit_unit_policy"]["legacy_policy_id"] == "event-v1"
+    for plan in ("flex", "team", "custom"):
+        assert original["plans"][plan]["white_label_portal"] is True
+    assert original["plans"]["free"]["white_label_portal"] is False
+
+
+def test_quote_rounding_and_monotonicity():
+    previous = 0
+    for units in range(1_000_000, 1_001_000):
+        q = planning_quote("custom", units, retention_days=120)
+        assert q["amount_cents"] >= previous
+        assert sum(row["amount_cents"] for row in q["line_items"]) == q["amount_cents"]
+        previous = q["amount_cents"]
+        expected = (
+            Fraction(10_000)
+            + additional_usage_cents("custom", units)
+            + Fraction(units * 75, 100_000)
+        )
+        assert q["amount_cents"] == round_settlement_cents(expected)
+
+
+def test_shared_frontend_parity_fixture_is_exact():
+    path = Path(__file__).parent / "fixtures" / "continuity_pricing_v2.json"
+    fixture = json.loads(path.read_text())
+    assert fixture["catalog"] == candidate_catalog()
+    for vector in fixture["vectors"]:
+        assert vector["quote"] == planning_quote(**vector["request"])
