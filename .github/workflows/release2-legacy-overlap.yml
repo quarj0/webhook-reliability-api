@@ -72,6 +72,21 @@ jobs:
           cd "$RUNNER_TEMP/legacy"
           "$GITHUB_WORKSPACE/.venv/bin/python" -B manage.py migrate --noinput
           R2_PHASE=seed "$GITHUB_WORKSPACE/.venv/bin/python" -B manage.py shell -c "exec(open('$GITHUB_WORKSPACE/scripts/ci/legacy_overlap_prior_fixture.py').read())"
+      - name: Prove blocked migration rolls back without schema drift
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          [[ "$FIXTURE_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          snapshot_schema() {
+            docker exec "$FIXTURE_CONTAINER" pg_dump -U fixture_bootstrap -d r2_legacy_synthetic \
+              --schema-only --no-owner --no-privileges --restrict-key=syntheticRehearsalOnly
+          }
+          snapshot_schema > "$RUNNER_TEMP/schema-before.sql"
+          uv run --frozen python manage.py shell -c "exec(open('scripts/ci/legacy_overlap_lock_rehearsal.py').read())"
+          snapshot_schema > "$RUNNER_TEMP/schema-after.sql"
+          cmp "$RUNNER_TEMP/schema-before.sql" "$RUNNER_TEMP/schema-after.sql"
+          echo "PASS: Full disposable schema dump unchanged after lock timeout"
       - name: Apply only reviewed 51 plus four forward defaults atomically
         run: |
           set -euo pipefail
