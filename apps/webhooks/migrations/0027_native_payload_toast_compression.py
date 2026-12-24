@@ -8,10 +8,14 @@ def configure_compression(apps, schema_editor):
         return
     # These are trusted schema identifiers, not request or customer values.
     fields = (
-        ("webhooks_event", "payload"),
-        ("webhooks_deliveryattempt", "request_body"),
-        ("webhooks_deliveryattempt", "response_body"),
-        ("ingress_incomingmessage", "payload"),
+        ("webhooks_event", "payload",
+         "ALTER TABLE webhooks_event ALTER COLUMN payload SET COMPRESSION lz4"),
+        ("webhooks_deliveryattempt", "request_body",
+         "ALTER TABLE webhooks_deliveryattempt ALTER COLUMN request_body SET COMPRESSION lz4"),
+        ("webhooks_deliveryattempt", "response_body",
+         "ALTER TABLE webhooks_deliveryattempt ALTER COLUMN response_body SET COMPRESSION lz4"),
+        ("ingress_incomingmessage", "payload",
+         "ALTER TABLE ingress_incomingmessage ALTER COLUMN payload SET COMPRESSION lz4"),
     )
     with schema_editor.connection.cursor() as cursor:
         cursor.execute("""
@@ -25,7 +29,7 @@ def configure_compression(apps, schema_editor):
             # unavailable. Never create an application-level duplicate body.
             return
         cursor.execute("SET LOCAL lock_timeout = '2s'")
-        for table, field in fields:
+        for table, field, statement in fields:
             cursor.execute("""
                 SELECT EXISTS (
                     SELECT 1 FROM pg_catalog.pg_attribute
@@ -34,10 +38,7 @@ def configure_compression(apps, schema_editor):
                 )
             """, [table, field])
             if cursor.fetchone()[0]:
-                cursor.execute(
-                    f"ALTER TABLE {schema_editor.quote_name(table)} "
-                    f"ALTER COLUMN {schema_editor.quote_name(field)} SET COMPRESSION lz4"
-                )
+                cursor.execute(statement)
 
 
 class Migration(migrations.Migration):

@@ -26,12 +26,16 @@ class NativePayloadCompressionTests(TestCase):
                 ) AND attcompression='l'
             """)
             self.assertEqual(cursor.fetchone()[0], 4)
-        account = Account.objects.create(name="Native compression fixture", slug="native-compression-fixture")
+        account = Account.objects.create(
+            name="Native compression fixture", slug="native-compression-fixture",
+        )
         project = Project.objects.create(account=account, name="Production", slug="production")
         endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com/hooks")
         raw = "order.payment-receipt" * 8000
         payload = {"event": "invoice.created", "data": raw}
-        event = Event.objects.create(endpoint=endpoint, event_type="invoice.created", payload=payload)
+        event = Event.objects.create(
+            endpoint=endpoint, event_type="invoice.created", payload=payload,
+        )
         attempt = DeliveryAttempt.objects.create(event=event, attempt_number=1, request_body=raw)
         event.refresh_from_db()
         attempt.refresh_from_db()
@@ -39,7 +43,8 @@ class NativePayloadCompressionTests(TestCase):
         self.assertEqual(attempt.request_body, raw)
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT pg_column_size(payload), octet_length(payload::text), pg_column_compression(payload) "
+                 "SELECT pg_column_size(payload), octet_length(payload::text), "
+                "pg_column_compression(payload) "
                 "FROM webhooks_event WHERE id=%s", [event.pk],
             )
             compressed, logical, codec = cursor.fetchone()
