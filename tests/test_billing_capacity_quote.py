@@ -256,6 +256,172 @@ class BillingCapacityQuoteTests(TestCase):
         self.assertEqual(out["options"][-1]["unmet"][0]["reason"], "unverified_policy")
 
 
+    def test_pricing_preview_exact_custom_example_and_no_payment_authority(self):
+        reply = self.post(
+            {
+                "plan": "custom",
+                "event_units": 3_000_000,
+                "workspace_projects": 15,
+                "retention_days": 120,
+                "delivery_capacity_per_second": 100,
+            },
+            kind="pricing-preview/",
+        )
+        self.assertEqual(reply.status_code, 200, reply.data)
+        self.assertEqual(reply["Cache-Control"], "private, no-store")
+        body = reply.json()
+        self.assertEqual(body["amount_cents"], 21250)
+        self.assertEqual(body["currency"], "USD")
+        self.assertEqual(body["credit_unit_policy_id"], "payload-64kib-v1")
+        self.assertEqual(
+            sum(line["amount_cents"] for line in body["line_items"]),
+            body["amount_cents"],
+        )
+        self.assertFalse(body["payment_available"])
+        self.assertTrue(body["commercial_review_required"])
+        verified = self.post({"quote": body["quote"]}, kind="pricing-preview/verify/")
+        self.assertEqual(verified.status_code, 200, verified.data)
+        self.assertEqual(
+            verified.json(), {key: value for key, value in body.items() if key != "quote"}
+        )
+        # Purpose-separated proofs: pricing never becomes a capacity or checkout grant.
+        self.assertEqual(
+            self.post({"quote": body["quote"]}, kind="capacity-quotes/verify/").status_code,
+            404,
+        )
+        self.assertEqual(BillingRecord.objects.count(), 0)
+        entitlement = self.client.get(
+            _path(self.project, "commercial-entitlements/"), secure=True
+        )
+        self.assertEqual(entitlement.json()["resource_plan"], "free")
+        self.assertFalse(entitlement.json()["enterprise_contract"]["approved"])
+
+    def test_pricing_preview_authority_and_scope_not_identity_alone(self):
+        requirements = {"plan": "team", "event_units": 250_000}
+        member = get_user_model().objects.create_user(
+            username="pricing-viewer@example.invalid",
+            email="pricing-viewer@example.invalid",
+        )
+        AccountMembership.objects.create(
+            account=self.project.account,
+            user=member,
+            role=AccountMembership.Role.VIEWER,
+        )
+        self.assertEqual(
+            self.post(requirements, kind="pricing-preview/", client=_client(member)).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.post(requirements, kind="pricing-preview/", client=APIClient()).status_code,
+            401,
+        )
+        body = self.post(requirements, kind="pricing-preview/").json()
+        proof = {"quote": body["quote"]}
+        sibling = Project.objects.create(
+            account=self.project.account, name="Pricing sibling", slug="pricing-sibling"
+        )
+        self.assertEqual(
+            self.post(proof, kind="pricing-preview/verify/", project=sibling).status_code,
+            404,
+        )
+        foreign = verified_user(
+            email="pricing-foreign@example.invalid", workspace_name="Different pricing"
+        )
+        foreign_project = create_test_project(foreign)
+        self.assertEqual(
+            self.post(
+                proof,
+                kind="pricing-preview/verify/",
+                client=_client(foreign),
+                project=foreign_project,
+            ).status_code,
+            404,
+        )
+        testing = testing_models.TestingWorkspaceProject.objects.create(
+            account=self.project.account, name="Pricing simulation"
+        )
+        self.assertEqual(
+            self.post(requirements, kind="pricing-preview/", project=testing).status_code,
+            404,
+        )
+        AccountMembership.objects.filter(account=self.project.account, user=self.owner).update(
+            is_active=False,
+        )
+        self.assertEqual(self.post(proof, kind="pricing-preview/verify/").status_code, 404)
+
+    def test_pricing_preview_rejects_tampering_expired_and_changed_catalog(self):
+        receipt = self.post(
+            {"plan": "team", "event_units": 1_000_000}, kind="pricing-preview/"
+        ).json()
+        token = receipt["quote"]
+        wrong = token[:10] + ("x" if token[10] != "x" else "y") + token[11:]
+        self.assertEqual(
+            self.post({"quote": wrong}, kind="pricing-preview/verify/").status_code, 404
+        )
+        capacity = self.post({"resources": {"workspace_projects": 2}}).json()["quote"]
+        self.assertEqual(
+            self.post({"quote": capacity}, kind="pricing-preview/verify/").status_code, 404
+        )
+        with patch(
+            "apps.billing.pricing_preview_api.pricing_catalog_revision", return_value="b" * 64
+        ):
+            reply = self.post({"quote": token}, kind="pricing-preview/verify/")
+            self.assertEqual(reply.status_code, 409)
+            self.assertEqual(reply.json()["code"], "QUOTE_POLICY_CHANGED")
+        with patch(
+            "apps.billing.pricing_preview_api.timezone.now",
+            return_value=timezone.now() + timedelta(minutes=16),
+        ):
+            reply = self.post({"quote": token}, kind="pricing-preview/verify/")
+            self.assertEqual(reply.status_code, 410)
+            self.assertEqual(reply.json()["code"], "QUOTE_EXPIRED")
+        with patch("apps.billing.pricing_preview_api.PRICING_SCHEMA_VERSION", 2):
+            reply = self.post({"quote": token}, kind="pricing-preview/verify/")
+            self.assertEqual(reply.status_code, 409)
+            self.assertEqual(reply.json()["code"], "QUOTE_VERSION_RETIRED")
+
+    def test_pricing_preview_never_accepts_client_price_or_noninteger_quantities(self):
+        for data in (
+            {"plan": "team", "event_units": True},
+            {"plan": "team", "event_units": "250000"},
+            {"plan": "team", "event_units": 250_000.0},
+            {"plan": "team", "event_units": -1},
+            {"plan": "team", "event_units": 1, "amount_cents": 1},
+            {"plan": "team", "event_units": 1, "retention_days": 90},
+            {"plan": "custom", "event_units": 1, "workspace_projects": True},
+            {"plan": "custom", "event_units": 1, "delivery_capacity_per_second": None},
+            {"plan": "enterprise", "event_units": 1},
+        ):
+            with self.subTest(data=data):
+                self.assertEqual(self.post(data, kind="pricing-preview/").status_code, 400)
+
+    def test_pricing_preview_over_envelope_never_extrapolates_checkout(self):
+        for data in (
+            {"plan": "free", "event_units": 50_001},
+            {"plan": "flex", "event_units": 25_001},
+            {"plan": "team", "event_units": 10_000_001},
+            {"plan": "custom", "event_units": 1_000_000, "retention_days": 100},
+            {"plan": "custom", "event_units": 1_000_000, "workspace_projects": 51},
+            {
+                "plan": "custom",
+                "event_units": 1_000_000,
+                "delivery_capacity_per_second": 225,
+            },
+        ):
+            with self.subTest(data=data):
+                reply = self.post(data, kind="pricing-preview/")
+                self.assertEqual(reply.status_code, 422, reply.data)
+                self.assertEqual(
+                    reply.json(),
+                    {
+                        "code": "COMMERCIAL_REVIEW_REQUIRED",
+                        "payment_available": False,
+                        "commercial_review_required": True,
+                    },
+                )
+        self.assertEqual(BillingRecord.objects.count(), 0)
+
+
 configured = saml_fixture.configured
 
 
@@ -289,4 +455,28 @@ def test_bound_saml_token_is_not_global_even_for_same_owner_across_workspaces(co
         secure=True,
     )
     assert outside.status_code == 403
+    assert BillingRecord.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_pricing_preview_preserves_workspace_bound_saml_scope(configured):
+    _, _, project, other, owner, *_ = configured
+    binding = WorkspaceSAMLBinding.objects.get(membership=owner)
+    token = _issue_scoped_token(binding, None)["token"]
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    quote = client.post(
+        _path(project, "pricing-preview/"),
+        {"plan": "custom", "event_units": 1_000_000},
+        format="json",
+        secure=True,
+    )
+    assert quote.status_code == 200, quote.content
+    proof = {"quote": quote.json()["quote"]}
+    assert client.post(
+        _path(project, "pricing-preview/verify/"), proof, format="json", secure=True
+    ).status_code == 200
+    assert client.post(
+        _path(other, "pricing-preview/verify/"), proof, format="json", secure=True
+    ).status_code == 403
     assert BillingRecord.objects.count() == 0

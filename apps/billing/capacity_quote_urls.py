@@ -7,8 +7,19 @@ from .capacity_quote_api import (
     CapacityQuoteView,
     CommercialEntitlementsView,
 )
+from .pricing_preview_api import PricingPreviewVerificationView, PricingPreviewView
 
 urlpatterns = [
+    path(
+        "projects/<uuid:project_id>/billing/pricing-preview/",
+        PricingPreviewView.as_view(),
+        name="control-billing-pricing-preview",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/pricing-preview/verify/",
+        PricingPreviewVerificationView.as_view(),
+        name="control-billing-pricing-preview-verify",
+    ),
     path(
         "projects/<uuid:project_id>/billing/capacity-quotes/",
         CapacityQuoteView.as_view(),
