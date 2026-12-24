@@ -9,12 +9,16 @@ BASE_NATIVE_SETUP_PROVIDERS = {
 }
 PREVIEW_NATIVE_SETUP_PROVIDERS = {"gitbucket": "GitBucket", "medusa_cloud": "Medusa Cloud"}
 NATIVE_SETUP_PROVIDERS = {**BASE_NATIVE_SETUP_PROVIDERS, **PREVIEW_NATIVE_SETUP_PROVIDERS}
+# Existing provider values are already present in the model/legacy choices.
+# Keep them separate to avoid duplicate choices or altering historical rows.
+CORE_GO_SETUP_PROVIDERS = {"stripe": "Stripe", "github": "GitHub", "paystack": "Paystack"}
+GO_NATIVE_SETUP_PROVIDERS = {**NATIVE_SETUP_PROVIDERS, **CORE_GO_SETUP_PROVIDERS}
 NATIVE_SETUP_HEADER = "X-Hookstride-Native-Setup"
 
 
 def setup_providers_for_origin(origin):
     """Provider capability is deployment-wide; callers enforce exact project authority."""
-    enabled = dict(BASE_NATIVE_SETUP_PROVIDERS)
+    enabled = {**BASE_NATIVE_SETUP_PROVIDERS, **CORE_GO_SETUP_PROVIDERS}
     if settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER != "gitbucket":
         return enabled
     try:

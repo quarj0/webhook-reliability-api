@@ -853,3 +853,29 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		}
 	})
 }
+
+// Both use a provider-specific raw body HMAC-SHA256. Keep the verifier
+// independently covered even while managed vendor setup is not qualified.
+func TestLinearAndRazorpayRawBodySignatures(t *testing.T) {
+	reg := DefaultRegistry()
+	for _, tc := range []struct{ provider, header, body string }{
+		{"linear", "Linear-Signature", `{"type":"Issue","action":"create"}`},
+		{"razorpay", "X-Razorpay-Signature", `{"event":"payment.captured","payload":{"payment":{"entity":{"id":"fixture"}}}}`},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			const secret = "synthetic-wire-fixture-signing-key"
+			headers := http.Header{}
+			headers.Set(tc.header, hmacHex(HashSHA256, secret, []byte(tc.body)))
+			if err := reg.Verify(tc.provider, secret, headers, []byte(tc.body), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := reg.Verify(tc.provider, secret, headers, []byte(tc.body+" "), time.Now()); !errors.Is(err, ErrInvalidSignature) {
+				t.Fatalf("tampering: %v", err)
+			}
+			headers.Del(tc.header)
+			if err := reg.Verify(tc.provider, secret, headers, []byte(tc.body), time.Now()); !errors.Is(err, ErrMissingSignature) {
+				t.Fatalf("no signature: %v", err)
+			}
+		})
+	}
+}

@@ -23,7 +23,7 @@ type managedInboundSources struct {
 }
 
 // Keep the rollout set narrower than the public verifier registry.
-var managedNativeSetupProviders = []string{"checkout", "sumsub", "standard_webhooks"}
+var managedNativeSetupProviders = []string{"checkout", "sumsub", "standard_webhooks", "stripe", "github", "paystack"}
 
 func (s *managedInboundSources) nativeSetupHeader() string {
 	if s.gitbucketPreview {
@@ -67,8 +67,8 @@ func validManagedProvider(source inboundSource, commissioned bool) bool {
 		}
 		for _, provider := range managedNativeSetupProviders {
 			if source.Provider == provider {
-				_, registered := defaultSourceReg.Get(provider)
-				return registered
+				spec, registered := defaultSourceReg.Get(provider)
+				return registered && spec.Verified
 			}
 		}
 		return false
