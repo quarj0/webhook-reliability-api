@@ -146,3 +146,17 @@ callbacks. The real local GitBucket server push remains the separate pinned
 `rehearse-gitbucket-provider.sh` verification. External sandbox callback
 delivery requires the appropriate vendor test account and remains a later
 qualification step.
+
+The catalog fixture regression also challenges every successful provider
+fixture with an unrelated credential (using alternate correctly encoded
+credentials/public keys for the corresponding verifier where applicable).
+For providers whose scheme actually authenticates raw bytes we additionally
+challenge the original signature with a one-byte modification, including the
+existing local GitBucket and Medusa callbacks. Secret-header, signed-field,
+query and canonical-form authentication are not misrepresented as authenticating
+every raw body byte; their provider-specific verification and negative
+fixtures remain separate. Local measured coverage: all 102 slugs exercised,
+101 positive authentication fixtures across 27 scheme families, with Braintree
+alone explicitly rejected. All 101 reject an unrelated credential; 82
+raw-body-authenticating providers (20 families) additionally reject a byte
+modification. These are local protocol fixtures, not vendor account evidence.

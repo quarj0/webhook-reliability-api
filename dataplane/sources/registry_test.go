@@ -36,10 +36,10 @@ func hmacB64(key, data []byte) string {
 func TestRegistryFailsClosed(t *testing.T) {
 	reg := DefaultRegistry()
 	now := time.Unix(1766100000, 0)
-	if err := reg.Verify("nonexistent", "sec", http.Header{}, []byte("{}"), now); !errors.Is(err, ErrUnknownProvider) {
+	if err := verifyFixture(t, reg, "nonexistent", "sec", http.Header{}, []byte("{}"), now); !errors.Is(err, ErrUnknownProvider) {
 		t.Fatalf("expected ErrUnknownProvider, got %v", err)
 	}
-	if err := reg.Verify("github", "", http.Header{}, []byte("{}"), now); !errors.Is(err, ErrMissingSecret) {
+	if err := verifyFixture(t, reg, "github", "", http.Header{}, []byte("{}"), now); !errors.Is(err, ErrMissingSecret) {
 		t.Fatalf("expected ErrMissingSecret, got %v", err)
 	}
 }
@@ -55,27 +55,27 @@ func TestWave1ProvidersVerify(t *testing.T) {
 	h := http.Header{}
 	h.Set("X-Webhook-Timestamp", ts)
 	h.Set("X-Webhook-Signature", "sha256="+hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...)))
-	if err := reg.Verify("custom", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "custom", secret, h, body, now); err != nil {
 		t.Fatalf("custom valid failed: %v", err)
 	}
-	if err := reg.Verify("custom", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "custom", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("custom skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
 	// 2. GitHub
 	h = http.Header{}
 	h.Set("X-Hub-Signature-256", "sha256="+hmacHex(HashSHA256, secret, body))
-	if err := reg.Verify("github", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "github", secret, h, body, now); err != nil {
 		t.Fatalf("github valid failed: %v", err)
 	}
-	if err := reg.Verify("github", secret, h, []byte(`{"tampered":true}`), now); !errors.Is(err, ErrInvalidSignature) {
+	if err := verifyFixture(t, reg, "github", secret, h, []byte(`{"tampered":true}`), now); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("github tampered expected ErrInvalidSignature, got %v", err)
 	}
 
 	// 3. Paystack (SHA-512)
 	h = http.Header{}
 	h.Set("X-Paystack-Signature", hmacHex(HashSHA512, secret, body))
-	if err := reg.Verify("paystack", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "paystack", secret, h, body, now); err != nil {
 		t.Fatalf("paystack valid failed: %v", err)
 	}
 
@@ -83,14 +83,14 @@ func TestWave1ProvidersVerify(t *testing.T) {
 	h = http.Header{}
 	sig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
 	h.Set("Stripe-Signature", fmt.Sprintf("t=%s,v1=deadbeef,v1=%s", ts, sig))
-	if err := reg.Verify("stripe", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "stripe", secret, h, body, now); err != nil {
 		t.Fatalf("stripe rotation valid failed: %v", err)
 	}
 
 	// 5. Shopify (base64 HMAC-SHA256)
 	h = http.Header{}
 	h.Set("X-Shopify-Hmac-Sha256", hmacB64([]byte(secret), body))
-	if err := reg.Verify("shopify", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "shopify", secret, h, body, now); err != nil {
 		t.Fatalf("shopify valid failed: %v", err)
 	}
 
@@ -98,7 +98,7 @@ func TestWave1ProvidersVerify(t *testing.T) {
 	h = http.Header{}
 	psig := hmacHex(HashSHA256, secret, append([]byte(ts+":"), body...))
 	h.Set("Paddle-Signature", fmt.Sprintf("ts=%s;h1=%s", ts, psig))
-	if err := reg.Verify("paddle", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "paddle", secret, h, body, now); err != nil {
 		t.Fatalf("paddle valid failed: %v", err)
 	}
 
@@ -106,7 +106,7 @@ func TestWave1ProvidersVerify(t *testing.T) {
 	h = http.Header{}
 	h.Set("X-Slack-Request-Timestamp", ts)
 	h.Set("X-Slack-Signature", "v0="+hmacHex(HashSHA256, secret, append([]byte("v0:"+ts+":"), body...)))
-	if err := reg.Verify("slack", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "slack", secret, h, body, now); err != nil {
 		t.Fatalf("slack valid failed: %v", err)
 	}
 
@@ -119,7 +119,7 @@ func TestWave1ProvidersVerify(t *testing.T) {
 	h.Set("Webhook-Id", msgID)
 	h.Set("Webhook-Timestamp", ts)
 	h.Set("Webhook-Signature", "v1,invalid v1,"+swSig)
-	if err := reg.Verify("standard_webhooks", whsec, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "standard_webhooks", whsec, h, body, now); err != nil {
 		t.Fatalf("standard_webhooks valid failed: %v", err)
 	}
 
@@ -131,7 +131,7 @@ func TestWave1ProvidersVerify(t *testing.T) {
 	} {
 		h = http.Header{}
 		h.Set(slugHeader[1], secret)
-		if err := reg.Verify(slugHeader[0], secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, slugHeader[0], secret, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", slugHeader[0], err)
 		}
 	}
@@ -146,7 +146,7 @@ func TestWave1ProvidersVerify(t *testing.T) {
 	h = http.Header{}
 	h.Set("X-Signature-Timestamp", ts)
 	h.Set("X-Signature-Ed25519", hex.EncodeToString(dsSig))
-	if err := reg.Verify("discord", hex.EncodeToString(pub), h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "discord", hex.EncodeToString(pub), h, body, now); err != nil {
 		t.Fatalf("discord ed25519 valid failed: %v", err)
 	}
 }
@@ -167,7 +167,7 @@ func TestGenericStandardWebhooksStrictHeaders(t *testing.T) {
 		if alter != nil {
 			alter(h)
 		}
-		err := reg.Verify("standard_webhooks", credential, h, body, now)
+		err := verifyFixture(t, reg, "standard_webhooks", credential, h, body, now)
 		if (err == nil) != want {
 			t.Fatalf("verification success=%v want=%v: %v", err == nil, want, err)
 		}
