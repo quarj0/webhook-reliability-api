@@ -294,6 +294,16 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"detail": errNotReplayable.Error(), "code": "EVENT_NOT_REPLAYABLE",
 		})
+	case errors.As(err, &pgErr) && pgErr.Code == "HSB12":
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"code": "RETAINED_CAPACITY_BUSY", "detail": "Acceptance could not be confirmed because storage capacity is busy; retry.",
+		})
+	case errors.As(err, &pgErr) && pgErr.Code == "HSB11":
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"code": "RETAINED_CAPACITY_UNAVAILABLE", "detail": "Acceptance could not be confirmed; retry when storage capacity is available.",
+		})
 	case errors.Is(err, errCreditHoldFull):
 		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "CREDIT_HOLD_BUFFER_FULL", "detail": "No event was accepted; credit hold capacity is full. Retry after replenishing credits or capacity becomes available."})
