@@ -1419,6 +1419,142 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     route.save(update_fields=["is_active"])
     assert not seal_managed_sources(project.pk, b"k" * 32, fleet=True)
 
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("provider", ["stripe", "github", "paystack"])
+def test_core_native_source_rollforward_preserves_legacy_and_requires_v2_authority(
+    staging_project, settings, monkeypatch, provider,
+):
+    from contextlib import nullcontext
+
+    from django.core.cache import cache
+
+    from apps.controlplane.go_inbound_sync import seal_managed_sources
+    from apps.ingress.models import EventRoute, IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
+    settings.GO_INBOUND_ORIGIN = f"https://{uuid4()}.example.test"
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    project, other = staging_project(), staging_project()
+    owner = get_user_model().objects.create_user(username="r3-core-owner")
+    viewer = get_user_model().objects.create_user(username="r3-core-viewer")
+    AccountMembership.objects.create(account=project.account, user=owner, role="developer")
+    AccountMembership.objects.create(account=project.account, user=viewer, role="viewer")
+
+    def client_for(user):
+        _, token = ControlToken.issue(
+            user=user, name="Native source", expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        result = APIClient()
+        result.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        return result
+
+    client = client_for(owner)
+    path = f"/control/v2/projects/{project.pk}/incoming/sources/"
+    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com")
+    outside = Endpoint.objects.create(project=other, name="Other", url="https://example.com")
+    secret = ("whsec_fixture_stripe_signing_secret" if provider == "stripe"
+              else "fixture-signing-key")
+    payload = {
+        "name": "Core provider", "provider": provider, "routing": "rules",
+        "default_destination": str(endpoint.pk), "signing_secret": secret,
+    }
+
+    # Legacy source rows and credentials must never be silently relabelled.
+    initial = client.post(path, payload, format="json")
+    assert initial.status_code == 201, initial.content
+    legacy = IncomingSource.objects.get(pk=initial.json()["id"])
+    assert not legacy.uses_go
+    assert legacy.get_signing_secret() == secret
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    headers = {
+        "X-Hookstride-Data-Plane": "go",
+        "X-Hookstride-Managed-Ingress": "1",
+        "X-Hookstride-Native-Setup": "checkout,sumsub,standard_webhooks",
+    }
+
+    revoke_on_probe = False
+
+    def edge(method, url):
+        assert method == "POST"
+        assert url == (
+            settings.GO_INBOUND_ORIGIN + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+        )
+        if revoke_on_probe:
+            AccountMembership.objects.filter(account=project.account, user=owner).update(
+                is_active=False,
+            )
+        return nullcontext(httpx.Response(404, headers=headers))
+
+    monkeypatch.setattr(control_api._ingress_edge, "stream", edge)
+    assert client.post(path, payload, format="json").status_code == 400
+    assert not IncomingSource.objects.filter(project=project, go_managed=True).exists()
+    origin_hash = hashlib.sha256(settings.GO_INBOUND_ORIGIN.encode()).hexdigest()
+    cache.delete("go-native-setup:" + origin_hash)
+    headers["X-Hookstride-Native-Setup"] += ",stripe,github,paystack"
+    revoke_on_probe = True
+    assert client.post(path, payload, format="json").status_code == 404
+    assert not IncomingSource.objects.filter(project=project, go_managed=True).exists()
+    AccountMembership.objects.filter(account=project.account, user=owner).update(is_active=True)
+    revoke_on_probe = False
+    assert provider in client.get(path).json()["native_setup_providers"]
+    assert client_for(viewer).post(path, payload, format="json").status_code == 403
+    for changed, code in [
+        ({"default_destination": str(outside.pk)}, 404),
+        ({"routing": "reference", "reference_path": "data.reference"}, 400),
+        ({"signing_secret": "short"}, 400),
+        ({"default_destination": None}, 400),
+    ]:
+        assert client.post(path, {**payload, **changed}, format="json").status_code == code
+    # Stripe users must be able to obtain a callback URL before the vendor
+    # creates the endpoint credential, but no source is published while paused.
+    create_payload = {**payload, "signing_secret": ""} if provider == "stripe" else payload
+    result = client.post(path, create_payload, format="json")
+    assert result.status_code == 201, result.content
+    assert result.json()["runtime"] == "go"
+    assert result.json()["ingest_origin"] == settings.GO_INBOUND_ORIGIN
+    assert result.json()["deduplication_enabled"] is True
+    assert secret.encode() not in result.content
+    source = IncomingSource.objects.get(pk=result.json()["id"])
+    route = EventRoute.objects.get(source=source, endpoint=endpoint, event_pattern="*")
+    assert source.go_managed
+    if provider == "stripe":
+        assert not source.is_active
+        assert source.pk not in dict(seal_managed_sources(project.pk, b"k" * 32, fleet=True))
+        route.is_active = False
+        route.save(update_fields=["is_active"])
+        assert client.post(path + str(source.pk) + "/secret/", {
+            "signing_secret": secret,
+        }, format="json").status_code == 400
+        route.is_active = True
+        route.save(update_fields=["is_active"])
+        rotated = client.post(path + str(source.pk) + "/secret/", {
+            "signing_secret": secret,
+        }, format="json")
+        assert rotated.status_code == 200, rotated.content
+        source.refresh_from_db()
+        assert source.is_active
+    projected = dict(seal_managed_sources(project.pk, b"k" * 32, fleet=True))
+    assert source.pk in projected and legacy.pk not in projected
+    nonce, ciphertext = projected[source.pk][:12], projected[source.pk][12:]
+    aad = f"hookstride:go-inbound:v1:{project.pk}:{source.pk}".encode()
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    scope = json.loads(AESGCM(b"k" * 32).decrypt(nonce, ciphertext, aad))
+    assert scope["project"] == str(project.pk) and scope["provider"] == provider
+    assert scope["routes"] == [{"event_pattern": "*", "destination": str(endpoint.pk)}]
+    assert scope["secret"] == secret
+    assert source.pk not in dict(seal_managed_sources(other.pk, b"k" * 32, fleet=True))
+    assert not seal_managed_sources(project.pk, b"k" * 32)
+    legacy.refresh_from_db()
+    assert not legacy.uses_go and legacy.get_signing_secret() == secret
+    assert secret.encode() not in client.get(path).content
+    route.is_active = False
+    route.save(update_fields=["is_active"])
+    assert source.pk not in dict(seal_managed_sources(project.pk, b"k" * 32, fleet=True))
+
+
 def test_native_source_rollout_does_not_expand_legacy_create_serializer():
     from apps.ingress.serializers import IncomingSourceCreateSerializer
 

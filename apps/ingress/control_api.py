@@ -2,6 +2,7 @@
 
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
+from copy import copy
 from datetime import timedelta
 from hashlib import sha256
 from secrets import compare_digest
@@ -31,6 +32,11 @@ from apps.billing.reference_capacity import get_or_create_binding, reference_cap
 from apps.billing.workspace_entitlements import lock_workspace, workspace_entitlement
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.go_inbound_sync import (
+    MANAGED_ROUTE_FIELDS,
+    managed_route_payload,
+    managed_route_rows,
+)
 from apps.controlplane.go_project_sync import go_pilot_disabled_reason
 from apps.controlplane.models import AccountMembership
 from apps.events.go_history import uses_go_history
@@ -42,6 +48,8 @@ from apps.ingress.models import (
     new_source_secret,
 )
 from apps.ingress.native_setup import (
+    CORE_GO_SETUP_PROVIDERS,
+    GO_NATIVE_SETUP_PROVIDERS,
     NATIVE_SETUP_HEADER,
     NATIVE_SETUP_PROVIDERS,
     setup_providers_for_origin,
@@ -326,7 +334,7 @@ def _native_setup(project, origin):
                     and response.headers.get("X-Hookstride-Managed-Ingress") == "1"
                 ):
                     advertised = response.headers.get(NATIVE_SETUP_HEADER, "").split(",")
-                    providers = tuple(sorted(NATIVE_SETUP_PROVIDERS.keys() & set(advertised)))
+                    providers = tuple(sorted(GO_NATIVE_SETUP_PROVIDERS.keys() & set(advertised)))
         except (httpx.HTTPError, httpx.InvalidURL):
             pass
         cache.set(cache_key, providers, timeout=45 if providers else 15)
@@ -359,11 +367,14 @@ def _require_native_credential(project, provider, secret, *, origin):
 def _lock_native_project(project):
     current = Project.objects.select_for_update().get(pk=project.pk)
     if (
-        current.environment != Project.Environment.PRODUCTION
+        not current.is_active
+        or current.account_id != project.account_id
+        or current.environment != Project.Environment.PRODUCTION
         or not current.django_admission_epoch
         or current.django_admission_epoch != project.django_admission_epoch
     ):
         raise ValidationError({"provider": "The project must have commissioned Go ingress."})
+    return current
 
 
 def _lock_shopify_credentials(project, secret, *, origin, exclude=None):
@@ -397,6 +408,9 @@ _GO_SOURCE_VERIFICATION = {
     "sumsub": "sumsub_digest",
     "standard_webhooks": "standard_webhooks",
     "gitbucket": "hmac_sha256",
+    "github": "hmac_sha256",
+    "stripe": "timestamp_hmac_sha256",
+    "paystack": "paystack_hmac_sha512",
 }
 
 
@@ -410,7 +424,7 @@ def _source_verification(source):
 
 
 def _source_dict(source, go_origin=""):
-    if go_origin and source.provider in NATIVE_SETUP_PROVIDERS:
+    if go_origin and source.uses_go and source.provider in GO_NATIVE_SETUP_PROVIDERS:
         go_origin = urlsplit(go_origin)._replace(path="").geturl()
     return {
         "id": str(source.pk),
@@ -516,7 +530,10 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 "native_setup_providers": list(native_providers),
                 "sources": [
                     {
-                        **_source_dict(src, go_origin),
+                        **_source_dict(
+                            src, "" if src.uses_go and src.provider in CORE_GO_SETUP_PROVIDERS
+                            and src.provider not in native_providers else go_origin,
+                        ),
                         "connected_destinations": src.connected_destinations,
                         "accepted_24h": volume.get(str(src.pk)),
                     }
@@ -538,15 +555,25 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
-        native_provider = data["provider"] in NATIVE_SETUP_PROVIDERS
+        core_go = data["provider"] in CORE_GO_SETUP_PROVIDERS and uses_go_history(project)
+        native_provider = core_go or data["provider"] in NATIVE_SETUP_PROVIDERS
         go_origin = (
             shopify_ingest_origin(project)
             if native_provider or data["provider"] in ("custom", "shopify") else ""
         )
         if native_provider:
-            go_origin = _require_native_credential(
-                project, data["provider"], data.get("signing_secret", ""), origin=go_origin,
-            )
+            # Stripe creates a paused endpoint first so customers can obtain
+            # the webhook URL before Stripe issues its signing secret.
+            if core_go and data["provider"] == "stripe" and not data.get("signing_secret"):
+                go_origin, providers = _native_setup(project, go_origin)
+                if data["provider"] not in providers:
+                    raise ValidationError({
+                        "provider": "Go ingress is not ready for this provider.",
+                    })
+            else:
+                go_origin = _require_native_credential(
+                    project, data["provider"], data.get("signing_secret", ""), origin=go_origin,
+                )
             if (
                 data["routing"] != IncomingSource.Routing.RULES
                 or not default_destination
@@ -584,13 +611,23 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             and not serializer.validated_data.get("signing_secret")
         )
         with transaction.atomic():
+            if core_go:
+                lock_workspace(project.account_id, require_active=True)
             lock_ingress_capacity(project)
             if active:
                 require_ingress_slot(project, "source")
             if endpoint:
                 require_ingress_slot(project, "route")
             if native_provider:
-                _lock_native_project(project)
+                current = _lock_native_project(project)
+                if core_go:
+                    from apps.ingress.source_lifecycle import _authorize_locked
+
+                    endpoint = get_object_or_404(
+                        Endpoint.objects.select_for_update(), pk=endpoint.pk,
+                        project=current, is_active=True,
+                    )
+                    _authorize_locked(request, current)
             if data["provider"] == "shopify":
                 _lock_shopify_credentials(project, secret, origin=go_origin)
                 if not shopify_setup_available(project):
@@ -655,15 +692,19 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         secret = serializer.validated_data["signing_secret"]
         if source.provider == "stripe" and not secret.startswith("whsec_"):
             raise ValidationError("Stripe secrets must start with whsec_.")
-        native_provider = source.provider in NATIVE_SETUP_PROVIDERS
+        expected_provider = source.provider
+        core_go = source.uses_go and expected_provider in CORE_GO_SETUP_PROVIDERS
+        native_provider = core_go or source.provider in NATIVE_SETUP_PROVIDERS
         if native_provider:
             _require_native_credential(
                 project, source.provider, secret, origin=shopify_ingest_origin(project),
             )
         with transaction.atomic():
+            if core_go:
+                lock_workspace(project.account_id, require_active=True)
             locked = lock_ingress_capacity(project)
             if native_provider:
-                _lock_native_project(project)
+                current = _lock_native_project(project)
             if source.provider == "shopify":
                 if not shopify_setup_available(project):
                     raise ValidationError({
@@ -678,6 +719,26 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
                 )
                 if not source.is_active:
                     require_ingress_slot(project, "source")
+            if core_go:
+                from apps.ingress.source_lifecycle import _authorize_locked
+
+                _authorize_locked(request, current)
+                if not source.go_managed or source.provider != expected_provider:
+                    raise ValidationError({"provider": "Source runtime changed. Try again."})
+                candidate = copy(source)
+                candidate.is_active = True
+                if (
+                    candidate.routing != IncomingSource.Routing.RULES or candidate.reference_path
+                    or not any(
+                        managed_route_payload(candidate, *fields) is not None
+                        for fields in managed_route_rows(project.pk, [source]).values_list(
+                            *MANAGED_ROUTE_FIELDS,
+                        ).iterator()
+                    )
+                ):
+                    raise ValidationError({
+                        "signing_secret": "Configure an active destination first.",
+                    })
             source.signing_secret = secret
             source.is_active = True
             source.save(update_fields=["signing_secret", "is_active", "updated_at"])

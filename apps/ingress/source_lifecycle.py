@@ -31,7 +31,7 @@ from apps.ingress.control_api import (
     shopify_setup_available,
 )
 from apps.ingress.models import IncomingSource
-from apps.ingress.native_setup import NATIVE_SETUP_PROVIDERS
+from apps.ingress.native_setup import GO_NATIVE_SETUP_PROVIDERS
 from apps.webhooks.models import Account, Project
 
 
@@ -90,7 +90,7 @@ def _validate_resume(project, source):
         raise ValidationError({"is_active": "Configure the provider signing secret first."})
     if source.uses_go and (len(secret) < 16 or not shopify_setup_available(project)):
         raise ValidationError({"is_active": "Managed ingress is not ready for this project."})
-    if source.uses_go and source.provider in NATIVE_SETUP_PROVIDERS:
+    if source.uses_go and source.provider in GO_NATIVE_SETUP_PROVIDERS:
         _require_native_credential(
             project, source.provider, secret, origin=shopify_ingest_origin(project),
         )

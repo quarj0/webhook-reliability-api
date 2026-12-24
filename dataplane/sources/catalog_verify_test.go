@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -20,9 +21,92 @@ import (
 	"hash/crc32"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
+
+// Every positive fixture must also refuse an unrelated credential. Only
+// schemes that actually bind raw bytes are challenged with an added byte;
+// token, query, canonical form and special envelope contracts are not
+// misrepresented as signing every byte of the body.
+func verifyFixture(t *testing.T, reg *Registry, slug, secret string, headers http.Header,
+	body []byte, now time.Time,
+) error {
+	t.Helper()
+	err := reg.Verify(slug, secret, headers, body, now)
+	if err != nil {
+		return err
+	}
+	spec, ok := reg.Get(slug)
+	if !ok {
+		t.Fatalf("%s accepted without a registered verifier", slug)
+	}
+	wrong := "unrelated-fixture-credential-93"
+	// Use correctly formatted alternative credentials rather than relying on
+	// parser rejection for key encodings or public-key schemes where possible.
+	if spec.Base64DecodeSecret {
+		wrong = spec.SecretPrefixToStrip + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{37}, 32))
+	}
+	switch spec.Scheme {
+	case SchemeSharedSecretHdr:
+		if strings.HasPrefix(secret, "Basic ") {
+			wrong = "Basic " + base64.StdEncoding.EncodeToString([]byte("unrelated:fixture"))
+		} else if strings.HasPrefix(secret, "Bearer ") {
+			wrong = "Bearer " + wrong
+		}
+	case SchemeAdyenHeader:
+		wrong = hex.EncodeToString(bytes.Repeat([]byte{37}, 32))
+	case SchemeEd25519Timestamp, SchemeTelnyxEd25519:
+		alternate := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{37}, ed25519.SeedSize))
+		pub := alternate.Public().(ed25519.PublicKey)
+		wrong = hex.EncodeToString(pub)
+		if spec.Scheme == SchemeTelnyxEd25519 {
+			wrong = base64.StdEncoding.EncodeToString(pub)
+		}
+	case SchemeSendGridECDSA:
+		alternate, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := x509.MarshalPKIXPublicKey(&alternate.PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrong = base64.StdEncoding.EncodeToString(der)
+	case SchemePayPalRSA:
+		alternate, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		webhookID, _, _ := strings.Cut(secret, "\n")
+		der, err := x509.MarshalPKIXPublicKey(&alternate.PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrong = webhookID + "\n" + string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	}
+	if wrong == secret {
+		t.Fatalf("%s wrong-credential fixture accidentally matches", slug)
+	}
+	if err := reg.Verify(slug, wrong, headers, body, now); err == nil {
+		t.Fatalf("%s accepted an unrelated credential", slug)
+	}
+	switch spec.Scheme {
+	case SchemeHMACBody, SchemeHMACPrefixedTS, SchemeKVTimestampHMAC,
+		SchemeStandardWebhooks, SchemeEd25519Timestamp, SchemeVersionedListHMAC,
+		SchemeHMACConcatTS, SchemeHMACURLBody, SchemeHMACBodySuffixTS,
+		SchemeSendGridECDSA, SchemeHubSpotV3, SchemeHMACBodyURL,
+		SchemeRecurlySignature, SchemeTelnyxEd25519, SchemePersonaSignature,
+		SchemeSumsubDigest, SchemeCloudinarySignature, SchemeAdyenHeader,
+		SchemePayPalRSA, SchemeNetlifyJWS:
+		tampered := append(append([]byte(nil), body...), ' ')
+		if err := reg.Verify(slug, secret, headers, tampered, now); err == nil {
+			t.Fatalf("%s accepted a modification to authenticated raw bytes", slug)
+		}
+	}
+	return nil
+}
 
 func hmacSHA1Hex(secret string, data []byte) string {
 	m := hmac.New(sha1.New, []byte(secret))
@@ -45,10 +129,10 @@ func TestCatalogPaymentsAndDev(t *testing.T) {
 	} {
 		h := http.Header{}
 		h.Set(tc[1], hmacHex(HashSHA256, secret, body))
-		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, tc[0], secret, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", tc[0], err)
 		}
-		if err := reg.Verify(tc[0], secret, h, []byte(`{"tampered":true}`), now); !errors.Is(err, ErrInvalidSignature) {
+		if err := verifyFixture(t, reg, tc[0], secret, h, []byte(`{"tampered":true}`), now); !errors.Is(err, ErrInvalidSignature) {
 			t.Fatalf("%s tampered expected ErrInvalidSignature, got %v", tc[0], err)
 		}
 	}
@@ -56,21 +140,21 @@ func TestCatalogPaymentsAndDev(t *testing.T) {
 	// Bitbucket Cloud (sha256=<hex>)
 	h := http.Header{}
 	h.Set("X-Hub-Signature", "sha256="+hmacHex(HashSHA256, secret, body))
-	if err := reg.Verify("bitbucket", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "bitbucket", secret, h, body, now); err != nil {
 		t.Fatalf("bitbucket valid failed: %v", err)
 	}
 
 	// Vercel (HMAC-SHA1 hex)
 	h = http.Header{}
 	h.Set("X-Vercel-Signature", hmacSHA1Hex(secret, body))
-	if err := reg.Verify("vercel", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "vercel", secret, h, body, now); err != nil {
 		t.Fatalf("vercel valid failed: %v", err)
 	}
 
 	// Intercom (sha1=<hex>)
 	h = http.Header{}
 	h.Set("X-Hub-Signature", "sha1="+hmacSHA1Hex(secret, body))
-	if err := reg.Verify("intercom", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "intercom", secret, h, body, now); err != nil {
 		t.Fatalf("intercom valid failed: %v", err)
 	}
 
@@ -78,15 +162,15 @@ func TestCatalogPaymentsAndDev(t *testing.T) {
 	pdSig := hmacHex(HashSHA256, secret, body)
 	h = http.Header{}
 	h.Set("X-PagerDuty-Signature", "v0=ignored, v1=0000dead, v1="+pdSig)
-	if err := reg.Verify("pagerduty", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "pagerduty", secret, h, body, now); err != nil {
 		t.Fatalf("pagerduty rotation valid failed: %v", err)
 	}
 	h.Set("X-PagerDuty-Signature", "v0=ignored v1=0000dead v1="+pdSig)
-	if err := reg.Verify("pagerduty", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "pagerduty", secret, h, body, now); err != nil {
 		t.Fatalf("pagerduty space-delimited signatures failed: %v", err)
 	}
 	h.Set("X-PagerDuty-Signature", "v0=ignored")
-	if err := reg.Verify("pagerduty", secret, h, body, now); !errors.Is(err, ErrMissingSignature) {
+	if err := verifyFixture(t, reg, "pagerduty", secret, h, body, now); !errors.Is(err, ErrMissingSignature) {
 		t.Fatalf("pagerduty missing v1 expected ErrMissingSignature, got %v", err)
 	}
 
@@ -100,7 +184,7 @@ func TestCatalogPaymentsAndDev(t *testing.T) {
 		h.Set("Svix-Id", msgID)
 		h.Set("Svix-Timestamp", ts)
 		h.Set("Svix-Signature", "v1,oldsig v1,"+swSig)
-		if err := reg.Verify(slug, whsec, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, slug, whsec, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", slug, err)
 		}
 	}
@@ -117,24 +201,24 @@ func TestCatalogSaaSAndCloud(t *testing.T) {
 	h := http.Header{}
 	csig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
 	h.Set("Calendly-Webhook-Signature", fmt.Sprintf("t=%s,v1=%s", ts, csig))
-	if err := reg.Verify("calendly", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "calendly", secret, h, body, now); err != nil {
 		t.Fatalf("calendly valid failed: %v", err)
 	}
-	if err := reg.Verify("calendly", secret, h, body, now.Add(181*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "calendly", secret, h, body, now.Add(181*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("calendly skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
 	// Mux (t=,v1= with 300s skew)
 	h = http.Header{}
 	h.Set("Mux-Signature", fmt.Sprintf("t=%s,v1=%s", ts, csig))
-	if err := reg.Verify("mux", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "mux", secret, h, body, now); err != nil {
 		t.Fatalf("mux valid failed: %v", err)
 	}
 
 	// Typeform (sha256=<base64>)
 	h = http.Header{}
 	h.Set("Typeform-Signature", "sha256="+hmacB64([]byte(secret), body))
-	if err := reg.Verify("typeform", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "typeform", secret, h, body, now); err != nil {
 		t.Fatalf("typeform valid failed: %v", err)
 	}
 
@@ -145,7 +229,7 @@ func TestCatalogSaaSAndCloud(t *testing.T) {
 	} {
 		h = http.Header{}
 		h.Set(tc[1], hmacB64([]byte(secret), body))
-		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, tc[0], secret, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", tc[0], err)
 		}
 	}
@@ -154,7 +238,7 @@ func TestCatalogSaaSAndCloud(t *testing.T) {
 	h = http.Header{}
 	h.Set("X-Webflow-Timestamp", ts)
 	h.Set("X-Webflow-Signature", hmacHex(HashSHA256, secret, append([]byte(ts+":"), body...)))
-	if err := reg.Verify("webflow", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "webflow", secret, h, body, now); err != nil {
 		t.Fatalf("webflow valid failed: %v", err)
 	}
 
@@ -162,21 +246,21 @@ func TestCatalogSaaSAndCloud(t *testing.T) {
 	h = http.Header{}
 	h.Set("X-Zm-Request-Timestamp", ts)
 	h.Set("X-Zm-Signature", "v0="+hmacHex(HashSHA256, secret, append([]byte("v0:"+ts+":"), body...)))
-	if err := reg.Verify("zoom", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "zoom", secret, h, body, now); err != nil {
 		t.Fatalf("zoom valid failed: %v", err)
 	}
 
 	// Asana (raw hex HMAC-SHA256)
 	h = http.Header{}
 	h.Set("X-Hook-Signature", hmacHex(HashSHA256, secret, body))
-	if err := reg.Verify("asana", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "asana", secret, h, body, now); err != nil {
 		t.Fatalf("asana valid failed: %v", err)
 	}
 
 	// CircleCI (v1=<hex> list)
 	h = http.Header{}
 	h.Set("Circleci-Signature", "v1="+hmacHex(HashSHA256, secret, body))
-	if err := reg.Verify("circleci", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "circleci", secret, h, body, now); err != nil {
 		t.Fatalf("circleci valid failed: %v", err)
 	}
 
@@ -190,7 +274,7 @@ func TestCatalogSaaSAndCloud(t *testing.T) {
 		h.Set("Webhook-Id", msgID)
 		h.Set("Webhook-Timestamp", ts)
 		h.Set("Webhook-Signature", "v1,"+swSig)
-		if err := reg.Verify(slug, whsec, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, slug, whsec, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", slug, err)
 		}
 	}
@@ -214,10 +298,10 @@ func TestCatalogIdentityAndData(t *testing.T) {
 	h := http.Header{}
 	wsSig := hmacHex(HashSHA256, secret, append([]byte(tsMs+"."), body...))
 	h.Set("WorkOS-Signature", fmt.Sprintf("t=%s, v1=%s", tsMs, wsSig))
-	if err := reg.Verify("workos", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "workos", secret, h, body, now); err != nil {
 		t.Fatalf("workos valid failed: %v", err)
 	}
-	if err := reg.Verify("workos", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "workos", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("workos skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
@@ -225,10 +309,10 @@ func TestCatalogIdentityAndData(t *testing.T) {
 	h = http.Header{}
 	snSig := hmacB64URL([]byte(secret), append([]byte(tsMs+"."), body...))
 	h.Set("Sanity-Webhook-Signature", fmt.Sprintf("t=%s,v1=%s", tsMs, snSig))
-	if err := reg.Verify("sanity", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "sanity", secret, h, body, now); err != nil {
 		t.Fatalf("sanity valid failed: %v", err)
 	}
-	if err := reg.Verify("sanity", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "sanity", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("sanity skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
@@ -240,7 +324,7 @@ func TestCatalogIdentityAndData(t *testing.T) {
 	} {
 		h = http.Header{}
 		h.Set(tc[1], hmacHex(HashSHA256, secret, body))
-		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, tc[0], secret, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", tc[0], err)
 		}
 	}
@@ -248,7 +332,7 @@ func TestCatalogIdentityAndData(t *testing.T) {
 	// Notion (sha256=<hex> over raw body)
 	h = http.Header{}
 	h.Set("X-Notion-Signature", "sha256="+hmacHex(HashSHA256, secret, body))
-	if err := reg.Verify("notion", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "notion", secret, h, body, now); err != nil {
 		t.Fatalf("notion valid failed: %v", err)
 	}
 
@@ -259,7 +343,7 @@ func TestCatalogIdentityAndData(t *testing.T) {
 	_, _ = mac.Write(body)
 	h = http.Header{}
 	h.Set("X-Airtable-Content-MAC", fmt.Sprintf("hmac-sha256=%x", mac.Sum(nil)))
-	if err := reg.Verify("airtable", b64AirtableKey, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "airtable", b64AirtableKey, h, body, now); err != nil {
 		t.Fatalf("airtable valid failed: %v", err)
 	}
 
@@ -267,7 +351,7 @@ func TestCatalogIdentityAndData(t *testing.T) {
 	h = http.Header{}
 	h.Set("X-CIO-Timestamp", ts)
 	h.Set("X-CIO-Signature", hmacHex(HashSHA256, secret, append([]byte("v0:"+ts+":"), body...)))
-	if err := reg.Verify("customer_io", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "customer_io", secret, h, body, now); err != nil {
 		t.Fatalf("customer_io valid failed: %v", err)
 	}
 
@@ -281,7 +365,7 @@ func TestCatalogIdentityAndData(t *testing.T) {
 		h.Set("Webhook-Id", msgID)
 		h.Set("Webhook-Timestamp", ts)
 		h.Set("Webhook-Signature", "v1,"+swSig)
-		if err := reg.Verify(slug, whsec, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, slug, whsec, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", slug, err)
 		}
 	}
@@ -319,10 +403,10 @@ func TestCatalogEnterprise(t *testing.T) {
 	h.Set("PAYPAL-AUTH-ALGO", "SHA256withRSA")
 	h.Set("PAYPAL-TRANSMISSION-SIG", base64.StdEncoding.EncodeToString(sig))
 	paypalSecret := webhookID + "\n" + string(pubPEM)
-	if err := reg.Verify("paypal", paypalSecret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "paypal", paypalSecret, h, body, now); err != nil {
 		t.Fatalf("paypal valid failed: %v", err)
 	}
-	if err := reg.Verify("paypal", paypalSecret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "paypal", paypalSecret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("paypal skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
@@ -331,7 +415,7 @@ func TestCatalogEnterprise(t *testing.T) {
 	h = http.Header{}
 	h.Set(NotificationURLHeader, notifURL)
 	h.Set("X-Square-HmacSha256-Signature", hmacB64([]byte(secret), append([]byte(notifURL), body...)))
-	if err := reg.Verify("square", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "square", secret, h, body, now); err != nil {
 		t.Fatalf("square valid failed: %v", err)
 	}
 
@@ -339,10 +423,10 @@ func TestCatalogEnterprise(t *testing.T) {
 	h = http.Header{}
 	h.Set("X-Zendesk-Webhook-Signature-Timestamp", tsRFC)
 	h.Set("X-Zendesk-Webhook-Signature", hmacB64([]byte(secret), append([]byte(tsRFC), body...)))
-	if err := reg.Verify("zendesk", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "zendesk", secret, h, body, now); err != nil {
 		t.Fatalf("zendesk valid failed: %v", err)
 	}
-	if err := reg.Verify("zendesk", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "zendesk", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("zendesk skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
@@ -353,7 +437,7 @@ func TestCatalogEnterprise(t *testing.T) {
 	} {
 		h = http.Header{}
 		h.Set(tc[1], secret)
-		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, tc[0], secret, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", tc[0], err)
 		}
 	}
@@ -361,7 +445,7 @@ func TestCatalogEnterprise(t *testing.T) {
 	// Jira (sha256=<hex>)
 	h = http.Header{}
 	h.Set("X-Hub-Signature", "sha256="+hmacHex(HashSHA256, secret, body))
-	if err := reg.Verify("jira", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "jira", secret, h, body, now); err != nil {
 		t.Fatalf("jira valid failed: %v", err)
 	}
 
@@ -373,7 +457,7 @@ func TestCatalogEnterprise(t *testing.T) {
 	} {
 		h = http.Header{}
 		h.Set(tc[1], hmacHex(HashSHA256, secret, body))
-		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, tc[0], secret, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", tc[0], err)
 		}
 	}
@@ -382,7 +466,7 @@ func TestCatalogEnterprise(t *testing.T) {
 	h = http.Header{}
 	bkSig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
 	h.Set("X-Buildkite-Signature", fmt.Sprintf("timestamp=%s,signature=%s", ts, bkSig))
-	if err := reg.Verify("buildkite", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "buildkite", secret, h, body, now); err != nil {
 		t.Fatalf("buildkite valid failed: %v", err)
 	}
 }
@@ -410,7 +494,7 @@ func TestCatalogAIAndSupport(t *testing.T) {
 	h.Set("Webhook-Id", msgID)
 	h.Set("Webhook-Timestamp", ts)
 	h.Set("Webhook-Signature", "v1,"+swSig)
-	if err := reg.Verify("openai", whsec, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "openai", whsec, h, body, now); err != nil {
 		t.Fatalf("openai valid failed: %v", err)
 	}
 
@@ -418,7 +502,7 @@ func TestCatalogAIAndSupport(t *testing.T) {
 	h = http.Header{}
 	elSig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
 	h.Set("ElevenLabs-Signature", fmt.Sprintf("t=%s,v0=%s", ts, elSig))
-	if err := reg.Verify("elevenlabs", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "elevenlabs", secret, h, body, now); err != nil {
 		t.Fatalf("elevenlabs valid failed: %v", err)
 	}
 
@@ -426,10 +510,10 @@ func TestCatalogAIAndSupport(t *testing.T) {
 	h = http.Header{}
 	tsSig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
 	h.Set("Tailscale-Webhook-Signature", fmt.Sprintf("t=%s,v1=%s", ts, tsSig))
-	if err := reg.Verify("tailscale", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "tailscale", secret, h, body, now); err != nil {
 		t.Fatalf("tailscale valid failed: %v", err)
 	}
-	if err := reg.Verify("tailscale", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "tailscale", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("tailscale skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
@@ -440,7 +524,7 @@ func TestCatalogAIAndSupport(t *testing.T) {
 	} {
 		h = http.Header{}
 		h.Set(tc[1], hmacHex(HashSHA256, secret, body))
-		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, tc[0], secret, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", tc[0], err)
 		}
 	}
@@ -449,24 +533,24 @@ func TestCatalogAIAndSupport(t *testing.T) {
 	h = http.Header{}
 	h.Set("X-Front-Request-Timestamp", tsMs)
 	h.Set("X-Front-Signature", hmacB64([]byte(secret), append([]byte(tsMs+":"), body...)))
-	if err := reg.Verify("front", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "front", secret, h, body, now); err != nil {
 		t.Fatalf("front valid failed: %v", err)
 	}
-	if err := reg.Verify("front", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "front", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("front skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
 	// Help Scout (base64 HMAC-SHA1 over raw body)
 	h = http.Header{}
 	h.Set("X-HelpScout-Signature", hmacSHA1B64([]byte(secret), body))
-	if err := reg.Verify("helpscout", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "helpscout", secret, h, body, now); err != nil {
 		t.Fatalf("helpscout valid failed: %v", err)
 	}
 
 	// Chargebee (Authorization shared secret / Basic auth header)
 	h = http.Header{}
 	h.Set("Authorization", "Basic dXNlcjpwYXNz")
-	if err := reg.Verify("chargebee", "Basic dXNlcjpwYXNz", h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "chargebee", "Basic dXNlcjpwYXNz", h, body, now); err != nil {
 		t.Fatalf("chargebee valid failed: %v", err)
 	}
 }
@@ -488,7 +572,7 @@ func TestCatalogMessagingAndPay(t *testing.T) {
 	} {
 		h := http.Header{}
 		h.Set(tc[1], sha256Hex)
-		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, tc[0], secret, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", tc[0], err)
 		}
 	}
@@ -496,7 +580,7 @@ func TestCatalogMessagingAndPay(t *testing.T) {
 	// Heroku (base64 HMAC-SHA256 over raw body)
 	h := http.Header{}
 	h.Set("Heroku-Webhook-Hmac-SHA256", hmacB64([]byte(secret), body))
-	if err := reg.Verify("heroku", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "heroku", secret, h, body, now); err != nil {
 		t.Fatalf("heroku valid failed: %v", err)
 	}
 
@@ -504,7 +588,7 @@ func TestCatalogMessagingAndPay(t *testing.T) {
 	h = http.Header{}
 	mcSig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
 	h.Set("X-Mailchimp-Signature", fmt.Sprintf("t=%s,v1=%s", ts, mcSig))
-	if err := reg.Verify("mailchimp", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "mailchimp", secret, h, body, now); err != nil {
 		t.Fatalf("mailchimp valid failed: %v", err)
 	}
 
@@ -512,10 +596,10 @@ func TestCatalogMessagingAndPay(t *testing.T) {
 	h = http.Header{}
 	h.Set("Klaviyo-Timestamp", ts)
 	h.Set("Klaviyo-Signature", hmacHex(HashSHA256, secret, append(append([]byte{}, body...), ts...)))
-	if err := reg.Verify("klaviyo", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "klaviyo", secret, h, body, now); err != nil {
 		t.Fatalf("klaviyo valid failed: %v", err)
 	}
-	if err := reg.Verify("klaviyo", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "klaviyo", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("klaviyo skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
@@ -537,10 +621,10 @@ func TestCatalogMessagingAndPay(t *testing.T) {
 	h = http.Header{}
 	h.Set("X-Twilio-Email-Event-Webhook-Timestamp", ts)
 	h.Set("X-Twilio-Email-Event-Webhook-Signature", base64.StdEncoding.EncodeToString(ecSig))
-	if err := reg.Verify("sendgrid", string(pubPEM), h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "sendgrid", string(pubPEM), h, body, now); err != nil {
 		t.Fatalf("sendgrid valid failed: %v", err)
 	}
-	if err := reg.Verify("sendgrid", base64.StdEncoding.EncodeToString(pubDER), h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "sendgrid", base64.StdEncoding.EncodeToString(pubDER), h, body, now); err != nil {
 		t.Fatalf("sendgrid base64 pubkey valid failed: %v", err)
 	}
 
@@ -553,10 +637,10 @@ func TestCatalogMessagingAndPay(t *testing.T) {
 	h.Set(DataIDHeader, dataID)
 	h.Set("X-Request-Id", reqID)
 	h.Set("x-signature", fmt.Sprintf("ts=%s,v1=%s", tsMs, mpSig))
-	if err := reg.Verify("mercadopago", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "mercadopago", secret, h, body, now); err != nil {
 		t.Fatalf("mercadopago valid failed: %v", err)
 	}
-	if err := reg.Verify("mercadopago", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "mercadopago", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("mercadopago skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 }
@@ -572,10 +656,10 @@ func TestCatalogEmailAndCRM(t *testing.T) {
 	token := "e0b5477167110d68991efc6b9f89f0a11066af27834600e123"
 	mgSig := hmacHex(HashSHA256, secret, []byte(ts+token))
 	mgBody := []byte(fmt.Sprintf(`{"signature":{"timestamp":"%s","token":"%s","signature":"%s"},"event-data":{"event":"delivered"}}`, ts, token, mgSig))
-	if err := reg.Verify("mailgun", secret, http.Header{}, mgBody, now); err != nil {
+	if err := verifyFixture(t, reg, "mailgun", secret, http.Header{}, mgBody, now); err != nil {
 		t.Fatalf("mailgun valid failed: %v", err)
 	}
-	if err := reg.Verify("mailgun", secret, http.Header{}, mgBody, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "mailgun", secret, http.Header{}, mgBody, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("mailgun skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
@@ -587,10 +671,10 @@ func TestCatalogEmailAndCRM(t *testing.T) {
 	h.Set(HTTPMethodHeader, http.MethodPost)
 	h.Set("X-HubSpot-Request-Timestamp", tsMs)
 	h.Set("X-HubSpot-Signature-v3", hmacB64([]byte(secret), []byte("POST"+hsURI+string(hsBody)+tsMs)))
-	if err := reg.Verify("hubspot", secret, h, hsBody, now); err != nil {
+	if err := verifyFixture(t, reg, "hubspot", secret, h, hsBody, now); err != nil {
 		t.Fatalf("hubspot valid failed: %v", err)
 	}
-	if err := reg.Verify("hubspot", secret, h, hsBody, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+	if err := verifyFixture(t, reg, "hubspot", secret, h, hsBody, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
 		t.Fatalf("hubspot skew expected ErrTimestampOutOfSkew, got %v", err)
 	}
 
@@ -602,7 +686,7 @@ func TestCatalogEmailAndCRM(t *testing.T) {
 	h.Set(NotificationURLHeader, twURL)
 	h.Set("Content-Type", "application/x-www-form-urlencoded")
 	h.Set("X-Twilio-Signature", hmacSHA1B64([]byte(secret), []byte(twSigned)))
-	if err := reg.Verify("twilio", secret, h, twBody, now); err != nil {
+	if err := verifyFixture(t, reg, "twilio", secret, h, twBody, now); err != nil {
 		t.Fatalf("twilio valid failed: %v", err)
 	}
 
@@ -614,7 +698,7 @@ func TestCatalogEmailAndCRM(t *testing.T) {
 	_, _ = mac.Write(adyenBody)
 	h = http.Header{}
 	h.Set("hmacsignature", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
-	if err := reg.Verify("adyen", adyenHexKey, h, adyenBody, now); err != nil {
+	if err := verifyFixture(t, reg, "adyen", adyenHexKey, h, adyenBody, now); err != nil {
 		t.Fatalf("adyen valid failed: %v", err)
 	}
 
@@ -622,7 +706,7 @@ func TestCatalogEmailAndCRM(t *testing.T) {
 	gfBody := []byte(`{"status":"firing"}`)
 	h = http.Header{}
 	h.Set("X-Grafana-Alerting-Signature", hmacHex(HashSHA256, secret, gfBody))
-	if err := reg.Verify("grafana", secret, h, gfBody, now); err != nil {
+	if err := verifyFixture(t, reg, "grafana", secret, h, gfBody, now); err != nil {
 		t.Fatalf("grafana valid failed: %v", err)
 	}
 
@@ -630,7 +714,7 @@ func TestCatalogEmailAndCRM(t *testing.T) {
 	for _, slug := range []string{"postmark", "okta"} {
 		h = http.Header{}
 		h.Set("Authorization", "Basic dXNlcjpwYXNz")
-		if err := reg.Verify(slug, "Basic dXNlcjpwYXNz", h, gfBody, now); err != nil {
+		if err := verifyFixture(t, reg, slug, "Basic dXNlcjpwYXNz", h, gfBody, now); err != nil {
 			t.Fatalf("%s valid failed: %v", slug, err)
 		}
 	}
@@ -653,7 +737,7 @@ func TestCatalogFinalMainstream(t *testing.T) {
 		h.Set("Webhook-Id", msgID)
 		h.Set("Webhook-Timestamp", ts)
 		h.Set("Webhook-Signature", "v1,"+swSig)
-		if err := reg.Verify(slug, whsec, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, slug, whsec, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", slug, err)
 		}
 	}
@@ -669,7 +753,7 @@ func TestCatalogFinalMainstream(t *testing.T) {
 	jws := signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	h := http.Header{}
 	h.Set("X-Webhook-Signature", jws)
-	if err := reg.Verify("netlify", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "netlify", secret, h, body, now); err != nil {
 		t.Fatalf("netlify valid failed: %v", err)
 	}
 
@@ -678,26 +762,26 @@ func TestCatalogFinalMainstream(t *testing.T) {
 	h = http.Header{}
 	h.Set(NotificationURLHeader, cbURL)
 	h.Set("X-Trello-Webhook", hmacSHA1B64([]byte(secret), append(append([]byte{}, body...), cbURL...)))
-	if err := reg.Verify("trello", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "trello", secret, h, body, now); err != nil {
 		t.Fatalf("trello valid failed: %v", err)
 	}
 
 	// MongoDB Atlas (base64 HMAC-SHA1 over raw body)
 	h = http.Header{}
 	h.Set("X-MMS-Signature", hmacSHA1B64([]byte(secret), body))
-	if err := reg.Verify("mongodb_atlas", secret, h, body, now); err != nil {
+	if err := verifyFixture(t, reg, "mongodb_atlas", secret, h, body, now); err != nil {
 		t.Fatalf("mongodb_atlas valid failed: %v", err)
 	}
 
 	// Figma (JSON body passcode)
 	fgBody := []byte(fmt.Sprintf(`{"event_type":"FILE_UPDATE","passcode":"%s"}`, secret))
-	if err := reg.Verify("figma", secret, http.Header{}, fgBody, now); err != nil {
+	if err := verifyFixture(t, reg, "figma", secret, http.Header{}, fgBody, now); err != nil {
 		t.Fatalf("figma valid failed: %v", err)
 	}
 
 	// Braintree is discoverable but must not accept callback traffic.
 	btBody := []byte("bt_signature=fixture%7C00&bt_payload=fixture")
-	if err := reg.Verify("braintree", secret, http.Header{}, btBody, now); !errors.Is(err, ErrUnsupportedScheme) {
+	if err := verifyFixture(t, reg, "braintree", secret, http.Header{}, btBody, now); !errors.Is(err, ErrUnsupportedScheme) {
 		t.Fatalf("Braintree must stay unavailable: %v", err)
 	}
 	if spec, ok := reg.Get("braintree"); !ok || spec.Verified {
@@ -714,7 +798,7 @@ func TestCatalogFinalMainstream(t *testing.T) {
 	} {
 		h = http.Header{}
 		h.Set(tc[1], secret)
-		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, tc[0], secret, h, body, now); err != nil {
 			t.Fatalf("%s valid failed: %v", tc[0], err)
 		}
 	}
@@ -732,10 +816,10 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		mac.Write(body)
 		h := http.Header{}
 		h.Set("Cko-Signature", hex.EncodeToString(mac.Sum(nil)))
-		if err := reg.Verify("checkout", secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, "checkout", secret, h, body, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if err := reg.Verify("checkout", "wrong", h, body, now); err == nil {
+		if err := verifyFixture(t, reg, "checkout", "wrong", h, body, now); err == nil {
 			t.Fatal("expected rejection for wrong secret")
 		}
 	})
@@ -746,7 +830,7 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		mac.Write(body)
 		h := http.Header{}
 		h.Set("Webhook-Signature", hex.EncodeToString(mac.Sum(nil)))
-		if err := reg.Verify("gocardless", secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, "gocardless", secret, h, body, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -757,7 +841,7 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		mac.Write(body)
 		h := http.Header{}
 		h.Set("monnify-signature", hex.EncodeToString(mac.Sum(nil)))
-		if err := reg.Verify("monnify", secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, "monnify", secret, h, body, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -769,7 +853,7 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		mac.Write(body)
 		h := http.Header{}
 		h.Set("recurly-signature", tsStr+",deadbeef,"+hex.EncodeToString(mac.Sum(nil)))
-		if err := reg.Verify("recurly", secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, "recurly", secret, h, body, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -784,7 +868,7 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		h := http.Header{}
 		h.Set("telnyx-signature-ed25519", base64.StdEncoding.EncodeToString(sig))
 		h.Set("telnyx-timestamp", tsStr)
-		if err := reg.Verify("telnyx", base64.StdEncoding.EncodeToString(pub), h, body, now); err != nil {
+		if err := verifyFixture(t, reg, "telnyx", base64.StdEncoding.EncodeToString(pub), h, body, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -797,7 +881,7 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		sig := hex.EncodeToString(mac.Sum(nil))
 		h := http.Header{}
 		h.Set("Persona-Signature", "t="+tsStr+",v1=bad000 t="+tsStr+",v1="+sig)
-		if err := reg.Verify("persona", secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, "persona", secret, h, body, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -809,7 +893,7 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		h := http.Header{}
 		h.Set("X-Payload-Digest", hex.EncodeToString(mac.Sum(nil)))
 		h.Set("X-Payload-Digest-Alg", "HMAC_SHA512_HEX")
-		if err := reg.Verify("sumsub", secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, "sumsub", secret, h, body, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -823,7 +907,7 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		h := http.Header{}
 		h.Set("X-Cld-Signature", hex.EncodeToString(s.Sum(nil)))
 		h.Set("X-Cld-Timestamp", tsStr)
-		if err := reg.Verify("cloudinary", secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, "cloudinary", secret, h, body, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -837,7 +921,7 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 		h := http.Header{}
 		h.Set("Authorization", hdr+"."+pay+"."+sig)
-		if err := reg.Verify("monday", secret, h, body, now); err != nil {
+		if err := verifyFixture(t, reg, "monday", secret, h, body, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -848,8 +932,34 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 		mac := hmac.New(sha256.New, []byte(secret))
 		mac.Write([]byte(et + ev))
 		payload := []byte(`{"event":{"event_time":"` + et + `","event_type":"` + ev + `","event_hash":"` + hex.EncodeToString(mac.Sum(nil)) + `"}}`)
-		if err := reg.Verify("dropbox_sign", secret, http.Header{}, payload, now); err != nil {
+		if err := verifyFixture(t, reg, "dropbox_sign", secret, http.Header{}, payload, now); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+}
+
+// Both use a provider-specific raw body HMAC-SHA256. Keep the verifier
+// independently covered even while managed vendor setup is not qualified.
+func TestLinearAndRazorpayRawBodySignatures(t *testing.T) {
+	reg := DefaultRegistry()
+	for _, tc := range []struct{ provider, header, body string }{
+		{"linear", "Linear-Signature", `{"type":"Issue","action":"create"}`},
+		{"razorpay", "X-Razorpay-Signature", `{"event":"payment.captured","payload":{"payment":{"entity":{"id":"fixture"}}}}`},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			const secret = "synthetic-wire-fixture-signing-key"
+			headers := http.Header{}
+			headers.Set(tc.header, hmacHex(HashSHA256, secret, []byte(tc.body)))
+			if err := verifyFixture(t, reg, tc.provider, secret, headers, []byte(tc.body), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyFixture(t, reg, tc.provider, secret, headers, []byte(tc.body+" "), time.Now()); !errors.Is(err, ErrInvalidSignature) {
+				t.Fatalf("tampering: %v", err)
+			}
+			headers.Del(tc.header)
+			if err := verifyFixture(t, reg, tc.provider, secret, headers, []byte(tc.body), time.Now()); !errors.Is(err, ErrMissingSignature) {
+				t.Fatalf("no signature: %v", err)
+			}
+		})
+	}
 }

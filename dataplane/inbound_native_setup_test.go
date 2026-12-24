@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -63,6 +64,9 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 		{"checkout", "Cko-Signature", "", "payment_approved", `{"id":"evt_checkout","type":"payment_approved"}`, "id", `"evt_checkout"`, `"different"`},
 		{"sumsub", "X-Payload-Digest", "HMAC_SHA256_HEX", "applicantReviewed", `{"type":"applicantReviewed","reviewStatus":"completed"}`, "reviewStatus", `"completed"`, `"pending"`},
 		{"standard_webhooks", "Webhook-Signature", "", "standard.event", `{"type":"standard.event","id":42}`, "id", "42", `"42"`},
+		{"stripe", "Stripe-Signature", "", "invoice.paid", `{"id":"evt_native","type":"invoice.paid"}`, "id", `"evt_native"`, `"different"`},
+		{"github", "X-Hub-Signature-256", "", "github.event", `{"ref":"refs/heads/main"}`, "ref", `"refs/heads/main"`, `"different"`},
+		{"paystack", "X-Paystack-Signature", "", "charge.success", `{"event":"charge.success","data":{"reference":"native-fixture"}}`, "data.reference", `"native-fixture"`, `"other"`},
 		{"gitbucket", "X-Hub-Signature-256", "", "gitbucket.event", `{"ref":"refs/heads/main","repository":{"name":"fixture"}}`, "ref", `"refs/heads/main"`, `"refs/heads/other"`},
 		{"gitbucket", "X-Hub-Signature-256", "", "gitbucket.event", `{"ref":"refs/heads/main","repository":{"name":"other-tenant"}}`, "ref", `"refs/heads/main"`, `"refs/heads/other"`},
 	} {
@@ -81,6 +85,8 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 			}
 			if tc.provider == "standard_webhooks" {
 				source.Secret = "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{15}, 32))
+			} else if tc.provider == "stripe" {
+				source.Secret = "whsec_fixture_only_stripe_secret"
 			}
 			data, err := json.Marshal(source)
 			if err != nil {
@@ -110,9 +116,19 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 					req.Header.Set("Webhook-Id", id)
 					req.Header.Set("Webhook-Timestamp", ts)
 					req.Header.Set(tc.signature, "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+				} else if tc.provider == "stripe" {
+					ts := strconv.FormatInt(time.Now().Unix(), 10)
+					mac = hmac.New(sha256.New, []byte(secret))
+					mac.Write([]byte(ts + "."))
+					mac.Write(body)
+					req.Header.Set(tc.signature, "t="+ts+",v1="+hex.EncodeToString(mac.Sum(nil)))
+				} else if tc.provider == "paystack" {
+					mac = hmac.New(sha512.New, []byte(secret))
+					mac.Write(body)
+					req.Header.Set(tc.signature, hex.EncodeToString(mac.Sum(nil)))
 				} else {
 					prefix := ""
-					if tc.provider == "gitbucket" {
+					if tc.provider == "gitbucket" || tc.provider == "github" {
 						prefix = "sha256="
 					}
 					req.Header.Set(tc.signature, prefix+hex.EncodeToString(mac.Sum(nil)))
@@ -192,7 +208,7 @@ func TestManagedNewProviderSetupIsDeploymentWideAndSourceBound(t *testing.T) {
 	if err := addManagedNativePreview(receiver, "", "staging-serve-public-ingress"); err != nil {
 		t.Fatal(err)
 	}
-	if receiver.acceptsProvider(src, allowed) || receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
+	if receiver.acceptsProvider(src, allowed) || receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks,stripe,github,paystack" {
 		t.Fatal("managed provider preview unexpectedly enabled by default")
 	}
 	if addManagedNativePreview(receiver, "gitbucket", "serve-public-ingress") == nil {
@@ -206,13 +222,13 @@ func TestManagedNewProviderSetupIsDeploymentWideAndSourceBound(t *testing.T) {
 			t.Fatal("unqualified provider selection was accepted")
 		}
 	}
-	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
+	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks,stripe,github,paystack" {
 		t.Fatal("invalid selectors changed the default provider advertisement")
 	}
 	if err := addManagedNativePreview(receiver, "gitbucket", "staging-serve-public-ingress"); err != nil {
 		t.Fatal(err)
 	}
-	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks,gitbucket" ||
+	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks,stripe,github,paystack,gitbucket" ||
 		!receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
 		t.Fatal("deployment readiness or exact source boundary failed")
 	}

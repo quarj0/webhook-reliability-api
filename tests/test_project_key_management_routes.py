@@ -170,6 +170,45 @@ class ProjectKeyManagementRoutesTests(TestCase):
         self.assertEqual(self.client.get(self.root + "alerts/").status_code, 200)
 
 
+    def test_native_core_creation_requires_both_source_and_route_grants(self):
+        payload = {
+            "provider": "github", "name": "Native core", "routing": "rules",
+            "default_destination": str(self.endpoint.pk),
+            "signing_secret": "fixture-only-native-github-key",
+        }
+        self.key("sources:write")
+        self.assertEqual(
+            self.client.post(self.root + "sources/", payload, format="json").status_code, 403,
+        )
+        raw, prefix, digest = generate_api_key_material(scoped=True)
+        key = APIKey.objects.create(
+            project=self.project, name="Both native grants", prefix=prefix, key_hash=digest,
+            last_four=raw[-4:], scopes=["routes:write", "sources:write"],
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+        with (
+            patch("apps.ingress.control_api.shopify_ingest_origin",
+                  return_value="https://native.example.test"),
+            patch("apps.api_keys.project_views.shopify_ingest_origin",
+                  return_value="https://native.example.test"),
+            patch("apps.ingress.control_api._native_setup",
+                  return_value=("https://native.example.test", ("github",))),
+        ):
+            self.assertEqual(self.client.post(self.root + "sources/", {
+                **payload, "default_destination": str(self.foreign.pk),
+            }, format="json").status_code, 404)
+            created = self.client.post(self.root + "sources/", payload, format="json")
+            self.assertEqual(created.status_code, 201, created.data)
+            self.assertNotIn("signing_secret", created.data)
+            self.assertTrue(IncomingSource.objects.filter(
+                pk=created.data["id"], project=self.project, go_managed=True,
+            ).exists())
+            key.revoke()
+            self.assertEqual(
+                self.client.post(self.root + "sources/", payload, format="json").status_code, 401,
+            )
+
     def test_managed_source_and_route_mutations_use_real_scoped_records(self):
         with patch("apps.api_keys.project_views.shopify_ingest_origin",
                    return_value="https://api-dev.hookstride.com"), patch(

@@ -20,7 +20,10 @@ from apps.ingress.control_api import _source_verification
     ("medusa_cloud", True, None),
     ("unknown", True, None),
     ("checkout", False, None),
-    ("github", True, None),
+    ("github", True, "hmac_sha256"),
+    ("stripe", True, "timestamp_hmac_sha256"),
+    ("paystack", True, "paystack_hmac_sha512"),
+    ("braintree", True, None),
 ])
 def test_configured_source_verification_metadata(provider, uses_go, method):
     # No signing secret or decrypted credential is passed to this serializer.

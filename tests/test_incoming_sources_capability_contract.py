@@ -4,12 +4,17 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import pytest
 from django.http import QueryDict
 
 from apps.ingress.control_api import IncomingSourcesView
 
 
-def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
+@pytest.mark.parametrize("providers,expected_origin", [
+    ((), ""),
+    (("stripe",), "https://go-dev.example.test"),
+])
+def test_incoming_sources_response_exposes_go_capabilities_to_frontend(providers, expected_origin):
     project = SimpleNamespace(id=uuid4())
     source = SimpleNamespace(
         pk=uuid4(),
@@ -36,6 +41,8 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
             return_value="https://go-dev.example.test",
         ),
         patch("apps.ingress.control_api.shopify_setup_available", return_value=True),
+        patch("apps.ingress.control_api._native_setup",
+              return_value=("https://go-dev.example.test", providers)),
         patch("apps.ingress.control_api.IncomingSource.objects.filter", return_value=sources),
         patch("apps.ingress.control_api.ingress_capacity", return_value={"limit": 5}),
         patch("apps.ingress.control_api.advanced_route_available", return_value=False),
@@ -51,14 +58,14 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
     volume.assert_called_once_with(project, [source])
     assert response.status_code == 200
     assert response.data["go_custom_enabled"] is True
-    assert response.data["native_setup_providers"] == []
+    assert response.data["native_setup_providers"] == list(providers)
     assert response.data["shopify_ingest_origin"] == "https://go-dev.example.test"
     assert response.data["ingest_path"] == "/ingest/v2/<source_id>/"
     assert response.data["count"] == 1
     assert response.data["sources"][0]["connected_destinations"] == 2
     assert response.data["sources"][0]["runtime"] == "go"
     assert response.data["sources"][0]["accepted_24h"] == 7
-    assert response.data["sources"][0]["ingest_origin"] == "https://go-dev.example.test"
+    assert response.data["sources"][0]["ingest_origin"] == expected_origin
 
 
 def test_native_setup_never_uses_production_capability_for_testing():
@@ -86,7 +93,7 @@ def test_native_provider_preview_is_global_to_the_qualified_dev_origin(settings)
 
     dev = "https://api-dev.hookstride.com"
     prod = "https://api.hookstride.com"
-    base = {"checkout", "sumsub", "standard_webhooks"}
+    base = {"checkout", "sumsub", "standard_webhooks", "stripe", "github", "paystack"}
 
     settings.GO_INBOUND_ORIGIN = dev
     for unwanted in ("", "medusa_cloud", "gitbucket,medusa_cloud"):

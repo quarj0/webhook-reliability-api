@@ -29,7 +29,7 @@ from apps.ingress.control_api import (
     shopify_ingest_origin,
 )
 from apps.ingress.models import IncomingSource
-from apps.ingress.native_setup import NATIVE_SETUP_PROVIDERS
+from apps.ingress.native_setup import GO_NATIVE_SETUP_PROVIDERS
 from apps.ingress.route_lifecycle import (
     IncomingRouteLifecycleCollectionView,
     IncomingRouteLifecycleDetailView,
@@ -109,7 +109,7 @@ class ProjectKeySourcesView(ProjectResourceMixin, IncomingSourcesView):
             raise PermissionDenied("Creating a default route also requires routes:write.")
         provider = request.data.get("provider")
         if not isinstance(provider, str) or provider not in (
-            {"custom", "shopify"} | set(NATIVE_SETUP_PROVIDERS)
+            {"custom", "shopify"} | set(GO_NATIVE_SETUP_PROVIDERS)
         ):
             raise ValidationError("Choose a supported Go ingress provider.")
         if not shopify_ingest_origin(resource_project(request, project_id)):
