@@ -158,7 +158,7 @@ def main():
         )
         call_command("migrate", interactive=False, verbosity=0)
         assert not plan(), "Pending migration remains"
-        print("PASS: 90 exact legacy/default/development and reconciliation migrations in one durable transaction")
+        print("PASS: 90 exact migration identities in one durable transaction")
 
 
 main()

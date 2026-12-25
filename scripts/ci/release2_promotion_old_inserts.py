@@ -34,7 +34,11 @@ def main():
 
     from apps.alerts.models import FailureAlertPreference, FailureAlertRateWindow
     from apps.controlplane.models import (
-        AccountMembership, BillingRecord, ControlToken, ProjectSubscription, UserMFA,
+        AccountMembership,
+        BillingRecord,
+        ControlToken,
+        ProjectSubscription,
+        UserMFA,
     )
     from apps.ingress.models import IncomingSource
     from apps.webhooks.models import Account, Endpoint, Project, UsageMonthly
