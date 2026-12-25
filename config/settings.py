@@ -365,6 +365,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         # The same plan/feature sets appear at several points in quote receipts.
         "BillingResourcePlanEnum": ["free", "flex", "team"],
+        "PaidSecurityPlanEnum": ["flex", "team"],
         "CommercialEnterpriseFeatureEnum": ["mtls", "saml_sso"],
         # Isolated Testing metadata protocols have a distinct local API enum.
         "SigningProtocolEnum": [

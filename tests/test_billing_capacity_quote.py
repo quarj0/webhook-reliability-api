@@ -157,6 +157,15 @@ class BillingCapacityQuoteTests(TestCase):
         self.assertEqual(team["mtls"]["standard_plan"], "team")
         self.assertEqual(team["saml_sso"]["standard_plan"], "team")
         self.assertTrue(team["saml_sso"]["standard_valid_until"])
+        sibling = Project.objects.create(account=self.project.account, name="Second", slug="second")
+        Project.objects.filter(pk=self.project.pk).update(is_active=False)
+        archived_backing = self.client.get(
+            _path(sibling, "commercial-entitlements/"), secure=True,
+        )
+        self.assertEqual(archived_backing.status_code, 200, archived_backing.data)
+        self.assertTrue(archived_backing.json()["security_entitlements"]["saml_sso"]["included"])
+        self.assertEqual(self.client.get(path, secure=True).status_code, 404)
+        Project.objects.filter(pk=self.project.pk).update(is_active=True)
         ProjectSubscription.objects.filter(pk=sub.pk).update(
             current_period_end=timezone.now() - timedelta(seconds=1),
         )

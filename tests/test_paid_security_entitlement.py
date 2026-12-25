@@ -91,8 +91,14 @@ def test_project_workspace_scope_transitions_rotate_and_unbounded_team_denied():
 
     epoch = bound().security_entitlement_epoch
     Project.objects.filter(pk=sub.project_id).update(is_active=False)
-    assert bound() is None
+    assert bound().security_entitlement_epoch == epoch
     Project.objects.filter(pk=sub.project_id).update(is_active=True)
+    assert bound().security_entitlement_epoch == epoch
+    foreign = Account.objects.create(name="Foreign", slug="paid-security-foreign")
+    Project.objects.filter(pk=sub.project_id).update(account=foreign)
+    assert bound() is None
+    assert paid_security_entitlement(foreign.pk, "mtls").pk == sub.pk
+    Project.objects.filter(pk=sub.project_id).update(account=account)
     project_epoch = bound().security_entitlement_epoch
     assert project_epoch != epoch
     Account.objects.filter(pk=account.pk).update(is_active=False)
