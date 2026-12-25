@@ -17,4 +17,4 @@
 
 - Candidate `continuity-draft-3` allows selecting any whole day of Custom retention from 7 through 90 at the included price; 90 stays the default. Above 90 only the existing 30-day increments through 360 days are quoted. This does not change live terms or retention.
 
-- Candidate `continuity-draft-4` preserves all prices, credit and capacity arithmetic from draft-3 and updates proposed packaging: mTLS Flex/Team/Custom; SAML SSO Team/Custom; MFA/Google sign-in all plans; white-label portal all paid plans; priority support and negotiated contractual SLA Custom. This is advisory packaging, not a live grant, payment authorization, or uptime guarantee.
+- Candidate `continuity-draft-5` preserves all prices, credit and capacity arithmetic from draft-3 and updates proposed packaging: mTLS Flex/Team/Custom; SAML SSO Team/Custom; MFA/Google sign-in all plans; white-label portal all paid plans; priority support Custom. Contractual SLA is planned internally, deliberately not included in the advertised catalog until production evidence supports an approved commitment. This is advisory packaging, not a live grant, payment authorization, or uptime guarantee.

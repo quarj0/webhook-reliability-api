@@ -6,7 +6,7 @@ Use integer cents and exact rational rates, never binary floats.
 
 from fractions import Fraction
 
-CATALOG_VERSION = "continuity-draft-4"
+CATALOG_VERSION = "continuity-draft-5"
 FREE_UNITS = 50_000
 TEAM_BASE_CENTS = 3_500
 TEAM_INCLUDED_UNITS = 250_000
@@ -160,7 +160,7 @@ def candidate_catalog() -> dict:
                 "saml_sso": name in ("team", "custom"),
                 "mfa": True,
                 "google_sign_in": True,
-                "custom_sla": name == "custom",
+                "custom_sla": False,  # Reserved until measured production SLA approval.
                 "priority_support": name == "custom",
                 "manual_replay": True,
                 "auto_replay": name != "free",

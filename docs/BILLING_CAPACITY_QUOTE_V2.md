@@ -26,7 +26,7 @@ cannot access these endpoints. Responses are private/no-store.
   standard fit in Free → Flex → Team policy order, and whether separate
   commercial review is required. A fit is not a purchase recommendation or
   a guarantee of capacity/runtime. The legacy `enterprise_features` input now
-  requests security features from the approved draft-4 packaging: mTLS fits
+  requests security features from the approved draft-5 packaging: mTLS fits
   Flex/Team; SAML SSO fits Team. `lowest_standard_resource_fit` ignores feature
   requirements; `standard_fit` requires both resource and feature fit. The
   catalog revision binds the proposed feature matrix. No preview grants access. This existing resource-fit route deliberately does not quote throughput,
@@ -97,7 +97,7 @@ cannot access these endpoints. Responses are private/no-store.
 
 A payable product needs independently approved catalog/version effective
 dates, finalized prices/currencies/FX/tax, consumption accounting and
-spending-cap locks, negotiated Enterprise capacity/SLA and versioned
+spending-cap locks, negotiated Enterprise capacity and any future separately approved SLA and versioned
 resource entitlements actually enforced by both Django and Go. Upgrades and
 downgrades need approved proration, effective dates, contractual retention,
 existing-purchase continuity and non-destructive over-cap behavior. Automatic
