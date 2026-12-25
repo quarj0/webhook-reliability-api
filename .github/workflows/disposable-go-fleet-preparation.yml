@@ -355,6 +355,7 @@ jobs:
           uv run pytest -q -rA --junitxml="$RUNNER_TEMP/dashboard-sync.xml" \
             tests/test_go_project_sync.py::test_django_configuration_controls_go_intake \
             tests/test_go_project_sync.py::test_source_scope_and_eligibility \
+            tests/test_go_project_sync.py::test_sync_rolls_back_when_digest_belongs_to_another_project \
             tests/test_go_project_sync.py::test_scoped_event_key_control_to_go_projection \
             tests/test_restricted_project_authentication.py::RestrictedProjectAuthenticationTests::test_route_scope_permissions_and_tenant_boundary \
             tests/test_backup_passkey_recovery.py::test_concurrent_passkey_assertion_is_single_use \
