@@ -139,10 +139,9 @@ export default async function DocsPage() {
                 Read the plain-English explanation →
               </Link>
             </p>
-          <details data-doc-guide="" className="rounded-xl border border-zinc-800/90 bg-[#111113]">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-zinc-100">Explore application event use cases</summary>
-            <div className="docs-guide-content border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
-              <section className="doc-section" id="event-use-cases">
+        </section>
+
+        <section className="doc-section docs-guide-content" id="event-use-cases">
             <SectionHead
               kicker="APPLICATION EVENTS"
               title="Use Hookstride for events across your systems"
@@ -197,13 +196,8 @@ export default async function DocsPage() {
               handles signed delivery and retries; receiving applications verify
               signatures and safely handle repeated deliveries.
             </p>
-          </section>
-            </div>
-          </details>
-          <details data-doc-guide="" className="rounded-xl border border-zinc-800/90 bg-[#111113]">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-zinc-100">Send your first signed webhook</summary>
-            <div className="docs-guide-content border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
-              <section className="doc-section" id="quickstart">
+        </section>
+        <section className="doc-section docs-guide-content" id="quickstart">
             <SectionHead kicker="GET STARTED" title="Send your first signed webhook">
               The core flow for sending your first signed webhook. You own the
               receiver and its business logic.
@@ -270,9 +264,6 @@ export default async function DocsPage() {
                 uses this destination’s signing secret.
               </p>
             </div>
-          </section>
-            </div>
-          </details>
         </section>
 
           <section className="space-y-4 scroll-mt-24" id="cli-console">
@@ -358,26 +349,26 @@ export default async function DocsPage() {
             {languageSdkExamples.map(({ id, name, runtime, code }) => {
               const setup = languageSdkSetup[id];
               return (
-                <details className="rounded-xl border border-zinc-800/90 bg-[#111113]" key={id} id={`sdk-${id}`}>
-                  <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-zinc-100"><span>{name}</span> <span className="ml-2 font-mono text-[11px] text-zinc-500">{runtime}</span></summary>
+                <article className="docs-sdk-card min-w-0 rounded-xl border border-zinc-800/90 bg-[#111113] scroll-mt-24" key={id} id={`sdk-${id}`}>
+                  <h3 className="px-4 py-3 text-sm font-semibold text-zinc-100"><span>{name}</span> <span className="ml-2 font-mono text-[11px] font-normal text-zinc-500">{runtime}</span></h3>
                   <div className="space-y-3 border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
                   <p className="text-xs text-zinc-400">{setup.note}</p>
                   {setup.commands.map(([label, command], index) => {
                     const target = id === "go" ? "sdk-install-go" : `sdk-install-${id}-${index}`;
                     return (
                       <div key={label}>
-                        <h3 className="guide-subheading">
+                        <h4 className="guide-subheading">
                           {label}{" "}
                           <SdkCopyButton target={target} label={`Copy ${name} ${label.toLowerCase()} command`} />
-                        </h3>
+                        </h4>
                         <CodeBlock id={target}>{command}</CodeBlock>
                       </div>
                     );
                   })}
-                  <h3 className="guide-subheading">
+                  <h4 className="guide-subheading">
                     Send an event{" "}
                     <SdkCopyButton target={`sdk-example-${id}`} label={`Copy ${name} example`} />
-                  </h3>
+                  </h4>
                   <CodeBlock id={`sdk-example-${id}`}>{code}</CodeBlock>
                   <p>
                     <Link className="guide-link" href={`https://github.com/quarj0/hookstride-sdks/tree/main/sdk/${id}`}>
@@ -391,7 +382,7 @@ export default async function DocsPage() {
                     </>}
                   </p>
                   </div>
-                </details>
+                </article>
               );
             })}
             </div>
@@ -432,13 +423,12 @@ export default async function DocsPage() {
               </tbody>
             </table>
           </div>
-          <details data-doc-guide="" className="rounded-xl border border-zinc-800/90 bg-[#111113]">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-zinc-100">Provider connection credentials</summary>
-            <div className="docs-guide-content border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
-              <section className="doc-section" id="provider-credentials">
+        </section>
+
+        <section className="doc-section docs-guide-content" id="provider-credentials">
             <SectionHead
               kicker="CREDENTIALS & PROVIDERS"
-              title="Which keys go where?"
+              title="Provider connection credentials"
             >
               Do not mix API authentication keys, provider webhook verification
               secrets, and Hookstride&apos;s own keys. Here is where each value
@@ -613,16 +603,11 @@ export default async function DocsPage() {
                 the outgoing API.
               </p>
             </div>
-          </section>
-            </div>
-          </details>
-          <details data-doc-guide="" className="rounded-xl border border-zinc-800/90 bg-[#111113]">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-zinc-100">Incoming routing and payload transformations</summary>
-            <div className="docs-guide-content border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
-              <section className="doc-section" id="inbound-routing">
+        </section>
+        <section className="doc-section docs-guide-content" id="inbound-routing">
             <SectionHead
               kicker="INBOUND GATEWAY"
-              title="One URL. Multiple destinations."
+              title="Incoming routing & payload transformations"
             >
               Receive signed events from external services and route them to the
               right application.
@@ -744,9 +729,6 @@ export default async function DocsPage() {
                 <Link className="guide-link" href="/integrations#routing-title">Integration overview →</Link>
               </p>
             </div>
-          </section>
-            </div>
-          </details>
         </section>
 
         {/* Security & Retries */}
@@ -777,10 +759,9 @@ export default async function DocsPage() {
               </div>
             </div>
           </div>
-          <details data-doc-guide="" className="rounded-xl border border-zinc-800/90 bg-[#111113]">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-zinc-100">Send events and fan-out</summary>
-            <div className="docs-guide-content border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
-              <section className="doc-section" id="send-events">
+        </section>
+
+        <section className="doc-section docs-guide-content" id="send-events">
             <SectionHead
               kicker="SENDING"
               title="Send an event from your backend"
@@ -912,13 +893,8 @@ export default async function DocsPage() {
               a temporary network failure while calling Hookstride can be
               retried safely.
             </p>
-          </section>
-            </div>
-          </details>
-          <details data-doc-guide="" className="rounded-xl border border-zinc-800/90 bg-[#111113]">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-zinc-100">Receive and verify webhooks</summary>
-            <div className="docs-guide-content border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
-              <section className="doc-section" id="receive-webhooks">
+        </section>
+        <section className="doc-section docs-guide-content" id="receive-webhooks">
             <SectionHead
               kicker="RECEIVING"
               title="Build the destination that gets the webhook"
@@ -959,9 +935,9 @@ export default async function DocsPage() {
               <CodeBlock id="guide-receive-fastapi">
                 {productionExample("guide-receive-fastapi", baseUrl)}
               </CodeBlock>
-            <details className="guide-framework" id="django-receiver-example">
-              <summary>Django / Python receiver example</summary>
-            <h3 className="guide-subheading">
+            <article className="guide-framework min-w-0" id="django-receiver-example">
+              <h3 className="framework-heading">Django / Python receiver example</h3>
+            <h4 className="guide-subheading">
               1. Django model: durable, duplicate-safe receipt{" "}
               <button
                 type="button"
@@ -969,11 +945,11 @@ export default async function DocsPage() {
                 data-copy-target="guide-receive-django-model"
                 aria-label="Copy Django receipt model"
               ><DocsCopyGlyph /></button>
-            </h3>
+            </h4>
             <CodeBlock id="guide-receive-django-model">
               {productionExample("guide-receive-django-model", baseUrl)}
             </CodeBlock>
-            <h3 className="guide-subheading">
+            <h4 className="guide-subheading">
               2. Django view: verify before accepting{" "}
               <button
                 type="button"
@@ -981,11 +957,11 @@ export default async function DocsPage() {
                 data-copy-target="guide-receive-django-view"
                 aria-label="Copy Django receiver view"
               ><DocsCopyGlyph /></button>
-            </h3>
+            </h4>
             <CodeBlock id="guide-receive-django-view">
               {productionExample("guide-receive-django-view", baseUrl)}
             </CodeBlock>
-            <h3 className="guide-subheading">
+            <h4 className="guide-subheading">
               3. Django URL{" "}
               <button
                 type="button"
@@ -993,7 +969,7 @@ export default async function DocsPage() {
                 data-copy-target="guide-receive-django-url"
                 aria-label="Copy Django receiver URL"
               ><DocsCopyGlyph /></button>
-            </h3>
+            </h4>
             <CodeBlock id="guide-receive-django-url">
               {productionExample("guide-receive-django-url", baseUrl)}
             </CodeBlock>
@@ -1005,9 +981,9 @@ export default async function DocsPage() {
               unprocessed receipts, and return HTTP 5xx when you cannot safely
               persist the event.
             </p>
-            </details>
-            <details className="guide-framework">
-              <summary>Express / Node.js receiver example</summary>
+            </article>
+            <article className="guide-framework min-w-0">
+              <h3 className="framework-heading">Express / Node.js receiver example</h3>
               <p>
                 Verify the raw body and signature before processing. Add a
                 durable receipt store for production.
@@ -1021,9 +997,9 @@ export default async function DocsPage() {
               <CodeBlock id="guide-receive-express">
                 {productionExample("guide-receive-express", baseUrl)}
               </CodeBlock>
-            </details>
-            <details className="guide-framework">
-              <summary>Laravel / PHP receiver example</summary>
+            </article>
+            <article className="guide-framework min-w-0">
+              <h3 className="framework-heading">Laravel / PHP receiver example</h3>
               <p>
                 Validate the timestamp, raw body and HMAC using the destination
                 signing secret.
@@ -1037,14 +1013,9 @@ export default async function DocsPage() {
               <CodeBlock id="guide-receive-laravel">
                 {productionExample("guide-receive-laravel", baseUrl)}
               </CodeBlock>
-            </details>
-          </section>
-            </div>
-          </details>
-          <details data-doc-guide="" className="rounded-xl border border-zinc-800/90 bg-[#111113]">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-zinc-100">Delivery recovery and diagnostics</summary>
-            <div className="docs-guide-content border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
-              <section className="doc-section" id="delivery-recovery">
+            </article>
+        </section>
+        <section className="doc-section docs-guide-content" id="delivery-recovery">
             <SectionHead kicker="OPERATIONS" title="Recover and troubleshoot deliveries">
               Know what was accepted, what reached your receiver, and what to do next.
             </SectionHead>
@@ -1111,9 +1082,6 @@ export default async function DocsPage() {
               attempt history is subject to retention; record important business
               identifiers in your own application.
             </p>
-          </section>
-            </div>
-          </details>
         </section>
 
 

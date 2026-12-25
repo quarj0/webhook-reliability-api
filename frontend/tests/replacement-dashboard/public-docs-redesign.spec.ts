@@ -85,11 +85,15 @@ test("source docs navigation and reference facets preserve endpoint deep links",
   await page.goto("/docs", { waitUntil: "domcontentloaded" });
   await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", "dark");
   const primary = await page.locator("main > section[id]").evaluateAll(nodes => nodes.map(node => node.id));
-  expect(primary).toEqual(["overview", "interactive-workbench", "concepts", "cli-console", "language-sdks", "authentication", "webhook-security", "credit-metering", "reference", "errors"]);
+  expect(primary).toEqual(["overview", "interactive-workbench", "concepts", "event-use-cases", "quickstart", "cli-console", "language-sdks", "authentication", "provider-credentials", "inbound-routing", "webhook-security", "send-events", "receive-webhooks", "delivery-recovery", "credit-metering", "reference", "errors"]);
   await expect(page.locator("#concepts h3").filter({ hasText: /^(Your backend|Hookstride|Receiver)$/ })).toHaveCount(3);
-  await expect(page.locator("#language-sdks details")).toHaveCount(8);
+  await expect(page.locator("#language-sdks .docs-sdk-card")).toHaveCount(8);
   await expect(page.locator("#api-key-scopes tbody tr")).toHaveCount(13);
-  await expect(page.locator("details[data-doc-guide][open]")).toHaveCount(0);
+  await expect(page.locator("main details:not([data-endpoint-card])")).toHaveCount(0);
+  const guides = page.getByRole("navigation", { name: "Documentation sections" });
+  await expect(guides.getByRole("link", { name: "Authentication & API key scopes", exact: true })).toHaveAttribute("href", "/docs#authentication");
+  await expect(guides.getByRole("link", { name: "Authentication", exact: true })).toHaveCount(0);
+  await expect(guides.getByRole("link", { name: "API key scopes", exact: true })).toHaveCount(0);
 
   const hero = page.locator("#overview");
   await expect(hero.getByRole("heading", { level: 1 })).toContainText("Accounted for.");
@@ -178,5 +182,35 @@ test("credit guide distinguishes current admission from prospective metering and
     await expect(guide.locator("#credit-hold-overflow")).toContainText("Retry-After: 60");
     await expect(guide).toContainText("201");
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(322);
+  }
+});
+
+test("all documentation guide content is readable without expanding in both system themes", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    for (const width of [1366, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/docs#payload-transformation");
+      await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", theme);
+      for (const id of ["event-use-cases", "quickstart", "provider-credentials", "inbound-routing", "send-events", "receive-webhooks", "delivery-recovery"]) {
+        await expect(page.locator("#" + id).getByRole("heading", { level: 2 })).toBeVisible();
+      }
+      for (const id of ["guide-quickstart-curl", "guide-send-python", "guide-receive-django-view", "guide-receive-express", "guide-receive-laravel", "sdk-example-go", "payload-transformation"]) {
+        await expect(page.locator("#" + id)).toBeVisible();
+      }
+      await expect(page.locator("#payload-transformation")).toBeInViewport();
+      await expect(page.locator("main details:not([data-endpoint-card])")).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 2);
+      if (width === 320) await page.getByRole("button", { name: "Open documentation menu" }).click();
+      const nav = page.getByRole("navigation", { name: "Documentation sections" });
+      await nav.getByRole("link", { name: "Authentication & API key scopes" }).click();
+      await expect(page).toHaveURL(/#authentication$/);
+      await expect(page.getByRole("heading", { name: "Authentication & API key scopes" })).toBeInViewport();
+      await page.goto("/docs#api-key-scopes");
+      await expect(page.locator("#api-key-scopes")).toBeInViewport();
+      await page.goto("/docs#django-receiver-example");
+      await expect(page.locator("#django-receiver-example")).toBeInViewport();
+    }
   }
 });
