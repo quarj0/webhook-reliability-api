@@ -1674,3 +1674,58 @@
   .docs-app.docs-redesign .nav-endpoint { color: #52616a; }
   .docs-app.docs-redesign .nav-endpoint:hover { color: #172532; background: #e8e5e1; }
 }
+
+/* Copy controls occupy their own narrow column inside each code surface.
+ * The code remains horizontally scrollable at narrow widths, independently
+ * from the fixed control; icons never obscure the first or longest line. */
+.docs-app.docs-redesign .docs-copy-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px;
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--code);
+}
+.docs-app.docs-redesign .docs-copy-box-guide {
+  margin: 13px 0 20px;
+}
+.docs-app.docs-redesign .docs-copy-box > pre {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: .5rem 0 0 .5rem;
+}
+.docs-app.docs-redesign .docs-copy-box > .docs-copy-inside {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  margin: 6px 6px 6px 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--blue);
+}
+.docs-app.docs-redesign .docs-copy-box > .docs-copy-inside:hover:not(:disabled) {
+  border-color: var(--blue);
+  background: var(--paper);
+}
+.docs-app.docs-redesign .docs-copy-box-json {
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  background: var(--panel);
+}
+.docs-app.docs-redesign .docs-copy-box-snippet {
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+}
+.docs-app.docs-redesign .docs-copy-box-workbench {
+  border: 0;
+  border-radius: 0 0 .75rem .75rem;
+}
+.docs-app.docs-redesign .docs-copy-box-signature {
+  background: var(--panel);
+}

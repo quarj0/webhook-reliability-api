@@ -277,19 +277,18 @@ res.raise_for_status()`,
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                disabled={!canCopyRequest}
+            </div>
+            <div className="docs-copy-box docs-copy-box-workbench">
+              <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-zinc-300" tabIndex={0} aria-label="Code example">
+                <code>{snippets[lang]}</code>
+              </pre>
+              <button type="button" disabled={!canCopyRequest}
                 onClick={() => { if (canCopyRequest) void copySnippet(snippets[lang]); }}
-                className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-300 hover:bg-zinc-800 cursor-pointer"
-              >
-                {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                {copied ? "Copied" : "Copy"}
+                aria-label={copied ? "Copied" : "Copy"} title={copied ? "Copied" : "Copy code"}
+                className="mini-copy docs-copy-icon docs-copy-inside disabled:opacity-50 disabled:cursor-not-allowed">
+                {copied ? <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
               </button>
             </div>
-            <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-zinc-300" tabIndex={0} aria-label="Code example">
-              <code>{snippets[lang]}</code>
-            </pre>
           </div>
         </div>
       )}
@@ -355,8 +354,14 @@ res.raise_for_status()`,
                 <div className="mb-1 font-mono text-[10px] uppercase text-zinc-500">
                   Expected signature header
                 </div>
-                <div className="break-all rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 font-mono text-xs text-emerald-300">
-                  {computedSig || "Calculating…"}
+                <div className="docs-copy-box docs-copy-box-signature rounded-lg border border-emerald-500/30 bg-emerald-500/10">
+                  <div className="break-all p-3 font-mono text-xs text-emerald-300">{computedSig || "Calculating…"}</div>
+                  <button type="button" disabled={!/^v1=[0-9a-f]{64}$/.test(computedSig)}
+                    onClick={() => void copySnippet(computedSig)}
+                    aria-label={copied ? "Copied signature" : "Copy signature"} title={copied ? "Copied signature" : "Copy signature"}
+                    className="mini-copy docs-copy-icon docs-copy-inside disabled:opacity-50 disabled:cursor-not-allowed">
+                    {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+                  </button>
                 </div>
               </div>
               <label className="block space-y-1">
@@ -369,15 +374,7 @@ res.raise_for_status()`,
                 className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">Verify sample signature</button>
               <p role="status" className="text-xs text-zinc-300">{result}</p>
             </div>
-            <button
-              type="button"
-              disabled={!/^v1=[0-9a-f]{64}$/.test(computedSig)}
-              onClick={() => void copySnippet(computedSig)}
-              className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-200 hover:bg-zinc-800 cursor-pointer"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              Copy signature
-            </button>
+
           </div>
         </div>
       )}
