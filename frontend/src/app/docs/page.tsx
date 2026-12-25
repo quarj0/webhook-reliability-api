@@ -256,15 +256,15 @@ export default async function DocsPage() {
 
           <section className="space-y-4 scroll-mt-24" id="cli-console">
             <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">CLI &amp; interactive console</h2>
-            <p className="text-xs leading-relaxed text-zinc-400">The published CLI 1.0.0 uses legacy v1 endpoints. For compatibility, installation, credentials, command reference and troubleshooting, <Link href="/docs/cli" className="guide-link">read the dedicated CLI documentation →</Link>.</p>
+            <p className="text-xs leading-relaxed text-zinc-400">Manage projects, inspect deliveries and automate tasks from your terminal. For installation, credentials, command reference and compatibility, <Link href="/docs/cli" className="guide-link">read the dedicated CLI documentation →</Link>.</p>
             <div className="overflow-hidden rounded-xl border border-zinc-800 bg-[#111113]">
-              <div className="border-b border-zinc-800 bg-[#0c0c0e] px-4 py-2 font-mono text-[11px] text-zinc-400">Install from PyPI &amp; authenticate with a Control token</div>
+              <div className="border-b border-zinc-800 bg-[#0c0c0e] px-4 py-2 font-mono text-[11px] text-zinc-400">API v2 CLI · authenticate with a Control token</div>
               <div className="space-y-3 p-4">
               <h3 className="guide-subheading">
                 Install
               </h3>
               <CodeBlock id="guide-cli-install" copyLabel="Copy CLI install command">
-                {"uv tool install hookstride-cli"}
+                {'uv tool install "hookstride-cli>=2.0.0"'}
               </CodeBlock>
               <h3 className="guide-subheading">
                 CLI: run a command
@@ -298,15 +298,14 @@ export default async function DocsPage() {
                 not a webhook API key. The CLI defaults to production;{" "}
                 <code>--env dev</code> selects development. The console
                 prompt shows <code>[production]</code> or{" "}
-                <code>[production:project-id]</code>. Install from PyPI using
-                the command above.
+                <code>[production:project-id]</code>. Use CLI 2.0.0 or newer for API v2. The version requirement prevents installing the legacy v1 client.
               </p>
               </div>
             </div>
           </section>
           <section className="space-y-4 scroll-mt-24" id="language-sdks" aria-labelledby="language-sdks-heading">
             <h2 id="language-sdks-heading" className="text-2xl font-semibold tracking-tight text-zinc-100">Language SDKs</h2>
-            <p className="text-xs leading-relaxed text-zinc-400">The current public SDK source and published Go package use legacy v1 intake. The v2 distribution is awaiting release. <Link href="/docs/sdks" className="guide-link">Read the dedicated SDK documentation →</Link> for all eight languages, sending, signature verification and release compatibility.</p>
+            <p className="text-xs leading-relaxed text-zinc-400">Use the language-specific installation and compatibility instructions for your application. <Link href="/docs/sdks" className="guide-link">Read the dedicated SDK documentation →</Link> for all eight languages, sending, signature verification and release compatibility.</p>
             <p className="text-xs text-zinc-400">Clone <code className="font-mono text-zinc-200">quarj0/hookstride-sdks</code> once for source-installed SDKs.</p>
             <h3 className="guide-subheading">
               Get the SDK source
@@ -781,7 +780,7 @@ export default async function DocsPage() {
                 Each recipient gets an independently retried event and consumes
                 one event from the existing allowance under existing event-based terms.
                 Invalid destinations reject the request. When the allowance is
-                exhausted, a commissioned credit-hold runtime can accept the
+                exhausted, the credit-hold contract allows the
                 whole eligible batch as a durable hold; otherwise the request
                 is rejected. See <a className="guide-link" href="#credit-metering">credit metering and continuity</a>.
               </p>
@@ -982,13 +981,11 @@ export default async function DocsPage() {
 
         <section id="credit-metering" className="space-y-4 scroll-mt-24">
           <SectionHead kicker="BILLING &amp; DELIVERY" title="Credit metering &amp; delivery continuity">
-            Keep accepted delivery work separate from billing exhaustion. The new
-            payload-credit model is planned; existing purchased event-based terms
-            remain unchanged until the applicable revised plan is commissioned.
+            Keep accepted delivery work separate from billing exhaustion. Payload-based credit terms apply to the relevant plans; existing purchases retain their agreed metering terms.
           </SectionHead>
           <div className="info-card">
-            <h3>Planned payload-credit calculation</h3>
-            <p>Under the new metering terms, each accepted uncompressed payload is
+            <h3>Payload-credit calculation</h3>
+            <p>Under payload-based credit terms, each accepted uncompressed payload is
               charged at one credit per started 64 KiB, minimum one, up to 256 KiB
               (four credits). Lossless storage compression does not reduce the
               billed byte length. Larger payloads are not accepted.</p>
@@ -1006,7 +1003,7 @@ export default async function DocsPage() {
             <ul>
               <li>Outbound fan-out: charge per accepted destination. A 100 KiB
                 payload delivered to three destinations uses six credits under
-                the new metering terms.</li>
+                payload-based credit terms.</li>
               <li>Inbound: charge once per distinct accepted notification,
                 regardless of matching destinations.</li>
               <li>Manual replay is a new admission. Automatic retries, same-ID
@@ -1020,8 +1017,7 @@ export default async function DocsPage() {
           <div className="info-card">
             <h3>Exhaustion and durable held events</h3>
             <p>Already-funded deliveries continue according to their normal
-              delivery and safety policies even when credits run out. A
-              commissioned Go Production deployment may accept eligible new
+              delivery and safety policies even when credits run out. The v2 API can hold eligible new
               events into a bounded hold for up to 24 hours. New outbound single
               and fan-out callers must opt in to the additive held receipt by
               sending <code>X-Hookstride-Accept-Held-Events: 1</code>.
@@ -1052,7 +1048,7 @@ export default async function DocsPage() {
               notification. A later top-up cannot revive or replay the expired
               event; a new application event/key is required if resubmission is
               appropriate. The event detail/list and statistics expose hold
-              status and expiry. Availability depends on runtime commissioning.</p>
+              status and expiry.</p>
             <p>If a safe hold cannot be made, the service rejects the request.
               A full hold buffer returns HTTP 429 with <code>Retry-After: 60</code>
               and the code below. No event was accepted or charged.</p>
@@ -1067,8 +1063,7 @@ Content-Type: application/json
             <ul>
               <li><strong>201:</strong> new funded admission, status pending; not
                 proof of receiver delivery.</li>
-              <li><strong>202:</strong> eligible held admission in a commissioned
-                deployment, with expiry; do not submit a second event.</li>
+              <li><strong>202:</strong> eligible held admission, with expiry; do not submit a second event.</li>
               <li><strong>200:</strong> an identical scoped idempotent submission
                 returns the original receipt; no new charge.</li>
               <li><strong>409:</strong> a conflicting idempotency key. Retry the

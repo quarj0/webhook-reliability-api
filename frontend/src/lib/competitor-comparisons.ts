@@ -1,7 +1,7 @@
 const capabilities = [
   [
     "Sending and receiving",
-    "Send signed app events through a project API. Catalog of 100+ native incoming sources plus custom HMAC; verification and routing depend on project availability.",
+    "Send signed app events through a project API. Catalog of 100+ incoming source catalog plus custom HMAC verification and routing.",
   ],
   [
     "Routing and fan-out",
@@ -21,7 +21,7 @@ const capabilities = [
   ],
   [
     "Replay and polling",
-    "Manual replay of eligible retained events; automatic recovery and polling streams where enabled or provisioned.",
+    "Manual replay of eligible retained events; automatic recovery on paid plans and scoped polling streams.",
   ],
   [
     "Delivery logs and alerts",
@@ -29,11 +29,11 @@ const capabilities = [
   ],
   [
     "Local development",
-    "CLI to send events, inspect deliveries, and forward webhooks to localhost.",
+    "CLI to send events, manage projects and inspect deliveries.",
   ],
   [
     "Pricing model",
-    "Free to start (50,000 events/month), prepaid Flex credits, and prepaid Team plans. No postpaid overages.",
+    "Free includes 50,000 credits/month; Flex starts at $5 prepaid, Team at $35, and Custom at $100 per month. No surprise postpaid overages.",
   ],
 ] as const;
 
@@ -47,7 +47,7 @@ export const unifiedComparisonMatrix = [
   },
   {
     capability: "Native source verification",
-    hookstride: "100+ source catalog + custom HMAC; availability varies",
+    hookstride: "100+ source catalog + custom HMAC",
     svix: "Ingest source verification",
     hookdeck: "Source verification rules",
     hook0: "Custom ingestion endpoints",
@@ -61,14 +61,14 @@ export const unifiedComparisonMatrix = [
   },
   {
     capability: "Recovery & replay",
-    hookstride: "Eligible retries, manual replay and Auto-Replay where enabled",
+    hookstride: "Eligible retries, manual replay and Auto-Replay on paid plans",
     svix: "Exponential backoff & bulk recovery",
     hookdeck: "Configurable retries & request replay",
     hook0: "Automatic retries & manual replay",
   },
   {
     capability: "Pull / polling streams",
-    hookstride: "Cursor-based polling where provisioned",
+    hookstride: "Scoped cursor-based polling",
     svix: "Stream product",
     hookdeck: "Push connections",
     hook0: "Push delivery",
@@ -82,7 +82,7 @@ export const unifiedComparisonMatrix = [
   },
   {
     capability: "Pricing model",
-    hookstride: "Free + prepaid Flex / Team (no overages)",
+    hookstride: "Free + prepaid Flex / Team / Custom (no surprise postpaid overages)",
     svix: "Tiered monthly base + metered usage",
     hookdeck: "Tiered monthly base + usage",
     hook0: "Open-source / hosted plans",

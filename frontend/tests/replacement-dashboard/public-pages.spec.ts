@@ -42,8 +42,8 @@ test("source homepage direct navigation and docs remain reachable", async ({ pag
   await expect(page.getByRole("heading",{level:1})).toContainText("for both directions");
   const footer=page.getByRole("navigation",{name:"Footer navigation"});
   await expect(footer.getByRole("link",{name:"Security model",exact:true})).toHaveCount(0);
-  await expect(footer.getByRole("link",{name:"Tools",exact:true})).toHaveAttribute("href","/tools");
-  await expect(footer.getByRole("link",{name:"Privacy",exact:true})).toHaveAttribute("href","/privacy");
+  await expect(footer.getByRole("link",{name:"Developer tools",exact:true})).toHaveAttribute("href","/tools");
+  await expect(footer.getByRole("link",{name:"Privacy Policy",exact:true})).toHaveAttribute("href","/privacy");
   const flow=page.locator("#lifecycle");
   await expect(flow.getByRole("button",{name:/Accepted/})).toBeVisible();
   await flow.getByRole("button",{name:/Retrying/}).click();
@@ -148,4 +148,33 @@ test("system-only appearance and notice have truthful copy and non-overlapping c
   }
   await page.goto("/cookies");
   await expect(page.getByText(/does not save a separate theme preference/i)).toBeVisible();
+});
+
+test("shared public and documentation footers expose working destinations, without overflow", async ({ page, request }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  const targets = new Set<string>();
+  for (const [width,theme] of [[320,"light"],[390,"dark"],[1366,"light"],[1366,"dark"]] as const) {
+    await page.emulateMedia({colorScheme:theme});
+    await page.setViewportSize({width,height:800});
+    for (const path of ["/","/docs/cli","/pricing","/support"]) {
+      await page.goto(path);
+      const footer = page.getByRole("navigation",{name:"Footer navigation"});
+      await expect(footer).toBeVisible();
+      for (const title of ["Product","Tools & references","Learn","Resources","Legal & compliance"]) {
+        await expect(footer.getByRole("heading",{name:title,exact:true})).toBeVisible();
+      }
+      const links = await footer.getByRole("link").evaluateAll(nodes=>nodes.map(node=>node.getAttribute("href") ?? ""));
+      for (const href of links) if (href.startsWith("/")) targets.add(href);
+      await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2);
+    }
+  }
+  for (const href of targets) {
+    const response = await request.get(href);
+    expect(response.ok(),href).toBeTruthy();
+    if (href.includes("#")) {
+      const [route,anchor] = href.split("#");
+      await page.goto(route);
+      await expect(page.locator("#"+anchor),href).toHaveCount(1);
+    }
+  }
 });

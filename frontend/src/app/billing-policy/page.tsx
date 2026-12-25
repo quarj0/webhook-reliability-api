@@ -42,7 +42,7 @@ export default function BillingPolicyPage() {
             base allowance and graduated marginal bands above that threshold.
           </li>
           <li>
-            <strong>Custom:</strong> negotiated monthly credit allowances with configurable project counts,
+            <strong>Custom:</strong> agreed monthly credit allowances with configurable project counts,
             retention windows, and delivery rate ceilings.
           </li>
         </ul>
@@ -51,7 +51,7 @@ export default function BillingPolicyPage() {
           <Link href="/pricing" className="underline">
             Pricing
           </Link>{" "}
-          for current plan offers, credit bands, and features. Your workspace entitlement determines which offers are available. The pricing calculator provides advisory estimates; confirm the current terms at checkout before purchasing. Any applicable
+          for current plan offers, credit bands, and features. Your workspace entitlement determines which offers are available. Calculator totals are estimates. Checkout shows the final price, currency, applicable taxes and purchase terms. Any applicable
           taxes, processor charges, or price changes are shown before payment
           where required. Future offer changes do not alter the terms of completed purchases.
         </p>
@@ -80,6 +80,7 @@ export default function BillingPolicyPage() {
           automatic attempts, and a price change requires new consent. Mobile
           money and non-reusable cards require manual renewal.
         </p>
+        <p>Custom allowances, renewal and expiry follow the applicable order and confirmed payment terms.</p>
         <p>
           A pending checkout is not a successful payment. Payment success or
           failure is determined from verified processor information. If the
@@ -106,8 +107,8 @@ export default function BillingPolicyPage() {
         </p>
         <p>
           When credits are exhausted, already-funded deliveries continue.
-          Where credit buffering is supported, eligible new events can be held for up to <strong>24 hours</strong>{" "}
-          (<code>202</code> held) and resume once credits are topped up; expired
+          Under credit-buffering terms, eligible new events can be held for up to <strong>24 hours</strong>{" "}
+          (<code>202</code> held) and can be released when sufficient credits become available before expiry. A held receipt is not a delivery confirmation; expired
           holds are neither delivered nor charged. Overflow beyond buffer
           capacity returns a retryable response rather than billing surprise
           postpaid overages.
@@ -125,7 +126,7 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="Notification allowances and prepaid credits">
         <p>
-          Where enabled, operational alerts have separate notification
+          Operational alerts have separate notification
           allowances and limits. Extra notification credits are a distinct,
           one-time prepaid purchase shared within the purchasing workspace.
           They do not increase credit intake limits, renew a Team period, or
@@ -135,12 +136,14 @@ export default function BillingPolicyPage() {
           currency before payment.
         </p>
         <p>
-          Notification availability and supported channels depend on deployment
-          and project settings. Delivery to a customer-selected channel is not
+          Notification channels follow the applicable plan and project settings. Delivery to a customer-selected channel is not
           guaranteed. Credits are added only after verified payment. Refunds or
           reversals may adjust the remaining balance; contact support for
           unused-purchase eligibility and reconciliation.
         </p>
+      </LegalSection>
+      <LegalSection title="Customer-owned portal domains">
+        <p>Portal domain registration and renewal remain the customer's responsibility. Paid portal hosting charges, when applicable, are disclosed before purchase and are distinct from event credits.</p>
       </LegalSection>
       <LegalSection title="5. Payment processing">
         <p>
@@ -191,6 +194,9 @@ export default function BillingPolicyPage() {
             previously settled chargeback.
           </li>
         </ul>
+        <p>
+          Custom purchase refund and cancellation terms follow the applicable written order, without limiting mandatory legal rights.
+        </p>
         <p>
           Notification credit refund requests are reviewed by support based on
           applicable purchase terms, usage, and mandatory legal rights. The
@@ -264,7 +270,7 @@ export default function BillingPolicyPage() {
           applicable law.
         </p>
         <p>
-          Team periods expire unless renewed by a new verified purchase. Flex
+          Team and Custom access expires according to the paid period or applicable order unless renewed by a verified purchase. Flex
           credits remain available while the relevant eligible account and Flex
           plan remain active, subject to lawful suspension, closure, disputes,
           and any specific written contract. Account deletion is not a

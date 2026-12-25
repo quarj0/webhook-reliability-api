@@ -36,7 +36,7 @@ const PACKETS: PacketSpec[] = [
   {
     id: "evt_103",
     source: "shopify",
-    sourceLabel: "Shopify (where enabled)",
+    sourceLabel: "Shopify",
     label: "orders/paid",
     receiver: "discord",
     receiverLabel: "Discord ops",

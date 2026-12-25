@@ -23,7 +23,7 @@ const CHANNELS = [
   {
     code: "02",
     title: "Accounts & billing",
-    copy: "Workspace access, Flex credits, Team renewals, and MFA recovery requests.",
+    copy: "Workspace access, prepaid credits, Team renewals, Custom configurations, invoices and account recovery.",
     href: "#send-message",
     cta: "Open support form →",
   },
@@ -42,6 +42,8 @@ const RESOURCES = [
   { href: "/tools", label: "HMAC verifier & backoff calculator" },
   { href: "/docs#receive-webhooks", label: "Build a webhook receiver" },
   { href: "/docs#provider-credentials", label: "Where API keys belong" },
+  { href: "/docs/cli", label: "CLI & console" },
+  { href: "/docs/sdks", label: "Language SDKs" },
   { href: "/terms", label: "Terms of Service" },
   { href: "/billing-policy", label: "Billing & refunds" },
   { href: "/security-policy", label: "Report a vulnerability" },
@@ -66,7 +68,7 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
                 <span className="text-orange-400">Escalate with context.</span>
               </h1>
               <p className="max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
-                Get help with webhook delivery incidents, account access, billing, and security. Include the details that help us investigate.
+                Get help with webhook delivery incidents, account access, billing, and security. Ask the support assistant for diagnostics or submit a ticket; our team can follow up with the relevant details.
               </p>
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <a
@@ -160,7 +162,7 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
                 {supportEmail ? (
                   <>
                     <p className="mt-2 text-sm text-zinc-400">
-                      Prefer email? Reach the support mailbox directly.
+                      Use the form to receive a trackable support ticket and a verification link. For general enquiries, contact our support mailbox.
                     </p>
                     <a
                       href={"mailto:" + supportEmail}

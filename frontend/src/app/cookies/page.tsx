@@ -14,7 +14,7 @@ export default function CookiesPage() {
   return (
     <LegalShell
       title="Cookie and Storage Policy"
-      lastUpdated="3 December 2026"
+      lastUpdated="25 December 2026"
       intro="Why we use browser storage, and the controls available to you."
     >
       <p>
@@ -46,6 +46,7 @@ export default function CookiesPage() {
         the billing interface can refresh verified payment information. It is
         not proof of payment and does not authorize a new charge.
       </p>
+      <p>Support chat uses temporary session storage to resume the conversation in the current browser session and preserve safe retry information for a pending handoff. This storage is used for support operation, not advertising or payment authorization; clearing it may interrupt conversation continuity.</p>
       <LegalSection title="3. Third-party services">
         <p>
           If you choose a separate sign-in or checkout provider, that provider
@@ -55,7 +56,7 @@ export default function CookiesPage() {
       </LegalSection>
       <LegalSection title="4. Optional analytics and advertising">
         <p>
-          The reviewed Hookstride frontend does not intentionally set
+          Hookstride does not intentionally set
           advertising or cross-site behavioral tracking cookies. If
           non-essential storage requiring consent is introduced, we will provide
           a genuine choice before setting it where required by law. The current

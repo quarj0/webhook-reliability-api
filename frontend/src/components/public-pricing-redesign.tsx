@@ -185,10 +185,6 @@ export default function HookstridePricingPage() {
             50,000 free credits every month, prepaid Flex packs that carry
             forward, graduated Team capacity, or Custom plans from $100/mo.
           </p>
-          <p className="text-xs leading-relaxed text-zinc-400">
-            Planned pricing and features; advisory quotes only. Workspace billing
-            confirms the current offers, availability and purchase terms.
-          </p>
         </section>
 
         {/* Shared subgrid rows align the price, feature group, capacity and CTA across each responsive row. */}
@@ -243,7 +239,7 @@ export default function HookstridePricingPage() {
                 </ul>
                 {tier.id === "flex" && (
                   <p className="text-xs leading-relaxed text-zinc-400">
-                    Optional customer-owned portal subdomain hosting: proposed $5/year.
+                    Optional customer-owned portal subdomain hosting: $5/year.
                   </p>
                 )}
               </div>
@@ -284,7 +280,7 @@ export default function HookstridePricingPage() {
                   Monthly Credit &amp; Capacity Estimator
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Advisory estimates using marginal Team bands and Custom
+                  Estimate costs using marginal Team bands and Custom
                   configuration rules.
                 </p>
               </div>

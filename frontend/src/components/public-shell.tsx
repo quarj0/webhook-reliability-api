@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { CookieNotice } from "@/components/cookie-notice";
 import { StatusAnnouncement } from "@/components/status-announcement";
+import { PublicFooter } from "@/components/public-footer";
 
 const publicNavigation = [
   ["/how-it-works", "How it works"],
@@ -82,43 +83,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
 
       <div className="flex-1">{children}</div>
 
-      <footer className="border-t border-zinc-800/80 bg-[#09090b]">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-6 py-6 text-xs text-zinc-500 sm:flex-row sm:items-center">
-          <p>Hookstride — Bidirectional webhook delivery &amp; replay.</p>
-          <nav
-            aria-label="Footer navigation"
-            className="flex flex-wrap items-center gap-5"
-          >
-
-            <Link href="/tools" className="hover:text-zinc-200 transition-colors">
-              Tools
-            </Link>
-            <Link href="/support" className="hover:text-zinc-200 transition-colors">
-              Support
-            </Link>
-            <a
-              href="https://discord.gg/G9TPsSbcrf"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-zinc-200 transition-colors"
-            >
-              Discord
-            </a>
-            <a
-              href="https://status.hookstride.com/"
-              className="hover:text-zinc-200 transition-colors"
-            >
-              Status
-            </a>
-            <Link href="/terms" className="hover:text-zinc-200 transition-colors">
-              Terms
-            </Link>
-            <Link href="/privacy" className="hover:text-zinc-200 transition-colors">
-              Privacy
-            </Link>
-          </nav>
-        </div>
-      </footer>
+      <PublicFooter />
 
       <CookieNotice />
     </div>

@@ -31,7 +31,7 @@ test("source pricing design retains the capacity estimator and remains responsiv
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1367);
 });
 
-test("source tier matrix and estimator present advisory USD previews", async ({ page }) => {
+test("source tier matrix and estimator show plan pricing without development notices", async ({ page }) => {
   await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
   let catalogRequests=0;
   await page.route("**/api/public-billing-catalog",route=>{catalogRequests++;return route.fulfill({status:503,json:{detail:"Unavailable"}});});
@@ -43,7 +43,7 @@ test("source tier matrix and estimator present advisory USD previews", async ({ 
   await expect(main.getByText("From $100",{exact:true}).first()).toBeVisible();
   await expect(main.getByText("25,000 credits / pack",{exact:true}).first()).toBeVisible();
   await expect(main.getByText("250,000 credits / 30 days",{exact:true}).first()).toBeVisible();
-  await expect(main.getByText(/advisory quotes/i).first()).toBeVisible();
+  await expect(main.getByText(/planned pricing|advisory quotes|current offers and available features/i)).toHaveCount(0);
   expect(catalogRequests).toBe(0);
 });
 
