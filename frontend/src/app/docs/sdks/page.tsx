@@ -39,8 +39,8 @@ export default function SdkDocsPage() {
       <ClientGuideSection id="compatibility" title="Release & compatibility">
         <div className="info-card">
           <h3>Current distribution</h3>
-          <p>The public SDK source revision documented here and the released Go module v0.1.0 use legacy v1 intake. The v2 transport and registry release candidates are awaiting review and publication. They are not yet installable as stable v2 SDK packages.</p>
-          <p>Use an existing release only with an environment that still accepts its API version. For a v2-only environment, integrate using the <Link href="/docs/reference#endpoint-post-api-v2-events" className="guide-link">v2 event API</Link> instead until the new SDKs are released. Changing a base origin does not change a client's compiled API path.</p>
+          <p>The source revision documented here and Go module v0.1.0 target API v1. Select a client release compatible with the API version of your environment.</p>
+          <p>Use an existing release only with an environment that still accepts its API version. For a v2-only environment, integrate using the <Link href="/docs/reference#endpoint-post-api-v2-events" className="guide-link">v2 event API</Link> instead. Changing a base origin does not change a client's compiled API path.</p>
         </div>
         <div className="error-table-wrap">
           <table className="error-table">
@@ -109,14 +109,14 @@ export default function SdkDocsPage() {
 
       <ClientGuideSection id="troubleshooting" title="Troubleshooting and migration">
         <div className="error-table-wrap"><table className="error-table"><thead><tr><th scope="col">Symptom</th><th scope="col">What to check</th></tr></thead><tbody>
-          <tr><td>Package not found</td><td>Use the source recipe for packages not yet published to a registry; the published Go module uses its tagged import.</td></tr>
+          <tr><td>Package not found</td><td>Use the source installation recipe or the tagged Go module as applicable.</td></tr>
           <tr><td>401 / 403</td><td>Check credential type, project ownership, endpoint key scope and environment.</td></tr>
-          <tr><td>404 after a version change</td><td>Legacy SDKs use v1. For v2-only deployments, use the canonical HTTP API until the v2 SDK release is available.</td></tr>
+          <tr><td>404 after a version change</td><td>Legacy SDKs use v1. For v2-only deployments, use the canonical HTTP API or a compatible v2 SDK release.</td></tr>
           <tr><td>409 conflict</td><td>The same idempotency key was reused with different event data. Recover the original submission or create a new key only for a new logical event.</td></tr>
           <tr><td>429 or 503</td><td>Respect the server’s retry advice, back off and preserve your original idempotency key. If the SDK does not expose Retry-After, consult your transport or use the HTTP API for negotiated v2 behavior.</td></tr>
           <tr><td>Receiver rejects signature</td><td>Check the untouched body, single headers, destination signing secret and timestamp freshness. Confirm the delivery format matches the helper.</td></tr>
         </tbody></table></div>
-        <p>For v2 now, follow the <Link href="/docs#quickstart" className="guide-link">HTTP quickstart</Link> and <Link href="/docs/reference" className="guide-link">API reference</Link>. For support, share the event ID, HTTP status, timestamps and SDK release, but keep credentials and customer payloads private. <Link href="/support" className="guide-link">Contact support →</Link></p>
+        <p>For the HTTP API, follow the <Link href="/docs#quickstart" className="guide-link">HTTP quickstart</Link> and <Link href="/docs/reference" className="guide-link">API reference</Link>. For support, share the event ID, HTTP status, timestamps and SDK release, but keep credentials and customer payloads private. <Link href="/support" className="guide-link">Contact support →</Link></p>
       </ClientGuideSection>
     </DocsClientPage>
   );

@@ -18,7 +18,7 @@ export default function PrivacyPage() {
   return (
     <LegalShell
       title="Privacy Policy"
-      lastUpdated="3 December 2026"
+      lastUpdated="25 December 2026"
       intro="How we handle account information, usage records and personal data associated with webhook delivery."
     >
       <p>
@@ -66,6 +66,16 @@ export default function PrivacyPage() {
             webhook settings, and optional notification channel configuration.
           </li>
           <li>
+            <strong>Portal configuration:</strong> customer-provided brand names,
+            logos, accent colors and customer-owned hostnames, together with
+            ownership-verification and operational DNS/TLS records, when a
+            customer configures its portal.
+          </li>
+          <li>
+            <strong>Support:</strong> conversation messages, account or project
+            identifiers and diagnostic information supplied to resolve a request.
+          </li>
+          <li>
             <strong>Customer event content:</strong> event types, IDs, payloads,
             delivery timestamps, destination responses (which may contain short
             response previews), retry outcomes and inbound provider
@@ -96,6 +106,7 @@ export default function PrivacyPage() {
         </p>
       </LegalSection>
       <LegalSection title="3. Sources of information">
+        <p>When automated support generates or summarizes a response, selected support messages and reference material may be processed by a configured inference provider. Do not enter passwords, one-time codes, API keys, signing secrets or live event payloads into support chat. Authorized staff may review information needed to handle a support request.</p>
         <p>
           We receive information directly when you sign up, configure a project,
           submit a webhook, pay, or contact support; from authorized workspace
@@ -200,15 +211,15 @@ export default function PrivacyPage() {
       </LegalSection>
       <LegalSection title="9. Retention and deletion">
         <p>
-          <strong>Webhook event history:</strong> retention depends on the
-          active plan and deployment. Where plan-specific pruning is enabled,
-          the configured defaults are 7 days on Free, 30 days on Flex and
-          90 days on Team. Otherwise the configured deployment-wide retention
-          window applies. Scheduled pruning removes eligible records based on
-          the active workspace entitlement and completion time. These windows
-          are configurable, not exact deletion deadlines.
-          Pending and in-flight events may be retained while processing,
-          investigation or recovery remains necessary.
+          <strong>Webhook event history:</strong> retention follows the applicable
+          plan and purchase terms. Standard history windows are 7 days on Free,
+          30 days on Flex and 90 days on Team. Custom offers configurable
+          retention of 7–90 days, with extensions through 360 days under its
+          order. Shorter agreed retention and existing purchase terms continue
+          to apply. Scheduled pruning removes eligible terminal records; these
+          windows are not exact physical deletion deadlines. Pending and
+          in-flight events may be retained while processing, investigation or
+          recovery remains necessary.
         </p>
         <p>
           <strong>Incoming gateway:</strong> inbound payload records are
@@ -226,7 +237,7 @@ export default function PrivacyPage() {
           schedules that may differ from webhook history. Where immediate
           deletion cannot be completed in backups or protected records, access
           is restricted and deletion follows the applicable lifecycle.
-          Where account deletion is enabled, confirmed requests initiate a
+          Confirmed account deletion requests initiate a
           deletion process that revokes access and removes eligible personal
           and workspace data. Shared workspaces and records required for
           accounting, disputes, fraud prevention or legal obligations may be
@@ -245,10 +256,10 @@ export default function PrivacyPage() {
           authenticate and secure logins, and local browser storage to remember
           cookie notice acknowledgement. The website follows your device’s
           appearance setting rather than storing a separate theme preference.
-          Temporary session storage also supports checkout return handling.
+          Temporary session storage also supports checkout return handling and support conversation continuity.
           We do not currently set
           first-party advertising or cross-site behavioral tracking cookies as
-          part of the reviewed frontend. See the{" "}
+          part of this website. See the{" "}
           <Link href="/cookies" className="underline">
             Cookie and Storage Policy
           </Link>{" "}

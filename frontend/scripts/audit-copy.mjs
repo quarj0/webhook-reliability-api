@@ -92,7 +92,19 @@ if (/(?:\b(?:GHS|USD|EUR)\s*\d|\$\s*\d|\b(?:1,000|10,000|25,000|50,000|100,000|2
   failures.push("Billing policy duplicates a catalog price or event allowance.");
 }
 expectIncludes("src/app/data-processing/page.tsx", "7 days on Free, 30 days on Flex and 90 days on Team");
-expectIncludes("src/app/privacy/page.tsx", "Where account deletion is enabled");
+expectIncludes("src/app/privacy/page.tsx", "Confirmed account deletion requests initiate a deletion process");
+expectIncludes("src/app/privacy/page.tsx", "revokes access and removes eligible personal and workspace data");
+expectIncludes("src/app/privacy/page.tsx", "7–90 days");
+expectIncludes("src/app/terms/page.tsx", "Existing purchases retain their agreed metering, price and allowance window");
+expectIncludes("src/app/billing-policy/page.tsx", "A held receipt is not a delivery confirmation");
+expectIncludes("src/app/cookies/page.tsx", "pending handoff");
+expectIncludes("src/app/subprocessors/page.tsx", "Automated support inference");
+for (const path of ["src/components/public-home-redesign.tsx", "src/components/public-pricing-redesign.tsx", "src/components/pricing-plans.tsx", "src/components/pricing-workbench.tsx", "src/components/public-comparison-matrix.tsx"]) {
+  const copy = readFileSync(join(root, path), "utf8").replace(/\s+/g, " ");
+  if (/planned (?:pricing|features|Flex packs|packages)|advisory quotes only|current offers and available features are confirmed/i.test(copy)) {
+    failures.push(path + ": development-status pricing copy");
+  }
+}
 expectIncludes("src/app/cookies/page.tsx", "Temporary browser session storage");
 expectIncludes("src/app/subprocessors/page.tsx", "Slack or custom webhook receivers");
 expectIncludes("src/app/acceptable-use/page.tsx", "Prohibited content and activities");

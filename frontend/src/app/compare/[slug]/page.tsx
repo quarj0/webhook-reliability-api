@@ -66,8 +66,8 @@ export default async function Page({ params }: Props) {
         </div>
         <p>
           See{" "}
-          <Link href="/#pricing">Hookstride&apos;s live pricing catalog</Link>{" "}
-          for the current Free, Flex and Team allowances and prices. Check the
+          <Link href="/#pricing">Hookstride&apos;s pricing catalog</Link>{" "}
+          for the Free, Flex, Team and Custom allowances and prices. Check the
           competitor&apos;s own pricing for current terms.
         </p>
       </section>

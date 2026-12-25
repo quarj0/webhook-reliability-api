@@ -31,7 +31,7 @@ const PILLARS = [
   {
     tag: "INBOUND",
     title: "Verified fan-out",
-    copy: "Authenticate supported provider webhooks, including Shopify where enabled, and custom HMAC senders before routing.",
+    copy: "Authenticate supported provider webhooks, including Shopify, and custom HMAC senders before routing.",
   },
   {
     tag: "RECOVERY",
@@ -183,11 +183,11 @@ const CREDENTIAL_ROWS = [
 const FAQ_ITEMS = [
   {
     q: "What does each plan include?",
-    a: "Free, 30-day prepaid Team, and prepaid Flex have different workspace allowances and retention. Team and Flex support extra projects and invitations; unused active Flex credits carry forward. See Pricing for list prices and the signed-in workspace checkout for confirmed current offers in GHS.",
+    a: "Free includes 50,000 monthly credits. Flex starts at $5 prepaid with unused active credits carrying forward; Team starts at $35 for 250,000 credits per 30-day period, and Custom starts at $100 with configurable capacity and retention. View Pricing for plan details.",
   },
   {
     q: "What can Hookstride do?",
-    a: "Hookstride handles bidirectional webhook delivery: signed outbound events with retries, searchable logs, idempotency, and replay, plus inbound verification and routing for Stripe, Paystack, GitHub, Shopify (where enabled in Connections), and compatible Custom HMAC senders.",
+    a: "Hookstride handles bidirectional webhook delivery: signed outbound events with retries, searchable logs, idempotency, and replay, plus inbound verification and routing for Stripe, Paystack, GitHub, Shopify, and compatible Custom HMAC senders.",
   },
   {
     q: "Can Hookstride deliver notification events from a chat app?",

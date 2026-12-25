@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import {
-  CAPABILITY_FLAGS,
   FLEX_PACKS,
   type PlanId,
 } from "@/lib/billing-catalog";
@@ -82,12 +81,6 @@ export function PricingPlans() {
             postpaid overages.
           </p>
         </div>
-
-        {CAPABILITY_FLAGS.checkoutUsesAuthorizedCatalogOnly && (
-          <p className="pricing-catalog-note">
-            Planned pricing and features. Workspace billing confirms current offers, availability and purchase terms.
-          </p>
-        )}
 
         <section
           id={PLAN_COMPARISON_ID}

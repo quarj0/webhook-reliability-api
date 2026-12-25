@@ -3,7 +3,6 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  CAPABILITY_FLAGS,
   FLEX_PACKS,
   PAYLOAD_CREDIT_BANDS,
   estimateCustomMonthlyUsd,
@@ -175,12 +174,6 @@ export function PricingWorkbench() {
 
   return (
     <div className="space-y-16">
-      {CAPABILITY_FLAGS.checkoutUsesAuthorizedCatalogOnly && (
-        <div className="rounded-xl border border-orange-500/30 bg-orange-500/10 px-4 py-3 text-xs text-orange-200">
-          Planned pricing (advisory estimates). Workspace billing confirms
-          current offers, availability and purchase terms.
-        </div>
-      )}
 
       {/* 4 Plan Cards */}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -330,7 +323,7 @@ export function PricingWorkbench() {
           </div>
           <div className="rounded-xl border border-orange-500/40 bg-orange-500/10 px-4 py-3 text-right">
             <div className="font-mono text-[10px] uppercase text-orange-300">
-              Advisory estimate
+              Estimated total
             </div>
             <div className="text-2xl font-bold text-zinc-50">
               {teamQuote.requiresSales
@@ -495,7 +488,7 @@ export function PricingWorkbench() {
           Cumulative feature matrix
         </div>
         <h2 className="text-2xl font-semibold text-zinc-50">
-          Release-target capabilities by tier
+          Capabilities by tier
         </h2>
         <div className="overflow-x-auto rounded-2xl border border-zinc-800">
           <table className="w-full text-left text-xs sm:text-sm">

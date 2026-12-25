@@ -449,7 +449,7 @@ export async function ReferenceContent({
         </div>
         <p className="muted-caption">
           HTTP 201 means a new funded event was accepted; HTTP 200 can return an existing idempotent receipt.
-          HTTP 202 with <code>held_for_credits</code> is a negotiated success in a commissioned Go deployment,
+          HTTP 202 with <code>held_for_credits</code> is a negotiated success for eligible held events,
           not an error or confirmation of delivery. Legacy Django intake may return 402 with <code>EVENT_CREDITS_EXHAUSTED</code>; the Go v2 intake quota contract uses retryable 429.
           {" "}<Link href="/docs#credit-metering" className="guide-link">Credit metering &amp; delivery continuity →</Link>
         </p>

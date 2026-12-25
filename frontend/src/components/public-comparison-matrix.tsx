@@ -7,7 +7,7 @@ import { Check, Minus, X } from "lucide-react";
 import { PublicShell } from "@/components/public-shell";
 import { FLEX_PACKS } from "@/lib/billing-catalog";
 
-type CellKind = "supported" | "planned" | "not_offered" | "neutral" | "verify";
+type CellKind = "supported" | "plan" | "not_offered" | "neutral" | "verify";
 
 interface ComparisonCell {
   kind: CellKind;
@@ -32,7 +32,7 @@ const MATRIX: ComparisonRow[] = [
     capability: "Inbound + Outbound in one layer",
     hookstride: {
       kind: "supported",
-      note: "100+ source catalog + fan-out; enabled sources vary",
+      note: "100+ source catalog + fan-out",
     },
     svix: {
       kind: "neutral",
@@ -46,7 +46,7 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "Free monthly allowance",
     hookstride: {
-      kind: "planned",
+      kind: "plan",
       note: "50,000 credits / mo (1 credit per 64 KiB uncompressed, max 256 KiB)",
     },
     svix: {
@@ -61,7 +61,7 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "Prepaid / zero-overage billing",
     hookstride: {
-      kind: "planned",
+      kind: "plan",
       note: `Flex packs (${flexSummary}); Team $35/mo (250k + bands); Custom from $100/mo; 24h buffer`,
     },
     svix: {
@@ -74,10 +74,10 @@ const MATRIX: ComparisonRow[] = [
     },
   },
   {
-    capability: "CLI & local forwarding",
+    capability: "CLI & developer workflow",
     hookstride: {
-      kind: "planned",
-      note: "CLI with JSON output and local forwarding (after release verification)",
+      kind: "plan",
+      note: "CLI with JSON output, project management and delivery inspection",
     },
     svix: { kind: "neutral", note: "Svix CLI for sending; Play for testing" },
     hookdeck: { kind: "supported", note: "CLI forwards events to localhost" },
@@ -100,7 +100,7 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "Portal branding & custom domains",
     hookstride: {
-      kind: "planned",
+      kind: "plan",
       note: "White-label on Flex+; optional $5/yr hosting on Flex; one customer-owned portal subdomain on Team+",
     },
     svix: {
@@ -115,7 +115,7 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "SAML SSO & mTLS",
     hookstride: {
-      kind: "planned",
+      kind: "plan",
       note: "Inbound/outbound mTLS on Flex+; SAML SSO with domain discovery on Team+",
     },
     svix: {
@@ -133,7 +133,7 @@ function MatrixCell({ kind, note }: ComparisonCell) {
   const styles =
     kind === "supported"
       ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-      : kind === "planned"
+      : kind === "plan"
         ? "border-orange-500/30 bg-orange-500/10 text-orange-300"
         : kind === "not_offered"
         ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
@@ -144,8 +144,8 @@ function MatrixCell({ kind, note }: ComparisonCell) {
   const label =
     kind === "supported"
       ? "Included"
-      : kind === "planned"
-        ? "Planned"
+      : kind === "plan"
+        ? "Plan details"
         : kind === "not_offered"
         ? "Not offered"
         : kind === "verify"
@@ -154,16 +154,16 @@ function MatrixCell({ kind, note }: ComparisonCell) {
 
   return (
     <div className="space-y-1">
-      <span
+      {kind !== "plan" && <span
         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${styles}`}
       >
         {kind === "supported" && <Check className="h-3 w-3" />}
         {kind === "not_offered" && <X className="h-3 w-3" />}
-        {(kind === "neutral" || kind === "verify" || kind === "planned") && (
+        {(kind === "neutral" || kind === "verify") && (
           <Minus className="h-3 w-3" />
         )}
         {label}
-      </span>
+      </span>}
       <p className="text-xs text-zinc-300">{note}</p>
     </div>
   );
@@ -202,8 +202,7 @@ export function PublicComparisonMatrix() {
             HookStride vs. Svix vs. Hookdeck
           </h1>
           <p className="text-sm leading-relaxed text-zinc-400">
-            Compare product models and pricing. Hookstride figures describe planned packages;
-            confirm current availability and purchase terms in workspace billing.
+            Compare webhook infrastructure, pricing models and developer workflows. Billing units and service boundaries differ by provider.
           </p>
         </section>
 

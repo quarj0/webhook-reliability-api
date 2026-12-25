@@ -13,7 +13,7 @@ export function AcquisitionHome() {
             <h2>See what happened to every retained event.</h2>
             <p>
               Inspect delivery attempts, diagnose failures, and choose between
-              automatic recovery where enabled and manual replay.
+              manual replay and paid-plan automatic recovery.
             </p>
           </div>
           <div className="intro-cards">
@@ -67,7 +67,7 @@ export function AcquisitionHome() {
             <h2>How Hookstride compares.</h2>
             <p>
               Evaluate bidirectional webhook routing, automatic recovery,
-              polling streams where provisioned, and prepaid pricing against Svix, Hookdeck, and
+              scoped polling streams, and prepaid pricing against Svix, Hookdeck, and
               Hook0.
             </p>
           </div>

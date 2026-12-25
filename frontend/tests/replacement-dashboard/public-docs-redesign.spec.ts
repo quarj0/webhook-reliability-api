@@ -166,7 +166,7 @@ test("dark docs match the supplied canvas, chip, and workbench geometry at scree
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
 });
 
-test("credit guide distinguishes current admission from prospective metering and negotiated holds", async ({ page }) => {
+test("credit guide preserves purchased terms and negotiated holds", async ({ page }) => {
   await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
   for (const theme of ["light","dark"] as const) {
     await page.emulateMedia({colorScheme:theme});
@@ -174,7 +174,7 @@ test("credit guide distinguishes current admission from prospective metering and
     await page.goto("/docs#credit-metering");
     const guide = page.locator("#credit-metering");
     await expect(guide.getByRole("heading",{name:"Credit metering & delivery continuity"})).toBeVisible();
-    await expect(guide).toContainText("payload-credit model is planned");
+    await expect(guide).toContainText("existing purchases retain their agreed metering terms");
     await expect(guide.locator("#credit-hold-send-curl")).toContainText("X-Hookstride-Accept-Held-Events: 1");
     await expect(guide.locator("#credit-hold-receipt")).toContainText("held_for_credits");
     await expect(guide.locator("#credit-hold-receipt")).toContainText("credit_hold_expires_at");
@@ -304,10 +304,10 @@ test("CLI has dedicated documentation, accurate release boundaries, and reusable
   await guides.getByRole("link", { name: "CLI & console", exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/cli$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hookstride CLI & interactive console");
-  await expect(page.locator("#compatibility")).toContainText("legacy v1");
-  await expect(page.locator("#compatibility")).toContainText("v2-compatible update is not yet published");
-  await expect(page.locator("#send")).toContainText("64 KiB");
-  await expect(page.locator("#send")).toContainText("does not have an exposed idempotency-key option");
+  await expect(page.locator("#compatibility")).toContainText("CLI 2.0.0");
+  await expect(page.locator("#compatibility")).toContainText("Version 1.0.0 targets API v1");
+  await expect(page.locator("#send")).toContainText("256 KiB");
+  await expect(page.locator("#send")).toContainText("idempotency-key");
   await expect(page.locator("#cli-auth-bash")).toContainText("HOOKSTRIDE_CONTROL_TOKEN");
   await expect(page.locator("#cli-send-event")).toContainText("--wait --timeout 120");
   const nav = page.getByRole("navigation", { name: "On this page" });
@@ -334,8 +334,8 @@ test("SDK docs cover eight languages with setup, send, verify, and tests in narr
     await expect(page).toHaveURL(/\/docs\/sdks$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hookstride SDKs");
     await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", theme);
-    await expect(page.locator("#compatibility")).toContainText("legacy v1");
-    await expect(page.locator("#compatibility")).toContainText("not yet installable as stable v2 SDK packages");
+    await expect(page.locator("#compatibility")).toContainText("target API v1");
+    await expect(page.locator("#compatibility")).toContainText("Select a client release compatible with the API version");
     await expect(page.locator("#sdk-doc-source-clone")).toContainText("f469bf011418baf9665dbe0c3ae3a23089ad5999");
     for (const id of languageIds) {
       const section = page.locator("#sdk-" + id);

@@ -26,7 +26,7 @@ function CodeExample({ text }: { text: string }) {
 const INLINE =
   /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]{1,100}\]\([^)\n]{1,400}\)|\*[^*\n]+\*)/g;
 const PUBLIC_PATHS = [
-  "/docs", "/docs/reference", "/support", "/how-it-works", "/pricing",
+  "/docs", "/docs/reference", "/docs/cli", "/docs/sdks", "/support", "/how-it-works", "/pricing",
   "/integrations", "/billing-policy", "/security-policy", "/privacy",
   "/terms", "/acceptable-use", "/cookies", "/data-processing", "/subprocessors",
 ] as const;

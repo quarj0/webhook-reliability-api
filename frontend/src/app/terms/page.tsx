@@ -37,7 +37,7 @@ export default function TermsPage() {
   return (
     <LegalShell
       title="Terms of Service"
-      lastUpdated="3 December 2026"
+      lastUpdated="25 December 2026"
       intro="The agreement for using Hookstride's developer platform and event-delivery infrastructure."
     >
       <div className="lg:grid lg:grid-cols-[210px_minmax(0,1fr)] lg:gap-8">
@@ -70,7 +70,7 @@ export default function TermsPage() {
         <div className="space-y-8 [&_h2]:scroll-mt-24">
       <p className="rounded-xl border border-zinc-800/80 bg-[#111114]/70 p-4 text-sm leading-relaxed text-zinc-300">
         These Terms of Service ("Terms") govern access to Hookstride's website,
-        dashboard, APIs, incoming webhook gateway (where enabled), and related
+        dashboard, APIs, incoming webhook gateway, and related
         services ("Services"). They apply to the individual or organization
         using the Services ("you" or "Customer"). By registering, accepting an
         invitation, purchasing a plan, or using the Services, you agree to these
@@ -190,20 +190,23 @@ export default function TermsPage() {
       </LegalSection>
       <LegalSection id="s7" title="7. Plans, payment and usage measurement">
         <p>
-          Free, Team, and Flex offerings are subject to the prices, quotas, and
-          features shown at checkout. Team is a prepaid 30-day access period
-          with a fixed allowance for each paid period; Flex uses prepaid event
-          credits. Existing purchases retain their agreed allowance window.
-          Optional operational alerts and prepaid notification credits, where
-          enabled, are separate from event allowances and require opt-in for
-          paid usage. Team automatic renewal is optional, requires explicit consent
-          and an eligible reusable card, and can be cancelled in Billing.
-          Workspace allowances are shared across projects. New outbound
-          events and manual replays consume one unit; outbound fan-out consumes
-          one unit per destination. A distinct accepted incoming notification
-          consumes one unit regardless of routing matches. Automatic retries
-          and idempotent duplicates do not consume additional units. See the
-          Billing and Refund Policy for exhaustion and mixed-plan rules.
+          Free, Flex, Team, and Custom offerings are subject to the price,
+          quota, features and terms of the applicable purchase. Flex uses prepaid
+          credits; Team provides a fixed 30-day paid-period allowance with
+          graduated capacity pricing; Custom provides agreed monthly allowances
+          and configurable resource limits. Existing purchases retain their agreed
+          metering, price and allowance window. Paid operational notification credits
+          are separate from event allowances and require opt-in. Team automatic
+          renewal is optional, requires explicit consent and an eligible reusable
+          card, and can be cancelled in Billing. Workspace allowances are shared
+          across projects. Under payload-based credit terms, accepted payloads
+          consume one credit per started 64 KiB of uncompressed data (minimum one
+          credit, maximum 256 KiB per payload); outbound fan-out is metered per
+          accepted destination and a distinct inbound notification is metered once
+          regardless of routing matches. Manual replays follow ordinary admission
+          metering; automatic retries, automatic recovery replays and valid
+          idempotent duplicates consume no additional credits. See the Billing and
+          Refund Policy for exhaustion, legacy and mixed-plan rules.
         </p>
         <p>
           Paystack or another supported checkout processor handles payment

@@ -272,7 +272,7 @@ export default function HookstrideHomePage() {
               From accepted event to recovered delivery.
             </h2>
             <p className="text-sm text-zinc-400">
-              Explore event intake, automatic retries and replay, including the planned credit metering and buffering rules.
+              Explore event intake, automatic retries and replay, including credit metering and delivery continuity.
             </p>
           </div>
 
@@ -333,7 +333,7 @@ export default function HookstrideHomePage() {
             {
               icon: RotateCcw,
               title: "Built-In Resilience & Replay",
-              desc: "Automatic retries, 24-hour credit hold buffers, retained failures, and recovery replay where supported.",
+              desc: "Automatic retries, 24-hour credit hold buffers, retained failures, and paid-plan recovery replay.",
             },
             {
               icon: Terminal,
@@ -375,8 +375,8 @@ export default function HookstrideHomePage() {
                 No postpaid overage surprises.
               </h2>
               <p className="text-xs text-zinc-400">
-                Planned Flex packs: {flexSummary} · 1 credit per started 64 KiB
-                uncompressed (max 256 KiB). Current offers and available features are confirmed in workspace billing.
+                Flex packs: {flexSummary} · 1 credit per started 64 KiB
+                uncompressed (max 256 KiB).
               </p>
             </div>
             <Link

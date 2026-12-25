@@ -21,17 +21,17 @@ export default function CliDocsPage() {
     <DocsClientPage topic={topic} title="Hookstride CLI & interactive console" description="Manage webhook infrastructure from your terminal. Inspect deliveries, provision resources, send test events and automate supported tasks with the same account and project boundaries as the dashboard.">
       <ClientGuideSection id="compatibility" title="Release & compatibility">
         <div className="info-card">
-          <h3>Published CLI: 1.0.0</h3>
-          <p>The published <a className="guide-link" href="https://pypi.org/project/hookstride-cli/1.0.0/">CLI 1.0.0</a> uses the legacy v1 management and delivery APIs. Its v2-compatible update is not yet published. Use the commands below only with an environment that still supports this release. For v2 integrations, use the <Link className="guide-link" href="/docs/reference">HTTP API reference</Link> and verify the selected environment before sending.</p>
+          <h3>CLI 2.0.0 · API v2</h3>
+          <p>This guide targets CLI 2.0.0, which uses API v2 for delivery and management. Version 1.0.0 targets API v1. Check the <a className="guide-link" href="https://pypi.org/project/hookstride-cli/">package release history</a> and use the version that matches your environment. The <Link className="guide-link" href="/docs/reference">HTTP API reference</Link> documents direct v2 integrations.</p>
         </div>
-        <p>These examples describe the published client, not a promise that every backend capability or plan is available. Run <code>hookstride --version</code> to check your installed release.</p>
+        <p>Run <code>hookstride --version</code> to check your installed release.</p>
       </ClientGuideSection>
       <ClientGuideSection id="install" title="Installation">
-        <p>Python 3.11 or newer is required. Install the isolated CLI application with uv or pipx, rather than adding it to your service’s runtime dependencies.</p>
+        <p>Python 3.11 or newer is required. Install the v2 release with uv or pipx, rather than adding it to your service’s runtime dependencies. The version requirement prevents accidentally installing a v1 client.</p>
         <h3 className="guide-subheading">Install with uv</h3>
-        <CodeBlock id="cli-uv-install" copyLabel="Copy uv installation">{"uv tool install hookstride-cli\nhookstride --version\nhookstride status"}</CodeBlock>
+        <CodeBlock id="cli-uv-install" copyLabel="Copy uv installation">{"uv tool install \"hookstride-cli>=2.0.0\"\nhookstride --version\nhookstride status"}</CodeBlock>
         <h3 className="guide-subheading">Alternative: pipx</h3>
-        <CodeBlock id="cli-pipx-install" copyLabel="Copy pipx installation">{"pipx install hookstride-cli\nhookstride --version"}</CodeBlock>
+        <CodeBlock id="cli-pipx-install" copyLabel="Copy pipx installation">{"pipx install \"hookstride-cli>=2.0.0\"\nhookstride --version"}</CodeBlock>
         <h3 className="guide-subheading">Manage an installed release</h3>
         <CodeBlock id="cli-upgrade" copyLabel="Copy uv upgrade command">{"uv tool upgrade hookstride-cli"}</CodeBlock>
         <p>For a pipx installation, use <code>pipx upgrade hookstride-cli</code>. To remove it, use <code>uv tool uninstall hookstride-cli</code> or <code>pipx uninstall hookstride-cli</code>. Review release notes before upgrading production automation.</p>
@@ -65,9 +65,9 @@ export default function CliDocsPage() {
       <ClientGuideSection id="send" title="Send and inspect an event">
         <p><strong>Live delivery:</strong> <code>events send</code> transmits a real webhook to your selected active destination. Select a disposable receiver first, and supply a project delivery key at the hidden prompt or through the environment-specific secret variable (<code>HOOKSTRIDE_DEV_API_KEY</code> or <code>HOOKSTRIDE_PRODUCTION_API_KEY</code>).</p>
         <CodeBlock id="cli-send-json" copyLabel="Copy sample payload">{JSON.stringify({order_id:"12345", status:"paid"}, null, 2)}</CodeBlock>
-        <p>Save the JSON as <code>order.json</code>. The 1.0.0 CLI accepts an object file up to 64 KiB; the v2 HTTP API has a different per-payload limit. A custom event type is optional; the default is <code>webhook.test</code>.</p>
-        <CodeBlock id="cli-send-event" copyLabel="Copy send and inspect commands">{"hookstride --env production events send DESTINATION_UUID --type order.paid --payload-file order.json --wait --timeout 120\nhookstride --env production events show EVENT_UUID\nhookstride --env production events list --status failed"}</CodeBlock>
-        <p>Without <code>--wait</code>, acceptance is not delivery. With <code>--wait</code>, the CLI polls until delivered, failed, or the configured timeout (5–600 seconds). A timeout is not cancellation, and an uncertain v1 CLI send does not have an exposed idempotency-key option. If an event ID is returned, inspect it first; do not blindly submit a second event. For idempotent v2 sends use the <Link href="/docs/reference#endpoint-post-api-v2-events" className="guide-link">Send an event API</Link> with a stable key.</p>
+        <p>Save the JSON as <code>order.json</code>. The v2 CLI accepts a JSON object file up to 256 KiB. A custom event type is optional; the default is <code>webhook.test</code>.</p>
+        <CodeBlock id="cli-send-event" copyLabel="Copy send and inspect commands">{"hookstride --env production events send DESTINATION_UUID --type order.paid --payload-file order.json --idempotency-key order-12345-paid --wait --timeout 120\nhookstride --env production events show EVENT_UUID\nhookstride --env production events list --status failed"}</CodeBlock>
+        <p>Without <code>--wait</code>, acceptance is not delivery. With <code>--wait</code>, the CLI polls until delivered, failed, or the configured timeout (5–600 seconds). A timeout is not cancellation. HTTP 202 held receipts keep the original event ID and credit-hold expiry. Save the ID and use <code>events show</code> to inspect it; do not blindly submit a second event. Reuse the same <code>--idempotency-key</code> for the same logical submission, and use a new key only for a new logical event.</p>
       </ClientGuideSection>
       <ClientGuideSection id="observability" title="Delivery insights, search and exports">
         <CodeBlock id="cli-metrics" copyLabel="Copy delivery inspection commands">{'hookstride status --pipeline\nhookstride stats\nhookstride metrics --days 7\nhookstride events list --page 1 --origin api --status failed --search order.paid\nhookstride --json events export --status failed --type order.paid > failed-events.json'}</CodeBlock>
@@ -80,7 +80,7 @@ export default function CliDocsPage() {
       <ClientGuideSection id="incoming" title="Incoming sources and routing">
         <p>Inspect the existing project configuration without displaying stored signing secrets. Availability and authorization follow the workspace plan and role.</p>
         <CodeBlock id="cli-incoming" copyLabel="Copy incoming inspection commands">{"hookstride incoming sources\nhookstride incoming routes\nhookstride incoming bindings\nhookstride incoming registration-keys\nhookstride incoming --help"}</CodeBlock>
-        <p>Use the dashboard or the role-scoped action discovery interface for supported changes. The published local-forwarding <code>listen</code> command is a restricted preview, and is not described as generally available.</p>
+        <p>Use the dashboard or the role-scoped action discovery interface for supported changes. Use <code>hookstride --help</code> for commands supported by your installed release.</p>
       </ClientGuideSection>
       <ClientGuideSection id="actions" title="Preview and apply supported actions">
         <p>Inspect the current backend’s action list and authorized context before preparing an input file. A preview does not execute the action. For a replay, store the event ID in a private non-secret JSON file.</p>
