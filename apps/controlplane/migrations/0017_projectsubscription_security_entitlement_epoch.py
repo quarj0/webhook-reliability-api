@@ -72,8 +72,7 @@ def create_authority(apps, editor):
             RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $epoch$
             BEGIN
                 IF NEW.account_id IS DISTINCT FROM OLD.account_id
-                   OR NEW.environment IS DISTINCT FROM OLD.environment
-                   OR NEW.is_active IS DISTINCT FROM OLD.is_active THEN
+                   OR NEW.environment IS DISTINCT FROM OLD.environment THEN
                     EXECUTE format(
                         'UPDATE %1$I.controlplane_projectsubscriptionsecurityepoch SET '
                         'epoch = gen_random_uuid() WHERE subscription_id IN '
@@ -86,7 +85,7 @@ def create_authority(apps, editor):
             END;
             $epoch$;
             CREATE TRIGGER wh_paid_security_project_epoch
-                AFTER UPDATE OF account_id, environment, is_active
+                AFTER UPDATE OF account_id, environment
                 ON webhooks_project FOR EACH ROW
                 EXECUTE FUNCTION hookstride_paid_security_project_epoch();
 
@@ -151,9 +150,8 @@ def create_authority(apps, editor):
         """)
         editor.execute(f"""
             CREATE TRIGGER wh_paid_security_project_epoch
-            AFTER UPDATE OF account_id, environment, is_active ON webhooks_project
+            AFTER UPDATE OF account_id, environment ON webhooks_project
             WHEN NEW.account_id IS NOT OLD.account_id OR NEW.environment IS NOT OLD.environment
-                 OR NEW.is_active IS NOT OLD.is_active
             BEGIN
                 UPDATE {AUTHORITY} SET epoch = lower(hex(randomblob(16)))
                 WHERE subscription_id IN (SELECT id FROM {SUBSCRIPTION} WHERE project_id=NEW.id);

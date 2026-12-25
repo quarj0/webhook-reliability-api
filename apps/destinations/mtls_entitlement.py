@@ -29,7 +29,17 @@ class PaidMTLSAuthority:
 def mtls_authorities(project, *, now=None):
     """Return current canonical grants, not operator or runtime enrollment flags."""
     now = now or timezone.now()
-    if not project.is_active or project.environment != Project.Environment.PRODUCTION:
+    if (
+        not project.is_active
+        or project.environment != Project.Environment.PRODUCTION
+        or not Project.objects.filter(
+            pk=project.pk,
+            account_id=project.account_id,
+            environment=Project.Environment.PRODUCTION,
+            is_active=True,
+            account__is_active=True,
+        ).exists()
+    ):
         return ()
     enterprise = contract_for_enterprise_feature(project.account_id, "mtls", now=now)
     paid = (
@@ -76,6 +86,7 @@ def mtls_contract(project, *, now=None, credential=None, authorities=None):
     """
     if authorities is None:
         authorities = mtls_authorities(project, now=now)
+    eligible = (a for a in authorities if a.workspace_id == project.account_id)
     if credential is not None:
-        return next((a for a in authorities if bound_to_authority(credential, a)), None)
-    return next(iter(authorities), None)
+        return next((a for a in eligible if bound_to_authority(credential, a)), None)
+    return next(eligible, None)

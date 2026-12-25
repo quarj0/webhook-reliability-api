@@ -68,7 +68,9 @@ certificate and a distinct one-time `whmtls_` token. A fresh local MFA
 workspace administrator session, exact Production project/workspace and
 current canonical paid workspace authority (Flex, Team, or approved Custom
 agreement) are required. Every eligible Production project of that workspace
-can use it without a workspace deployment allowlist. The exact subscription
+can use it without a workspace deployment allowlist. Archiving the paying
+project does not remove purchased workspace benefits, but an archived target
+project cannot prepare or publish credentials. The exact subscription
 and uninterrupted security epoch (or approved Custom agreement) bind each
 issued token; a lapse, cancellation, refund-driven plan downgrade, or
 replacement authority cannot revive an old token. The token expiry is bounded

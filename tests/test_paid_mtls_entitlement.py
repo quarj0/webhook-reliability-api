@@ -91,14 +91,42 @@ class PaidOutboundMTLSTests(TestCase):
                 )
         ProjectSubscription.objects.filter(project=self.sibling).delete()
         subscription(self.sibling)
-        Project.objects.filter(pk=self.sibling.pk).update(is_active=False)
+        Project.objects.filter(pk=self.project.pk).update(is_active=False)
         self.assertEqual(
-            self.client.put(self.url(), sample, format="json", secure=True).status_code, 403
+            self.client.put(self.url(), sample, format="json", secure=True).status_code, 404
         )
+        # Even a cached active target cannot be projected after archive.
+        self.assertIsNone(mtls_contract(self.project))
         # Production-only storage fence remains intact; a wrong-mode projection
         # is rejected before any credential or paid-plan authority is read.
         self.project.environment = Project.Environment.TESTING
         self.assertIsNone(mtls_contract(self.project))
+
+    def test_archived_paying_project_preserves_outbound_workspace_entitlement(self):
+        sub = subscription(self.sibling)
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code, 200
+        )
+        credential = EndpointMTLSCredential.objects.get(endpoint=self.endpoint)
+        Project.objects.filter(pk=self.sibling.pk).update(is_active=False)
+        self.assertEqual(self.client.get(self.url(), secure=True).data["state"], "prepared")
+        self.assertEqual(
+            mtls_contract(self.project, credential=credential).epoch, credential.paid_security_epoch
+        )
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code, 200
+        )
+        credential.refresh_from_db()
+        self.assertEqual(credential.paid_subscription_id, sub.pk)
+        self.assertEqual(
+            self.client.put(
+                self.url(self.sibling, self.sibling_endpoint),
+                identity(),
+                format="json",
+                secure=True,
+            ).status_code,
+            404,
+        )
 
     def test_paid_credentials_do_not_resurrect_on_refund_repurchase(self):
         if connection.vendor != "postgresql":
@@ -243,6 +271,30 @@ class PaidInboundMTLSTests(TestCase):
                 self.assertEqual(read_inbound_mtls_projection(self.other, now=timezone.now()), ())
                 if plan == "team":
                     self.assertLessEqual(row.expires_at, sub.current_period_end)
+
+    def test_archived_paying_project_preserves_inbound_workspace_entitlement(self):
+        sub = subscription(self.sibling, "team")
+        result = self.client.post(self.url(), self.input(), format="json", secure=True)
+        self.assertEqual(result.status_code, 201, result.data)
+        row = InboundMTLSCredential.objects.get(pk=result.data["credential"]["id"])
+        Project.objects.filter(pk=self.sibling.pk).update(is_active=False)
+        self.assertEqual(
+            [p.generation for p in read_inbound_mtls_projection(self.project, now=timezone.now())],
+            [row.generation],
+        )
+        result = self.client.post(self.url(), self.input(), format="json", secure=True)
+        self.assertEqual(result.status_code, 201, result.data)
+        new = InboundMTLSCredential.objects.get(pk=result.data["credential"]["id"])
+        self.assertEqual(new.paid_subscription_id, sub.pk)
+        self.assertEqual(new.paid_security_epoch, row.paid_security_epoch)
+        self.assertEqual(
+            self.client.post(
+                self.url(self.sibling), self.input(), format="json", secure=True
+            ).status_code,
+            404,
+        )
+        Project.objects.filter(pk=self.project.pk).update(is_active=False)
+        self.assertEqual(read_inbound_mtls_projection(self.project, now=timezone.now()), ())
 
     def test_inbound_credential_not_reactivated_by_repurchase(self):
         if connection.vendor != "postgresql":

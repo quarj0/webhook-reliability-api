@@ -38,7 +38,9 @@ Free, cancelled/expired subscriptions without independent paid authority, and
 expired/unapproved agreements do not grant it. The retired `stage_project_mtls`
 cannot issue commercial entitlements. Existing staged rows and legacy
 credentials are not backfilled as commercial agreements. Credential preparation
-is not runtime activation.
+is not runtime activation. Archiving a paying project does not remove purchased
+workspace benefits; an archived target project cannot prepare or publish TLS
+credentials.
 
 Standard-plan credentials bind to the subscription ID and its continuously
 valid, database-maintained security epoch. Commercial plan transitions and

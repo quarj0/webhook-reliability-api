@@ -16,18 +16,18 @@ PAID_SECURITY_FEATURE_PLANS = {
 
 
 def paid_security_subscriptions(account_id, plans, *, now=None, subscription_id=None):
-    """Resolve uninterrupted paid authority for active exact production scope.
+    """Resolve uninterrupted paid authority for an exact active workspace.
 
     An undated direct Team row is not proof of a current paid period.
     Explicit operator-managed manual Team plans remain compatible. Active Flex
-    packs can carry unused credits forward;
+    packs can carry unused credits forward; archived paying projects retain
+    their workspace purchase (the actual target is always authorized separately);
     an explicit expiry (if present) is honored. Missing epoch fails closed.
     """
     now = now or timezone.now()
     query = ProjectSubscription.objects.filter(
         project__account_id=account_id,
         project__account__is_active=True,
-        project__is_active=True,
         project__environment=Project.Environment.PRODUCTION,
         provider__in=[ProjectSubscription.Provider.DIRECT, ProjectSubscription.Provider.MANUAL],
         status=ProjectSubscription.Status.ACTIVE,
