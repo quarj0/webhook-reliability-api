@@ -98,10 +98,18 @@ def _topics(question, *, runtime=None):
         if re.search(r"\b(?:send|test|event|events)\b", text):
             return ["CLI installation and event testing", "Command-line interface (CLI)"]
         return ["Command-line interface (CLI)", "CLI installation and event testing"]
-    if re.search(r"\b(?:held_for_credits|expired_for_credits|credit hold|held receipt|credit buffer)\b", text):
+    if re.search(
+        r"\b(?:held_for_credits|expired_for_credits|credit hold|held receipt|credit buffer)\b",
+        text,
+    ):
         return ["Credit exhaustion and held receipts", "Event allowance and billing measurement"]
-    if re.search(r"\b(?:white[- ]label|portal (?:domain|logo|brand)|retention|mtls|saml sso)\b", text):
-        return ["White-label portal, retention and capacity", "Plans, subscribing and making payments"]
+    if re.search(
+        r"\b(?:white[- ]label|portal (?:domain|logo|brand)|retention|mtls|saml sso)\b", text,
+    ):
+        return [
+            "White-label portal, retention and capacity",
+            "Plans, subscribing and making payments",
+        ]
     if re.search(
         r"\b(?:fail(?:ed)?|failure|errors?|broken|troubleshoot|timeout|billing|refunds?|pricing|"
         r"cost|limits?|retries|retry|unavailable|not working|doesn.t work|replay|quota)\b", text,

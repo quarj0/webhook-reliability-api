@@ -168,7 +168,8 @@ _UNSAFE_OUTPUT = (
 _URL = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 _ALLOWED_SITE = re.compile(r"^https://hookstride\.com(?:/|$)", re.I)
 _ALLOWED_REFERENCES = frozenset({
-    "/integrations", "/docs#quickstart", "/docs#language-sdks", "/docs/cli", "/docs/sdks", "/status",
+    "/integrations", "/docs#quickstart", "/docs#language-sdks",
+    "/docs/cli", "/docs/sdks", "/status",
     "/", "/docs", "/docs/reference", "/how-it-works", "/support",
     "/#pricing", "/pricing", "/billing-policy", "/security-policy",
     "/dashboard", "/dashboard/security", "/dashboard/control-token",

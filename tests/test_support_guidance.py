@@ -199,8 +199,8 @@ def test_specific_store_questions_need_contextual_generation():
 
 
 def test_release_guidance_covers_current_metering_and_entitlements():
-    from apps.support.intents import usage_policy_answer, CLI_HELP
     from apps.support.ai import SYSTEM_PROMPT
+    from apps.support.intents import CLI_HELP, usage_policy_answer
 
     answer = usage_policy_answer("Does my allowance count failed events?")
     for fact in ("64 KiB", "256 KiB", "24 hours", "Existing purchases",

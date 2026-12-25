@@ -197,7 +197,8 @@ def canned_answer(question):
             "hookstride --env dev projects use PROJECT_UUID\n"
             "hookstride --env dev listen 8000 --path /webhooks --source SOURCE_UUID\n"
             "```\n\n"
-            "Sign in with a development Control API token first. Use the documented preview/configuration for your project. "
+            "Sign in with a development Control API token first. Check your project’s "
+            "documented forwarding mode. "
             "Do not use production for local tests."
         )
     if re.search(
