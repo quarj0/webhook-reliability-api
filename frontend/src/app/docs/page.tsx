@@ -28,16 +28,14 @@ function productionExample(
   return djangoDocsExamples[id].replaceAll("__HOOKSTRIDE_BASE_URL__", baseUrl);
 }
 
-function CodeBlock({ id, children }: { id: string; children: string }) {
+function CodeBlock({ id, copyLabel = "Copy code example", codeLabel = "Code example", children }: { id: string; copyLabel?: string; codeLabel?: string; children: string }) {
   return (
-    <pre className="guide-code" tabIndex={0} aria-label="Code example">
-      <code id={id}>{children}</code>
-    </pre>
-  );
-}
-function SdkCopyButton({ target, label }: { target: string; label: string }) {
-  return (
-    <button type="button" className="mini-copy docs-copy-icon" data-copy-target={target} aria-label={label}><DocsCopyGlyph /></button>
+    <div className="docs-copy-box docs-copy-box-guide">
+      <pre className="guide-code" tabIndex={0} aria-label={codeLabel}>
+        <code id={id}>{children}</code>
+      </pre>
+      <button type="button" className="mini-copy docs-copy-icon docs-copy-inside" data-copy-target={id} aria-label={copyLabel}><DocsCopyGlyph /></button>
+    </div>
   );
 }
 function SectionHead({
@@ -247,7 +245,7 @@ export default async function DocsPage() {
                 with your receiver; use it to{" "}
                 <a href="#receive-webhooks">verify the signature</a> on the raw request body.
               </p>
-              <CodeBlock id="guide-quickstart-curl">
+              <CodeBlock id="guide-quickstart-curl" copyLabel="Copy quickstart cURL example">
                 {productionExample("guide-send-curl", baseUrl)}
               </CodeBlock>
               <h3>Confirm delivery</h3>
@@ -272,27 +270,15 @@ export default async function DocsPage() {
               <div className="border-b border-zinc-800 bg-[#0c0c0e] px-4 py-2 font-mono text-[11px] text-zinc-400">Install from PyPI &amp; authenticate with a Control token</div>
               <div className="space-y-3 p-4">
               <h3 className="guide-subheading">
-                Install{" "}
-                <button
-                  type="button"
-                  className="mini-copy docs-copy-icon"
-                  data-copy-target="guide-cli-install"
-                  aria-label="Copy CLI install command"
-                ><DocsCopyGlyph /></button>
+                Install
               </h3>
-              <CodeBlock id="guide-cli-install">
+              <CodeBlock id="guide-cli-install" copyLabel="Copy CLI install command">
                 {"uv tool install hookstride-cli"}
               </CodeBlock>
               <h3 className="guide-subheading">
-                CLI: run a command{" "}
-                <button
-                  type="button"
-                  className="mini-copy docs-copy-icon"
-                  data-copy-target="guide-cli-commands"
-                  aria-label="Copy CLI commands"
-                ><DocsCopyGlyph /></button>
+                CLI: run a command
               </h3>
-              <CodeBlock id="guide-cli-commands">
+              <CodeBlock id="guide-cli-commands" copyLabel="Copy CLI commands">
                 {[
                   "printf 'Control token: '",
                   "read -rs HOOKSTRIDE_CONTROL_TOKEN",
@@ -304,15 +290,9 @@ export default async function DocsPage() {
                 ].join("\n")}
               </CodeBlock>
               <h3 className="guide-subheading">
-                Interactive console{" "}
-                <button
-                  type="button"
-                  className="mini-copy docs-copy-icon"
-                  data-copy-target="guide-console-commands"
-                  aria-label="Copy console commands"
-                ><DocsCopyGlyph /></button>
+                Interactive console
               </h3>
-              <CodeBlock id="guide-console-commands">
+              <CodeBlock id="guide-console-commands" copyLabel="Copy console commands">
                 {[
                   "hookstride --env production console",
                   "auth login",
@@ -337,10 +317,9 @@ export default async function DocsPage() {
             <h2 id="language-sdks-heading" className="text-2xl font-semibold tracking-tight text-zinc-100">Language SDKs</h2>
             <p className="text-xs text-zinc-400">Clone <code className="font-mono text-zinc-200">quarj0/hookstride-sdks</code> once for source-installed SDKs.</p>
             <h3 className="guide-subheading">
-              Get the SDK source{" "}
-              <SdkCopyButton target="sdk-source-clone" label="Copy SDK source checkout commands" />
+              Get the SDK source
             </h3>
-            <CodeBlock id="sdk-source-clone">{`git clone https://github.com/quarj0/hookstride-sdks.git\ncd hookstride-sdks`}</CodeBlock>
+            <CodeBlock id="sdk-source-clone" copyLabel="Copy SDK source checkout commands">{`git clone https://github.com/quarj0/hookstride-sdks.git\ncd hookstride-sdks`}</CodeBlock>
             <p>
               Set <code>HOOKSTRIDE_API_KEY</code> to your project delivery key and use
               a destination ID from the same project. Keep the key on your server.
@@ -358,18 +337,16 @@ export default async function DocsPage() {
                     return (
                       <div key={label}>
                         <h4 className="guide-subheading">
-                          {label}{" "}
-                          <SdkCopyButton target={target} label={`Copy ${name} ${label.toLowerCase()} command`} />
+                          {label}
                         </h4>
-                        <CodeBlock id={target}>{command}</CodeBlock>
+                        <CodeBlock id={target} copyLabel={`Copy ${name} ${label.toLowerCase()} command`}>{command}</CodeBlock>
                       </div>
                     );
                   })}
                   <h4 className="guide-subheading">
-                    Send an event{" "}
-                    <SdkCopyButton target={`sdk-example-${id}`} label={`Copy ${name} example`} />
+                    Send an event
                   </h4>
-                  <CodeBlock id={`sdk-example-${id}`}>{code}</CodeBlock>
+                  <CodeBlock id={`sdk-example-${id}`} copyLabel={`Copy ${name} example`}>{code}</CodeBlock>
                   <p>
                     <Link className="guide-link" href={`https://github.com/quarj0/hookstride-sdks/tree/main/sdk/${id}`}>
                       {name} source on GitHub
@@ -685,7 +662,7 @@ export default async function DocsPage() {
             <div className="info-card" id="advanced-routing">
               <h3>Advanced routing conditions</h3>
               <p>For eligible rule-based incoming sources, select Use advanced conditions when creating a route. Combine one to five conditions with <code>all</code> (every rule) or <code>any</code> (at least one rule). The event pattern must also match.</p>
-              <pre className="json-preview" tabIndex={0} aria-label="Code example"><code>{JSON.stringify({"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}, null, 2)}</code></pre>
+              <CodeBlock id="advanced-routing-example" copyLabel="Copy routing conditions JSON">{JSON.stringify({"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}, null, 2)}</CodeBlock>
               <p>Use <code>eq</code> for typed scalar equality and <code>exists</code> to check field presence, including explicit null. Missing fields do not match equality. Numbers, strings and booleans are distinct. Use dotted object paths, not arrays or scripts. Do not combine advanced conditions with the legacy field selector.</p>
               <p>Availability is source-specific. API integrations must first check the selected source advertises advanced_conditions: true and confirm the returned saved conditions before submitting events. If the capability is absent or false, use the supported routing options.</p>
               <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-routes">Routing API example →</a>
@@ -700,7 +677,7 @@ export default async function DocsPage() {
                 <li><strong>Field map:</strong> use up to 24 nonoverlapping output fields from supported event fields, payload paths, and scalar constants. Missing source fields become null. Mapping does not run scripts.</li>
               </ul>
               <p>Verify the Hookstride signature against the exact bytes your receiver gets, using that destination’s signing secret rather than the upstream provider’s secret.</p>
-              <pre className="json-preview" tabIndex={0} aria-label="Code example"><code>{JSON.stringify({"payload_format":"mapped","field_map":{"order_id":"payload.data.id","event":"event.type"},"event_type":"order.completed","payload":{"data":{"id":"example-123","status":"paid"}}}, null, 2)}</code></pre>
+              <CodeBlock id="payload-mapping-example" copyLabel="Copy field mapping JSON">{JSON.stringify({"payload_format":"mapped","field_map":{"order_id":"payload.data.id","event":"event.type"},"event_type":"order.completed","payload":{"data":{"id":"example-123","status":"paid"}}}, null, 2)}</CodeBlock>
               <p>Where Preview delivery payload is available, use a synthetic sample and select Preview JSON before saving delivery settings. API integrations must first check preview availability. The preview returns the rendered body and byte count with fixed example event metadata. It never sends a webhook, creates an event, saves configuration or consumes event allowance.</p>
               <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-delivery-preview">Preview API example →</a>
             </div>
@@ -743,9 +720,7 @@ export default async function DocsPage() {
                 Verify every payload
               </div>
               <p className="text-xs leading-relaxed text-zinc-400">For legacy HMAC deliveries, use the exact raw body and the X-Webhook-Timestamp and X-Webhook-Signature headers. Compare in constant time, check timestamp tolerance, and deduplicate by webhook ID. Standard Webhooks uses a separate signature format.</p>
-              <pre className="max-w-full overflow-x-auto rounded-lg border border-zinc-800 bg-[#09090b] p-3 font-mono text-[11px] text-orange-300" tabIndex={0} aria-label="Legacy signing formula">
-                <code>v1 = HMAC_SHA256(secret, timestamp + &quot;.&quot; + raw_body)</code>
-              </pre>
+              <CodeBlock id="legacy-signing-formula" copyLabel="Copy legacy signing formula" codeLabel="Legacy signing formula">{'v1 = HMAC_SHA256(secret, timestamp + "." + raw_body)'}</CodeBlock>
             </div>
             <div className="space-y-3 rounded-xl border border-zinc-800/90 bg-[#111113] p-5">
               <div className="text-sm font-semibold text-zinc-100">Default retry schedule</div>
@@ -791,27 +766,15 @@ export default async function DocsPage() {
               </p>
             </div>
             <h3 className="guide-subheading">
-              cURL: create a receiver destination{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="code-receiver"
-                aria-label="Copy receiver cURL example"
-              ><DocsCopyGlyph /></button>
+              cURL: create a receiver destination
             </h3>
-            <CodeBlock id="code-receiver">
+            <CodeBlock id="code-receiver" copyLabel="Copy receiver cURL example">
               {receiver.replaceAll("https://api.example.com", baseUrl)}
             </CodeBlock>
             <h3 className="guide-subheading">
-              cURL: send a booking-confirmed event{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-curl"
-                aria-label="Copy sending cURL example"
-              ><DocsCopyGlyph /></button>
+              cURL: send a booking-confirmed event
             </h3>
-            <CodeBlock id="guide-send-curl">
+            <CodeBlock id="guide-send-curl" copyLabel="Copy sending cURL example">
               {productionExample("guide-send-curl", baseUrl)}
             </CodeBlock>
             <div className="info-card">
@@ -835,56 +798,32 @@ export default async function DocsPage() {
                   Example 1: Same event and payload for all destinations
                 </strong>
               </p>
-              <CodeBlock id="guide-send-fanout-shared">{`curl -X POST '${baseUrl}/api/v2/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
+              <CodeBlock id="guide-send-fanout-shared" copyLabel="Copy shared fan-out example">{`curl -X POST '${baseUrl}/api/v2/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
               <p>
                 <strong>
                   Example 2: Different event and payload for each destination
                 </strong>
               </p>
-              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v2/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
+              <CodeBlock id="guide-send-fanout" copyLabel="Copy destination-specific fan-out example">{`curl -X POST '${baseUrl}/api/v2/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
             </div>
             <h3 className="guide-subheading">
-              cURL: task collaboration event{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-task"
-                aria-label="Copy task update cURL example"
-              ><DocsCopyGlyph /></button>
+              cURL: task collaboration event
             </h3>
-            <CodeBlock id="guide-send-task">{`curl -X POST '${baseUrl}/api/v2/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: task-T-104-updated' -d '{"endpoint":"DESTINATION_UUID","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}'`}</CodeBlock>
+            <CodeBlock id="guide-send-task" copyLabel="Copy task update cURL example">{`curl -X POST '${baseUrl}/api/v2/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: task-T-104-updated' -d '{"endpoint":"DESTINATION_UUID","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}'`}</CodeBlock>
             <h3 className="guide-subheading">
-              cURL: IoT gateway alert{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-sensor"
-                aria-label="Copy IoT event cURL example"
-              ><DocsCopyGlyph /></button>
+              cURL: IoT gateway alert
             </h3>
-            <CodeBlock id="guide-send-sensor">{`curl -X POST '${baseUrl}/api/v2/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
+            <CodeBlock id="guide-send-sensor" copyLabel="Copy IoT event cURL example">{`curl -X POST '${baseUrl}/api/v2/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
             <h3 className="guide-subheading">
-              Python backend (FastAPI, Django or other services){" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-python"
-                aria-label="Copy Python backend example"
-              ><DocsCopyGlyph /></button>
+              Python backend (FastAPI, Django or other services)
             </h3>
-            <CodeBlock id="guide-send-python">
+            <CodeBlock id="guide-send-python" copyLabel="Copy Python backend example">
               {productionExample("guide-send-python", baseUrl)}
             </CodeBlock>
             <h3 className="guide-subheading">
-              JavaScript / Node.js backend{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-javascript"
-                aria-label="Copy JavaScript backend example"
-              ><DocsCopyGlyph /></button>
+              JavaScript / Node.js backend
             </h3>
-            <CodeBlock id="guide-send-javascript">
+            <CodeBlock id="guide-send-javascript" copyLabel="Copy JavaScript backend example">
               {productionExample("guide-send-javascript", baseUrl)}
             </CodeBlock>
             <p className="muted-caption">
@@ -926,51 +865,27 @@ export default async function DocsPage() {
                 implement a durable, unique-ID receipt store and background processor.
                 Acknowledge with 2xx only after the event is safely persisted.
               </p>
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-fastapi"
-                aria-label="Copy FastAPI receiver"
-              ><DocsCopyGlyph /></button>
-              <CodeBlock id="guide-receive-fastapi">
+              <CodeBlock id="guide-receive-fastapi" copyLabel="Copy FastAPI receiver">
                 {productionExample("guide-receive-fastapi", baseUrl)}
               </CodeBlock>
             <article className="guide-framework min-w-0" id="django-receiver-example">
               <h3 className="framework-heading">Django / Python receiver example</h3>
             <h4 className="guide-subheading">
-              1. Django model: durable, duplicate-safe receipt{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-django-model"
-                aria-label="Copy Django receipt model"
-              ><DocsCopyGlyph /></button>
+              1. Django model: durable, duplicate-safe receipt
             </h4>
-            <CodeBlock id="guide-receive-django-model">
+            <CodeBlock id="guide-receive-django-model" copyLabel="Copy Django receipt model">
               {productionExample("guide-receive-django-model", baseUrl)}
             </CodeBlock>
             <h4 className="guide-subheading">
-              2. Django view: verify before accepting{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-django-view"
-                aria-label="Copy Django receiver view"
-              ><DocsCopyGlyph /></button>
+              2. Django view: verify before accepting
             </h4>
-            <CodeBlock id="guide-receive-django-view">
+            <CodeBlock id="guide-receive-django-view" copyLabel="Copy Django receiver view">
               {productionExample("guide-receive-django-view", baseUrl)}
             </CodeBlock>
             <h4 className="guide-subheading">
-              3. Django URL{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-django-url"
-                aria-label="Copy Django receiver URL"
-              ><DocsCopyGlyph /></button>
+              3. Django URL
             </h4>
-            <CodeBlock id="guide-receive-django-url">
+            <CodeBlock id="guide-receive-django-url" copyLabel="Copy Django receiver URL">
               {productionExample("guide-receive-django-url", baseUrl)}
             </CodeBlock>
             <p className="muted-caption">
@@ -988,13 +903,7 @@ export default async function DocsPage() {
                 Verify the raw body and signature before processing. Add a
                 durable receipt store for production.
               </p>
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-express"
-                aria-label="Copy Express receiver"
-              ><DocsCopyGlyph /></button>
-              <CodeBlock id="guide-receive-express">
+              <CodeBlock id="guide-receive-express" copyLabel="Copy Express receiver">
                 {productionExample("guide-receive-express", baseUrl)}
               </CodeBlock>
             </article>
@@ -1004,13 +913,7 @@ export default async function DocsPage() {
                 Validate the timestamp, raw body and HMAC using the destination
                 signing secret.
               </p>
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-laravel"
-                aria-label="Copy Laravel receiver"
-              ><DocsCopyGlyph /></button>
-              <CodeBlock id="guide-receive-laravel">
+              <CodeBlock id="guide-receive-laravel" copyLabel="Copy Laravel receiver">
                 {productionExample("guide-receive-laravel", baseUrl)}
               </CodeBlock>
             </article>
@@ -1133,7 +1036,7 @@ export default async function DocsPage() {
               Existing callers without this header receive a retryable rejection
               instead of an unexpected held success. Signed inbound callbacks
               follow their verified provider contract and do not require the header.</p>
-            <CodeBlock id="credit-hold-send-curl">{[
+            <CodeBlock id="credit-hold-send-curl" copyLabel="Copy credit hold cURL example">{[
               `curl -X POST '${baseUrl}/api/v2/events/'`,
               '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY"',
               "  -H 'Content-Type: application/json'",
@@ -1144,7 +1047,7 @@ export default async function DocsPage() {
             <p>The normal funded receipt is HTTP 201 with status <code>pending</code>.
               HTTP 202 indicates an eligible event was durably held, not yet
               funded or dispatched. Relevant fields of a held receipt:</p>
-            <CodeBlock id="credit-hold-receipt">{JSON.stringify({
+            <CodeBlock id="credit-hold-receipt" copyLabel="Copy held receipt JSON">{JSON.stringify({
               id:"EVENT_UUID",status:"held_for_credits",
               credit_hold_expires_at:"2026-12-26T19:00:00Z",
             }, null, 2)}</CodeBlock>
@@ -1161,7 +1064,7 @@ export default async function DocsPage() {
             <p>If a safe hold cannot be made, the service rejects the request.
               A full hold buffer returns HTTP 429 with <code>Retry-After: 60</code>
               and the code below. No event was accepted or charged.</p>
-            <CodeBlock id="credit-hold-overflow">{`HTTP/1.1 429 Too Many Requests
+            <CodeBlock id="credit-hold-overflow" copyLabel="Copy hold overflow response">{`HTTP/1.1 429 Too Many Requests
 Retry-After: 60
 Content-Type: application/json
 

@@ -186,24 +186,26 @@ export async function ReferenceContent({
                             No JSON request body required.
                           </div>
                         ) : (
-                          <pre className="json-preview">
-                            <code>
-                              {JSON.stringify(endpoint.body, null, 2)}
-                            </code>
-                          </pre>
+                          <div className="docs-copy-box docs-copy-box-json">
+                            <pre className="json-preview" tabIndex={0} aria-label="Request body example">
+                              <code id={endpointId(endpoint.method, endpoint.path) + "-body"}>{JSON.stringify(endpoint.body, null, 2)}</code>
+                            </pre>
+                            <button type="button" className="mini-copy docs-copy-icon docs-copy-inside" data-copy-target={endpointId(endpoint.method, endpoint.path) + "-body"} aria-label="Copy request body"><DocsCopyGlyph /></button>
+                          </div>
                         )}
                         <div className="code-header response-head">
                           <span>
                             Example response <b>{endpoint.status}</b>
                           </span>
                         </div>
-                        <pre className="json-preview">
-                          <code>
-                            {endpoint.response === null
+                        <div className="docs-copy-box docs-copy-box-json">
+                          <pre className="json-preview" tabIndex={0} aria-label="Response example">
+                            <code id={endpointId(endpoint.method, endpoint.path) + "-response"}>{endpoint.response === null
                               ? "204 No Content"
-                              : JSON.stringify(endpoint.response, null, 2)}
-                          </code>
-                        </pre>
+                              : JSON.stringify(endpoint.response, null, 2)}</code>
+                          </pre>
+                          <button type="button" className="mini-copy docs-copy-icon docs-copy-inside" data-copy-target={endpointId(endpoint.method, endpoint.path) + "-response"} aria-label="Copy response example"><DocsCopyGlyph /></button>
+                        </div>
                       </div>
                       <div>
                         <div className="snippet-head">
@@ -237,13 +239,9 @@ export async function ReferenceContent({
                               Python
                             </button>
                           </div>
-                          <button
-                            type="button"
-                            data-copy-snippet="true"
-                            className="mini-copy docs-copy-icon"
-                           aria-label="Copy code"><DocsCopyGlyph /></button>
                         </div>
-                        <pre className="snippet-preview" data-snippet="curl">
+                        <div className="docs-copy-box docs-copy-box-snippet">
+                        <pre className="snippet-preview" data-snippet="curl" tabIndex={0} aria-label="cURL code example">
                           <code
                             id={
                               endpointId(endpoint.method, endpoint.path) +
@@ -278,6 +276,7 @@ export async function ReferenceContent({
                         <pre
                           className="snippet-preview"
                           data-snippet="javascript"
+                          tabIndex={0} aria-label="JavaScript code example"
                           hidden
                         >
                           <code>
@@ -319,6 +318,7 @@ export async function ReferenceContent({
                         <pre
                           className="snippet-preview"
                           data-snippet="python"
+                          tabIndex={0} aria-label="Python code example"
                           hidden
                         >
                           <code>
@@ -359,6 +359,8 @@ export async function ReferenceContent({
                             ].join("\n")}
                           </code>
                         </pre>
+                        <button type="button" data-copy-snippet="true" className="mini-copy docs-copy-icon docs-copy-inside" aria-label="Copy code"><DocsCopyGlyph /></button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -392,41 +394,51 @@ export async function ReferenceContent({
               {[
                 [
                   "400",
-                  "Invalid request or parameters",
-                  "Correct the body, filter or URL.",
+                  "Invalid request, destination, or payload",
+                  "Correct the schema, destination or Idempotency-Key. The canonical JSON payload must not exceed 256 KiB per destination.",
                 ],
                 [
                   "401",
-                  "Invalid or expired credentials",
-                  "Check your bearer token or API key.",
+                  "Missing, invalid or expired credentials",
+                  "Check the credential type and validity; project keys, registration keys and control tokens are not interchangeable.",
                 ],
                 [
                   "403",
                   "Insufficient permissions",
-                  "Use an appropriately authorized role.",
+                  "Use the required role, key scope and plan entitlement.",
                 ],
                 [
                   "404",
                   "Unknown or inaccessible resource",
-                  "Check the ID and project scope.",
+                  "Check the resource ID and project scope.",
                 ],
                 [
                   "409",
-                  "Idempotency conflict",
-                  "Use new idempotency data or replay a terminal event.",
+                  "IDEMPOTENCY_KEY_CONFLICT or EVENT_NOT_REPLAYABLE",
+                  "Retry the original request unchanged; use a new key only for a genuinely new event. Inspect replay eligibility before retrying a replay.",
                 ],
                 [
-                  "402",
-                  "Prepaid Flex credits exhausted",
-                  "Review billing and purchase eligible credits.",
+                  "413",
+                  "Request body exceeds its endpoint limit",
+                  "Reduce the body or batch size. A payload above 256 KiB can instead fail validation with 400.",
                 ],
                 [
                   "429",
-                  "Quota or rate limit exceeded",
-                  "Check the active allowance or retry after the rate limit.",
+                  "Quota or rate limit exceeded (EVENT_QUOTA_EXCEEDED)",
+                  "Check allowance or rate limits, respect Retry-After and back off. Reuse the same key when retrying the same logical event.",
+                ],
+                [
+                  "429",
+                  "CREDIT_HOLD_BUFFER_FULL",
+                  "No event was accepted. Retry-After: 60; wait for funding or buffer capacity. Reuse the original key.",
+                ],
+                [
+                  "503",
+                  "Temporary service pressure (SERVICE_BUSY or REQUEST_UNCONFIRMED)",
+                  "Respect Retry-After (1 second for these Go intake responses), use backoff, and retry the same request and key. An unconfirmed request may already have been accepted.",
                 ],
               ].map(([status, meaning, action]) => (
-                <tr key={status}>
+                <tr key={status + meaning}>
                   <td>{status}</td>
                   <td>{meaning}</td>
                   <td>{action}</td>
@@ -436,10 +448,13 @@ export async function ReferenceContent({
           </table>
         </div>
         <p className="muted-caption">
-          Examples are illustrative and never contain real API keys.
-          <Link href="/docs" className="guide-link">
-            Read the signing and retry guide →
-          </Link>
+          HTTP 201 means a new funded event was accepted; HTTP 200 can return an existing idempotent receipt.
+          HTTP 202 with <code>held_for_credits</code> is a negotiated success in a commissioned Go deployment,
+          not an error or confirmation of delivery. Legacy Django intake may return 402 with <code>EVENT_CREDITS_EXHAUSTED</code>; the Go v2 intake quota contract uses retryable 429.
+          {" "}<Link href="/docs#credit-metering" className="guide-link">Credit metering &amp; delivery continuity →</Link>
+        </p>
+        <p className="muted-caption">Examples are illustrative and never contain real API keys.{" "}
+          <Link href="/docs#webhook-security" className="guide-link">Signing and retry guide →</Link>
         </p>
       </section>
     </>

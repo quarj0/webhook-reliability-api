@@ -214,3 +214,75 @@ test("all documentation guide content is readable without expanding in both syst
     }
   }
 });
+
+test("copy buttons stay inside their own code boxes and copy only the selected code", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    for (const width of [1366, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/docs#language-sdks");
+      await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", theme);
+      for (const id of ["guide-cli-install", "sdk-install-go", "sdk-example-go", "guide-receive-django-view", "credit-hold-receipt"]) {
+        const source = page.locator("#" + id);
+        const box = page.locator(".docs-copy-box").filter({ has: source });
+        const button = box.locator("button[data-copy-target]");
+        await expect(button).toBeVisible();
+        await expect(button).toHaveAttribute("data-copy-target", id);
+        const bounds = await box.evaluate(el => {
+          const outer = el.getBoundingClientRect();
+          const pre = el.querySelector("pre")!.getBoundingClientRect();
+          const icon = el.querySelector("button")!.getBoundingClientRect();
+          return {
+            inside: icon.top >= outer.top && icon.bottom <= outer.bottom && icon.left >= outer.left && icon.right <= outer.right,
+            onRight: icon.left >= pre.right,
+          };
+        });
+        expect(bounds).toEqual({ inside: true, onRight: true });
+        await button.click();
+        await expect(button).toHaveAttribute("data-copy-state", "copied");
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe((await source.textContent())!.trim());
+      }
+      expect(await page.locator("button[data-copy-target]:not(.docs-copy-box > button), button[data-copy-snippet]:not(.docs-copy-box > button)").count()).toBe(0);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 2);
+      const workbench = page.locator("#interactive-workbench");
+      const workbenchCopy = workbench.getByRole("button", { name: "Copy", exact: true });
+      await expect(workbenchCopy.locator("..")).toHaveClass(/docs-copy-box-workbench/);
+      await workbenchCopy.click();
+      await expect(workbench.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe((await workbench.locator("pre code").textContent())!);
+      await workbench.getByRole("button", { name: "HMAC Verifier" }).click();
+      const signature = workbench.locator(".docs-copy-box-signature");
+      await expect(signature.locator("button")).toBeEnabled();
+      await signature.locator("button").click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^v1=[0-9a-f]{64}$/);
+      await page.goto("/docs/reference#endpoint-post-api-v2-events");
+      const endpoint = page.locator("#endpoint-post-api-v2-events");
+      await expect(endpoint).toHaveJSProperty("open", true);
+      const body = endpoint.getByRole("button", { name: "Copy request body" });
+      await expect(body.locator("..")).toHaveClass(/docs-copy-box/);
+      await body.click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe((await endpoint.locator(".json-preview code").first().textContent())!.trim());
+      await endpoint.getByRole("button", { name: "Python", exact: true }).click();
+      const snippet = endpoint.getByRole("button", { name: "Copy code", exact: true });
+      await expect(snippet.locator("..")).toHaveClass(/docs-copy-box/);
+      await snippet.click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe((await endpoint.locator('[data-snippet="python"] code').textContent())!.trim());
+    }
+  }
+});
+
+test("reference error guide reflects actual Go v2 admission and retry contracts", async ({ page }) => {
+  for (const path of ["/docs#errors", "/docs/reference#errors"]) {
+    await page.goto(path);
+    const guide = page.locator("#errors");
+    await expect(guide.getByRole("row").filter({ hasText: "CREDIT_HOLD_BUFFER_FULL" })).toContainText("Retry-After: 60");
+    await expect(guide.getByRole("row").filter({ hasText: "EVENT_QUOTA_EXCEEDED" })).toContainText("429");
+    await expect(guide.getByRole("row").filter({ hasText: "REQUEST_UNCONFIRMED" })).toContainText("503");
+    await expect(guide.getByRole("row").filter({ hasText: "Request body exceeds" })).toContainText("413");
+    await expect(guide).toContainText("EVENT_CREDITS_EXHAUSTED");
+    await expect(guide).toContainText("held_for_credits");
+    await expect(guide.getByRole("link", { name: "Credit metering & delivery continuity" })).toHaveAttribute("href", "/docs#credit-metering");
+  }
+});
