@@ -190,7 +190,7 @@ def test_candidate_catalog_is_versioned_and_stable():
     changed = candidate_catalog()
     changed["plans"]["free"]["included_units"] = 1
     assert original == candidate_catalog()
-    assert original["catalog_version"] == "continuity-draft-5"
+    assert original["catalog_version"] == "continuity-draft-6"
     assert original["custom"]["min_retention_days"] == 7
     assert original["plans"]["custom"]["retention_days"] == 90
     assert original["credit_unit_policy"]["policy_id"] == "payload-64kib-v1"
@@ -244,3 +244,21 @@ def test_candidate_security_and_service_entitlement_packaging(plan, mtls, saml, 
     assert row["priority_support"] is custom
     assert catalog["payment_available"] is False
     assert catalog["commercial_review_required"] is True
+
+
+@pytest.mark.parametrize(
+    ("plan", "branding", "included", "addon"),
+    [
+        ("free", False, 0, False),
+        ("flex", True, 0, True),
+        ("team", True, 1, False),
+        ("custom", True, 1, False),
+    ],
+)
+def test_candidate_paid_portal_branding_and_hostname_packaging(plan, branding, included, addon):
+    row = candidate_catalog()["plans"][plan]
+    assert row["white_label_portal"] is branding
+    assert row["white_label_logo"] is branding
+    assert row["custom_portal_hostnames_included"] == included
+    assert row["custom_portal_hostname_addon_proposed"] is addon
+    assert candidate_catalog()["payment_available"] is False
