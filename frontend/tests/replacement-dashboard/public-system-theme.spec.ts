@@ -185,3 +185,27 @@ test("320px public navigation exposes the same destinations and supports Escape"
   await expect(menu).toBeFocused();
   await noViewportOverflow(page);
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`narrow acquisition pages contain long fallback-font headings and preserve tools in ${theme}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 320, height: 800 }, colorScheme: theme });
+    await context.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+    try {
+      const page = await context.newPage();
+      await page.goto("/compare/build-vs-buy");
+      await page.addStyleTag({ content: ".acq-page h1 { font-family: Arial, sans-serif !important; letter-spacing: 0 !important; }" });
+      await noViewportOverflow(page);
+      const tableRegion = page.getByRole("region", { name: /Hookstride and .* comparison/ });
+      await expect(tableRegion.getByRole("table")).toBeVisible();
+      expect(await tableRegion.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+      await tableRegion.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+      expect(await tableRegion.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+
+      await page.goto("/tools/idempotency-key-generator");
+      await page.addStyleTag({ content: ".acq-page h1 { font-family: Arial, sans-serif !important; letter-spacing: 0 !important; }" });
+      await page.getByRole("button", { name: "Generate key" }).click();
+      await expect(page.locator(".acq-code pre")).toHaveText(/^[a-f0-9-]{36}$/);
+      await noViewportOverflow(page);
+    } finally { await context.close(); }
+  });
+}

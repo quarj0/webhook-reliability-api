@@ -62,3 +62,27 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Keep the document contained even when system fallback fonts are wider than
+   the preferred web fonts. Scroll the comparison table itself; never hide
+   document-wide overflow or truncate a developer-tool result. */
+.public-site .acq-page,
+.public-site .acq-section,
+.public-site .acq-table-wrap,
+.public-site .acq-tool,
+.public-site .acq-tool > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.public-site .acq-table-wrap { inline-size: 100%; }
+.public-site .acq-tool { grid-template-columns: minmax(0, 1fr); }
+.public-site .acq-page :is(h1, h2, h3, p, summary, a, label) {
+  overflow-wrap: anywhere;
+}
+.public-site .acq-page :is(.button, .text-link) { max-inline-size: 100%; white-space: normal; }
+@media (max-width: 380px) {
+  .public-site .acq-page .page-hero h1 {
+    font-size: clamp(32px, 10vw, 40px);
+    line-height: 1.18;
+  }
+}
