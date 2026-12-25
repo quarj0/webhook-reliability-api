@@ -14,7 +14,7 @@ from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import WorkspaceAuditEvent
 from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlement
 from apps.destinations.mtls_credentials import receiver_url_digest
-from apps.destinations.mtls_entitlement import mtls_contract
+from apps.destinations.mtls_entitlement import authority_filter, mtls_authorities
 from apps.webhooks.models import Endpoint, Project
 
 
@@ -77,9 +77,9 @@ class Command(BaseCommand):
             if project is None:
                 raise CommandError("The exact commissioned project is unavailable.")
             now = timezone.now()
-            grant = mtls_contract(project, now=now)
-            if grant is None:
-                raise CommandError("An approved active custom contract is required.")
+            authorities = mtls_authorities(project, now=now)
+            if not authorities:
+                raise CommandError("An active paid plan or approved Custom agreement is required.")
             cursor.execute(
                 """SELECT 1 FROM hookstride_data.mtls_runtime_authority a
                    JOIN hookstride_data.projects p ON p.id=a.project_id
@@ -111,7 +111,7 @@ class Command(BaseCommand):
                 defaults={
                     "account_id": project.account_id,
                     "environment": project.environment,
-                    "expires_at": grant.valid_until,
+                    "expires_at": max(grant.valid_until for grant in authorities),
                     "revoked_at": None,
                 },
             )
@@ -135,8 +135,8 @@ class Command(BaseCommand):
                 credential = (
                     EndpointMTLSCredential.objects.select_for_update()
                     .filter(
+                        authority_filter(authorities),
                         endpoint_id=endpoint.pk,
-                        enterprise_contract_id=grant.pk,
                         revoked_at__isnull=True,
                         receiver_url_digest=receiver_url_digest(endpoint.url),
                         valid_from__lte=now,

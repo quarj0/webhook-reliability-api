@@ -23,6 +23,7 @@ from apps.destinations.mtls_credentials import (
     require_https_receiver,
     validate_client_identity,
 )
+from apps.destinations.mtls_entitlement import PaidMTLSAuthority, mtls_contract
 from apps.webhooks.models import Endpoint, Project
 
 MAX_INNER_BYTES = 64 * 1024
@@ -46,6 +47,23 @@ def seal_mtls_projection(
     endpoint, credential, entitlement, inner_config, key, *, now, authority_deadline=None
 ):
     project = endpoint.project
+    # Re-resolve the exact live authority: never trust a stale/forged snapshot
+    # object, even if its commercial deadline appears to be in the future.
+    current = mtls_contract(project, credential=credential, now=now)
+    if (
+        current is None
+        or current != entitlement
+        or current.valid_until != entitlement.valid_until
+        or (
+            not isinstance(entitlement, PaidMTLSAuthority)
+            and (
+                entitlement.status != entitlement.Status.APPROVED
+                or entitlement.approved_at > now
+                or entitlement.valid_from > now
+            )
+        )
+    ):
+        raise ValueError(INVALID_CREDENTIAL)
     if (
         len(key) != 32
         or not 29 <= len(inner_config) <= MAX_INNER_BYTES
@@ -55,10 +73,7 @@ def seal_mtls_projection(
         or not endpoint.is_active
         or endpoint.transport != Endpoint.Transport.HTTP
         or entitlement.workspace_id != project.account_id
-        or entitlement.status != entitlement.Status.APPROVED
-        or entitlement.approved_at > now
-        or not entitlement.valid_from <= now < entitlement.valid_until
-        or credential.enterprise_contract_id != entitlement.pk
+        or entitlement.valid_until <= now
         or credential.endpoint_id != endpoint.pk
         or credential.revoked_at is not None
         or credential.receiver_url_digest != receiver_url_digest(endpoint.url)

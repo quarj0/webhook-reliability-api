@@ -34,7 +34,7 @@ from apps.destinations.mtls_credentials import (
     require_https_receiver,
     validate_client_identity,
 )
-from apps.destinations.mtls_entitlement import mtls_contract
+from apps.destinations.mtls_entitlement import binding_fields, mtls_authorities, mtls_contract
 from apps.security.models import WorkspaceSAMLSession
 from apps.security.passwordless import require_secure_transport
 from apps.security.saml_identity import binding_is_current
@@ -171,10 +171,14 @@ def _scope(request, project_id, destination_id, *, write):
     if write:
         destinations = destinations.select_for_update()
     endpoint = get_object_or_404(destinations)
-    return project, endpoint, mtls_contract(project)
+    return project, endpoint, mtls_authorities(project)
 
 
-def _status(endpoint, credential, contract):
+def _status(endpoint, credential, authorities):
+    contract = (
+        mtls_contract(endpoint.project, credential=credential, authorities=authorities)
+        if credential else None
+    )
     state = "not_configured"
     if credential is not None:
         if credential.revoked_at is not None:
@@ -183,14 +187,13 @@ def _status(endpoint, credential, contract):
             state = "receiver_changed"
         elif (
             contract is None
-            or credential.enterprise_contract_id != contract.pk
             or not credential.valid_from <= timezone.now() < credential.valid_until
         ):
             state = "expired"
         else:
             state = "prepared"
     data = {
-        "entitled": contract is not None,
+        "entitled": bool(authorities),
         "state": state,
         # Sticky requirement is not evidence of successful delivery.
         "required": bool(credential and credential.required_at),
@@ -217,9 +220,12 @@ class DestinationMTLSPreparationView(ControlPlaneAuthenticatedView):
     @transaction.atomic
     @sensitive_variables("serializer", "ciphertext")
     def put(self, request, project_id, destination_id):
-        project, endpoint, entitled = _scope(request, project_id, destination_id, write=True)
+        project, endpoint, authorities = _scope(request, project_id, destination_id, write=True)
+        entitled = mtls_contract(project, authorities=authorities)
         if entitled is None:
-            raise PermissionDenied("An approved custom-contract mTLS entitlement is required.")
+            raise PermissionDenied(
+                "mTLS requires an active paid workspace plan or approved Custom agreement."
+            )
         try:
             require_https_receiver(endpoint.url)
         except ValueError, DjangoValidationError:
@@ -234,7 +240,7 @@ class DestinationMTLSPreparationView(ControlPlaneAuthenticatedView):
             ciphertext = encrypt_client_identity(
                 endpoint,
                 generation,
-                enterprise_contract_id=entitled.pk,
+                **binding_fields(entitled),
                 **serializer.validated_data,
             )
         except ImproperlyConfigured:
@@ -243,7 +249,7 @@ class DestinationMTLSPreparationView(ControlPlaneAuthenticatedView):
             endpoint=endpoint,
             defaults={
                 "generation": generation,
-                "enterprise_contract": entitled,
+                **binding_fields(entitled),
                 "credential_ciphertext": ciphertext,
                 "certificate_fingerprint": metadata.fingerprint,
                 "receiver_url_digest": receiver_url_digest(endpoint.url),
@@ -259,7 +265,7 @@ class DestinationMTLSPreparationView(ControlPlaneAuthenticatedView):
             subject=str(endpoint.pk),
             metadata={"generation": str(generation)},
         )
-        return _status(endpoint, credential, entitled)
+        return _status(endpoint, credential, authorities)
 
     @extend_schema(request=None, responses={200: dict})
     @transaction.atomic

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from apps.destinations.models import InboundMTLSCredential
-from apps.destinations.mtls_entitlement import mtls_contract
+from apps.destinations.mtls_entitlement import authority_filter, mtls_authorities, mtls_contract
 from apps.webhooks.models import Project
 
 
@@ -29,16 +29,16 @@ def read_inbound_mtls_projection(project, *, now):
         or project.environment != Project.Environment.PRODUCTION
     ):
         return ()
-    grant = mtls_contract(project, now=now)
-    if grant is None:
+    authorities = mtls_authorities(project, now=now)
+    if not authorities:
         return ()
     rows = list(
         InboundMTLSCredential.objects.filter(
+            authority_filter(authorities),
             account_id=project.account_id,
             project_id=project.pk,
             environment=project.environment,
             revoked_at__isnull=True,
-            enterprise_contract_id=grant.pk,
             expires_at__gt=now,
             certificate_expires_at__gt=now,
         ).order_by("id")[:11]
@@ -47,6 +47,9 @@ def read_inbound_mtls_projection(project, *, now):
         raise ValueError("Inbound mTLS credential capacity exceeded.")
     result = []
     for credential in rows:
+        grant = mtls_contract(project, credential=credential, authorities=authorities)
+        if grant is None:
+            raise ValueError("Invalid inbound mTLS authority binding.")
         try:
             digests = tuple(
                 bytes.fromhex(value)
