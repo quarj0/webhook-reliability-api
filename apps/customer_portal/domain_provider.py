@@ -18,7 +18,9 @@ _CLOUD_API = "https://api.cloudflare.com/client/v4/zones"
 _ZONE_ID = re.compile(r"[0-9a-f]{32}\Z")
 _HOSTNAME_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
-_EXTRACT = tldextract.TLDExtract(suffix_list_urls=(), include_psl_private_domains=True)
+_EXTRACT = tldextract.TLDExtract(
+    cache_dir=None, suffix_list_urls=(), include_psl_private_domains=True
+)
 _RESERVED = ("hookstride.com", "workers.dev", "pages.dev", "localhost", "local", "internal", "test")
 
 

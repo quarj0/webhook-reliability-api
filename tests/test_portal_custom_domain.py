@@ -505,6 +505,18 @@ class DomainTests(TestCase):
         self.assertTrue(domain_ready(row))
 
 
+def test_public_suffix_validation_never_writes_cache_or_fetches_dns():
+    from apps.customer_portal import domain_provider
+
+    # Independent from a user's warmed cache or a writable container home.
+    with patch.object(domain_provider._EXTRACT._cache, "get", side_effect=KeyError):
+        assert public_subdomain("portal.customer-example.com") == "portal.customer-example.com"
+        with pytest.raises(ValueError):
+            public_subdomain("customer-example.com")
+    assert not domain_provider._EXTRACT._cache.enabled
+    assert domain_provider._EXTRACT.suffix_list_urls == ()
+
+
 @pytest.mark.parametrize(
     "hostname",
     [
