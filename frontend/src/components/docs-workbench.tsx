@@ -250,9 +250,11 @@ res.raise_for_status()`,
             {!canCopyRequest && <p role="status" className="text-xs text-amber-300">Use 1–128 characters for a key and 1–160 for an event type: letters, numbers, dot, colon, dash or underscore. Copy is available only for a supported Hookstride API origin or localhost.</p>}
             <div className="flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-[#09090b] px-3 py-2 text-[11px] text-zinc-400">
               <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-              Requires project key (<code className="font-mono text-zinc-200">whrk_...</code>).
-              Returns <code className="font-mono text-emerald-400">201</code> on accept or{" "}
-              <code className="font-mono text-amber-300">409</code> on duplicate conflict.
+              <span className="min-w-0 break-words">
+                Requires project key (<code className="font-mono text-zinc-200">whrk_...</code>).
+                Returns <code className="whitespace-nowrap font-mono text-emerald-400">201</code> on accept or{" "}
+                <code className="whitespace-nowrap font-mono text-amber-300">409</code> on duplicate conflict.
+              </span>
             </div>
           </div>
 

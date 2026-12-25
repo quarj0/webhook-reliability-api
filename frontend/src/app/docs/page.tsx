@@ -678,17 +678,23 @@ export default async function DocsPage() {
             <div className="info-card">
               <h3>Trusted reference routing</h3>
               <p>
-                Existing reference-mode integrations can register a reference from
-                an authorized backend before the sender creates it.
-                Go-managed event-rule sources do not support this mode.
+                Reference-mode integrations register a reference before the
+                upstream sender creates the event. The binding selects the
+                destination. Event-rule sources use a separate routing model.
               </p>
               <p className="muted-caption">
-                Use a control token and explicit project ID for reference configuration.
-                No public v2 reference-registration callback or binding deletion
-                API is available; preserve existing integrations until migration.
+                Use a short-lived control token and explicit project ID to list,
+                create or delete bindings and issue, rotate or revoke registration
+                keys. For backend registration, use the restricted key for the
+                exact source and destination; send only the reference. Retry the
+                same reference after a retryable error before sending its event.
+                Verify the v2 deployment and source mode before migration.
               </p>
               <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-bindings">
                 Register a trusted reference →
+              </a>
+              <a className="guide-link" href="#endpoint-post-control-v2-incoming-register-reference">
+                Register from your backend →
               </a>
             </div>
             <div className="info-card" id="advanced-routing">

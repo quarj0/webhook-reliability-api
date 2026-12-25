@@ -13,6 +13,8 @@
   justify-content: space-between;
   gap: 16px;
   padding: 12px 0;
+  /* Leave room for the fixed support launcher at the bottom-right. */
+  padding-inline-end: clamp(0px, calc(750px - 50vw), 150px);
 }
 
 .notice p {
@@ -53,6 +55,7 @@
     align-items: flex-start;
     gap: 10px;
     padding: 14px 0;
+    padding-inline-end: 0;
   }
 
   .notice button {
