@@ -108,6 +108,30 @@ class BillingCapacityQuoteTests(TestCase):
         self.assertEqual(entitlement.json()["resource_plan"], "free")
         self.assertFalse(entitlement.json()["enterprise_contract"]["approved"])
 
+    def test_plan_security_feature_fit_and_signed_readback(self):
+        for required, expected in ((["mtls"], "flex"), (["saml_sso"], "team"),
+                                   (["mtls", "saml_sso"], "team")):
+            with self.subTest(required=required):
+                reply = self.post({"enterprise_features": required})
+                self.assertEqual(reply.status_code, 200, reply.data)
+                body = reply.json()
+                self.assertEqual(body["lowest_standard_resource_fit"], "free")
+                self.assertEqual(body["standard_fit"], expected)
+                self.assertFalse(body["commercial_review_required"])
+                self.assertFalse(body["payment_available"])
+                self.assertFalse(body["options"][0]["feature_fit"])
+                self.assertEqual(body["options"][0]["unmet_features"], sorted(required))
+                verified = self.post({"quote": body["quote"]}, kind="capacity-quotes/verify/")
+                self.assertEqual(verified.status_code, 200, verified.data)
+                self.assertEqual(
+                    verified.json(), {key: value for key, value in body.items() if key != "quote"}
+                )
+        security_with_capacity = self.post({
+            "resources": {"retention_days": 90}, "enterprise_features": ["mtls"]
+        }).json()
+        self.assertEqual(security_with_capacity["standard_fit"], "team")
+        self.assertEqual(BillingRecord.objects.count(), 0)
+
     def test_package_features_and_contracts_do_not_sell_or_auto_grant_resources(self):
         reply = self.post(
             {"resources": {"project_destinations": 99}, "enterprise_features": ["mtls"]}
@@ -306,7 +330,7 @@ class BillingCapacityQuoteTests(TestCase):
                 )
                 self.assertEqual(reply.status_code, 200, reply.data)
                 body = reply.json()
-                self.assertEqual(body["catalog_version"], "continuity-draft-3")
+                self.assertEqual(body["catalog_version"], "continuity-draft-4")
                 self.assertEqual(body["retention_days"], days)
                 self.assertEqual(body["amount_cents"], expected)
                 self.assertFalse(body["payment_available"])

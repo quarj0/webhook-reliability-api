@@ -6,7 +6,7 @@ Use integer cents and exact rational rates, never binary floats.
 
 from fractions import Fraction
 
-CATALOG_VERSION = "continuity-draft-3"
+CATALOG_VERSION = "continuity-draft-4"
 FREE_UNITS = 50_000
 TEAM_BASE_CENTS = 3_500
 TEAM_INCLUDED_UNITS = 250_000
@@ -153,7 +153,15 @@ def candidate_catalog() -> dict:
                 "retention_days": retention,
                 "billing_period": "prepaid_pack" if name == "flex" else "monthly",
                 "white_label_portal": name != "free",
-                "enterprise_security": name == "custom",
+                # Keep the legacy bundle indicator for clients migrating to the
+                # individual feature keys. The explicit keys are authoritative.
+                "enterprise_security": name in ("team", "custom"),
+                "mtls": name in ("flex", "team", "custom"),
+                "saml_sso": name in ("team", "custom"),
+                "mfa": True,
+                "google_sign_in": True,
+                "custom_sla": name == "custom",
+                "priority_support": name == "custom",
                 "manual_replay": True,
                 "auto_replay": name != "free",
                 "credit_buffer": True,

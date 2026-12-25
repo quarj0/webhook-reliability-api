@@ -22,11 +22,14 @@ cannot access these endpoints. Responses are private/no-store.
   `retention_days`. Resources are capacities, not reserved slots. Unknown
   options or duplicate Enterprise features are rejected.
 - The preview returns a schema version, existing product-policy version,
-  canonical capacity revision, per-tier fits/constraint failures, the first
+  canonical capacity revision, per-tier resource and proposed security feature fits/constraint failures, the first
   standard fit in Free → Flex → Team policy order, and whether separate
   commercial review is required. A fit is not a purchase recommendation or
-  a guarantee of capacity/runtime. An Enterprise feature is never substituted
-  for an ordinary-plan cap. This existing resource-fit route deliberately does not quote throughput,
+  a guarantee of capacity/runtime. The legacy `enterprise_features` input now
+  requests security features from the approved draft-4 packaging: mTLS fits
+  Flex/Team; SAML SSO fits Team. `lowest_standard_resource_fit` ignores feature
+  requirements; `standard_fit` requires both resource and feature fit. The
+  catalog revision binds the proposed feature matrix. No preview grants access. This existing resource-fit route deliberately does not quote throughput,
   regions, custom quotas, a monthly-price number, currency, tax or FX.
   The separate monetary preview below is advisory, not a resource-fit decision.
 - `POST /control/v2/projects/{project_id}/billing/capacity-quotes/verify/`
@@ -44,6 +47,9 @@ cannot access these endpoints. Responses are private/no-store.
   superseded or missing agreement does not confer the package. No opaque
   commercial reference, entitlement overrides or runtime readiness are exposed.
   Future custom resource allocations cannot be inferred from the feature package.
+  `proposed_security_features` is a separate advisory list for the current
+  standard resource plan, not authoritative credential eligibility. Existing
+  Enterprise contract information remains an actual approved contract read.
 
 ## Prospective pricing preview, not payment
 

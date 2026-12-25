@@ -16,6 +16,7 @@ from apps.billing.capacity_quote import (
     capacity_catalog,
     capacity_selection,
     catalog_revision,
+    proposed_security_features,
 )
 from apps.billing.control_api import _owner
 from apps.billing.enterprise_contracts import active_enterprise_contract
@@ -78,6 +79,10 @@ class CapacityPlanOption(serializers.Serializer):
     plan_code = serializers.ChoiceField(choices=PLAN_ORDER)
     resource_fit = serializers.BooleanField()
     unmet = CapacityMismatch(many=True)
+    feature_fit = serializers.BooleanField()
+    unmet_features = serializers.ListField(
+        child=serializers.ChoiceField(choices=sorted(ENTERPRISE_CONTRACT_FEATURES)),
+    )
 
 
 class VerifiedCapacityQuoteReceipt(serializers.Serializer):
@@ -117,6 +122,9 @@ class CommercialEntitlementsReceipt(serializers.Serializer):
     resource_plan = serializers.ChoiceField(choices=PLAN_ORDER)
     workspace_projects = WorkspaceProjectEntitlement()
     enterprise_contract = EnterpriseEntitlement()
+    proposed_security_features = serializers.ListField(
+        child=serializers.ChoiceField(choices=sorted(ENTERPRISE_CONTRACT_FEATURES)),
+    )
     payment_available = serializers.BooleanField()
 
 
@@ -211,6 +219,7 @@ class CommercialEntitlementsView(CapacityView):
                 "schema_version": SCHEMA_VERSION,
                 "product_policy_version": POLICY_VERSION,
                 "resource_plan": allowance.plan,
+                "proposed_security_features": proposed_security_features(allowance.plan),
                 "workspace_projects": {"active": allowance.active, "limit": allowance.limit},
                 "enterprise_contract": {
                     "approved": agreement is not None,

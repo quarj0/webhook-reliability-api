@@ -5,6 +5,7 @@ import json
 
 from django.conf import settings
 
+from apps.billing.continuity_pricing import candidate_catalog
 from apps.billing.plan_policy import (
     ENTERPRISE_CONTRACT_FEATURES,
     POLICY_VERSION,
@@ -13,7 +14,7 @@ from apps.billing.plan_policy import (
     plan_resource_limits,
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PLAN_ORDER = ("free", "flex", "team")
 CAPACITY_KEYS = {
     "workspace_projects": ("active_projects", "ACTIVE_PROJECT_LIMIT"),
@@ -59,6 +60,12 @@ def capacity_catalog():
     }
 
 
+def proposed_security_features(plan):
+    """Advisory plan fit, not evidence of an active runtime entitlement."""
+    row = candidate_catalog()["plans"][plan]
+    return sorted(feature for feature in ENTERPRISE_CONTRACT_FEATURES if row[feature])
+
+
 def catalog_revision(catalog):
     data = {
         "schema_version": SCHEMA_VERSION,
@@ -66,6 +73,9 @@ def catalog_revision(catalog):
         "plans": catalog,
         "enterprise_features": sorted(ENTERPRISE_CONTRACT_FEATURES),
         "plan_order": PLAN_ORDER,
+        "proposed_security_features": {
+            plan: proposed_security_features(plan) for plan in PLAN_ORDER
+        },
     }
     encoded = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -98,17 +108,31 @@ def capacity_selection(catalog, *, resources, enterprise_features):
                         "reason": "unverified_policy" if limit is None else "above_policy",
                     },
                 )
-        options.append({"plan_code": plan, "resource_fit": matched, "unmet": mismatches})
+        unmet_features = sorted(set(enterprise_features) - set(proposed_security_features(plan)))
+        options.append({
+            "plan_code": plan,
+            "resource_fit": matched,
+            "unmet": mismatches,
+            "feature_fit": not unmet_features,
+            "unmet_features": unmet_features,
+        })
 
     # These are standardized geometry choices, not economic recommendations.
     # Enterprise hardware/usage and runtime are never inferred from the feature package.
     resource_match = next(
         (option["plan_code"] for option in options if option["resource_fit"]), None
     )
+    match = next(
+        (
+            option["plan_code"] for option in options
+            if option["resource_fit"] and option["feature_fit"]
+        ),
+        None,
+    )
     return {
         "options": options,
         "lowest_standard_resource_fit": resource_match,
-        "standard_fit": resource_match if not enterprise_features else None,
-        "commercial_review_required": resource_match is None or bool(enterprise_features),
+        "standard_fit": match,
+        "commercial_review_required": match is None,
         "payment_available": False,
     }
