@@ -67,6 +67,7 @@ from .policy import (
     approved_references,
     is_private_question,
     is_safe_answer,
+    is_safe_generated_answer,
     normalize,
 )
 from .release_pricing import pricing_request_summary, release_price_answer
@@ -794,9 +795,15 @@ class SupportChatView(APIView):
                             "open a support request if you’re still blocked."
                         )
                     else:
-                        result = generated if is_safe_answer(generated) else (
-                            reviewed_reply(source_list) or PRIVATE_REPLY
-                        )
+                        if not is_safe_answer(generated):
+                            result = reviewed_reply(source_list) or PRIVATE_REPLY
+                        elif not is_safe_generated_answer(generated):
+                            result = (
+                                "I could not verify that response. No action was completed. "
+                                "Please use the documented support or billing flow."
+                            )
+                        else:
+                            result = generated
                 if not is_safe_answer(result):
                     result, ui_action = PRIVATE_REPLY, None
                 with transaction.atomic():

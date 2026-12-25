@@ -271,6 +271,70 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertEqual(ticket.category, SupportTicket.Category.BILLING)
 
 
+
+    @patch("apps.support.api.stream_answer", return_value=[
+        ("delta", "I have approved your purchase and queued a support ticket."),
+    ])
+    def test_model_cannot_claim_paid_or_ticket_action(self, model):
+        response, frames, answer = self.ask("How do I diagnose a timeout on my endpoint?")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("No action was completed", answer)
+        self.assertNotIn("approved your purchase", answer)
+        self.assertNotIn("action", frames)
+        self.assertFalse(SupportTicket.objects.exists())
+        self.assertFalse(SupportEmailOutbox.objects.exists())
+        model.assert_called_once()
+
+    def test_request_size_and_shortened_real_chat_handoff_feedback_ticket_limits(self):
+        from apps.support.api import bucket
+
+        def short_bucket(request, *, purpose, limit, window=3600):
+            return bucket(request, purpose=purpose, limit=2, window=window)
+
+        with patch("apps.support.api.bucket", side_effect=short_bucket):
+            response, _, _ = self.ask("x" * 1201)
+            self.assertEqual(response.status_code, 400)
+            last = {}
+            for _ in range(2):
+                response, last, _ = self.ask(FIRST)
+                self.assertEqual(response.status_code, 200)
+            self.assertEqual(self.ask(FIRST)[0].status_code, 429)
+            for _ in range(2):
+                self.assertEqual(self.ask(FIRST, auth=self.auth)[0].status_code, 200)
+            self.assertEqual(self.ask(FIRST, auth=self.auth)[0].status_code, 429)
+            feedback = {"conversation": last["start"]["conversation"],
+                        "message_id": last["done"]["id"], "helpful": True}
+            for _ in range(2):
+                self.assertEqual(self.client.post(
+                    "/control/v2/support/feedback/", feedback, content_type="application/json",
+                ).status_code, 200)
+            self.assertEqual(self.client.post(
+                "/control/v2/support/feedback/", feedback, content_type="application/json",
+            ).status_code, 429)
+            key = str(uuid4())
+            for _ in range(2):
+                response, _, _ = self.ask(
+                    "Talk to a person", auth=self.auth, handoff_request_id=key,
+                )
+                self.assertEqual(response.status_code, 200)
+            self.assertEqual(self.ask(
+                "Talk to a person", auth=self.auth, handoff_request_id=key,
+            )[0].status_code, 429)
+            self.assertEqual(SupportTicket.objects.count(), 1)
+            with patch("apps.support.api.enqueue_notifications"):
+                request = {"subject": "Synthetic support request",
+                           "description": "Synthetic contact form limit test.",
+                           "category": "other", "email": "fixture@example.invalid"}
+                for _ in range(2):
+                    self.assertEqual(self.client.post(
+                        "/control/v2/support/tickets/", request, content_type="application/json",
+                    ).status_code, 201)
+                self.assertEqual(self.client.post(
+                    "/control/v2/support/tickets/", request, content_type="application/json",
+                ).status_code, 429)
+            self.assertEqual(SupportTicket.objects.count(), 3)
+
+
 @pytest.mark.parametrize(("message", "expected"), [
     ("I need someone to ask", True),
     ("I need to speak with a human about billing", True),
@@ -285,3 +349,30 @@ def test_only_explicit_human_language_is_authority(message, expected):
     assert requests_human_support(message) is expected
 
 
+
+
+def test_real_bucket_window_isolated_and_fail_closed():
+    from types import SimpleNamespace
+
+    from django.core.cache.backends.locmem import LocMemCache
+    from rest_framework.exceptions import Throttled
+
+    from apps.support.api import SupportRateLimitUnavailable, bucket
+
+    local = LocMemCache("support-bucket-window", {})
+    guest = SimpleNamespace(
+        user=SimpleNamespace(is_authenticated=False), META={"REMOTE_ADDR": "192.0.2.1"},
+    )
+    owner = SimpleNamespace(user=SimpleNamespace(is_authenticated=True, pk=123), META={})
+    with patch("apps.support.api.cache", local):
+        with patch("django.core.cache.backends.locmem.time.time", return_value=1000):
+            for purpose in ("chat", "human-handoff", "feedback", "tickets"):
+                bucket(guest, purpose=purpose, limit=1, window=10)
+                with pytest.raises(Throttled):
+                    bucket(guest, purpose=purpose, limit=1, window=10)
+                bucket(owner, purpose=purpose, limit=1, window=10)
+        with patch("django.core.cache.backends.locmem.time.time", return_value=1011):
+            bucket(guest, purpose="chat", limit=1, window=10)
+        with patch.object(local, "add", side_effect=RuntimeError("fixture outage")):
+            with pytest.raises(SupportRateLimitUnavailable):
+                bucket(guest, purpose="chat", limit=1)

@@ -227,3 +227,22 @@ def approved_references(references):
 def is_safe_reference_title(title):
     text = normalize(title)
     return bool(text.strip()) and not any(rule.search(text) for rule in _UNSAFE_OUTPUT)
+
+
+_GENERATED_ACTION_CLAIM = re.compile(
+    r"\b(?:i|we)(?:['’]ve| have)?\s+(?:successfully\s+)?"
+    r"(?:created|filed|submitted|opened|queued|assigned|approved|processed|"
+    r"purchased|paid|refunded|upgraded|changed|sent)\b.{0,70}"
+    r"\b(?:ticket|support request|payment|purchase|refund|subscription|credits|"
+    r"billing|plan|email|webhook|event)\b|"
+    r"\b(?:your|the)\s+(?:ticket|support request|payment|purchase|refund|"
+    r"subscription|plan change|upgrade)\s+(?:has been|is now|was)\s+"
+    r"(?:created|filed|submitted|opened|queued|assigned|approved|processed|"
+    r"purchased|paid|refunded|completed|upgraded)\b",
+    re.I | re.S,
+)
+
+
+def is_safe_generated_answer(answer):
+    """Model prose cannot establish a completed account or ticket action."""
+    return is_safe_answer(answer) and not _GENERATED_ACTION_CLAIM.search(normalize(answer))
