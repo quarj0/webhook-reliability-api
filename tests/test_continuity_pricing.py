@@ -174,7 +174,9 @@ def test_custom_included_retention_is_whole_days_without_discount_or_addon(days)
     quote = planning_quote("custom", 1_000_000, retention_days=days)
     assert quote["retention_days"] == days
     assert quote["amount_cents"] == 10_000
-    assert next(row["amount_cents"] for row in quote["line_items"] if row["code"] == "additional_retention") == 0
+    assert next(
+        row["amount_cents"] for row in quote["line_items"] if row["code"] == "additional_retention"
+    ) == 0
 
 
 @pytest.mark.parametrize("days,extra_cents", [(120, 750), (150, 1500), (360, 6750)])
