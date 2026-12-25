@@ -12,7 +12,7 @@ if (process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE) {
 
 const publicRoutes = [
   "/", "/pricing", "/how-it-works", "/integrations", "/docs", "/docs/reference",
-  "/docs/performance", "/security", "/support", "/compare",
+  "/docs/performance", "/docs/cli", "/docs/sdks", "/security", "/support", "/compare",
   "/compare/build-vs-buy", "/compare/svix", "/compare/hookdeck",
   "/compare/hook0", "/use-cases", "/use-cases/saas-webhooks",
   "/use-cases/incoming-webhooks", "/use-cases/booking-order-payment-events",

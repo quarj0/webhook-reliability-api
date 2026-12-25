@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 const samples = [
   ["/", "/pricing", "/how-it-works", "/integrations", "/integrations/stripe"],
   ["/docs", "/docs/reference", "/docs/performance", "/compare", "/compare/hookdeck"],
+  ["/docs/cli", "/docs/sdks"],
   ["/tools", "/tools/webhook-signature-verifier", "/support", "/terms", "/privacy"],
   ["/integrations/paystack", "/integrations/github", "/integrations/shopify", "/integrations/resend", "/integrations/custom"],
   ["/compare/build-vs-buy", "/compare/svix", "/compare/hook0", "/security", "/security-policy"],
@@ -156,7 +157,7 @@ test("sitemap lists canonical public pages and omits account and auth routes", a
   expect(sitemap.ok()).toBe(true);
   const locations = [...(await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
   expect(locations.length).toBe(new Set(locations).size);
-  for (const path of ["/", "/docs", "/docs/reference", "/docs/performance", "/how-it-works",
+  for (const path of ["/", "/docs", "/docs/reference", "/docs/performance", "/docs/cli", "/docs/sdks", "/how-it-works",
     "/integrations", "/integrations/github", "/integrations/shopify", "/integrations/custom",
     "/compare", "/compare/hookdeck", "/pricing", "/tools", "/support", "/terms"]) {
     expect(locations).toContain(`https://hookstride.com${path}`);
