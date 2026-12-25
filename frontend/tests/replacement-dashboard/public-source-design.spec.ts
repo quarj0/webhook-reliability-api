@@ -63,6 +63,25 @@ test("provider directory uses only local logo assets, handles valid live catalog
   }
 });
 
+test("mobile category strip keeps the first provider visible and supports keyboard selection", async ({ page }) => {
+  await page.route("**/api/public-source-catalog", route => route.fulfill({ status: 503, json: {} }));
+  await page.setViewportSize({width:320,height:800});
+  await page.emulateMedia({colorScheme:"light"});
+  await page.goto("/integrations");
+  const list = page.getByRole("list", {name:"Webhook providers"});
+  await expect(list.getByRole("link").first()).toBeInViewport();
+  const group = page.getByRole("group", {name:"Provider categories"});
+  expect(await group.evaluate(el => el.scrollWidth > el.clientWidth)).toBeTruthy();
+  const custom = group.getByRole("button", {name:"Custom",exact:true});
+  await custom.focus();
+  await expect(custom).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(custom).toHaveAttribute("aria-pressed","true");
+  await expect(list.getByRole("link")).toHaveCount(1);
+  await expect(list.getByRole("link")).toContainText("Custom HMAC");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(322);
+});
+
 test("every named bundled provider has a unique, checksum-pinned local brand asset", async ({ request }) => {
   const root = path.join(process.cwd(), "public", "provider-logos");
   const manifest = JSON.parse(readFileSync(path.join(root, "sources.json"), "utf8")).assets as Record<string, {file?: string; sha256?: string; source: string}>;

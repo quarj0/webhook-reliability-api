@@ -62,7 +62,7 @@ export function PublicIntegrationDirectory() {
 
   return (
     <PublicShell>
-      <main id="main" className="mx-auto max-w-6xl min-w-0 space-y-9 px-4 py-14 sm:px-6">
+      <main id="main" className="mx-auto max-w-6xl min-w-0 space-y-7 px-4 py-9 sm:space-y-9 sm:px-6 sm:py-14">
         <section className="flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-2xl space-y-3">
             <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">Integrations · {catalog.length} webhook sources</span>
@@ -91,10 +91,10 @@ export function PublicIntegrationDirectory() {
               {query && <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); setPage(1); }} className="absolute right-1.5 top-1.5 rounded-md p-2 text-zinc-400 hover:text-zinc-100"><X aria-hidden="true" className="h-4 w-4" /></button>}
             </div>
           </div>
-          <div role="group" aria-label="Provider categories" className="flex flex-wrap gap-2">
+          <div role="group" aria-label="Provider categories" className="flex min-w-0 max-w-full flex-nowrap gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
             {categories.map(cat => (
               <button key={cat} type="button" aria-pressed={category === cat} onClick={() => { setCategory(cat); setPage(1); }}
-                className={`rounded-lg border px-3 py-2 text-xs font-medium cursor-pointer ${category === cat ? "border-orange-500/40 bg-orange-500/20 text-orange-200" : "border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-zinc-200"}`}>
+                className={`shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-2 text-xs font-medium cursor-pointer ${category === cat ? "border-orange-500/40 bg-orange-500/20 text-orange-200" : "border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-zinc-200"}`}>
                 {cat === "all" ? "All providers" : providerCategory(cat)}
               </button>
             ))}
