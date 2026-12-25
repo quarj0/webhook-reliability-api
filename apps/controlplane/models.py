@@ -214,6 +214,20 @@ class ProjectSubscription(models.Model):
         return f"{self.project} / {self.provider}:{self.plan_code} [{self.status}]"
 
 
+class ProjectSubscriptionSecurityEpoch(models.Model):
+    """Database-maintained generation of uninterrupted paid security authority.
+
+    Not a feature grant: live eligibility still requires the canonical subscription
+    and exact active workspace/project. No application billing writes this table.
+    """
+
+    subscription = models.OneToOneField(
+        ProjectSubscription, on_delete=models.CASCADE,
+        primary_key=True, related_name="security_authority",
+    )
+    epoch = models.UUIDField(default=uuid.uuid4, editable=False)
+
+
 class SubscriptionEvent(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     subscription = models.ForeignKey(

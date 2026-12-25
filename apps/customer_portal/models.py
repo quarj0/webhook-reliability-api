@@ -89,3 +89,12 @@ class PortalLogo(models.Model):
                 name="portal_logo_byte_limit",
             ),
         ]
+
+
+# Domain models are separate from branding/config data but share this app.
+from .domain_models import (  # noqa: E402,F401
+    PortalDomain,
+    PortalDomainBudget,
+    PortalDomainHostingEntitlement,
+    PortalDomainSession,
+)
