@@ -92,7 +92,7 @@ class ControlToken(models.Model):
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
     mfa_verified_at = models.DateTimeField(null=True, blank=True)
-    dashboard_without_mfa = models.BooleanField(default=False)
+    dashboard_without_mfa = models.BooleanField(default=False, db_default=False)
     login_ip = models.GenericIPAddressField(null=True, blank=True, editable=False)
     login_method = models.CharField(
         choices=LoginMethod.choices, max_length=12, null=True, editable=False,
@@ -351,7 +351,7 @@ class UserMFA(models.Model):
     )
     encrypted_secret = models.TextField()
     confirmed_at = models.DateTimeField(null=True, blank=True)
-    enrollment_deferred = models.BooleanField(default=False)
+    enrollment_deferred = models.BooleanField(default=False, db_default=False)
     last_counter = models.BigIntegerField(default=-1)
     recovery_digests = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -383,11 +383,15 @@ class BillingRecord(models.Model):
     amount_minor = models.PositiveBigIntegerField()
     currency = models.CharField(max_length=3)
     # Unmarked historical checkout records retain their original calendar-month terms.
-    team_allowance_window = models.CharField(max_length=20, default="calendar_month")
-    provider_status = models.CharField(max_length=20, blank=True, default="")
+    team_allowance_window = models.CharField(
+        max_length=20, default="calendar_month", db_default="calendar_month",
+    )
+    provider_status = models.CharField(max_length=20, blank=True, default="", db_default="")
     next_verification_at = models.DateTimeField(null=True, blank=True, db_index=True)
     # Internal keyed integration identity; never exposed to customers.
-    unissued_checkout_identity = models.CharField(max_length=64, blank=True, default="")
+    unissued_checkout_identity = models.CharField(
+        max_length=64, blank=True, default="", db_default="",
+    )
     checkout_absent_at = models.DateTimeField(null=True, blank=True)
     # Snapshot of the actual Flex credits granted at verified settlement.
     # Historical charges without a snapshot must be reviewed before refunds.
