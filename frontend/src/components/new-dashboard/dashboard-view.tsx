@@ -27,6 +27,7 @@ import { DashboardOverlays } from "./dashboard-overlays";
 import { ManagedTestingContent } from "./managed-testing";
 import { PlanUpgradeProvider } from "./plan-upgrade";
 import { replayReadinessMessage } from "@/lib/dashboard-manual-replay";
+import { FLEX_PACKS } from "@/lib/billing-catalog";
 
 type DashboardViewProps = { dashboard: Record<string, unknown> };
 
@@ -917,14 +918,18 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                   <BillingSection
                     currentPlanId={currentPlanId}
                     flexPurchasedBalance={flexPurchasedBalance}
-                    flexComputedPrice={flexComputedPrice}
-                    validFlexAmount={validFlexAmount}
-                    flexCreditAmount={flexCreditAmount}
+                    selectedFlexPackId={
+                      FLEX_PACKS.find(
+                        (pack) => pack.credits === Number(flexCreditsChoice),
+                      )?.id ?? FLEX_PACKS[0].id
+                    }
+                    setSelectedFlexPackId={(packId) => {
+                      const pack = FLEX_PACKS.find((item) => item.id === packId);
+                      if (pack) setFlexCreditsChoice(pack.credits);
+                    }}
                     handlePurchaseFlexCredits={handlePurchaseFlexCredits}
                     setCurrentPlanId={setCurrentPlanId}
                     triggerToast={triggerToast}
-                    flexCreditsChoice={flexCreditsChoice}
-                    setFlexCreditsChoice={setFlexCreditsChoice}
                     live={live}
                     billingRecords={billingRecords}
                   />

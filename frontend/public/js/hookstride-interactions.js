@@ -11,11 +11,7 @@
   const THEME_EVENT = "hookstride-theme-change";
 
   function getSavedTheme() {
-    try {
-      const saved = window.localStorage.getItem(KEY);
-      if (saved === "dark" || saved === "light") return saved;
-    } catch (_) { /* Browsers may disable storage. */ }
-    return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    return "dark";
   }
   function updateThemeControls(theme) {
     for (const button of document.querySelectorAll("[data-hs-theme-toggle]")) {

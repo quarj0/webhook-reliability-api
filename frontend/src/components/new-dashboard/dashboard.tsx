@@ -599,6 +599,7 @@ function EnvironmentDashboard({
     handleConfirmDeleteAccount,
     accountBusy,
   } = useBillingAccountActions({
+    flexCreditsChoice,
     validFlexAmount,
     flexCreditAmount,
     currentPlanId,

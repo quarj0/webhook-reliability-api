@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { Check, Minus, ShieldCheck, X } from "lucide-react";
+import { Check, Minus, X } from "lucide-react";
 
 import { PublicShell } from "@/components/public-shell";
+import { FLEX_PACKS } from "@/lib/billing-catalog";
 
 type CellKind = "supported" | "not_offered" | "neutral" | "verify";
 
@@ -20,44 +21,111 @@ interface ComparisonRow {
   hookdeck: ComparisonCell;
 }
 
-// Vendor allowances are published for the named product, not directly comparable
-// units. The linked official pricing pages describe metering and current terms.
+const flexSummary = FLEX_PACKS.map(
+  (pack) => `${pack.credits / 1000}k/$${pack.priceUsd}`,
+).join(" · ");
+
+// Competitor notes reflect publicly listed terms as of December 2026; units and
+// product boundaries differ across vendors.
 const MATRIX: ComparisonRow[] = [
   {
     capability: "Inbound + Outbound in one layer",
-    hookstride: { kind: "supported", note: "100+ source catalog + fan-out; enabled sources vary" },
-    svix: { kind: "neutral", note: "Dispatch for sending; Ingest for receiving" },
-    hookdeck: { kind: "neutral", note: "Event Gateway inbound; Outpost outbound" },
+    hookstride: {
+      kind: "supported",
+      note: "100+ source catalog + fan-out; enabled sources vary",
+    },
+    svix: {
+      kind: "neutral",
+      note: "Dispatch for sending; Stream and Ingest for receiving",
+    },
+    hookdeck: {
+      kind: "neutral",
+      note: "Event Gateway inbound; Outpost outbound",
+    },
   },
   {
     capability: "Free monthly allowance",
-    hookstride: { kind: "supported", note: "50,000 events / mo (published list allowance)" },
-    svix: { kind: "supported", note: "Up to 50,000 messages / mo" },
-    hookdeck: { kind: "supported", note: "Up to 10,000 Event Gateway events / mo" },
+    hookstride: {
+      kind: "supported",
+      note: "50,000 credits / mo (1 credit per 64 KiB uncompressed, max 256 KiB)",
+    },
+    svix: {
+      kind: "supported",
+      note: "Up to 50,000 messages / mo; 64 KiB chunks",
+    },
+    hookdeck: {
+      kind: "supported",
+      note: "10,000 Event Gateway events / mo (3-day retention); Outpost 50k free",
+    },
   },
   {
     capability: "Prepaid / zero-overage billing",
-    hookstride: { kind: "supported", note: "Flex USD 2.99 / 25k; Team USD 16.99 / 30 days (list prices)" },
-    svix: { kind: "neutral", note: "Paid plans meter usage above included messages" },
-    hookdeck: { kind: "neutral", note: "Event Gateway paid plans meter usage" },
+    hookstride: {
+      kind: "supported",
+      note: `Flex packs (${flexSummary}); Team $35/mo (250k + bands); Custom from $100/mo; 24h buffer`,
+    },
+    svix: {
+      kind: "neutral",
+      note: "Basic from $20/mo & Pro from $490/mo include 50k, then PAYG ($0.0001/msg)",
+    },
+    hookdeck: {
+      kind: "neutral",
+      note: "Event Gateway Team from $39/mo + metered events; Outpost PAYG $10/M",
+    },
   },
   {
     capability: "CLI & local forwarding",
-    hookstride: { kind: "supported", note: "CLI with JSON output and local forwarding" },
+    hookstride: {
+      kind: "supported",
+      note: "CLI with JSON output and local forwarding (after release verification)",
+    },
     svix: { kind: "neutral", note: "Svix CLI for sending; Play for testing" },
     hookdeck: { kind: "supported", note: "CLI forwards events to localhost" },
   },
   {
     capability: "DLQ & replay ergonomics",
-    hookstride: { kind: "supported", note: "Manual replay; per-destination Auto-Replay where enabled" },
-    svix: { kind: "supported", note: "Retries and replay on Svix Ingest" },
-    hookdeck: { kind: "supported", note: "Event retries, issues and bookmarks" },
+    hookstride: {
+      kind: "supported",
+      note: "Manual replay, bulk replay & Auto-Replay on recovery (tier-gated)",
+    },
+    svix: {
+      kind: "supported",
+      note: "Retries are free; replay supported across Svix workflows",
+    },
+    hookdeck: {
+      kind: "supported",
+      note: "Retries are free; event retries, issues and bookmarks",
+    },
   },
   {
-    capability: "Self-host / SAML SSO / mTLS",
-    hookstride: { kind: "verify", note: "Ask support about enterprise SAML SSO, mTLS and hosting" },
-    svix: { kind: "verify", note: "Check enterprise and deployment options" },
-    hookdeck: { kind: "verify", note: "Check Event Gateway SAML plan and Outpost hosting" },
+    capability: "Portal branding & custom domains",
+    hookstride: {
+      kind: "supported",
+      note: "White-label on Flex+ ($5/yr custom domain add-on); 1 custom domain included on Team",
+    },
+    svix: {
+      kind: "neutral",
+      note: "Embeddable UI on Free; unbranded portal on Pro ($490+/mo)",
+    },
+    hookdeck: {
+      kind: "neutral",
+      note: "White-label & custom UI options vary by plan/Outpost",
+    },
+  },
+  {
+    capability: "SAML SSO & mTLS",
+    hookstride: {
+      kind: "supported",
+      note: "Inbound/outbound mTLS on Flex+; SAML SSO with domain discovery on Team+",
+    },
+    svix: {
+      kind: "verify",
+      note: "Google Workspace SSO on tiers; SAML/enterprise terms vary",
+    },
+    hookdeck: {
+      kind: "verify",
+      note: "SAML/OIDC & SCIM on Growth ($499+/mo) and Enterprise",
+    },
   },
 ];
 
@@ -87,7 +155,9 @@ function MatrixCell({ kind, note }: ComparisonCell) {
       >
         {kind === "supported" && <Check className="h-3 w-3" />}
         {kind === "not_offered" && <X className="h-3 w-3" />}
-        {(kind === "neutral" || kind === "verify") && <Minus className="h-3 w-3" />}
+        {(kind === "neutral" || kind === "verify") && (
+          <Minus className="h-3 w-3" />
+        )}
         {label}
       </span>
       <p className="text-xs text-zinc-300">{note}</p>
@@ -100,13 +170,18 @@ export function PublicComparisonMatrix() {
 
   const visibleRows = MATRIX.filter((row) => {
     if (focus === "cost") {
-      return row.capability.includes("allowance") || row.capability.includes("billing");
+      return (
+        row.capability.includes("allowance") ||
+        row.capability.includes("billing") ||
+        row.capability.includes("domains")
+      );
     }
     if (focus === "inbound") {
       return (
         row.capability.includes("Inbound") ||
         row.capability.includes("CLI") ||
-        row.capability.includes("DLQ")
+        row.capability.includes("DLQ") ||
+        row.capability.includes("SAML")
       );
     }
     return true;
@@ -114,7 +189,6 @@ export function PublicComparisonMatrix() {
 
   return (
     <PublicShell>
-
       <main id="main" className="mx-auto max-w-6xl space-y-10 px-4 py-14 sm:px-6">
         <section className="max-w-3xl space-y-3">
           <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
@@ -123,9 +197,6 @@ export function PublicComparisonMatrix() {
           <h1 className="text-3xl font-bold tracking-tight text-zinc-50 sm:text-4xl">
             HookStride vs. Svix vs. Hookdeck
           </h1>
-          <p className="text-sm leading-relaxed text-zinc-400">
-            Compare capabilities, allowances, and pricing models before choosing a webhook platform.
-          </p>
         </section>
 
         <div className="flex flex-wrap gap-2">
@@ -152,14 +223,29 @@ export function PublicComparisonMatrix() {
           ))}
         </div>
 
-        <section aria-label="Capability comparison" tabIndex={0} className="min-w-0 overflow-x-auto rounded-2xl border border-zinc-800/90 bg-[#111113]">
+        <section
+          aria-label="Capability comparison"
+          tabIndex={0}
+          className="min-w-0 overflow-x-auto rounded-2xl border border-zinc-800/90 bg-[#111113]"
+        >
           <table className="min-w-full divide-y divide-zinc-800/80 text-left text-xs">
             <thead className="bg-[#0c0c0e] font-mono text-[10px] uppercase text-zinc-400">
               <tr>
                 <th className="px-4 py-3">Capability</th>
                 <th className="px-4 py-3 text-orange-300">HookStride</th>
-                <th className="px-4 py-3"><Link href="/compare/svix" aria-label="Hookstride vs Svix">Svix</Link></th>
-                <th className="px-4 py-3"><Link href="/compare/hookdeck" aria-label="Hookstride vs Hookdeck">Hookdeck</Link></th>
+                <th className="px-4 py-3">
+                  <Link href="/compare/svix" aria-label="Hookstride vs Svix">
+                    Svix
+                  </Link>
+                </th>
+                <th className="px-4 py-3">
+                  <Link
+                    href="/compare/hookdeck"
+                    aria-label="Hookstride vs Hookdeck"
+                  >
+                    Hookdeck
+                  </Link>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/60">
@@ -168,7 +254,7 @@ export function PublicComparisonMatrix() {
                   <td className="px-4 py-3.5 font-medium text-zinc-100">
                     {row.capability}
                   </td>
-                  <td className="px-4 py-3.5 bg-indigo-500/3">
+                  <td className="px-4 py-3.5 bg-orange-500/5">
                     <MatrixCell {...row.hookstride} />
                   </td>
                   <td className="px-4 py-3.5">
@@ -182,18 +268,12 @@ export function PublicComparisonMatrix() {
             </tbody>
           </table>
         </section>
-
-        <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-800/90 bg-[#111113] p-5 text-xs text-zinc-400">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-            <span>
-              Usage units and pricing tiers differ. Check the official <a className="underline" href="https://www.svix.com/pricing/">Svix pricing</a> and <a className="underline" href="https://hookdeck.com/pricing">Hookdeck pricing</a> for current terms, and confirm enterprise requirements directly. See also <Link className="underline" href="/compare/build-vs-buy">build vs. buy</Link> and <Link className="underline" href="/compare/hook0">Hookstride vs Hook0</Link>.
-            </span>
-          </div>
-          <Link href="/pricing" className="font-mono text-orange-400 hover:text-orange-300">
+       <Link
+            href="/pricing"
+            className="font-mono text-orange-400 hover:text-orange-300"
+          >
             Estimate your workload →
           </Link>
-        </section>
       </main>
     </PublicShell>
   );

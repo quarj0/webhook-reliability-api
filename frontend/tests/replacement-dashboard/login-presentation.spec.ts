@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 test("the pushed sign-in presentation retains personal email sign-in and enterprise discovery", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 770 });
   await page.goto("/login");
+  await expect(page.getByRole("button", { name: /theme|dark mode|light mode/i })).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Route every event\.\s*Own every retry\./);
   await expect(page.getByRole("heading", { name: "Enter your workspace" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Continue with SAML SSO" })).toHaveAttribute("href", "/login/saml");

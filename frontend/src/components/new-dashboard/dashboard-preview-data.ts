@@ -395,10 +395,10 @@ export const TRAFFIC_WINDOWS = {
   ],
 };
 
-// Flex unit rate: $2.99 per 25,000 credits ($0.1196 per 1,000 credits)
+// Flex pack rate: $5.00 per 25,000 credits ($0.20 per 1,000 credits)
 export const FLEX_UNIT_CREDITS = 25000;
-export const FLEX_UNIT_PRICE = 2.99;
-export const FLEX_PRESET_AMOUNTS = [25000, 50000, 100000, 250000];
+export const FLEX_UNIT_PRICE = 5.0;
+export const FLEX_PRESET_AMOUNTS = [25000, 100000, 250000, 1000000];
 
 export const PLAN_TIERS = [
   {
@@ -450,6 +450,23 @@ export const PLAN_TIERS = [
       '90-day event history & exports',
       '10 projects & up to 25 destinations',
       'Team RBAC, Slack & custom webhook alerts',
+    ],
+  },
+  {
+    id: 'custom',
+    name: 'Custom',
+    price: 'From $100',
+    period: '/ month',
+    allowanceLabel: '1,000,000+ credits / month',
+    quotaLimit: 1000000,
+    historyDays: 360,
+    projectLimit: 50,
+    destinationLimit: null,
+    features: [
+      'Configurable monthly credits and project limits',
+      'Shared delivery capacity up to 200/s',
+      'Retention windows up to 360 days',
+      'Priority support and contract billing',
     ],
   },
 ];

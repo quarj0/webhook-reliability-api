@@ -530,7 +530,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     "plan",
     previewSandbox ? "team" : "free",
   );
-  const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
+  const [flexCreditsChoice, setFlexCreditsChoice] = useState(25_000);
   const [previewFlexBalance, setFlexPurchasedBalance] = usePersistentState(
     activeEnvironment,
     "flex-balance",

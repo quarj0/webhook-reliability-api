@@ -901,8 +901,8 @@ html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
 
 /* Marketing, pricing, help pages, documentation links and public footer. */
 html[data-theme="dark"] .public-site {
-  background: #101b27;
-  color: #d0e0e5;
+  background: #09090b;
+  color: #f4f4f5;
 }
 html[data-theme="dark"] .public-site .site-header {
   background: rgba(22, 37, 51, 0.97);

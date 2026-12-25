@@ -9,7 +9,6 @@ import { pastedVerification } from "@/lib/pasted-verification";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Shield } from "lucide-react";
-import { ThemeToggle } from "@/components/theme-toggle";
 import {
   signInDestination,
   supportTicketDestination,
@@ -163,7 +162,6 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
           <img src="/mark.svg" alt="" width={30} height={30} className="h-[30px] w-[30px] rounded-lg" />
           <span>Hookstride<span className="text-[#ff8b65]">.</span></span>
         </Link>
-        {!signup && <ThemeToggle className="hs-auth-theme-toggle" />}
       </header>
 
       <main className="hs-auth-grid">

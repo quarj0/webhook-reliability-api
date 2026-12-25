@@ -11,17 +11,22 @@ import {
 } from "lucide-react";
 
 import { PublicShell } from "@/components/public-shell";
-import { estimatePublicPricing } from "@/lib/public-pricing-estimator";
+import {
+  CAPABILITY_FLAGS,
+  FLEX_PACKS,
+  estimateCustomMonthlyUsd,
+  estimateTeamMonthlyUsd,
+} from "@/lib/billing-catalog";
 
 const TIERS = [
   {
     id: "free",
     name: "Free",
     badge: "For developers",
-    priceUsd: "$0.00",
+    priceUsd: "$0",
     cadence: "/ month",
-    allowance: "50,000 events / month",
-    carryover: "Resets monthly. No payment required.",
+    allowance: "50,000 credits / month",
+    carryover: "Resets monthly. No compulsory subscription.",
     cta: "Start for free",
     href: "/login?signup=1",
     highlighted: false,
@@ -30,95 +35,143 @@ const TIERS = [
       "3 active API keys",
       "3 active destinations",
       "2 active sources & 5 routes",
-      "7-day terminal delivery history",
+      "7-day event retention",
     ],
     features: [
-      "HMAC-SHA256 signing, secret rotation & scoped API keys",
-      "Idempotent intake, automatic retries & manual DLQ replay",
-      "Email alerts for permanent failures (verified owners)",
-      "Basic JSON field mapping on supported destinations",
+      "Inbound & outbound webhooks, signing, retries & manual DLQ replay",
+      "Delivery Inspector, searchable logs & email failure alerts",
+      "Hookstride-branded customer portal",
+      "24-hour credit exhaustion buffer (202 held)",
     ],
   },
   {
     id: "flex",
     name: "Flex",
-    badge: "Prepaid usage-based",
-    priceUsd: "$2.99",
-    cadence: "/ 25k bundle",
-    allowance: "25,000 prepaid events",
+    badge: "Prepaid packs",
+    priceUsd: "$5",
+    cadence: " prepaid",
+    allowance: "25,000 credits / pack",
     carryover: "Unused active credits carry forward. No auto-renewal.",
     cta: "Buy credits in workspace",
     href: "/dashboard?mode=production&section=billing",
-    highlighted: true,
+    highlighted: false,
     limits: [
       "3 active projects",
       "10 active API keys",
       "10 active destinations",
       "5 active sources & 25 routes",
-      "30-day terminal delivery history",
+      "30-day event retention",
     ],
     features: [
-      "Everything in Free, plus teammate invites & workspace roles",
-      "Advanced routing conditions on supported incoming connections",
-      "Payload transformation preview on supported destinations",
-      "Slack alerts & optional prepaid notification credits",
+      "Everything in Free, plus white-label portal & $5/yr custom domain add-on",
+      "Inbound & outbound mTLS + team roles",
+      "Bulk replay & Auto-Replay on recovery (up to 3 / event)",
+      "Slack, Discord & Teams alerts",
     ],
   },
   {
     id: "team",
     name: "Team",
     badge: "For teams",
-    priceUsd: "$16.99",
-    cadence: "/ 30 days",
-    allowance: "250,000 events / 30 days",
-    carryover: "Fixed allowance per paid period. Unused events expire.",
+    priceUsd: "$35",
+    cadence: "/ month",
+    allowance: "250,000 credits / 30 days",
+    carryover: "Graduated marginal bands above 250k. Optional renewal.",
     cta: "Get started with Team",
     href: "/dashboard?mode=production&section=billing",
-    highlighted: false,
+    highlighted: true,
     limits: [
       "10 active projects",
       "25 active API keys",
       "25 active destinations",
       "15 active sources & 100 routes",
-      "90-day terminal delivery history",
+      "90-day event retention",
     ],
     features: [
-      "Everything in Flex, with a prepaid 30-day Team allowance",
-      "Custom webhook delivery alerts where supported",
-      "Optional automatic renewal on eligible cards",
-      "Higher registration-key and reference-binding capacity",
+      "Everything in Flex, plus 1 custom portal domain included",
+      "SAML SSO with verified organization domains",
+      "Advanced analytics & scheduled Auto-Replay (up to 10 / event)",
+      "Custom signed webhook & PagerDuty alerts",
+    ],
+  },
+  {
+    id: "custom",
+    name: "Custom",
+    badge: "Enterprise",
+    priceUsd: "From $100",
+    cadence: "/ month",
+    allowance: "1,000,000 credits / month",
+    carryover: "Customized billing and resource limits.",
+    cta: "Request Custom quote",
+    href: "/support?topic=billing#send-message",
+    highlighted: false,
+    limits: [
+      "10–50 projects (contract)",
+      "Configurable API keys & destinations",
+      "Configurable sources & routes",
+      "7–90d included; extend to 360d",
+      "Priority support",
+    ],
+    features: [
+      "Everything in Team, plus configurable shared delivery up to 200/s",
+      "Tailored monthly credits & contract ceilings",
+      "Dedicated onboarding & billing review",
     ],
   },
 ];
 
 const BILLING_FAQS = [
   {
-    q: "How are event units counted?",
-    a: "Each outbound destination uses one event unit, including when an event fans out to multiple destinations. A manual replay also uses one unit per destination. A distinct accepted incoming notification uses one unit, regardless of how many routes match.",
+    q: "How are credits metered?",
+    a: "Each accepted payload uses 1 credit per started 64 KiB of uncompressed data (minimum 1, maximum 256 KiB / 4 credits). Outbound fan-out charges per accepted destination; inbound charges once per distinct accepted notification.",
   },
   {
     q: "Are retries and duplicates billed again?",
-    a: "Automatic retries and idempotent duplicate submissions do not use extra event units. Manual replays use one unit per destination.",
+    a: "Automatic retries, automatic recovery replays, and valid idempotent duplicates use no extra credits. Manual replays follow ordinary admission metering.",
   },
   {
-    q: "What happens when my allowance runs out?",
-    a: "New intake pauses when the workspace allowance is exhausted unless eligible prepaid Flex credits remain. Hookstride does not bill surprise postpaid overages.",
+    q: "What happens when credits run out?",
+    a: "Funded deliveries continue. Eligible new events can hold up to 24 hours (202 held) and resume on top-up; expired holds are not delivered or charged. Overflow returns a retryable response.",
   },
 ];
 
 export default function HookstridePricingPage() {
-  const [baseEvents, setBaseEvents] = useState(180_000);
-  const [fanOutTargets, setFanOutTargets] = useState(2);
-  const estimate = useMemo(
-    () => estimatePublicPricing(baseEvents, fanOutTargets),
-    [baseEvents, fanOutTargets],
+  const [monthlyCredits, setMonthlyCredits] = useState(1_250_000);
+  const [customRetention, setCustomRetention] = useState(120);
+  const [customRate, setCustomRate] = useState(100);
+
+  const teamQuote = useMemo(
+    () => estimateTeamMonthlyUsd(monthlyCredits),
+    [monthlyCredits],
   );
+
+  const customQuote = useMemo(
+    () =>
+      estimateCustomMonthlyUsd({
+        monthlyCredits: Math.max(1_000_000, monthlyCredits),
+        projects: 15,
+        retentionDays: customRetention,
+        deliveriesPerSec: customRate,
+      }),
+    [monthlyCredits, customRetention, customRate],
+  );
+
+  const flexBundles = Math.ceil(monthlyCredits / 25_000);
+  const flexPackQuote = useMemo(() => {
+    let remaining = monthlyCredits;
+    let total = 0;
+    for (const pack of [...FLEX_PACKS].reverse()) {
+      const count = Math.floor(remaining / pack.credits);
+      total += count * pack.priceUsd;
+      remaining -= count * pack.credits;
+    }
+    if (remaining > 0) total += FLEX_PACKS[0].priceUsd;
+    return total;
+  }, [monthlyCredits]);
 
   return (
     <PublicShell>
-
       <main id="main" className="mx-auto max-w-6xl space-y-14 px-4 py-14 sm:px-6">
-        {/* Header */}
         <section className="max-w-2xl space-y-3">
           <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
             Pricing &amp; Allowances
@@ -127,19 +180,24 @@ export default function HookstridePricingPage() {
             Predictable webhook pricing with zero surprise overages.
           </h1>
           <p className="text-sm leading-relaxed text-zinc-400">
-            Published estimates: 50,000 free events every month, non-expiring Flex
-            credits or a 30-day Team allowance. Your workspace confirms current prices and allowances.
+            50,000 free credits every month, prepaid Flex packs that carry
+            forward, graduated Team capacity, or Custom plans from $100/mo.
           </p>
+          {CAPABILITY_FLAGS.checkoutUsesAuthorizedCatalogOnly && (
+            <p className="rounded-xl border border-orange-500/30 bg-orange-500/10 px-4 py-2.5 text-xs text-orange-200">
+              Previewing {CAPABILITY_FLAGS.catalogVersion} advisory quotes.
+              Checkout stays on the currently authorized catalog until cutover.
+            </p>
+          )}
         </section>
 
-        {/* 3-Tier Matrix */}
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <section className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-4">
           {TIERS.map((tier) => (
             <div
               key={tier.id}
               className={`flex flex-col justify-between rounded-2xl border p-6 ${
                 tier.highlighted
-                  ? "border-indigo-500/60 bg-[#141418] shadow-xl shadow-indigo-950/30"
+                  ? "border-orange-500/60 bg-[#141418] shadow-xl shadow-orange-950/20"
                   : "border-zinc-800/90 bg-[#111113]"
               }`}
             >
@@ -155,7 +213,7 @@ export default function HookstridePricingPage() {
                   </div>
                   {tier.highlighted && (
                     <span className="rounded-full border border-orange-500/30 bg-orange-500/15 px-2.5 py-0.5 font-mono text-[10px] text-orange-300">
-                      Most flexible
+                      Popular
                     </span>
                   )}
                 </div>
@@ -198,7 +256,7 @@ export default function HookstridePricingPage() {
                 href={tier.href}
                 className={`mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-xs font-medium transition-colors ${
                   tier.highlighted
-                    ? "bg-orange-500 text-white hover:bg-orange-400"
+                    ? "bg-orange-500 text-zinc-950 hover:bg-orange-400"
                     : "border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800"
                 }`}
               >
@@ -209,8 +267,7 @@ export default function HookstridePricingPage() {
           ))}
         </section>
 
-        {/* Interactive Event & Fan-Out Calculator */}
-        <section className="rounded-2xl border border-zinc-800/90 bg-[#111113] p-6 space-y-6">
+        <section className="space-y-6 rounded-2xl border border-zinc-800/90 bg-[#111113] p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-orange-500/30 bg-orange-500/10 text-orange-400">
@@ -218,106 +275,120 @@ export default function HookstridePricingPage() {
               </div>
               <div>
                 <h2 className="text-base font-semibold text-zinc-100">
-                  Monthly Event &amp; Fan-Out Estimator
+                  Monthly Credit &amp; Capacity Estimator
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Estimate usage at published USD list rates for Flex bundles or a Team
-                  period, based on billable events and destination fan-out.
-                </p>
-                <p className="mt-1 text-xs text-zinc-500">
-                  Automatic retries and idempotent duplicate submissions do not
-                  use extra event units.
+                  Advisory estimates using marginal Team bands and Custom
+                  configuration rules.
                 </p>
               </div>
             </div>
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-xs text-emerald-300">
-              Suggested fit: {estimate.recommended}
+            <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-3 py-1 font-mono text-xs text-orange-300">
+              {monthlyCredits.toLocaleString()} credits / mo
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
             <label className="space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-zinc-400">Base events / month</span>
+                <span className="text-zinc-400">Monthly credits</span>
                 <span className="font-mono text-zinc-100">
-                  {baseEvents.toLocaleString()}
+                  {monthlyCredits.toLocaleString()}
                 </span>
               </div>
               <input
                 type="range"
-                aria-label="Base events per month"
-                min={10_000}
-                max={1_000_000}
-                step={10_000}
-                value={baseEvents}
-                onChange={(e) => setBaseEvents(Number(e.target.value))}
-                className="w-full accent-indigo-500"
+                min={250_000}
+                max={10_000_000}
+                step={250_000}
+                value={monthlyCredits}
+                onChange={(e) => setMonthlyCredits(Number(e.target.value))}
+                className="w-full accent-orange-500"
               />
             </label>
 
             <label className="space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-zinc-400">Fan-out destinations / event</span>
-                <span className="font-mono text-zinc-100">{fanOutTargets}x</span>
+                <span className="text-zinc-400">Custom retention</span>
+                <span className="font-mono text-zinc-100">
+                  {customRetention} days
+                </span>
               </div>
               <input
                 type="range"
-                aria-label="Fan-out destinations"
-                min={1}
-                max={8}
-                step={1}
-                value={fanOutTargets}
-                onChange={(e) => setFanOutTargets(Number(e.target.value))}
-                className="w-full accent-indigo-500"
+                min={90}
+                max={360}
+                step={30}
+                value={customRetention}
+                onChange={(e) => setCustomRetention(Number(e.target.value))}
+                className="w-full accent-orange-500"
               />
             </label>
 
+            <label className="space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-zinc-400">Custom delivery rate</span>
+                <span className="font-mono text-zinc-100">{customRate}/s</span>
+              </div>
+              <input
+                type="range"
+                min={50}
+                max={200}
+                step={25}
+                value={customRate}
+                onChange={(e) => setCustomRate(Number(e.target.value))}
+                className="w-full accent-orange-500"
+              />
+            </label>
           </div>
 
           <div className="grid grid-cols-1 gap-4 border-t border-zinc-800/80 pt-5 sm:grid-cols-3">
             <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
               <div className="font-mono text-[10px] uppercase text-zinc-500">
-                Billable deliveries
-              </div>
-              <div className="mt-1 font-mono text-xl font-semibold text-zinc-100">
-                {estimate.billableEvents.toLocaleString()}
-              </div>
-              <p className="mt-1 text-[11px] text-zinc-500">
-                Retries &amp; idempotent duplicates excluded
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
-              <div className="font-mono text-[10px] uppercase text-zinc-500">
-                Flex bundle equivalent
+                Flex pack estimate
               </div>
               <div className="mt-1 font-mono text-xl font-semibold text-orange-300">
-                ${(estimate.flexCents / 100).toFixed(2)} USD
+                ${flexPackQuote.toFixed(2)} USD
               </div>
               <p className="mt-1 font-mono text-[11px] text-zinc-500">
-                {estimate.flexBundles} × 25k event credits
+                ~{flexBundles.toLocaleString()} × 25k pack equivalents
               </p>
             </div>
 
             <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
               <div className="font-mono text-[10px] uppercase text-zinc-500">
-                Team 30-day equivalent
+                Team 30-day estimate
               </div>
               <div className="mt-1 font-mono text-xl font-semibold text-emerald-300">
-                ${(estimate.teamPlusFlexCents / 100).toFixed(2)} USD
+                {teamQuote.requiresSales
+                  ? "Contact sales"
+                  : `$${teamQuote.totalUsd.toFixed(2)} USD`}
               </div>
               <p className="mt-1 font-mono text-[11px] text-zinc-500">
-                {estimate.teamExtraBundles ? `1 period + ${estimate.teamExtraBundles} Flex bundles (if eligible)` : "1 × 30-day period"}
+                250k included + marginal bands
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
+              <div className="font-mono text-[10px] uppercase text-zinc-500">
+                Custom monthly estimate
+              </div>
+              <div className="mt-1 font-mono text-xl font-semibold text-zinc-100">
+                {customQuote.requiresSales
+                  ? "Contact sales"
+                  : `$${customQuote.totalUsd.toFixed(2)} USD`}
+              </div>
+              <p className="mt-1 font-mono text-[11px] text-zinc-500">
+                15 projects · {customRetention}d · {customRate}/s
               </p>
             </div>
           </div>
         </section>
 
-        {/* Billing Rules FAQ */}
         <section className="space-y-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
             <ShieldCheck className="h-4 w-4 text-orange-400" />
-            <span>How event billing works</span>
+            <span>How credit billing works</span>
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {BILLING_FAQS.map((item) => (

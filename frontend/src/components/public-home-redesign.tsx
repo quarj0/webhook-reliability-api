@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { PublicShell } from "@/components/public-shell";
+import { CAPABILITY_FLAGS, FLEX_PACKS } from "@/lib/billing-catalog";
 
 const CODE_SNIPPETS = {
   curl: `# API v2 example. Verify deployment availability before migration.
@@ -34,7 +35,7 @@ hookstride --env production events send DESTINATION_UUID \\
   --type order.paid --payload-file ./order.json --wait`,
   verify: `import { createHmac, timingSafeEqual } from "node:crypto";
 
-// Legacy Hookstride headers: X-Webhook-Timestamp and X-Webhook-Signature
+// Hookstride headers: X-Webhook-Timestamp and X-Webhook-Signature
 export function verify(rawBody: Buffer, timestamp: string, signature: string, secret: string) {
   const seconds = Number(timestamp);
   if (!Number.isInteger(seconds) || Math.abs(Date.now()/1000-seconds) > 300) return false;
@@ -52,10 +53,10 @@ const LIFECYCLE_STAGES = [
     label: "1. Accepted",
     status: "202 Accepted",
     color: "text-orange-400 border-orange-500/40 bg-orange-500/10",
-    title: "Durable Intake & Idempotency",
+    title: "Durable Intake, Credits & Idempotency",
     detail:
-      "Events are persisted transactionally before any delivery attempt. Duplicate Idempotency-Keys are safely absorbed without double-billing or duplicate forwarding.",
-    meta: "Durable acceptance • Stable event identity",
+      "Events are persisted transactionally before delivery. Credits meter by uncompressed payload (1 per started 64 KiB, max 256 KiB / 4 credits). Duplicate Idempotency-Keys are absorbed without extra charges.",
+    meta: "1–4 credits / payload • Idempotent intake",
   },
   {
     id: "queued",
@@ -64,8 +65,8 @@ const LIFECYCLE_STAGES = [
     color: "text-sky-400 border-sky-500/40 bg-sky-500/10",
     title: "Isolated Multi-Tenant Routing",
     detail:
-      "Accepted events are routed to configured destinations for asynchronous delivery.",
-    meta: "Fan-out ready • JSON envelope or passthrough",
+      "Accepted events route to configured destinations for asynchronous delivery. On credit exhaustion, funded deliveries continue and eligible new events can hold up to 24 hours (202 held).",
+    meta: "Up to 24h credit buffer • No surprise overages",
   },
   {
     id: "retrying",
@@ -74,20 +75,59 @@ const LIFECYCLE_STAGES = [
     color: "text-amber-300 border-amber-500/40 bg-amber-500/10",
     title: "Smart Backoff & Retry-After",
     detail:
-      "Transient network drops, 429 throttling, and 5xx outages trigger automatic exponential backoff while honoring downstream Retry-After headers.",
-    meta: "Zero extra event charge for automatic retries",
+      "Transient network drops, 429 throttling, and 5xx outages trigger automatic exponential backoff while honoring Retry-After. Automatic retries and recovery replays use no extra credits.",
+    meta: "Zero extra charge for automatic retries",
   },
   {
     id: "dlq",
     label: "4. DLQ / Replay",
     status: "Recovered",
     color: "text-emerald-400 border-emerald-500/40 bg-emerald-500/10",
-    title: "One-Click or Auto-Replay",
+    title: "Manual, Bulk & Auto-Replay",
     detail:
-      "Retained failed deliveries can be inspected and manually replayed. Bulk replay and automatic recovery depend on the plan and supported runtime.",
-    meta: "7–90 day retained history depending on plan",
+      "Retained failures can be inspected and replayed. Expired credit holds are not delivered or charged; overflow returns a retryable response.",
+    meta: "7–90d retention · Custom up to 360d",
   },
 ];
+
+const HOME_PLANS = [
+  {
+    name: "Free",
+    price: "$0",
+    cadence: "/ mo",
+    sub: "50,000 credits / month",
+    note: "1 project • 7-day retention • Google sign-in & MFA",
+    href: "/login?signup=1",
+    highlight: false,
+  },
+  {
+    name: "Flex",
+    price: "$5",
+    cadence: " prepaid",
+    sub: "25,000 credits / pack",
+    note: "Carry-forward credits • 30-day retention • mTLS & $5/yr custom domain",
+    href: "/pricing#flex-packs",
+    highlight: false,
+  },
+  {
+    name: "Team",
+    price: "$35",
+    cadence: "/ mo",
+    sub: "250,000 credits / 30 days",
+    note: "Graduated bands • 90-day retention • SAML SSO & 1 custom domain",
+    href: "/pricing#team-calculator",
+    highlight: true,
+  },
+  {
+    name: "Custom",
+    price: "From $100",
+    cadence: "/ mo",
+    sub: "1,000,000 credits / month",
+    note: "Up to 50 projects • 7–360d retention • Priority support & up to 200/s",
+    href: "/pricing#custom-configurator",
+    highlight: false,
+  },
+] as const;
 
 export default function HookstrideHomePage() {
   const [activeTab, setActiveTab] = useState<"curl" | "cli" | "verify">("curl");
@@ -102,20 +142,24 @@ export default function HookstrideHomePage() {
       await navigator.clipboard.writeText(CODE_SNIPPETS[activeTab]);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch { setCopied(false); }
+    } catch {
+      setCopied(false);
+    }
   };
+
+  const flexSummary = FLEX_PACKS.map(
+    (pack) => `${pack.credits / 1000}k/$${pack.priceUsd}`,
+  ).join(" · ");
 
   return (
     <PublicShell>
-      {/* Navigation */}
-
       <main id="main" className="mx-auto max-w-6xl px-4 sm:px-6">
         {/* Hero Section */}
         <section className="grid grid-cols-1 items-center gap-10 py-16 lg:grid-cols-12 lg:py-24">
           <div className="space-y-6 lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              50,000 free events / month • Prepaid, zero surprise overages
+              50,000 free credits / month • Prepaid, zero surprise overages
             </div>
 
             <h1 className="text-4xl font-bold tracking-tight text-zinc-50 sm:text-5xl">
@@ -126,13 +170,14 @@ export default function HookstrideHomePage() {
             <p className="max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
               Send signed outbound events, verify incoming webhooks from Stripe,
               Paystack, and GitHub, and recover failed deliveries with automatic
-              retries and DLQ replay—without running your own queue workers.
+              retries, 24-hour credit buffering, and replay—without running your
+              own queue workers.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
                 href="/login?signup=1"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-5 py-2.5 text-sm font-medium text-white shadow-sm shadow-indigo-500/20 hover:bg-orange-400"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-5 py-2.5 text-sm font-medium text-zinc-950 shadow-sm shadow-orange-500/20 hover:bg-orange-400"
               >
                 Start building free
                 <ArrowRight className="h-4 w-4" />
@@ -182,7 +227,7 @@ export default function HookstrideHomePage() {
                     }}
                     className={`rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer ${
                       activeTab === tab.id
-                        ? "bg-orange-500/20 text-orange-300 border border-orange-500/30"
+                        ? "border border-orange-500/30 bg-orange-500/20 text-orange-300"
                         : "text-zinc-500 hover:text-zinc-200"
                     }`}
                   >
@@ -227,8 +272,8 @@ export default function HookstrideHomePage() {
               From accepted event to recovered delivery.
             </h2>
             <p className="text-sm text-zinc-400">
-              Click any stage to inspect how Hookstride persists accepted events,
-              handles receiver failures, and gives you full replay control.
+              Click any stage to inspect how Hookstride meters payloads, holds
+              eligible events on exhaustion, and handles replay.
             </p>
           </div>
 
@@ -242,7 +287,7 @@ export default function HookstrideHomePage() {
                   onClick={() => setActiveStageId(stage.id)}
                   className={`rounded-xl border p-4 text-left transition-all cursor-pointer ${
                     selected
-                      ? "border-indigo-500/60 bg-[#141418] shadow-lg"
+                      ? "border-orange-500/60 bg-[#141418] shadow-lg"
                       : "border-zinc-800/90 bg-[#111113] hover:border-zinc-700"
                   }`}
                 >
@@ -262,8 +307,8 @@ export default function HookstrideHomePage() {
             })}
           </div>
 
-          <div className="rounded-xl border border-zinc-800/90 bg-[#111113] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1.5 max-w-2xl">
+          <div className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-800/90 bg-[#111113] p-5 sm:flex-row sm:items-center">
+            <div className="max-w-2xl space-y-1.5">
               <h3 className="text-sm font-semibold text-zinc-100">
                 {activeStage.title}
               </h3>
@@ -277,7 +322,7 @@ export default function HookstrideHomePage() {
           </div>
         </section>
 
-        {/* Three Focused Pillars (Replaces repetitive 01-06 blocks) */}
+        {/* Three Focused Pillars */}
         <section className="grid grid-cols-1 gap-4 border-t border-zinc-800/80 py-16 md:grid-cols-3">
           {[
             {
@@ -288,7 +333,7 @@ export default function HookstrideHomePage() {
             {
               icon: RotateCcw,
               title: "Built-In Resilience & Replay",
-              desc: "Automatic retries, retained failed deliveries, and automatic recovery where supported.",
+              desc: "Automatic retries, 24-hour credit hold buffers, retained failures, and recovery replay where supported.",
             },
             {
               icon: Terminal,
@@ -302,7 +347,7 @@ export default function HookstrideHomePage() {
                 key={pillar.title}
                 className="space-y-3 rounded-xl border border-zinc-800/90 bg-[#111113] p-5"
               >
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-500/25 bg-orange-500/10 text-orange-400">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-orange-500/25 bg-orange-500/10 text-orange-400">
                   <Icon className="h-4 w-4" />
                 </div>
                 <h3 className="text-sm font-semibold text-zinc-100">
@@ -316,16 +361,23 @@ export default function HookstrideHomePage() {
           })}
         </section>
 
-        {/* Compact Pricing Preview */}
-        <section id="pricing" className="scroll-mt-24 space-y-6 border-t border-zinc-800/80 py-16">
+        {/* Compact 4-Tier Pricing Preview */}
+        <section
+          id="pricing"
+          className="scroll-mt-24 space-y-6 border-t border-zinc-800/80 py-16"
+        >
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
-                Prepaid Pricing
+                Credit Billing ({CAPABILITY_FLAGS.catalogVersion})
               </span>
               <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">
                 No postpaid overage surprises.
               </h2>
+              <p className="text-xs text-zinc-400">
+                Flex packs: {flexSummary} · 1 credit per started 64 KiB
+                uncompressed (max 256 KiB).
+              </p>
             </div>
             <Link
               href="/pricing"
@@ -336,55 +388,45 @@ export default function HookstrideHomePage() {
             </Link>
           </div>
 
-          <div id="plan-comparison" className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {[
-              {
-                name: "Free",
-                price: "$0",
-                sub: "50,000 events / month",
-                note: "1 project • 3 destinations • 7-day history",
-              },
-              {
-                name: "Flex",
-                price: "$2.99",
-                sub: "per 25,000 prepaid credits",
-                note: "Unused active credits carry forward • 3 projects • 30-day history",
-                highlight: true,
-              },
-              {
-                name: "Team",
-                price: "$16.99",
-                sub: "250,000 events / 30 days",
-                note: "10 projects • 25 destinations • 90-day history",
-              },
-            ].map((tier) => (
-              <div
+          <div
+            id="plan-comparison"
+            className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          >
+            {HOME_PLANS.map((tier) => (
+              <Link
                 key={tier.name}
-                className={`rounded-xl border p-5 space-y-2 ${
+                href={tier.href}
+                className={`flex flex-col justify-between space-y-2 rounded-xl border p-5 transition-colors ${
                   tier.highlight
-                    ? "border-orange-500/50 bg-[#141418]"
-                    : "border-zinc-800/90 bg-[#111113]"
+                    ? "border-orange-500/50 bg-[#141418] hover:border-orange-400"
+                    : "border-zinc-800/90 bg-[#111113] hover:border-zinc-700"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-zinc-100">
-                    {tier.name}
-                  </span>
-                  {tier.highlight && (
-                    <span className="rounded bg-orange-500/15 px-2 py-0.5 font-mono text-[10px] text-orange-300">
-                      Pay as you go
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-zinc-100">
+                      {tier.name}
                     </span>
-                  )}
+                    {tier.highlight && (
+                      <span className="rounded bg-orange-500/15 px-2 py-0.5 font-mono text-[10px] text-orange-300">
+                        Popular
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-baseline gap-1 font-mono text-2xl font-bold text-zinc-50">
+                    <span>{tier.price}</span>
+                    <span className="text-xs font-normal text-zinc-400">
+                      {tier.cadence}
+                    </span>
+                  </div>
+                  <p className="font-mono text-xs text-emerald-400">
+                    {tier.sub}
+                  </p>
+                  <p className="pt-1 text-xs text-zinc-400">{tier.note}</p>
                 </div>
-                <div className="font-mono text-2xl font-bold text-zinc-50">
-                  {tier.price}
-                </div>
-                <p className="font-mono text-xs text-emerald-400">{tier.sub}</p>
-                <p className="pt-1 text-xs text-zinc-500">{tier.note}</p>
-              </div>
+              </Link>
             ))}
           </div>
-
         </section>
       </main>
     </PublicShell>

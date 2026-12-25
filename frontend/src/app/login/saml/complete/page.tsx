@@ -5,7 +5,6 @@ import "../../hs-auth.css";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ThemeToggle } from "@/components/theme-toggle";
 
 export default function SAMLCompletePage() {
   const router = useRouter();
@@ -55,7 +54,7 @@ export default function SAMLCompletePage() {
           <img src="/mark.svg" alt="" width={30} height={30} className="h-[30px] w-[30px] rounded-lg" />
           <span>Hookstride<span className="text-[#ff8b65]">.</span></span>
         </Link>
-        <ThemeToggle className="hs-auth-theme-toggle" /></header>
+      </header>
       <main className="hs-auth-grid">
         <section className="hs-auth-intro">
           <div className="hs-auth-kicker">SECURE WORKSPACE ACCESS</div>

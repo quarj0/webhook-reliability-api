@@ -1,36 +1,82 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
-'use client';
+"use client";
 
-import { useRef, useState } from 'react';
-import { liveRequest } from './live-dashboard-api';
-import { accountPath } from './use-live-account';
+import { useRef, useState } from "react";
+import { FLEX_PACKS } from "@/lib/billing-catalog";
+import { liveRequest } from "./live-dashboard-api";
+import { accountPath } from "./use-live-account";
 
 export function useBillingAccountActions({
-  validFlexAmount, flexCreditAmount, currentPlanId, flexPurchasedBalance,
-  setCurrentPlanId, setFlexPurchasedBalance, setBillingRecords, triggerToast,
-  FLEX_UNIT_CREDITS, FLEX_UNIT_PRICE, authenticated, profileNameInput, setUserAccount,
-  setTeamMembers, newEmailInput, setPreviewEmailChallenge, setNewEmailInput,
-  setEmailVerifyCode, userAccount, previewEmailChallenge, emailVerifyCode,
-  deleteAccountConfirmText, setShowDeleteAccountModal, projects, clearSources,
-  clearEndpoints, clearConnections, clearIssues, clearEvents, clearApiKeys,
-  clearTestPayload, clearTransformInput, clearTransformEnvelope, clearTransformTopic,
-  clearPortalSubscriptions, clearPortalUrl, clearPortalTestReceipt, clearStreamActive,
-  clearTestSource, clearTestEventType, clearTestStatus, clearTestDestination,
-  clearAlertChannels, setProjects, setActiveProjectId, setSupportTickets,
-  setAccountUsage, setMfaEnabled, setSsrfProtection, setPayloadRedaction,
-  setWorkspace, setAccountDeletedScreen, liveAccount, liveInventory,
+  flexCreditsChoice,
+  currentPlanId,
+  flexPurchasedBalance,
+  setCurrentPlanId,
+  setFlexPurchasedBalance,
+  setBillingRecords,
+  triggerToast,
+  authenticated,
+  profileNameInput,
+  setUserAccount,
+  setTeamMembers,
+  newEmailInput,
+  setPreviewEmailChallenge,
+  setNewEmailInput,
+  setEmailVerifyCode,
+  userAccount,
+  previewEmailChallenge,
+  emailVerifyCode,
+  deleteAccountConfirmText,
+  setShowDeleteAccountModal,
+  projects,
+  clearSources,
+  clearEndpoints,
+  clearConnections,
+  clearIssues,
+  clearEvents,
+  clearApiKeys,
+  clearTestPayload,
+  clearTransformInput,
+  clearTransformEnvelope,
+  clearTransformTopic,
+  clearPortalSubscriptions,
+  clearPortalUrl,
+  clearPortalTestReceipt,
+  clearStreamActive,
+  clearTestSource,
+  clearTestEventType,
+  clearTestStatus,
+  clearTestDestination,
+  clearAlertChannels,
+  setProjects,
+  setActiveProjectId,
+  setSupportTickets,
+  setAccountUsage,
+  setMfaEnabled,
+  setSsrfProtection,
+  setPayloadRedaction,
+  setWorkspace,
+  setAccountDeletedScreen,
+  liveAccount,
+  liveInventory,
 }) {
   const accountFlight = useRef(false);
-  const [accountBusy, setAccountBusy] = useState('');
+  const [accountBusy, setAccountBusy] = useState("");
+
   async function runAccountMutation(action, work) {
     if (accountFlight.current) return;
     accountFlight.current = true;
     setAccountBusy(action);
-    try { await work(); }
-    catch (error) { triggerToast('Account request failed', error.message || 'Try again.'); }
-    finally { accountFlight.current = false; setAccountBusy(''); }
+    try {
+      await work();
+    } catch (error) {
+      triggerToast("Account request failed", error.message || "Try again.");
+    } finally {
+      accountFlight.current = false;
+      setAccountBusy("");
+    }
   }
+
   const clearProjectConfiguration = (projectId) => {
     clearTestPayload(projectId);
     clearTransformInput(projectId);
@@ -46,26 +92,20 @@ export function useBillingAccountActions({
     clearTestDestination(projectId);
     clearAlertChannels(projectId);
   };
-  // BILLING & FLEX CREDITS PURCHASE HANDLER
+
+  // ============================================================================
+  // BILLING & FLEX CREDITS PURCHASE HANDLER (continuity-draft-3 packs)
   // ============================================================================
   const handlePurchaseFlexCredits = (e) => {
     e?.preventDefault();
-    if (!validFlexAmount) {
-      triggerToast(
-        "Invalid credit amount",
-        "Enter a whole multiple of 5,000 credits between 5,000 and 1,000,000,000.",
-      );
-      return;
-    }
-    const creditsToBuy = flexCreditAmount;
-    const totalPrice = (
-      (creditsToBuy / FLEX_UNIT_CREDITS) *
-      FLEX_UNIT_PRICE
-    ).toFixed(2);
+    const pack =
+      FLEX_PACKS.find((p) => p.credits === Number(flexCreditsChoice)) ?? FLEX_PACKS[0];
+
     const nextBalance =
       currentPlanId === "flex"
-        ? flexPurchasedBalance + creditsToBuy
-        : creditsToBuy;
+        ? flexPurchasedBalance + pack.credits
+        : pack.credits;
+
     if (!Number.isSafeInteger(nextBalance)) {
       triggerToast(
         "Balance limit",
@@ -80,16 +120,16 @@ export function useBillingAccountActions({
       {
         id: `bill_${crypto.randomUUID()}`,
         date: new Date().toISOString().split("T")[0],
-        description: `Flex Prepaid Credit Pack (+${creditsToBuy.toLocaleString()} non-expiring credits)`,
+        description: `Flex Prepaid Credit Pack (+${pack.credits.toLocaleString()} carry-forward credits)`,
         reference: `PREVIEW_FLEX_${crypto.randomUUID().slice(0, 8)}`,
-        amount: `$${totalPrice}`,
+        amount: `$${pack.priceUsd.toFixed(2)}`,
         status: "Active",
       },
       ...prev,
     ]);
     triggerToast(
       "Preview credits added",
-      `Added ${creditsToBuy.toLocaleString()} non-expiring credits ($${totalPrice}). Active balance: ${nextBalance.toLocaleString()} events.`,
+      `Added ${pack.credits.toLocaleString()} carry-forward credits ($${pack.priceUsd.toFixed(2)}). Active balance: ${nextBalance.toLocaleString()} credits.`,
     );
   };
 
@@ -100,13 +140,14 @@ export function useBillingAccountActions({
     e.preventDefault();
     if (authenticated) {
       if (!liveAccount.capabilities.profile || !profileNameInput.trim()) return;
-      void runAccountMutation('profile', async () => {
+      void runAccountMutation("profile", async () => {
         await liveRequest(accountPath, {
-          method: 'PATCH', body: JSON.stringify({ full_name: profileNameInput.trim() }),
+          method: "PATCH",
+          body: JSON.stringify({ full_name: profileNameInput.trim() }),
         });
         liveAccount.refresh();
         liveInventory.refresh();
-        triggerToast('Profile Updated', 'Your display name has been updated.');
+        triggerToast("Profile Updated", "Your display name has been updated.");
       });
       return;
     }
@@ -205,13 +246,22 @@ export function useBillingAccountActions({
 
   const handleRevokeSession = (sessionId) => {
     if (authenticated) {
-      if (!liveAccount.sessions?.some(item => item.id === sessionId && !item.current)) return;
-      void runAccountMutation('session', async () => {
+      if (
+        !liveAccount.sessions?.some(
+          (item) => item.id === sessionId && !item.current,
+        )
+      )
+        return;
+      void runAccountMutation("session", async () => {
         await liveRequest(accountPath, {
-          method: 'POST', body: JSON.stringify({ session_id: sessionId }),
+          method: "POST",
+          body: JSON.stringify({ session_id: sessionId }),
         });
         liveAccount.refresh();
-        triggerToast('Session Revoked', 'The selected login session has been signed out.');
+        triggerToast(
+          "Session Revoked",
+          "The selected login session has been signed out.",
+        );
       });
       return;
     }
@@ -228,18 +278,31 @@ export function useBillingAccountActions({
   const handleConfirmDeleteAccount = (e) => {
     e.preventDefault();
     if (authenticated) {
-      if (!liveAccount.capabilities.deletion || !liveAccount.user?.email || deleteAccountConfirmText !== liveAccount.user.email) return;
-      void runAccountMutation('delete', async () => {
-        const response = await fetch('/api/account/deletion', {
-          method: 'DELETE', credentials: 'same-origin', cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ confirmation_email: deleteAccountConfirmText }),
+      if (
+        !liveAccount.capabilities.deletion ||
+        !liveAccount.user?.email ||
+        deleteAccountConfirmText !== liveAccount.user.email
+      )
+        return;
+      void runAccountMutation("delete", async () => {
+        const response = await fetch("/api/account/deletion", {
+          method: "DELETE",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            confirmation_email: deleteAccountConfirmText,
+          }),
         });
         if (response.status !== 202) {
           const data = await response.json().catch(() => null);
-          throw new Error(typeof data?.detail === 'string' ? data.detail : 'Account deletion was not accepted.');
+          throw new Error(
+            typeof data?.detail === "string"
+              ? data.detail
+              : "Account deletion was not accepted.",
+          );
         }
-        window.location.replace('/account/deletion/complete');
+        window.location.replace("/account/deletion/complete");
       });
       return;
     }
@@ -291,9 +354,13 @@ export function useBillingAccountActions({
     setAccountDeletedScreen(true);
   };
 
-
   return {
-    handlePurchaseFlexCredits, handleSaveProfileName, handleRequestEmailChange,
-    handleVerifyNewEmail, handleRevokeSession, handleConfirmDeleteAccount, accountBusy,
+    handlePurchaseFlexCredits,
+    handleSaveProfileName,
+    handleRequestEmailChange,
+    handleVerifyNewEmail,
+    handleRevokeSession,
+    handleConfirmDeleteAccount,
+    accountBusy,
   };
 }
