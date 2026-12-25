@@ -447,7 +447,7 @@ def verified_reply(question, previous_user_question, project, user=None):
         r"(?:this|that) (?:isn\x27t|is not) helping)\b", text,
     ):
         return ("I can connect you with the support team. Confirm the ticket offer or "
-                "say **Submit the request now**.", "ticket")
+                "say **Talk to a person**.", "ticket")
 
     if re.search(
         r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,
@@ -458,7 +458,7 @@ def verified_reply(question, previous_user_question, project, user=None):
         return (
             "I can help you submit a refund or payment dispute ticket for human review. "
             "Use the ticket form to describe the dispute, or say "
-            "**Submit the request now** to open a conversation with support. "
+            "**Talk to a person** to request a human support conversation. "
             "I cannot issue refunds or change billing from chat.",
             "ticket",
         )

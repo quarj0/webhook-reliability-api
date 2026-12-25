@@ -335,6 +335,30 @@ class EnterpriseSupportConversationTests(TestCase):
             self.assertEqual(SupportTicket.objects.count(), 3)
 
 
+
+    @patch("apps.support.api.stream_answer")
+    def test_raw_api_offer_requires_canonical_explicit_handoff(self, model):
+        response, offer, answer = self.ask("This isn't helping.", auth=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(offer["action"]["kind"], "ticket")
+        self.assertIn("Talk to a person", answer)
+        conversation = offer["start"]["conversation"]
+        identifier = str(uuid4())
+        response, ambiguous, _ = self.ask(
+            "Submit the request now", conversation, self.auth, handoff_request_id=identifier,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("action", ambiguous)
+        self.assertFalse(SupportTicket.objects.exists())
+        response, confirmed, _ = self.ask(
+            "Talk to a person", conversation, self.auth, handoff_request_id=identifier,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(confirmed["action"]["kind"], "human_handoff")
+        self.assertEqual(SupportTicket.objects.count(), 1)
+        model.assert_not_called()
+
+
 @pytest.mark.parametrize(("message", "expected"), [
     ("I need someone to ask", True),
     ("I need to speak with a human about billing", True),
