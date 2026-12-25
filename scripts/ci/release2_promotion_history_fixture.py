@@ -151,10 +151,19 @@ def main():
         require(set(map(tuple, baseline["history"])) <= set(map(tuple, history)),
                 "Previously applied migration identities disappeared")
         require(executor.loader.graph.leaf_nodes("ingress") == [
-                    ("ingress", "0018_join_testing_and_production_histories")],
+                    ("ingress", "0019_join_legacy_defaults_and_testing_histories")],
                 "Ingress histories did not converge")
         require(("alerts", "0016_reconcile_production_email_counter") in map(tuple, history),
                 "Production alert counter history not retained")
+        require(executor.loader.graph.leaf_nodes("controlplane") == [
+                    ("controlplane", "0017_join_legacy_defaults_and_login_histories")],
+                "Legacy and login migration histories did not converge")
+        require(executor.loader.graph.leaf_nodes("webhooks") == [
+                    ("webhooks", "0027_join_legacy_defaults_and_scoped_keys")],
+                "Legacy and resource-key migration histories did not converge")
+        require(executor.loader.graph.leaf_nodes("alerts") == [
+                    ("alerts", "0017_legacy_overlap_defaults")],
+                "Legacy alert defaults missing")
     print(f"PASS {mode}: two tenants, four routes, signing keys, alert counts, "
           f"retained events, exact constraints, {len(history)} applied identities")
 

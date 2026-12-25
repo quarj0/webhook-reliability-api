@@ -1,17 +1,17 @@
-name: Release 2 production and development migration overlap
+name: Release 2 composed overlap with actual legacy inserts
 # Review-only synthetic rehearsal. No main/backend-dev push or publication trigger.
 on:
   push:
-    branches: [review/release2-promotion-migration-overlap]
+    branches: [review/release2-legacy-defaults-promotion-composition]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: release2-promotion-history-${{ github.ref }}
+  group: release2-promotion-composed-history-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   two-history-upgrade:
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/release2-promotion-migration-overlap'
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/release2-legacy-defaults-promotion-composition'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -92,3 +92,14 @@ jobs:
           uv run --frozen python scripts/ci/release2_promotion_history_fixture.py verify "$RUNNER_TEMP/promotion-fixture.json"
           uv run --frozen python manage.py migrate --noinput
           uv run --frozen python scripts/ci/release2_promotion_history_fixture.py verify "$RUNNER_TEMP/promotion-fixture.json"
+      - name: Exercise actual old application inserts after both upgrades
+        run: |
+          set -euo pipefail
+          legacy=4552257e5bde3a27531fddf874589ad0f4b36532
+          git cat-file -e "$legacy^{commit}"
+          mkdir "$RUNNER_TEMP/legacy-inserts"
+          git archive "$legacy" apps config manage.py | tar -x -C "$RUNNER_TEMP/legacy-inserts"
+          cd "$RUNNER_TEMP/legacy-inserts"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -B "$GITHUB_WORKSPACE/scripts/ci/release2_promotion_old_inserts.py" insert
+          cd "$GITHUB_WORKSPACE"
+          uv run --frozen python scripts/ci/release2_promotion_old_inserts.py verify
