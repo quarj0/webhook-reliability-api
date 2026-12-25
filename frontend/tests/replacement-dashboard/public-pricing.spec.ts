@@ -70,3 +70,46 @@ test("pricing estimates expose every Custom configuration and homepage anchors",
   await expect(page.locator("#custom-configurator")).toContainText("$180.00 USD");
   await expect(page.locator("#custom-configurator")).toContainText("10 projects");
 });
+
+test("plan capacity panels and actions align in each responsive row", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    for (const width of [1366, 1024, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 768 });
+      await page.goto("/pricing");
+      const cards = page.locator("[data-pricing-tier]");
+      await expect(cards).toHaveCount(4);
+      const layout = await cards.evaluateAll(nodes => nodes.map(node => {
+        const card = node.getBoundingClientRect();
+        const panel = node.querySelector("[data-included-capacity]")!.getBoundingClientRect();
+        const cta = node.querySelector("[data-pricing-cta]")!.getBoundingClientRect();
+        const features = node.children[2].getBoundingClientRect();
+        return { top: card.top, bottom: card.bottom, height: card.height, panelTop: panel.top, panelBottom: panel.bottom, actionTop: cta.top, actionBottom: cta.bottom, featuresBottom: features.bottom, width: card.width, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth };
+      }));
+      const rowSize = width >= 1280 ? 4 : width >= 768 ? 2 : 1;
+      for (let i = 0; i < layout.length; i += rowSize) {
+        const row = layout.slice(i, i + rowSize);
+        for (const card of row) {
+          expect(Math.abs(card.panelTop - row[0].panelTop)).toBeLessThan(1);
+          expect(Math.abs(card.panelBottom - row[0].panelBottom)).toBeLessThan(1);
+          expect(Math.abs(card.actionTop - row[0].actionTop)).toBeLessThan(1);
+          expect(Math.abs(card.bottom - row[0].bottom)).toBeLessThan(1);
+          expect(card.panelTop).toBeGreaterThan(card.featuresBottom);
+          expect(card.actionTop).toBeGreaterThan(card.panelBottom);
+          expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
+        }
+      }
+      // Original 1366px view was 713px tall. Require a real reduction.
+      if (width === 1366) {
+        console.log("compact plan card height", theme, Math.round(layout[0].height));
+        expect(layout[0].height).toBeLessThan(700);
+      }
+      for (const card of await cards.all()) {
+        await expect(card.locator("[data-included-capacity] li")).toHaveCount(5);
+        await expect(card.locator("[data-pricing-cta]")).toBeVisible();
+      }
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 2);
+    }
+  }
+});
