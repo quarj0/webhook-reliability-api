@@ -1,0 +1,853 @@
+{
+  "catalog_snapshot": "Public Hookstride development source catalog retrieved 2026-12-25; source slugs describe metadata, not entitlements.",
+  "simple_icons_version": "16.41.0",
+  "simple_icons_integrity": "sha512-29nOUWjDlGmcPn2IOPbYRsvDDPnQgtI3WHv2Fm/BD4eVe8rtdf+h07v4rAEco0B/jx9H3vsFjPbKZzrbzs/xbQ==",
+  "assets": {
+    "adyen": {
+      "kind": "simple-icons",
+      "file": "adyen.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/adyen.svg",
+      "brand_source": "https://www.adyen.com/press-and-media/presskit",
+      "guidelines": "https://www.adyen.com/press-and-media/presskit",
+      "hex": "0ABF53",
+      "sha256": "053806fa627629ca4daa640618344e4cab7c504a59dc91232e5edf8ad8c35a5a"
+    },
+    "airtable": {
+      "kind": "simple-icons",
+      "file": "airtable.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/airtable.svg",
+      "brand_source": "https://airtable.com/newsroom",
+      "guidelines": null,
+      "hex": "18BFFF",
+      "sha256": "752f03ea13cc75d90de50fc09abf60b6144d1382da4c8881f51abdbde599572a"
+    },
+    "alchemy": {
+      "kind": "simple-icons",
+      "file": "alchemy.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/alchemy.svg",
+      "brand_source": "https://www.alchemy.com",
+      "guidelines": null,
+      "hex": "0C0C0E",
+      "sha256": "7de9f0e60c7f9a73459b3ac7a7633121b2d15884ae467192f64c469e6887b773"
+    },
+    "asana": {
+      "kind": "simple-icons",
+      "file": "asana.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/asana.svg",
+      "brand_source": "https://asana.com/brand",
+      "guidelines": "https://asana.com/brand",
+      "hex": "F06A6A",
+      "sha256": "3e0d3155a2c1c80521dc1cbe15bcba12e707ebef65863b80e43cfca25946fd6a"
+    },
+    "attio": {
+      "kind": "svgl",
+      "file": "attio.svg",
+      "source": "https://github.com/pheralb/svgl/blob/69f2cee92685f6e933ac7b1d9c9ba81c56568ca2/static/library/attio-light.svg",
+      "sha256": "f8014d98716e803a2f4b84f191a9ac1844afc0644b548416b93f842bf6899ac1"
+    },
+    "auth0": {
+      "kind": "simple-icons",
+      "file": "auth0.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/auth0.svg",
+      "brand_source": "https://auth0.com",
+      "guidelines": null,
+      "hex": "EB5424",
+      "sha256": "64170e087b3bd4c7803cf73ab840955dd2c5ce00777eb686c39dda26915c2a01"
+    },
+    "bigcommerce": {
+      "kind": "simple-icons",
+      "file": "bigcommerce.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/bigcommerce.svg",
+      "brand_source": "https://www.bigcommerce.co.uk/press",
+      "guidelines": "https://www.elastic.co/legal/trademarks",
+      "hex": "121118",
+      "sha256": "4e78f2ef37b3f314fea86a201e4eb88a5ea727d1ea2bb330c36885204219ae4d"
+    },
+    "bitbucket": {
+      "kind": "simple-icons",
+      "file": "bitbucket.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/bitbucket.svg",
+      "brand_source": "https://atlassian.design/resources/logo-library",
+      "guidelines": "https://atlassian.design/foundations/logos",
+      "hex": "0052CC",
+      "sha256": "cbefef6f884299fdded5aedcde3c6fa3164702a24ecdfe11549374b03eaaddb0"
+    },
+    "braintree": {
+      "kind": "simple-icons",
+      "file": "braintree.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/braintree.svg",
+      "brand_source": "https://www.braintreepayments.com/press",
+      "guidelines": null,
+      "hex": "000000",
+      "sha256": "5fed75898cc6c7e40681fd64a7d361d93133fe0ba8baf655e96670d1c78b4b9a"
+    },
+    "buildkite": {
+      "kind": "simple-icons",
+      "file": "buildkite.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/buildkite.svg",
+      "brand_source": "https://buildkite.com/brand-assets",
+      "guidelines": "https://buildkite.com/brand-assets",
+      "hex": "14CC80",
+      "sha256": "c8f4767b301ab6d33f7074e4bf793f612d44da08becf7b5e591d7f9107dbc205"
+    },
+    "cal_com": {
+      "kind": "simple-icons",
+      "file": "cal_com.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/caldotcom.svg",
+      "brand_source": "https://design.cal.com/assets/logos",
+      "guidelines": null,
+      "hex": "292929",
+      "sha256": "048adeb8698e39434f72c542022e08f28ed9bd17710b182b96c2e3be3b9b1673"
+    },
+    "calendly": {
+      "kind": "simple-icons",
+      "file": "calendly.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/calendly.svg",
+      "brand_source": "https://calendly.com/newsroom",
+      "guidelines": "https://calendly.com/newsroom",
+      "hex": "006BFF",
+      "sha256": "70270b7654e9f2bcf1c38549585537f7b4156e2d12e60dd7f2abef587a61f9b1"
+    },
+    "chargebee": {
+      "kind": "svg-logos",
+      "file": "chargebee.svg",
+      "source": "https://github.com/gilbarbara/logos/blob/master/logos/chargebee-icon.svg",
+      "package": "@iconify-json/logos@1.2.21",
+      "package_integrity": "sha512-iGTg0qaVfEvrmz7Cml9zDlv8S5wSOjn9Jg4MoTml9o/GKpMDbeF/tgtbPfR7/0UhzMnBfmmiKeyG6hlR3KpaaA==",
+      "sha256": "bfaa89a16d2f303a9efb286a7a40d9d5670a9ea5f7b8720a019dca4d86c89cdf"
+    },
+    "checkout": {
+      "kind": "official-github-organization-avatar",
+      "file": "checkout.png",
+      "source": "https://avatars.githubusercontent.com/u/12715571?v=4",
+      "repository": "https://github.com/checkout/checkout-woocommerce-plugin",
+      "sha256": "0432393417924afc8082e39f2ca1e4657dacc0b97e7039aed58db177b6228195"
+    },
+    "circleci": {
+      "kind": "simple-icons",
+      "file": "circleci.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/circleci.svg",
+      "brand_source": "https://circleci.com/press",
+      "guidelines": null,
+      "hex": "343434",
+      "sha256": "80f69b1d53bb06cd13c84c4a6adae5cb140bf107731e8694f6115e9f2d065bef"
+    },
+    "clerk": {
+      "kind": "simple-icons",
+      "file": "clerk.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/clerk.svg",
+      "brand_source": "https://clerk.com",
+      "guidelines": null,
+      "hex": "6C47FF",
+      "sha256": "d1bef1e80423479a53822f77a8ca1d0ac7c9c40d11147f888e77bc16e112f0fb"
+    },
+    "clickup": {
+      "kind": "simple-icons",
+      "file": "clickup.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/clickup.svg",
+      "brand_source": "https://clickup.com/brand",
+      "guidelines": null,
+      "hex": "7B68EE",
+      "sha256": "35c7c2c13ece5c57f823929aeb6924da276500be0e5aa1897574952b7831b5f1"
+    },
+    "cloudflare": {
+      "kind": "simple-icons",
+      "file": "cloudflare.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/cloudflare.svg",
+      "brand_source": "https://www.cloudflare.com/logo/",
+      "guidelines": "https://www.cloudflare.com/trademark/",
+      "hex": "F38020",
+      "sha256": "32876bda81542203316d67b9623818ac60986897cac79f70e03e8f31f7b7f160"
+    },
+    "cloudinary": {
+      "kind": "simple-icons",
+      "file": "cloudinary.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/cloudinary.svg",
+      "brand_source": "https://cloudinary.com",
+      "guidelines": null,
+      "hex": "3448C5",
+      "sha256": "9a4a9ee1e9e15a9db2af530c77582a0708d570b22c45ff9409ad29220f24f6f5"
+    },
+    "coinbase_commerce": {
+      "kind": "simple-icons",
+      "file": "coinbase_commerce.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/coinbase.svg",
+      "brand_source": "https://www.coinbase.com/press",
+      "guidelines": null,
+      "hex": "0052FF",
+      "sha256": "14642977f5c7539a1e915bedbbe444be927dcfc0804613423c9d10f304a373db"
+    },
+    "contentful": {
+      "kind": "simple-icons",
+      "file": "contentful.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/contentful.svg",
+      "brand_source": "https://press.contentful.com/media_kits",
+      "guidelines": null,
+      "hex": "2478CC",
+      "sha256": "ae81eb40f26a336e40fc8be1ae4b048ab32f256f673973f2282eaeff6d680ab2"
+    },
+    "custom": {
+      "kind": "custom",
+      "source": "Hookstride: generic integration glyph, not a provider logo"
+    },
+    "customer_io": {
+      "kind": "official-site-favicon",
+      "file": "customer_io.png",
+      "source": "https://customer.io/favicon.svg",
+      "homepage": "https://customer.io",
+      "sha256": "147612782b4eeab85d41fe0cacb5a4f72375b0d8473e9175c649311556ece598"
+    },
+    "datadog": {
+      "kind": "simple-icons",
+      "file": "datadog.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/datadog.svg",
+      "brand_source": "https://www.datadoghq.com/about/resources",
+      "guidelines": "https://www.datadoghq.com/about/resources/",
+      "hex": "632CA6",
+      "sha256": "92caaec8a2091cfb92167d24a90c7f9748beabee3a552dc9077897bfcba3bdc5"
+    },
+    "digitalocean": {
+      "kind": "simple-icons",
+      "file": "digitalocean.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/digitalocean.svg",
+      "brand_source": "https://www.digitalocean.com/press/",
+      "guidelines": "https://www.digitalocean.com/press/",
+      "hex": "0080FF",
+      "sha256": "a381454d22f05a4e7034c3e869c99bcac9a6f915ccc00577ed131b604baed489"
+    },
+    "discord": {
+      "kind": "simple-icons",
+      "file": "discord.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/discord.svg",
+      "brand_source": "https://discord.com/branding",
+      "guidelines": "https://discord.com/branding",
+      "hex": "5865F2",
+      "sha256": "79a8105c2fc15d8caa6ee7b87b58597432e171386d22a2cc2237f0eb3bbbe7dd"
+    },
+    "docusign": {
+      "kind": "official-site-favicon",
+      "file": "docusign.png",
+      "source": "https://www.docusign.com/assets/images/apple-touch-icon-57x57.png",
+      "homepage": "https://www.docusign.com",
+      "sha256": "0414c44d6f34a579cd4d959ad37dee38280aaaebc4b5b0b770c8804f06de4cd1"
+    },
+    "dodo_payments": {
+      "kind": "simple-icons",
+      "file": "dodo_payments.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/dodopayments.svg",
+      "brand_source": "https://dodopayments.com/brand",
+      "guidelines": "https://dodopayments.com/brand",
+      "hex": "C6FE1E",
+      "sha256": "1c7e504320f9803cfd1dc0210acd44ff361148c2adc2d273a728e1aa3f95478a"
+    },
+    "dropbox": {
+      "kind": "simple-icons",
+      "file": "dropbox.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/dropbox.svg",
+      "brand_source": "https://www.dropbox.com/branding",
+      "guidelines": null,
+      "hex": "0061FF",
+      "sha256": "7dd6ef19801075e4132c8bee85c914da218248bf2fdc53a1c0ae5899ac9c151e"
+    },
+    "dropbox_sign": {
+      "kind": "official-site-favicon",
+      "file": "dropbox_sign.png",
+      "source": "https://cdn.prod.website-files.com/64412cfef2e5476af2f044bd/6441320df020d65e5a8250be_webclip.png",
+      "homepage": "https://sign.dropbox.com",
+      "sha256": "5cebd816bfa1a44f8547cebfe7d1ada6696c63d95f7e3c5b0c3f5fe8c2996cb5"
+    },
+    "elevenlabs": {
+      "kind": "simple-icons",
+      "file": "elevenlabs.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/elevenlabs.svg",
+      "brand_source": "https://elevenlabs.io/brand",
+      "guidelines": "https://elevenlabs.io/brand",
+      "hex": "000000",
+      "sha256": "24e2fe318bc1ed54a29ceb867e4ecead952355cda4241b07402d1ff6510dc133"
+    },
+    "figma": {
+      "kind": "simple-icons",
+      "file": "figma.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/figma.svg",
+      "brand_source": "https://www.figma.com/using-the-figma-brand/",
+      "guidelines": "https://www.figma.com/using-the-figma-brand/",
+      "hex": "F24E1E",
+      "sha256": "b9171110637bb953781a04044d9957478ae84f6a7ac597a25c0bfdfb3292a45e"
+    },
+    "flutterwave": {
+      "kind": "official-site-favicon",
+      "file": "flutterwave.png",
+      "source": "https://flutterwave.com/apple-touch-icon.png",
+      "homepage": "https://flutterwave.com",
+      "sha256": "be72a8204f3c11a1fd991861237e1c7d30d1793d7f57ec960d94cc256b176a2a"
+    },
+    "freshdesk": {
+      "kind": "official-site-favicon",
+      "file": "freshdesk.png",
+      "source": "https://www.freshworks.com/favicons/favicon-16x16.png",
+      "homepage": "https://www.freshworks.com/freshdesk/",
+      "sha256": "ea72b41abd35b74fc714486e0e536343e5b2e714891e55ff2579b9b063c0ee94"
+    },
+    "front": {
+      "kind": "official-site-favicon",
+      "file": "front.png",
+      "source": "https://front.com/favicon.ico",
+      "homepage": "https://front.com",
+      "sha256": "d97688c8a47188b7797f06a9846a528afca05ac63c18e407d032c000490d7bde"
+    },
+    "gitbucket": {
+      "kind": "official-site-favicon",
+      "file": "gitbucket.png",
+      "source": "https://gitbucket.github.io/apple-touch-icon.png",
+      "homepage": "https://gitbucket.github.io",
+      "sha256": "9509206b27421e37f5076120fe2bd0028031e2de8ec1c9f8ecc23611be34d650"
+    },
+    "gitea": {
+      "kind": "simple-icons",
+      "file": "gitea.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/gitea.svg",
+      "brand_source": "https://github.com/go-gitea/gitea/blob/e0c753e770a64cda5e3900aa1da3d7e1f3263c9a/assets/logo.svg",
+      "guidelines": null,
+      "hex": "609926",
+      "sha256": "72e13379b6f0ddfb083558f6c7d0212c311860949f07d7295269bc186f8bf5d8"
+    },
+    "github": {
+      "kind": "simple-icons",
+      "file": "github.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/github.svg",
+      "brand_source": "https://github.com/logos",
+      "guidelines": "https://github.com/logos",
+      "hex": "181717",
+      "sha256": "476ba7aa67b86da7d6e7567b08a4bf0eb1a2fd28da5fc243f8ee39a2f1ea6773"
+    },
+    "gitlab": {
+      "kind": "simple-icons",
+      "file": "gitlab.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/gitlab.svg",
+      "brand_source": "https://about.gitlab.com/press/press-kit/",
+      "guidelines": "https://about.gitlab.com/handbook/marketing/corporate-marketing/brand-activation/trademark-guidelines/",
+      "hex": "FC6D26",
+      "sha256": "3bbfcd2707b9cd5bc6d68d561da605c520a707ceaecf3912aede560bb0990e27"
+    },
+    "gocardless": {
+      "kind": "official-github-organization-avatar",
+      "file": "gocardless.png",
+      "source": "https://avatars.githubusercontent.com/u/790629?v=4",
+      "repository": "https://github.com/gocardless/gocardless-php",
+      "sha256": "54b37ea397df91b476e2484d1c357758d27a3f1324ec39081ad4f8b1513d4ada"
+    },
+    "grafana": {
+      "kind": "simple-icons",
+      "file": "grafana.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/grafana.svg",
+      "brand_source": "https://grafana.com",
+      "guidelines": null,
+      "hex": "F46800",
+      "sha256": "fd70ea7298d67665cae32bdf1721fa7bd0b6b79b6f7cd8da1e3f77c97bbcdcc9"
+    },
+    "helpscout": {
+      "kind": "simple-icons",
+      "file": "helpscout.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/helpscout.svg",
+      "brand_source": "https://www.helpscout.com",
+      "guidelines": null,
+      "hex": "1292EE",
+      "sha256": "eb3b3108e6de7e11380029497e1c1a77112aafb0d992032ab76c332acf1752bd"
+    },
+    "heroku": {
+      "kind": "official-site-favicon",
+      "file": "heroku.png",
+      "source": "https://www.heroku.com/wp-content/uploads/2025/01/apple-touch-icon-180x180-1.png?w=180",
+      "homepage": "https://www.heroku.com",
+      "sha256": "ab7a5b09089539ad5dd843f8007b174524c8867d365ec0ddab978b8c9985ad91"
+    },
+    "hubspot": {
+      "kind": "simple-icons",
+      "file": "hubspot.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/hubspot.svg",
+      "brand_source": "https://www.hubspot.com/style-guide",
+      "guidelines": "https://www.hubspot.com/style-guide",
+      "hex": "FF7A59",
+      "sha256": "5e3d32c06f065e541829e34c2d2429b1fee686a49020b1974b3fec228916f55e"
+    },
+    "intercom": {
+      "kind": "simple-icons",
+      "file": "intercom.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/intercom.svg",
+      "brand_source": "https://www.intercom.com/press",
+      "guidelines": "https://www.intercom.com/press",
+      "hex": "6AFDEF",
+      "sha256": "9e08625c57d0ed7592619f9f6f5ef0a8fb17e9a41c8ec2127f3a741febcdaccf"
+    },
+    "jira": {
+      "kind": "simple-icons",
+      "file": "jira.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/jira.svg",
+      "brand_source": "https://atlassian.design/resources/logo-library",
+      "guidelines": "https://atlassian.design/foundations/logos/",
+      "hex": "0052CC",
+      "sha256": "f831a691d67e7a187a358ea91f98e5d51ef93345d905651258d0fbd1f4d5f363"
+    },
+    "klaviyo": {
+      "kind": "official-github-organization-avatar",
+      "file": "klaviyo.png",
+      "source": "https://avatars.githubusercontent.com/u/1947230?v=4",
+      "repository": "https://github.com/klaviyo/klaviyo-api-node",
+      "sha256": "c5effd2199200efc8c5b5015a39fa6c4d40a12173fac5d790763c9cbd5c6425c"
+    },
+    "launchdarkly": {
+      "kind": "official-site-favicon",
+      "file": "launchdarkly.png",
+      "source": "https://launchdarkly.com/icon.png?8354b0c15ee5b065",
+      "homepage": "https://launchdarkly.com",
+      "sha256": "96307fcf11d51f785186cf2f757899a8a8c08c6abe53618f74ba48b07140a1bf"
+    },
+    "lemon_squeezy": {
+      "kind": "simple-icons",
+      "file": "lemon_squeezy.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/lemonsqueezy.svg",
+      "brand_source": "https://www.lemonsqueezy.com",
+      "guidelines": null,
+      "hex": "FFC233",
+      "sha256": "a1ca7b623c3dd6f3708aafaccf101315c842abbc7d9e7c2e819d8f74933ed57c"
+    },
+    "linear": {
+      "kind": "simple-icons",
+      "file": "linear.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/linear.svg",
+      "brand_source": "https://linear.app",
+      "guidelines": null,
+      "hex": "5E6AD2",
+      "sha256": "3700486fede168b1fbaf0987eda06621d0e54dd30968578b857fd7360cb2029e"
+    },
+    "loops": {
+      "kind": "simple-icons",
+      "file": "loops.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/loops.svg",
+      "brand_source": "https://app.loops.so/loops.svg",
+      "guidelines": null,
+      "hex": "FC5200",
+      "sha256": "9c027e255fadc266953f689e18d380ae22f6b1d5d1860bb752111627afa1ea23"
+    },
+    "mailchimp": {
+      "kind": "simple-icons",
+      "file": "mailchimp.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/mailchimp.svg",
+      "brand_source": "https://mailchimp.com/about/brand-assets",
+      "guidelines": "https://mailchimp.com/about/brand-assets",
+      "hex": "FFE01B",
+      "sha256": "b32937f1d68b7bd330dbe102f1fc4c3e90520cacd24d69a1c40ad96621ddfda9"
+    },
+    "mailgun": {
+      "kind": "simple-icons",
+      "file": "mailgun.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/mailgun.svg",
+      "brand_source": "https://mailgun.com",
+      "guidelines": null,
+      "hex": "F06B66",
+      "sha256": "e5896975bde421e9f0a9fb7dab8f798489b1234efff4e765363f1e5bde755686"
+    },
+    "medusa_cloud": {
+      "kind": "simple-icons",
+      "file": "medusa_cloud.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/medusa.svg",
+      "brand_source": "https://github.com/medusajs/medusa/blob/5b91a3503af41b94697a5c27c35268c29e9bd135/www/docs/static/img/logo.svg",
+      "guidelines": null,
+      "hex": "000000",
+      "sha256": "b1e117ffe5275ea6e9cc1313aa3e448323dfd0e76c3a6a6f4a3215f5f3ecb3c7"
+    },
+    "mercadopago": {
+      "kind": "simple-icons",
+      "file": "mercadopago.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/mercadopago.svg",
+      "brand_source": "https://www.mercadopago.com",
+      "guidelines": null,
+      "hex": "00B1EA",
+      "sha256": "331328888a165c3e3bf30fa30794955968c4b16d6f02ba6f31a24cd3e4cb1a5e"
+    },
+    "meta_graph": {
+      "kind": "simple-icons",
+      "file": "meta_graph.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/meta.svg",
+      "brand_source": "https://www.meta.com",
+      "guidelines": "https://www.facebook.com/brand/resources/meta/company-brand",
+      "hex": "0467DF",
+      "sha256": "18e15e0cd6ef858aa8b054db472f83870e5e2ef15f9b19554480c89c93c264e1"
+    },
+    "mollie": {
+      "kind": "official-source-logo",
+      "file": "mollie.svg",
+      "source": "https://github.com/mollie/magento2/blob/cec76653af37180e437e8c960c8d9605c7861a5a/mollie-logo.svg",
+      "sha256": "02797a0838d281d095d809e3e9a4c1371b7e57edc319be3a8db72bf9940400c6"
+    },
+    "monday": {
+      "kind": "official-site-favicon",
+      "file": "monday.png",
+      "source": "https://cdn.prod.website-files.com/656da6fea306219773d04208/65af6bd29fc8bb3d3d4ea39a_6464d702c3ac5c56000c2438_favicon-monday5-32.png",
+      "homepage": "https://monday.com",
+      "sha256": "38aca57c2f7be92d44acf8d98d63ac44e2329598222f227931ce4ea0e977220a"
+    },
+    "mongodb_atlas": {
+      "kind": "simple-icons",
+      "file": "mongodb_atlas.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/mongodb.svg",
+      "brand_source": "https://www.mongodb.com/pressroom",
+      "guidelines": null,
+      "hex": "47A248",
+      "sha256": "cf259f556e99f2df9056e60f34ef0eed3eeb4d096dec34f251b0f7a3a5c76fdd"
+    },
+    "monnify": {
+      "kind": "official-source-logo",
+      "file": "monnify.svg",
+      "source": "https://github.com/PaystackHQ/nigerialogos/blob/de4a691f3c24e8a9cb3438e3c2d1f99ad5eef955/public/logos/monnify/monnify.svg",
+      "sha256": "fa99cee532aa9df191b640efd3a45d1bf6101ca68a9d9151583b270be03eebf4"
+    },
+    "mux": {
+      "kind": "official-site-favicon",
+      "file": "mux.png",
+      "source": "https://www.mux.com/favicon.ico",
+      "homepage": "https://www.mux.com",
+      "sha256": "a27461308158e636a7ae49de9fcc749ddb6a117d9ba0ef459884e8b144e9679b"
+    },
+    "netlify": {
+      "kind": "simple-icons",
+      "file": "netlify.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/netlify.svg",
+      "brand_source": "https://www.netlify.com/about/#brand-assets",
+      "guidelines": "https://www.netlify.com/about/#brand-assets",
+      "hex": "000000",
+      "sha256": "e8e7d767b3ce84c08347e881cb838750e21316ab73e239fe61ad763673991bf2"
+    },
+    "notion": {
+      "kind": "simple-icons",
+      "file": "notion.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/notion.svg",
+      "brand_source": "https://www.notion.so",
+      "guidelines": null,
+      "hex": "000000",
+      "sha256": "fdddc8f06178df169036d3f5fc336eb98b15cad375afa04d0a5cd7aa61b65739"
+    },
+    "okta": {
+      "kind": "simple-icons",
+      "file": "okta.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/okta.svg",
+      "brand_source": "https://www.okta.com/press-room/media-assets/",
+      "guidelines": "https://www.okta.com/terms-of-use-for-okta-content/",
+      "hex": "007DC1",
+      "sha256": "c0d39f09920a50aec44c2a69e4daab5174ac76b936bc27b83713676af0d428ee"
+    },
+    "openai": {
+      "kind": "official-site-favicon",
+      "file": "openai.png",
+      "source": "https://openai.com/favicon.ico?favicon.1ui9v3a-0dgo4.ico",
+      "homepage": "https://openai.com",
+      "sha256": "f98d3e018e2611dd4cf2d6225f60d238d842e7a9d73314bed9f5a924152669d9"
+    },
+    "paddle": {
+      "kind": "simple-icons",
+      "file": "paddle.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/paddle.svg",
+      "brand_source": "https://www.paddle.com",
+      "guidelines": null,
+      "hex": "FDDD35",
+      "sha256": "f2d8e83e27f3f290f163d76ee2e783df4af389518400d90ade64c4d097ccf60b"
+    },
+    "pagerduty": {
+      "kind": "simple-icons",
+      "file": "pagerduty.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/pagerduty.svg",
+      "brand_source": "https://www.pagerduty.com/brand/",
+      "guidelines": "https://www.pagerduty.com/brand/",
+      "hex": "06AC38",
+      "sha256": "98cf7d6945bcf3e18df116408dfbb1ec1a3655921d440b045c72885caa2032d7"
+    },
+    "paypal": {
+      "kind": "simple-icons",
+      "file": "paypal.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/paypal.svg",
+      "brand_source": "https://www.paypal.com/us",
+      "guidelines": "https://newsroom.paypal-corp.com/media-resources",
+      "hex": "002991",
+      "sha256": "fcca30a1996602ba4afb550174e2f3a44273194191a9476f16133c76f9028319"
+    },
+    "paystack": {
+      "kind": "official-source-logo",
+      "file": "paystack.svg",
+      "source": "https://github.com/PaystackHQ/nigerialogos/blob/de4a691f3c24e8a9cb3438e3c2d1f99ad5eef955/public/logos/paystack/paystack.svg",
+      "sha256": "a288a39e40e7a4b6d0c0a89fd53161a9511dbd8d140876ae8a7e71434a266e78"
+    },
+    "persona": {
+      "kind": "official-site-favicon",
+      "file": "persona.png",
+      "source": "https://withpersona.com/favicon.ico",
+      "homepage": "https://withpersona.com",
+      "sha256": "f51db5388ad8048233cb8e935d7b5cd139bb7e412cf7fbbc4cc6a95308e13c6c"
+    },
+    "plain": {
+      "kind": "official-github-organization-avatar",
+      "file": "plain.png",
+      "source": "https://avatars.githubusercontent.com/u/70170949?v=4",
+      "repository": "https://github.com/team-plain/cursor-plugin-mcp",
+      "sha256": "729d77df4862820c9e8f701a7041c3dd16d37961c1c9491d50c8d3c066409a9d"
+    },
+    "polar": {
+      "kind": "official-site-favicon",
+      "file": "polar.png",
+      "source": "https://polar.sh/favicon.ico",
+      "homepage": "https://polar.sh",
+      "sha256": "ac8cb305b651de4452dea1143c4703d184b800023d3a35f7aee8e9ba47a75856"
+    },
+    "postmark": {
+      "kind": "official-site-favicon",
+      "file": "postmark.png",
+      "source": "https://postmarkapp.com/images/favicon.ico",
+      "homepage": "https://postmarkapp.com",
+      "sha256": "14d21c066c89e2fd5632824fb96aff21e21c9c72ac1af05be9a4132903a859bc"
+    },
+    "razorpay": {
+      "kind": "simple-icons",
+      "file": "razorpay.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/razorpay.svg",
+      "brand_source": "https://razorpay.com/newsroom/brand-assets/",
+      "guidelines": "https://razorpay.com/newsroom/brand-assets/",
+      "hex": "0C2451",
+      "sha256": "e3483689cd2e528880dc76da55e52d73a7cb03d6c9a1925e0bf9b71ffae2896f"
+    },
+    "recurly": {
+      "kind": "official-site-favicon",
+      "file": "recurly.png",
+      "source": "https://recurly.com/favicon.ico",
+      "homepage": "https://recurly.com",
+      "sha256": "34aa5f8d285ce6b817caf1eec49f363c3c5491ea14bde3c8ec541e1b2373f978"
+    },
+    "render": {
+      "kind": "simple-icons",
+      "file": "render.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/render.svg",
+      "brand_source": "https://render.com",
+      "guidelines": null,
+      "hex": "000000",
+      "sha256": "b460719d5abfab2915ea2adb677ed725210207ff877d8765938c4d5a8b7c27f2"
+    },
+    "replicate": {
+      "kind": "simple-icons",
+      "file": "replicate.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/replicate.svg",
+      "brand_source": "https://replicate.com",
+      "guidelines": null,
+      "hex": "000000",
+      "sha256": "2b56b6a5c34ab91d2382a769b6d81bbb5b6152df6c474a4f798b73ce45560e33"
+    },
+    "resend": {
+      "kind": "simple-icons",
+      "file": "resend.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/resend.svg",
+      "brand_source": "https://resend.com/brand",
+      "guidelines": "https://resend.com/brand",
+      "hex": "000000",
+      "sha256": "ad78ae8e1b24aebc422ebee263e8b31a7fe457f85f453062e111988b9194140e"
+    },
+    "salesforce": {
+      "kind": "official-site-favicon",
+      "file": "salesforce.png",
+      "source": "https://www.salesforce.com/favicon.ico",
+      "homepage": "https://www.salesforce.com",
+      "sha256": "7a7b1aef4ae56e7ad91089fa59656ce73bb5050e2621d564e5819f5253f18f3f"
+    },
+    "sanity": {
+      "kind": "simple-icons",
+      "file": "sanity.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/sanity.svg",
+      "brand_source": "https://github.com/sanity-io/logos/blob/e298a1ac2757c83910fe08b496a115bc9aef06bd/src/sanityMonogram.tsx",
+      "guidelines": null,
+      "hex": "0D0E12",
+      "sha256": "53afcae826af8f38b8ce3093076aaf5f39692fce621a107c8adf6b471fa93472"
+    },
+    "sendgrid": {
+      "kind": "svg-logos",
+      "file": "sendgrid.svg",
+      "source": "https://github.com/gilbarbara/logos/blob/master/logos/sendgrid-icon.svg",
+      "package": "@iconify-json/logos@1.2.21",
+      "package_integrity": "sha512-iGTg0qaVfEvrmz7Cml9zDlv8S5wSOjn9Jg4MoTml9o/GKpMDbeF/tgtbPfR7/0UhzMnBfmmiKeyG6hlR3KpaaA==",
+      "sha256": "af4a658f350af058c949b4f0d10db701dda123c1beb8ddcab5622c8e9ada6735"
+    },
+    "sentry": {
+      "kind": "simple-icons",
+      "file": "sentry.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/sentry.svg",
+      "brand_source": "https://sentry.io/branding/",
+      "guidelines": null,
+      "hex": "362D59",
+      "sha256": "24ac56868a3b5dd440c4de2a3cf8f6864591ba81067eedd8d6be0b0690b136eb"
+    },
+    "shopify": {
+      "kind": "simple-icons",
+      "file": "shopify.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/shopify.svg",
+      "brand_source": "https://www.shopify.com/brand-assets",
+      "guidelines": "https://www.shopify.com/brand-assets",
+      "hex": "7AB55C",
+      "sha256": "73b7faee1aa8969eba999c3d6622ece507a6415039592185e85ce7bb6244ddc2"
+    },
+    "slack": {
+      "kind": "svg-logos",
+      "file": "slack.svg",
+      "source": "https://github.com/gilbarbara/logos/blob/master/logos/slack-icon.svg",
+      "package": "@iconify-json/logos@1.2.21",
+      "package_integrity": "sha512-iGTg0qaVfEvrmz7Cml9zDlv8S5wSOjn9Jg4MoTml9o/GKpMDbeF/tgtbPfR7/0UhzMnBfmmiKeyG6hlR3KpaaA==",
+      "sha256": "b35d0faf5b8b1c404d73e45b2f00c87442e8fcd55b568b77aca66c22f38cd085"
+    },
+    "square": {
+      "kind": "simple-icons",
+      "file": "square.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/square.svg",
+      "brand_source": "https://squareup.com",
+      "guidelines": null,
+      "hex": "3E4348",
+      "sha256": "11540a58a9441cc2e4cd9456fa0d8fd9741a4bcdb8c0cbc3baece02f270bf6c1"
+    },
+    "standard_webhooks": {
+      "kind": "official-site-favicon",
+      "file": "standard_webhooks.png",
+      "source": "https://www.standardwebhooks.com/favicon.ico",
+      "homepage": "https://www.standardwebhooks.com",
+      "sha256": "100323c664af7b1d3c52c56ca99c5544a8e8cca22a29ba0d21d53915c295debf"
+    },
+    "stripe": {
+      "kind": "simple-icons",
+      "file": "stripe.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/stripe.svg",
+      "brand_source": "https://stripe.com/newsroom/information",
+      "guidelines": null,
+      "hex": "635BFF",
+      "sha256": "7576775bf9915b696bbb9162268f5c56147d2b4221a76ac6a9ca92835239b7e9"
+    },
+    "sumsub": {
+      "kind": "official-site-favicon",
+      "file": "sumsub.png",
+      "source": "https://sumsub.com/apple-touch-icon.png",
+      "homepage": "https://sumsub.com",
+      "sha256": "886b5c0dfa9e59c3d765761857901eb03eeb38a03ca5cfb315a69964cd62f4dc"
+    },
+    "supabase": {
+      "kind": "simple-icons",
+      "file": "supabase.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/supabase.svg",
+      "brand_source": "https://github.com/supabase/supabase/blob/4031a7549f5d46da7bc79c01d56be4177dc7c114/packages/common/assets/images/supabase-logo-wordmark--light.svg",
+      "guidelines": null,
+      "hex": "3FCF8E",
+      "sha256": "75f9566421d97d4f1d8d7f34526189fd6e727ca83987432fc2477c2fc8388086"
+    },
+    "tailscale": {
+      "kind": "simple-icons",
+      "file": "tailscale.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/tailscale.svg",
+      "brand_source": "https://tailscale.com/press",
+      "guidelines": null,
+      "hex": "242424",
+      "sha256": "f61910f5e210bef108365284512a6aa04d5753dbacd1ee8be98a59d37c26bc1e"
+    },
+    "telegram": {
+      "kind": "simple-icons",
+      "file": "telegram.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/telegram.svg",
+      "brand_source": "https://telegram.org/tour/screenshots",
+      "guidelines": null,
+      "hex": "26A5E4",
+      "sha256": "4435c9a57e165a1c3b7f27e0b5b11b82b10d674ea4fff7f6748cb67b7fcb994e"
+    },
+    "telnyx": {
+      "kind": "official-site-favicon",
+      "file": "telnyx.png",
+      "source": "https://telnyx.com/favicon.ico",
+      "homepage": "https://telnyx.com",
+      "sha256": "52affef4f8664516545e9d257cf4fe4028ee5d1747fae6d5bfc78db0f1db6adf"
+    },
+    "trello": {
+      "kind": "simple-icons",
+      "file": "trello.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/trello.svg",
+      "brand_source": "https://atlassian.design/resources/logo-library",
+      "guidelines": "https://atlassian.design/foundations/logos",
+      "hex": "0052CC",
+      "sha256": "d3708a515bdc47ce7d65c26e79f95b57545bb3bf16cbeae65bb471e6a326da0b"
+    },
+    "twilio": {
+      "kind": "official-site-favicon",
+      "file": "twilio.png",
+      "source": "https://www.twilio.com/content/dam/twilio-com/core-assets/social/favicon-32x32.png",
+      "homepage": "https://www.twilio.com",
+      "sha256": "8b663c84171fdcbd4ff00feefcf1ab6d6a1a16b454c79ac4e01697159ff641f3"
+    },
+    "typeform": {
+      "kind": "simple-icons",
+      "file": "typeform.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/typeform.svg",
+      "brand_source": "https://www.typeform.com",
+      "guidelines": null,
+      "hex": "262627",
+      "sha256": "60a098ea9046ed3fcd79ab26834ce917cc6c460122d7045511840978347e9d9d"
+    },
+    "vercel": {
+      "kind": "simple-icons",
+      "file": "vercel.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/vercel.svg",
+      "brand_source": "https://vercel.com/geist/brands",
+      "guidelines": "https://vercel.com/geist/brands",
+      "hex": "000000",
+      "sha256": "075b9d221ef5a7ea63d85f140bd2d63007f31d3ed8ceec011abc3ffd529827e3"
+    },
+    "webflow": {
+      "kind": "simple-icons",
+      "file": "webflow.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/webflow.svg",
+      "brand_source": "https://brand-at.webflow.io/resources#logos",
+      "guidelines": "https://brand-at.webflow.io",
+      "hex": "146EF5",
+      "sha256": "cbd85813c626c03120d3ad66e17ca98a57c1efb3065b567e0054b54bcd2f1943"
+    },
+    "whatsapp": {
+      "kind": "simple-icons",
+      "file": "whatsapp.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/whatsapp.svg",
+      "brand_source": "https://about.meta.com/brand/resources/whatsapp/whatsapp-brand",
+      "guidelines": "https://about.meta.com/brand/resources/whatsapp/whatsapp-brand",
+      "hex": "25D366",
+      "sha256": "3e197e0e1f3e679ee09823c75e1c7bad3a19da9bd1ba01df395268b9ae91816f"
+    },
+    "woocommerce": {
+      "kind": "simple-icons",
+      "file": "woocommerce.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/woocommerce.svg",
+      "brand_source": "https://woocommerce.com/style-guide",
+      "guidelines": "https://woocommerce.com/trademark-guidelines",
+      "hex": "96588A",
+      "sha256": "256d6b27889c336961acc64b106e75e739877bce01613f251a87822002fe9c9c"
+    },
+    "workos": {
+      "kind": "official-site-favicon",
+      "file": "workos.png",
+      "source": "https://cdn.prod.website-files.com/621f54116cab10f6e9215d8b/6a44e9f14b26717fdcabf00f_favicon%202.ico",
+      "homepage": "https://workos.com",
+      "sha256": "16f68d9d49f3348f01e0a741d9d37ddaa1b4b53aa442cc31156145e7565f6b58"
+    },
+    "zendesk": {
+      "kind": "simple-icons",
+      "file": "zendesk.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/zendesk.svg",
+      "brand_source": "https://brandland.zendesk.com",
+      "guidelines": "https://brandland.zendesk.com",
+      "hex": "03363D",
+      "sha256": "5072798861272c61023c21edf62529efec5d84425865d363e8a9e239f389dda0"
+    },
+    "zoom": {
+      "kind": "simple-icons",
+      "file": "zoom.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/zoom.svg",
+      "brand_source": "https://brand.zoom.us/media-library/",
+      "guidelines": "https://brand.zoom.us/usage-legal/",
+      "hex": "0B5CFF",
+      "sha256": "101db982d3eee311fdf91182f0de8fbb3ffd6eea46c86e860b71c9d68715c7a5"
+    }
+  }
+}

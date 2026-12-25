@@ -93,7 +93,7 @@ def test_paystack_public_guidance_explains_dedicated_and_legacy_signatures():
     docs = [
         EXAMPLES.parent / "docs/universal-ingress.md",
         EXAMPLES.parent / "frontend/src/app/docs/page.tsx",
-        EXAMPLES.parent / "frontend/src/app/integrations/page.tsx",
+        EXAMPLES.parent / "frontend/src/app/integrations/[slug]/page.tsx",
         EXAMPLES.parent / "apps/webhooks/templates/docs/index.html",
         EXAMPLES.parent / "apps/support/customer_knowledge.md",
     ]

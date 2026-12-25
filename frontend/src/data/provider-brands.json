@@ -1,0 +1,305 @@
+{
+  "adyen": {
+    "file": "adyen.svg"
+  },
+  "airtable": {
+    "file": "airtable.svg"
+  },
+  "alchemy": {
+    "file": "alchemy.svg"
+  },
+  "asana": {
+    "file": "asana.svg"
+  },
+  "attio": {
+    "file": "attio.svg"
+  },
+  "auth0": {
+    "file": "auth0.svg"
+  },
+  "bigcommerce": {
+    "file": "bigcommerce.svg"
+  },
+  "bitbucket": {
+    "file": "bitbucket.svg"
+  },
+  "braintree": {
+    "file": "braintree.svg"
+  },
+  "buildkite": {
+    "file": "buildkite.svg"
+  },
+  "cal_com": {
+    "file": "cal_com.svg"
+  },
+  "calendly": {
+    "file": "calendly.svg"
+  },
+  "chargebee": {
+    "file": "chargebee.svg"
+  },
+  "checkout": {
+    "file": "checkout.png"
+  },
+  "circleci": {
+    "file": "circleci.svg"
+  },
+  "clerk": {
+    "file": "clerk.svg"
+  },
+  "clickup": {
+    "file": "clickup.svg"
+  },
+  "cloudflare": {
+    "file": "cloudflare.svg"
+  },
+  "cloudinary": {
+    "file": "cloudinary.svg"
+  },
+  "coinbase_commerce": {
+    "file": "coinbase_commerce.svg"
+  },
+  "contentful": {
+    "file": "contentful.svg"
+  },
+  "customer_io": {
+    "file": "customer_io.png"
+  },
+  "datadog": {
+    "file": "datadog.svg"
+  },
+  "digitalocean": {
+    "file": "digitalocean.svg"
+  },
+  "discord": {
+    "file": "discord.svg"
+  },
+  "docusign": {
+    "file": "docusign.png"
+  },
+  "dodo_payments": {
+    "file": "dodo_payments.svg"
+  },
+  "dropbox": {
+    "file": "dropbox.svg"
+  },
+  "dropbox_sign": {
+    "file": "dropbox_sign.png"
+  },
+  "elevenlabs": {
+    "file": "elevenlabs.svg"
+  },
+  "figma": {
+    "file": "figma.svg"
+  },
+  "flutterwave": {
+    "file": "flutterwave.png"
+  },
+  "freshdesk": {
+    "file": "freshdesk.png"
+  },
+  "front": {
+    "file": "front.png"
+  },
+  "gitbucket": {
+    "file": "gitbucket.png"
+  },
+  "gitea": {
+    "file": "gitea.svg"
+  },
+  "github": {
+    "file": "github.svg"
+  },
+  "gitlab": {
+    "file": "gitlab.svg"
+  },
+  "gocardless": {
+    "file": "gocardless.png"
+  },
+  "grafana": {
+    "file": "grafana.svg"
+  },
+  "helpscout": {
+    "file": "helpscout.svg"
+  },
+  "heroku": {
+    "file": "heroku.png"
+  },
+  "hubspot": {
+    "file": "hubspot.svg"
+  },
+  "intercom": {
+    "file": "intercom.svg"
+  },
+  "jira": {
+    "file": "jira.svg"
+  },
+  "klaviyo": {
+    "file": "klaviyo.png"
+  },
+  "launchdarkly": {
+    "file": "launchdarkly.png"
+  },
+  "lemon_squeezy": {
+    "file": "lemon_squeezy.svg"
+  },
+  "linear": {
+    "file": "linear.svg"
+  },
+  "loops": {
+    "file": "loops.svg"
+  },
+  "mailchimp": {
+    "file": "mailchimp.svg"
+  },
+  "mailgun": {
+    "file": "mailgun.svg"
+  },
+  "medusa_cloud": {
+    "file": "medusa_cloud.svg"
+  },
+  "mercadopago": {
+    "file": "mercadopago.svg"
+  },
+  "meta_graph": {
+    "file": "meta_graph.svg"
+  },
+  "mollie": {
+    "file": "mollie.svg"
+  },
+  "monday": {
+    "file": "monday.png"
+  },
+  "mongodb_atlas": {
+    "file": "mongodb_atlas.svg"
+  },
+  "monnify": {
+    "file": "monnify.svg"
+  },
+  "mux": {
+    "file": "mux.png"
+  },
+  "netlify": {
+    "file": "netlify.svg"
+  },
+  "notion": {
+    "file": "notion.svg"
+  },
+  "okta": {
+    "file": "okta.svg"
+  },
+  "openai": {
+    "file": "openai.png"
+  },
+  "paddle": {
+    "file": "paddle.svg"
+  },
+  "pagerduty": {
+    "file": "pagerduty.svg"
+  },
+  "paypal": {
+    "file": "paypal.svg"
+  },
+  "paystack": {
+    "file": "paystack.svg"
+  },
+  "persona": {
+    "file": "persona.png"
+  },
+  "plain": {
+    "file": "plain.png"
+  },
+  "polar": {
+    "file": "polar.png"
+  },
+  "postmark": {
+    "file": "postmark.png"
+  },
+  "razorpay": {
+    "file": "razorpay.svg"
+  },
+  "recurly": {
+    "file": "recurly.png"
+  },
+  "render": {
+    "file": "render.svg"
+  },
+  "replicate": {
+    "file": "replicate.svg"
+  },
+  "resend": {
+    "file": "resend.svg"
+  },
+  "salesforce": {
+    "file": "salesforce.png"
+  },
+  "sanity": {
+    "file": "sanity.svg"
+  },
+  "sendgrid": {
+    "file": "sendgrid.svg"
+  },
+  "sentry": {
+    "file": "sentry.svg"
+  },
+  "shopify": {
+    "file": "shopify.svg"
+  },
+  "slack": {
+    "file": "slack.svg"
+  },
+  "square": {
+    "file": "square.svg"
+  },
+  "standard_webhooks": {
+    "file": "standard_webhooks.png"
+  },
+  "stripe": {
+    "file": "stripe.svg"
+  },
+  "sumsub": {
+    "file": "sumsub.png"
+  },
+  "supabase": {
+    "file": "supabase.svg"
+  },
+  "tailscale": {
+    "file": "tailscale.svg"
+  },
+  "telegram": {
+    "file": "telegram.svg"
+  },
+  "telnyx": {
+    "file": "telnyx.png"
+  },
+  "trello": {
+    "file": "trello.svg"
+  },
+  "twilio": {
+    "file": "twilio.png"
+  },
+  "typeform": {
+    "file": "typeform.svg"
+  },
+  "vercel": {
+    "file": "vercel.svg"
+  },
+  "webflow": {
+    "file": "webflow.svg"
+  },
+  "whatsapp": {
+    "file": "whatsapp.svg"
+  },
+  "woocommerce": {
+    "file": "woocommerce.svg"
+  },
+  "workos": {
+    "file": "workos.png"
+  },
+  "zendesk": {
+    "file": "zendesk.svg"
+  },
+  "zoom": {
+    "file": "zoom.svg"
+  }
+}
