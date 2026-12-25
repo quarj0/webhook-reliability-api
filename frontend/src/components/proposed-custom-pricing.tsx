@@ -46,7 +46,7 @@ export function CustomPlanCard({ surface, compact = false, href = "#custom-plann
             <span className="text-xs text-zinc-500">/ month</span>
           </div>
           <p className="mt-1 font-mono text-xs text-emerald-400">{count(offer.includedEvents)} included credits</p>
-          <p className="mt-1 text-xs text-zinc-400">{offer.projects} projects · {offer.retentionDays}-day history</p>
+          <p className="mt-1 text-xs text-zinc-400">{offer.projects} projects · {catalog.options.minimumRetentionDays}–{offer.retentionDays} days included retention</p>
         </div>
         {!compact && <ul className="space-y-1.5 border-t border-zinc-800/80 pt-3 text-xs text-zinc-300">
           {[
@@ -130,7 +130,7 @@ export function CandidatePricingExplorer({ surface }: { surface: Surface }) {
             <span className="block text-xs font-semibold text-zinc-100">{names[key]}</span>
             <span className="mt-1 block break-words font-mono text-xs text-zinc-100">{key === "flex" || key === "custom" ? "From " : ""}{money(candidate.baseCents)}</span>
             <span className="mt-1 block text-[11px] text-zinc-400">{count(candidate.includedEvents)} credits</span>
-            <span className="mt-0.5 block text-[11px] text-zinc-400">{candidate.projects} {candidate.projects === 1 ? "project" : "projects"} · {candidate.retentionDays}d history</span>
+            <span className="mt-0.5 block text-[11px] text-zinc-400">{candidate.projects} {candidate.projects === 1 ? "project" : "projects"} · {key === "custom" ? `${catalog.options.minimumRetentionDays}–${candidate.retentionDays}d history` : `${candidate.retentionDays}d history`}</span>
           </button>;
         })}
       </div>
@@ -159,9 +159,10 @@ export function CandidatePricingExplorer({ surface }: { surface: Surface }) {
               <legend className="px-1 text-xs font-medium text-zinc-300">Custom capacity</legend>
               <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                 {numberField("Projects", projects, setProjects, offer.projects, catalog.options.maximumProjects)}
-                {numberField("Retention days", retention, setRetention, offer.retentionDays, catalog.options.maximumRetentionDays, catalog.options.retentionStepDays)}
+                {numberField("Retention days", retention, setRetention, catalog.options.minimumRetentionDays, catalog.options.maximumRetentionDays)}
                 {numberField("Shared throughput target (deliveries/second)", throughput, setThroughput, offer.baselineThroughput, catalog.options.maximumThroughputPerSecond, catalog.options.throughputStep)}
               </div>
+              <p className="text-[11px] leading-relaxed text-zinc-400">Choose any whole day from {catalog.options.minimumRetentionDays} to {offer.retentionDays} at the included price. Above {offer.retentionDays}, choose {catalog.options.retentionStepDays}-day increments up to {catalog.options.maximumRetentionDays}.</p>
               <p className="text-[11px] leading-relaxed text-zinc-400">Shared capacity target, not reserved throughput or an SLA. Proposed add-ons: {money(catalog.options.projectAddOnCents)}/extra project; {money(catalog.options.retentionAddOnCents)} per {count(catalog.rateUnit)} credits per extra {catalog.options.retentionStepDays} days; {money(catalog.options.throughputAddOnCents)} per extra {catalog.options.throughputStep} deliveries/s above {offer.baselineThroughput}/s.</p>
             </fieldset>
           )}

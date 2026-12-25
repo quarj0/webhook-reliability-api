@@ -35,6 +35,7 @@ export const candidatePricingCatalog = {
     throughputAddOnCents: raw.custom.throughput_addon_cents_per_step,
     throughputStep: raw.custom.throughput_step,
     maximumProjects: raw.custom.max_workspace_projects,
+    minimumRetentionDays: raw.custom.min_retention_days,
     maximumRetentionDays: raw.custom.max_retention_days,
     maximumThroughputPerSecond: raw.custom.max_delivery_capacity_per_second,
   },
@@ -113,10 +114,10 @@ export function planningQuote(request: CandidatePlanningRequest) {
       retention = request.retention_days ?? offer.retention_days;
       throughput = request.delivery_capacity_per_second ?? o.included_delivery_capacity_per_second;
       if (!wholeInRange(projects, offer.workspace_projects, o.max_workspace_projects)) return deny("Select whole Custom projects within the proposed calculator bounds.");
-      if (!wholeInRange(retention, offer.retention_days, o.max_retention_days, o.retention_step_days)) return deny("Select Custom retention in exact " + o.retention_step_days + "-day steps.");
+      if (!wholeInRange(retention, o.min_retention_days, offer.retention_days) && !wholeInRange(retention, offer.retention_days, o.max_retention_days, o.retention_step_days)) return deny("Select Custom retention as whole days from " + o.min_retention_days + " through " + offer.retention_days + "; above that use exact " + o.retention_step_days + "-day steps through " + o.max_retention_days + ".");
       if (!wholeInRange(throughput, o.included_delivery_capacity_per_second, o.max_delivery_capacity_per_second, o.throughput_step)) return deny("Select Custom throughput in exact " + o.throughput_step + " events/second steps.");
       add("additional_projects", exactCents((projects - offer.workspace_projects) * o.project_addon_cents));
-      add("additional_retention", BigInt(capacity) * BigInt((retention - offer.retention_days) / o.retention_step_days) * BigInt(o.retention_addon_cents_per_rate_unit));
+      add("additional_retention", BigInt(capacity) * BigInt(Math.max(0, retention - offer.retention_days) / o.retention_step_days) * BigInt(o.retention_addon_cents_per_rate_unit));
       add("additional_delivery_capacity", exactCents((throughput - o.included_delivery_capacity_per_second) / o.throughput_step * o.throughput_addon_cents_per_step));
     }
   }

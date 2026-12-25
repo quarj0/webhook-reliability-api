@@ -10,7 +10,7 @@ import {
 test("draft prices and quotes match every generated Python backend vector", () => {
   expect(clientCatalog.catalog).toEqual(backendFixture.catalog);
   expect(candidatePricingCatalog.paymentAvailable).toBe(false);
-  expect(backendFixture.vectors).toHaveLength(26);
+  expect(backendFixture.vectors).toHaveLength(31);
   for (const { request, quote } of backendFixture.vectors) {
     const result = planningQuote(request as CandidatePlanningRequest);
     expect(result, JSON.stringify(request)).toEqual(quote);
@@ -29,12 +29,22 @@ test("prospective payload credits and exact Custom configuration reject unsafe o
     { plan: "team", event_units: 10000001 },
     { plan: "team", event_units: 0, workspace_projects: 11 },
     { plan: "flex", event_units: 50000 },
+    { plan: "custom", event_units: 1, retention_days: -1 },
+    { plan: "custom", event_units: 1, retention_days: 6 },
+    { plan: "custom", event_units: 1, retention_days: 7.5 },
     { plan: "custom", event_units: 1, retention_days: 91 },
+    { plan: "custom", event_units: 1, retention_days: 361 },
     { plan: "custom", event_units: 1, delivery_capacity_per_second: 51 },
     { plan: "custom", event_units: 1, workspace_projects: 51 },
     { plan: "custom", event_units: NaN },
   ] as CandidatePlanningRequest[]) expect(() => planningQuote(request)).toThrow();
 
+  for (let days = 7; days <= 90; days++) {
+    const quote = planningQuote({plan:"custom",event_units:1000000,retention_days:days});
+    expect(quote.retention_days).toBe(days);
+    expect(quote.amount_cents).toBe(10000);
+    expect(quote.line_items.find(line=>line.code==="additional_retention")?.amount_cents).toBe(0);
+  }
   const input: CandidateInput = {
     plan: "custom", outboundEvents: 3000000, inboundNotifications: 0, fanoutDestinations: 1,
     outboundPayloadBytes: 65536, inboundPayloadBytes: 65536, flexQuantity: 25000,
@@ -121,6 +131,17 @@ test("public pricing shows separate Custom proposal and exact draft estimator wi
   await card.getByRole("link", {name:"Estimate Custom"}).click();
   await expect(page).toHaveURL(/\/pricing#custom-planning$/);
   await expect(explorer.getByTestId("candidate-total")).toHaveText("$100.00");
+  await expect(card).toContainText("7–90 days included retention");
+  await expect(explorer.getByLabel("Retention days",{exact:true})).toHaveValue("90");
+  for (const days of ["7","8","89","90"]) {
+    await explorer.getByLabel("Retention days",{exact:true}).fill(days);
+    await expect(explorer.getByTestId("candidate-total")).toHaveText("$100.00");
+  }
+  for (const days of ["6","-1","7.5","91","361"]) {
+    await explorer.getByLabel("Retention days",{exact:true}).fill(days);
+    await expect(explorer.getByRole("alert")).toContainText("whole days");
+    await expect(explorer.getByTestId("candidate-total")).toHaveCount(0);
+  }
   const before = requests.length;
   await explorer.getByRole("button", {name:"Load Custom example"}).click();
   await expect(explorer.getByTestId("candidate-total")).toHaveText("$212.50");
@@ -218,6 +239,11 @@ for (const width of [1366, 390]) {
     const before=requests.length;
     await card.getByRole("link",{name:"Estimate Custom"}).click();
     await expect(page).toHaveURL(/\/dashboard#custom-planning$/);
+    await expect(explorer.getByLabel("Retention days",{exact:true})).toHaveValue("90");
+    await explorer.getByLabel("Retention days",{exact:true}).fill("7");
+    await expect(explorer.getByTestId("candidate-total")).toHaveText("$100.00");
+    await explorer.getByLabel("Retention days",{exact:true}).fill("6");
+    await expect(explorer.getByRole("alert")).toContainText("whole days");
     await explorer.getByRole("button",{name:"Load Custom example"}).click();
     await expect(explorer.getByTestId("candidate-total")).toHaveText("$212.50");
     await explorer.getByRole("button",{name:/Estimate Free/}).click();
