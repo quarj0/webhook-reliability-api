@@ -159,7 +159,7 @@ export default function HookstrideHomePage() {
           <div className="space-y-6 lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              50,000 free credits / month • Prepaid, zero surprise overages
+              Start free • Prepaid, zero surprise overages
             </div>
 
             <h1 className="text-4xl font-bold tracking-tight text-zinc-50 sm:text-5xl">
@@ -170,8 +170,7 @@ export default function HookstrideHomePage() {
             <p className="max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
               Send signed outbound events, verify incoming webhooks from Stripe,
               Paystack, and GitHub, and recover failed deliveries with automatic
-              retries, and replay—without running your
-              own queue workers.
+              retries and replay—without running your own queue workers.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">

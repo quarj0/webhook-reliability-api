@@ -76,32 +76,28 @@ for (const theme of ["light", "dark"] as const) {
     test(`public route group ${index + 1} has readable headings and mobile containment in ${theme} mode`, async ({ browser }) => {
       test.setTimeout(150_000);
       for (const width of [1366, 390, 320]) {
-        // Allocate a fresh browser context per viewport so a large docs page's
-        // renderer and prior navigation state do not pollute the next device.
-        const context = await browser.newContext({ viewport: { width, height: 800 }, colorScheme: theme, reducedMotion: "reduce" });
-        await context.addInitScript(opposite => localStorage.setItem("webhook-docs-theme", opposite), theme === "dark" ? "light" : "dark");
-        await context.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
-        try {
-          for (const path of paths) {
+        for (const path of paths) {
+          // Isolate each route/device combination. This also discards the
+          // large documentation renderer and avoids prior-page layout state.
+          const context = await browser.newContext({ viewport: { width, height: 800 }, colorScheme: theme, reducedMotion: "reduce" });
+          await context.addInitScript(opposite => localStorage.setItem("webhook-docs-theme", opposite), theme === "dark" ? "light" : "dark");
+          await context.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+          try {
             const page = await context.newPage();
-            try {
-              expect((await page.goto(path, { waitUntil: "load" }))?.ok(), path).toBe(true);
-              const heading = page.getByRole("heading", { level: 1 }).first();
-              await expect(heading, `${path} at ${width}px`).toBeVisible();
-              await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-              await expect(page.locator("[data-hs-theme-toggle], .theme-toggle")).toHaveCount(0);
-              expect((await contrast(heading)).rate, `${path}: ${theme} heading contrast at ${width}px`).toBeGreaterThanOrEqual(4.5);
-              const mastheadAction = page.locator(".public-header-cta");
-              if (await mastheadAction.count()) {
-                expect((await contrast(mastheadAction)).rate, `${path}: ${theme} masthead action contrast`).toBeGreaterThanOrEqual(4.5);
-              }
-              await noViewportOverflow(page);
-            } finally {
-              await page.close();
+            expect((await page.goto(path, { waitUntil: "load" }))?.ok(), path).toBe(true);
+            const heading = page.getByRole("heading", { level: 1 }).first();
+            await expect(heading, `${path} at ${width}px`).toBeVisible();
+            await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+            await expect(page.locator("[data-hs-theme-toggle], .theme-toggle")).toHaveCount(0);
+            expect((await contrast(heading)).rate, `${path}: ${theme} heading contrast at ${width}px`).toBeGreaterThanOrEqual(4.5);
+            const mastheadAction = page.locator(".public-header-cta");
+            if (await mastheadAction.count()) {
+              expect((await contrast(mastheadAction)).rate, `${path}: ${theme} masthead action contrast`).toBeGreaterThanOrEqual(4.5);
             }
+            await noViewportOverflow(page);
+          } finally {
+            await context.close();
           }
-        } finally {
-          await context.close();
         }
       }
     });
