@@ -80,7 +80,11 @@ def test_source_scope_and_eligibility(staging_project):
     assert config.disabled_reason is None
     assert config.environment == Project.Environment.PRODUCTION
     assert config.limit == 1
-    assert config.keys == ((hashlib.sha256(raw.encode()).digest(), key.expires_at),)
+    # APIKey.issue produces random opaque delivery credentials, not passwords.
+    # Verify model authentication independently, then test the exact stored digest
+    # crossing the Django–Go boundary without changing the digest protocol.
+    assert key.matches(raw)
+    assert config.keys == ((bytes.fromhex(key.key_hash), key.expires_at),)
     assert config.key_scopes == {bytes.fromhex(key.key_hash): None}
     assert config.destinations == ((dest.id, dest.name),)
     assert read_configuration(uuid4()).disabled_reason
@@ -386,8 +390,9 @@ def test_sync_rolls_back_when_digest_belongs_to_another_project(staging_project,
     _, dsn = go_intake
     project = staging_project()
     seed = uuid4()
-    _, raw = APIKey.issue(project=project, name="Original")
-    digest = hashlib.sha256(raw.encode()).digest()
+    key, raw = APIKey.issue(project=project, name="Original")
+    assert key.matches(raw)
+    digest = bytes.fromhex(key.key_hash)
     with psycopg.connect(dsn) as target:
         target.execute("INSERT INTO hookstride_data.projects (id) VALUES (%s)", (seed,))
         target.execute(

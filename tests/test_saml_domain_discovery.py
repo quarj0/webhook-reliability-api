@@ -38,6 +38,11 @@ DISCOVER = "/control/v2/auth/saml/discover/"
         "公司。",
         "foo..com",
         "x.com:443",
+        "a" * 64 + ".example.com",
+        "a-" * 31 + "-.example.com",
+        "-" + "a" * 62 + ".example.com",
+        ("a" * 63 + ".") * 3 + "b" * 50 + ".com",
+        "a-" * 100 + ".com/",
     ],
 )
 def test_reject_unsafe_domains(value):
@@ -49,6 +54,11 @@ def test_canonicalization():
     assert normalized_domain("EXAMPLE.COM") == "example.com"
     assert normalized_domain("Bücher.de") == normalized_domain("xn--bcher-kva.de")
     assert normalized_domain("example.github.io") == "example.github.io"
+    hyphenated = ("a-" * 31 + "a") + ".example.com"
+    assert normalized_domain(hyphenated) == hyphenated
+    exact_proof_limit = ("a" * 63 + ".") * 3 + "b" * 41 + ".com"
+    assert len("_hookstride-sso." + exact_proof_limit) == 253
+    assert normalized_domain(exact_proof_limit) == exact_proof_limit
 
 
 def test_dns_only_exact_txt(monkeypatch):
