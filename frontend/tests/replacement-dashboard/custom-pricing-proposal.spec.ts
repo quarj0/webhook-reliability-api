@@ -191,6 +191,10 @@ for (const theme of ["light", "dark"] as const) {
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2);
       await explorer.getByRole("button",{name:/Estimate Custom/}).focus();
       await expect(explorer.getByRole("button",{name:/Estimate Custom/})).toBeFocused();
+      if (width === 1366 || width === 320) {
+        await page.getByRole("region",{name:"Pricing plans"}).screenshot({path:`test-results/public-source-design/custom-public-${theme}-${width}-plans.png`,animations:"disabled"});
+        await explorer.screenshot({path:`test-results/public-source-design/custom-public-${theme}-${width}-estimator.png`,animations:"disabled"});
+      }
     }
   });
 }
@@ -223,6 +227,9 @@ for (const width of [1366, 390]) {
     await expect(explorer.getByRole("button",{name:/checkout|purchase|pay now|subscribe/i})).toHaveCount(0);
     await noHorizontalOverflow(page,card);
     await noHorizontalOverflow(page,explorer);
+    await page.locator('[aria-label="Billing plans"]').screenshot({path:`test-results/public-source-design/custom-dashboard-${width}-plans.png`,animations:"disabled"});
+    await explorer.getByRole("button",{name:"Load Custom example"}).click();
+    await explorer.screenshot({path:`test-results/public-source-design/custom-dashboard-${width}-estimator.png`,animations:"disabled"});
     expect(requests.slice(before).filter(path=>/\/api\/.*(?:billing|checkout|quote|payment)/i.test(path))).toEqual([]);
   });
 }

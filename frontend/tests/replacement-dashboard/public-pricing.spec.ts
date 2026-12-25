@@ -52,11 +52,14 @@ test("source tier matrix and estimator use the same published USD list amounts",
   const main=page.getByRole("main");
   await expect(main.getByText(/Published estimates: 50,000 free events/)).toContainText("Your workspace confirms current prices and allowances.");
   await expect(main.getByText(/published USD list rates/)).toBeVisible();
-  await expect(main.getByText("$0.00",{exact:true})).toBeVisible();
-  await expect(main.getByText("$2.99",{exact:true})).toBeVisible();
-  await expect(main.getByText("$16.99",{exact:true})).toBeVisible();
-  await expect(main.getByText("25,000 prepaid events",{exact:true})).toBeVisible();
-  await expect(main.getByText("250,000 events / 30 days",{exact:true})).toBeVisible();
+  // Candidate amounts are deliberately separate from the current published tier matrix.
+  const currentPlans = main.getByRole("region", {name:"Pricing plans"});
+  await expect(currentPlans.getByText("$0.00",{exact:true})).toBeVisible();
+  await expect(currentPlans.getByText("$2.99",{exact:true})).toBeVisible();
+  await expect(currentPlans.getByText("$16.99",{exact:true})).toBeVisible();
+  await expect(currentPlans.getByText("25,000 prepaid events",{exact:true})).toBeVisible();
+  await expect(currentPlans.getByText("250,000 events / 30 days",{exact:true})).toBeVisible();
   await expect(main.getByText("15 × 25k event credits")).toBeVisible();
+  await expect(main.getByTestId("candidate-pricing-explorer")).toContainText("Non-payable proposal");
   expect(catalogRequests).toBe(0);
 });
