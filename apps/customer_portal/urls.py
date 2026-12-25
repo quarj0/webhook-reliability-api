@@ -1,8 +1,23 @@
 from django.urls import path
 
-from . import views
+from . import logo_views, views
 
 urlpatterns = [
+    path(
+        "projects/<uuid:project_id>/portal/logo/",
+        logo_views.MerchantLogoView.as_view(),
+        name="control-portal-logo",
+    ),
+    path(
+        "projects/<uuid:project_id>/portal/logo/<uuid:revision>/",
+        logo_views.MerchantLogoVersionView.as_view(),
+        name="control-portal-logo-version",
+    ),
+    path(
+        "portal/logo/<uuid:revision>/",
+        logo_views.PortalLogoVersionView.as_view(),
+        name="portal-logo-version",
+    ),
     path(
         "projects/<uuid:project_id>/portal/config/",
         views.ConfigView.as_view(),

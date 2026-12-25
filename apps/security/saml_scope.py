@@ -53,6 +53,8 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-incoming-source-secret",
         "control-incoming-sources",
         "control-portal-config",
+        "control-portal-logo",
+        "control-portal-logo-version",
         "control-portal-bindings",
         "control-portal-binding",
         "control-portal-sessions",
