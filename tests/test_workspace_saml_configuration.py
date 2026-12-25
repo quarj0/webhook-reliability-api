@@ -444,3 +444,61 @@ def test_public_saml_start_fails_closed_on_busy_workspace(owner, settings):
     with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
         Account.objects.select_for_update().get(pk=account.pk)
         assert pool.submit(start).result(timeout=5) == 400
+
+@pytest.mark.parametrize("provider,plan,expected", [
+    ("direct", "team", 200), ("manual", "team", 200),
+    ("direct", "flex", 403), ("direct", "free", 403),
+    ("rapidapi", "team", 403),
+])
+def test_automatic_standard_paid_saml_entitlement(owner, certificate, provider, plan, expected):
+    from apps.billing.models import WorkspaceEnterpriseContract
+    from apps.controlplane.models import ProjectSubscription
+    from apps.webhooks.models import Project
+
+    _, account, client, _ = owner
+    project = Project.objects.create(account=account, name="Paid project", slug="paid")
+    subscription = ProjectSubscription.objects.create(
+        project=project, provider=provider, plan_code=plan, status="active",
+        current_period_end=timezone.now() + timedelta(days=30),
+    )
+    assert client.get(route(account), secure=True).status_code == expected
+    response = client.put(route(account), payload(certificate), format="json", secure=True)
+    assert response.status_code == expected, response.content
+    if expected == 200:
+        config = WorkspaceSAMLConfiguration.objects.get(account=account)
+        assert config.team_subscription_id == subscription.pk and config.team_subscription_epoch
+        assert not config.enterprise_contract_id
+    else:
+        assert not WorkspaceSAMLConfiguration.objects.filter(account=account).exists()
+    assert not WorkspaceEnterpriseContract.objects.filter(workspace=account).exists()
+
+
+def test_paid_subscription_from_another_workspace_does_not_authorize_saml(owner, certificate):
+    from apps.controlplane.models import ProjectSubscription
+    from apps.webhooks.models import Project
+
+    user, account, client, _ = owner
+    other = Account.objects.create(name="Other paid workspace", slug="foreign-paid")
+    AccountMembership.objects.create(account=other, user=user, role=AccountMembership.Role.OWNER)
+    project = Project.objects.create(account=other, name="Paid project", slug="paid")
+    subscription = ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="team", status="active",
+        current_period_end=timezone.now() + timedelta(days=30),
+    )
+    assert (
+        client.put(route(other), payload(certificate), format="json", secure=True).status_code
+        == 200
+    )
+    assert client.get(route(account), secure=True).status_code == 403
+    assert (
+        client.put(route(account), payload(certificate), format="json", secure=True).status_code
+        == 403
+    )
+    foreign = WorkspaceSAMLConfiguration.objects.get(account=other)
+    # Corrupted internal reference cannot grant a formerly free workspace.
+    from apps.security.saml_entitlement import saml_contract
+    poisoned = WorkspaceSAMLConfiguration.objects.create(
+        account=account, team_subscription_id=subscription.pk,
+        team_subscription_epoch=foreign.team_subscription_epoch,
+    )
+    assert saml_contract(poisoned) is None
