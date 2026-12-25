@@ -135,6 +135,20 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
     customer = customer_session(user)
     stranger = customer_session(other)
 
+    settings.SUPPORT_AI_API_KEY = "isolated-fixture"
+    # Start from an actual enterprise pricing conversation, then hand it over.
+    quote = post(client, CHAT, {
+        "message": "Can I get 1 million credits and what's the charge?",
+        "project_id": str(project.pk),
+    }, customer)
+    assert quote.status_code == 200
+    frames = b"".join(quote.streaming_content).decode().strip().split("\n\n")
+    assert "$62.00" in frames[1] or "$62.00" in "".join(frames)
+    token = next(json.loads(frame.split("\ndata: ", 1)[1])["conversation"]
+                 for frame in frames if frame.startswith("event: start\n"))
+    payload["conversation"] = token
+    payload["message"] = "I need someone to ask"
+
     assert post(client, CHAT, payload, {}).status_code == 403
     assert post(
         client, CHAT, {**payload, "project_id": str(denied_project.pk)}, customer

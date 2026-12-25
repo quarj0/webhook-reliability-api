@@ -101,6 +101,22 @@ def _asks_about_event_metering(value):
 def usage_policy_answer(question, previous_user_question=""):
     """Ground event-metering questions and short follow-ups in the public policy."""
     text = question.casefold().strip()
+    if re.search(
+        r"\b(?:credit(?:s)? exhaust(?:ion|ed)|credits? run out|out of credits?|"
+        r"held_for_credits|expired_for_credits|credit hold|held receipt)\b", text,
+    ):
+        return (
+            "Funded deliveries keep running when credits run out. Eligible v2 "
+            "submissions can receive HTTP 202 with **held_for_credits** and "
+            "an expiry up to 24 hours under the negotiated hold contract. "
+            "202 is not funded delivery. Replenishment before expiry funds the "
+            "original event once; an expired hold is not sent or charged. "
+            "If new intake or a hold cannot be accepted, v2 returns a retryable "
+            "rejection such as HTTP 429 (full capacity/quota; respect Retry-After) "
+            "or 503 (temporarily busy). Legacy HTTP 402 is separate. "
+            "Reuse the original idempotency key when retrying an uncertain submission. "
+            "[Billing and Refund Policy](https://hookstride.com/billing-policy)."
+        )
     direct = _asks_about_event_metering(text)
     followup = (
         _asks_about_event_metering(previous_user_question)
@@ -143,19 +159,35 @@ def requests_human_support(question):
     if "\n" in question or "\r" in question:
         return False
     text = " ".join(question.casefold().strip().rstrip("?.!").split())
-    return _HUMAN_REQUEST.fullmatch(text) is not None or re.fullmatch(
-        r"(?:please )?(?:open|create|file) (?:a )?(?:support ticket|support request)(?: please)?",
-        text,
-    ) is not None
+    return (
+        _HUMAN_REQUEST.fullmatch(text) is not None
+        or re.fullmatch(
+            r"(?:i )?(?:need|want|would like) (?:someone|a person) "
+            r"(?:to ask|to speak to|to talk to|to ask about this)(?: please)?", text,
+        ) is not None
+        or re.fullmatch(
+            r"(?:please )?(?:open|create|file|submit) (?:a |the )?"
+            r"(?:support ticket|support request)(?: now| please)?", text,
+        ) is not None
+    )
 
 
 def canned_answer(question):
     if requests_human_support(question):
         return (
-            "Use the support contact form to reach a person. "
-            "This chat has not created a support ticket."
+            "Use the [support contact form](https://hookstride.com/support#send-message) "
+            "to reach a person, or request a human in the verified support widget. "
+            "A ticket is created only when the request is confirmed by the support queue."
         )
     text = question.casefold().strip().rstrip("?! .")
+    if re.fullmatch(
+        r"(?:please )?(?:submit|send|file|open|create) (?:the |this )?request(?: now)?", text,
+    ):
+        return (
+            "I haven’t submitted a new ticket. To request a person, say "
+            "**Talk to a person** or use the "
+            "[support contact form](https://hookstride.com/support#send-message)."
+        )
     if (
         re.search(r"\bproject[- ]?(?:id|uuid|identifier)\b|"
                   r"\b(?:id|uuid)\s+(?:for|of)\s+(?:my\s+)?project\b|"

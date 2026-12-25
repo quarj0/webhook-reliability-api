@@ -430,8 +430,8 @@ def verified_reply(question, previous_user_question, project, user=None):
             return missing
         return (
             "Open Project assistance to choose the permitted action and review its exact effect. "
-            "Nothing changes until you confirm. Test events and replay each use one event unit; "
-            "keys and billing remain read-only.", "project_actions",
+            "Nothing changes until you confirm. Live test events and manual replay follow "
+            "normal admission metering; keys and billing remain read-only.", "project_actions",
         )
 
     if re.fullmatch(
@@ -446,7 +446,8 @@ def verified_reply(question, previous_user_question, project, user=None):
         r"(?:can|could|would) someone (?:look into|check|investigate) (?:this|it)|"
         r"(?:this|that) (?:isn\x27t|is not) helping)\b", text,
     ):
-        return ("Choose Contact a person to send a message to the support team.", "ticket")
+        return ("I can connect you with the support team. Confirm the ticket offer or "
+                "say **Submit the request now**.", "ticket")
 
     if re.search(
         r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,
@@ -455,9 +456,10 @@ def verified_reply(question, previous_user_question, project, user=None):
         r"get|start|how)\b", text,
     ):
         return (
-            "I can help you submit a refund or payment dispute ticket for "
-            "human review. Review the details before sending. I cannot issue "
-            "refunds or change billing from this chat.",
+            "I can help you submit a refund or payment dispute ticket for human review. "
+            "Use the ticket form to describe the dispute, or say "
+            "**Submit the request now** to open a conversation with support. "
+            "I cannot issue refunds or change billing from chat.",
             "ticket",
         )
 

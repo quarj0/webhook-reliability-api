@@ -69,6 +69,7 @@ from .policy import (
     is_safe_answer,
     normalize,
 )
+from .release_pricing import release_price_answer
 from .tasks import enqueue_notifications, new_notification, reply_notification_body
 
 logger = logging.getLogger(__name__)
@@ -606,15 +607,21 @@ class SupportChatView(APIView):
             conv.messages.filter(role=SupportMessage.Role.ASSISTANT)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
         )
+        price_answer = (
+            release_price_answer(question, earlier_user)
+            if not blocked and not summary_mode and not explicit_human else None
+        )
         policy_answer = (
             usage_policy_answer(question, earlier_user)
-            if not blocked and not summary_mode else None
+            if not blocked and not summary_mode and not price_answer else None
         )
         from apps.support.billing_context import verified_read_reply
         billing_read = (
             verified_read_reply(diagnostic_intent_text(question), project, request.user)
-            if not blocked and not summary_mode and not followup and request.user.is_authenticated
-            else None
+            if (
+                not blocked and not summary_mode and not followup and not price_answer
+                and request.user.is_authenticated
+            ) else None
         )
         intent = billing_read or (
             verified_identifier_reply(
@@ -623,7 +630,8 @@ class SupportChatView(APIView):
             or verified_reply(
                 diagnostic_intent_text(question), earlier_user, project, user=request.user
             )
-            if not blocked and not policy_answer and not summary_mode and not followup else None
+            if not blocked and not policy_answer and not price_answer and not summary_mode
+            and not followup else None
         )
         if explicit_human:
             # Keep unauthenticated/legacy prompts deterministic and read-only.
@@ -634,13 +642,17 @@ class SupportChatView(APIView):
         else:
             friendly = (
                 None if blocked or intent or summary_mode
-                else policy_answer or (None if followup else canned_answer(question))
+                else price_answer or policy_answer or (
+                    None if followup else canned_answer(question)
+                )
             )
         safe_diagnostics = (
             not blocked and not intent and not summary_mode
             and is_diagnostics_question(question)
         )
         source_list = (
+            [{"title": "Pricing", "url": "/pricing", "excerpt": ""}]
+            if price_answer else
             [{"title": "Billing and Refund Policy",
               "url": "/billing-policy", "excerpt": ""}]
             if policy_answer else
