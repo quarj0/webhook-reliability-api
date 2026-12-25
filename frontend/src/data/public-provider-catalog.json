@@ -1,0 +1,818 @@
+[
+  {
+    "slug": "adyen",
+    "display_name": "Adyen",
+    "category": "payments",
+    "scheme": "adyen_header",
+    "signature_header": "hmacsignature",
+    "verified": true
+  },
+  {
+    "slug": "airtable",
+    "display_name": "Airtable",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "X-Airtable-Content-MAC",
+    "verified": true
+  },
+  {
+    "slug": "alchemy",
+    "display_name": "Alchemy",
+    "category": "platform",
+    "scheme": "hmac_body",
+    "signature_header": "X-Alchemy-Signature",
+    "verified": true
+  },
+  {
+    "slug": "asana",
+    "display_name": "Asana",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "X-Hook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "attio",
+    "display_name": "Attio",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "Attio-Signature",
+    "verified": true
+  },
+  {
+    "slug": "auth0",
+    "display_name": "Auth0 Log Streams",
+    "category": "identity",
+    "scheme": "shared_secret_header",
+    "signature_header": "Authorization",
+    "verified": true
+  },
+  {
+    "slug": "bigcommerce",
+    "display_name": "BigCommerce",
+    "category": "commerce",
+    "scheme": "standard_webhooks",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "bitbucket",
+    "display_name": "Bitbucket Cloud",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "X-Hub-Signature",
+    "verified": true
+  },
+  {
+    "slug": "braintree",
+    "display_name": "Braintree",
+    "category": "payments",
+    "scheme": "braintree_form",
+    "signature_header": "body.bt_signature",
+    "verified": false
+  },
+  {
+    "slug": "buildkite",
+    "display_name": "Buildkite",
+    "category": "developer",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "X-Buildkite-Signature",
+    "verified": true
+  },
+  {
+    "slug": "cal_com",
+    "display_name": "Cal.com",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "X-Cal-Signature-256",
+    "verified": true
+  },
+  {
+    "slug": "calendly",
+    "display_name": "Calendly",
+    "category": "productivity",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "Calendly-Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "chargebee",
+    "display_name": "Chargebee",
+    "category": "payments",
+    "scheme": "shared_secret_header",
+    "signature_header": "Authorization",
+    "verified": true
+  },
+  {
+    "slug": "checkout",
+    "display_name": "Checkout.com",
+    "category": "payments",
+    "scheme": "hmac_body",
+    "signature_header": "Cko-Signature",
+    "verified": true
+  },
+  {
+    "slug": "circleci",
+    "display_name": "CircleCI",
+    "category": "developer",
+    "scheme": "versioned_list_hmac",
+    "signature_header": "Circleci-Signature",
+    "verified": true
+  },
+  {
+    "slug": "clerk",
+    "display_name": "Clerk",
+    "category": "identity",
+    "scheme": "standard_webhooks",
+    "signature_header": "Svix-Signature",
+    "verified": true
+  },
+  {
+    "slug": "clickup",
+    "display_name": "ClickUp",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "X-Signature",
+    "verified": true
+  },
+  {
+    "slug": "cloudflare",
+    "display_name": "Cloudflare Notifications",
+    "category": "developer",
+    "scheme": "shared_secret_header",
+    "signature_header": "cf-webhook-auth",
+    "verified": true
+  },
+  {
+    "slug": "cloudinary",
+    "display_name": "Cloudinary",
+    "category": "platform",
+    "scheme": "cloudinary_signature",
+    "signature_header": "X-Cld-Signature",
+    "verified": true
+  },
+  {
+    "slug": "coinbase_commerce",
+    "display_name": "Coinbase Commerce",
+    "category": "payments",
+    "scheme": "hmac_body",
+    "signature_header": "X-CC-Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "contentful",
+    "display_name": "Contentful",
+    "category": "productivity",
+    "scheme": "shared_secret_header",
+    "signature_header": "X-Contentful-Webhook-Secret",
+    "verified": true
+  },
+  {
+    "slug": "custom",
+    "display_name": "Custom HMAC SHA-256",
+    "category": "custom",
+    "scheme": "hmac_body",
+    "signature_header": "X-Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "customer_io",
+    "display_name": "Customer.io",
+    "category": "messaging",
+    "scheme": "hmac_prefixed_ts",
+    "signature_header": "X-CIO-Signature",
+    "verified": true
+  },
+  {
+    "slug": "datadog",
+    "display_name": "Datadog",
+    "category": "developer",
+    "scheme": "shared_secret_header",
+    "signature_header": "X-Webhook-Secret",
+    "verified": true
+  },
+  {
+    "slug": "digitalocean",
+    "display_name": "DigitalOcean",
+    "category": "developer",
+    "scheme": "shared_secret_header",
+    "signature_header": "Authorization",
+    "verified": true
+  },
+  {
+    "slug": "discord",
+    "display_name": "Discord Interactions",
+    "category": "messaging",
+    "scheme": "ed25519_timestamp",
+    "signature_header": "X-Signature-Ed25519",
+    "verified": true
+  },
+  {
+    "slug": "docusign",
+    "display_name": "DocuSign Connect",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "X-Docusign-Signature-1",
+    "verified": true
+  },
+  {
+    "slug": "dodo_payments",
+    "display_name": "Dodo Payments",
+    "category": "payments",
+    "scheme": "standard_webhooks",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "dropbox",
+    "display_name": "Dropbox",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "X-Dropbox-Signature",
+    "verified": true
+  },
+  {
+    "slug": "dropbox_sign",
+    "display_name": "Dropbox Sign",
+    "category": "productivity",
+    "scheme": "dropbox_sign_event_hash",
+    "signature_header": "body.event.event_hash",
+    "verified": true
+  },
+  {
+    "slug": "elevenlabs",
+    "display_name": "ElevenLabs",
+    "category": "platform",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "ElevenLabs-Signature",
+    "verified": true
+  },
+  {
+    "slug": "figma",
+    "display_name": "Figma",
+    "category": "productivity",
+    "scheme": "figma_passcode",
+    "signature_header": "body.passcode",
+    "verified": true
+  },
+  {
+    "slug": "flutterwave",
+    "display_name": "Flutterwave",
+    "category": "payments",
+    "scheme": "shared_secret_header",
+    "signature_header": "Verif-Hash",
+    "verified": true
+  },
+  {
+    "slug": "freshdesk",
+    "display_name": "Freshdesk",
+    "category": "messaging",
+    "scheme": "shared_secret_header",
+    "signature_header": "X-Freshdesk-Webhook-Secret",
+    "verified": true
+  },
+  {
+    "slug": "front",
+    "display_name": "Front",
+    "category": "messaging",
+    "scheme": "hmac_body",
+    "signature_header": "X-Front-Signature",
+    "verified": true
+  },
+  {
+    "slug": "gitbucket",
+    "display_name": "GitBucket",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "X-Hub-Signature-256",
+    "verified": true
+  },
+  {
+    "slug": "gitea",
+    "display_name": "Gitea",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "X-Gitea-Signature",
+    "verified": true
+  },
+  {
+    "slug": "github",
+    "display_name": "GitHub",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "X-Hub-Signature-256",
+    "verified": true
+  },
+  {
+    "slug": "gitlab",
+    "display_name": "GitLab",
+    "category": "developer",
+    "scheme": "shared_secret_header",
+    "signature_header": "X-Gitlab-Token",
+    "verified": true
+  },
+  {
+    "slug": "gocardless",
+    "display_name": "GoCardless",
+    "category": "payments",
+    "scheme": "hmac_body",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "grafana",
+    "display_name": "Grafana Alerting",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "X-Grafana-Alerting-Signature",
+    "verified": true
+  },
+  {
+    "slug": "helpscout",
+    "display_name": "Help Scout",
+    "category": "messaging",
+    "scheme": "hmac_body",
+    "signature_header": "X-HelpScout-Signature",
+    "verified": true
+  },
+  {
+    "slug": "heroku",
+    "display_name": "Heroku",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "Heroku-Webhook-Hmac-SHA256",
+    "verified": true
+  },
+  {
+    "slug": "hubspot",
+    "display_name": "HubSpot (v3)",
+    "category": "productivity",
+    "scheme": "hubspot_v3",
+    "signature_header": "X-HubSpot-Signature-v3",
+    "verified": true
+  },
+  {
+    "slug": "intercom",
+    "display_name": "Intercom",
+    "category": "messaging",
+    "scheme": "hmac_body",
+    "signature_header": "X-Hub-Signature",
+    "verified": true
+  },
+  {
+    "slug": "jira",
+    "display_name": "Atlassian Jira Cloud",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "X-Hub-Signature",
+    "verified": true
+  },
+  {
+    "slug": "klaviyo",
+    "display_name": "Klaviyo",
+    "category": "messaging",
+    "scheme": "hmac_body_suffix_ts",
+    "signature_header": "Klaviyo-Signature",
+    "verified": true
+  },
+  {
+    "slug": "launchdarkly",
+    "display_name": "LaunchDarkly",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "X-LD-Signature",
+    "verified": true
+  },
+  {
+    "slug": "lemon_squeezy",
+    "display_name": "Lemon Squeezy",
+    "category": "payments",
+    "scheme": "hmac_body",
+    "signature_header": "X-Signature",
+    "verified": true
+  },
+  {
+    "slug": "linear",
+    "display_name": "Linear",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "Linear-Signature",
+    "verified": true
+  },
+  {
+    "slug": "loops",
+    "display_name": "Loops",
+    "category": "messaging",
+    "scheme": "standard_webhooks",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "mailchimp",
+    "display_name": "Mailchimp",
+    "category": "messaging",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "X-Mailchimp-Signature",
+    "verified": true
+  },
+  {
+    "slug": "mailgun",
+    "display_name": "Mailgun",
+    "category": "messaging",
+    "scheme": "mailgun_body",
+    "signature_header": "body.signature.signature",
+    "verified": true
+  },
+  {
+    "slug": "medusa_cloud",
+    "display_name": "Medusa Cloud",
+    "category": "commerce",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "X-Medusa-Signature",
+    "verified": true
+  },
+  {
+    "slug": "mercadopago",
+    "display_name": "Mercado Pago",
+    "category": "payments",
+    "scheme": "mercadopago_manifest",
+    "signature_header": "x-signature",
+    "verified": true
+  },
+  {
+    "slug": "meta_graph",
+    "display_name": "Meta (Facebook / Instagram / Messenger)",
+    "category": "messaging",
+    "scheme": "hmac_body",
+    "signature_header": "X-Hub-Signature-256",
+    "verified": true
+  },
+  {
+    "slug": "mollie",
+    "display_name": "Mollie",
+    "category": "payments",
+    "scheme": "hmac_body",
+    "signature_header": "X-Mollie-Signature",
+    "verified": true
+  },
+  {
+    "slug": "monday",
+    "display_name": "monday.com",
+    "category": "productivity",
+    "scheme": "jwt_hs256",
+    "signature_header": "Authorization",
+    "verified": true
+  },
+  {
+    "slug": "mongodb_atlas",
+    "display_name": "MongoDB Atlas",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "X-MMS-Signature",
+    "verified": true
+  },
+  {
+    "slug": "monnify",
+    "display_name": "Monnify",
+    "category": "payments",
+    "scheme": "hmac_body",
+    "signature_header": "monnify-signature",
+    "verified": true
+  },
+  {
+    "slug": "mux",
+    "display_name": "Mux",
+    "category": "platform",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "Mux-Signature",
+    "verified": true
+  },
+  {
+    "slug": "netlify",
+    "display_name": "Netlify",
+    "category": "developer",
+    "scheme": "netlify_jws",
+    "signature_header": "X-Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "notion",
+    "display_name": "Notion",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "X-Notion-Signature",
+    "verified": true
+  },
+  {
+    "slug": "okta",
+    "display_name": "Okta Event Hooks",
+    "category": "identity",
+    "scheme": "shared_secret_header",
+    "signature_header": "Authorization",
+    "verified": true
+  },
+  {
+    "slug": "openai",
+    "display_name": "OpenAI",
+    "category": "platform",
+    "scheme": "standard_webhooks",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "paddle",
+    "display_name": "Paddle",
+    "category": "payments",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "Paddle-Signature",
+    "verified": true
+  },
+  {
+    "slug": "pagerduty",
+    "display_name": "PagerDuty v3",
+    "category": "developer",
+    "scheme": "versioned_list_hmac",
+    "signature_header": "X-PagerDuty-Signature",
+    "verified": true
+  },
+  {
+    "slug": "paypal",
+    "display_name": "PayPal",
+    "category": "payments",
+    "scheme": "paypal_rsa",
+    "signature_header": "PAYPAL-TRANSMISSION-SIG",
+    "verified": true
+  },
+  {
+    "slug": "paystack",
+    "display_name": "Paystack",
+    "category": "payments",
+    "scheme": "hmac_body",
+    "signature_header": "X-Paystack-Signature",
+    "verified": true
+  },
+  {
+    "slug": "persona",
+    "display_name": "Persona",
+    "category": "identity",
+    "scheme": "persona_signature",
+    "signature_header": "Persona-Signature",
+    "verified": true
+  },
+  {
+    "slug": "plain",
+    "display_name": "Plain",
+    "category": "messaging",
+    "scheme": "hmac_body",
+    "signature_header": "Plain-Request-Signature",
+    "verified": true
+  },
+  {
+    "slug": "polar",
+    "display_name": "Polar",
+    "category": "payments",
+    "scheme": "standard_webhooks",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "postmark",
+    "display_name": "Postmark",
+    "category": "messaging",
+    "scheme": "shared_secret_header",
+    "signature_header": "Authorization",
+    "verified": true
+  },
+  {
+    "slug": "razorpay",
+    "display_name": "Razorpay",
+    "category": "payments",
+    "scheme": "hmac_body",
+    "signature_header": "X-Razorpay-Signature",
+    "verified": true
+  },
+  {
+    "slug": "recurly",
+    "display_name": "Recurly",
+    "category": "payments",
+    "scheme": "recurly_signature",
+    "signature_header": "recurly-signature",
+    "verified": true
+  },
+  {
+    "slug": "render",
+    "display_name": "Render",
+    "category": "developer",
+    "scheme": "standard_webhooks",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "replicate",
+    "display_name": "Replicate",
+    "category": "platform",
+    "scheme": "standard_webhooks",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "resend",
+    "display_name": "Resend",
+    "category": "messaging",
+    "scheme": "standard_webhooks",
+    "signature_header": "Svix-Signature",
+    "verified": true
+  },
+  {
+    "slug": "salesforce",
+    "display_name": "Salesforce",
+    "category": "productivity",
+    "scheme": "shared_secret_header",
+    "signature_header": "Authorization",
+    "verified": true
+  },
+  {
+    "slug": "sanity",
+    "display_name": "Sanity",
+    "category": "developer",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "Sanity-Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "sendgrid",
+    "display_name": "Twilio SendGrid",
+    "category": "messaging",
+    "scheme": "sendgrid_ecdsa",
+    "signature_header": "X-Twilio-Email-Event-Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "sentry",
+    "display_name": "Sentry",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "Sentry-Hook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "shopify",
+    "display_name": "Shopify",
+    "category": "commerce",
+    "scheme": "hmac_body",
+    "signature_header": "X-Shopify-Hmac-Sha256",
+    "verified": true
+  },
+  {
+    "slug": "slack",
+    "display_name": "Slack",
+    "category": "messaging",
+    "scheme": "hmac_prefixed_ts",
+    "signature_header": "X-Slack-Signature",
+    "verified": true
+  },
+  {
+    "slug": "square",
+    "display_name": "Square",
+    "category": "payments",
+    "scheme": "hmac_url_body",
+    "signature_header": "X-Square-HmacSha256-Signature",
+    "verified": true
+  },
+  {
+    "slug": "standard_webhooks",
+    "display_name": "Standard Webhooks",
+    "category": "platform",
+    "scheme": "standard_webhooks",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "stripe",
+    "display_name": "Stripe",
+    "category": "payments",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "Stripe-Signature",
+    "verified": true
+  },
+  {
+    "slug": "sumsub",
+    "display_name": "Sumsub",
+    "category": "identity",
+    "scheme": "sumsub_digest",
+    "signature_header": "X-Payload-Digest",
+    "verified": true
+  },
+  {
+    "slug": "supabase",
+    "display_name": "Supabase",
+    "category": "developer",
+    "scheme": "standard_webhooks",
+    "signature_header": "Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "tailscale",
+    "display_name": "Tailscale",
+    "category": "developer",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "Tailscale-Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "telegram",
+    "display_name": "Telegram Bot API",
+    "category": "messaging",
+    "scheme": "shared_secret_header",
+    "signature_header": "X-Telegram-Bot-Api-Secret-Token",
+    "verified": true
+  },
+  {
+    "slug": "telnyx",
+    "display_name": "Telnyx",
+    "category": "messaging",
+    "scheme": "telnyx_ed25519",
+    "signature_header": "telnyx-signature-ed25519",
+    "verified": true
+  },
+  {
+    "slug": "trello",
+    "display_name": "Trello",
+    "category": "productivity",
+    "scheme": "hmac_body_url",
+    "signature_header": "X-Trello-Webhook",
+    "verified": true
+  },
+  {
+    "slug": "twilio",
+    "display_name": "Twilio",
+    "category": "messaging",
+    "scheme": "twilio_hmac",
+    "signature_header": "X-Twilio-Signature",
+    "verified": true
+  },
+  {
+    "slug": "typeform",
+    "display_name": "Typeform",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "Typeform-Signature",
+    "verified": true
+  },
+  {
+    "slug": "vercel",
+    "display_name": "Vercel",
+    "category": "developer",
+    "scheme": "hmac_body",
+    "signature_header": "X-Vercel-Signature",
+    "verified": true
+  },
+  {
+    "slug": "webflow",
+    "display_name": "Webflow",
+    "category": "productivity",
+    "scheme": "hmac_body",
+    "signature_header": "X-Webflow-Signature",
+    "verified": true
+  },
+  {
+    "slug": "whatsapp",
+    "display_name": "WhatsApp Business (Meta)",
+    "category": "messaging",
+    "scheme": "hmac_body",
+    "signature_header": "X-Hub-Signature-256",
+    "verified": true
+  },
+  {
+    "slug": "woocommerce",
+    "display_name": "WooCommerce",
+    "category": "commerce",
+    "scheme": "hmac_body",
+    "signature_header": "X-WC-Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "workos",
+    "display_name": "WorkOS",
+    "category": "identity",
+    "scheme": "kv_timestamp_hmac",
+    "signature_header": "WorkOS-Signature",
+    "verified": true
+  },
+  {
+    "slug": "zendesk",
+    "display_name": "Zendesk",
+    "category": "messaging",
+    "scheme": "hmac_concat_ts",
+    "signature_header": "X-Zendesk-Webhook-Signature",
+    "verified": true
+  },
+  {
+    "slug": "zoom",
+    "display_name": "Zoom",
+    "category": "messaging",
+    "scheme": "hmac_prefixed_ts",
+    "signature_header": "X-Zm-Signature",
+    "verified": true
+  }
+]

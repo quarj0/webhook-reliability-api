@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { fixedIntegrationSlugs } from "@/lib/public-integration-details";
+import { bundledPublicProviders } from "@/lib/provider-directory";
 import { acquisitionPaths } from "@/lib/acquisition";
 import { competitorComparisons } from "@/lib/competitor-comparisons";
 
@@ -15,6 +16,7 @@ const publicPaths = [
   "/how-it-works",
   "/support",
   "/integrations",
+  ...bundledPublicProviders.map(source => "/integrations/" + source.slug),
   ...fixedIntegrationSlugs.map(slug => "/integrations/" + slug),
   "/terms",
   "/privacy",

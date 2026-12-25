@@ -10,5 +10,5 @@ export const metadata: Metadata = publicMetadata(
 );
 
 export default function IntegrationsPage() {
-  return <PublicIntegrationDirectory paystackGuidance="Prefer the endpoint’s whsec_ signing secret for timestamped webhook verification. The legacy X-Paystack-Signature uses HMAC-SHA512 and requires a full-access sk_ API key; assess the credential risk before using that compatibility mode." />;
+  return <PublicIntegrationDirectory />;
 }
