@@ -297,7 +297,8 @@ class BillingCapacityQuoteTests(TestCase):
         self.assertFalse(entitlement.json()["enterprise_contract"]["approved"])
 
     def test_custom_included_retention_choices_and_signed_readback(self):
-        for days, expected in ((7, 10000), (8, 10000), (89, 10000), (90, 10000), (120, 10750), (360, 16750)):
+        cases = ((7, 10000), (8, 10000), (89, 10000), (90, 10000), (120, 10750), (360, 16750))
+        for days, expected in cases:
             with self.subTest(days=days):
                 reply = self.post(
                     {"plan": "custom", "event_units": 1_000_000, "retention_days": days},
