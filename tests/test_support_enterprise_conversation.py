@@ -373,6 +373,8 @@ def test_real_bucket_window_isolated_and_fail_closed():
                 bucket(owner, purpose=purpose, limit=1, window=10)
         with patch("django.core.cache.backends.locmem.time.time", return_value=1011):
             bucket(guest, purpose="chat", limit=1, window=10)
-        with patch.object(local, "add", side_effect=RuntimeError("fixture outage")):
-            with pytest.raises(SupportRateLimitUnavailable):
-                bucket(guest, purpose="chat", limit=1)
+        with (
+            patch.object(local, "add", side_effect=RuntimeError("fixture outage")),
+            pytest.raises(SupportRateLimitUnavailable),
+        ):
+            bucket(guest, purpose="chat", limit=1)
