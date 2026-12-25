@@ -20,6 +20,7 @@ from apps.billing.capacity_quote import (
 )
 from apps.billing.control_api import _owner
 from apps.billing.enterprise_contracts import active_enterprise_contract
+from apps.billing.paid_security import paid_security_entitlement
 from apps.billing.plan_policy import ENTERPRISE_CONTRACT_FEATURES, POLICY_VERSION
 from apps.billing.workspace_entitlements import workspace_project_allowance
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -116,12 +117,20 @@ class EnterpriseEntitlement(serializers.Serializer):
     custom_resource_limits = serializers.DictField(allow_null=True)
 
 
+class SecurityEntitlement(serializers.Serializer):
+    included = serializers.BooleanField()
+    standard_plan = serializers.ChoiceField(choices=("flex", "team"), allow_null=True)
+    standard_valid_until = serializers.DateTimeField(allow_null=True)
+    custom_contract = serializers.BooleanField()
+
+
 class CommercialEntitlementsReceipt(serializers.Serializer):
     schema_version = serializers.IntegerField()
     product_policy_version = serializers.IntegerField()
     resource_plan = serializers.ChoiceField(choices=PLAN_ORDER)
     workspace_projects = WorkspaceProjectEntitlement()
     enterprise_contract = EnterpriseEntitlement()
+    security_entitlements = serializers.DictField(child=SecurityEntitlement())
     proposed_security_features = serializers.ListField(
         child=serializers.ChoiceField(choices=sorted(ENTERPRISE_CONTRACT_FEATURES)),
     )
@@ -214,12 +223,22 @@ class CommercialEntitlementsView(CapacityView):
         now = timezone.now()
         agreement = active_enterprise_contract(project.account_id, now=now)
         allowance = workspace_project_allowance(project.account_id)
+        security = {}
+        for feature in sorted(ENTERPRISE_CONTRACT_FEATURES):
+            subscription = paid_security_entitlement(project.account_id, feature, now=now)
+            security[feature] = {
+                "included": subscription is not None or agreement is not None,
+                "standard_plan": subscription.plan_code if subscription else None,
+                "standard_valid_until": subscription.current_period_end if subscription else None,
+                "custom_contract": agreement is not None,
+            }
         return Response(
             {
                 "schema_version": SCHEMA_VERSION,
                 "product_policy_version": POLICY_VERSION,
                 "resource_plan": allowance.plan,
                 "proposed_security_features": proposed_security_features(allowance.plan),
+                "security_entitlements": security,
                 "workspace_projects": {"active": allowance.active, "limit": allowance.limit},
                 "enterprise_contract": {
                     "approved": agreement is not None,

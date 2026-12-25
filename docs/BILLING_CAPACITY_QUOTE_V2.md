@@ -48,8 +48,14 @@ cannot access these endpoints. Responses are private/no-store.
   commercial reference, entitlement overrides or runtime readiness are exposed.
   Future custom resource allocations cannot be inferred from the feature package.
   `proposed_security_features` is a separate advisory list for the current
-  standard resource plan, not authoritative credential eligibility. Existing
-  Enterprise contract information remains an actual approved contract read.
+  standard resource plan, not authoritative credential eligibility.
+  `security_entitlements` resolves actual, uninterrupted paid subscription
+  authority for mTLS or SAML and the independently approved Custom agreement.
+  It reports inclusion, active standard plan with deadline (null if undated),
+  and Custom contract eligibility, never identifiers or deployment readiness.
+  It does not issue credentials, activate runtime, or promise SLA terms.
+  This read depends on the paid security authority foundation and both feature
+  implementations must be independently accepted before any production rollout.
 
 ## Prospective pricing preview, not payment
 

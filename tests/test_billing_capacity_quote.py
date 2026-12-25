@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from apps.billing.capacity_quote import capacity_catalog, capacity_selection, catalog_revision
 from apps.billing.models import WorkspaceEnterpriseContract
 from apps.controlplane.base import _issue_control_token
-from apps.controlplane.models import AccountMembership, BillingRecord, UserMFA
+from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription, UserMFA
 from apps.controlplane.passwordless import verified_user
 from apps.ingress import models as testing_models
 from apps.security.mfa import _encrypt
@@ -130,6 +130,47 @@ class BillingCapacityQuoteTests(TestCase):
             "resources": {"retention_days": 90}, "enterprise_features": ["mtls"]
         }).json()
         self.assertEqual(security_with_capacity["standard_fit"], "team")
+        self.assertEqual(BillingRecord.objects.count(), 0)
+
+    def test_commercial_read_uses_actual_paid_authority_separately_from_proposal(self):
+        path = _path(self.project, "commercial-entitlements/")
+        def get():
+            return self.client.get(path, secure=True).json()["security_entitlements"]
+        self.assertFalse(get()["mtls"]["included"])
+        self.assertFalse(get()["saml_sso"]["included"])
+        sub, _ = ProjectSubscription.objects.update_or_create(
+            project=self.project,
+            defaults={
+                "provider": ProjectSubscription.Provider.DIRECT,
+                "status": ProjectSubscription.Status.ACTIVE,
+                "plan_code": "flex",
+                "current_period_end": None,
+            },
+        )
+        self.assertEqual(get()["mtls"]["standard_plan"], "flex")
+        self.assertFalse(get()["saml_sso"]["included"])
+        expiry = timezone.now() + timedelta(days=30)
+        ProjectSubscription.objects.filter(pk=sub.pk).update(
+            plan_code="team", current_period_end=expiry,
+        )
+        team = get()
+        self.assertEqual(team["mtls"]["standard_plan"], "team")
+        self.assertEqual(team["saml_sso"]["standard_plan"], "team")
+        self.assertTrue(team["saml_sso"]["standard_valid_until"])
+        ProjectSubscription.objects.filter(pk=sub.pk).update(
+            current_period_end=timezone.now() - timedelta(seconds=1),
+        )
+        self.assertFalse(get()["mtls"]["included"])
+        self.assertFalse(get()["saml_sso"]["included"])
+        agreement = enterprise_contract(self.project.account)
+        custom = get()
+        self.assertTrue(custom["mtls"]["custom_contract"])
+        self.assertTrue(custom["saml_sso"]["custom_contract"])
+        self.assertIsNone(custom["saml_sso"]["standard_plan"])
+        agreement.status = WorkspaceEnterpriseContract.Status.REVOKED
+        agreement.save(update_fields=["status"])
+        self.assertFalse(get()["mtls"]["included"])
+        self.assertFalse(get()["saml_sso"]["included"])
         self.assertEqual(BillingRecord.objects.count(), 0)
 
     def test_package_features_and_contracts_do_not_sell_or_auto_grant_resources(self):
