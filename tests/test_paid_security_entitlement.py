@@ -112,3 +112,58 @@ def test_project_workspace_scope_transitions_rotate_and_unbounded_team_denied():
         current_period_end=now + timedelta(days=30),
     )
     assert bound().security_entitlement_epoch != account_epoch
+
+
+@pytest.mark.django_db(transaction=True)
+def test_blocked_renewal_crossing_paid_expiry_rotates_epoch_on_postgres():
+    """A statement started before expiry might only update after its row lock releases."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+
+    from django.db import close_old_connections, connection, connections, transaction
+
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires PostgreSQL concurrent row-lock semantics.")
+    account = Account.objects.create(name="Renewal race", slug="paid-security-renewal-race")
+    deadline = timezone.now() + timedelta(seconds=5)
+    subscription = paid(account, deadline=deadline)
+    initial = paid_security_entitlement(account.pk, "saml_sso").security_entitlement_epoch
+    backend_pid = Queue()
+
+    def renew():
+        close_old_connections()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                backend_pid.put(cursor.fetchone()[0])
+            return ProjectSubscription.objects.filter(pk=subscription.pk).update(
+                current_period_end=deadline + timedelta(days=30),
+            )
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            ProjectSubscription.objects.select_for_update().get(pk=subscription.pk)
+            future = pool.submit(renew)
+            pid = backend_pid.get(timeout=3)
+            # Prove the contender really started its update before the old
+            # deadline and is waiting on this exact lock.
+            stop_wait_at = time.monotonic() + 3
+            with connection.cursor() as cursor:
+                while time.monotonic() < stop_wait_at:
+                    cursor.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (pid,))
+                    if cursor.fetchone()[0]:
+                        break
+                    time.sleep(0.03)
+                else:
+                    pytest.fail("Renewal did not block on the subscription row.")
+            assert timezone.now() < deadline
+            assert not future.done()
+            time.sleep(max(0, (deadline - timezone.now()).total_seconds()) + 0.05)
+        # Release the lock only after paid access actually lapsed.
+        assert future.result(timeout=10) == 1
+    renewed = paid_security_entitlement(account.pk, "saml_sso")
+    assert renewed is not None
+    assert renewed.security_entitlement_epoch != initial
