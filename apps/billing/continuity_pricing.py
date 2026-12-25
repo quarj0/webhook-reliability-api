@@ -6,7 +6,7 @@ Use integer cents and exact rational rates, never binary floats.
 
 from fractions import Fraction
 
-CATALOG_VERSION = "continuity-draft-6"
+CATALOG_VERSION = "continuity-draft-7"
 FREE_UNITS = 50_000
 TEAM_BASE_CENTS = 3_500
 TEAM_INCLUDED_UNITS = 250_000
@@ -47,6 +47,7 @@ CUSTOM_MAX_PROJECTS = 50
 CUSTOM_MIN_RETENTION_DAYS = 7
 CUSTOM_MAX_RETENTION_DAYS = 360
 CUSTOM_MAX_THROUGHPUT = 200
+PROPOSED_FLEX_HOSTNAME_ADDON_ANNUAL_CENTS = 500
 PLAN_DEFAULTS = (
     ("free", 0, FREE_UNITS, 1, 7),
     ("flex", FLEX_PACKAGES[0][1], FLEX_PACKAGES[0][0], 3, 30),
@@ -171,6 +172,12 @@ def candidate_catalog() -> dict:
                 "circuit_protection": True,
             }
             for name, cents, units, projects, retention in PLAN_DEFAULTS
+        },
+        "proposed_flex_portal_hostname_addon": {
+            "annual_cents": PROPOSED_FLEX_HOSTNAME_ADDON_ANNUAL_CENTS,
+            "hostnames": 1,
+            "billing_period": "annual",
+            "payment_available": False,
         },
         "flex_packages": [
             {"event_units": units, "amount_cents": cents}

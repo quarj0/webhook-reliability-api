@@ -26,7 +26,7 @@ cannot access these endpoints. Responses are private/no-store.
   standard fit in Free → Flex → Team policy order, and whether separate
   commercial review is required. A fit is not a purchase recommendation or
   a guarantee of capacity/runtime. The legacy `enterprise_features` input now
-  requests security features from the approved draft-6 packaging: mTLS fits
+  requests security features from the approved draft-7 packaging: mTLS fits
   Flex/Team; SAML SSO fits Team. `lowest_standard_resource_fit` ignores feature
   requirements; `standard_fit` requires both resource and feature fit. The
   catalog revision binds the proposed feature matrix. No preview grants access. This existing resource-fit route deliberately does not quote throughput,
@@ -108,4 +108,4 @@ explicit failure handling; no API here claims or executes them.
 Test and approve real provider sandbox and production capacity separately.
 Do not publish tentative #893 costs as binding/available offers or treat this proof as payment authority.
 
-The draft-6 pricing catalog also describes logo entitlement for all paid plans, one included customer-owned portal hostname for Team/Custom, and a proposed Flex hosting add-on. These are not active hostname permits, and neither domain registration nor any add-on price or payment authority is quoted here.
+The draft-7 pricing catalog also describes logo entitlement for all paid plans, one included customer-owned portal hostname for Team/Custom, and a proposed $5/year Flex hosting add-on. These are not active hostname permits. This API does not quote domain registration or provide add-on payment authority.

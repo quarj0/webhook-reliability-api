@@ -20,3 +20,5 @@
 - Candidate `continuity-draft-5` preserves all prices, credit and capacity arithmetic from draft-3 and updates proposed packaging: mTLS Flex/Team/Custom; SAML SSO Team/Custom; MFA/Google sign-in all plans; white-label portal all paid plans; priority support Custom. Contractual SLA is planned internally, deliberately not included in the advertised catalog until production evidence supports an approved commitment. This is advisory packaging, not a live grant, payment authorization, or uptime guarantee.
 
 - Candidate `continuity-draft-6` adds the approved proposed white-label packaging without changing prices: logo, brand name and accent on Flex/Team/Custom; one verified customer-owned portal subdomain included on Team/Custom; Flex optional recurring hostname-hosting add-on, price and payment terms unapproved. Free stays Hookstride-branded. No actual Cloudflare provisioning, payable add-on, public claim or SLA activation.
+
+- Candidate `continuity-draft-7` records the proposed $5/year Flex custom-portal-hostname add-on for one customer-owned hostname. It is advisory and cannot be used for checkout, automatic charging or runtime provisioning.
