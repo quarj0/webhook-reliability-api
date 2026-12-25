@@ -635,6 +635,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
     if (handoffFlight.current || liveScope.current !== requestScope) return;
     const offer = newOffer ?? activeAutoHandoff?.offer;
     let requestId = attemptId;
+    let freshPublicAttempt = false;
     if (dashboardAccountId !== undefined) {
       const saved = readAccountHandoff(dashboardAccountId);
       const bound = saved ?? {id:attemptId, conversation:conversation || undefined, topic:offer?.topic === "other" ? undefined : offer?.topic};
@@ -649,6 +650,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
       handoffRequest.current = {...bound, scope:requestScope};
     } else {
       const saved = readPublicHandoff(requestScope, projectId);
+      freshPublicAttempt = saved === null;
       const eventId = projectId && offer?.context.eventId && handoffTicketId.test(offer.context.eventId)
         ? offer.context.eventId : undefined;
       const bound = saved ?? { id: requestId, conversation: conversation || undefined, projectId,
@@ -679,6 +681,13 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
       });
       if (liveScope.current !== requestScope) return;
       if (response.status === 401) {
+        // A fresh guest request rejected at the BFF before forwarding cannot
+        // have created a ticket. Do not bind a later verified identity to its
+        // guest conversation. Preserve truly uncertain earlier submissions.
+        if (freshPublicAttempt &&
+            response.headers.get("x-hookstride-handoff-rejected") === "authentication") {
+          clearPublicHandoff(requestScope, requestContext.projectId, requestId);
+        }
         setAutoHandoff({ scope: requestScope, requestId, stage: "verify", offer });
         return;
       }

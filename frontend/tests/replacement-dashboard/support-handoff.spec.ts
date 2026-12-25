@@ -320,3 +320,62 @@ test("public pricing and release support quote contract agree on reviewed vector
   }).totalUsd).toBe(212.5);
   expect(PAYLOAD_CREDIT_BANDS.map(band => band.credits)).toEqual([1, 2, 3, 4]);
 });
+
+
+test("definitive guest rejection cannot poison handoff after sign-in", async ({ page }) => {
+  const attempts: Record<string, unknown>[] = [];
+  let authenticated = false;
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (url.pathname === "/api/support/ai" && route.request().method() === "POST") {
+      const data = route.request().postDataJSON() as Record<string, unknown>;
+      if (data.handoff_request_id) {
+        attempts.push(data);
+        if (!authenticated) return route.fulfill({ status: 401, json: {},
+          headers: { "X-Hookstride-Handoff-Rejected": "authentication" } });
+        expect(data).not.toHaveProperty("conversation");
+        const action = {kind: "human_handoff", status: "open", assigned: false,
+          ticket_id: "8f03990f-4663-4b67-af48-5ae3ade35290", reference: "HS-AABBCCDDEEFF"};
+        return route.fulfill({ contentType: "text/event-stream",
+          body: "event: start\ndata: {\"conversation\":\"verified-chat\"}\n\nevent: action\ndata: " +
+            JSON.stringify(action) + "\n\n" });
+      }
+      return route.fulfill({contentType: "text/event-stream",
+        body: 'event: start\ndata: {"conversation":"guest-chat"}\n\nevent: delta\ndata: {"text":"Pricing information."}\n\nevent: done\ndata: {"id":"guest-answer"}\n\n'});
+    }
+    if (url.pathname === "/api/support/human" && authenticated) {
+      if (url.searchParams.has("ticket")) return route.fulfill({ json: {
+        id: "8f03990f-4663-4b67-af48-5ae3ade35290", reference: "HS-AABBCCDDEEFF",
+        subject: "Human support request", description: "Support fixture",
+        updated_at: "2026-12-21T10:00:00Z", status: "open",
+        assigned: false, unread: false, email_required: false,
+        messages: [], transcript: [], next_page: null, satisfaction: null,
+      } });
+      return route.fulfill({ json: { inbox_version: 1, accepts_inbox_tickets: true, unread_count: 0 } });
+    }
+    if (url.pathname.startsWith("/api/support")) return route.fulfill({ status: authenticated ? 404 : 401, json: {} });
+    return route.continue();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  const question = dialog.getByLabel("Your support question");
+  await question.fill("What are the plans?");
+  await dialog.getByRole("button", { name: "Send question" }).click();
+  await expect(dialog.getByText("Pricing information.")).toBeVisible();
+  await question.fill("I need someone to ask");
+  await dialog.getByRole("button", { name: "Send question" }).click();
+  await expect(dialog.getByRole("link", { name: /sign in to verify/i })).toBeVisible();
+  expect(attempts[0]).toMatchObject({conversation: "guest-chat"});
+  expect(await page.evaluate(() => Object.keys(sessionStorage).some(k => k.includes("pending-public-handoff")))).toBe(false);
+  authenticated = true;
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(dialog.getByText(/How can I help you today/)).toBeVisible();
+  await dialog.getByLabel("Your support question").fill("Talk to a person");
+  await dialog.getByRole("button", { name: "Send question" }).click();
+  await expect(dialog.getByText("Waiting for a support agent.")).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1].handoff_request_id).not.toBe(attempts[0].handoff_request_id);
+});

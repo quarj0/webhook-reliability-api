@@ -66,7 +66,11 @@ export async function POST(request: NextRequest) {
     }
     if (data.handoff_request_id !== undefined && !token) {
       return NextResponse.json({ detail: "Sign in to verify your identity before requesting human support." },
-        { status: 401, headers: { "Cache-Control": "private, no-store" } });
+        { status: 401, headers: {
+          "Cache-Control": "private, no-store",
+          // Issued only here, before any handoff request reaches the backend.
+          "X-Hookstride-Handoff-Rejected": "authentication",
+        } });
     }
     const response = await djangoFetch(
       "/control/v2/support/ai/",
