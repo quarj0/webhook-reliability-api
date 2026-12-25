@@ -103,7 +103,7 @@ const BILLING_FAQS = [
   },
   {
     q: "What happens when my allowance runs out?",
-    a: "New intake pauses when the workspace allowance is exhausted unless eligible prepaid Flex credits remain. Hookstride does not bill surprise postpaid overages.",
+    a: "Already accepted events continue delivering and retrying even when credits run out. With the upcoming credit buffer, eligible new events can wait up to 24 hours within buffer limits and automatically resume when credits are replenished. Expired holds are not delivered or charged. If a safe hold is unavailable, senders receive a retryable response. No surprise postpaid overages.",
   },
 ];
 

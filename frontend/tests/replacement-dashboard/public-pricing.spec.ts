@@ -63,3 +63,18 @@ test("source tier matrix and estimator use the same published USD list amounts",
   await expect(main.getByTestId("candidate-pricing-explorer")).toContainText("Non-payable proposal");
   expect(catalogRequests).toBe(0);
 });
+
+
+test("allowance FAQ distinguishes accepted delivery from the planned bounded credit buffer", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.goto("/pricing");
+  const faq = page.getByText("What happens when my allowance runs out?", {exact:true}).locator("../..");
+  await expect(faq).toContainText("Already accepted events continue delivering and retrying");
+  await expect(faq).toContainText("upcoming credit buffer");
+  await expect(faq).toContainText("up to 24 hours within buffer limits");
+  await expect(faq).toContainText("automatically resume when credits are replenished");
+  await expect(faq).toContainText("Expired holds are not delivered or charged");
+  await expect(faq).toContainText("retryable response");
+  await expect(faq).toContainText("No surprise postpaid overages");
+  await expect(faq).not.toContainText("New intake pauses");
+});
