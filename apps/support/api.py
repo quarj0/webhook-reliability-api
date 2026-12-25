@@ -50,7 +50,7 @@ from .diagnostics import (
     is_diagnostics_question,
 )
 from .followups import contextual_answer, followup_kind
-from .intents import canned_answer, requests_human_support, usage_policy_answer
+from .intents import canned_answer, direct_support_answer, requests_human_support, usage_policy_answer
 from .knowledge import PROVIDERS, STORE, direct_reviewed_reply, retrieve, reviewed_reply
 from .lifecycle import conflicting_handover, lock_staff_ticket
 from .models import (
@@ -407,8 +407,13 @@ def _human_handoff(request, data):
                     pricing_request_summary(previous) if not is_private_question(previous) else None
                 )
                 topic = data.get("handoff_topic", "other")
-                if topic == "other" and price_summary:
-                    topic = "billing"
+                if topic == "other":
+                    if re.search(r"\b(?:billing|pricing|payment)\b", data["message"], re.I) or price_summary:
+                        topic = "billing"
+                    elif re.search(r"\b(?:my account|account access)\b", data["message"], re.I):
+                        topic = "account"
+                    elif re.search(r"\b(?:delivery|webhooks?)\b", data["message"], re.I):
+                        topic = "integration"
                 categories = {
                     "billing": SupportTicket.Category.BILLING,
                     "account": SupportTicket.Category.ACCOUNT,
@@ -629,7 +634,8 @@ class SupportChatView(APIView):
         question = data["message"]
         blocked = is_private_question(question)
         summary_mode = not blocked and is_summary_request(question)
-        followup = None if blocked or summary_mode else followup_kind(question)
+        direct = direct_support_answer(question) if not blocked and not summary_mode and not explicit_human else None
+        followup = None if blocked or summary_mode or direct else followup_kind(question)
         prior_user_questions = list(
             conv.messages.filter(role=SupportMessage.Role.USER)
             .order_by("-created_at").values_list("content", flat=True)[:4]
@@ -643,18 +649,18 @@ class SupportChatView(APIView):
             release_price_answer(
                 question, earlier_user, prior_questions=list(reversed(prior_user_questions)),
             )
-            if not blocked and not summary_mode and not explicit_human else None
+            if not blocked and not summary_mode and not explicit_human and not direct else None
         )
         policy_answer = (
             usage_policy_answer(question, earlier_user)
-            if not blocked and not summary_mode and not price_answer else None
+            if not blocked and not summary_mode and not price_answer and not direct else None
         )
         from apps.support.billing_context import verified_read_reply
         billing_read = (
             verified_read_reply(diagnostic_intent_text(question), project, request.user)
             if (
                 not blocked and not summary_mode and not followup and not price_answer
-                and request.user.is_authenticated
+                and not direct and request.user.is_authenticated
             ) else None
         )
         intent = billing_read or (
@@ -665,7 +671,7 @@ class SupportChatView(APIView):
                 diagnostic_intent_text(question), earlier_user, project, user=request.user
             )
             if not blocked and not policy_answer and not price_answer and not summary_mode
-            and not followup else None
+            and not followup and not direct else None
         )
         if explicit_human:
             # Keep unauthenticated/legacy prompts deterministic and read-only.
@@ -676,7 +682,7 @@ class SupportChatView(APIView):
         else:
             friendly = (
                 None if blocked or intent or summary_mode
-                else price_answer or policy_answer or (
+                else (direct[0] if direct else None) or price_answer or policy_answer or (
                     None if followup else canned_answer(question)
                 )
             )
@@ -685,6 +691,7 @@ class SupportChatView(APIView):
             and is_diagnostics_question(question)
         )
         source_list = (
+            direct[1] if direct else
             [{"title": "Pricing", "url": "/pricing", "excerpt": ""}]
             if price_answer else
             [{"title": "Billing and Refund Policy",
@@ -720,7 +727,8 @@ class SupportChatView(APIView):
         # instead of feeding them back into the model as apparent evidence.
         previous = [
             item for item in previous
-            if (item["role"] == SupportMessage.Role.ASSISTANT and is_safe_answer(item["content"]))
+            if (item["role"] == SupportMessage.Role.ASSISTANT and is_safe_answer(item["content"])
+                and not stored_text_has_credentials(item["content"]))
             or (
                 item["role"] == SupportMessage.Role.USER
                 and not is_private_question(item["content"])
@@ -795,7 +803,7 @@ class SupportChatView(APIView):
                             "open a support request if you’re still blocked."
                         )
                     else:
-                        if not is_safe_answer(generated):
+                        if not is_safe_answer(generated) or stored_text_has_credentials(generated):
                             result = reviewed_reply(source_list) or PRIVATE_REPLY
                         elif not is_safe_generated_answer(generated):
                             result = (
@@ -804,7 +812,7 @@ class SupportChatView(APIView):
                             )
                         else:
                             result = generated
-                if not is_safe_answer(result):
+                if not is_safe_answer(result) or stored_text_has_credentials(result):
                     result, ui_action = PRIVATE_REPLY, None
                 with transaction.atomic():
                     locked = SupportConversation.objects.select_for_update().filter(
