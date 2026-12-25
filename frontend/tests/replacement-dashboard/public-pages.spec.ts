@@ -67,7 +67,7 @@ test("source homepage direct navigation and docs remain reachable", async ({ pag
   await expect(page.locator("#endpoint-search")).toBeVisible();
 });
 
-test("source homepage fits mobile and keeps the standard dark public theme", async ({ page }) => {
+test("source homepage fits mobile and follows both system themes", async ({ page }) => {
   await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
   await page.setViewportSize({width:390,height:844});
   await page.emulateMedia({reducedMotion:"reduce",colorScheme:"dark"});
@@ -77,8 +77,8 @@ test("source homepage fits mobile and keeps the standard dark public theme", asy
   await expect(page.getByRole("link",{name:/Open full pricing/})).toBeVisible();
   await expect(page.locator(".public-shell")).toHaveCSS("background-color","rgb(9, 9, 11)");
   await page.emulateMedia({colorScheme:"light"});
-  await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
-  await expect(page.locator(".public-shell")).toHaveCSS("background-color","rgb(9, 9, 11)");
+  await expect(page.locator("html")).toHaveAttribute("data-theme","light");
+  await expect(page.locator(".public-shell")).toHaveCSS("background-color","rgb(247, 246, 244)");
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
 });
 

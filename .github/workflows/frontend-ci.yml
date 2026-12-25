@@ -53,5 +53,5 @@ jobs:
         if: steps.scope.outputs.e2e_only != 'true'
         timeout-minutes: 10
         run: pnpm run build:vinext
-      - name: Report pending dashboard browser coverage
-        run: echo '::warning::Legacy browser and runtime suites retired; replacement dashboard tests are not yet available.'
+      - name: Report browser acceptance coverage
+        run: echo "The separate Frontend release acceptance workflow validates the restored dashboard, authentication and public pages."

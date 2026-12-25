@@ -1656,7 +1656,27 @@
   --code: #f0eeeb;
 }
 
-/* Keep retained canonical snippets legible against the source light palette. */
-.docs-app.docs-redesign[data-theme="light"] :is(.guide-code, .snippet-preview, .inline-code) {
-  color: #172532;
+/* Apply the complete light palette before hydration and when OS theme changes.
+   The React attribute is retained for semantic state, not color correctness. */
+@media (prefers-color-scheme: light) {
+  .docs-app.docs-redesign,
+  .docs-app.docs-redesign[data-theme] {
+    --paper: #f7f6f4;
+    --panel: #fff;
+    --ink: #172532;
+    --text: #172532;
+    --muted: #52616a;
+    --border: #dedbd6;
+    --accent: #a94e35;
+    --accent-soft: #fbe8df;
+    --blue: #176548;
+    --code: #f0eeeb;
+    color: #172532;
+    background-color: #f7f6f4;
+  }
+  .docs-app.docs-redesign :is(.guide-code, .snippet-preview, .inline-code) {
+    color: #172532;
+  }
+  .docs-app.docs-redesign .nav-endpoint { color: #52616a; }
+  .docs-app.docs-redesign .nav-endpoint:hover { color: #172532; background: #e8e5e1; }
 }

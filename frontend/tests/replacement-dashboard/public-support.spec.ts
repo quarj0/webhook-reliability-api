@@ -26,6 +26,7 @@ test("public widget uses the redesigned drawer and preserves the support exchang
     return route.continue();
   });
   await page.setViewportSize({ width: 1366, height: 768 });
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/");
   const trigger = page.getByRole("button", { name: "Open Hookstride Support" });
   await expect(trigger).toBeVisible();
@@ -35,6 +36,10 @@ test("public widget uses the redesigned drawer and preserves the support exchang
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveCSS("background-color", "rgb(17, 17, 20)");
   await expect(dialog).toHaveCSS("width", "420px");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(dialog).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(dialog.getByRole("heading", { name: "Hookstride Support" })).toHaveCSS("color", "rgb(23, 37, 50)");
+  await page.emulateMedia({ colorScheme: "dark" });
   await expect(dialog.getByText("Never paste API keys, signing secrets, or OTP codes.")).toBeVisible();
   await dialog.getByRole("button", { name: "Diagnose 402 credit exhaustion" }).click();
   await expect(dialog.getByText("Fixture diagnostics.")).toBeVisible();
@@ -74,6 +79,7 @@ test("guest ticket keeps email verification and replies on the existing endpoint
     if (url.pathname.startsWith("/api/support")) return route.abort();
     return route.continue();
   });
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/support/ticket?guest_ticket=" + ticket);
   await page.getByLabel("Email address").fill("fixture@example.invalid");
   await page.getByRole("button", { name: "Send verification code" }).click();
@@ -81,6 +87,8 @@ test("guest ticket keeps email verification and replies on the existing endpoint
   await page.getByRole("button", { name: "Open conversation" }).click();
   await expect(page.getByRole("heading", { name: "Guest issue" })).toBeVisible();
   await expect(page.locator(".hs-support-card").first()).toHaveCSS("background-color", "rgb(17, 17, 20)");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator(".hs-support-card").first()).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await page.getByLabel("Reply to support").fill("Fixture reply");
   await page.getByRole("button", { name: "Send reply" }).click();
   await expect.poll(() => submissions).toEqual([

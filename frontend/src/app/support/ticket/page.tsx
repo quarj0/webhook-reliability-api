@@ -26,7 +26,7 @@ export default async function SupportTicketPage({
         <Link className="text-sm text-orange-300 underline" href="/support">
           ← Back to support
         </Link>
-        <span className="hs-support-badge">Guest thread · no-referrer</span>
+        <span className="hs-support-badge">Guest conversation</span>
       </div>
       <h1 className="text-2xl font-semibold">Your support conversation</h1>
       {validTicket ? (

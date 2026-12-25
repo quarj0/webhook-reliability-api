@@ -1,4 +1,5 @@
 import "server-only";
+import { backendControlURL } from "./backend-control-url";
 
 function origin(): string {
   const value = process.env.HOOKSTRIDE_BACKEND_ORIGIN;
@@ -15,16 +16,14 @@ export async function djangoFetch(
   options: RequestInit = {},
   token?: string,
 ): Promise<Response> {
-  if (!endpoint.startsWith("/control/v2/") || endpoint.includes("..")) {
-    throw new Error("Unsupported backend endpoint");
-  }
+  const target = backendControlURL(origin(), endpoint);
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
   if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   if (token) headers.set("Authorization", "Bearer " + token);
-  return fetch(new URL(endpoint, origin()), {
+  return fetch(target, {
     ...options,
     headers,
     cache: "no-store",

@@ -25,8 +25,11 @@ function CodeExample({ text }: { text: string }) {
 // subset as React elements; never use raw HTML or dangerouslySetInnerHTML.
 const INLINE =
   /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]{1,100}\]\([^)\n]{1,400}\)|\*[^*\n]+\*)/g;
-const PUBLIC_PATH =
-  /^\/(?:docs(?:\/reference)?|support|how-it-works|pricing|integrations|status|billing-policy|security-policy|privacy|terms|acceptable-use|cookies|data-processing|subprocessors)(?:\/|$)/;
+const PUBLIC_PATHS = [
+  "/docs", "/docs/reference", "/support", "/how-it-works", "/pricing",
+  "/integrations", "/billing-policy", "/security-policy", "/privacy",
+  "/terms", "/acceptable-use", "/cookies", "/data-processing", "/subprocessors",
+] as const;
 
 export function safeSupportHref(raw: string): string | null {
   const url = raw.trim();
@@ -48,17 +51,16 @@ export function safeSupportHref(raw: string): string | null {
       return "https://status.hookstride.com/";
     }
     if (parsed.origin !== "https://hookstride.com") return null;
-    const path = decodeURIComponent(parsed.pathname);
-    if (
-      !(
-        PUBLIC_PATH.test(path) ||
-        (path === "/" && parsed.hash === "#pricing")
-      ) ||
-      path.includes("//") ||
-      path.includes("..")
-    )
-      return null;
-    return parsed.pathname + parsed.search + parsed.hash;
+    if (parsed.pathname === "/" && parsed.hash === "#pricing" && !parsed.search) {
+      return "/#pricing";
+    }
+    // Use a known local route literal; never use arbitrary user-provided paths
+    // as anchor destinations. The URL parser handles query/fragment encoding.
+    const path = PUBLIC_PATHS.find(
+      candidate => parsed.pathname === candidate || parsed.pathname === candidate + "/",
+    );
+    if (!path || parsed.username || parsed.password) return null;
+    return path + parsed.search + parsed.hash;
   } catch {
     return null;
   }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore, useRef } from 'react';
 import {
   Activity,
   Webhook,
@@ -46,6 +46,7 @@ import {
 // ============================================================================
 // The supplied prototype defines the future contracts. No legacy endpoint is called.
 import { hookstrideApi } from './preview-client';
+import { usePreviewBillingState } from '@/lib/preview-billing-state';
 import { ApiKeysSection } from './api-keys-section';
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
@@ -421,39 +422,6 @@ const INITIAL_EVENTS = [
   },
 ];
 
-const TRAFFIC_WINDOWS = {
-  '1h': [
-    { label: '10m', delivered: 3100, retried: 18, failed: 2 },
-    { label: '20m', delivered: 3420, retried: 12, failed: 1 },
-    { label: '30m', delivered: 2980, retried: 24, failed: 3 },
-    { label: '40m', delivered: 3650, retried: 9, failed: 0 },
-    { label: '50m', delivered: 3890, retried: 15, failed: 1 },
-    { label: 'Now', delivered: 4120, retried: 11, failed: 1 },
-  ],
-  '24h': [
-    { label: '00:00', delivered: 24200, retried: 140, failed: 12 },
-    { label: '04:00', delivered: 19800, retried: 95, failed: 6 },
-    { label: '08:00', delivered: 31400, retried: 210, failed: 18 },
-    { label: '12:00', delivered: 38900, retried: 185, failed: 9 },
-    { label: '16:00', delivered: 36500, retried: 160, failed: 11 },
-    { label: '20:00', delivered: 33400, retried: 130, failed: 7 },
-  ],
-  '7d': [
-    { label: 'Mon', delivered: 172000, retried: 890, failed: 42 },
-    { label: 'Tue', delivered: 181500, retried: 760, failed: 31 },
-    { label: 'Wed', delivered: 194000, retried: 920, failed: 48 },
-    { label: 'Thu', delivered: 188200, retried: 680, failed: 24 },
-    { label: 'Fri', delivered: 205400, retried: 810, failed: 36 },
-    { label: 'Sat', delivered: 142000, retried: 420, failed: 15 },
-    { label: 'Sun', delivered: 151800, retried: 490, failed: 19 },
-  ],
-  '30d': [
-    { label: 'Wk 1', delivered: 1120000, retried: 4800, failed: 210 },
-    { label: 'Wk 2', delivered: 1240000, retried: 5100, failed: 195 },
-    { label: 'Wk 3', delivered: 1310000, retried: 4300, failed: 160 },
-    { label: 'Wk 4', delivered: 1395000, retried: 4600, failed: 174 },
-  ],
-};
 
 // Flex unit rate: $2.99 per 25,000 credits ($0.1196 per 1,000 credits)
 const FLEX_UNIT_CREDITS = 25000;
@@ -535,35 +503,13 @@ const INITIAL_TEAM = [
   },
 ];
 
-const INITIAL_API_KEYS = [
-  {
-    id: 'key_01',
-    name: 'Checkout Service Live',
-    prefix: 'hsk_live_99a1...4f2c',
-    scope: 'events:write, events:read',
-    project: 'Checkout Core',
-    expiresAt: '2027-06-30',
-    lastUsed: '4s ago',
-    status: 'Active',
-  },
-  {
-    id: 'key_02',
-    name: 'CI Replay Automation',
-    prefix: 'hsk_live_31b8...9e0d',
-    scope: 'events:read, events:replay',
-    project: 'Checkout Core',
-    expiresAt: '2027-03-15',
-    lastUsed: '2h ago',
-    status: 'Active',
-  },
-];
 
 const INITIAL_BILLING_RECORDS = [
   {
     id: 'bill_01',
     date: '2026-12-01',
     description: 'Team Plan — 30-Day Subscription (250,000 events)',
-    reference: 'PSK_REF_90817263',
+    reference: 'PREVIEW_TEAM_90817263',
     amount: '$16.99',
     status: 'Active',
   },
@@ -571,7 +517,7 @@ const INITIAL_BILLING_RECORDS = [
     id: 'bill_02',
     date: '2026-11-01',
     description: 'Team Plan — 30-Day Subscription (250,000 events)',
-    reference: 'PSK_REF_80192837',
+    reference: 'PREVIEW_TEAM_80192837',
     amount: '$16.99',
     status: 'Delivered',
   },
@@ -630,7 +576,6 @@ export function HighlightText({ text, query }) {
 
 export function FeaturePendingNotice({
   title,
-  endpointContract,
   description,
   onProbeEndpoint,
   probing,
@@ -639,13 +584,10 @@ export function FeaturePendingNotice({
     <div className="p-4 rounded-xl bg-[#111113] border border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div className="space-y-1 text-xs">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[10px] uppercase">
-            Awaiting Backend Endpoint
-          </span>
           <span className="font-semibold text-zinc-100">{title}</span>
         </div>
         <p className="text-zinc-400 leading-relaxed">{description}</p>
-        <p className="font-mono text-[11px] text-zinc-500">Target Contract: {endpointContract}</p>
+
       </div>
       <button
         type="button"
@@ -675,7 +617,6 @@ export function DashboardSidebar({
   onCloseMobile,
   userAccount,
 }) {
-  const activeProj = projects.find((p) => p.id === activeProjectId) || projects[0] || null;
   const quotaCap = effectiveQuotaLimit;
   const isFlex = currentPlan.id === 'flex';
   const usagePct = quotaCap > 0 ? Math.min(100, Math.round(accountUsage / quotaCap * 100)) : (accountUsage > 0 ? 100 : 0);
@@ -714,6 +655,7 @@ export function DashboardSidebar({
               return (
                 <button
                   key={env}
+                  aria-pressed={selected}
                   type="button"
                   onClick={() => onSelectEnvironment(env)}
                   className={`py-1.5 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
@@ -742,7 +684,7 @@ export function DashboardSidebar({
             Active Project
           </label>
           {projects.length > 0 ? (
-            <select
+            <select aria-label="Active Project"
               value={activeProjectId}
               onChange={(e) => onSelectProject(e.target.value)}
               className="w-full bg-[#111113] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-indigo-500/60 cursor-pointer"
@@ -892,8 +834,9 @@ export function DeliveryOverviewSection({
   onSelectEvent,
   onNavigate,
   isSandboxEnv,
+  telemetryNow,
 }) {
-  const summary = summarizeDeliveries(events, Date.now(), '24h');
+  const summary = summarizeDeliveries(events, telemetryNow, '24h');
   const totalAccepted = summary.accepted.toLocaleString();
   const successRateDisplay = summary.accepted ? `${summary.successRate.toFixed(2)}%` : '—';
   const p95Display = summary.p95 === null ? '—' : `${summary.p95}ms`;
@@ -1143,7 +1086,7 @@ export function DeliveryOverviewSection({
           </button>
         </div>
 
-        <div className="overflow-x-auto">
+        <div role="region" aria-label="Configured destination endpoints" tabIndex={0} className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
@@ -1247,7 +1190,7 @@ export function SearchableLogsSection({
         <div className="flex flex-col md:flex-row gap-2.5">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-2.5" />
-            <input
+            <input aria-label="Search delivery events"
               type="text"
               value={logQuery}
               onChange={(e) => setLogQuery(e.target.value)}
@@ -1264,7 +1207,7 @@ export function SearchableLogsSection({
             )}
           </div>
 
-          <select
+          <select aria-label="Search log fields"
             value={logSearchScope}
             onChange={(e) => setLogSearchScope(e.target.value)}
             className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500/70 cursor-pointer"
@@ -1287,7 +1230,7 @@ export function SearchableLogsSection({
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <select aria-label="Delivery status"
               value={logStatusFilter}
               onChange={(e) => setLogStatusFilter(e.target.value)}
               className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
@@ -1298,7 +1241,7 @@ export function SearchableLogsSection({
               <option value="Failed / DLQ">Failed / DLQ</option>
             </select>
 
-            <select
+            <select aria-label="HTTP status"
               value={logHttpClassFilter}
               onChange={(e) => setLogHttpClassFilter(e.target.value)}
               className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
@@ -1309,7 +1252,7 @@ export function SearchableLogsSection({
               <option value="5xx">5xx Receiver Error</option>
             </select>
 
-            <select
+            <select aria-label="Event source"
               value={logSourceFilter}
               onChange={(e) => setLogSourceFilter(e.target.value)}
               className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
@@ -1322,7 +1265,7 @@ export function SearchableLogsSection({
               <option value="Internal">Internal</option>
             </select>
 
-            <select
+            <select aria-label="Destination"
               value={logDestinationFilter}
               onChange={(e) => setLogDestinationFilter(e.target.value)}
               className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
@@ -1360,7 +1303,7 @@ export function SearchableLogsSection({
           <span className="font-mono text-[11px] text-zinc-500">Click any row to inspect payload & attempts</span>
         </div>
 
-        <div className="overflow-x-auto">
+        <div role="region" aria-label="Delivery logs" tabIndex={0} className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500">
@@ -1386,9 +1329,11 @@ export function SearchableLogsSection({
                     </td>
                     <td className="py-3 px-4 max-w-md">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono font-medium text-zinc-100">
+                        <button type="button" aria-label={`Inspect event ${ev.id}`}
+                          className="font-mono font-medium text-zinc-100 text-left cursor-pointer"
+                          onClick={(event) => { event.stopPropagation(); onSelectEvent(ev.id); }}>
                           <HighlightText text={ev.id} query={logQuery} />
-                        </span>
+                        </button>
                         <span className="px-1.5 py-0.5 rounded bg-indigo-500/12 text-indigo-300 font-mono text-[11px]">
                           <HighlightText text={ev.eventType} query={logQuery} />
                         </span>
@@ -1456,6 +1401,31 @@ export function SearchableLogsSection({
 // 6. MODULAR EVENT INSPECTOR DRAWER (Target: src/components/delivery-inspector.tsx)
 // ============================================================================
 export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay, onClose }) {
+  const panel = useRef(null);
+  const eventId = selectedEvent?.id;
+  useEffect(() => {
+    if (!eventId || !panel.current) return;
+    const drawer = panel.current;
+    const previousFocus = document.activeElement;
+    drawer.querySelector('[aria-label="Close event details"]')?.focus();
+    // The drawer is modal. Keep keyboard navigation inside while it is open.
+    const trapTab = event => {
+      if (event.key !== 'Tab') return;
+      const items = [...drawer.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), [tabindex="0"]')]
+        .filter(item => item.getClientRects().length > 0);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if ((!drawer.contains(document.activeElement)) || (event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    drawer.addEventListener('keydown', trapTab);
+    return () => {
+      drawer.removeEventListener('keydown', trapTab);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
+  }, [eventId]);
   useEffect(() => {
     if (!selectedEvent) return;
     const handleKeyDown = (e) => {
@@ -1476,12 +1446,13 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
       onClick={onClose}
     >
       <div
+        ref={panel} role="dialog" aria-modal="true" aria-label="Delivery inspector event details" data-event-inspector
         className="w-full max-w-2xl bg-[#0e0e11] border-l border-zinc-800 h-full flex flex-col justify-between overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
+        <header className="p-4 border-b border-zinc-800 flex items-center justify-between">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <StatusPill status={selectedEvent.status} />
               <span className="font-mono text-xs text-zinc-200">{selectedEvent.id}</span>
             </div>
@@ -1501,12 +1472,13 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
             <button
               type="button"
               onClick={onClose}
+              aria-label="Close event details"
               className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-        </div>
+        </header>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -1540,6 +1512,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
               {attempts.map((att) => (
                 <div
                   key={att.attempt}
+                  data-attempt
                   className="p-3 rounded-lg bg-[#141418] border border-zinc-800 flex items-start justify-between gap-3"
                 >
                   <div>
@@ -1567,7 +1540,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
                 {copiedId === 'hdr' ? 'Copied' : 'Copy JSON'}
               </button>
             </div>
-            <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
+            <pre tabIndex={0} aria-label="Outbound HTTP headers" className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
               {JSON.stringify(selectedEvent.headers, null, 2)}
             </pre>
           </div>
@@ -1583,7 +1556,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
                 {copiedId === 'pay' ? 'Copied' : 'Copy Payload'}
               </button>
             </div>
-            <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
+            <pre tabIndex={0} aria-label="Event JSON payload" className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
               {JSON.stringify(selectedEvent.payload, null, 2)}
             </pre>
           </div>
@@ -1605,6 +1578,17 @@ const STORAGE_PREFIX = 'hookstride.dashboard.preview.v2';
 function slugSafe(name) { return /[a-z0-9]/i.test(name); }
 function generatePreviewSigningSecret() {
   return 'whsec_' + Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+// Equal-size integer buckets, with the leftover 32-bit range rejected.
+// The preview code is six digits but is not a real authentication credential.
+function generatePreviewVerificationCode() {
+  const bucketSize = Math.floor(2 ** 32 / 900000);
+  const upperBound = bucketSize * 900000;
+  const sample = new Uint32Array(1);
+  do {
+    crypto.getRandomValues(sample);
+  } while (sample[0] >= upperBound);
+  return String(100000 + Math.floor(sample[0] / bucketSize));
 }
 function storageKey(environment, field) {
   return STORAGE_PREFIX + ':' + environment + ':' + field;
@@ -1673,19 +1657,29 @@ function useScopedList(scope, field, seed) {
   return [items, setItems, removeProject, records];
 }
 
+// Persistent preview storage can only be read after hydration. An external
+// snapshot models the server/client boundary without an extra state effect.
+const subscribeToHydration = () => () => {};
+const getClientHydrationSnapshot = () => true;
+const getServerHydrationSnapshot = () => false;
 export default function App({ initialEnvironment = 'Testing' } = {}) {
-  const [ready, setReady] = useState(false);
+  const ready = useSyncExternalStore(subscribeToHydration, getClientHydrationSnapshot, getServerHydrationSnapshot);
   const [activeEnvironment, setActiveEnvironment] = useState(initialEnvironment);
   const [activeNav, setActiveNav] = useState('overview');
-  useEffect(() => {
-    setReady(true);
-  }, []);
+  const previewBilling = usePreviewBillingState(activeEnvironment, INITIAL_BILLING_RECORDS);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
-  return <EnvironmentDashboard key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} />;
+  return <EnvironmentDashboard key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} previewBilling={previewBilling} />;
 }
 
-function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav }) {
+function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, previewBilling }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // Rolling telemetry needs a stable timestamp, not a new Date.now() on every
+  // render. Update in the simulation event handlers and on a modest interval.
+  const [telemetryNow, setTelemetryNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setTelemetryNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
   const [probingRoute, setProbingRoute] = useState(false);
   const [storageError, setStorageError] = useState(false);
   useEffect(() => {
@@ -1825,26 +1819,6 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   // Destination Creation (with Optional Auto-Replay defaults) & Secret Reveal
   const [revealedSecrets, setRevealedSecrets] = useState({});
   const [copiedId, setCopiedId] = useState(null);
-  useEffect(() => {
-    setSelectedEventId(null);
-    setRevealedSecrets({});
-    setSourcePage(1);
-    setSourceProviderFilter('All');
-    setLogDestinationFilter('All');
-    setCopiedId(null);
-    setLogQuery('');
-    setLogStatusFilter('All');
-    setLogHttpClassFilter('All');
-    setLogSourceFilter('All');
-    setSourceQuery('');
-    setSourceStatusFilter('All');
-    setShowAddSourceModal(false);
-    setShowAddDestModal(false);
-    setResourceEdit(null);
-    setResourceDelete(null);
-    setSupportPrompt('');
-    setSupportReply('Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.');
-  }, [scope]);
   const [showAddDestModal, setShowAddDestModal] = useState(false);
   const [newDestName, setNewDestName] = useState('');
   const [newDestUrl, setNewDestUrl] = useState('');
@@ -1871,14 +1845,39 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [mfaEnabled, setMfaEnabled] = usePersistentState(activeEnvironment, 'mfa', true);
   const [ssrfProtection, setSsrfProtection] = usePersistentState(activeEnvironment, 'ssrf', true);
   const [payloadRedaction, setPayloadRedaction] = usePersistentState(activeEnvironment, 'redaction', true);
-  const [currentPlanId, setCurrentPlanId] = usePersistentState(activeEnvironment, 'plan', isSandboxEnv ? 'team' : 'free');
+  const { planId: currentPlanId, setPlanId: setCurrentPlanId,
+    flexBalance: flexPurchasedBalance, setFlexBalance: setFlexPurchasedBalance,
+    records: billingRecords, setRecords: setBillingRecords } = previewBilling;
   const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
-  const [flexPurchasedBalance, setFlexPurchasedBalance] = usePersistentState(activeEnvironment, 'flex-balance', isSandboxEnv ? 50000 : 0);
-  const [billingRecords, setBillingRecords] = usePersistentState(activeEnvironment, 'billing', isSandboxEnv ? INITIAL_BILLING_RECORDS : []);
   const [supportPrompt, setSupportPrompt] = useState('');
   const [supportReply, setSupportReply] = useState(
     'Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.'
   );
+
+  // Reset transient controls synchronously on scope change so a prior
+  // project's event, reveal, modal or filter cannot appear for one render.
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (previousScope !== scope) {
+    setPreviousScope(scope);
+    setSelectedEventId(null);
+    setRevealedSecrets({});
+    setSourcePage(1);
+    setSourceProviderFilter('All');
+    setLogDestinationFilter('All');
+    setCopiedId(null);
+    setLogQuery('');
+    setLogStatusFilter('All');
+    setLogHttpClassFilter('All');
+    setLogSourceFilter('All');
+    setSourceQuery('');
+    setSourceStatusFilter('All');
+    setShowAddSourceModal(false);
+    setShowAddDestModal(false);
+    setResourceEdit(null);
+    setResourceDelete(null);
+    setSupportPrompt('');
+    setSupportReply('Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.');
+  }
 
   // Toast Feedback Banner
   const [toast, setToast] = useState(null);
@@ -1980,6 +1979,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
           processed_at: new Date().toISOString(),
         },
       };
+      setTelemetryNow(Date.now());
       setEvents((prev) => [newEvt, ...prev]);
       recordAccepted();
     }, 6500);
@@ -1988,14 +1988,14 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   // Environment-aware event stream (Testing isolates mock data)
   const envScopedEvents = useMemo(() => {
-    if (!isSandboxEnv) return events.map(ev => ({...ev,relativeTime:relativeEventTime(ev.timestamp,Date.now())}));
+    if (!isSandboxEnv) return events.map(ev => ({...ev,relativeTime:relativeEventTime(ev.timestamp,telemetryNow)}));
     return events.map((ev) => ({
       ...ev,
       id: ev.id.replace('evt_01', 'evt_test_'),
       headers: {...ev.headers,'X-HookStride-Event-Id':ev.id.replace('evt_01','evt_test_')},
-      relativeTime: relativeEventTime(ev.timestamp,Date.now()),
+      relativeTime: relativeEventTime(ev.timestamp,telemetryNow),
     }));
-  }, [events, isSandboxEnv]);
+  }, [events, isSandboxEnv, telemetryNow]);
 
   // Match selectedEvent against envScopedEvents (or fallback raw events) so clicking any row always opens the drawer
   const selectedEvent = useMemo(
@@ -2084,7 +2084,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   }, [sources, sourceQuery, sourceProviderFilter, sourceStatusFilter, sourceSortBy]);
 
   const totalSourcePages = Math.max(1, Math.ceil(filteredSources.length / SOURCES_PER_PAGE));
-  useEffect(() => { setSourcePage(prev => Math.min(prev,totalSourcePages)); }, [totalSourcePages]);
+  if (sourcePage > totalSourcePages) setSourcePage(totalSourcePages);
   const paginatedSources = useMemo(() => {
     const safePage = Math.min(sourcePage, totalSourcePages);
     const start = (safePage - 1) * SOURCES_PER_PAGE;
@@ -2185,7 +2185,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         // Fallback to local verification flow if backend route is not yet wired
       }
     }
-    const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    const code = generatePreviewVerificationCode();
     setPreviewEmailChallenge({email:targetEmail, code, expiresAt:Date.now()+600000, attempts:0});
     setUserAccount((prev) => ({ ...prev, pendingEmail: targetEmail }));
     setNewEmailInput('');
@@ -2340,6 +2340,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     };
 
     if (httpCode >= 500) setEndpoints(prev => prev.map(ep => ep.id === dest.id ? { ...ep, status: 'Degraded', circuitState: 'Open' } : ep));
+    setTelemetryNow(Date.now());
     setEvents((prev) => [dispatched, ...prev]);
     recordAccepted();
     setSelectedEventId(isSandboxEnv ? newId.replace('evt_01', 'evt_test_') : newId);
@@ -2535,11 +2536,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     try {
       const target = endpointPath.replace('{projectId}', activeProject?.id || 'proj_none');
       await hookstrideApi.request(target);
-      triggerToast('Endpoint Active', `${target} responded cleanly and is ready for live traffic.`);
-    } catch (err) {
+      triggerToast('Endpoint response', 'The local endpoint returned a response; live readiness has not been verified.');
+    } catch {
       triggerToast(
-        'Awaiting Backend Merge',
-        `${endpointPath} returned ${err.status || 'Not Found'}. UI contract is ready once merged.`
+        'Endpoint unavailable',
+        'Live portal sessions are unavailable in this local simulation.'
       );
     } finally {
       setProbingRoute(false);
@@ -2748,7 +2749,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     account: 'Personal Account, Email & Deletion',
   };
 
-  const trafficSeries = useMemo(() => buildTrafficSeries(events,timeWindow,Date.now()), [timeWindow,events]);
+  const trafficSeries = useMemo(() => buildTrafficSeries(events,timeWindow,telemetryNow), [timeWindow,events,telemetryNow]);
 
   const maxTrafficVal = Math.max(...trafficSeries.map((d) => d.delivered + d.retried + d.failed), 1);
 
@@ -2879,6 +2880,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
             <button
               onClick={() => setActiveNav('test-studio')}
+              aria-label="Send Test Event"
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 transition-colors cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
@@ -2907,6 +2909,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
             </div>
             <button
               onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
               className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -2919,6 +2922,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
           {storageError && <p role="alert" className="p-3 rounded-xl border border-rose-500/30 text-rose-300 text-xs">Browser storage is unavailable. Recent changes may not survive a reload.</p>}
+          <p className="text-xs text-zinc-400" role="note">Local {isSandboxEnv ? 'testing simulation' : 'dashboard preview'} · not connected to live delivery or billing.</p>
           {/* ZERO-PROJECT WORKSPACE EMPTY STATE */}
           {showNoProjectEmptyState && (
             <div className="rounded-2xl bg-[#111113] border border-zinc-800/90 p-8 sm:p-12 text-center max-w-2xl mx-auto my-8 space-y-5">
@@ -2975,6 +2979,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               onSelectEvent={setSelectedEventId}
               onNavigate={setActiveNav}
               isSandboxEnv={isSandboxEnv}
+              telemetryNow={telemetryNow}
             />
           )}
 
@@ -3041,7 +3046,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+              <div role="region" aria-label="Dead-letter queue" tabIndex={0} className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
@@ -3066,7 +3071,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             <StatusPill status={ev.status} />
                           </td>
                           <td className="py-3 px-4 font-mono">
-                            <div className="text-zinc-100">{ev.id}</div>
+                            <button type="button" aria-label={`Inspect event ${ev.id}`}
+                              className="text-zinc-100 text-left cursor-pointer"
+                              onClick={(event) => { event.stopPropagation(); setSelectedEventId(ev.id); }}>{ev.id}</button>
                             <div className="text-indigo-300 text-[11px]">{ev.eventType}</div>
                           </td>
                           <td className="py-3 px-4">
@@ -3147,7 +3154,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
                 <div>
                   <label className="text-zinc-400 block mb-1">Originating Source</label>
-                  <select
+                  <select aria-label="Originating Source"
                     value={testSource}
                     onChange={(e) => setTestSource(e.target.value)}
                     className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
@@ -3201,7 +3208,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     Auto-signed with HMAC-SHA256
                   </span>
                 </div>
-                <textarea
+                <textarea aria-label="JSON event payload"
                   rows={14}
                   value={testPayloadJson}
                   onChange={(e) => setTestPayloadJson(e.target.value)}
@@ -3269,7 +3276,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 <div className="flex flex-col md:flex-row gap-2.5">
                   <div className="relative flex-1">
                     <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-2.5" />
-                    <input
+                    <input aria-label="Search inbound sources"
                       type="text"
                       value={sourceQuery}
                       onChange={(e) => {
@@ -3292,7 +3299,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     )}
                   </div>
 
-                  <select
+                  <select aria-label="Source status"
                     value={sourceStatusFilter}
                     onChange={(e) => {
                       setSourceStatusFilter(e.target.value);
@@ -3305,7 +3312,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     <option value="Paused">Paused</option>
                   </select>
 
-                  <select
+                  <select aria-label="Sort sources"
                     value={sourceSortBy}
                     onChange={(e) => setSourceSortBy(e.target.value)}
                     className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-zinc-300 cursor-pointer"
@@ -3342,7 +3349,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
               {sourceViewMode === 'table' ? (
                 <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
-                  <div className="overflow-x-auto">
+                  <div role="region" aria-label="Inbound sources" tabIndex={0} className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
@@ -3694,7 +3701,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
                         {autoPolicy.enabled && (
                           <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                            <select
+                            <select aria-label={'Auto-Replay trigger for ' + ep.name}
                               value={autoPolicy.mode}
                               onChange={(e) => {
                                 handleUpdateEndpointAutoReplay(ep.id, { mode: e.target.value });
@@ -3709,7 +3716,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                               <option value="scheduled">Trigger: Scheduled Backoff Sweeps</option>
                             </select>
 
-                            <select
+                            <select aria-label={'Auto-Replay cap for ' + ep.name}
                               value={autoPolicy.maxAttempts}
                               onChange={(e) =>
                                 handleUpdateEndpointAutoReplay(ep.id, {
@@ -3768,7 +3775,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   <div className="text-xs font-mono uppercase text-zinc-400">
                     Editable Raw Input JSON
                   </div>
-                  <textarea
+                  <textarea aria-label="Incoming transformation payload"
                     rows={10}
                     value={transformInputJson}
                     onChange={(e) => setTransformInputJson(e.target.value)}
@@ -3779,7 +3786,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   <div className="text-xs font-mono uppercase text-indigo-300">
                     Live Transformed Output Preview
                   </div>
-                  <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto h-[218px]">
+                  <pre tabIndex={0} aria-label="Transformed output" className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto h-[218px]">
                     {transformedOutputPreview}
                   </pre>
                 </div>
@@ -3828,8 +3835,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 <>
                   <FeaturePendingNotice
                     title="Embeddable White-Label Customer Webhook Portal"
-                    endpointContract="POST /api/control/projects/{projectId}/portal-sessions"
-                    description="Preview and test the white-label customer portal experience below. Programmatic portal session tokens will activate once the endpoint is merged."
+                    description="Preview and test the white-label customer portal experience below. Portal session tokens are unavailable in this local simulation."
                     onProbeEndpoint={() =>
                       handleProbeEndpointReadiness('/api/control/projects/{projectId}/portal-sessions')
                     }
@@ -4193,7 +4199,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     }}
                     className="space-y-3 text-xs"
                   >
-                    <input
+                    <input aria-label="Invite email address"
                       type="email"
                       value={inviteEmail}
                       onChange={(e) => setInviteEmail(e.target.value)}
@@ -4201,7 +4207,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
                     />
                     <div className="flex gap-2">
-                      <select
+                      <select aria-label="Invitation role"
                         value={inviteRole}
                         onChange={(e) => setInviteRole(e.target.value)}
                         className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200"
@@ -4221,7 +4227,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+              <div role="region" aria-label="Workspace members" tabIndex={0} className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
@@ -4389,7 +4395,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             setCurrentPlanId(plan.id);
                             triggerToast(
                               'Plan Updated',
-                              `Switched workspace subscription to ${plan.name} (${plan.allowanceLabel}).`
+                              `Selected ${plan.name} for this local preview (${plan.allowanceLabel}). No subscription was changed.`
                             );
                           }}
                           disabled={isCurrent}
@@ -4506,6 +4512,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     </p>
                   </div>
                 </div>
+                <div role="region" aria-label="Payment history" tabIndex={0} className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
@@ -4533,6 +4540,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           )}
@@ -4623,7 +4631,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     <form onSubmit={handleRequestEmailChange} className="space-y-2.5">
                       <label className="text-zinc-400 block">New Email Address</label>
                       <div className="flex gap-2">
-                        <input
+                        <input aria-label="New email address"
                           type="email"
                           required
                           value={newEmailInput}
@@ -4774,6 +4782,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateSource}
+            role="dialog" aria-modal="true" aria-label="Create inbound webhook source"
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -4781,6 +4790,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               <button
                 type="button"
                 onClick={() => setShowAddSourceModal(false)}
+                aria-label="Close source form"
                 className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -4789,7 +4799,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-400 block mb-1">Provider / Verification Scheme</label>
-                <select
+                <select aria-label="Provider / Verification Scheme"
                   value={newSourceProvider}
                   onChange={(e) => setNewSourceProvider(e.target.value)}
                   className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
@@ -4804,7 +4814,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">Source Display Name</label>
-                <input
+                <input aria-label="Source Display Name"
                   type="text"
                   required
                   value={newSourceName}
@@ -4840,6 +4850,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateDestination}
+            role="dialog" aria-modal="true" aria-label="Register outbound destination"
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -4847,6 +4858,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               <button
                 type="button"
                 onClick={() => setShowAddDestModal(false)}
+                aria-label="Close destination form"
                 className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -4855,7 +4867,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-400 block mb-1">Destination Name</label>
-                <input
+                <input aria-label="Destination Name"
                   type="text"
                   required
                   value={newDestName}
@@ -4866,7 +4878,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">HTTPS Receiver URL</label>
-                <input
+                <input aria-label="HTTPS Receiver URL"
                   type="url"
                   required
                   value={newDestUrl}
@@ -4903,7 +4915,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
                 {replayAccess.automatic && newDestAutoReplayEnabled && (
                   <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
-                    <select
+                    <select aria-label="Auto-Replay trigger"
                       value={newDestAutoReplayMode}
                       onChange={(e) => setNewDestAutoReplayMode(e.target.value)}
                       className="bg-[#111113] border border-zinc-800 rounded px-2 py-1.5 text-zinc-200"
@@ -4911,7 +4923,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       <option value="on-recovery">On Endpoint Recovery</option>
                       <option value="scheduled">Scheduled Sweeps</option>
                     </select>
-                    <select
+                    <select aria-label="Auto-Replay cap"
                       value={newDestAutoReplayMaxAttempts}
                       onChange={(e) => setNewDestAutoReplayMaxAttempts(Number(e.target.value))}
                       className="bg-[#111113] border border-zinc-800 rounded px-2 py-1.5 text-zinc-300"
@@ -4950,6 +4962,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateProject}
+            role="dialog" aria-modal="true" aria-label="Create project"
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -4957,6 +4970,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               <button
                 type="button"
                 onClick={() => setShowCreateProjectModal(false)}
+                aria-label="Close project form"
                 className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -4965,7 +4979,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-400 block mb-1">Project Display Name</label>
-                <input
+                <input aria-label="Project name"
                   type="text"
                   required
                   value={newProjectName}
@@ -5005,6 +5019,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleConfirmDeleteProject}
+            role="dialog" aria-modal="true" aria-label="Delete project"
             className="w-full max-w-md rounded-xl bg-[#111113] border border-rose-500/35 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -5012,7 +5027,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 <ShieldAlert className="w-4 h-4" />
                 <h3 className="text-sm font-semibold text-zinc-100">Delete Project Permanently</h3>
               </div>
-              <button
+              <button aria-label="Close project deletion confirmation"
                 type="button"
                 onClick={() => {
                   setProjectToDelete(null);
@@ -5033,7 +5048,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 <label className="text-zinc-400 block mb-1">
                   Type <span className="font-mono text-rose-300">{projectToDelete.slug}</span> to confirm:
                 </label>
-                <input
+                <input aria-label="Confirm project slug"
                   type="text"
                   required
                   value={deleteConfirmSlug}
@@ -5074,6 +5089,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleConfirmDeleteAccount}
+            role="dialog" aria-modal="true" aria-label="Delete account"
             className="w-full max-w-md rounded-xl bg-[#111113] border border-rose-500/35 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -5083,7 +5099,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   Delete Account Permanently
                 </h3>
               </div>
-              <button
+              <button aria-label="Close account deletion confirmation"
                 type="button"
                 onClick={() => {
                   setShowDeleteAccountModal(false);
@@ -5104,7 +5120,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 <label className="text-zinc-400 block mb-1">
                   Type <span className="font-mono text-rose-300">{userAccount.email}</span> to confirm:
                 </label>
-                <input
+                <input aria-label="Confirm account deletion"
                   type="text"
                   required
                   value={deleteAccountConfirmText}

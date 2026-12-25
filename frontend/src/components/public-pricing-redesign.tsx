@@ -12,7 +12,6 @@ import {
 
 import { PublicShell } from "@/components/public-shell";
 import {
-  CAPABILITY_FLAGS,
   FLEX_PACKS,
   estimateCustomMonthlyUsd,
   estimateTeamMonthlyUsd,
@@ -41,7 +40,7 @@ const TIERS = [
       "Inbound & outbound webhooks, signing, retries & manual DLQ replay",
       "Delivery Inspector, searchable logs & email failure alerts",
       "Hookstride-branded customer portal",
-      "24-hour credit exhaustion buffer (202 held)",
+      "Credit exhaustion protection for up to 24 hours",
     ],
   },
   {
@@ -52,7 +51,7 @@ const TIERS = [
     cadence: " prepaid",
     allowance: "25,000 credits / pack",
     carryover: "Unused active credits carry forward. No auto-renewal.",
-    cta: "Buy credits in workspace",
+    cta: "View workspace billing",
     href: "/dashboard?mode=production&section=billing",
     highlighted: false,
     limits: [
@@ -63,7 +62,7 @@ const TIERS = [
       "30-day event retention",
     ],
     features: [
-      "Everything in Free, plus white-label portal & $5/yr custom domain add-on",
+      "Everything in Free, plus white-label portal (name, logo & accent)",
       "Inbound & outbound mTLS + team roles",
       "Bulk replay & Auto-Replay on recovery (up to 3 / event)",
       "Slack, Discord & Teams alerts",
@@ -77,7 +76,7 @@ const TIERS = [
     cadence: "/ month",
     allowance: "250,000 credits / 30 days",
     carryover: "Graduated marginal bands above 250k. Optional renewal.",
-    cta: "Get started with Team",
+    cta: "View workspace billing",
     href: "/dashboard?mode=production&section=billing",
     highlighted: true,
     limits: [
@@ -88,7 +87,7 @@ const TIERS = [
       "90-day event retention",
     ],
     features: [
-      "Everything in Flex, plus 1 custom portal domain included",
+      "Everything in Flex, plus one customer-owned portal subdomain included",
       "SAML SSO with verified organization domains",
       "Advanced analytics & scheduled Auto-Replay (up to 10 / event)",
       "Custom signed webhook & PagerDuty alerts",
@@ -115,10 +114,12 @@ const TIERS = [
     features: [
       "Everything in Team, plus configurable shared delivery up to 200/s",
       "Tailored monthly credits & contract ceilings",
-      "Dedicated onboarding & billing review",
+      "Configurable resource limits",
     ],
   },
 ];
+
+const RETENTION_OPTIONS = [...Array.from({ length: 84 }, (_, i) => i + 7), ...Array.from({ length: 9 }, (_, i) => 120 + i * 30)];
 
 const BILLING_FAQS = [
   {
@@ -131,13 +132,14 @@ const BILLING_FAQS = [
   },
   {
     q: "What happens when credits run out?",
-    a: "Funded deliveries continue. Eligible new events can hold up to 24 hours (202 held) and resume on top-up; expired holds are not delivered or charged. Overflow returns a retryable response.",
+    a: "Funded deliveries continue. Eligible new events can hold up to 24 hours and resume on top-up; expired holds are not delivered or charged. Overflow returns a retryable response.",
   },
 ];
 
 export default function HookstridePricingPage() {
   const [monthlyCredits, setMonthlyCredits] = useState(1_250_000);
   const [customRetention, setCustomRetention] = useState(120);
+  const [customProjects, setCustomProjects] = useState(15);
   const [customRate, setCustomRate] = useState(100);
 
   const teamQuote = useMemo(
@@ -149,11 +151,11 @@ export default function HookstridePricingPage() {
     () =>
       estimateCustomMonthlyUsd({
         monthlyCredits: Math.max(1_000_000, monthlyCredits),
-        projects: 15,
+        projects: customProjects,
         retentionDays: customRetention,
         deliveriesPerSec: customRate,
       }),
-    [monthlyCredits, customRetention, customRate],
+    [monthlyCredits, customProjects, customRetention, customRate],
   );
 
   const flexBundles = Math.ceil(monthlyCredits / 25_000);
@@ -183,12 +185,10 @@ export default function HookstridePricingPage() {
             50,000 free credits every month, prepaid Flex packs that carry
             forward, graduated Team capacity, or Custom plans from $100/mo.
           </p>
-          {CAPABILITY_FLAGS.checkoutUsesAuthorizedCatalogOnly && (
-            <p className="rounded-xl border border-orange-500/30 bg-orange-500/10 px-4 py-2.5 text-xs text-orange-200">
-              Previewing {CAPABILITY_FLAGS.catalogVersion} advisory quotes.
-              Checkout stays on the currently authorized catalog until cutover.
-            </p>
-          )}
+          <p className="text-xs leading-relaxed text-zinc-400">
+            Planned pricing and features; advisory quotes only. Workspace billing
+            confirms the current offers, availability and purchase terms.
+          </p>
         </section>
 
         <section className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-4">
@@ -220,10 +220,10 @@ export default function HookstridePricingPage() {
 
                 <div>
                   <div className="flex items-baseline gap-1.5">
-                    <span className="font-mono text-3xl font-bold text-zinc-50">
+                    <span className={`font-mono font-bold text-zinc-50 whitespace-nowrap ${tier.id === "custom" ? "text-xl" : "text-3xl"}`}>
                       {tier.priceUsd}
                     </span>
-                    <span className="text-xs text-zinc-500">{tier.cadence}</span>
+                    <span className="text-xs text-zinc-500 whitespace-nowrap">{tier.cadence}</span>
                   </div>
                   <p className="mt-1 font-mono text-xs text-emerald-400">
                     {tier.allowance}
@@ -239,6 +239,11 @@ export default function HookstridePricingPage() {
                     </li>
                   ))}
                 </ul>
+                {tier.id === "flex" && (
+                  <p className="text-xs leading-relaxed text-zinc-400">
+                    Optional customer-owned portal subdomain hosting: proposed $5/year.
+                  </p>
+                )}
 
                 <div className="rounded-xl border border-zinc-800/80 bg-[#09090b] p-3.5">
                   <div className="mb-2 font-mono text-[10px] uppercase text-zinc-500">
@@ -288,7 +293,7 @@ export default function HookstridePricingPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
             <label className="space-y-2 text-xs">
               <div className="flex justify-between">
                 <span className="text-zinc-400">Monthly credits</span>
@@ -316,13 +321,24 @@ export default function HookstridePricingPage() {
               </div>
               <input
                 type="range"
-                min={90}
-                max={360}
-                step={30}
-                value={customRetention}
-                onChange={(e) => setCustomRetention(Number(e.target.value))}
+                min={0}
+                max={RETENTION_OPTIONS.length - 1}
+                step={1}
+                value={RETENTION_OPTIONS.indexOf(customRetention)}
+                aria-valuetext={`${customRetention} days`}
+                onChange={(e) => setCustomRetention(RETENTION_OPTIONS[Number(e.target.value)])}
                 className="w-full accent-orange-500"
               />
+            </label>
+
+            <label className="space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-zinc-400">Custom projects</span>
+                <span className="font-mono text-zinc-100">{customProjects}</span>
+              </div>
+              <input type="range" min={10} max={50} step={1}
+                value={customProjects} onChange={(e) => setCustomProjects(Number(e.target.value))}
+                className="w-full accent-orange-500" />
             </label>
 
             <label className="space-y-2 text-xs">
@@ -343,7 +359,7 @@ export default function HookstridePricingPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 border-t border-zinc-800/80 pt-5 sm:grid-cols-3">
-            <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
+            <div id="flex-packs" className="scroll-mt-24 rounded-xl border border-zinc-800 bg-[#09090b] p-4">
               <div className="font-mono text-[10px] uppercase text-zinc-500">
                 Flex pack estimate
               </div>
@@ -351,11 +367,11 @@ export default function HookstridePricingPage() {
                 ${flexPackQuote.toFixed(2)} USD
               </div>
               <p className="mt-1 font-mono text-[11px] text-zinc-500">
-                ~{flexBundles.toLocaleString()} × 25k pack equivalents
+                {flexBundles.toLocaleString()} × 25k credit equivalents
               </p>
             </div>
 
-            <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
+            <div id="team-calculator" className="scroll-mt-24 rounded-xl border border-zinc-800 bg-[#09090b] p-4">
               <div className="font-mono text-[10px] uppercase text-zinc-500">
                 Team 30-day estimate
               </div>
@@ -369,7 +385,7 @@ export default function HookstridePricingPage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
+            <div id="custom-configurator" className="scroll-mt-24 rounded-xl border border-zinc-800 bg-[#09090b] p-4">
               <div className="font-mono text-[10px] uppercase text-zinc-500">
                 Custom monthly estimate
               </div>
@@ -379,7 +395,7 @@ export default function HookstridePricingPage() {
                   : `$${customQuote.totalUsd.toFixed(2)} USD`}
               </div>
               <p className="mt-1 font-mono text-[11px] text-zinc-500">
-                15 projects · {customRetention}d · {customRate}/s
+                {customProjects} projects · {customRetention}d · {customRate}/s
               </p>
             </div>
           </div>

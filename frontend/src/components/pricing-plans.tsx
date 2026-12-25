@@ -85,9 +85,7 @@ export function PricingPlans() {
 
         {CAPABILITY_FLAGS.checkoutUsesAuthorizedCatalogOnly && (
           <p className="pricing-catalog-note">
-            Previewing <code>{CAPABILITY_FLAGS.catalogVersion}</code> catalog.
-            Actual checkout remains on the currently authorized catalog until
-            billing cutover.
+            Planned pricing and features. Workspace billing confirms current offers, availability and purchase terms.
           </p>
         )}
 

@@ -24,8 +24,10 @@ import {
   FLEX_UNIT_CREDITS,
   FLEX_UNIT_PRICE,
   PLAN_TIERS,
+  INITIAL_BILLING_RECORDS,
 } from "./dashboard-preview-data";
 import { LiveStateContext } from "./use-preview-state";
+import { usePreviewBillingState } from "@/lib/preview-billing-state";
 import { DashboardView } from "./dashboard-view";
 import { useManagedTesting } from "./managed-testing";
 import { buildDashboardNavigation } from "./dashboard-navigation";
@@ -40,6 +42,7 @@ export default function App({
   const {
     ready, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, billingReturn, clearBillingReturn,
   } = useDashboardLocation(initialEnvironment);
+  const previewBilling = usePreviewBillingState(activeEnvironment, INITIAL_BILLING_RECORDS, !authenticated);
   if (!ready)
     return (
       <div
@@ -60,6 +63,7 @@ export default function App({
         setActiveEnvironment={setActiveEnvironment}
         activeNav={activeNav}
         setActiveNav={setActiveNav}
+        previewBilling={previewBilling}
         billingReturn={billingReturn}
         clearBillingReturn={clearBillingReturn}
       />
@@ -68,6 +72,7 @@ export default function App({
 }
 
 function EnvironmentDashboard({
+  previewBilling,
   billingReturn,
   clearBillingReturn,
   activeEnvironment,
@@ -274,7 +279,7 @@ function EnvironmentDashboard({
     setSupportReply,
     toast,
     setToast,
-  } = useDashboardState({ activeEnvironment, authenticated, live, activeNav });
+  } = useDashboardState({ activeEnvironment, authenticated, live, activeNav, previewBilling });
   const testing = useManagedTesting(managedTesting, liveInventory.memberships);
   const sourceCatalog = useSourceCatalog(!managedTesting && (activeNav === "sources" || (isSandboxEnv && activeNav === "test-studio")));
   const previewProviders = useMemo(() => buildPreviewProviders(sourceCatalog.groups), [sourceCatalog.groups]);

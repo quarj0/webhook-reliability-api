@@ -29,8 +29,7 @@ export default function BillingPolicyPage() {
       <LegalSection title="1. Available plans">
         <ul>
           <li>
-            <strong>Free:</strong> a no-charge monthly allowance of 50,000
-            credits per workspace, resetting each calendar month.
+            <strong>Free:</strong> a no-charge monthly allowance of credits per workspace, resetting each calendar month.
           </li>
           <li>
             <strong>Flex:</strong> prepaid credit packs shared across projects
@@ -40,12 +39,10 @@ export default function BillingPolicyPage() {
           </li>
           <li>
             <strong>Team:</strong> prepaid access for a 30-day period with a
-            250,000-credit base allowance and graduated marginal bands above
-            that threshold.
+            base allowance and graduated marginal bands above that threshold.
           </li>
           <li>
-            <strong>Custom:</strong> negotiated monthly access starting from
-            1,000,000 credits per month with configurable project counts,
+            <strong>Custom:</strong> negotiated monthly credit allowances with configurable project counts,
             retention windows, and delivery rate ceilings.
           </li>
         </ul>
@@ -54,12 +51,9 @@ export default function BillingPolicyPage() {
           <Link href="/pricing" className="underline">
             Pricing
           </Link>{" "}
-          for current plan offers, credit bands, and features. Your workspace
-          entitlement determines which offers are available, and live checkout
-          remains gated to the authorized catalog until cutover. Any applicable
+          for current plan offers, credit bands, and features. Your workspace entitlement determines which offers are available. The pricing calculator provides advisory estimates; confirm the current terms at checkout before purchasing. Any applicable
           taxes, processor charges, or price changes are shown before payment
-          where required. Future offer changes do not alter completed
-          purchases.
+          where required. Future offer changes do not alter the terms of completed purchases.
         </p>
       </LegalSection>
       <LegalSection title="2. Prepaid access and renewal">
@@ -97,9 +91,8 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="3. How credits are metered and buffered">
         <p>
-          Each accepted payload is metered at <strong>1 credit per started 64 KiB</strong>{" "}
-          of uncompressed data (minimum 1 credit, maximum 256 KiB / 4 credits
-          per payload). Outbound fan-out charges per accepted destination; for
+          For purchases under payload-based credit terms, each accepted payload is metered at <strong>1 credit per started 64 KiB</strong>{" "}
+          of uncompressed data (minimum 1 credit, maximum 256 KiB / 4 credits per payload). Older event-based purchases retain their original metering terms. Outbound fan-out charges per accepted destination; for
           the incoming gateway, one distinct accepted upstream notification is
           charged once regardless of how many destinations match. A payload
           rejected before acceptance does not consume credits.
@@ -113,7 +106,7 @@ export default function BillingPolicyPage() {
         </p>
         <p>
           When credits are exhausted, already-funded deliveries continue.
-          Eligible new events can be held for up to <strong>24 hours</strong>{" "}
+          Where credit buffering is supported, eligible new events can be held for up to <strong>24 hours</strong>{" "}
           (<code>202</code> held) and resume once credits are topped up; expired
           holds are neither delivered nor charged. Overflow beyond buffer
           capacity returns a retryable response rather than billing surprise

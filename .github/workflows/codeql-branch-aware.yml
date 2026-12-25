@@ -114,3 +114,23 @@ jobs:
         uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"
+          output: results
+      - name: Report exact CodeQL result counts
+        shell: python
+        run: |
+          import json
+          from pathlib import Path
+
+          reports = sorted(Path("results").glob("*.sarif"))
+          if not reports:
+              raise SystemExit("No CodeQL SARIF report found after successful analysis")
+          for report in reports:
+              runs = json.loads(report.read_text(encoding="utf-8"))["runs"]
+              results = [result for run in runs for result in run.get("results", [])]
+              print(f"{report.name}: {len(results)} result(s)")
+              for result in results:
+                  for location in result.get("locations", []):
+                      physical = location.get("physicalLocation", {})
+                      uri = physical.get("artifactLocation", {}).get("uri", "")
+                      line = physical.get("region", {}).get("startLine", "")
+                      print(json.dumps({"rule": result.get("ruleId", ""), "path": uri, "line": line}))

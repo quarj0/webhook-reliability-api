@@ -90,11 +90,10 @@ const MATRIX_GROUPS = [
         "All",
       ],
       [
-        "Google sign-in, MFA, login sessions, standard reliability & support",
+        "Email failure alerts and standard support",
         "All",
       ],
       ["Hookstride-branded portal & scoped polling streams", "All"],
-      ["CLI, API v2 & language SDKs (after release verification)", "All"],
     ],
   },
   {
@@ -178,10 +177,8 @@ export function PricingWorkbench() {
     <div className="space-y-16">
       {CAPABILITY_FLAGS.checkoutUsesAuthorizedCatalogOnly && (
         <div className="rounded-xl border border-orange-500/30 bg-orange-500/10 px-4 py-3 text-xs text-orange-200">
-          Previewing{" "}
-          <code className="font-mono">{CAPABILITY_FLAGS.catalogVersion}</code>{" "}
-          pricing (advisory estimates). Live checkout remains on the currently
-          authorized catalog until the new billing backend is commissioned.
+          Planned pricing (advisory estimates). Workspace billing confirms
+          current offers, availability and purchase terms.
         </div>
       )}
 
