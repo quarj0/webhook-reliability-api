@@ -66,8 +66,15 @@ database or certificates.
 The project-scoped control API prepares a public client-authentication leaf
 certificate and a distinct one-time `whmtls_` token. A fresh local MFA
 workspace administrator session, exact Production project/workspace and
-current approved canonical Enterprise agreement are required; every eligible
-project of that plan can use it without a workspace deployment allowlist. Token readback is masked metadata only.
+current canonical paid workspace authority (Flex, Team, or approved Custom
+agreement) are required. Every eligible Production project of that workspace
+can use it without a workspace deployment allowlist. The exact subscription
+and uninterrupted security epoch (or approved Custom agreement) bind each
+issued token; a lapse, cancellation, refund-driven plan downgrade, or
+replacement authority cannot revive an old token. The token expiry is bounded
+by the certificate and the paid period when finite. Renewal before expiry
+preserves the epoch but does not extend an already issued token. Token readback
+is masked metadata only.
 Revocation does not delete the existing project; no public listener activation
 or customer private key upload is part of this preparation slice.
 
@@ -89,7 +96,7 @@ trust, exact restricted reader/writer privileges and dev-only acceptance.
 No existing provider hostname, certificate or ordinary API key changes.
 
 The owner fleet transaction automatically derives the exact scoped Go authority
-for every current eligible Enterprise project when the global dev runtime and
+for every current eligible paid-plan project when the global dev runtime and
 role prerequisites are configured. No individual workspace commissioning list.
 Set the globally approved role names `HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN`
 and `HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN` alongside the restricted
