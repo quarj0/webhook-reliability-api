@@ -37,9 +37,13 @@ export function usePreviewBillingState(
   const [byMode, setByMode] = useState<Partial<Record<Mode, PreviewBilling>>>({});
   const current = enabled ? byMode[mode] ?? initial : empty;
 
-  useEffect(() => {
+  // Reset before rendering a changed authentication boundary, rather than
+  // scheduling an extra effect-driven render or reviving old preview records.
+  const [previousEnabled, setPreviousEnabled] = useState(enabled);
+  if (previousEnabled !== enabled) {
+    setPreviousEnabled(enabled);
     if (!enabled) setByMode({});
-  }, [enabled]);
+  }
 
   useEffect(() => {
     // Remove the six legacy preview billing entries without inspecting any
