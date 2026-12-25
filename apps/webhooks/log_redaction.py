@@ -105,9 +105,21 @@ SAFE_SHORT_RESPONSE = {
 
 def sensitive_key(key: str) -> bool:
     # Handle API_KEY, APIKey, apiKey, and ACCESS_TOKEN consistently.
-    normalized = str(key).replace("-", "_")
-    normalized = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", normalized)
-    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", normalized).lower()
+    # Split ASCII camel-case and acronym boundaries in one linear pass.
+    # An unanchored [A-Z]+ regex retries at every offset of a long acronym.
+    raw = str(key).replace("-", "_")
+    pieces = []
+    for index, char in enumerate(raw):
+        if index and "A" <= char <= "Z":
+            prev = raw[index - 1]
+            next_char = raw[index + 1] if index + 1 < len(raw) else ""
+            if (
+                "a" <= prev <= "z" or "0" <= prev <= "9"
+                or ("A" <= prev <= "Z" and "a" <= next_char <= "z")
+            ):
+                pieces.append("_")
+        pieces.append(char)
+    normalized = "".join(pieces).lower()
     return normalized in SENSITIVE_NAMES or normalized.endswith(SENSITIVE_SUFFIXES)
 
 
