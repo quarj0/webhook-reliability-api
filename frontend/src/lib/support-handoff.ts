@@ -38,7 +38,7 @@ export function confirmsHumanHandoff(message: string): boolean {
 }
 
 export function handoffTopic(message: string, needsHuman = false): HandoffTopic | null {
-  if (/\b(?:don't|don’t|do not|no need to)\b.{0,35}\b(?:human|ticket|person|support request)\b/is.test(message)) return null;
+  if (/\b(?:don't|don’t|do not|no need to)\b[\s\S]{0,35}\b(?:human|ticket|person|support request)\b/i.test(message)) return null;
   if (account.test(message) && recovery.test(message)) return "account";
   if (delivery.test(message) && problem.test(message) && (unresolved.test(message) || needsHuman)) return "integration";
   if (needsHuman && /\b(?:refund|chargeback|payment dispute|disputed charge)\b/i.test(message)) return "billing";
