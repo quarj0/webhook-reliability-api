@@ -103,3 +103,49 @@ test("API reference uses canonical v2 paths and control-token configuration snip
   await expect(reference).toHaveAttribute("href", "#endpoint-post-control-v2-projects-project-id-incoming-bindings");
   await expect(page.locator("#endpoint-post-control-v2-projects-project-id-incoming-bindings")).toHaveCount(1);
 });
+
+test("reference registration now documents scoped credentials and rotation/deletion", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.goto("/docs/reference");
+  await expect(page.locator("#endpoint-count")).toHaveText("66 endpoints");
+  const authFilter = page.getByRole("group", {name:"Credential type"});
+  await authFilter.getByRole("button", {name:"Registration key"}).click();
+  await expect(page.locator("#endpoint-count")).toHaveText("1 endpoint");
+  const registration = page.locator("#endpoint-post-control-v2-incoming-register-reference");
+  await registration.locator("summary").click();
+  await expect(registration.locator(".auth-badge")).toHaveText("Registration key");
+  await expect(registration.locator('[data-snippet="curl"]')).toContainText("$HOOKSTRIDE_REGISTRATION_KEY");
+  await expect(registration.locator('[data-snippet="curl"]')).not.toContainText("HOOKSTRIDE_CONTROL_TOKEN");
+  for (const [label,lang] of [["JavaScript","javascript"],["Python","python"]]) {
+    await registration.getByRole("button",{name:label,exact:true}).click();
+    await expect(registration.locator(`[data-snippet="${lang}"]`)).toContainText("YOUR_REGISTRATION_KEY");
+    await expect(registration.locator(`[data-snippet="${lang}"]`)).not.toContainText("YOUR_CONTROL_TOKEN");
+  }
+  await authFilter.getByRole("button",{name:"All"}).click();
+  for (const id of ["endpoint-delete-control-v2-projects-project-id-incoming-bindings-binding-id","endpoint-post-control-v2-projects-project-id-incoming-registration-keys-key-id-rotate"]) {
+    const card = page.locator("#"+id);
+    await card.locator("summary").click();
+    await expect(card.locator(".auth-badge")).toHaveText("Control token");
+  }
+});
+
+test("system-only appearance and notice have truthful copy and non-overlapping controls", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.addInitScript(() => { localStorage.setItem("webhook-docs-theme", "dark"); });
+  await page.emulateMedia({colorScheme:"light"});
+  for (const width of [1366, 800, 390]) {
+    await page.setViewportSize({width,height:800});
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-theme","light");
+    const notice=page.getByRole("complementary",{name:"Cookie information"});
+    await expect(notice).toContainText("notice acknowledgement");
+    await expect(notice).not.toContainText("display preference");
+    const button=notice.getByRole("button",{name:"Got it"});
+    await button.scrollIntoViewIfNeeded();
+    const got=await button.boundingBox(),support=await page.getByRole("button",{name:"Open Hookstride Support"}).boundingBox();
+    expect(got).not.toBeNull();expect(support).not.toBeNull();
+    expect(got!.x+got!.width<=support!.x || got!.y+got!.height<=support!.y || support!.y+support!.height<=got!.y).toBe(true);
+  }
+  await page.goto("/cookies");
+  await expect(page.getByText(/does not save a separate theme preference/i)).toBeVisible();
+});

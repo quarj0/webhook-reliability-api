@@ -26,6 +26,20 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   response.setHeader("Cache-Control", "private, no-store");
   if (dashboardPreflightFixture(request, response)) return;
   if (await billingFixture(request, response)) return;
+  if (request.method === "POST" && request.url === "/control/v2/support/contact/") {
+    // Isolated contact endpoint used to verify actual relay admission.
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const fields = JSON.parse(raw);
+    if (fields.email !== "person+tag@example.invalid" || fields.name !== "Fixture Person") {
+      response.statusCode = 422;
+      response.end(JSON.stringify({ detail: "Unexpected fixture contact." }));
+      return;
+    }
+    response.statusCode = 201;
+    response.end(JSON.stringify({ detail: "Fixture contact accepted." }));
+    return;
+  }
   if (request.method === "GET" && request.url === "/control/v2/me/" && fixtureTokens.has(request.headers.authorization)) {
     response.end(JSON.stringify({ user: { id: 12, public_id: "70ab5928-40d4-4d30-8f20-9f75851fc912", email: "fixture@example.invalid", first_name: "Fixture", last_name: "User" } }));
     return;

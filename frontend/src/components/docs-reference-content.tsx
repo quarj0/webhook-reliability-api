@@ -29,6 +29,14 @@ const METHOD_STYLE: Record<string, string> = {
   patch: "border-amber-500/30 bg-amber-500/10 text-amber-300",
   delete: "border-rose-500/30 bg-rose-500/10 text-rose-400",
 };
+function credentialVariable(auth: string, illustrative = false) {
+  switch (auth) {
+    case "project": return illustrative ? "YOUR_PROJECT_API_KEY" : "HOOKSTRIDE_API_KEY";
+    case "registration": return illustrative ? "YOUR_REGISTRATION_KEY" : "HOOKSTRIDE_REGISTRATION_KEY";
+    case "control": return illustrative ? "YOUR_CONTROL_TOKEN" : "HOOKSTRIDE_CONTROL_TOKEN";
+    default: return "";
+  }
+}
 function authLabel(auth: string) {
   if (auth === "none") return "Public";
   if (auth === "project") return "Project key";
@@ -59,15 +67,16 @@ export async function ReferenceContent({
               API REFERENCE · {catalog.version}
             </span>
             {embedded ? (
-              <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">Complete API Reference</h2>
+              <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">API Reference</h2>
             ) : (
               <h1 className="text-3xl font-bold tracking-tight text-zinc-50 sm:text-4xl">Endpoints and request formats</h1>
             )}
             <p>
               {embedded
-                ? "Everything you need to integrate, manage, and troubleshoot."
-                : "Documented integration and management operations. Availability depends on your project and environment. Project API keys and short-lived control tokens are different credentials."}
+                ? "Documented integration and management operations, with credential types and request examples."
+                : "Documented integration and management operations. Availability depends on your project and environment. Project API keys, short-lived control tokens and scoped registration keys are different credentials."}
             </p>
+            <p className="muted">For the conditional held receipt, retryable quota errors and upcoming metering terms, read <Link className="guide-link" href="/docs#credit-metering">Credit metering &amp; delivery continuity</Link>.</p>
             <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes. For migration from legacy configuration, use a control token and explicit project ID, not a project delivery key. Older deployments may still expose compatibility routes; validate v2 health before changing clients.</p>
           </div>
           <span className="inline-flex rounded-lg border border-zinc-800 bg-[#111113] px-2.5 py-1 font-mono text-[11px] text-zinc-300">Raw JSON</span>
@@ -251,9 +260,7 @@ export async function ReferenceContent({
                               endpoint.auth === "none"
                                 ? ""
                                 : '  -H "Authorization: Bearer $' +
-                                  (endpoint.auth === "project"
-                                    ? "HOOKSTRIDE_API_KEY"
-                                    : "HOOKSTRIDE_CONTROL_TOKEN") +
+                                  credentialVariable(endpoint.auth) +
                                   '"',
                               endpoint.body === null
                                 ? ""
@@ -287,9 +294,7 @@ export async function ReferenceContent({
                                     : {
                                         Authorization:
                                           "Bearer " +
-                                          (endpoint.auth === "project"
-                                            ? "YOUR_PROJECT_API_KEY"
-                                            : "YOUR_CONTROL_TOKEN"),
+                                          credentialVariable(endpoint.auth, true),
                                         ...(endpoint.body === null
                                           ? {}
                                           : {
@@ -335,9 +340,7 @@ export async function ReferenceContent({
                                     : {
                                         Authorization:
                                           "Bearer " +
-                                          (endpoint.auth === "project"
-                                            ? "YOUR_PROJECT_API_KEY"
-                                            : "YOUR_CONTROL_TOKEN"),
+                                          credentialVariable(endpoint.auth, true),
                                       },
                                 ) +
                                 ",",

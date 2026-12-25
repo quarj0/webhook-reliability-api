@@ -50,7 +50,7 @@ export function safeSupportHref(raw: string): string | null {
     ) {
       return "https://status.hookstride.com/";
     }
-    if (parsed.origin !== "https://hookstride.com") return null;
+    if (parsed.origin !== "https://hookstride.com" || parsed.username || parsed.password) return null;
     if (parsed.pathname === "/" && parsed.hash === "#pricing" && !parsed.search) {
       return "/#pricing";
     }
@@ -59,8 +59,17 @@ export function safeSupportHref(raw: string): string | null {
     const path = PUBLIC_PATHS.find(
       candidate => parsed.pathname === candidate || parsed.pathname === candidate + "/",
     );
-    if (!path || parsed.username || parsed.password) return null;
-    return path + parsed.search + parsed.hash;
+    if (!path) return null;
+    // Keep the canonical query/fragment (including order, duplicates and
+    // existing percent escapes) rather than regenerating parameters. Encode
+    // HTML-delimiting characters explicitly at the URL output boundary. The
+    // WHATWG URL parser already percent-encodes these, so this is normally
+    // a no-op and does not double-encode existing escapes or separators.
+    const suffix = (parsed.search + parsed.hash)
+      .replace(/</g, "%3C")
+      .replace(/>/g, "%3E")
+      .replace(/"/g, "%22");
+    return path + suffix;
   } catch {
     return null;
   }

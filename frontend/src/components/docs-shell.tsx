@@ -15,14 +15,14 @@ const GUIDES: DocsSection[] = [
   ["/docs#quickstart", "Quickstart"],
   ["/docs#cli-console", "CLI & console"],
   ["/docs#language-sdks", "Language SDKs"],
-  ["/docs#send-events", "Send events"],
-  ["/docs#receive-webhooks", "Receive webhooks"],
+  ["/docs#authentication", "Authentication & API key scopes"],
   ["/docs#provider-credentials", "Provider connections"],
-  ["/docs#authentication", "Authentication"],
-  ["/docs#api-key-scopes", "API key scopes"],
   ["/docs#inbound-routing", "Inbound routing"],
   ["/docs#webhook-security", "Signing & retries"],
+  ["/docs#send-events", "Send events"],
+  ["/docs#receive-webhooks", "Receive webhooks"],
   ["/docs#delivery-recovery", "Recovery & diagnostics"],
+  ["/docs#credit-metering", "Credits & continuity"],
 ];
 
 const API_GROUPS: DocsSection[] = [
@@ -74,14 +74,6 @@ function applyEndpointFilter(term: string) {
 
 function revealEndpoint(target: HTMLElement | null) {
   if (!target) return;
-  let revealed = false;
-  for (let parent = target.parentElement; parent; parent = parent.parentElement) {
-    if (parent instanceof HTMLDetailsElement && parent.hasAttribute("data-doc-guide") && !parent.open) {
-      parent.open = true;
-      revealed = true;
-    }
-  }
-  if (revealed) requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
   if (!(target instanceof HTMLDetailsElement)) return;
   if (target.matches("[data-endpoint-card]") && (target.hidden || target.closest("[data-endpoint-group]")?.hasAttribute("hidden"))) {
     const search = document.getElementById("endpoint-search") as HTMLInputElement | null;
@@ -159,6 +151,16 @@ export function DocsShell({
       }
       const target = id ? document.getElementById(id) : null;
       revealEndpoint(target);
+      // Guide content is always visible. Align the addressed section after
+      // rendering, including direct links and rapid consecutive fragment changes.
+      if (target) {
+        const hash = window.location.hash;
+        requestAnimationFrame(() => {
+          if (target.isConnected && window.location.hash === hash) {
+            target.scrollIntoView({ block: "start", behavior: "instant" });
+          }
+        });
+      }
     }
     expandHash();
     window.addEventListener("hashchange", expandHash);

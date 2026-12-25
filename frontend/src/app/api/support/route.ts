@@ -11,6 +11,43 @@ const topics = new Set([
   "other",
 ]);
 type ContactInput = Record<string, unknown>;
+// A legitimate form (including JSON escapes for all 4,000 message
+// characters) fits comfortably within this byte budget.
+const MAX_CONTACT_BODY_BYTES = 32 * 1024;
+
+async function readContactBody(request: Request): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      size += value.byteLength;
+      if (size > MAX_CONTACT_BODY_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function validEmail(email: string): boolean {
+  const value = email.trim();
+  if (value.length > 254 || /[\s\u0000-\u001f\u007f]/.test(value)) return false;
+  // Exactly one @ and at least one non-terminal domain dot. The backend
+  // still validates the actual address; this coarse syntax check is linear,
+  // with no ambiguous repeated character classes or regex backtracking.
+  const at = value.indexOf("@");
+  if (at < 1 || at !== value.lastIndexOf("@")) return false;
+  const dot = value.lastIndexOf(".");
+  return dot > at + 1 && dot < value.length - 1;
+}
 
 function isValid(input: ContactInput): boolean {
   const name = input.name,
@@ -21,8 +58,7 @@ function isValid(input: ContactInput): boolean {
     name.trim().length > 0 &&
     name.trim().length <= 120 &&
     typeof email === "string" &&
-    email.trim().length <= 254 &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
+    validEmail(email) &&
     typeof message === "string" &&
     message.trim().length >= 15 &&
     message.length <= 4000 &&
@@ -43,7 +79,11 @@ export async function POST(request: NextRequest) {
   }
   let fields: ContactInput;
   try {
-    fields = await request.json();
+    const body = await readContactBody(request);
+    if (body === null) {
+      return NextResponse.json({ detail: "Request too long." }, { status: 413 });
+    }
+    fields = JSON.parse(body);
     if (
       !fields ||
       typeof fields !== "object" ||

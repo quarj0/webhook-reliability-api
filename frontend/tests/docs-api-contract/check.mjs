@@ -13,7 +13,9 @@ for (const row of catalog.endpoints) {
   operations.set(key, row);
   assert.match(row.path, /^\/(?:api|control)\/v2\//);
   if (row.path.startsWith('/control/v2/')) {
-    assert.equal(row.auth, (row.path === '/control/v2/billing/catalog/' || (row.path.startsWith('/control/v2/auth/') && row.method === 'POST' && !row.path.endsWith('/logout/'))) ? 'none' : 'control', key);
+    const registration = row.path === '/control/v2/incoming/register-reference/' && row.method === 'POST';
+    const publicEndpoint = row.path === '/control/v2/billing/catalog/' || (row.path.startsWith('/control/v2/auth/') && row.method === 'POST' && !row.path.endsWith('/logout/'));
+    assert.equal(row.auth, registration ? 'registration' : publicEndpoint ? 'none' : 'control', key);
   } else {
     assert.equal(row.auth, ['/api/v2/health/', '/api/v2/sources/catalog/'].includes(row.path) ? 'none' : 'project', key);
   }
@@ -39,7 +41,14 @@ for (const method of ['PATCH', 'DELETE']) {
   assert(operations.get(`${method} ${prefix}incoming/route-lifecycle/{route_id}/`).body.expected_revision);
 }
 verify('POST', 'incoming/registration-keys/{key_id}/revoke/');
-assert(!catalog.endpoints.some(row => row.path.includes('register-reference') || /bindings\/\{/.test(row.path)));
+verify('DELETE', 'incoming/bindings/{binding_id}/');
+verify('POST', 'incoming/registration-keys/{key_id}/rotate/');
+const registration = operations.get('POST /control/v2/incoming/register-reference/');
+assert.equal(registration.auth, 'registration');
+assert.deepEqual(registration.body, { reference: 'ORDER-123' });
+assert.equal(registration.status, 201);
+assert.equal(catalog.endpoints.length, 66);
+assert(!catalog.endpoints.some(row => /no (canonical |public )?v2 .*?(callback|deletion|delete route)|public v2 reference-registration callback is not available/i.test(row.description)));
 assert(operations.has('POST /api/v2/events/'));
 assert(operations.has('GET /api/v2/health/'));
 const references = ['src/app/docs/page.tsx', 'src/app/docs/performance/page.tsx', 'src/app/how-it-works/page.tsx', 'src/app/integrations/page.tsx', 'src/components/docs-shell.tsx', 'src/components/docs-reference-content.tsx'];

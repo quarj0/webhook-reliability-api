@@ -243,7 +243,8 @@ export default function PrivacyPage() {
         <p>
           The website uses necessary session and MFA-related cookies to
           authenticate and secure logins, and local browser storage to remember
-          a light/dark appearance preference and cookie notice acknowledgement.
+          cookie notice acknowledgement. The website follows your device’s
+          appearance setting rather than storing a separate theme preference.
           Temporary session storage also supports checkout return handling.
           We do not currently set
           first-party advertising or cross-site behavioral tracking cookies as
