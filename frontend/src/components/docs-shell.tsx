@@ -23,6 +23,7 @@ const GUIDES: DocsSection[] = [
   ["/docs#inbound-routing", "Inbound routing"],
   ["/docs#webhook-security", "Signing & retries"],
   ["/docs#delivery-recovery", "Recovery & diagnostics"],
+  ["/docs#credit-metering", "Credits & continuity"],
 ];
 
 const API_GROUPS: DocsSection[] = [

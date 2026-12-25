@@ -843,8 +843,11 @@ export default async function DocsPage() {
                 <code> endpoints</code>, <code>event_type</code> and
                 <code> payload</code>. Supply an <code>Idempotency-Key</code>.
                 Each recipient gets an independently retried event and consumes
-                one event from the existing allowance. Invalid destinations or
-                insufficient quota reject the whole request.
+                one event from the existing allowance under existing event-based terms.
+                Invalid destinations reject the request. When the allowance is
+                exhausted, a commissioned credit-hold runtime can accept the
+                whole eligible batch as a durable hold; otherwise the request
+                is rejected. See <a className="guide-link" href="#credit-metering">credit metering and continuity</a>.
               </p>
               <p>
                 <strong>
@@ -1111,6 +1114,111 @@ export default async function DocsPage() {
           </section>
             </div>
           </details>
+        </section>
+
+
+        <section id="credit-metering" className="space-y-4 scroll-mt-24">
+          <SectionHead kicker="BILLING &amp; DELIVERY" title="Credit metering &amp; delivery continuity">
+            Keep accepted delivery work separate from billing exhaustion. The new
+            payload-credit model is planned; existing purchased event-based terms
+            remain unchanged until the applicable revised plan is commissioned.
+          </SectionHead>
+          <div className="info-card">
+            <h3>Planned payload-credit calculation</h3>
+            <p>Under the new metering terms, each accepted uncompressed payload is
+              charged at one credit per started 64 KiB, minimum one, up to 256 KiB
+              (four credits). Lossless storage compression does not reduce the
+              billed byte length. Larger payloads are not accepted.</p>
+            <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {[
+                ["0–64 KiB", "1 credit"], ["Over 64–128 KiB", "2 credits"],
+                ["Over 128–192 KiB", "3 credits"], ["Over 192–256 KiB", "4 credits"],
+              ].map(([band, charge]) => (
+                <div key={band} className="min-w-0 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2">
+                  <dt className="font-mono text-xs text-zinc-400">{band}</dt>
+                  <dd className="text-sm font-semibold text-zinc-100">{charge}</dd>
+                </div>
+              ))}
+            </dl>
+            <ul>
+              <li>Outbound fan-out: charge per accepted destination. A 100 KiB
+                payload delivered to three destinations uses six credits under
+                the new metering terms.</li>
+              <li>Inbound: charge once per distinct accepted notification,
+                regardless of matching destinations.</li>
+              <li>Manual replay is a new admission. Automatic retries, same-ID
+                automatic recovery and valid idempotent duplicates consume no
+                additional credits. Testing usage is separate from Production.</li>
+            </ul>
+            <p>Confirm the current purchase terms in workspace billing. There
+              are no surprise postpaid overages.</p>
+            <Link href="/billing-policy" className="guide-link">Read the billing policy →</Link>
+          </div>
+          <div className="info-card">
+            <h3>Exhaustion and durable held events</h3>
+            <p>Already-funded deliveries continue according to their normal
+              delivery and safety policies even when credits run out. A
+              commissioned Go Production deployment may accept eligible new
+              events into a bounded hold for up to 24 hours. New outbound single
+              and fan-out callers must opt in to the additive held receipt by
+              sending <code>X-Hookstride-Accept-Held-Events: 1</code>.
+              Existing callers without this header receive a retryable rejection
+              instead of an unexpected held success. Signed inbound callbacks
+              follow their verified provider contract and do not require the header.</p>
+            <CodeBlock id="credit-hold-send-curl">{[
+              `curl -X POST '${baseUrl}/api/v2/events/'`,
+              '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY"',
+              "  -H 'Content-Type: application/json'",
+              "  -H 'Idempotency-Key: order-1042-paid'",
+              "  -H 'X-Hookstride-Accept-Held-Events: 1'",
+              `  -d '{"endpoint":"DESTINATION_UUID","event_type":"order.paid","payload":{"order_id":"1042"}}'`,
+            ].join(" \\\n")}</CodeBlock>
+            <p>The normal funded receipt is HTTP 201 with status <code>pending</code>.
+              HTTP 202 indicates an eligible event was durably held, not yet
+              funded or dispatched. Relevant fields of a held receipt:</p>
+            <CodeBlock id="credit-hold-receipt">{JSON.stringify({
+              id:"EVENT_UUID",status:"held_for_credits",
+              credit_hold_expires_at:"2026-12-26T19:00:00Z",
+            }, null, 2)}</CodeBlock>
+            <p>Once eligible credits are replenished before the immutable
+              deadline, the runtime charges the original admission once and
+              releases the same event ID without recomputing the route.
+              If funding does not arrive by the deadline, status becomes
+              <code> expired_for_credits</code>. The payload is scrubbed, no
+              delivery or charge occurs, and the owner receives an aggregate
+              notification. A later top-up cannot revive or replay the expired
+              event; a new application event/key is required if resubmission is
+              appropriate. The event detail/list and statistics expose hold
+              status and expiry. Availability depends on runtime commissioning.</p>
+            <p>If a safe hold cannot be made, the service rejects the request.
+              A full hold buffer returns HTTP 429 with <code>Retry-After: 60</code>
+              and the code below. No event was accepted or charged.</p>
+            <CodeBlock id="credit-hold-overflow">{`HTTP/1.1 429 Too Many Requests
+Retry-After: 60
+Content-Type: application/json
+
+{"code":"CREDIT_HOLD_BUFFER_FULL","detail":"No event was accepted; credit hold capacity is full. Retry after replenishing credits or capacity becomes available."}`}</CodeBlock>
+          </div>
+          <div className="info-card">
+            <h3>Intake response and retry safety</h3>
+            <ul>
+              <li><strong>201:</strong> new funded admission, status pending; not
+                proof of receiver delivery.</li>
+              <li><strong>202:</strong> eligible held admission in a commissioned
+                deployment, with expiry; do not submit a second event.</li>
+              <li><strong>200:</strong> an identical scoped idempotent submission
+                returns the original receipt; no new charge.</li>
+              <li><strong>409:</strong> a conflicting idempotency key. Retry the
+                same original submission, or use a new key only for a genuinely
+                new logical event.</li>
+              <li><strong>400 or 413:</strong> invalid/too-large data or oversized
+                request body; correct the payload before submitting again.</li>
+              <li><strong>429:</strong> exhausted allowance, rate limit or hold
+                capacity; honor Retry-After with backoff and reuse the original
+                Idempotency-Key for the same event.</li>
+            </ul>
+            <a className="guide-link" href="#endpoint-post-api-v2-events">Send event API →</a>
+          </div>
         </section>
 
         <ReferenceContent embedded />

@@ -76,6 +76,7 @@ export async function ReferenceContent({
                 ? "Documented integration and management operations, with credential types and request examples."
                 : "Documented integration and management operations. Availability depends on your project and environment. Project API keys, short-lived control tokens and scoped registration keys are different credentials."}
             </p>
+            <p className="muted">For the conditional held receipt, retryable quota errors and upcoming metering terms, read <Link className="guide-link" href="/docs#credit-metering">Credit metering &amp; delivery continuity</Link>.</p>
             <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes. For migration from legacy configuration, use a control token and explicit project ID, not a project delivery key. Older deployments may still expose compatibility routes; validate v2 health before changing clients.</p>
           </div>
           <span className="inline-flex rounded-lg border border-zinc-800 bg-[#111113] px-2.5 py-1 font-mono text-[11px] text-zinc-300">Raw JSON</span>
