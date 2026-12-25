@@ -16,7 +16,7 @@ from apps.controlplane.models import ControlToken
 from apps.support.intents import requests_human_support
 from apps.support.models import SupportEmailOutbox, SupportTicket
 from apps.support.policy import is_safe_answer
-from apps.support.release_pricing import quote_cents, release_price_answer
+from apps.support.release_pricing import flex_estimate_cents, quote_cents, release_price_answer
 
 CHAT = "/control/v2/support/ai/"
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +53,10 @@ def test_snapshot_parity_when_canonical_billing_candidate_is_composed():
     ("What's the pricing of all your plans?", "", ["50,000", "$35.00", "$100.00"]),
     ("What are the plans?", "", ["50,000", "$35.00", "$100.00"]),
     ("What about a million?", "What are the plans?", ["$62.00", "$57.50", "$100.00"]),
+    ("What does 1.25 million credits cost on Flex?", "", ["$86.50"]),
+    ("How much does 75k credits cost on Flex?", "", ["$15.00", "100,000 pack costs $12.50"]),
+    ("What are the prices of all your plans, and what happens if I use more than included?",
+     "", ["$35.00", "202 hold", "429/503"]),
     ("What about Team?", SECOND, ["$57.50"]),
     ("Does it expire?", "What about Flex pricing?", ["carry forward", "paid period"]),
     ("Quote custom 3 million credits, 15 projects, 120-day retention, 100 deliveries/s",
@@ -67,6 +71,23 @@ def test_deterministic_price_and_context(question, prior, expected):
     for value in expected:
         assert value in text
     assert "not a checkout" in text
+
+
+@pytest.mark.parametrize(("credits", "amount"), [
+    (1, 500), (25_000, 500), (75_000, 1500), (100_000, 1250),
+    (250_001, 2950), (1_000_000, 6200), (1_250_000, 8650),
+])
+def test_flex_covering_pack_estimate_matches_public_calculator(credits, amount):
+    assert flex_estimate_cents(credits) == amount
+
+
+def test_three_turn_pricing_context_and_unrelated_reset():
+    prior = ["What are the plans?", "What about a million?"]
+    assert "carry forward" in release_price_answer("Does it expire?", prior_questions=prior)
+    assert "$57.50" in release_price_answer("What about Team?", prior_questions=prior)
+    assert release_price_answer(
+        "Does it expire?", prior_questions=prior + ["I don't need a human"],
+    ) is None
 
 
 @pytest.mark.parametrize("question", [
@@ -131,6 +152,9 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("action", frames)
         self.assertFalse(SupportTicket.objects.exists())
+        # A negated request does not authorize escalation. Ask the pricing question
+        # again to establish the actual context immediately before the explicit request.
+        self.ask(SECOND, conv, self.auth)
         request_id = str(uuid4())
         response, frames, _ = self.ask(
             "I need someone to ask", conv, self.auth, handoff_request_id=request_id,
@@ -147,7 +171,10 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertEqual(SupportTicket.objects.count(), 1)
         ticket = SupportTicket.objects.get()
         self.assertFalse(ticket.transcript_shared)
-        self.assertNotIn("1 million credits", ticket.description)
+        self.assertEqual(ticket.category, SupportTicket.Category.BILLING)
+        self.assertIn("Requested capacity estimate:", ticket.description)
+        self.assertIn("1,000,000 credits", ticket.description)
+        self.assertNotIn(FIRST, ticket.description)
         self.assertFalse(SupportEmailOutbox.objects.exists())
         response, _, _ = self.ask("What happens now?", conv, self.auth)
         self.assertEqual(response.status_code, 409)
@@ -208,3 +235,53 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertNotIn("<script>", answer)
         self.assertNotIn("action", frames)
         self.assertFalse(SupportTicket.objects.exists())
+
+
+    def test_handoff_topic_does_not_grant_scope_or_rewrite_existing_receipt(self):
+        from apps.webhooks.models import Account, Endpoint, Event, Project
+
+        foreign = Account.objects.create(name="Other", slug="enterprise-other")
+        project = Project.objects.create(account=foreign, name="Private", slug="private")
+        endpoint = Endpoint.objects.create(project=project, name="Receiver",
+                                           url="https://receiver.example.invalid")
+        event = Event.objects.create(endpoint=endpoint, event_type="secret.fixture",
+                                     payload={"marker": "DO_NOT_COPY"}, status="failed")
+        request_id = str(uuid4())
+        response, _, _ = self.ask(
+            "Talk to a person", auth=self.auth, handoff_request_id=request_id,
+            handoff_topic="billing", project_id=str(project.pk), event_id=str(event.pk),
+        )
+        self.assertIn(response.status_code, (403, 404))
+        self.assertFalse(SupportTicket.objects.exists())
+        response, first, _ = self.ask(
+            "Talk to a person", auth=self.auth, handoff_request_id=request_id,
+            handoff_topic="billing", event_id=str(event.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        ticket = SupportTicket.objects.get()
+        self.assertEqual(ticket.category, SupportTicket.Category.BILLING)
+        self.assertNotIn(str(event.pk), ticket.description)
+        self.assertNotIn("DO_NOT_COPY", ticket.description)
+        _, retry, _ = self.ask(
+            "Talk to a person", auth=self.auth, handoff_request_id=request_id,
+            handoff_topic="account",
+        )
+        self.assertEqual(first["action"], retry["action"])
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.category, SupportTicket.Category.BILLING)
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("I need someone to ask", True),
+    ("I need to speak with a human about billing", True),
+    ("I need someone to ask, please!", True),
+    ("How do I use “talk to a person”?", False),
+    ("Talk to a person? I am just asking how it works", False),
+    ("Talk to a human\nDo not submit a ticket", False),
+    ("I don't need a human", False),
+    ("Submit the request now", False),
+])
+def test_only_explicit_human_language_is_authority(message, expected):
+    assert requests_human_support(message) is expected
+
+

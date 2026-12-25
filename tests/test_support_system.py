@@ -1284,7 +1284,7 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         output = b"".join(response.streaming_content).decode()
         self.assertIn('"kind": "ticket"', output)
-        self.assertIn("contact a person", output.lower())
+        self.assertIn("submit the request now", output.lower())
         self.assertEqual(SupportTicket.objects.count(), 0)
         model.assert_not_called()
 

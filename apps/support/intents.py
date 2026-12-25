@@ -150,7 +150,9 @@ _HUMAN_REQUEST = re.compile(
     r"(?:talk|speak|chat) (?:to|with) "
     r"|(?:(?:can|could|would) you )?(?:connect|transfer|route) me (?:to|with) "
     r"|i (?:want|need|would like) )"
-    + _HUMAN_TARGET + r"(?: please)?"
+    + _HUMAN_TARGET
+    + r"(?: about (?:billing|pricing|payment|my account|account access|delivery|"
+    r"webhooks?|an issue|this issue))?(?:,? please)?"
 )
 
 def requests_human_support(question):
@@ -163,7 +165,7 @@ def requests_human_support(question):
         _HUMAN_REQUEST.fullmatch(text) is not None
         or re.fullmatch(
             r"(?:i )?(?:need|want|would like) (?:someone|a person) "
-            r"(?:to ask|to speak to|to talk to|to ask about this)(?: please)?", text,
+            r"(?:to ask|to speak to|to talk to|to ask about this)(?:,? please)?", text,
         ) is not None
         or re.fullmatch(
             r"(?:please )?(?:open|create|file|submit) (?:a |the )?"

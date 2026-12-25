@@ -181,6 +181,8 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
     assert client.get(customer_thread, headers=stranger).status_code == 404
     inspection = client.get(op, headers=staff[0]).json()
     assert str(project.pk) in inspection["description"]
+    assert ticket.category == SupportTicket.Category.BILLING
+    assert "1,000,000 credits" in inspection["description"]
     assert "NEVER_SHARE_PAYLOAD" not in inspection["description"]
     assert "example.test/private" not in inspection["description"]
     assert inspection["conversation"] == []

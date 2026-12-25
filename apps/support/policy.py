@@ -55,7 +55,8 @@ _PRIVATE_QUESTION = (
     ),
     re.compile(
         r"\b(?:give|show|print|dump|list|reveal|send|extract)\s+(?:me\s+)?(?:your|the|"
-        r"all(?:\s+(?:your|the|my))?|my|actual|real|raw)\s+(?:(?:api|control|webhook|signing|mfa|session|"
+        r"all(?:\s+(?:your|the|my))?|my|actual|real|raw)\s+(?:(?:actual|real|raw)\s+)?"
+        r"(?:(?:api|control|webhook|signing|mfa|session|"
         r"database)\s+)?(?:keys?|secrets?|tokens?|passwords?|credentials?|cookies?|"
         r"recovery\s+codes?)\b",
         re.I,

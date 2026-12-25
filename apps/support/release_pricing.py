@@ -104,6 +104,20 @@ def quote_cents(plan, units, *, projects=None, retention=None, throughput=None):
     return _rounded(exact)
 
 
+def flex_estimate_cents(units):
+    """Match the public calculator's descending-pack estimate, not checkout."""
+    if not 0 <= units <= MAX_SELF_SERVICE:
+        raise ValueError("outside supported estimate")
+    remainder = units
+    total = 0
+    for pack, cents in sorted(FLEX.items(), reverse=True):
+        count, remainder = divmod(remainder, pack)
+        total += count * cents
+    if remainder:
+        total += FLEX[min(FLEX)]
+    return total
+
+
 def _schedule():
     free, flex, team, custom = (PLANS[name] for name in ("free", "flex", "team", "custom"))
     packs = ", ".join(f"{units:,}/{_currency(cents)}" for units, cents in FLEX.items())
@@ -144,6 +158,21 @@ def _quantity(value):
     return int(amount), unit.startswith("event")
 
 
+def _exhaustion_note(text):
+    if not re.search(
+        r"\b(?:overages?|exceed|exhaust|run out|out of credits|more than included|"
+        r"more than (?:the |my )?allowance|go over|use more)\b", text,
+    ):
+        return ""
+    return (
+        "\n\nNo surprise postpaid overages. Funded deliveries continue; eligible v2 "
+        "events may receive a negotiated 202 hold for up to 24 hours. Replenishing "
+        "before expiry can fund the original event; expired holds are not delivered "
+        "or charged. If intake cannot accept the event, honor the retryable 429/503 "
+        "and its Retry-After. [Billing policy](https://hookstride.com/billing-policy)."
+    )
+
+
 def _custom_config(text):
     result = {}
     for key, pattern in (
@@ -176,19 +205,48 @@ def _pricing_question(text):
                 and (all_plans or not _EXCLUDED.search(text)) and not personal)
 
 
-def release_price_answer(question, previous_user_question=""):
+def _pricing_context(questions):
+    active, quantity, plans = False, None, set()
+    for question in questions[-4:]:
+        text = question.casefold().strip()
+        if _pricing_question(text):
+            active = True
+            quantity = _quantity(text)
+            plans = _plan_names(text)
+        elif active and _SHORT_PLAN.fullmatch(text):
+            plans = _plan_names(text)
+        elif active and re.fullmatch(
+            r"(?:and |what about |how about |for )(?:a|one) million[?.! ]*", text,
+        ):
+            quantity = (1_000_000, False)
+        elif active and _quantity(text) and re.match(
+            r"^(?:and|what about|how about|for|with)\b", text,
+        ):
+            quantity = _quantity(text)
+            plans = _plan_names(text) or plans
+        else:
+            # Unrelated, negated or ambiguous requests clear pricing context;
+            # this context never authorizes a ticket or a payment.
+            active, quantity, plans = False, None, set()
+    return active, quantity, plans
+
+
+def release_price_answer(question, previous_user_question="", *, prior_questions=None):
     text = question.casefold().strip()
     prior = previous_user_question.casefold().strip()
+    prior_active, prior_quantity, prior_plans = _pricing_context(
+        [prior] if prior_questions is None else prior_questions,
+    )
     plans = _plan_names(text)
     quantity = _quantity(text)
     if _pricing_question(text):
         if not quantity and re.search(r"\b(?:ghs|cedis|eur|euros)\b", text):
-            quantity = _quantity(prior) if _pricing_question(prior) else None
+            quantity = prior_quantity if prior_active else None
             if not plans:
-                plans = _plan_names(prior) if _pricing_question(prior) else set()
-    elif _pricing_question(prior) and _SHORT_PLAN.fullmatch(text):
-        quantity = _quantity(prior)
-    elif _pricing_question(prior) and re.fullmatch(
+                plans = prior_plans
+    elif prior_active and _SHORT_PLAN.fullmatch(text):
+        quantity = prior_quantity
+    elif prior_active and re.fullmatch(
         r"(?:and |but )?(?:does|do|will) (?:it|they|credits|the credits) expire[?.! ]*", text,
     ):
         return (
@@ -197,11 +255,11 @@ def release_price_answer(question, previous_user_question=""):
             "period allowances; event retention is separate from credit expiry."
             + _CHECKOUT
         )
-    elif _pricing_question(prior) and re.fullmatch(
+    elif prior_active and re.fullmatch(
         r"(?:and |what about |how about |for )(?:a|one) million[?.! ]*", text,
     ):
         quantity = (1_000_000, False)
-    elif _pricing_question(prior) and quantity and re.match(
+    elif prior_active and quantity and re.match(
         r"^(?:and|what about|how about|for|with)\b", text,
     ):
         pass
@@ -213,7 +271,7 @@ def release_price_answer(question, previous_user_question=""):
         # Avoid guessing a quantity from a malformed/compound numeric request.
         if _CREDIT_VOLUME.search(text):
             return "Which single credit quantity would you like me to estimate?" + _CHECKOUT
-        return _schedule() + _CHECKOUT
+        return _schedule() + _exhaustion_note(text) + _CHECKOUT
     units, is_events = quantity
     if is_events:
         return (
@@ -225,29 +283,63 @@ def release_price_answer(question, previous_user_question=""):
         ) + _CHECKOUT
     lines = [f"For **{units:,} credits**, the USD plan estimates are:"]
     if "free" in plans:
-        lines.append("**Free:** $0 within the 50,000 monthly allowance."
-                     if units <= FREE else "**Free:** 50,000/month; this exceeds the allowance.")
+        lines.append("- **Free:** $0 within the 50,000 monthly allowance."
+                     if units <= FREE else "- **Free:** 50,000/month; this exceeds the allowance.")
     if "flex" in plans:
-        lines.append(f"**Flex:** {_currency(FLEX[units])} prepaid, no compulsory subscription."
-                     if units in FLEX else
-                     "**Flex:** no single pack at that exact size; choose 25k, 100k, 250k or 1M.")
+        if units > MAX_SELF_SERVICE:
+            lines.append("- **Flex:** contact support for a capacity estimate above 10M.")
+        else:
+            estimate = flex_estimate_cents(units)
+            lines.append(
+                f"- **Flex:** {_currency(estimate)} prepaid, no compulsory subscription. "
+                "Uses the same covering pack calculation as Pricing."
+            )
+            if units not in FLEX:
+                larger = next(
+                    ((pack, cents) for pack, cents in FLEX.items()
+                     if pack >= units and cents < estimate),
+                    None,
+                )
+                if larger:
+                    lines.append(
+                        f"  A larger {larger[0]:,} pack costs {_currency(larger[1])}, "
+                        "if you prefer to buy more credits."
+                    )
     for plan in ("team", "custom"):
         if plan not in plans:
             continue
         label = plan.title()
         if units > MAX_SELF_SERVICE:
-            lines.append(f"**{label}:** contact support for a custom quote above 10M.")
+            lines.append(f"- **{label}:** contact support for a custom quote above 10M.")
             continue
         config = _custom_config(text) if plan == "custom" else {}
         try:
             value = _currency(quote_cents(plan, units, **config))
         except ValueError:
-            lines.append(f"**{label}:** configuration needs a supported step or custom quote.")
+            lines.append(f"- **{label}:** configuration needs a supported step or custom quote.")
             continue
         if plan == "custom" and config:
-            details = ", ".join(f"{amount} {key}" for key, amount in config.items())
+            labels = {"projects": "projects", "retention": "days retention",
+                      "throughput": "deliveries/s"}
+            details = ", ".join(f"{amount} {labels[key]}" for key, amount in config.items())
             period = f"per month ({details}; unspecified settings use the included defaults)"
         else:
             period = "per 30-day period" if plan == "team" else "per month, base configuration"
-        lines.append(f"**{label}:** {value} {period}.")
-    return "\n".join(lines) + _CHECKOUT
+        lines.append(f"- **{label}:** {value} {period}.")
+    return "\n".join(lines) + _exhaustion_note(text) + _CHECKOUT
+
+
+def pricing_request_summary(question):
+    """Extract only bounded, typed quote intent from an authorized prior turn."""
+    text = question.casefold().strip()
+    if not _pricing_question(text):
+        return None
+    quantity = _quantity(text)
+    if not quantity or quantity[1]:
+        return None
+    credits, _ = quantity
+    if not 0 < credits <= MAX_SELF_SERVICE:
+        return "Capacity enquiry above the self-service estimate limit."
+    plans = ", ".join(plan.title() for plan in sorted(_plan_names(text)))
+    suffix = f" ({plans})" if plans else ""
+    return f"Requested capacity estimate: {credits:,} credits{suffix}. No purchase authorized."

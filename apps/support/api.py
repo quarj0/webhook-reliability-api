@@ -69,7 +69,7 @@ from .policy import (
     is_safe_answer,
     normalize,
 )
-from .release_pricing import release_price_answer
+from .release_pricing import pricing_request_summary, release_price_answer
 from .tasks import enqueue_notifications, new_notification, reply_notification_body
 
 logger = logging.getLogger(__name__)
@@ -252,6 +252,14 @@ class ChatInput(serializers.Serializer):
     project_id = serializers.UUIDField(required=False)
     event_id = serializers.UUIDField(required=False)
     handoff_request_id = serializers.UUIDField(required=False)
+    handoff_topic = serializers.ChoiceField(
+        choices=("billing", "account", "integration", "other"), required=False,
+    )
+
+    def validate(self, data):
+        if "handoff_topic" in data and "handoff_request_id" not in data:
+            raise serializers.ValidationError("A handoff topic requires an explicit request.")
+        return data
 
     def validate_message(self, value):
         return safe_text(value)
@@ -282,10 +290,14 @@ def chat_stream(items):
     return response
 
 
-def _handoff_context(project, event_id):
+def _handoff_context(project, event_id, *, topic="other", price_summary=None):
     # Use only scoped, verified IDs/enums/timestamps, never a model-generated
     # summary, labels from submitted text, or receiver details.
     lines = ["The customer explicitly requested a human in Support chat."]
+    if topic != "other":
+        lines.append(f"Topic: {topic}.")
+    if price_summary:
+        lines.append(price_summary)
     if project is None:
         return "\n".join(lines)
     lines.append(f"Project reference: {project.pk}")
@@ -352,7 +364,6 @@ def _human_handoff(request, data):
     # the same request ID to a different thread, even after transcript erasure.
     from .human import owned_tickets, ticket_scope_is_readable
 
-    description = _handoff_context(project, data.get("event_id"))
     with transaction.atomic():
         receipt, _ = SupportHandoffReceipt.objects.get_or_create(
             user=user, request_id=request_id, defaults={"requested_conversation_id": signed_id},
@@ -386,12 +397,31 @@ def _human_handoff(request, data):
                 email = user.email or user.username
                 if not email:
                     raise PermissionDenied("Support cannot verify the signed-in account.")
+                # Topic is triage metadata only, never an authorization boundary.
+                # Only an already-scoped conversation may provide typed quote context.
+                previous = conv.messages.filter(role=SupportMessage.Role.USER).order_by(
+                    "-created_at"
+                ).values_list("content", flat=True).first() or ""
+                price_summary = (
+                    pricing_request_summary(previous) if not is_private_question(previous) else None
+                )
+                topic = data.get("handoff_topic", "other")
+                if topic == "other" and price_summary:
+                    topic = "billing"
+                categories = {
+                    "billing": SupportTicket.Category.BILLING,
+                    "account": SupportTicket.Category.ACCOUNT,
+                    "integration": SupportTicket.Category.TECHNICAL,
+                    "other": SupportTicket.Category.OTHER,
+                }
                 ticket = SupportTicket.objects.create(
                     user=user, account_id=account_id, project_id=project_id, conversation=conv,
                     attached_project_ids=conversation_project_scope(conv),
                     in_app=True, transcript_shared=False, email=email,
-                    category=SupportTicket.Category.OTHER, subject="Human support requested",
-                    description=description,
+                    category=categories[topic], subject="Human support requested",
+                    description=_handoff_context(
+                        project, data.get("event_id"), topic=topic, price_summary=price_summary,
+                    ),
                 )
             receipt.ticket = ticket
             receipt.save(update_fields=["ticket"])
@@ -599,16 +629,19 @@ class SupportChatView(APIView):
         blocked = is_private_question(question)
         summary_mode = not blocked and is_summary_request(question)
         followup = None if blocked or summary_mode else followup_kind(question)
-        earlier_user = (
+        prior_user_questions = list(
             conv.messages.filter(role=SupportMessage.Role.USER)
-            .order_by("-created_at").values_list("content", flat=True).first() or ""
+            .order_by("-created_at").values_list("content", flat=True)[:4]
         )
+        earlier_user = prior_user_questions[0] if prior_user_questions else ""
         earlier_answer = (
             conv.messages.filter(role=SupportMessage.Role.ASSISTANT)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
         )
         price_answer = (
-            release_price_answer(question, earlier_user)
+            release_price_answer(
+                question, earlier_user, prior_questions=list(reversed(prior_user_questions)),
+            )
             if not blocked and not summary_mode and not explicit_human else None
         )
         policy_answer = (
