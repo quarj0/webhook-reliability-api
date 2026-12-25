@@ -35,7 +35,7 @@ test("support markdown accepts only known public routes and never interprets HTM
   await page.goto("/");
   await page.getByRole("button", { name:"Open Hookstride Support" }).click();
   const dialog = page.getByRole("dialog", { name:"Hookstride Support" });
-  await dialog.getByRole("button",{name:"Diagnose 402 credit exhaustion"}).click();
+  await dialog.getByRole("button",{name:"Understand credit exhaustion"}).click();
   await expect(dialog.getByRole("link",{name:"Read docs"})).toHaveAttribute("href","/docs#quickstart");
   await expect(dialog.getByRole("link",{name:"Send ticket"})).toHaveAttribute("href","/support?topic=api#send-message");
   await expect(dialog.getByRole("link",{name:"Encoded query"})).toHaveAttribute("href","/docs?q=%3Cimg%20src%3Dx%3E&q=second+value#section%2Fname");
