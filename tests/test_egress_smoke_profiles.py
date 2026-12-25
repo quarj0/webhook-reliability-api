@@ -32,8 +32,9 @@ def test_direct_connectivity_fails_the_security_check(production):
 
     expected = "http://10.240.242.3:3128" if production else "http://10.240.241.3:3128"
     assert {proxy for _, proxy in proxied} == {expected}
-    assert "https://169.254.169.254/" in {url for url, _ in proxied}
-    assert ("https://example.com:8443/" in {url for url, _ in proxied}) is not production
+    # These are exact recorded destinations, not a substring/hostname authorization rule.
+    assert sum(url == "https://169.254.169.254/" for url, _ in proxied) == 1
+    assert sum(url == "https://example.com:8443/" for url, _ in proxied) == (0 if production else 1)
 
 
 def test_production_profile_requires_public_proxy_connectivity_and_direct_denial(capsys):
