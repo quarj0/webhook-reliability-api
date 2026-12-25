@@ -187,7 +187,7 @@ export function PublicComparisonMatrix() {
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
             <span>
-              Usage units and pricing tiers differ. Check the official <a className="underline" href="https://www.svix.com/pricing/">Svix pricing</a> and <a className="underline" href="https://hookdeck.com/pricing">Hookdeck pricing</a> for current terms, and confirm enterprise requirements directly. See also <Link className="underline" href="/compare/build-vs-buy">build vs. buy</Link> and <Link className="underline" href="/compare/hook0">Hookstride vs Hook0</Link>.
+              Usage units and pricing tiers differ. Check the official <a className="underline" href="https://www.svix.com/pricing/">Svix pricing</a> and <a className="underline" href="https://hookdeck.com/pricing">Hookdeck pricing</a> for current terms, and confirm enterprise requirements directly. Explore the <Link className="underline" href="/pricing#custom-planning">proposed Custom capacity estimate</Link> (not a purchasable offer). See also <Link className="underline" href="/compare/build-vs-buy">build vs. buy</Link> and <Link className="underline" href="/compare/hook0">Hookstride vs Hook0</Link>.
             </span>
           </div>
           <Link href="/pricing" className="font-mono text-orange-400 hover:text-orange-300">

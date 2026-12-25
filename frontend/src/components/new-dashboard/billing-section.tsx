@@ -5,6 +5,7 @@
 import { Check, CreditCard } from 'lucide-react';
 import { PLAN_TIERS, FLEX_PRESET_AMOUNTS } from './dashboard-preview-data';
 import { StatusPill } from './ui-primitives';
+import { CustomPlanCard, CandidatePricingExplorer } from "@/components/proposed-custom-pricing";
 
 export function BillingSection({
   currentPlanId, flexPurchasedBalance, flexComputedPrice,
@@ -14,7 +15,7 @@ export function BillingSection({
 }) {
   return (
     <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div aria-label="Billing plans" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 {PLAN_TIERS.map((plan) => {
                   const isCurrent = plan.id === currentPlanId;
                   const isFlex = plan.id === 'flex';
@@ -94,7 +95,10 @@ export function BillingSection({
                     </div>
                   );
                 })}
+                <CustomPlanCard surface="dashboard" />
               </div>
+
+              <CandidatePricingExplorer surface="dashboard" />
 
               {/* Flex Prepaid Credits of Choice Configurator */}
               <form

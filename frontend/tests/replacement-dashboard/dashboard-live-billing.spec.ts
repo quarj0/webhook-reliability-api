@@ -220,7 +220,8 @@ for (const viewport of [{width: 1366, height: 768}, {width: 390, height: 844}, {
     });
     await page.goto("/dashboard?mode=production&section=billing");
     const plans = page.getByRole("region", {name: "Billing plans"});
-    await expect(plans.getByRole("heading")).toHaveText(["Free", "Flex", "Team"]);
+    await expect(plans.getByRole("heading")).toHaveText(["Free", "Flex", "Team", "Custom"]);
+    await expect(plans.getByTestId("custom-plan-proposal")).toContainText("Not available for purchase.");
     const boxes = await plans.getByRole("article").evaluateAll(articles =>
       articles.map(article => { const {x, y, width} = article.getBoundingClientRect(); return {x, y, width}; }));
     expect(boxes.every(box => box.width > 100)).toBe(true);

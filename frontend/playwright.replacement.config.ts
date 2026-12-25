@@ -19,6 +19,7 @@ export default defineConfig({
     "public-docs-redesign.spec.ts",
     "public-pages.spec.ts",
     "public-pricing.spec.ts",
+    "custom-pricing-proposal.spec.ts",
     "public-source-design.spec.ts",
     "public-support.spec.ts",
     "public-system-theme.spec.ts",

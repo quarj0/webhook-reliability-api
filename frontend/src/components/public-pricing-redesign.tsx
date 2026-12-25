@@ -12,6 +12,7 @@ import {
 
 import { PublicShell } from "@/components/public-shell";
 import { estimatePublicPricing } from "@/lib/public-pricing-estimator";
+import { CustomPlanCard, CandidatePricingExplorer } from "@/components/proposed-custom-pricing";
 
 const TIERS = [
   {
@@ -128,12 +129,12 @@ export default function HookstridePricingPage() {
           </h1>
           <p className="text-sm leading-relaxed text-zinc-400">
             Published estimates: 50,000 free events every month, non-expiring Flex
-            credits or a 30-day Team allowance. Your workspace confirms current prices and allowances.
+            credits or a 30-day Team allowance. Your workspace confirms current prices and allowances. A proposed Custom option is available for planning below, not purchase.
           </p>
         </section>
 
-        {/* 3-Tier Matrix */}
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        {/* Current plans plus non-payable Custom proposal */}
+        <section aria-label="Pricing plans" className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
           {TIERS.map((tier) => (
             <div
               key={tier.id}
@@ -207,6 +208,7 @@ export default function HookstridePricingPage() {
               </Link>
             </div>
           ))}
+          <CustomPlanCard surface="public" />
         </section>
 
         {/* Interactive Event & Fan-Out Calculator */}
@@ -312,6 +314,8 @@ export default function HookstridePricingPage() {
             </div>
           </div>
         </section>
+
+        <CandidatePricingExplorer surface="public" />
 
         {/* Billing Rules FAQ */}
         <section className="space-y-4">

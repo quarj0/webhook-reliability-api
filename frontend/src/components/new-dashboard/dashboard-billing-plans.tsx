@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/display-currency";
 import type { BillingResponse } from "@/lib/console-entities";
 import { validUnits } from "@/lib/dashboard-allowance";
 import type { UsdOffer } from "@/lib/usd-checkout";
+import { CustomPlanCard, CandidatePricingExplorer } from "@/components/proposed-custom-pricing";
 
 const labels = { free: "Free", flex: "Flex", team: "Team" } as const;
 const planHighlights = {
@@ -58,7 +59,7 @@ export function DashboardBillingPlans({
   const flexBuyLabel = effectivePlan === "flex" ? "Top up Flex credits" : "Buy Flex credits";
 
   return <>
-    <section aria-label="Billing plans" className="grid grid-cols-1 md:grid-cols-3 gap-4" data-testid="billing-plan-grid">
+    <section aria-label="Billing plans" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" data-testid="billing-plan-grid">
       {Object.entries(labels).map(([rawCode, label]) => {
         const code = rawCode as keyof typeof labels;
         const current = effectivePlan === code;
@@ -108,7 +109,10 @@ export function DashboardBillingPlans({
             </button>}
         </article>;
       })}
+      <CustomPlanCard surface="dashboard" />
     </section>
+
+    <CandidatePricingExplorer surface="dashboard" />
 
     <section className="p-5 rounded-xl bg-[#111113] border border-indigo-500/30 space-y-4 text-xs" aria-labelledby="flex-builder-title">
       <div className="flex flex-wrap items-start justify-between gap-3">

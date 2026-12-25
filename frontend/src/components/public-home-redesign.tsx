@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { PublicShell } from "@/components/public-shell";
+import { CustomPlanCard } from "@/components/proposed-custom-pricing";
 
 const CODE_SNIPPETS = {
   curl: `# API v2 example. Verify deployment availability before migration.
@@ -336,7 +337,7 @@ export default function HookstrideHomePage() {
             </Link>
           </div>
 
-          <div id="plan-comparison" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div id="plan-comparison" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
               {
                 name: "Free",
@@ -383,6 +384,7 @@ export default function HookstrideHomePage() {
                 <p className="pt-1 text-xs text-zinc-500">{tier.note}</p>
               </div>
             ))}
+            <CustomPlanCard surface="public" compact href="/pricing#custom-planning" />
           </div>
 
         </section>

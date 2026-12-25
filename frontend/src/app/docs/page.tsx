@@ -1058,6 +1058,7 @@ export default async function DocsPage() {
                   any returned <code>Retry-After</code> header. Check your
                   allowance when a quota error is returned.
                 </p>
+                <p>The <a className="guide-link" href="/pricing#custom-planning">proposed capacity estimator</a> includes a Custom plan and draft payload credit units for planning only. It does not replace the currently enforced meter or purchased terms.</p>
               </article>
               <article className="info-card">
                 <h3>Recover a terminal event</h3>
