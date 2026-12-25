@@ -502,3 +502,33 @@ def test_paid_subscription_from_another_workspace_does_not_authorize_saml(owner,
         team_subscription_epoch=foreign.team_subscription_epoch,
     )
     assert saml_contract(poisoned) is None
+
+
+def test_team_paid_deadline_elapsed_without_any_intervening_write_never_revives(owner):
+    import time
+
+    from apps.controlplane.models import ProjectSubscription
+    from apps.security.saml_entitlement import saml_contract
+    from apps.webhooks.models import Project
+
+    _, account, client, _ = owner
+    project = Project.objects.create(account=account, name="Paid project", slug="paid")
+    deadline = timezone.now() + timedelta(seconds=3)
+    subscription = ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="team", status="active",
+        current_period_end=deadline,
+    )
+    assert client.get(route(account), secure=True).status_code == 200
+    config = WorkspaceSAMLConfiguration.objects.get(account=account)
+    epoch = config.team_subscription_epoch
+    assert saml_contract(config) is not None
+    # No DB write, expiry task or read during the gap: the renewal must
+    # compare against the *previous* actual deadline and fence old trust.
+    time.sleep(max(0, (deadline - timezone.now()).total_seconds()) + 0.05)
+    ProjectSubscription.objects.filter(pk=subscription.pk).update(
+        current_period_end=timezone.now() + timedelta(days=30),
+    )
+    assert saml_contract(config) is None
+    assert client.get(route(account), secure=True).status_code == 200
+    config.refresh_from_db()
+    assert config.team_subscription_epoch != epoch
