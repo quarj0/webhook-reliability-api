@@ -5,6 +5,7 @@ Merchant APIs never call the provider or fetch customer-supplied HTTP URLs.
 """
 
 import ipaddress
+import json
 import re
 from dataclasses import dataclass
 
@@ -98,13 +99,16 @@ class CloudflareProvider:
 
     def _request(self, method, path="", *, absent=False, **kwargs):
         try:
-            response = self.client.request(method, self.base + path, **kwargs)
-            if absent and response.status_code == 404:
-                return None
-            response.raise_for_status()
-            if len(response.content) > 131072:
-                raise ValueError
-            data = response.json()
+            with self.client.stream(method, self.base + path, **kwargs) as response:
+                if absent and response.status_code == 404:
+                    return None
+                response.raise_for_status()
+                content = bytearray()
+                for chunk in response.iter_bytes(chunk_size=16384):
+                    if len(content) + len(chunk) > 131072:
+                        raise ValueError
+                    content.extend(chunk)
+                data = json.loads(content)
             if not isinstance(data, dict) or data.get("success") is not True:
                 raise ValueError
             return data

@@ -5,7 +5,9 @@
 All paid plans retain the brand name, accent and logo capabilities. One
 customer-owned portal subdomain is included in Team and approved Custom.
 Active Flex requires a separately authoritative, time-bounded hosting
-entitlement. The proposed $5/year Flex price is advisory; this change does
+entitlement. Approved grant periods are immutable and revocation is one-way;
+a future renewal/payment authority must issue a new grant with fresh hostname
+proof, not edit an old paid period. The proposed $5/year Flex price is advisory; this change does
 not quote, collect, automatically renew, or grant a payment. Free has the
 standard branded portal only. No domain registration is included. A hostname
 is workspace-scoped, not a dashboard domain or separate billing workspace.

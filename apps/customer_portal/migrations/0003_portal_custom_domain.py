@@ -12,6 +12,60 @@ def seed_budget(apps, schema_editor):
     ).get_or_create(pk=1)
 
 
+def guard_hosting_grant(apps, editor):
+    table = "customer_portal_portaldomainhostingentitlement"
+    if editor.connection.vendor == "postgresql":
+        editor.execute(
+            f"""
+            CREATE FUNCTION hookstride_portal_addon_immutable()
+            RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $guard$
+            BEGIN
+                IF NEW.id IS DISTINCT FROM OLD.id
+                    OR NEW.workspace_id IS DISTINCT FROM OLD.workspace_id
+                    OR NEW.reference IS DISTINCT FROM OLD.reference
+                    OR NEW.valid_from IS DISTINCT FROM OLD.valid_from
+                    OR NEW.valid_until IS DISTINCT FROM OLD.valid_until
+                    OR NEW.approved_at IS DISTINCT FROM OLD.approved_at
+                    OR (OLD.revoked_at IS NOT NULL
+                        AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+                THEN
+                    RAISE EXCEPTION USING ERRCODE='23514',
+                        MESSAGE='Portal hosting grant is immutable';
+                END IF;
+                RETURN NEW;
+            END;
+            $guard$;
+            CREATE TRIGGER wh_portal_addon_immutable BEFORE UPDATE ON {table}
+                FOR EACH ROW EXECUTE FUNCTION hookstride_portal_addon_immutable();
+        """,
+            params=None,
+        )
+    elif editor.connection.vendor == "sqlite":
+        editor.execute(f"""
+            CREATE TRIGGER wh_portal_addon_immutable BEFORE UPDATE ON {table}
+            WHEN NEW.id IS NOT OLD.id OR NEW.workspace_id IS NOT OLD.workspace_id
+                 OR NEW.reference IS NOT OLD.reference
+                 OR NEW.valid_from IS NOT OLD.valid_from
+                 OR NEW.valid_until IS NOT OLD.valid_until
+                 OR NEW.approved_at IS NOT OLD.approved_at
+                 OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS NOT OLD.revoked_at)
+            BEGIN
+                SELECT RAISE(ABORT, 'Portal hosting grant is immutable');
+            END
+        """)
+
+
+def remove_hosting_guard(apps, editor):
+    if editor.connection.vendor == "postgresql":
+        editor.execute(
+            "DROP TRIGGER wh_portal_addon_immutable "
+            "ON customer_portal_portaldomainhostingentitlement"
+        )
+        editor.execute("DROP FUNCTION hookstride_portal_addon_immutable()")
+    elif editor.connection.vendor == "sqlite":
+        editor.execute("DROP TRIGGER wh_portal_addon_immutable")
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("customer_portal", "0002_portal_logo"),
@@ -221,4 +275,5 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RunPython(seed_budget, migrations.RunPython.noop),
+        migrations.RunPython(guard_hosting_grant, remove_hosting_guard),
     ]

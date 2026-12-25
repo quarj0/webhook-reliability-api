@@ -1,11 +1,16 @@
 """Isolated custom-domain portal tests: no actual DNS, Cloudflare or payment calls."""
 
+import json
+import shutil
+import subprocess
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
 import pytest
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -33,7 +38,7 @@ from apps.customer_portal.domain_provider import (
     public_subdomain,
 )
 from apps.webhooks.models import Account, Project
-from tests.test_customer_portal_api import PortalTests
+from tests import test_customer_portal_api as portal_fixtures
 
 HOST = "hooks.customer-example.com"
 TARGET = "portal.hookstride.com"
@@ -90,10 +95,14 @@ class FakeCloudflare:
     HOOKSTRIDE_PORTAL_EDGE_HMAC_KEY=KEY,
 )
 class DomainTests(TestCase):
-    issue = PortalTests.issue
+    issue = portal_fixtures.PortalTests.issue
 
     def setUp(self):
-        PortalTests.setUp(self)
+        # DRF throttles use a process-wide cache; Django rollback does not
+        # reset cache keys when synthetic users and IPs are reused.
+        cache.clear()
+        self.addCleanup(cache.clear)
+        portal_fixtures.PortalTests.setUp(self)
         PortalDomainBudget.objects.get_or_create(pk=1)
         self.provider = FakeCloudflare()
         self.domain_url = self.base + "portal/domain/"
@@ -122,11 +131,11 @@ class DomainTests(TestCase):
         self.assertTrue(domain_ready(row))
         return row
 
-    def domain_session(self, hostname=HOST):
+    def domain_session(self, hostname=HOST, scopes=None):
         origin = "https://" + hostname
         reply = self.merchant.post(
             self.base + "portal-sessions/",
-            {"binding_id": self.binding, "origin": origin, "scopes": ["events:read"]},
+            {"binding_id": self.binding, "origin": origin, "scopes": scopes or ["events:read"]},
             format="json",
         )
         self.assertEqual(reply.status_code, 201, reply.data)
@@ -181,6 +190,25 @@ class DomainTests(TestCase):
         self.paid.status = "cancelled"
         self.paid.save(update_fields=["status"])
         self.assertEqual(self.request_domain().status_code, 403)
+
+    def test_flex_hosting_grant_cannot_be_extended_or_unrevoked(self):
+        from django.db import IntegrityError, transaction
+
+        now = timezone.now()
+        grant = PortalDomainHostingEntitlement.objects.create(
+            workspace=self.account,
+            reference="immutable-hosting-period",
+            valid_from=now - timedelta(days=1),
+            valid_until=now + timedelta(days=365),
+            approved_at=now - timedelta(days=1),
+        )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            PortalDomainHostingEntitlement.objects.filter(pk=grant.pk).update(
+                valid_until=now + timedelta(days=730)
+            )
+        PortalDomainHostingEntitlement.objects.filter(pk=grant.pk).update(revoked_at=now)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            PortalDomainHostingEntitlement.objects.filter(pk=grant.pk).update(revoked_at=None)
 
     def test_approved_custom_included_without_fabricated_team_or_flex(self):
         self.paid.status = "cancelled"
@@ -291,6 +319,139 @@ class DomainTests(TestCase):
         row.ready_until = timezone.now() - timedelta(seconds=1)
         row.save(update_fields=["ready_until"])
         self.assertEqual(self.signed_get(raw).status_code, 401)
+
+    def test_actual_worker_signature_roundtrip_against_live_drf_request_pipeline(self):
+        if not shutil.which("node"):
+            self.skipTest("Node is required to execute the dedicated edge contract.")
+        row = self.activate()
+        raw = self.domain_session(scopes=["events:read", "subscriptions:write"])
+        project_root = Path(__file__).resolve().parent.parent
+
+        def worker_headers(path, method="GET", body="", hostname=HOST):
+            script = """
+                import { handlePortalRequest } from "./deploy/customer-portal-edge/worker.mjs";
+                import { readFileSync } from "node:fs";
+                const fixture = JSON.parse(readFileSync(0, "utf8"));
+                const origin = "https://" + fixture.hostname;
+                const request = new Request(origin + fixture.path, {
+                    method: fixture.method,
+                    headers: {
+                        Authorization: "Bearer " + fixture.token,
+                        Origin: origin,
+                        "Content-Type": "application/json",
+                        Host: "foreign.example.com",
+                        "X-Hookstride-Portal-Signature": "spoofed",
+                    },
+                    ...(fixture.method === "GET" ? {} : { body: fixture.body }),
+                });
+                const reply = await handlePortalRequest(request, {
+                    PORTAL_EDGE_HMAC_KEY: fixture.key,
+                    PORTAL_API_ORIGIN: "https://api-dev.hookstride.com",
+                }, async (url, init) => {
+                    console.log(JSON.stringify({
+                        path: new URL(url).pathname + new URL(url).search,
+                        headers: Object.fromEntries(init.headers.entries()),
+                        body: init.body ? Buffer.from(init.body).toString() : "",
+                    }));
+                    return new Response("{}");
+                });
+                if (reply.status !== 200) process.exit(2);
+            """
+            child = subprocess.run(
+                ["node", "--input-type=module", "--eval", script],
+                input=json.dumps(
+                    {
+                        "hostname": hostname,
+                        "path": path,
+                        "method": method,
+                        "token": raw,
+                        "key": KEY,
+                        "body": body,
+                    }
+                ),
+                cwd=project_root,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            result = json.loads(child.stdout)
+            self.assertEqual(result["path"], path)
+            self.assertEqual(result["body"], body)
+            self.assertNotIn("host", result["headers"])
+            return {
+                "HTTP_" + name.upper().replace("-", "_"): value
+                for name, value in result["headers"].items()
+                if name != "content-type"
+            }
+
+        client = APIClient()
+        session_path = self.portal + "session/"
+        headers = worker_headers(session_path)
+        self.assertEqual(client.get(session_path, secure=True, **headers).status_code, 200)
+        self.assertEqual(
+            client.get(
+                session_path,
+                secure=True,
+                HTTP_ORIGIN=headers["HTTP_ORIGIN"],
+                HTTP_AUTHORIZATION=headers["HTTP_AUTHORIZATION"],
+                HTTP_HOST=HOST,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            client.get(
+                session_path,
+                secure=True,
+                HTTP_ORIGIN=headers["HTTP_ORIGIN"],
+                HTTP_AUTHORIZATION=headers["HTTP_AUTHORIZATION"],
+            ).status_code,
+            401,
+        )
+        foreign_headers = worker_headers(session_path, hostname="hooks.foreign-example.com")
+        self.assertEqual(client.get(session_path, secure=True, **foreign_headers).status_code, 401)
+        subscriptions = self.portal + "subscriptions/"
+        body = '{"event_types":["invoice.paid"]}'
+        write_headers = worker_headers(subscriptions, "PUT", body)
+        self.assertEqual(
+            client.put(
+                subscriptions, body, content_type="application/json", secure=True, **write_headers
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            client.put(
+                subscriptions,
+                '{"event_types":[]}',
+                content_type="application/json",
+                secure=True,
+                **write_headers,
+            ).status_code,
+            401,
+        )
+        foreign = Account.objects.create(name="Foreign", slug="foreign-portal")
+        foreign_project = Project.objects.create(account=foreign, name="Foreign", slug="foreign")
+        from apps.webhooks.models import Endpoint, Event
+
+        endpoint = Endpoint.objects.create(
+            project=foreign_project, name="Foreign", url="https://example.net/hooks"
+        )
+        event = Event.objects.create(endpoint=endpoint, event_type="invoice.paid", payload={})
+        event_path = self.portal + f"events/{event.pk}/"
+        self.assertEqual(
+            client.get(event_path, secure=True, **worker_headers(event_path)).status_code, 404
+        )
+        row.ready_until = timezone.now() - timedelta(seconds=1)
+        row.save(update_fields=["ready_until"])
+        self.assertEqual(
+            client.get(session_path, secure=True, **worker_headers(session_path)).status_code, 401
+        )
+        self.reconcile(row)
+        self.paid.status = "cancelled"
+        self.paid.save(update_fields=["status"])
+        self.assertEqual(
+            client.get(session_path, secure=True, **worker_headers(session_path)).status_code, 401
+        )
 
     def test_downgrade_repurchase_and_retired_hostname_cannot_resurrect_session(self):
         row = self.activate()
