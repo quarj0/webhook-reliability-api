@@ -24,10 +24,10 @@ PUBLIC_DOC_LINKS = {
     "Current service status and incident reporting": "/status",
     "Supported native providers and delivery formatting": "/integrations",
     "Getting started": "/docs",
-    "SDK releases and browser JavaScript": "/docs#language-sdks",
+    "SDK releases and browser JavaScript": "/docs/sdks",
     "Dead-letter handling and automatic replay availability": "/docs",
-    "Command-line interface (CLI)": "/docs",
-    "CLI authentication and console": "/docs",
+    "Command-line interface (CLI)": "/docs/cli",
+    "CLI authentication and console": "/docs/cli",
     "Dashboard and developer API": "/docs",
     "Project administration and team access": "/docs",
     "Deliveries, event replay and activity": "/docs",
@@ -44,6 +44,8 @@ PUBLIC_DOC_LINKS = {
     "Display currency and GHS charges": "/billing-policy",
     "Delivery health and queue status": "/docs",
     "Event allowance and billing measurement": "/billing-policy",
+    "Credit exhaustion and held receipts": "/billing-policy",
+    "White-label portal, retention and capacity": "/pricing",
     "Account registration, login and Google sign-in": "/docs",
     "Authenticator, recovery codes and MFA": "/dashboard/security",
     "Workspace projects and environments": "/dashboard",
@@ -53,7 +55,7 @@ PUBLIC_DOC_LINKS = {
     "Routing rules, reference bindings and event selection": "/docs",
     "Destination lifecycle and signing secrets": "/docs",
     "Sending events, delivery attempts and activity": "/docs",
-    "CLI installation and event testing": "/docs",
+    "CLI installation and event testing": "/docs/cli",
     "Team invitations, roles and workspace ownership": "/dashboard",
     "Plans, subscribing and making payments": "/#pricing",
     "Payments, refunds and billing disputes": "/billing-policy",
@@ -90,6 +92,16 @@ def _catalog(path, revision):
 
 def _topics(question, *, runtime=None):
     text = question.casefold()
+    if re.search(r"\bcli\b|command[- ]line|terminal client|hookstride console", text):
+        if re.search(r"\b(?:sign in|login|auth|authenticate|token|console)\b", text):
+            return ["CLI authentication and console", "Command-line interface (CLI)"]
+        if re.search(r"\b(?:send|test|event|events)\b", text):
+            return ["CLI installation and event testing", "Command-line interface (CLI)"]
+        return ["Command-line interface (CLI)", "CLI installation and event testing"]
+    if re.search(r"\b(?:held_for_credits|expired_for_credits|credit hold|held receipt|credit buffer)\b", text):
+        return ["Credit exhaustion and held receipts", "Event allowance and billing measurement"]
+    if re.search(r"\b(?:white[- ]label|portal (?:domain|logo|brand)|retention|mtls|saml sso)\b", text):
+        return ["White-label portal, retention and capacity", "Plans, subscribing and making payments"]
     if re.search(
         r"\b(?:fail(?:ed)?|failure|errors?|broken|troubleshoot|timeout|billing|refunds?|pricing|"
         r"cost|limits?|retries|retry|unavailable|not working|doesn.t work|replay|quota)\b", text,

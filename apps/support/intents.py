@@ -11,23 +11,22 @@ INTRO = (
     "What are you trying to do, and where are you stuck?"
 )
 CLI_HELP = (
-    "Yes! Hookstride has an official command-line interface. Install it with "
-    "`uv tool install hookstride-cli` (Python 3.11+). Check your version with "
-    "`hookstride --version` and available commands with `hookstride --help`.\n\n"
-    "For a production account, open the interactive console with "
-    "`hookstride --env production console`. Current releases default to production; "
-    "choose the environment explicitly on account commands and use a matching "
-    "**Control API token**. Enter the token inside the console with "
-    "`auth login`, never in support chat.\n\n"
-    "You can inspect projects, destinations, events, delivery activity, "
-    "incoming connections, usage and billing. For example, run "
-    "`hookstride --env production projects list` or "
-    "`hookstride --env production events list --status failed`. "
-    "Available create and update commands depend on the installed release. "
-    "Use `--env dev` only with development account credentials. "
-    "The dashboard also provides delivery replay, exports and protected billing "
-    "and credential controls that the CLI does not currently perform."
+    "Hookstride has an official command-line interface. Install it with "
+    "`uv tool install hookstride-cli` (Python 3.11+). Check your installed "
+    "version with `hookstride --version` and commands with `hookstride --help`. "
+    "See the [CLI guide](https://hookstride.com/docs/cli) for API version "
+    "compatibility and installation options.\n\n"
+    "Open the interactive console with `hookstride --env production console`. "
+    "Use an environment-matching **Control API token**, entered privately with "
+    "`auth login`. Select your project, then inspect destinations, events, "
+    "delivery activity, routing or billing. For example, run "
+    "`hookstride --env production projects list`. For test sends, use a project "
+    "delivery key and a receiver you control. A v2 CLI can reuse the original "
+    "`--idempotency-key` on retries; check installed command help. "
+    "Never paste credentials into support chat or blindly resubmit a send. "
+    "Use `--env dev` only with development credentials."
 )
+
 ACTION_HELP = (
     "I can explain how to configure destinations or connections in your "
     "project dashboard. Support cannot make account changes from a chat "
@@ -54,21 +53,24 @@ SOURCE_ID_HELP = (
 
 
 
-# Published Billing and Refund Policy, section 3. Keep this answer
-# deterministic: accepted events count regardless of delivery outcome.
+# Keep usage advice deterministic. The terms recorded for an actual purchase,
+# rather than marketing copy or a model guess, govern the customer's balance.
 _USAGE_POLICY_REPLY = (
-    "Hookstride's **Billing and Refund Policy (section 3)** counts **newly "
-    "accepted events**, not only successful deliveries. An event that is accepted "
-    "and later fails delivery still uses **one unit** of your allowance. "
-    "Automatic retries and valid idempotent duplicate requests do **not** use "
-    "another unit. Manual replays may use an additional unit. Requests rejected "
-    "before acceptance do not consume allowance. For incoming webhooks, one "
-    "distinct provider notification counts once even if routed to multiple "
-    "destinations. Paid plans are prepaid: there is no automatic overage "
-    "billing, and event intake is restricted when the applicable allowance or "
-    "credits are exhausted. Details: [Billing and Refund Policy, section 3]"
-    "(https://hookstride.com/billing-policy)."
+    "Hookstride's **Billing and Refund Policy** counts **newly accepted events**, "
+    "not only successful deliveries. Under payload-credit terms, each started "
+    "64 KiB of uncompressed payload uses one credit (minimum one, maximum "
+    "four credits for a 256 KiB payload). Existing purchases keep their "
+    "recorded metering terms. Automatic retries, same-event automatic recovery "
+    "and valid idempotent duplicates use no additional credits. Manual replay "
+    "follows normal admission metering. Outbound fan-out meters each accepted "
+    "destination; a distinct inbound notification meters once. Requests rejected "
+    "before acceptance use no credits. There is no automatic overage charge. "
+    "Already-funded deliveries continue; eligible new events can receive a "
+    "bounded credit hold for up to 24 hours under the held-receipt contract. "
+    "Expiry does not deliver or charge the event. See the "
+    "[Billing and Refund Policy](https://hookstride.com/billing-policy)."
 )
+
 
 
 def _asks_about_event_metering(value):
@@ -195,8 +197,7 @@ def canned_answer(question):
             "hookstride --env dev projects use PROJECT_UUID\n"
             "hookstride --env dev listen 8000 --path /webhooks --source SOURCE_UUID\n"
             "```\n\n"
-            "Sign in with a development Control API token first. The forwarding "
-            "feature must be enabled on your development backend. "
+            "Sign in with a development Control API token first. Use the documented preview/configuration for your project. "
             "Do not use production for local tests."
         )
     if re.search(

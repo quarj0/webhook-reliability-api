@@ -84,7 +84,7 @@ class SupportFollowupTests(TestCase):
 
     def test_sdk_and_replay_guidance_never_guesses_release_or_plan_status(self):
         sdk = retrieve("SDK registry releases browser JavaScript")
-        self.assertEqual(sdk[0]["url"], "/docs#language-sdks")
+        self.assertEqual(sdk[0]["url"], "/docs/sdks")
         self.assertIn("not a registry release", sdk[0]["excerpt"])
         replay = retrieve("Dead-letter handling automatic replay availability")
         self.assertIn("does not prove", replay[0]["excerpt"])
