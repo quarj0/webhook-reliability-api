@@ -99,17 +99,28 @@ def _topics(question, *, runtime=None):
             return ["CLI installation and event testing", "Command-line interface (CLI)"]
         return ["Command-line interface (CLI)", "CLI installation and event testing"]
     if re.search(
-        r"\b(?:held_for_credits|expired_for_credits|credit hold|held receipt|credit buffer)\b",
-        text,
+        r"\b(?:held_for_credits|expired_for_credits|credit hold|held receipt|"
+        r"credit buffer|credits? run out|credit(?:s)? exhaust(?:ion|ed)|"
+        r"out of credits?|allowance exhaust(?:ion|ed))\b", text,
     ):
         return ["Credit exhaustion and held receipts", "Event allowance and billing measurement"]
     if re.search(
-        r"\b(?:white[- ]label|portal (?:domain|logo|brand)|retention|mtls|saml sso)\b", text,
+        r"\b(?:white[- ]label|portal (?:domain|logo|brand)|custom domain|"
+        r"custom hostname|retention|mtls|saml sso)\b", text,
     ):
         return [
             "White-label portal, retention and capacity",
             "Plans, subscribing and making payments",
         ]
+    if re.search(r"\bpayload\b", text) and re.search(
+        r"\b(?:limits?|size|metering|credits?|bill(?:ing|ed)|maximum)\b", text,
+    ):
+        return ["Event allowance and billing measurement", "Credit exhaustion and held receipts"]
+    if re.search(r"\b(?:prices?|pricing|costs?|how much)\b", text) and not re.search(
+        r"\b(?:refunds?|payment dispute|chargeback|failure|errors?|troubleshoot)\b", text,
+    ):
+        return ["Plans, subscribing and making payments", "Plans, usage and payments",
+                "Display currency and GHS charges"]
     if re.search(
         r"\b(?:fail(?:ed)?|failure|errors?|broken|troubleshoot|timeout|billing|refunds?|pricing|"
         r"cost|limits?|retries|retry|unavailable|not working|doesn.t work|replay|quota)\b", text,
