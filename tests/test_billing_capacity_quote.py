@@ -380,7 +380,7 @@ class BillingCapacityQuoteTests(TestCase):
                 )
                 self.assertEqual(reply.status_code, 200, reply.data)
                 body = reply.json()
-                self.assertEqual(body["catalog_version"], "continuity-draft-5")
+                self.assertEqual(body["catalog_version"], "continuity-draft-6")
                 self.assertEqual(body["retention_days"], days)
                 self.assertEqual(body["amount_cents"], expected)
                 self.assertFalse(body["payment_available"])
