@@ -40,10 +40,10 @@ test("public widget uses the redesigned drawer and preserves the support exchang
   await expect(dialog).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(dialog.getByRole("heading", { name: "Hookstride Support" })).toHaveCSS("color", "rgb(23, 37, 50)");
   await page.emulateMedia({ colorScheme: "dark" });
-  await expect(dialog.getByText("Never paste API keys, signing secrets, or OTP codes.")).toBeVisible();
-  await dialog.getByRole("button", { name: "Diagnose 402 credit exhaustion" }).click();
+  await expect(dialog.getByText("Never share API keys, signing secrets or OTP codes.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Understand credit exhaustion" }).click();
   await expect(dialog.getByText("Fixture diagnostics.")).toBeVisible();
-  expect(requests).toEqual([{ message: "Diagnose 402 credit exhaustion" }]);
+  expect(requests).toEqual([{ message: "Understand credit exhaustion" }]);
   await dialog.getByRole("button", { name: "Conversation history" }).click();
   await expect(dialog.getByText("No previous conversations for this project.")).toBeVisible();
   await dialog.getByRole("button", { name: "Close support" }).click();

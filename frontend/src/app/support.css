@@ -461,3 +461,20 @@
   .hs-support[data-scope] :is(.hs-support-primary, .hs-support-composer button) { background: #9b452f; color: #fff; }
   .hs-support[data-scope] p.hs-support-form-error { color: #952b25; background: #fff5f3; border-color: #952b25; }
 }
+
+/* The assistant drawer keeps the title on one line and uses accessible icon
+   controls, with labels provided by aria-label and tooltips. */
+.hs-support[data-scope] .hs-support-heading { flex: 1 0 auto; min-width: 0; }
+.hs-support[data-scope] .hs-support-title { white-space: nowrap; }
+.hs-support[data-scope] .hs-support-header-actions .hs-support-new-chat {
+  width: 38px; padding: 0; justify-content: center;
+}
+.hs-support[data-scope] .hs-support-private-reminder {
+  display: flex; gap: 6px; align-items: center; margin: 9px 2px 0;
+  color: var(--support-secondary, #a1a1aa); font-size: 11px; line-height: 1.5;
+}
+.hs-support[data-scope] .hs-support-private-reminder svg { flex: none; }
+@media (max-width: 360px) {
+  .hs-support[data-scope] .hs-support-header { padding: 10px 8px; gap: 4px; }
+  .hs-support[data-scope] .hs-support-header-actions { gap: 2px; }
+}

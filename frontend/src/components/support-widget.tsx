@@ -21,11 +21,11 @@ import { SupportProjectPicker } from "@/components/support-project-picker";
 import { HumanSupportThread } from "@/components/human-support-thread";
 import { isPublicAccountId } from "@/lib/account-profile";
 import { accountSupportHeader, accountSupportValue, clearAccountHandoff, readAccountHandoff, rememberAccountHandoff } from "@/lib/dashboard-support-scope";
-import { HUMAN_HANDOFF_MESSAGE, explicitHumanRequest, extractHandoffContext, formatHandoffContext, handoffHref, handoffTicketId, handoffTopic, parseQueuedHandoff, stageSupportHandoff, type HandoffContext, type HandoffTopic, type QueuedHandoff } from "@/lib/support-handoff";
+import { HUMAN_HANDOFF_MESSAGE, confirmsHumanHandoff, explicitHumanRequest, extractHandoffContext, formatHandoffContext, handoffHref, handoffTicketId, handoffTopic, parseQueuedHandoff, stageSupportHandoff, readPublicHandoff, rememberPublicHandoff, clearPublicHandoff, type HandoffContext, type HandoffTopic, type QueuedHandoff } from "@/lib/support-handoff";
 
 type Handoff = { scope: string; topic: HandoffTopic; context: HandoffContext };
-type AutoHandoff = { scope: string; requestId: string; stage: "queuing" | "verify" | "retry" | "unavailable" } |
-  { scope: string; requestId: string; stage: "queued"; receipt: QueuedHandoff };
+type AutoHandoff = ({ scope: string; requestId: string; stage: "queuing" | "verify" | "retry" | "unavailable" } |
+  { scope: string; requestId: string; stage: "queued"; receipt: QueuedHandoff }) & { offer?: Handoff };
 
 
 type Reference = { title: string; url: string };
@@ -45,8 +45,8 @@ type Message = {
 };
 
 const QUICK_PROMPTS = [
-  "Diagnose 402 credit exhaustion",
-  "Verify v1 HMAC-SHA256 signature",
+  "Understand credit exhaustion",
+  "Verify HMAC-SHA256 signature",
   "Replay DLQ event safely",
 ] as const;
 
@@ -346,6 +346,8 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
     const restoredTicketId = dashboardAccountId === undefined
       ? undefined : readAccountHandoff(dashboardAccountId)?.ticketId;
     setHumanTicket(restoredTicketId ?? null);
+    const pending = dashboardAccountId === undefined ? readPublicHandoff(scope, projectId) : null;
+    if (pending) setAutoHandoff({ scope, requestId: pending.id, stage: "retry" });
     setConversation(saved);
     setMessages([]);
     // A person-to-person request is independent of the project used for AI help.
@@ -629,8 +631,9 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
     await sendQuestion(question);
   }
 
-  async function queueHumanHandoff(attemptId: string, requestScope: string) {
+  async function queueHumanHandoff(attemptId: string, requestScope: string, newOffer?: Handoff) {
     if (handoffFlight.current || liveScope.current !== requestScope) return;
+    const offer = newOffer ?? activeAutoHandoff?.offer;
     let requestId = attemptId;
     if (dashboardAccountId !== undefined) {
       const saved = readAccountHandoff(dashboardAccountId);
@@ -644,14 +647,21 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
       setHandoffStorageError(false);
       requestId = bound.id;
       handoffRequest.current = {...bound, scope:requestScope};
-    } else if (handoffRequest.current?.id !== requestId || handoffRequest.current.scope !== requestScope) {
-      handoffRequest.current = { id: requestId, scope: requestScope,
-        conversation: conversation || undefined, projectId };
+    } else {
+      const saved = readPublicHandoff(requestScope, projectId);
+      const bound = saved ?? { id: requestId, conversation: conversation || undefined, projectId };
+      if (!saved && !rememberPublicHandoff(requestScope, bound)) {
+        setHandoffStorageError(true);
+        return;
+      }
+      setHandoffStorageError(false);
+      requestId = bound.id;
+      handoffRequest.current = { ...bound, scope: requestScope };
     }
     const requestContext = handoffRequest.current;
     if (!requestContext) return;
     handoffFlight.current = requestId;
-    setAutoHandoff({ scope: requestScope, requestId, stage: "queuing" });
+    setAutoHandoff({ scope: requestScope, requestId, stage: "queuing", offer });
     try {
       const response = await requestSupport("/api/support/ai", {
         method: "POST",
@@ -664,17 +674,18 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
       });
       if (liveScope.current !== requestScope) return;
       if (response.status === 401) {
-        setAutoHandoff({ scope: requestScope, requestId, stage: "verify" });
+        setAutoHandoff({ scope: requestScope, requestId, stage: "verify", offer });
         return;
       }
       if (accountOnly && (response.status === 403 || response.status === 410)) {
-        setAutoHandoff({ scope: requestScope, requestId, stage: "unavailable" });
+        setAutoHandoff({ scope: requestScope, requestId, stage: "unavailable", offer });
         return;
       }
       if (!response.ok || !response.body) throw new Error("Queue receipt unavailable");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let committedConversation: string | undefined;
       try {
         while (liveScope.current === requestScope) {
           const chunk = await reader.read();
@@ -685,6 +696,10 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
           buffer = frames.pop() ?? "";
           for (const frame of frames) {
             const message = parseEvent(frame);
+            if (message?.event === "start" && typeof message.data.conversation === "string" &&
+                message.data.conversation.length <= 500) {
+              committedConversation = message.data.conversation;
+            }
             if (message?.event !== "action") continue;
             const receipt = parseQueuedHandoff(message.data);
             if (receipt) {
@@ -694,8 +709,17 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
                   if (receipt.status === "resolved" || receipt.status === "closed") clearAccountHandoff(dashboardAccountId, requestId);
                   else rememberAccountHandoff(dashboardAccountId, { ...bound, ticketId: receipt.ticket_id });
                 }
+              } else if (committedConversation) {
+                // Persist the server's conversation only after a committed receipt.
+                // Until then retain the original request identity across reload.
+                try {
+                  sessionStorage.setItem("hookstride:support:" + requestScope, committedConversation);
+                  sessionStorage.removeItem("hookstride:support:new:" + requestScope);
+                  setConversation(committedConversation);
+                  clearPublicHandoff(requestScope, requestContext.projectId, requestId);
+                } catch { /* Retain the retry record if history cannot be saved. */ }
               }
-              setAutoHandoff({ scope: requestScope, requestId, stage: "queued", receipt });
+              setAutoHandoff({ scope: requestScope, requestId, stage: "queued", receipt, offer });
               // A committed receipt can open the real inbox thread; its scoped
               // polling reflects staff assignment without claiming an agent joined.
               setHumanTicket(receipt.ticket_id);
@@ -708,7 +732,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
         await reader.cancel().catch(() => {});
       }
     } catch {
-      if (liveScope.current === requestScope) setAutoHandoff({ scope: requestScope, requestId, stage: "retry" });
+      if (liveScope.current === requestScope) setAutoHandoff({ scope: requestScope, requestId, stage: "retry", offer });
     } finally {
       if (handoffFlight.current === requestId) handoffFlight.current = null;
     }
@@ -727,14 +751,21 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
     const initialTopic = handoffTopic(message);
     const offerHandoff = (topic: HandoffTopic) =>
       setHandoff({ scope: requestScope, topic, context: extractHandoffContext(message, topic) });
+    const pendingAction = activeAutoHandoff?.stage === "verify" || activeAutoHandoff?.stage === "retry";
+    const confirmedOffer = confirmsHumanHandoff(message) && Boolean(contextualHandoff || pendingAction);
+    const explicitRequest = explicitHumanRequest(message);
     setHandoff(null);
-    if (explicitHumanRequest(message)) {
+    if (explicitRequest || confirmedOffer) {
       setQuestion("");
       if (!activeAutoHandoff || activeAutoHandoff.stage === "verify" || activeAutoHandoff.stage === "retry" ||
           (activeAutoHandoff.stage === "queued" && !activeTicketState)) {
         const attempt = activeAutoHandoff?.stage === "verify" || activeAutoHandoff?.stage === "retry" ?
           activeAutoHandoff.requestId : crypto.randomUUID();
-        await queueHumanHandoff(attempt, requestScope);
+        const topic = initialTopic ?? contextualHandoff?.topic ?? "other";
+        const offer = contextualHandoff ?? activeAutoHandoff?.offer ?? {
+          scope: requestScope, topic, context: extractHandoffContext(message, topic),
+        };
+        await queueHumanHandoff(attempt, requestScope, offer);
       }
       return;
     }
@@ -837,8 +868,9 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
           } else if (name === "action" && isSupportAction(data.kind)) {
             const action = data.kind;
             if (action === "ticket") {
-              const topic = handoffTopic(message, true);
-              if (topic) offerHandoff(topic);
+              // The server emits this action only for a reviewed escalation.
+              // Generic asks (e.g. payment disputes) also need a visible offer.
+              offerHandoff(handoffTopic(message, true) ?? "other");
               continue;
             }
             setMessages((previous) =>
@@ -1001,9 +1033,9 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
           aria-labelledby="hs-support-title"
         >
           <header className="hs-support-header">
-            <div>
+            <div className="hs-support-heading">
               <h2 className="hs-support-title" id="hs-support-title" ref={supportTitleRef} tabIndex={-1}>Hookstride Support</h2>
-              <span>{humanTicket !== null || showTicket ? "Engineer escalation" : showHistory ? "Conversation history" : "AI assistant · human handoff"}</span>
+
             </div>
             <div className="hs-support-header-actions">
               {humanTicket === null && !showTicket && (
@@ -1027,7 +1059,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
                   }
                 >
                   <History size={15} aria-hidden="true" />
-                  <span>{showHistory ? "Back" : "History"}</span>
+
                 </button>
               )}
               {humanTicket === null && !showTicket &&
@@ -1042,7 +1074,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
                     title="Start a new conversation"
                   >
                     <Plus size={15} aria-hidden="true" />
-                    <span>New chat</span>
+
                   </button>
                 )}
               {humanTicket === null && !showTicket &&
@@ -1265,22 +1297,29 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
           ) : (
             <>
               <div className="hs-support-messages" role="log" aria-label="Support conversation" aria-live="polite">
-                <div className="hs-support-safety">
-                  <div><ShieldAlert size={14} aria-hidden="true" />Never paste API keys, signing secrets, or OTP codes.</div>
-                  <p>Ask for diagnostics or say you want to speak with an engineer to request a support ticket.</p>
-                </div>
-                <div className="hs-support-prompt-chips">
-                  {QUICK_PROMPTS.map((prompt) => (
-                    <button key={prompt} type="button" disabled={busy || ticketBusy || savedProjectStatus !== "ready"} onClick={() => void sendQuestion(prompt)}>{prompt}</button>
-                  ))}
-                </div>
+                {!conversation && messages.length === 0 && !busy && !activeAutoHandoff && !contextualHandoff && (
+                  <>
+                    <div className="hs-support-message hs-support-assistant">
+                      <span>Hookstride Support</span>
+                      <div className="hs-support-bubble">
+                        <p>Hi! I’m Hookstride’s support assistant. How can I help you today? If you’d prefer to speak with someone from our team, just let me know.</p>
+                      </div>
+                    </div>
+                    <p className="hs-support-private-reminder"><ShieldAlert size={14} aria-hidden="true" />Never share API keys, signing secrets or OTP codes.</p>
+                    <div className="hs-support-prompt-chips">
+                      {QUICK_PROMPTS.map((prompt) => (
+                        <button key={prompt} type="button" disabled={busy || ticketBusy || savedProjectStatus !== "ready"} onClick={() => void sendQuestion(prompt)}>{prompt}</button>
+                      ))}
+                    </div>
+                  </>
+                )}
                 {messages.map((message) => (
                   <div
                     key={message.id}
                     className={"hs-support-message hs-support-" + message.role}
                   >
                     <span>
-                      {message.role === "assistant" ? "Hookstride AI" : "You"}
+                      {message.role === "assistant" ? "Hookstride Support" : "You"}
                     </span>
                     {message.role === "assistant" ? (
                       <div className="hs-support-bubble">
@@ -1360,7 +1399,10 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
                         <p>Sign in to verify your account before we can queue a human support request.</p>
                         <div className="hs-support-quick-actions">
                           <Link href="/login">Sign in to verify →</Link>
-                          <Link href={handoffHref("other")} onNavigate={() => setOpen(false)}>Open support contact form →</Link>
+                          <Link href={handoffHref(activeAutoHandoff.offer?.topic ?? "other")} onNavigate={() => {
+                            if (activeAutoHandoff.offer) stageSupportHandoff(activeAutoHandoff.offer.topic, activeAutoHandoff.offer.context);
+                            setOpen(false);
+                          }}>Open support contact form →</Link>
                         </div>
                       </>
                     )}
@@ -1390,12 +1432,18 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
                       ? "Our team can help you start account recovery. You’ll need to verify ownership."
                       : contextualHandoff.topic === "integration"
                         ? "Our team can investigate a delivery issue that’s still happening."
-                        : "You can send a message to a member of our support team."}</p>
+                        : contextualHandoff.topic === "billing"
+                          ? "Our team can review your payment or billing question."
+                          : "You can send a message to a member of our support team."}</p>
                     <div className="hs-support-quick-actions">
                       <Link href={handoffHref(contextualHandoff.topic)} onNavigate={() => {
                         stageSupportHandoff(contextualHandoff.topic, contextualHandoff.context);
                         setOpen(false);
                       }}>Open support ticket form →</Link>
+                      <button type="button" disabled={busy || ticketBusy || historyDeleting}
+                        onClick={() => void sendQuestion("Submit the request now")}>
+                        Request a person
+                      </button>
                       {inboxProbeComplete && <button type="button" disabled={ticketBusy || historyDeleting}
                         onClick={() => openHumanTicket(contextualHandoff)}>
                         Write ticket here

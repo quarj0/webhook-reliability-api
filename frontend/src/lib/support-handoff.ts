@@ -1,5 +1,5 @@
 // Classify public handoff prompts and validate only the scoped server receipt.
-export type HandoffTopic = "other" | "integration" | "account";
+export type HandoffTopic = "other" | "integration" | "account" | "billing";
 export type HandoffContext = {
   projectName?: string;
   eventId?: string;
@@ -8,7 +8,7 @@ export type HandoffContext = {
   httpStatus?: string;
 };
 
-const human = /^(?:(?:please[, ]+)?(?:(?:can|could|may|would) (?:i|we|you) (?:please )?|(?:i (?:want|need|would like) to |please (?:let me |help me )?))?(?:(?:speak|talk|chat|connect)(?: me)? (?:with|to) (?:a |an )?(?:real )?(?:human|person|engineer|support agent)|open (?:a )?support ticket)|(?:please )?(?:i )?(?:need|want|request) human support)(?:[.?!,:;]|$)/i;
+const human = /^(?:(?:please[, ]+)?(?:(?:can|could|may|would) (?:i|we|you) (?:please )?|(?:i (?:want|need|would like) to |please (?:let me |help me )?))?(?:(?:speak|talk|chat|connect)(?: me)? (?:with|to) (?:a |an )?(?:real )?(?:human|person|engineer|support agent)|(?:open|create|file|submit) (?:a |the )?(?:support ticket|support request)(?: now| please)?)|(?:please )?(?:i )?(?:need|want|request) human support)(?:[.?!,:;]|$)/i;
 const account = /\b(?:mfa|2fa|totp|authenticator|recovery codes?|account access|sign[- ]?in|log[- ]?in)\b/i;
 const recovery = /\b(?:lost|locked out|recover(?:y)?|can't|cannot|can’t|unable|no longer (?:have|can)|new (?:phone|device))\b/i;
 const delivery = /\b(?:webhooks?|deliver(?:y|ies)|destinations?|intake|backend|retry|retries|dlq|events?)\b/i;
@@ -18,12 +18,21 @@ const problem = /\b(?:fail(?:s|ed|ing|ures?)?|errors?|outage|down|tim(?:e|ed) ou
 export function explicitHumanRequest(message: string): boolean {
   const firstLine = message.trim().split(/\r?\n/, 1)[0] ?? "";
   if (/\b(?:don't|don’t|do not|without|not looking to|no need to)\b/i.test(firstLine)) return false;
-  return /^(?:human|human support|support agent|real person)[?!.]*$/i.test(firstLine) || human.test(firstLine);
+  return /^(?:human|human support|support agent|real person)[?!.]*$/i.test(firstLine) ||
+    /^(?:i )?(?:need|want|would like) (?:someone|a person) (?:to ask|to speak to|to talk to|to ask about this)(?: please)?[?!.]*$/i.test(firstLine) ||
+    human.test(firstLine);
+}
+
+// A generic follow-up never authorizes a new ticket by itself. The widget
+// calls this only while a concrete same-scope offer (or pending request) exists.
+export function confirmsHumanHandoff(message: string): boolean {
+  return /^(?:please )?(?:submit|send|file|open|create) (?:the |this )?(?:support )?(?:request|ticket)(?: now| please)?[?!.]*$/i.test(message.trim());
 }
 
 export function handoffTopic(message: string, needsHuman = false): HandoffTopic | null {
   if (account.test(message) && recovery.test(message)) return "account";
   if (delivery.test(message) && problem.test(message) && (unresolved.test(message) || needsHuman)) return "integration";
+  if (needsHuman && /\b(?:refund|chargeback|payment dispute|disputed charge)\b/i.test(message)) return "billing";
   return explicitHumanRequest(message) ? "other" : null;
 }
 
@@ -44,7 +53,7 @@ function validUtc(value: string): boolean {
 }
 
 export function extractHandoffContext(message: string, topic: HandoffTopic): HandoffContext {
-  if (topic === "account") return {}; // Never prefill account proof or recovery details.
+  if (topic === "account" || topic === "billing") return {}; // Never prefill account proof or recovery details.
   const result: HandoffContext = {};
   for (const input of message.split(/\r?\n/, 24)) {
     const line = input.trim();
@@ -115,4 +124,33 @@ export function parseQueuedHandoff(value: unknown): QueuedHandoff | null {
     typeof item.reference === "string" && /^HS-[0-9A-F]{12}$/.test(item.reference)
     ? { status: item.status, assigned: item.assigned, ticket_id: item.ticket_id, reference: item.reference }
     : null;
+}
+
+
+type PublicHandoffAttempt = { id: string; conversation?: string; projectId?: string };
+const publicHandoffKey = (scope: string) => "hookstride:support:pending-public-handoff:v2:" + scope;
+
+export function readPublicHandoff(scope: string, projectId?: string): PublicHandoffAttempt | null {
+  try {
+    const item = JSON.parse(sessionStorage.getItem(publicHandoffKey(scope)) ?? "null");
+    if (!item || typeof item.id !== "string" || !handoffTicketId.test(item.id) ||
+        item.projectId !== projectId ||
+        (item.conversation !== undefined && (typeof item.conversation !== "string" ||
+          !item.conversation || item.conversation.length > 500))) return null;
+    return { id: item.id, conversation: item.conversation, projectId };
+  } catch { return null; }
+}
+
+export function rememberPublicHandoff(scope: string, value: PublicHandoffAttempt) {
+  try {
+    sessionStorage.setItem(publicHandoffKey(scope), JSON.stringify(value));
+    const saved = readPublicHandoff(scope, value.projectId);
+    return saved?.id === value.id && saved.conversation === value.conversation;
+  } catch { return false; }
+}
+
+export function clearPublicHandoff(scope: string, projectId: string | undefined, id: string) {
+  try {
+    if (readPublicHandoff(scope, projectId)?.id === id) sessionStorage.removeItem(publicHandoffKey(scope));
+  } catch { /* An unconfirmed request stays bound to its original identity. */ }
 }
