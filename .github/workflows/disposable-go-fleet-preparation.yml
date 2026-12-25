@@ -345,7 +345,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "mtls-entitlement.xml").findall(".//testcase")
-          assert len(cases) == 19 and all(len(case) == 0 for case in cases), "canonical paid-plan mTLS and authority epoch fixtures did not pass"
+          assert len(cases) == 20 and all(len(case) == 0 for case in cases), "canonical paid-plan mTLS and authority epoch fixtures did not pass"
           PY
       - name: Rehearse legacy credential and project synchronization
         env:

@@ -21,6 +21,10 @@ def create_authority(apps, editor):
             SELECT id, gen_random_uuid() FROM {SUBSCRIPTION};
             CREATE FUNCTION hookstride_paid_security_subscription_epoch()
             RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $epoch$
+            DECLARE
+                -- A renewal statement can wait on a row lock across expiry.
+                -- Observe effective update time, not statement start time.
+                updated_at_actual timestamptz := clock_timestamp();
             BEGIN
                 IF TG_OP = 'DELETE' THEN
                     EXECUTE format(
@@ -41,12 +45,12 @@ def create_authority(apps, editor):
                    OR (
                        NEW.current_period_end IS DISTINCT FROM OLD.current_period_end
                        AND OLD.current_period_end IS NOT NULL
-                       AND OLD.current_period_end <= statement_timestamp()
+                       AND OLD.current_period_end <= updated_at_actual
                    )
                    OR (
                        NEW.current_period_end IS DISTINCT FROM OLD.current_period_end
                        AND NEW.current_period_end IS NOT NULL
-                       AND NEW.current_period_end <= statement_timestamp()
+                       AND NEW.current_period_end <= updated_at_actual
                    )
                    OR (
                        NEW.current_period_end IS DISTINCT FROM OLD.current_period_end
