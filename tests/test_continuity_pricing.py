@@ -190,7 +190,7 @@ def test_candidate_catalog_is_versioned_and_stable():
     changed = candidate_catalog()
     changed["plans"]["free"]["included_units"] = 1
     assert original == candidate_catalog()
-    assert original["catalog_version"] == "continuity-draft-3"
+    assert original["catalog_version"] == "continuity-draft-4"
     assert original["custom"]["min_retention_days"] == 7
     assert original["plans"]["custom"]["retention_days"] == 90
     assert original["credit_unit_policy"]["policy_id"] == "payload-64kib-v1"
@@ -221,3 +221,26 @@ def test_shared_frontend_parity_fixture_is_exact():
     assert fixture["catalog"] == candidate_catalog()
     for vector in fixture["vectors"]:
         assert vector["quote"] == planning_quote(**vector["request"])
+
+
+@pytest.mark.parametrize(
+    ("plan", "mtls", "saml", "custom"),
+    [
+        ("free", False, False, False),
+        ("flex", True, False, False),
+        ("team", True, True, False),
+        ("custom", True, True, True),
+    ],
+)
+def test_candidate_security_and_service_entitlement_packaging(plan, mtls, saml, custom):
+    catalog = candidate_catalog()
+    row = catalog["plans"][plan]
+    assert row["mtls"] is mtls
+    assert row["saml_sso"] is saml
+    assert row["enterprise_security"] is (mtls and saml)
+    assert row["mfa"] is True
+    assert row["google_sign_in"] is True
+    assert row["custom_sla"] is custom
+    assert row["priority_support"] is custom
+    assert catalog["payment_available"] is False
+    assert catalog["commercial_review_required"] is True
