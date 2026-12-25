@@ -9,7 +9,7 @@ import {
 test("draft prices and quotes match every generated Python backend vector @device-independent", () => {
   expect(clientCatalog.catalog).toEqual(backendFixture.catalog);
   expect(candidatePricingCatalog.paymentAvailable).toBe(false);
-  expect(backendFixture.vectors).toHaveLength(26);
+  expect(backendFixture.vectors).toHaveLength(31);
   for (const { request, quote } of backendFixture.vectors) {
     const result = planningQuote(request as CandidatePlanningRequest);
     expect(result, JSON.stringify(request)).toEqual(quote);
@@ -28,12 +28,22 @@ test("prospective payload credits and exact Custom configuration reject unsafe o
     { plan: "team", event_units: 10000001 },
     { plan: "team", event_units: 0, workspace_projects: 11 },
     { plan: "flex", event_units: 50000 },
+    { plan: "custom", event_units: 1, retention_days: -1 },
+    { plan: "custom", event_units: 1, retention_days: 6 },
+    { plan: "custom", event_units: 1, retention_days: 7.5 },
     { plan: "custom", event_units: 1, retention_days: 91 },
+    { plan: "custom", event_units: 1, retention_days: 361 },
     { plan: "custom", event_units: 1, delivery_capacity_per_second: 51 },
     { plan: "custom", event_units: 1, workspace_projects: 51 },
     { plan: "custom", event_units: NaN },
   ] as CandidatePlanningRequest[]) expect(() => planningQuote(request)).toThrow();
 
+  for (let days = 7; days <= 90; days++) {
+    const quote = planningQuote({plan:"custom",event_units:1000000,retention_days:days});
+    expect(quote.retention_days).toBe(days);
+    expect(quote.amount_cents).toBe(10000);
+    expect(quote.line_items.find(line=>line.code==="additional_retention")?.amount_cents).toBe(0);
+  }
   const input: CandidateInput = {
     plan: "custom", outboundEvents: 3000000, inboundNotifications: 0, fanoutDestinations: 1,
     outboundPayloadBytes: 65536, inboundPayloadBytes: 65536, flexQuantity: 25000,
@@ -59,6 +69,18 @@ test("review-only preview matches approved Custom example, payload metering, and
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Predictable pricing");
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
   await expect(page.getByText("Not currently available for purchase.")).toBeVisible();
+  await expect(page.getByTestId("proposal-total")).toHaveText("$190.00");
+  await expect(page.getByLabel("Retention days")).toHaveValue("90");
+  for (const days of ["7","8","89","90"]) {
+    await page.getByLabel("Retention days").fill(days);
+    await expect(page.getByTestId("proposal-total")).toHaveText("$190.00");
+  }
+  for (const days of ["6","-1","7.5","91","361"]) {
+    await page.getByLabel("Retention days").fill(days);
+    await expect(page.locator("main").getByRole("alert")).toContainText("whole days");
+    await expect(page.getByTestId("proposal-total")).toHaveCount(0);
+  }
+  await page.getByLabel("Retention days").fill("120");
   await expect(page.getByTestId("proposal-total")).toHaveText("$212.50");
   await expect(page.getByText("Estimated credit units", { exact: true }).locator("..")).toContainText("3,000,000");
   await page.getByLabel("Uncompressed bytes per outbound event").fill("262145");
@@ -90,7 +112,7 @@ test("proposal is responsive and readable in both system themes", async ({ page 
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto("/pricing/proposal");
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    await expect(page.getByTestId("proposal-total")).toHaveText("$212.50");
+    await expect(page.getByTestId("proposal-total")).toHaveText("$190.00");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
     await page.getByRole("button", { name: "Estimate Team" }).focus();
     await expect(page.getByRole("button", { name: "Estimate Team" })).toBeFocused();

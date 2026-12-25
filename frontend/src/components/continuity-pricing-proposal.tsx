@@ -28,7 +28,7 @@ export default function ContinuityPricingProposal() {
   const [inboundBytes, setInboundBytes] = useState("65536");
   const [flexQuantity, setFlexQuantity] = useState("25000");
   const [projects, setProjects] = useState("15");
-  const [retention, setRetention] = useState("120");
+  const [retention, setRetention] = useState(String(catalog.plans.custom.retentionDays));
   const [throughput, setThroughput] = useState("100");
 
   const numericValue = (value: string) => /^\d+$/.test(value) ? Number(value) : NaN;
@@ -80,7 +80,7 @@ export default function ContinuityPricingProposal() {
                 </div>
                 <ul className="space-y-2 border-t border-zinc-800 pt-4 text-sm text-zinc-300">
                   <li>{int.format(offer.includedEvents)} {key === "flex" ? "credits in starting package" : "included credit units"}</li>
-                  <li>{offer.retentionDays}-day retention</li>
+                  <li>{key === "custom" ? `${catalog.options.minimumRetentionDays}–${offer.retentionDays} days included retention` : `${offer.retentionDays}-day retention`}</li>
                   <li>{offer.projects} {offer.projects === 1 ? "project" : "projects"}</li>
                   {offer.whiteLabel && <li>White-label portal (proposed)</li>}
                   {offer.autoReplay && <li>Automatic replay (proposed)</li>}
@@ -158,7 +158,8 @@ export default function ContinuityPricingProposal() {
                 <fieldset className="space-y-4 rounded-xl border border-zinc-700 p-4">
                   <legend className="px-2 text-sm text-zinc-300">Proposed Custom capacity</legend>
                   {numberField("projects", "Projects", projects, setProjects, catalog.plans.custom.projects, catalog.options.maximumProjects, 1)}
-                  {numberField("retention-days", "Retention days", retention, setRetention, catalog.plans.custom.retentionDays, catalog.options.maximumRetentionDays, catalog.options.retentionStepDays)}
+                  {numberField("retention-days", "Retention days", retention, setRetention, catalog.options.minimumRetentionDays, catalog.options.maximumRetentionDays, 1)}
+                  <p className="text-xs text-zinc-400">Choose any whole day from {catalog.options.minimumRetentionDays} to {catalog.plans.custom.retentionDays} at the included price. Above {catalog.plans.custom.retentionDays}, use {catalog.options.retentionStepDays}-day increments up to {catalog.options.maximumRetentionDays}.</p>
                   {numberField("throughput", "Shared throughput target (events/second)", throughput, setThroughput, catalog.plans.custom.baselineThroughput, catalog.options.maximumThroughputPerSecond, catalog.options.throughputStep)}
                   <p className="text-xs text-zinc-400">Capacity estimates are not reserved throughput guarantees. Add-ons depend on measured operational cost, tested capacity and separate approval.</p>
                 </fieldset>

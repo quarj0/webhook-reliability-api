@@ -1,6 +1,6 @@
 {
   "catalog": {
-    "catalog_version": "continuity-draft-2",
+    "catalog_version": "continuity-draft-3",
     "currency": "USD",
     "payment_available": false,
     "commercial_review_required": true,
@@ -114,6 +114,7 @@
       "throughput_step": 25,
       "included_delivery_capacity_per_second": 50,
       "max_workspace_projects": 50,
+      "min_retention_days": 7,
       "max_retention_days": 360,
       "max_delivery_capacity_per_second": 200
     }
