@@ -466,6 +466,64 @@ test('invalid credit quantities do not create billing records and valid local pu
   await expect(page.getByRole('row').filter({hasText:'PREVIEW_FLEX_'})).toHaveCount(0);
 });
 
+
+// Legacy preview storage is untrusted. Never expose its records, references,
+// or fabricated balances in the guarded disconnected dashboard.
+test('preview billing stays in memory, isolates modes and clears legacy receipts', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded-preview-billing-fixture')) return;
+    sessionStorage.setItem('seeded-preview-billing-fixture', '1');
+    for (const mode of ['Testing', 'Production']) {
+      const prefix = 'hookstride.dashboard.preview.v2:' + mode + ':';
+      localStorage.setItem(prefix + 'billing', JSON.stringify([{
+        id: 'legacy-fixture', date: '2026-01-01', description: 'LEGACY_PRIVATE_RECEIPT_FIXTURE',
+        reference: 'fixture-reference-not-real', amount: '$999', status: 'Active',
+      }]));
+      localStorage.setItem(prefix + 'plan', JSON.stringify('flex'));
+      localStorage.setItem(prefix + 'flex-balance', JSON.stringify(999999));
+    }
+    localStorage.setItem('preview-nonbilling-sentinel', 'keep');
+  });
+  await page.goto('/dashboard');
+  await navigate(page, 'Billing & Quota');
+  await expect(page.getByText('LEGACY_PRIVATE_RECEIPT_FIXTURE')).toHaveCount(0);
+  await expect(page.getByText('PREVIEW_TEAM_90817263')).toBeVisible();
+  const assertNoReceipts = async () => {
+    const state = await page.evaluate(() => ({
+      matches: Object.keys(localStorage).filter(key =>
+        /^hookstride\.dashboard\.preview\.v2:(Testing|Production):(billing|plan|flex-balance)$/.test(key)),
+      preserved: localStorage.getItem('preview-nonbilling-sentinel'),
+      sessionIncludesReceipt: JSON.stringify(sessionStorage).includes('PREVIEW_FLEX_'),
+    }));
+    expect(state).toEqual({matches: [], preserved: 'keep', sessionIncludesReceipt: false});
+  };
+  await expect.poll(async () => page.evaluate(() =>
+    Object.keys(localStorage).some(key => /^hookstride\.dashboard\.preview\.v2:(Testing|Production):(billing|plan|flex-balance)$/.test(key)),
+  )).toBe(false);
+  await assertNoReceipts();
+
+  await page.getByRole('button', {name:'Production', exact:true}).click();
+  await expect(page.getByText('No payment history yet.')).toBeVisible();
+  await page.getByLabel('Custom Credit Amount',{exact:true}).fill('25000');
+  await page.getByRole('button',{name:/Buy 25,000 Flex Credits/}).click();
+  const row = page.getByRole('row').filter({hasText: 'PREVIEW_FLEX_'});
+  await expect(row).toBeVisible();
+  await assertNoReceipts();
+  await page.getByRole('button', {name:'Testing', exact:true}).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', {name:'Production', exact:true}).click();
+  // Switching views is still stateful for this page's isolated simulation.
+  await expect(row).toBeVisible();
+
+  await page.reload();
+  await navigate(page, 'Billing & Quota');
+  await page.getByRole('button', {name:'Production', exact:true}).click();
+  await expect(page.getByText('No payment history yet.')).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await assertNoReceipts();
+});
+
 test('customer portal test receipt is persistent and only available in Testing',async({page})=>{
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');

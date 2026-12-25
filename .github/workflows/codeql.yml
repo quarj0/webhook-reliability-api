@@ -1,4 +1,4 @@
-name: CodeQL branch-aware analysis
+name: CodeQL Advanced
 
 on:
   push:
@@ -7,13 +7,13 @@ on:
     branches: [main, backend-dev, frontend-dev]
   workflow_dispatch:
   schedule:
-    - cron: "23 3 * * 1"
+    - cron: "29 19 * * 1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: codeql-branch-aware-${{ github.ref }}
+  group: codeql-advanced-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,48 +28,22 @@ jobs:
           persist-credentials: false
       - name: Select languages from the checked-out source tree
         id: languages
-        shell: python
+        shell: bash
         run: |
-          import json
-          import os
-          import pathlib
-          import subprocess
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/ci -p 'test_codeql_inventory.py' -v
+          python3 scripts/ci/codeql_inventory.py
 
-          paths = [pathlib.PurePosixPath(p) for p in subprocess.check_output(
-              ["git", "ls-files", "-z"]
-          ).decode("utf-8", errors="surrogateescape").split("\0") if p]
-          suffixes = {p.suffix.lower() for p in paths}
-          matrix = []
-          def add(language, mode, enabled):
-              if enabled:
-                  matrix.append({"language": language, "build_mode": mode})
-          add("actions", "none", any(
-              p.parts[:2] == (".github", "workflows") and p.suffix in {".yml", ".yaml"}
-              for p in paths
-          ))
-          add("python", "none", bool(suffixes & {".py"}))
-          add("javascript-typescript", "none", bool(suffixes & {
-              ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"
-          }))
-          add("ruby", "none", ".rb" in suffixes)
-          add("rust", "none", ".rs" in suffixes)
-          add("c-cpp", "none", bool(suffixes & {".c", ".cc", ".cpp", ".cxx", ".c++"}))
-          add("java-kotlin", "autobuild" if ".kt" in suffixes else "none",
-              bool(suffixes & {".java", ".kt"}))
-          add("go", "manual", ".go" in suffixes)
-          print(json.dumps(matrix, indent=2))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write("matrix=" + json.dumps({"include": matrix}) + "\n")
-              output.write("has_languages=" + str(bool(matrix)).lower() + "\n")
 
   analyze:
     needs: discover
     if: needs.discover.outputs.has_languages == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.language == 'swift' && 'macos-latest' || 'ubuntu-24.04' }}
     timeout-minutes: 40
     permissions:
       contents: read
       actions: read
+      packages: read
       security-events: write
     strategy:
       fail-fast: false
