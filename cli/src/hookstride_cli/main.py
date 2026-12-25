@@ -256,6 +256,8 @@ def _request(
     if response.status_code == 403:
         raise CLIError("Access denied for this account or project (HTTP 403).")
     if response.status_code == 404:
+        if path == "/api/v2/health/":
+            raise CLIError("API v2 is unavailable at this origin (HTTP 404).")
         raise CLIError("Resource not found or not enabled for this project (HTTP 404).")
     if not 200 <= response.status_code < 300:
         raise CLIError(f"API request failed (HTTP {response.status_code}).")

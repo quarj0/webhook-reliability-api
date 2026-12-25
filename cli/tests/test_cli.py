@@ -627,3 +627,20 @@ def test_public_v2_probe_never_transmits_credentials(monkeypatch):
     result = cli._request(session, "/api/v2/health/", authenticate=False)
     assert result["api_version"] == "v2"
     assert len(calls) == 1
+
+def test_v2_status_missing_reports_origin_not_project(monkeypatch):
+    original = httpx.Client
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        if request.url.path == "/api/v2/health/":
+            return httpx.Response(404, json={})
+        return httpx.Response(200, json={"status": "ready" if request.url.path == "/ready/" else "ok"})
+
+    monkeypatch.setattr(cli.httpx, "Client",
+                        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    with pytest.raises(cli.CLIError, match="API v2 is unavailable at this origin"):
+        cli._request(cli.Session("dev", None, PROJECT, True, True),
+                     "/api/v2/health/", authenticate=False)
+    assert paths == ["/api/v2/health/"]
