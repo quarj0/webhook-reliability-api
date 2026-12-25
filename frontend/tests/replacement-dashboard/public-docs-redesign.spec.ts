@@ -293,3 +293,68 @@ test("reference error guide reflects actual Go v2 admission and retry contracts"
     await expect(guide.getByRole("link", { name: "Credit metering & delivery continuity" })).toHaveAttribute("href", "/docs#credit-metering");
   }
 });
+
+test("CLI has dedicated documentation, accurate release boundaries, and reusable in-panel copies", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await page.goto("/docs#cli-console");
+  await expect(page.locator("#cli-console").getByRole("link", { name: /dedicated CLI documentation/ })).toHaveAttribute("href", "/docs/cli");
+  const guides = page.getByRole("navigation", { name: "Documentation sections" });
+  await guides.getByRole("link", { name: "CLI & console", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/cli$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hookstride CLI & interactive console");
+  await expect(page.locator("#compatibility")).toContainText("legacy v1");
+  await expect(page.locator("#compatibility")).toContainText("v2-compatible update is not yet published");
+  await expect(page.locator("#send")).toContainText("64 KiB");
+  await expect(page.locator("#send")).toContainText("does not have an exposed idempotency-key option");
+  await expect(page.locator("#cli-auth-bash")).toContainText("HOOKSTRIDE_CONTROL_TOKEN");
+  await expect(page.locator("#cli-send-event")).toContainText("--wait --timeout 120");
+  const nav = page.getByRole("navigation", { name: "On this page" });
+  for (const [label, anchor] of [["Installation","install"],["Send & inspect events","send"],["Confirmed actions","actions"],["Troubleshooting","troubleshooting"]]) {
+    await nav.getByRole("link", { name: label, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp("#" + anchor + "$"));
+    await expect(page.locator("#" + anchor)).toBeInViewport();
+  }
+  const copy = page.getByRole("button", { name: "Copy uv installation" });
+  await copy.click();
+  await expect(copy).toHaveAttribute("data-copy-state", "copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe((await page.locator("#cli-uv-install").textContent())!.trim());
+  await expect(page.locator("main details")).toHaveCount(0);
+});
+
+test("SDK docs cover eight languages with setup, send, verify, and tests in narrow mobile themes", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  const languageIds = ["python", "node", "go", "php", "java", "rust", "cpp", "ruby"];
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto("/docs#language-sdks");
+    await page.locator("#language-sdks").getByRole("link", { name: /Read the dedicated SDK documentation/ }).click();
+    await expect(page).toHaveURL(/\/docs\/sdks$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hookstride SDKs");
+    await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", theme);
+    await expect(page.locator("#compatibility")).toContainText("legacy v1");
+    await expect(page.locator("#compatibility")).toContainText("not yet installable as stable v2 SDK packages");
+    await expect(page.locator("#sdk-doc-source-clone")).toContainText("f469bf011418baf9665dbe0c3ae3a23089ad5999");
+    for (const id of languageIds) {
+      const section = page.locator("#sdk-" + id);
+      await expect(section.getByRole("heading", { level: 2 })).toBeVisible();
+      for (const snippet of ["send", "verify", "test"]) {
+        const code = section.locator("#sdk-doc-" + snippet + "-" + id);
+        await expect(code).toBeVisible();
+        await expect(code.locator("../..").locator("button")).toBeVisible();
+      }
+      await expect(section.getByRole("link", { name: "Source and release-specific README" })).toHaveAttribute("href", new RegExp("/sdk/" + id + "$"));
+    }
+    await expect(page.locator("#receiving")).toContainText("not generic Standard Webhooks provider verifiers");
+    await expect(page.locator("main details")).toHaveCount(0);
+    const menu = page.getByRole("button", { name: "Open documentation menu" });
+    await menu.click();
+    await page.getByRole("navigation", { name: "On this page" }).getByRole("link", { name: "Go", exact: true }).click();
+    await expect(page).toHaveURL(/#sdk-go$/);
+    await expect(page.locator("#sdk-go")).toBeInViewport();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(322);
+  }
+});

@@ -3,8 +3,10 @@ import catalog from "@/data/api-catalog.json";
 
 export function DocsFooter({
   overviewHref = "/docs#overview",
+  versionLabel = `API ${catalog.version}`,
 }: {
   overviewHref?: string;
+  versionLabel?: string;
 }) {
   return (
     <footer className="mt-16 border-t border-zinc-800/80 pt-8 pb-12 text-xs text-zinc-500">
@@ -17,7 +19,7 @@ export function DocsFooter({
           </span>
           <span className="text-zinc-600">•</span>
           <span className="font-mono text-[11px] text-zinc-400">
-            API {catalog.version}
+            {versionLabel}
           </span>
         </div>
 

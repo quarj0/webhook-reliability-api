@@ -9,6 +9,8 @@ const publicPaths = [
   "/pricing",
   "/docs",
   "/docs/reference",
+  "/docs/cli",
+  "/docs/sdks",
   "/docs/performance",
   "/how-it-works",
   "/support",

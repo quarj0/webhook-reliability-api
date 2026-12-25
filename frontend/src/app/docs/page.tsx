@@ -1,4 +1,4 @@
-import { DocsCopyGlyph } from "@/components/docs-copy-glyph";
+import { DocsCodeBlock as CodeBlock } from "@/components/docs-code-block";
 import type { Metadata } from "next";
 import { ArrowRight, ExternalLink, ShieldCheck } from "lucide-react";
 import { publicMetadata } from "@/lib/public-metadata";
@@ -28,16 +28,6 @@ function productionExample(
   return djangoDocsExamples[id].replaceAll("__HOOKSTRIDE_BASE_URL__", baseUrl);
 }
 
-function CodeBlock({ id, copyLabel = "Copy code example", codeLabel = "Code example", children }: { id: string; copyLabel?: string; codeLabel?: string; children: string }) {
-  return (
-    <div className="docs-copy-box docs-copy-box-guide">
-      <pre className="guide-code" tabIndex={0} aria-label={codeLabel}>
-        <code id={id}>{children}</code>
-      </pre>
-      <button type="button" className="mini-copy docs-copy-icon docs-copy-inside" data-copy-target={id} aria-label={copyLabel}><DocsCopyGlyph /></button>
-    </div>
-  );
-}
 function SectionHead({
   kicker,
   title,
@@ -266,6 +256,7 @@ export default async function DocsPage() {
 
           <section className="space-y-4 scroll-mt-24" id="cli-console">
             <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">CLI &amp; interactive console</h2>
+            <p className="text-xs leading-relaxed text-zinc-400">The published CLI 1.0.0 uses legacy v1 endpoints. For compatibility, installation, credentials, command reference and troubleshooting, <Link href="/docs/cli" className="guide-link">read the dedicated CLI documentation →</Link>.</p>
             <div className="overflow-hidden rounded-xl border border-zinc-800 bg-[#111113]">
               <div className="border-b border-zinc-800 bg-[#0c0c0e] px-4 py-2 font-mono text-[11px] text-zinc-400">Install from PyPI &amp; authenticate with a Control token</div>
               <div className="space-y-3 p-4">
@@ -315,6 +306,7 @@ export default async function DocsPage() {
           </section>
           <section className="space-y-4 scroll-mt-24" id="language-sdks" aria-labelledby="language-sdks-heading">
             <h2 id="language-sdks-heading" className="text-2xl font-semibold tracking-tight text-zinc-100">Language SDKs</h2>
+            <p className="text-xs leading-relaxed text-zinc-400">The current public SDK source and published Go package use legacy v1 intake. The v2 distribution is awaiting release. <Link href="/docs/sdks" className="guide-link">Read the dedicated SDK documentation →</Link> for all eight languages, sending, signature verification and release compatibility.</p>
             <p className="text-xs text-zinc-400">Clone <code className="font-mono text-zinc-200">quarj0/hookstride-sdks</code> once for source-installed SDKs.</p>
             <h3 className="guide-subheading">
               Get the SDK source

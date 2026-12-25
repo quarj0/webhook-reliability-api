@@ -13,8 +13,8 @@ const GUIDES: DocsSection[] = [
   ["/docs#concepts", "What & why"],
   ["/docs#event-use-cases", "Use cases"],
   ["/docs#quickstart", "Quickstart"],
-  ["/docs#cli-console", "CLI & console"],
-  ["/docs#language-sdks", "Language SDKs"],
+  ["/docs/cli", "CLI & console"],
+  ["/docs/sdks", "Language SDKs"],
   ["/docs#authentication", "Authentication & API key scopes"],
   ["/docs#provider-credentials", "Provider connections"],
   ["/docs#inbound-routing", "Inbound routing"],
@@ -89,9 +89,11 @@ function revealEndpoint(target: HTMLElement | null) {
 export function DocsShell({
   children,
   reference = false,
+  topic,
 }: {
   children: React.ReactNode;
   reference?: boolean;
+  topic?: { title: string; path: string; sections: ReadonlyArray<readonly [string, string]> };
 }) {
   const [navOpen, setNavOpen] = useState(false);
 
@@ -296,7 +298,7 @@ export function DocsShell({
               Docs
             </Link>
             <span className="hidden rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-mono text-[10px] text-orange-300 md:inline">
-              {catalog.version}
+              {topic ? "Clients" : catalog.version}
             </span>
           </div>
 
@@ -342,6 +344,16 @@ export function DocsShell({
         >
           {navOpen && <button type="button" aria-label="Close sidebar" onClick={closeNav} className="mb-3 rounded-md border border-zinc-800 p-2 text-zinc-300 lg:hidden"><X className="h-4 w-4" aria-hidden="true" /></button>}
           <div className="space-y-6 text-xs">
+            {topic && (
+              <div>
+                <div className="mb-2 px-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">{topic.title}</div>
+                <nav className="space-y-0.5" aria-label="On this page">
+                  {topic.sections.map(([id, label]) => (
+                    <a key={id} href={`#${id}`} onClick={closeNav} className="block rounded-lg px-2.5 py-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100">{label}</a>
+                  ))}
+                </nav>
+              </div>
+            )}
             <div>
               <div className="mb-2 px-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
                 Guides
@@ -352,6 +364,7 @@ export function DocsShell({
                     key={href}
                     href={href}
                     onClick={closeNav}
+                    aria-current={href === topic?.path ? "page" : undefined}
                     className="block rounded-lg px-2.5 py-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 transition-colors"
                   >
                     {label}
