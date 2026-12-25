@@ -421,3 +421,43 @@
 .hs-support[data-scope] .hs-support-contextual-handoff { margin-top: 12px; }
 .hs-support[data-scope] .hs-support-contextual-handoff .hs-support-quick-actions { gap: 8px; flex-wrap: wrap; padding: 4px 0 0; }
 .hs-support[data-scope] .hs-support-contextual-handoff a { color: var(--support-link); text-decoration: underline; text-underline-offset: 3px; padding: 8px 0; }
+
+/* Keep the compact support design; pair its actual surfaces with the OS theme
+   on public, sign-in and authenticated pages. */
+@media (prefers-color-scheme: light) {
+  .hs-support[data-scope] {
+    --support-readable: #172532;
+    --support-secondary: #52616a;
+    --support-link: #9b452f;
+    --support-control-border: #8a8179;
+    --support-focus: #9b452f;
+    --support-code-bg: #f0eeeb;
+    --support-row-bg: #f7f6f4;
+    color-scheme: light;
+  }
+  .hs-support[data-scope] .hs-support-toggle,
+  .hs-support[data-scope] .hs-support-panel { background: #fff; color: var(--support-readable); border-color: #d6d2cd; }
+  .hs-support[data-scope] .hs-support-toggle:hover { background: #f0eeeb; border-color: var(--support-control-border); }
+  .hs-support[data-scope] .hs-support-toggle svg { color: var(--support-link); }
+  .hs-support[data-scope] :is(.hs-support-header, .hs-support-footer) { background: #f7f6f4; border-color: #dedbd6; }
+  .hs-support[data-scope] .hs-support-title { color: var(--support-readable); }
+  .hs-support[data-scope] :is(.hs-support-header span, .hs-support-message > span) { color: var(--support-secondary); }
+  .hs-support[data-scope] .hs-support-header-actions button { color: var(--support-secondary); background: #fff; border-color: var(--support-control-border); }
+  .hs-support[data-scope] .hs-support-header-actions button:hover:not(:disabled) { color: var(--support-readable); background: #f0eeeb; border-color: var(--support-control-border); }
+  .hs-support[data-scope] .hs-support-safety { background: #f7f6f4; color: var(--support-secondary); border-color: #dedbd6; }
+  .hs-support[data-scope] .hs-support-safety div { color: var(--support-readable); }
+  .hs-support[data-scope] .hs-support-safety svg { color: #80520d; }
+  .hs-support[data-scope] :is(.hs-support-prompt-chips button, .hs-support-message, .hs-support-history-item, .hs-support-history-clear,
+    .hs-support-history-delete, .hs-support-project-choice, .hs-support-ticket-list li > button,
+    .hs-support-human-card, .hs-support-ticket-view details) {
+    background: #f7f6f4; border-color: #dedbd6; color: var(--support-readable);
+  }
+  .hs-support[data-scope] .hs-support-project-choice:is(:hover,:focus-visible) { background: #f0eeeb; }
+  .hs-support[data-scope] .hs-support-message.hs-support-user { color: #713a27; background: #fbe8df; border-color: #d6a18d; }
+  .hs-support[data-scope] :is(.hs-support-composer textarea, .hs-support-ticket-form input,
+    .hs-support-ticket-form textarea, .hs-support-ticket-form select) {
+    color: var(--support-readable); background: #fff; border-color: var(--support-control-border);
+  }
+  .hs-support[data-scope] :is(.hs-support-primary, .hs-support-composer button) { background: #9b452f; color: #fff; }
+  .hs-support[data-scope] p.hs-support-form-error { color: #952b25; background: #fff5f3; border-color: #952b25; }
+}

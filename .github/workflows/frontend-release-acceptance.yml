@@ -38,6 +38,8 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm run build
       - run: pnpm run build:vinext
+      - name: Verify fixed backend request authority
+        run: node --experimental-strip-types tests/backend-origin/check.mjs
       - name: Verify canonical public documentation contracts
         run: node tests/docs-api-contract/check.mjs
       - name: Verify project-scoped native source provisioning

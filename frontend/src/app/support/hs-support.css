@@ -176,3 +176,23 @@
   margin-top: 10px;
 }
 @media (max-width: 520px) { .hs-support-shell .hs-support-card { padding: 16px; } }
+
+
+@media (prefers-color-scheme: dark) {
+  .hs-support-shell { color: #f4f4f5; color-scheme: dark; }
+}
+@media (prefers-color-scheme: light) {
+  .hs-support-shell { color: #172532; color-scheme: light; }
+  .hs-support-shell .hs-support-card { background: #fff; border-color: #dedbd6; color: #172532; }
+  .hs-support-shell :is(.hs-support-btn,.hs-support-list button,.hs-support-message,.hs-support-transcript,.hs-support-badge) {
+    background: #f7f6f4; color: #172532; border-color: #aaa19b;
+  }
+  .hs-support-shell .hs-support-btn:hover:not(:disabled) { background: #f0eeeb; border-color: #8f857d; }
+  .hs-support-shell :is(.hs-support-input,.hs-support-textarea) { background: #fff; color: #172532; border-color: #8f857d; }
+  .hs-support-shell :is(.hs-support-input,.hs-support-textarea)::placeholder { color: #52616a; }
+  .hs-support-shell .hs-support-user { background: #f4f0ff; border-color: #7870b3; }
+  .hs-support-shell .hs-support-handoff-banner { color: #373071; background: #f4f0ff; border-color: #7870b3; }
+  .hs-support-shell .hs-support-error { color: #a52f37; background: #fff5f3; border-color: #a52f37; }
+  .hs-support-shell [class~="text-zinc-400"], .hs-support-shell [class~="text-zinc-500"] { color: #52616a; }
+  .hs-support-shell [class~="text-orange-300"] { color: #9b452f; text-decoration: underline; }
+}

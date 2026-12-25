@@ -19,3 +19,84 @@
 .hs-dashboard main :is(p, h2, h3, code) { overflow-wrap: anywhere; }
 .hs-dashboard [role='dialog'] { max-height: 90dvh; overflow-y: auto; }
 .hs-dashboard main [class~='flex'] > :is(input, select, textarea) { min-width: 0; }
+
+/* The restored dashboard uses the original zinc/indigo utility palette. Keep
+   its layout intact while pairing every surface with readable content in the
+   user's system color scheme; none of these tokens affect public pages. */
+.hs-dashboard {
+  --color-zinc-500: #9b9ba4;
+  --dashboard-focus: #818cf8;
+}
+.hs-dashboard :is(input, select, textarea)::placeholder {
+  color: var(--color-zinc-500);
+  opacity: 1;
+}
+.hs-dashboard :is(button, a, input, select, textarea, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--dashboard-focus);
+  outline-offset: 2px;
+}
+/* Keep white action labels readable even when the button is hovered. */
+@media (hover: hover) {
+  .hs-dashboard [class~="text-white"][class~="hover:bg-indigo-500"]:hover { background-color: #4338ca; }
+  .hs-dashboard [class~="text-white"][class~="hover:bg-rose-500"]:hover { background-color: #be123c; }
+  .hs-dashboard [class~="text-white"][class~="hover:bg-emerald-500"]:hover { background-color: #047857; }
+}
+.hs-dashboard [class~="text-white"][class~="bg-emerald-600"] { background-color: #047857; }
+.hs-dashboard [class~="text-white"][class~="bg-rose-600"] { background-color: #be123c; }
+
+@media (prefers-color-scheme: light) {
+  .hs-dashboard {
+    color-scheme: light;
+    --ink: #18181b;
+    --dashboard-focus: #4338ca;
+    --color-zinc-100: #18181b;
+    --color-zinc-200: #27272a;
+    --color-zinc-300: #3f3f46;
+    --color-zinc-400: #52525b;
+    --color-zinc-500: #575761;
+    --color-zinc-600: #71717a;
+    --color-zinc-700: #a1a1aa;
+    --color-zinc-800: #d4d4d8;
+    --color-zinc-900: #f0f0f3;
+    --color-indigo-100: #312e81;
+    --color-indigo-200: #3730a3;
+    --color-indigo-300: #3730a3;
+    --color-indigo-400: #4338ca;
+    --color-emerald-300: #065f46;
+    --color-emerald-400: #047857;
+    --color-amber-200: #78350f;
+    --color-amber-300: #78350f;
+    --color-amber-400: #92400e;
+    --color-rose-300: #9f1239;
+    --color-rose-400: #be123c;
+  }
+  .hs-dashboard :is(input, select, textarea) { color-scheme: light; }
+  .hs-dashboard[class~="bg-[#09090b]"], .hs-dashboard [class~="bg-[#09090b]"] { background-color: #f7f7f9; }
+  .hs-dashboard [class~="bg-[#09090b]/95"] { background-color: rgb(247 247 249 / 95%); }
+  .hs-dashboard [class~="bg-[#0c0c0e]"] { background-color: #f4f4f5; }
+  .hs-dashboard :is([class~="bg-[#111113]"], [class~="bg-[#141417]"], [class~="bg-[#0e0e11]"]) { background-color: #fff; }
+  .hs-dashboard [class~="bg-[#141418]"] { background-color: #f4f4f5; }
+  .hs-dashboard [class~="bg-zinc-800"] { background-color: #e4e4e7; }
+  .hs-dashboard [class~="text-white"] { color: #fff; }
+}
+
+/* Do not crop the rightmost table columns on touch screens. Long data still
+   stays inside the card; scroll the table itself, not the entire page. */
+.hs-dashboard main [role="region"]:has(> table) { overflow-x: auto; max-width: 100%; }
+.hs-dashboard main pre, .hs-dashboard [role="dialog"] pre { max-width: 100%; }
+.hs-dashboard [data-event-inspector] { min-width: 0; }
+.hs-dashboard [data-event-inspector] header > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.hs-dashboard [data-event-inspector] [data-attempt] > * { min-width: 0; overflow-wrap: anywhere; }
+.hs-dashboard [data-event-inspector] pre { max-width: 100%; }
+@media (max-width: 639px) {
+  .hs-dashboard [data-event-inspector] header { flex-wrap: wrap; gap: .75rem; }
+  .hs-dashboard [data-event-inspector] [data-attempt] { flex-wrap: wrap; }
+}
+.hs-dashboard [data-event-inspector][role="dialog"] { max-height: 100dvh; overflow: hidden; }
+
+/* On narrow phones, preserve the full section title rather than hiding most
+   of it behind the fixed-width environment and dispatch controls. */
+@media (max-width: 639px) {
+  .hs-dashboard header[class~="sticky"] { height: auto; min-height: 3.5rem; padding-block: .5rem; }
+  .hs-dashboard header[class~="sticky"] h1 { white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+}

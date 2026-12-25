@@ -7,7 +7,7 @@ import { Check, Minus, X } from "lucide-react";
 import { PublicShell } from "@/components/public-shell";
 import { FLEX_PACKS } from "@/lib/billing-catalog";
 
-type CellKind = "supported" | "not_offered" | "neutral" | "verify";
+type CellKind = "supported" | "planned" | "not_offered" | "neutral" | "verify";
 
 interface ComparisonCell {
   kind: CellKind;
@@ -46,7 +46,7 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "Free monthly allowance",
     hookstride: {
-      kind: "supported",
+      kind: "planned",
       note: "50,000 credits / mo (1 credit per 64 KiB uncompressed, max 256 KiB)",
     },
     svix: {
@@ -61,7 +61,7 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "Prepaid / zero-overage billing",
     hookstride: {
-      kind: "supported",
+      kind: "planned",
       note: `Flex packs (${flexSummary}); Team $35/mo (250k + bands); Custom from $100/mo; 24h buffer`,
     },
     svix: {
@@ -76,7 +76,7 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "CLI & local forwarding",
     hookstride: {
-      kind: "supported",
+      kind: "planned",
       note: "CLI with JSON output and local forwarding (after release verification)",
     },
     svix: { kind: "neutral", note: "Svix CLI for sending; Play for testing" },
@@ -100,8 +100,8 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "Portal branding & custom domains",
     hookstride: {
-      kind: "supported",
-      note: "White-label on Flex+ ($5/yr custom domain add-on); 1 custom domain included on Team",
+      kind: "planned",
+      note: "White-label on Flex+; optional $5/yr hosting on Flex; one customer-owned portal subdomain on Team+",
     },
     svix: {
       kind: "neutral",
@@ -115,7 +115,7 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "SAML SSO & mTLS",
     hookstride: {
-      kind: "supported",
+      kind: "planned",
       note: "Inbound/outbound mTLS on Flex+; SAML SSO with domain discovery on Team+",
     },
     svix: {
@@ -133,7 +133,9 @@ function MatrixCell({ kind, note }: ComparisonCell) {
   const styles =
     kind === "supported"
       ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-      : kind === "not_offered"
+      : kind === "planned"
+        ? "border-orange-500/30 bg-orange-500/10 text-orange-300"
+        : kind === "not_offered"
         ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
         : kind === "verify"
           ? "border-zinc-700 bg-zinc-900 text-zinc-400"
@@ -142,7 +144,9 @@ function MatrixCell({ kind, note }: ComparisonCell) {
   const label =
     kind === "supported"
       ? "Included"
-      : kind === "not_offered"
+      : kind === "planned"
+        ? "Planned"
+        : kind === "not_offered"
         ? "Not offered"
         : kind === "verify"
           ? "Verify"
@@ -155,7 +159,7 @@ function MatrixCell({ kind, note }: ComparisonCell) {
       >
         {kind === "supported" && <Check className="h-3 w-3" />}
         {kind === "not_offered" && <X className="h-3 w-3" />}
-        {(kind === "neutral" || kind === "verify") && (
+        {(kind === "neutral" || kind === "verify" || kind === "planned") && (
           <Minus className="h-3 w-3" />
         )}
         {label}
@@ -197,6 +201,10 @@ export function PublicComparisonMatrix() {
           <h1 className="text-3xl font-bold tracking-tight text-zinc-50 sm:text-4xl">
             HookStride vs. Svix vs. Hookdeck
           </h1>
+          <p className="text-sm leading-relaxed text-zinc-400">
+            Compare product models and pricing. Hookstride figures describe planned packages;
+            confirm current availability and purchase terms in workspace billing.
+          </p>
         </section>
 
         <div className="flex flex-wrap gap-2">
@@ -268,12 +276,13 @@ export function PublicComparisonMatrix() {
             </tbody>
           </table>
         </section>
-       <Link
-            href="/pricing"
-            className="font-mono text-orange-400 hover:text-orange-300"
-          >
+        <section aria-label="Detailed comparisons" className="flex flex-wrap items-center gap-x-6 gap-y-3 text-xs">
+          <Link href="/compare/build-vs-buy" className="text-orange-400 underline">Build vs. buy</Link>
+          <Link href="/compare/hook0" className="text-orange-400 underline">Hookstride vs Hook0</Link>
+          <Link href="/pricing" className="font-mono text-orange-400 hover:text-orange-300">
             Estimate your workload →
           </Link>
+        </section>
       </main>
     </PublicShell>
   );

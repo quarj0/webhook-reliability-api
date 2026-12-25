@@ -87,7 +87,7 @@ export default async function IntegrationDetailPage({ params }: Props) {
               Provider guidance
             </span>
           </div>
-          <pre className="overflow-x-auto p-4 font-mono text-xs text-emerald-300">
+          <pre className="overflow-x-auto p-4 font-mono text-xs text-emerald-300" tabIndex={0} aria-label="Code example">
             <code>Verify the original sender signature using the provider’s documented scheme and required credential. Availability depends on the project.</code>
           </pre>
           <Link className="block px-4 pb-4 text-xs text-orange-400" href="/docs#provider-credentials">Provider credential guidance →</Link>

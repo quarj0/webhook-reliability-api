@@ -24,14 +24,14 @@ test("source pricing design retains the capacity estimator and remains responsiv
   await expect(main.getByText("50,000 credits / month", {exact:true}).first()).toBeVisible();
   await expect(main.getByText("$35",{exact:true}).first()).toBeVisible();
   await expect(main.getByText("From $100",{exact:true}).first()).toBeVisible();
-  await expect(main.getByRole("slider")).toHaveCount(3);
+  await expect(main.getByRole("slider")).toHaveCount(4);
   await expect(main.getByRole("radio")).toHaveCount(0);
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   await page.setViewportSize({width:1366,height:768});
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1367);
 });
 
-test("source tier matrix and estimator use the published USD catalog", async ({ page }) => {
+test("source tier matrix and estimator present advisory USD previews", async ({ page }) => {
   await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
   let catalogRequests=0;
   await page.route("**/api/public-billing-catalog",route=>{catalogRequests++;return route.fulfill({status:503,json:{detail:"Unavailable"}});});
@@ -45,4 +45,28 @@ test("source tier matrix and estimator use the published USD catalog", async ({ 
   await expect(main.getByText("250,000 credits / 30 days",{exact:true}).first()).toBeVisible();
   await expect(main.getByText(/advisory quotes/i).first()).toBeVisible();
   expect(catalogRequests).toBe(0);
+});
+
+test("pricing estimates expose every Custom configuration and homepage anchors", async ({ page }) => {
+  await page.goto("/");
+  const cards = page.locator("#plan-comparison");
+  for (const anchor of ["flex-packs", "team-calculator", "custom-configurator"]) {
+    await expect(cards.locator(`a[href="/pricing#${anchor}"]`)).toBeVisible();
+  }
+  await page.goto("/pricing#custom-configurator");
+  for (const anchor of ["flex-packs", "team-calculator", "custom-configurator"]) {
+    await expect(page.locator("#" + anchor)).toBeVisible();
+  }
+  const sliders = page.getByRole("slider");
+  await expect(sliders).toHaveCount(4);
+  // 3M credits, 15 projects, 120 days and 100/s: the agreed $212.50 quote.
+  await sliders.nth(0).press("Home");
+  for (let step = 0; step < 11; step++) await sliders.nth(0).press("ArrowRight");
+  await expect(page.locator("#custom-configurator")).toContainText("$212.50 USD");
+  await sliders.nth(1).press("Home");
+  await expect(sliders.nth(1)).toHaveAttribute("aria-valuetext", "7 days");
+  await expect(page.locator("#custom-configurator")).toContainText("$190.00 USD");
+  await sliders.nth(2).press("Home");
+  await expect(page.locator("#custom-configurator")).toContainText("$180.00 USD");
+  await expect(page.locator("#custom-configurator")).toContainText("10 projects");
 });

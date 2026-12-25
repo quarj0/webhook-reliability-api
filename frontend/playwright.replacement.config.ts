@@ -25,13 +25,20 @@ export default defineConfig({
     "saml-login.spec.ts",
     "source-design-screenshots.spec.ts",
     "support-handoff.spec.ts",
+    "support-url-security.spec.ts",
   ],
   // The remaining SAML tests exercise the unchanged independent login flow.
   grepInvert: /only live workspace owner sees SAML settings and binds an exact persistent subject/,
 
   workers: 1,
   timeout: 90_000,
-  use: { baseURL: 'http://127.0.0.1:3213', browserName: 'chromium' },
+  use: {
+    baseURL: 'http://127.0.0.1:3213',
+    browserName: 'chromium',
+    ...(process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE
+      ? { launchOptions: { executablePath: process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE } }
+      : {}),
+  },
   webServer: [{
     command: 'node tests/replacement-dashboard/authenticated-test-server.mjs',
     url: 'http://127.0.0.1:3213/login',

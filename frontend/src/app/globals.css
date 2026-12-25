@@ -826,52 +826,7 @@ html[data-theme="dark"] select {
   color-scheme: dark;
 }
 
-/* Common, keyboard-accessible toggle; docs keep the existing icon-btn. */
-:where(.public-site, .auth-page, .console-shell) .theme-toggle,
-.mfa-theme-control .theme-toggle {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  border: 1px solid #b8cbd0;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.65);
-  color: #203d4d;
-  font-size: 19px;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-}
-:where(.public-site, .auth-page, .console-shell) .theme-toggle:hover,
-.mfa-theme-control .theme-toggle:hover {
-  border-color: #168576;
-  background: #e9f6f1;
-}
-:where(.public-site, .auth-page, .console-shell) .theme-toggle:focus-visible,
-.mfa-theme-control .theme-toggle:focus-visible {
-  outline: 3px solid var(--coral);
-  outline-offset: 3px;
-}
-html[data-theme="dark"]
-  :where(.public-site, .auth-page, .console-shell)
-  .theme-toggle,
-html[data-theme="dark"] .mfa-theme-control .theme-toggle {
-  background: #203644;
-  color: #e2eff2;
-  border-color: #476274;
-}
-html[data-theme="dark"]
-  :where(.public-site, .auth-page, .console-shell)
-  .theme-toggle:hover,
-html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
-  background: #2d4b59;
-}
-
-/* The login/register logo stays present, alongside an unobtrusive toggle. */
+/* The login/register logo stays present without a theme selector. */
 .auth-header {
   position: relative;
   z-index: 1;
@@ -892,13 +847,6 @@ html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
     margin: 22px;
   }
 }
-.mfa-theme-control {
-  position: fixed;
-  top: 17px;
-  right: 20px;
-  z-index: 30;
-}
-
 /* Marketing, pricing, help pages, documentation links and public footer. */
 html[data-theme="dark"] .public-site {
   background: #09090b;
@@ -1126,11 +1074,6 @@ html[data-theme="dark"] .console-shell .activity-row:hover {
 }
 html[data-theme="dark"] .console-shell .console-footer {
   border-color: #354958;
-}
-@media (prefers-reduced-motion: reduce) {
-  :where(.public-site, .auth-page, .console-shell) .theme-toggle {
-    transition: none;
-  }
 }
 
 /* Original CTA and console button contrast should remain readable in dark mode. */
@@ -3734,7 +3677,7 @@ html .public-site.public-shell {
 :where(.public-shell, .docs-redesign) [class~="opacity-40"] { opacity: .85; }
 :where(.public-shell, .docs-redesign) [class~="opacity-60"] { opacity: .9; }
 :where(.public-shell, .docs-redesign, .mfa-page) :is(
-  [class~="text-orange-300"], [class~="text-orange-400"], [class~="text-orange-500"]
+  [class~="text-orange-200"], [class~="text-orange-300"], [class~="text-orange-400"], [class~="text-orange-500"]
 ),
 :where(.public-shell, .docs-redesign) [class~="[&_a]:text-orange-400"] a {
   color: #9b452f;
@@ -3765,4 +3708,23 @@ html .public-site.public-shell {
   color: #566369;
   opacity: 1;
 }
+}
+
+/* New public components use the system palette, not the legacy docs/sidebar colors. */
+@media (prefers-color-scheme: light) {
+  .docs-redesign .nav-endpoint { color: #52616a; }
+  .docs-redesign .nav-endpoint:hover { color: #172532; background: #e8e5e1; }
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="bg-zinc-900/80"] { background-color: #f0eeeb; }
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="text-zinc-600"] { color: #52616a; }
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="hover:text-zinc-100"]:hover,
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="hover:text-zinc-200"]:hover,
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="hover:text-zinc-50"]:hover { color: #172532; }
+}
+@media (prefers-color-scheme: dark) {
+  .docs-redesign .muted { color: #a5bbc6; }
+}
+.public-shell a.underline { text-decoration: underline; }
+:is(.public-shell,.docs-redesign) :is(pre, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--coral);
+  outline-offset: 2px;
 }

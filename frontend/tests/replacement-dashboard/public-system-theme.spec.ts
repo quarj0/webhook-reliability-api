@@ -4,6 +4,11 @@ const samples = [
   ["/", "/pricing", "/how-it-works", "/integrations", "/integrations/stripe"],
   ["/docs", "/docs/reference", "/docs/performance", "/compare", "/compare/hookdeck"],
   ["/tools", "/tools/webhook-signature-verifier", "/support", "/terms", "/privacy"],
+  ["/integrations/paystack", "/integrations/github", "/integrations/shopify", "/integrations/resend", "/integrations/custom"],
+  ["/compare/build-vs-buy", "/compare/svix", "/compare/hook0", "/security", "/security-policy"],
+  ["/tools/webhook-signature-generator", "/tools/webhook-payload-validator", "/tools/webhook-retry-calculator", "/tools/idempotency-key-generator", "/guides/at-least-once-delivery-and-idempotency"],
+  ["/use-cases", "/use-cases/saas-webhooks", "/use-cases/incoming-webhooks", "/use-cases/booking-order-payment-events"],
+  ["/acceptable-use", "/billing-policy", "/cookies", "/data-processing", "/subprocessors"],
 ] as const;
 
 async function contrast(locator: Locator, pseudo?: "::placeholder") {
@@ -68,25 +73,35 @@ async function noViewportOverflow(page: Page) {
 
 for (const theme of ["light", "dark"] as const) {
   for (const [index, paths] of samples.entries()) {
-    test(`public route group ${index + 1} has readable headings and mobile containment in ${theme} mode`, async ({ page }) => {
+    test(`public route group ${index + 1} has readable headings and mobile containment in ${theme} mode`, async ({ browser }) => {
       test.setTimeout(150_000);
-      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-      await page.addInitScript(opposite => localStorage.setItem("webhook-docs-theme", opposite), theme === "dark" ? "light" : "dark");
-      await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
       for (const width of [1366, 390, 320]) {
-        await page.setViewportSize({ width, height: 800 });
-        for (const path of paths) {
-          // Start with the actual device viewport. Do not measure stale client
-          // layout from a previous desktop navigation during mobile boot.
-          expect((await page.goto(path, { waitUntil: "load" }))?.ok(), path).toBe(true);
-          const heading = page.getByRole("heading", { level: 1 }).first();
-          await expect(heading, `${path} at ${width}px`).toBeVisible();
-          expect((await contrast(heading)).rate, `${path}: ${theme} heading contrast at ${width}px`).toBeGreaterThanOrEqual(4.5);
-          const mastheadAction = page.locator(".public-header-cta");
-          if (await mastheadAction.count()) {
-            expect((await contrast(mastheadAction)).rate, `${path}: ${theme} masthead action contrast`).toBeGreaterThanOrEqual(4.5);
+        // Allocate a fresh browser context per viewport so a large docs page's
+        // renderer and prior navigation state do not pollute the next device.
+        const context = await browser.newContext({ viewport: { width, height: 800 }, colorScheme: theme, reducedMotion: "reduce" });
+        await context.addInitScript(opposite => localStorage.setItem("webhook-docs-theme", opposite), theme === "dark" ? "light" : "dark");
+        await context.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+        try {
+          for (const path of paths) {
+            const page = await context.newPage();
+            try {
+              expect((await page.goto(path, { waitUntil: "load" }))?.ok(), path).toBe(true);
+              const heading = page.getByRole("heading", { level: 1 }).first();
+              await expect(heading, `${path} at ${width}px`).toBeVisible();
+              await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+              await expect(page.locator("[data-hs-theme-toggle], .theme-toggle")).toHaveCount(0);
+              expect((await contrast(heading)).rate, `${path}: ${theme} heading contrast at ${width}px`).toBeGreaterThanOrEqual(4.5);
+              const mastheadAction = page.locator(".public-header-cta");
+              if (await mastheadAction.count()) {
+                expect((await contrast(mastheadAction)).rate, `${path}: ${theme} masthead action contrast`).toBeGreaterThanOrEqual(4.5);
+              }
+              await noViewportOverflow(page);
+            } finally {
+              await page.close();
+            }
           }
-          await noViewportOverflow(page);
+        } finally {
+          await context.close();
         }
       }
     });

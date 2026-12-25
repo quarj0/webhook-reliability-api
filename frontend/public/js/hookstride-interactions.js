@@ -7,38 +7,17 @@
 
   if (window.__hookstrideEnhancementsInstalled) return;
   window.__hookstrideEnhancementsInstalled = true;
-  const KEY = "webhook-docs-theme";
-  const THEME_EVENT = "hookstride-theme-change";
-
   const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
 
-  function followsSystemTheme() {
-    return Boolean(document.querySelector(".public-shell, .docs-redesign, .hs-auth-shell, .mfa-page, .hs-invite-page"));
-  }
-
-  function getSavedTheme() {
-    return "dark";
-  }
-  function updateThemeControls(theme) {
-    for (const button of document.querySelectorAll("[data-hs-theme-toggle]")) {
-      const label = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
-      button.setAttribute("aria-label", label);
-      button.setAttribute("title", label);
-      button.setAttribute("aria-pressed", String(theme === "dark"));
+  function applyPageTheme() {
+    const theme = systemTheme.matches ? "dark" : "light";
+    if (document.documentElement.dataset.theme !== theme) {
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.style.colorScheme = theme;
     }
-  }
-  function setTheme(theme, persist) {
-    const value = theme === "dark" ? "dark" : "light";
-    document.documentElement.dataset.theme = value;
-    document.documentElement.style.colorScheme = value;
-    document.querySelectorAll(".docs-app:not(.docs-redesign)").forEach(app => {
-      if (app.dataset.theme !== value) app.dataset.theme = value;
+    document.querySelectorAll(".docs-app").forEach(app => {
+      if (app.dataset.theme !== theme) app.dataset.theme = theme;
     });
-    updateThemeControls(value);
-    if (persist) {
-      try { window.localStorage.setItem(KEY, value); } catch (_) { /* not essential */ }
-      window.dispatchEvent(new Event(THEME_EVENT));
-    }
   }
   function closeDocsMenu() {
     const app = document.querySelector(".docs-app:not(.docs-redesign)");
@@ -100,14 +79,6 @@
     const mobileLink = target.closest(".public-mobile-nav nav a");
     if (mobileLink) mobileLink.closest("details")?.removeAttribute("open");
 
-    const themeButton = target.closest("[data-hs-theme-toggle]");
-    if (themeButton && !followsSystemTheme()) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      setTheme(next, true);
-      return;
-    }
     const docsButton = target.closest("[data-hs-docs-menu]");
     if (docsButton) {
       event.preventDefault();
@@ -295,14 +266,8 @@
     openDetailsFromHash();
     closeDocsMenu();
   });
-  window.addEventListener("storage", event => {
-    if (event.key === KEY) applyPageTheme();
-  });
-  systemTheme.addEventListener("change", () => {
-    if (followsSystemTheme()) applyPageTheme();
-  });
-  // Public and auth pages follow the OS; preserve private console preference
-  // when crossing between rendered shells on client navigation.
+  systemTheme.addEventListener("change", applyPageTheme);
+  // All pages follow the system preference, including after client navigation.
   function initialize() {
     applyPageTheme();
     openDetailsFromHash();

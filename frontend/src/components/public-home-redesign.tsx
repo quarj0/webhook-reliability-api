@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 
 import { PublicShell } from "@/components/public-shell";
-import { CAPABILITY_FLAGS, FLEX_PACKS } from "@/lib/billing-catalog";
+import { FLEX_PACKS } from "@/lib/billing-catalog";
 
 const CODE_SNIPPETS = {
   curl: `# API v2 example. Verify deployment availability before migration.
@@ -96,7 +96,7 @@ const HOME_PLANS = [
     price: "$0",
     cadence: "/ mo",
     sub: "50,000 credits / month",
-    note: "1 project • 7-day retention • Google sign-in & MFA",
+    note: "1 project • 7-day retention",
     href: "/login?signup=1",
     highlight: false,
   },
@@ -105,7 +105,7 @@ const HOME_PLANS = [
     price: "$5",
     cadence: " prepaid",
     sub: "25,000 credits / pack",
-    note: "Carry-forward credits • 30-day retention • mTLS & $5/yr custom domain",
+    note: "Carry-forward credits • 30-day retention • mTLS & white-label portal",
     href: "/pricing#flex-packs",
     highlight: false,
   },
@@ -114,7 +114,7 @@ const HOME_PLANS = [
     price: "$35",
     cadence: "/ mo",
     sub: "250,000 credits / 30 days",
-    note: "Graduated bands • 90-day retention • SAML SSO & 1 custom domain",
+    note: "Graduated bands • 90-day retention • SAML SSO & one customer-owned portal domain",
     href: "/pricing#team-calculator",
     highlight: true,
   },
@@ -170,7 +170,7 @@ export default function HookstrideHomePage() {
             <p className="max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
               Send signed outbound events, verify incoming webhooks from Stripe,
               Paystack, and GitHub, and recover failed deliveries with automatic
-              retries, 24-hour credit buffering, and replay—without running your
+              retries, and replay—without running your
               own queue workers.
             </p>
 
@@ -221,6 +221,7 @@ export default function HookstrideHomePage() {
                   <button
                     key={tab.id}
                     type="button"
+                    aria-pressed={activeTab === tab.id}
                     onClick={() => {
                       setActiveTab(tab.id);
                       setCopied(false);
@@ -253,7 +254,7 @@ export default function HookstrideHomePage() {
                 )}
               </button>
             </div>
-            <pre className="max-w-full overflow-x-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-300">
+            <pre className="max-w-full overflow-x-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-300" tabIndex={0} aria-label="Webhook code example">
               <code>{CODE_SNIPPETS[activeTab]}</code>
             </pre>
           </div>
@@ -272,8 +273,7 @@ export default function HookstrideHomePage() {
               From accepted event to recovered delivery.
             </h2>
             <p className="text-sm text-zinc-400">
-              Click any stage to inspect how Hookstride meters payloads, holds
-              eligible events on exhaustion, and handles replay.
+              Explore event intake, automatic retries and replay, including the planned credit metering and buffering rules.
             </p>
           </div>
 
@@ -284,6 +284,7 @@ export default function HookstrideHomePage() {
                 <button
                   key={stage.id}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => setActiveStageId(stage.id)}
                   className={`rounded-xl border p-4 text-left transition-all cursor-pointer ${
                     selected
@@ -369,14 +370,14 @@ export default function HookstrideHomePage() {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
-                Credit Billing ({CAPABILITY_FLAGS.catalogVersion})
+                Credit billing
               </span>
               <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">
                 No postpaid overage surprises.
               </h2>
               <p className="text-xs text-zinc-400">
-                Flex packs: {flexSummary} · 1 credit per started 64 KiB
-                uncompressed (max 256 KiB).
+                Planned Flex packs: {flexSummary} · 1 credit per started 64 KiB
+                uncompressed (max 256 KiB). Current offers and available features are confirmed in workspace billing.
               </p>
             </div>
             <Link

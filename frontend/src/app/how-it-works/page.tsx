@@ -534,7 +534,7 @@ export default function HowPage() {
               <h2 className="text-2xl font-semibold tracking-tight text-zinc-50 sm:text-3xl">
                 What your application owns vs. what Hookstride operates
               </h2>
-              <div className="overflow-x-auto rounded-2xl border border-zinc-800">
+              <div className="overflow-x-auto rounded-2xl border border-zinc-800" tabIndex={0} aria-label="Scrollable comparison table">
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead className="border-b border-zinc-800 bg-[#111114] font-mono text-[11px] uppercase text-zinc-400">
                     <tr>
@@ -567,7 +567,7 @@ export default function HowPage() {
               <h2 className="text-2xl font-semibold tracking-tight text-zinc-50 sm:text-3xl">
                 Keep provider API keys, signing secrets, and project keys isolated
               </h2>
-              <div className="overflow-x-auto rounded-2xl border border-zinc-800">
+              <div className="overflow-x-auto rounded-2xl border border-zinc-800" tabIndex={0} aria-label="Scrollable comparison table">
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead className="border-b border-zinc-800 bg-[#111114] font-mono text-[11px] uppercase text-zinc-400">
                     <tr>

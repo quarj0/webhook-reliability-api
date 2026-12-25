@@ -74,12 +74,44 @@ async function assertCardSpacing(page: Page) {
   expect(failures).toEqual([]);
 }
 
+async function assertThemeAndViewport(page: Page, colorScheme: 'dark' | 'light') {
+  await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
+  const colors = await page.locator('.hs-dashboard').evaluate(root => {
+    const style = getComputedStyle(root);
+    const main = root.querySelector('main')!;
+    const regions = [...main.querySelectorAll<HTMLElement>('table')].map(table => ({
+      width: table.scrollWidth,
+      parentWidth: table.parentElement!.clientWidth,
+      overflowX: getComputedStyle(table.parentElement!).overflowX,
+    }));
+    return {
+      background: style.backgroundColor,
+      foreground: style.color,
+      scheme: style.colorScheme,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      regions,
+    };
+  });
+  expect(colors.background).toBe(colorScheme === 'light' ? 'rgb(247, 247, 249)' : 'rgb(9, 9, 11)');
+  expect(colors.scheme).toBe(colorScheme);
+  expect(colors.foreground).not.toBe(colors.background);
+  expect(colors.overflow).toBeLessThanOrEqual(1);
+  for (const region of colors.regions) {
+    if (region.width > region.parentWidth + 1) {
+      expect(['auto', 'scroll']).toContain(region.overflowX);
+    }
+  }
+}
+
+for (const colorScheme of ['dark','light'] as const)
 for (const [name, viewport, mobile] of [
   ['desktop', {width:1366,height:768}, false],
   ['mobile', {width:390,height:844}, true],
+  ['compact mobile', {width:320,height:740}, true],
 ] as const) {
-  test(name + ': every screen renders with separated cards and no legacy API requests', async ({ page }) => {
+  test(name + ' ' + colorScheme + ': every screen renders with separated cards and no legacy API requests', async ({ page }) => {
     await page.setViewportSize(viewport);
+    await page.emulateMedia({ colorScheme });
     const legacyRequests: string[] = [];
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -93,6 +125,7 @@ for (const [name, viewport, mobile] of [
       await navigate(page, nav, mobile);
       await expect(page.getByRole('heading', { name: heading, exact:true })).toBeVisible();
       await assertCardSpacing(page);
+      await assertThemeAndViewport(page, colorScheme);
     }
     expect(legacyRequests).toEqual([]);
     expect(errors).toEqual([]);
@@ -423,12 +456,15 @@ test('quota usage is shared across projects but not environments', async ({page}
   await expect(usage).toHaveText(before);
 });
 
+for (const colorScheme of ['dark','light'] as const)
 for (const [name, viewport, mobile] of [
   ['desktop', {width:1366,height:768}, false],
   ['mobile', {width:390,height:844}, true],
+  ['compact mobile', {width:320,height:740}, true],
 ] as const) {
-  test('production '+name+': all screens render independently without network requests', async ({page}) => {
+  test('production '+name+' '+colorScheme+': all screens render independently without network requests', async ({page}) => {
     await page.setViewportSize(viewport);
+    await page.emulateMedia({ colorScheme });
     const errors:string[]=[];
     const requests:string[]=[];
     page.on('pageerror',error=>errors.push(error.message));
@@ -444,6 +480,7 @@ for (const [name, viewport, mobile] of [
       await navigate(page,nav,mobile);
       await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
       await assertCardSpacing(page);
+      await assertThemeAndViewport(page, colorScheme);
     }
     expect(errors).toEqual([]);
     expect(requests).toEqual([]);
@@ -464,6 +501,64 @@ test('invalid credit quantities do not create billing records and valid local pu
   await expect(page.getByRole('row').filter({hasText:'Flex Prepaid Credit Pack'})).toBeVisible();
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('row').filter({hasText:'PREVIEW_FLEX_'})).toHaveCount(0);
+});
+
+
+// Legacy preview storage is untrusted. Never expose its records, references,
+// or fabricated balances in the guarded disconnected dashboard.
+test('preview billing stays in memory, isolates modes and clears legacy receipts', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded-preview-billing-fixture')) return;
+    sessionStorage.setItem('seeded-preview-billing-fixture', '1');
+    for (const mode of ['Testing', 'Production']) {
+      const prefix = 'hookstride.dashboard.preview.v2:' + mode + ':';
+      localStorage.setItem(prefix + 'billing', JSON.stringify([{
+        id: 'legacy-fixture', date: '2026-01-01', description: 'LEGACY_PRIVATE_RECEIPT_FIXTURE',
+        reference: 'fixture-reference-not-real', amount: '$999', status: 'Active',
+      }]));
+      localStorage.setItem(prefix + 'plan', JSON.stringify('flex'));
+      localStorage.setItem(prefix + 'flex-balance', JSON.stringify(999999));
+    }
+    localStorage.setItem('preview-nonbilling-sentinel', 'keep');
+  });
+  await page.goto('/dashboard');
+  await navigate(page, 'Billing & Quota');
+  await expect(page.getByText('LEGACY_PRIVATE_RECEIPT_FIXTURE')).toHaveCount(0);
+  await expect(page.getByText('PREVIEW_TEAM_90817263')).toBeVisible();
+  const assertNoReceipts = async () => {
+    const state = await page.evaluate(() => ({
+      matches: Object.keys(localStorage).filter(key =>
+        /^hookstride\.dashboard\.preview\.v2:(Testing|Production):(billing|plan|flex-balance)$/.test(key)),
+      preserved: localStorage.getItem('preview-nonbilling-sentinel'),
+      sessionIncludesReceipt: JSON.stringify(sessionStorage).includes('PREVIEW_FLEX_'),
+    }));
+    expect(state).toEqual({matches: [], preserved: 'keep', sessionIncludesReceipt: false});
+  };
+  await expect.poll(async () => page.evaluate(() =>
+    Object.keys(localStorage).some(key => /^hookstride\.dashboard\.preview\.v2:(Testing|Production):(billing|plan|flex-balance)$/.test(key)),
+  )).toBe(false);
+  await assertNoReceipts();
+
+  await page.getByRole('button', {name:'Production', exact:true}).click();
+  await expect(page.getByText('No payment history yet.')).toBeVisible();
+  await page.getByLabel('Custom Credit Amount',{exact:true}).fill('25000');
+  await page.getByRole('button',{name:/Buy 25,000 Flex Credits/}).click();
+  const row = page.getByRole('row').filter({hasText: 'PREVIEW_FLEX_'});
+  await expect(row).toBeVisible();
+  await assertNoReceipts();
+  await page.getByRole('button', {name:'Testing', exact:true}).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', {name:'Production', exact:true}).click();
+  // Switching views is still stateful for this page's isolated simulation.
+  await expect(row).toBeVisible();
+
+  await page.reload();
+  await navigate(page, 'Billing & Quota');
+  await page.getByRole('button', {name:'Production', exact:true}).click();
+  await expect(page.getByText('No payment history yet.')).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await assertNoReceipts();
 });
 
 test('customer portal test receipt is persistent and only available in Testing',async({page})=>{
@@ -515,4 +610,56 @@ test('project resource counts reflect the actual environment inventory', async (
   await page.reload();
   await navigate(page,'Projects');
   await expect(project).toContainText('2 dest');
+});
+
+test('preview email verification rejects the uneven random tail', async ({page}) => {
+  // A 32-bit draw above the last complete six-digit bucket must be retried.
+  // Keep all other randomness on its normal browser implementation.
+  await page.addInitScript(() => {
+    const original = crypto.getRandomValues.bind(crypto);
+    let draws = 0;
+    Object.defineProperty(crypto, 'getRandomValues', {
+      configurable: true,
+      value: (buffer: ArrayBufferView) => {
+        if (buffer instanceof Uint32Array && buffer.length === 1) {
+          buffer[0] = draws++ === 0 ? 0xffffffff : Math.floor(2 ** 32 / 900000) * 899999;
+          return buffer;
+        }
+        return original(buffer);
+      },
+    });
+  });
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Account Settings');
+  await page.getByPlaceholder('new-address@yourdomain.com').fill('random-tail@example.invalid');
+  await page.getByRole('button',{name:'Send Verification',exact:true}).click();
+  await expect(page.getByTestId('preview-email-code')).toHaveText('999999');
+  await page.getByLabel('Verification code',{exact:true}).fill('999999');
+  await page.getByRole('button',{name:'Verify & Switch',exact:true}).click();
+  await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
+});
+
+test('open dashboard and event inspector react to system theme changes in place', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.addInitScript(() => localStorage.setItem('webhook-docs-theme','light'));
+  await page.goto('/dashboard-test');
+  await navigate(page, 'Delivery Inspector', true);
+  await assertThemeAndViewport(page, 'dark');
+  await expect(page.getByRole('button',{name:/switch to (dark|light) mode/i})).toHaveCount(0);
+  const firstEvent = page.getByRole('button',{name:/^Inspect event /}).first();
+  await firstEvent.focus();
+  await page.keyboard.press('Enter');
+  const inspector = page.getByRole('dialog',{name:'Delivery inspector event details'});
+  await expect(inspector).toBeVisible();
+  await expect(inspector.getByRole('button',{name:'Close event details'})).toBeFocused();
+  await page.emulateMedia({colorScheme:'light'});
+  await assertThemeAndViewport(page, 'light');
+  await expect(inspector).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await inspector.getByRole('button',{name:'Close event details'}).click();
+  await expect(firstEvent).toBeFocused();
+  await expect(page.getByRole('heading',{name:'Delivery Inspector',exact:true})).toBeVisible();
+  await page.emulateMedia({colorScheme:'dark'});
+  await assertThemeAndViewport(page, 'dark');
 });

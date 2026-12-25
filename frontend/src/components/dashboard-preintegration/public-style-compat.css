@@ -1,2 +1,5 @@
-/* Keep the original dark dashboard heading color under the newer public system theme. */
+/* Keep restored dashboard heading colors independent of public-site tokens. */
 .hs-dashboard[data-dashboard-preview] { --ink: #f4f4f5; }
+@media (prefers-color-scheme: light) {
+  .hs-dashboard[data-dashboard-preview] { --ink: #18181b; }
+}
