@@ -190,7 +190,7 @@ def test_candidate_catalog_is_versioned_and_stable():
     changed = candidate_catalog()
     changed["plans"]["free"]["included_units"] = 1
     assert original == candidate_catalog()
-    assert original["catalog_version"] == "continuity-draft-6"
+    assert original["catalog_version"] == "continuity-draft-7"
     assert original["custom"]["min_retention_days"] == 7
     assert original["plans"]["custom"]["retention_days"] == 90
     assert original["credit_unit_policy"]["policy_id"] == "payload-64kib-v1"
@@ -262,3 +262,13 @@ def test_candidate_paid_portal_branding_and_hostname_packaging(plan, branding, i
     assert row["custom_portal_hostnames_included"] == included
     assert row["custom_portal_hostname_addon_proposed"] is addon
     assert candidate_catalog()["payment_available"] is False
+
+
+
+def test_proposed_flex_hostname_price_is_annual_and_non_payable():
+    assert candidate_catalog()["proposed_flex_portal_hostname_addon"] == {
+        "annual_cents": 500,
+        "hostnames": 1,
+        "billing_period": "annual",
+        "payment_available": False,
+    }

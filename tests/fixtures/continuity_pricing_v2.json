@@ -1,6 +1,6 @@
 {
   "catalog": {
-    "catalog_version": "continuity-draft-6",
+    "catalog_version": "continuity-draft-7",
     "currency": "USD",
     "payment_available": false,
     "commercial_review_required": true,
@@ -104,6 +104,12 @@
         "circuit_protection": true
       }
     },
+    "proposed_flex_portal_hostname_addon": {
+      "annual_cents": 500,
+      "hostnames": 1,
+      "billing_period": "annual",
+      "payment_available": false
+    },
     "flex_packages": [
       {
         "event_units": 25000,
@@ -162,7 +168,7 @@
         "event_units": 50000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "free",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -189,7 +195,7 @@
         "event_units": 25000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "flex",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -216,7 +222,7 @@
         "event_units": 100000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "flex",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -243,7 +249,7 @@
         "event_units": 250000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "flex",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -270,7 +276,7 @@
         "event_units": 1000000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "flex",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -297,7 +303,7 @@
         "event_units": 0
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -328,7 +334,7 @@
         "event_units": 250000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -359,7 +365,7 @@
         "event_units": 250001
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -390,7 +396,7 @@
         "event_units": 250167
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -421,7 +427,7 @@
         "event_units": 500000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -452,7 +458,7 @@
         "event_units": 1000000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -483,7 +489,7 @@
         "event_units": 3000000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -514,7 +520,7 @@
         "event_units": 4999999
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -545,7 +551,7 @@
         "event_units": 5000000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -576,7 +582,7 @@
         "event_units": 5000001
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -607,7 +613,7 @@
         "event_units": 10000000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "team",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -638,7 +644,7 @@
         "event_units": 0
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -681,7 +687,7 @@
         "event_units": 1000000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -724,7 +730,7 @@
         "event_units": 1000001
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -767,7 +773,7 @@
         "event_units": 5000000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -810,7 +816,7 @@
         "event_units": 5000001
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -853,7 +859,7 @@
         "event_units": 10000000
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -899,7 +905,7 @@
         "delivery_capacity_per_second": 100
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -945,7 +951,7 @@
         "delivery_capacity_per_second": 50
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -989,7 +995,7 @@
         "retention_days": 120
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -1033,7 +1039,7 @@
         "retention_days": 120
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -1077,7 +1083,7 @@
         "retention_days": 7
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -1121,7 +1127,7 @@
         "retention_days": 8
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -1165,7 +1171,7 @@
         "retention_days": 89
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -1209,7 +1215,7 @@
         "retention_days": 90
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
@@ -1253,7 +1259,7 @@
         "retention_days": 360
       },
       "quote": {
-        "catalog_version": "continuity-draft-6",
+        "catalog_version": "continuity-draft-7",
         "plan": "custom",
         "credit_unit_policy_id": "payload-64kib-v1",
         "currency": "USD",
