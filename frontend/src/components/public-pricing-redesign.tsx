@@ -191,47 +191,49 @@ export default function HookstridePricingPage() {
           </p>
         </section>
 
-        <section className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-4">
+        {/* Shared subgrid rows align the price, feature group, capacity and CTA across each responsive row. */}
+        <section aria-label="Pricing plans" className="grid grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-2 xl:grid-cols-4">
           {TIERS.map((tier) => (
             <div
               key={tier.id}
-              className={`flex flex-col justify-between rounded-2xl border p-6 ${
+              data-pricing-tier={tier.id}
+              className={`row-span-5 grid min-w-0 grid-rows-subgrid gap-y-3 rounded-2xl border p-4 ${
                 tier.highlighted
                   ? "border-orange-500/60 bg-[#141418] shadow-xl shadow-orange-950/20"
                   : "border-zinc-800/90 bg-[#111113]"
               }`}
             >
-              <div className="space-y-5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <span className="font-mono text-[10px] uppercase text-zinc-500">
-                      {tier.badge}
-                    </span>
-                    <h2 className="text-lg font-semibold text-zinc-100">
-                      {tier.name}
-                    </h2>
-                  </div>
-                  {tier.highlighted && (
-                    <span className="rounded-full border border-orange-500/30 bg-orange-500/15 px-2.5 py-0.5 font-mono text-[10px] text-orange-300">
-                      Popular
-                    </span>
-                  )}
-                </div>
-
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <div className="flex items-baseline gap-1.5">
-                    <span className={`font-mono font-bold text-zinc-50 whitespace-nowrap ${tier.id === "custom" ? "text-xl" : "text-3xl"}`}>
-                      {tier.priceUsd}
-                    </span>
-                    <span className="text-xs text-zinc-500 whitespace-nowrap">{tier.cadence}</span>
-                  </div>
-                  <p className="mt-1 font-mono text-xs text-emerald-400">
-                    {tier.allowance}
-                  </p>
-                  <p className="mt-0.5 text-xs text-zinc-500">{tier.carryover}</p>
+                  <span className="font-mono text-[10px] uppercase text-zinc-500">
+                    {tier.badge}
+                  </span>
+                  <h2 className="text-lg font-semibold text-zinc-100">
+                    {tier.name}
+                  </h2>
                 </div>
+                {tier.highlighted && (
+                  <span className="rounded-full border border-orange-500/30 bg-orange-500/15 px-2.5 py-0.5 font-mono text-[10px] text-orange-300">
+                    Popular
+                  </span>
+                )}
+              </div>
 
-                <ul className="space-y-2 border-t border-zinc-800/80 pt-4 text-xs text-zinc-300">
+              <div>
+                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                  <span className={`font-mono font-bold text-zinc-50 whitespace-nowrap ${tier.id === "custom" ? "text-xl" : "text-3xl"}`}>
+                    {tier.priceUsd}
+                  </span>
+                  <span className="text-xs text-zinc-500 whitespace-nowrap">{tier.cadence}</span>
+                </div>
+                <p className="mt-1 font-mono text-xs text-emerald-400">
+                  {tier.allowance}
+                </p>
+                <p className="mt-0.5 text-xs text-zinc-500">{tier.carryover}</p>
+              </div>
+
+              <div className="space-y-2.5 border-t border-zinc-800/80 pt-3">
+                <ul className="space-y-1.5 text-xs leading-normal text-zinc-300">
                   {tier.features.map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
                       <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-400" />
@@ -244,22 +246,21 @@ export default function HookstridePricingPage() {
                     Optional customer-owned portal subdomain hosting: proposed $5/year.
                   </p>
                 )}
-
-                <div className="rounded-xl border border-zinc-800/80 bg-[#09090b] p-3.5">
-                  <div className="mb-2 font-mono text-[10px] uppercase text-zinc-500">
-                    Included capacity
-                  </div>
-                  <ul className="space-y-1 font-mono text-[11px] text-zinc-400">
-                    {tier.limits.map((lim) => (
-                      <li key={lim}>{lim}</li>
-                    ))}
-                  </ul>
-                </div>
               </div>
-
+              <div data-included-capacity="" className="min-w-0 rounded-xl border border-zinc-800/80 bg-[#09090b] p-3">
+                <div className="mb-1.5 font-mono text-[10px] uppercase text-zinc-500">
+                  Included capacity
+                </div>
+                <ul className="space-y-1 font-mono text-[11px] leading-normal text-zinc-400">
+                  {tier.limits.map((lim) => (
+                    <li key={lim}>{lim}</li>
+                  ))}
+                </ul>
+              </div>
               <Link
                 href={tier.href}
-                className={`mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-xs font-medium transition-colors ${
+                data-pricing-cta=""
+                className={`inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2.5 text-center text-xs font-medium transition-colors ${
                   tier.highlighted
                     ? "bg-orange-500 text-zinc-950 hover:bg-orange-400"
                     : "border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800"
