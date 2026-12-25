@@ -7,13 +7,13 @@ import { useLiveInventory, useLiveResources, liveRequest, liveEventRecord } from
 import { useDeliveryStream } from './use-delivery-stream';
 import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS,
   INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS,
-  INITIAL_TEAM, INITIAL_BILLING_RECORDS,
+  INITIAL_TEAM,
 } from './dashboard-preview-data';
 import { usePersistentState, useScopedList, useScopedValue } from './use-preview-state';
 import { useLiveAccount, sessionDisplay } from './use-live-account';
 import { accountProfileDisplay, publicAccountId } from '@/lib/account-profile';
 
-export function useDashboardState({ activeEnvironment, authenticated, live, activeNav }) {
+export function useDashboardState({ activeEnvironment, authenticated, live, activeNav, previewBilling }) {
   const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
   const liveInventory = useLiveInventory(authenticated, authenticated && activeEnvironment === "Testing");
   const accountRead = useLiveAccount(authenticated && activeNav === 'account');
@@ -674,22 +674,10 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     "redaction",
     true,
   );
-  const [previewPlanId, setCurrentPlanId] = usePersistentState(
-    activeEnvironment,
-    "plan",
-    previewSandbox ? "team" : "free",
-  );
+  const { planId: previewPlanId, setPlanId: setCurrentPlanId,
+    flexBalance: previewFlexBalance, setFlexBalance: setFlexPurchasedBalance,
+    records: billingRecords, setRecords: setBillingRecords } = previewBilling;
   const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
-  const [previewFlexBalance, setFlexPurchasedBalance] = usePersistentState(
-    activeEnvironment,
-    "flex-balance",
-    previewSandbox ? 50000 : 0,
-  );
-  const [billingRecords, setBillingRecords] = usePersistentState(
-    activeEnvironment,
-    "billing",
-    previewSandbox ? INITIAL_BILLING_RECORDS : [],
-  );
   // Toast Feedback Banner
   const [toast, setToast] = useState(null);
 

@@ -46,6 +46,7 @@ import {
 // ============================================================================
 // The supplied prototype defines the future contracts. No legacy endpoint is called.
 import { hookstrideApi } from './preview-client';
+import { usePreviewBillingState } from '@/lib/preview-billing-state';
 import { ApiKeysSection } from './api-keys-section';
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
@@ -563,7 +564,7 @@ const INITIAL_BILLING_RECORDS = [
     id: 'bill_01',
     date: '2026-12-01',
     description: 'Team Plan — 30-Day Subscription (250,000 events)',
-    reference: 'PSK_REF_90817263',
+    reference: 'PREVIEW_TEAM_90817263',
     amount: '$16.99',
     status: 'Active',
   },
@@ -571,7 +572,7 @@ const INITIAL_BILLING_RECORDS = [
     id: 'bill_02',
     date: '2026-11-01',
     description: 'Team Plan — 30-Day Subscription (250,000 events)',
-    reference: 'PSK_REF_80192837',
+    reference: 'PREVIEW_TEAM_80192837',
     amount: '$16.99',
     status: 'Delivered',
   },
@@ -1677,14 +1678,15 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   const [ready, setReady] = useState(false);
   const [activeEnvironment, setActiveEnvironment] = useState(initialEnvironment);
   const [activeNav, setActiveNav] = useState('overview');
+  const previewBilling = usePreviewBillingState(activeEnvironment, INITIAL_BILLING_RECORDS);
   useEffect(() => {
     setReady(true);
   }, []);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
-  return <EnvironmentDashboard key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} />;
+  return <EnvironmentDashboard key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} previewBilling={previewBilling} />;
 }
 
-function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav }) {
+function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, previewBilling }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [probingRoute, setProbingRoute] = useState(false);
   const [storageError, setStorageError] = useState(false);
@@ -1871,10 +1873,10 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [mfaEnabled, setMfaEnabled] = usePersistentState(activeEnvironment, 'mfa', true);
   const [ssrfProtection, setSsrfProtection] = usePersistentState(activeEnvironment, 'ssrf', true);
   const [payloadRedaction, setPayloadRedaction] = usePersistentState(activeEnvironment, 'redaction', true);
-  const [currentPlanId, setCurrentPlanId] = usePersistentState(activeEnvironment, 'plan', isSandboxEnv ? 'team' : 'free');
+  const { planId: currentPlanId, setPlanId: setCurrentPlanId,
+    flexBalance: flexPurchasedBalance, setFlexBalance: setFlexPurchasedBalance,
+    records: billingRecords, setRecords: setBillingRecords } = previewBilling;
   const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
-  const [flexPurchasedBalance, setFlexPurchasedBalance] = usePersistentState(activeEnvironment, 'flex-balance', isSandboxEnv ? 50000 : 0);
-  const [billingRecords, setBillingRecords] = usePersistentState(activeEnvironment, 'billing', isSandboxEnv ? INITIAL_BILLING_RECORDS : []);
   const [supportPrompt, setSupportPrompt] = useState('');
   const [supportReply, setSupportReply] = useState(
     'Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.'
