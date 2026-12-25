@@ -2,7 +2,7 @@
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -38,7 +38,12 @@ def main():
     from apps.ingress.route_conditions import condition_signature
     from apps.webhooks.models import Account, Endpoint, Event, Project
 
-    require(connection.vendor == "postgresql", "Real PostgreSQL required")
+    require(connection.vendor == "postgresql" and connection.settings_dict["HOST"] == "127.0.0.1"
+            and connection.settings_dict["NAME"] == "hookstride_promotion_fixture"
+            and connection.settings_dict["USER"] == "ci"
+            and str(connection.settings_dict["PORT"]) == str(uri.port)
+            and not any(key.startswith("PG") for key in os.environ),
+            "Unexpected connection settings for synthetic PostgreSQL")
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT current_database(), current_user, current_setting('server_version_num')::int, "
@@ -73,7 +78,7 @@ def main():
                                condition_signature=condition_signature(conditions)),
                 ])
                 FailureAlertRateWindow.objects.create(
-                    project=project, window_start=datetime(2026, 11, 1, tzinfo=timezone.utc),
+                    project=project, window_start=datetime(2026, 11, 1, tzinfo=UTC),
                     test_email_count=3 if slug == "alpha" else 7, reserved_count=5,
                 )
                 Event.objects.create(
