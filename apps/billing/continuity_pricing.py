@@ -6,7 +6,7 @@ Use integer cents and exact rational rates, never binary floats.
 
 from fractions import Fraction
 
-CATALOG_VERSION = "continuity-draft-2"
+CATALOG_VERSION = "continuity-draft-3"
 FREE_UNITS = 50_000
 TEAM_BASE_CENTS = 3_500
 TEAM_INCLUDED_UNITS = 250_000
@@ -44,6 +44,7 @@ CUSTOM_INCLUDED_THROUGHPUT = 50
 
 # Advisory calculator limits, not approved resource allocations or throughput SLAs.
 CUSTOM_MAX_PROJECTS = 50
+CUSTOM_MIN_RETENTION_DAYS = 7
 CUSTOM_MAX_RETENTION_DAYS = 360
 CUSTOM_MAX_THROUGHPUT = 200
 PLAN_DEFAULTS = (
@@ -180,6 +181,7 @@ def candidate_catalog() -> dict:
             "throughput_step": CUSTOM_THROUGHPUT_STEP,
             "included_delivery_capacity_per_second": CUSTOM_INCLUDED_THROUGHPUT,
             "max_workspace_projects": CUSTOM_MAX_PROJECTS,
+            "min_retention_days": CUSTOM_MIN_RETENTION_DAYS,
             "max_retention_days": CUSTOM_MAX_RETENTION_DAYS,
             "max_delivery_capacity_per_second": CUSTOM_MAX_THROUGHPUT,
         },
@@ -191,6 +193,18 @@ def _custom_step(value, *, minimum, maximum, step):
     if not minimum <= value <= maximum or (value - minimum) % step:
         raise ValueError("configuration requires a supported whole step or commercial quote")
     return value
+
+
+def _custom_retention(value, included_days):
+    value = _units(value)
+    if CUSTOM_MIN_RETENTION_DAYS <= value <= included_days:
+        return value
+    return _custom_step(
+        value,
+        minimum=included_days,
+        maximum=CUSTOM_MAX_RETENTION_DAYS,
+        step=CUSTOM_RETENTION_STEP_DAYS,
+    )
 
 
 def planning_quote(
@@ -251,11 +265,8 @@ def planning_quote(
             maximum=CUSTOM_MAX_PROJECTS,
             step=1,
         )
-        retention = _custom_step(
-            retention if retention_days is None else retention_days,
-            minimum=retention,
-            maximum=CUSTOM_MAX_RETENTION_DAYS,
-            step=CUSTOM_RETENTION_STEP_DAYS,
+        retention = _custom_retention(
+            retention if retention_days is None else retention_days, retention,
         )
         throughput = _custom_step(
             CUSTOM_INCLUDED_THROUGHPUT
@@ -272,7 +283,7 @@ def planning_quote(
             "additional_retention",
             Fraction(
                 capacity_units
-                * ((retention - base_retention) // CUSTOM_RETENTION_STEP_DAYS)
+                * (max(0, retention - base_retention) // CUSTOM_RETENTION_STEP_DAYS)
                 * CUSTOM_RETENTION_CENTS_PER_RATE_UNIT,
                 RATE_UNIT,
             ),
