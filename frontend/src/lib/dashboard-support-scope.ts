@@ -1,3 +1,4 @@
+import type { HandoffTopic } from "./support-handoff";
 import { isPublicAccountId } from "./account-profile";
 
 // This header only narrows an existing support request. Account identity and
@@ -17,7 +18,7 @@ export function accountSupportDenied(status: 401 | 403) {
   });
 }
 
-type AccountHandoff = { id: string; conversation?: string; ticketId?: string };
+type AccountHandoff = { id: string; conversation?: string; ticketId?: string; topic?: HandoffTopic };
 const supportUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const accountHandoffKey = (accountId: string) => "hookstride:support:pending-account-handoff:v2:" + accountId.toLowerCase();
 
@@ -27,7 +28,8 @@ export function readAccountHandoff(accountId: string): AccountHandoff | null {
     const value = JSON.parse(sessionStorage.getItem(accountHandoffKey(accountId)) ?? "null") as AccountHandoff | null;
     if (!value || typeof value.id !== "string" || !supportUuid.test(value.id) ||
         (value.conversation !== undefined && (typeof value.conversation !== "string" || !value.conversation || value.conversation.length > 500))) return null;
-    return { id: value.id, ...(value.conversation ? { conversation: value.conversation } : {}),
+    if (value.topic !== undefined && !["billing", "account", "integration", "other"].includes(value.topic)) return null;
+    return { id: value.id, ...(value.topic ? { topic: value.topic } : {}), ...(value.conversation ? { conversation: value.conversation } : {}),
       ...(typeof value.ticketId === "string" && supportUuid.test(value.ticketId) ? { ticketId: value.ticketId } : {}),
     };
   } catch { return null; }
@@ -38,7 +40,7 @@ export function rememberAccountHandoff(accountId: string, value: AccountHandoff)
   try {
     sessionStorage.setItem(accountHandoffKey(accountId), JSON.stringify(value));
     const saved = readAccountHandoff(accountId);
-    return saved?.id === value.id && saved.conversation === value.conversation && saved.ticketId === value.ticketId;
+    return saved?.id === value.id && saved.conversation === value.conversation && saved.ticketId === value.ticketId && saved.topic === value.topic;
   } catch { return false; }
 }
 

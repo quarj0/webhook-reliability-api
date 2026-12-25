@@ -10,10 +10,13 @@ function validInput(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const data = value as Record<string, unknown>;
   if (data.handoff_request_id !== undefined) {
-    if (Object.keys(data).some(key => !["message", "handoff_request_id", "project_id", "conversation"].includes(key)) ||
+    if (Object.keys(data).some(key => !["message", "handoff_request_id", "project_id", "conversation", "handoff_topic", "event_id"].includes(key)) ||
       data.message !== HUMAN_HANDOFF_MESSAGE || typeof data.handoff_request_id !== "string" ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.handoff_request_id)) return false;
-  }
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.handoff_request_id) ||
+      (data.handoff_topic !== undefined && (typeof data.handoff_topic !== "string" ||
+        !["billing", "account", "integration", "other"].includes(data.handoff_topic)))) return false;
+    if (data.event_id !== undefined && !data.project_id) return false;
+  } else if ("handoff_topic" in data) return false;
   return (
     typeof data.message === "string" &&
     data.message.trim().length >= 1 &&
@@ -63,7 +66,11 @@ export async function POST(request: NextRequest) {
     }
     if (data.handoff_request_id !== undefined && !token) {
       return NextResponse.json({ detail: "Sign in to verify your identity before requesting human support." },
-        { status: 401, headers: { "Cache-Control": "private, no-store" } });
+        { status: 401, headers: {
+          "Cache-Control": "private, no-store",
+          // Issued only here, before any handoff request reaches the backend.
+          "X-Hookstride-Handoff-Rejected": "authentication",
+        } });
     }
     const response = await djangoFetch(
       "/control/v2/support/ai/",
