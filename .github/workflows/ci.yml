@@ -202,13 +202,13 @@ jobs:
   intake-postgres:
     if: >-
       github.repository == 'quarj0/webhook-reliability-api' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/backend-intake-stability' || github.ref == 'refs/heads/ops/full-stack-graceful-drain')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/backend-intake-stability' || (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation') || github.ref == 'refs/heads/ops/full-stack-graceful-drain')
     uses: ./.github/workflows/billing-settlement-ci.yml
 
   dependency-audit:
     # Verify the exact commit before the production image can be built.
     # The release branch exercises the same reusable gate without deploying.
-    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/backend-intake-stability' || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/backend-intake-stability' || (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation') || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')
     uses: ./.github/workflows/dependency-security-audit.yml
 
   validate-cli:
@@ -265,13 +265,13 @@ jobs:
     if: >-
       !cancelled() &&
       (needs.test.result == 'success' ||
-       github.ref == 'refs/heads/release/backend-intake-stability' || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' ||
+       github.ref == 'refs/heads/release/backend-intake-stability' || (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation') || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' ||
        github.ref == 'refs/heads/feature/ops-console-resilience' ||
        github.ref == 'refs/heads/coder/production-tested-image-candidate') &&
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/coder/production-tested-image-candidate' ||
-       github.ref == 'refs/heads/release/backend-intake-stability' || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' ||
+       github.ref == 'refs/heads/release/backend-intake-stability' || (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation') || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' ||
        github.ref == 'refs/heads/ops/ci-optimization' ||
        github.ref == 'refs/heads/fix/production-redis-dns' ||
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
@@ -311,7 +311,7 @@ jobs:
           VALIDATE_SDK_RUST_REQUIRED: ${{ needs.test.outputs.sdk_rust_required }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/release/backend-intake-stability || "$GITHUB_REF" == refs/heads/ops/full-stack-graceful-drain ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/release/backend-intake-stability || "$GITHUB_REF" == refs/heads/release/backend-dashboard-parity || "$GITHUB_REF" == refs/heads/release/backend-dev-reconciliation || "$GITHUB_REF" == refs/heads/ops/full-stack-graceful-drain ]]; then
             if [[ "$INTAKE_RESULT" != success ]]; then
               echo '::error::Required PostgreSQL intake and billing regression failed or skipped.'
               exit 1
@@ -358,7 +358,7 @@ jobs:
             exit 1
           fi
           case "$GITHUB_REF" in
-            refs/heads/main|refs/heads/release/backend-intake-stability|refs/heads/ops/full-stack-graceful-drain|refs/heads/release/production-dependency-gate|refs/heads/feature/ops-console-resilience|refs/heads/coder/production-tested-image-candidate)
+            refs/heads/main|refs/heads/release/backend-dashboard-parity|refs/heads/release/backend-dev-reconciliation|refs/heads/release/backend-intake-stability|refs/heads/ops/full-stack-graceful-drain|refs/heads/release/production-dependency-gate|refs/heads/feature/ops-console-resilience|refs/heads/coder/production-tested-image-candidate)
               if [[ "$BACKEND_REQUIRED" != true || "$FRONTEND_REQUIRED" != true || "$INTEGRATION_REQUIRED" != true || "$FRONTEND_RESULT" != success || "$INTEGRATION_RESULT" != success || "$AUDIT_RESULT" != success ]]; then
                 echo '::error::Required production validation was skipped or unsuccessful.'
                 exit 1
@@ -505,6 +505,14 @@ jobs:
           rm -f "$RUNNER_TEMP/hookstride-production-candidate.json"
           bash scripts/ci/rootless-docker.sh production-isolation
 
+      - name: Build and rehearse exact production Go images
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
+        env:
+          HOOKSTRIDE_GO_IMAGE_TOKEN: ${{ github.token }}
+        run: |
+          rm -f "$RUNNER_TEMP/hookstride-production-go-images.json"
+          bash scripts/ci/production-go-images.sh publish
+
       - name: Provision verified AWS CLI v2 for release receipt
         if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
         run: bash scripts/ci/setup-r2-aws-cli.sh
@@ -517,6 +525,15 @@ jobs:
           HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID }}
           HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY }}
         run: python3 scripts/ops/production_receipt_r2.py
+
+      - name: Publish exact tested production Go image receipt to R2
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
+        env:
+          HOOKSTRIDE_RELEASE_R2_ENDPOINT: ${{ vars.HOOKSTRIDE_RELEASE_R2_ENDPOINT }}
+          HOOKSTRIDE_RELEASE_R2_BUCKET: ${{ vars.HOOKSTRIDE_RELEASE_R2_BUCKET }}
+          HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID }}
+          HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY }}
+        run: python3 scripts/ops/production_receipt_r2.py --kind go
 
       - name: Upload exact tested production candidate digest
         if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == ''

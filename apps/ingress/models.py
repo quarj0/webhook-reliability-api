@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.webhooks.models import Endpoint, Event, Project
 
+from .native_setup import NATIVE_SETUP_PROVIDERS
 from .secrets import decrypt_secret, encrypt_secret
 
 
@@ -24,6 +25,7 @@ class IncomingSource(models.Model):
         PAYSTACK = "paystack", "Paystack HMAC SHA-512"
         GITHUB = "github", "GitHub HMAC SHA-256"
         STRIPE = "stripe", "Stripe signed timestamp"
+        SHOPIFY = "shopify", "Shopify HMAC SHA-256"
 
     class Routing(models.TextChoices):
         RULES = "rules", "Event subscriptions"
@@ -34,12 +36,15 @@ class IncomingSource(models.Model):
         Project, related_name="incoming_sources", on_delete=models.PROTECT
     )
     name = models.CharField(max_length=120)
-    provider = models.CharField(max_length=20, choices=Provider.choices)
+    provider = models.CharField(
+        max_length=20, choices=[*Provider.choices, *NATIVE_SETUP_PROVIDERS.items()],
+    )
     routing = models.CharField(
         max_length=20, choices=Routing.choices, default=Routing.RULES
     )
     signing_secret = models.CharField(max_length=1024)
     reference_path = models.CharField(max_length=160, blank=True, default="")
+    go_managed = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -60,7 +65,34 @@ class IncomingSource(models.Model):
         instance._loaded_signing_secret = instance.__dict__.get("signing_secret")
         return instance
 
+    def clean(self):
+        super().clean()
+        self._check_advanced_routes()
+
+    def _check_advanced_routes(self):
+        if self._state.adding or not self.routes.exclude(
+            conditions={}, condition_signature=""
+        ).exists():
+            return
+        previous = type(self).objects.filter(pk=self.pk).values(
+            "go_managed", "provider", "routing"
+        ).first()
+        if (
+            self.routing != self.Routing.RULES
+            or not previous
+            or previous["go_managed"] != self.go_managed
+            or previous["provider"] != self.provider
+            or previous["routing"] != self.routing
+        ):
+            raise ValidationError(
+                "Remove or convert advanced routes before changing source runtime or routing mode."
+            )
+
+    @transaction.atomic
     def save(self, *args, **kwargs):
+        if not self._state.adding:
+            type(self).objects.select_for_update().filter(pk=self.pk).first()
+            self._check_advanced_routes()
         # Always encrypt a new/changed credential, regardless of its prefix.
         # Saving unrelated fields must not encrypt persisted ciphertext again.
         fields = kwargs.get("update_fields")
@@ -76,6 +108,10 @@ class IncomingSource(models.Model):
 
     def get_signing_secret(self):
         return decrypt_secret(self.signing_secret, self.pk)
+
+    @property
+    def uses_go(self):
+        return self.go_managed or self.provider == self.Provider.SHOPIFY
 
     def __str__(self):
         return f"{self.project_id} / {self.name} ({self.provider})"
@@ -322,11 +358,16 @@ class ReferenceRegistrationKey(models.Model):
         ]
 
     @classmethod
+    @transaction.atomic
     def issue(cls, *, source, endpoint, name, expires_at):
         if source.project_id != endpoint.project_id:
             raise ValidationError("Registration key must target the source project.")
         if source.routing != IncomingSource.Routing.REFERENCE:
             raise ValidationError("Registration key requires reference routing.")
+        from apps.billing.reference_capacity import lock_reference_capacity, require_reference_slot
+
+        lock_reference_capacity(source.project, "registration_key")
+        require_reference_slot(source.project, "registration_key")
         prefix = secrets.token_hex(8)
         raw = f"whrr_{prefix}_{secrets.token_urlsafe(32)}"
         key = cls.objects.create(

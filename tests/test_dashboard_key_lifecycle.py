@@ -9,13 +9,14 @@ from django.utils import timezone
 from apps.controlplane.mfa import _totp
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
 from apps.controlplane.passwordless import verified_user
-from apps.webhooks.models import APIKey, Project
+from apps.webhooks.models import APIKey
+from tests.project_fixtures import create_test_project
 
 
 class DashboardKeyLifecycleTests(TestCase):
     def setUp(self):
         self.user = verified_user(email="owner@example.com", workspace_name="Company")
-        self.project = Project.objects.get(account__name="Company")
+        self.project = create_test_project(self.user)
         self.client.force_login(self.user)
         started = self.client.post("/app/mfa/setup/start/", secure=True)
         self.assertEqual(started.status_code, 200)
@@ -137,8 +138,8 @@ class DashboardKeyLifecycleTests(TestCase):
         self.assertNotIn(token, str(event.metadata))
 
     def test_other_tenant_keys_are_not_rotatable_or_deletable(self):
-        verified_user(email="someone@example.com", workspace_name="Other")
-        other = Project.objects.get(account__name="Other")
+        other_user = verified_user(email="someone@example.com", workspace_name="Other")
+        other = create_test_project(other_user)
         key, _ = APIKey.issue(project=other, name="Other app")
         for endpoint in ("rotate", "delete"):
             response = self.client.post(

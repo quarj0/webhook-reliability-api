@@ -37,6 +37,8 @@ HOST_CONTROL = frozenset({
     "deploy/production/hookstride-api-rollout.timer",
     "docs/PRODUCTION_API_CUTOVER.md",
 })
+# Exact non-runtime paths; do not exempt arbitrary workflows or root files.
+NON_RUNTIME = frozenset({"README.md", ".github/workflows/codeql.yml"})
 SLOT = re.compile(r"hookstride-prod-private-(?:candidate|fallback|api)-([0-9a-f]{7})")
 
 
@@ -49,6 +51,48 @@ def _revision(value):
     if not isinstance(value, str) or SHA.fullmatch(value) is None:
         raise ValueError("Expected an exact release SHA")
     return value
+
+
+def _safe_path(path):
+    if not isinstance(path, str) or not path or len(path) > 512:
+        raise ValueError("Malformed change path")
+    parsed = PurePosixPath(path)
+    if (
+        parsed.is_absolute() or ".." in parsed.parts or parsed.as_posix() != path
+        or any(ord(ch) < 32 for ch in path) or "\\" in path
+    ):
+        raise ValueError("Malformed change path")
+    return path
+
+
+def _revision_tree(client, revision):
+    """Read the complete immutable tree, not the capped comparison file list."""
+    commit = client.metadata(f"/git/commits/{revision}")
+    if commit.get("sha") != revision or not isinstance(commit.get("tree"), dict):
+        raise ValueError("Commit tree identity could not be established")
+    root = _revision(commit["tree"].get("sha"))
+    result = client.metadata(f"/git/trees/{root}?recursive=1")
+    entries = result.get("tree")
+    if (
+        result.get("sha") != root or result.get("truncated") is not False
+        or not isinstance(entries, list)
+    ):
+        raise ValueError("Incomplete immutable release tree")
+    tree = {}
+    seen = set()
+    modes = {"blob": {"100644", "100755", "120000"}, "commit": {"160000"}, "tree": {"040000"}}
+    for item in entries:
+        if not isinstance(item, dict):
+            raise ValueError("Malformed tree entry")
+        path = _safe_path(item.get("path"))
+        kind, mode = item.get("type"), item.get("mode")
+        if path in seen or not isinstance(kind, str) or mode not in modes.get(kind, set()):
+            raise ValueError("Unexpected or duplicate tree entry")
+        seen.add(path)
+        sha = _revision(item.get("sha"))
+        if kind != "tree":
+            tree[path] = (kind, mode, sha)
+    return tree
 
 
 def changed_paths(client, before, proposed):
@@ -64,9 +108,17 @@ def changed_paths(client, before, proposed):
     ):
         raise ValueError("Release is not a verified descendant of the live revision")
     files = comparison.get("files")
-    # GitHub caps a comparison at 300 files; at the bound completeness is unknown.
-    if not isinstance(files, list) or not 0 < len(files) < 300:
-        raise ValueError("Incomplete or empty runtime comparison")
+    if not isinstance(files, list):
+        raise ValueError("Incomplete runtime comparison")
+    # GitHub caps compare results at 300 files. Fall back to complete, exact
+    # commit trees (including file mode, deleted files and both rename paths).
+    if len(files) >= 300 or not files:
+        previous = _revision_tree(client, before)
+        candidate = _revision_tree(client, proposed)
+        return {
+            path for path in previous.keys() | candidate.keys()
+            if previous.get(path) != candidate.get(path)
+        }
     paths = set()
     for file in files:
         if not isinstance(file, dict) or file.get("status") not in {
@@ -75,25 +127,17 @@ def changed_paths(client, before, proposed):
             raise ValueError("Unexpected change status")
         keys = ("filename", "previous_filename") if file["status"] == "renamed" else ("filename",)
         for key in keys:
-            path = file.get(key)
-            if not isinstance(path, str) or not path or len(path) > 512:
-                raise ValueError("Malformed change path")
-            parsed = PurePosixPath(path)
-            if (
-                parsed.is_absolute() or ".." in parsed.parts or parsed.as_posix() != path
-                or any(ord(ch) < 32 for ch in path) or "\\" in path
-            ):
-                raise ValueError("Malformed change path")
-            paths.add(path)
+            paths.add(_safe_path(file.get(key)))
     return paths
 
 
 def classify(paths):
     # Public frontend assets deploy independently. Do not recycle the API for
     # that tree alone; unknown paths do not silently become API-safe.
-    relevant = {path for path in paths if not path.startswith("frontend/")} - HOST_CONTROL
+    relevant = {path for path in paths if not path.startswith("frontend/")}
+    relevant -= HOST_CONTROL | NON_RUNTIME
     if not relevant:
-        frontend_only = all(path.startswith("frontend/") for path in paths)
+        frontend_only = bool(paths) and all(path.startswith("frontend/") for path in paths)
         return "frontend-only" if frontend_only else "no-api-change"
     return "api-only" if relevant <= WEB_MODULES else "full-stack-review"
 

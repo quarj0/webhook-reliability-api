@@ -57,6 +57,7 @@ def main() -> None:
             check=True, capture_output=True,
         )
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(cert, key)
         server.socket = tls.wrap_socket(server.socket, server_side=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -75,7 +76,7 @@ def main() -> None:
         "payload": {"amount": 250},
     }
     assert records == [
-        ("/api/v1/events/", "Bearer test-api-key", idempotency, "application/json", expected)
+        ("/api/v2/events/", "Bearer test-api-key", idempotency, "application/json", expected)
         for idempotency in ("payment-order-123", "payment-order-123", "conflict", "redirect")
     ], "HTTPS fixture received an unexpected request"
 

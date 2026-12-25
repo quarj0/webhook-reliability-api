@@ -11,7 +11,7 @@ import sys
 from urllib.parse import urlencode
 
 from production_candidate_admission import IMAGE, REPOSITORY, WORKFLOW_ID
-from verify_production_candidate import GitHub, verified_candidate
+from verify_production_candidate import GitHub, verified_candidate, verified_runtime_candidate
 
 SHA = re.compile(r"[a-f0-9]{40}")
 
@@ -81,6 +81,11 @@ def discover(client, deployed, verify=verified_candidate):
     ):
         raise ValueError("Current release evidence changed during selection")
     return {"status": "verified", **candidate}
+
+
+def discover_runtime_release(client, deployed):
+    """Select a full runtime candidate using the existing main discovery protocol."""
+    return discover(client, deployed, verify=verified_runtime_candidate)
 
 
 def main():

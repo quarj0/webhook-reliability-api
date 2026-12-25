@@ -1,6 +1,7 @@
 """Support API security and persistence regressions."""
 
 import base64
+import json
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,7 +21,7 @@ from apps.controlplane.models import (
 )
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
-from apps.support.api import conversation_token, status_for_project
+from apps.support.api import conversation_token, sse, status_for_project
 from apps.support.assisted_actions import diagnostic_hint
 from apps.support.conversation_assistance import verified_identifier_reply, verified_reply
 from apps.support.knowledge import retrieve
@@ -519,6 +520,17 @@ class SupportAPITests(TestCase):
         self.assertNotIn(str(other.pk), response)
         self.assertNotIn(str(self.project.pk), response)
 
+    def test_sse_encodes_markup_and_preserves_json_and_event_boundaries(self):
+        text = '<img src=x onerror=alert(1)>& "quoted"\r\n\n event: done'
+        frame = sse("delta", {"text": text})
+        self.assertNotIn("<", frame)
+        self.assertNotIn(">", frame)
+        self.assertNotIn("&", frame)
+        lines = frame.splitlines()
+        self.assertEqual(lines[0], "event: delta")
+        self.assertEqual(json.loads(lines[1].removeprefix("data: ")), {"text": text})
+        self.assertEqual(lines[2:], [""])
+
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_one_digit_choice_passes_chat_api_validation(self):
         Project.objects.create(
@@ -539,6 +551,9 @@ class SupportAPITests(TestCase):
         body = b"".join(response.streaming_content).decode()
         self.assertIn(offered[0], body)
         self.assertIn("event: done", body)
+        self.assertEqual(response["Content-Type"], "text/event-stream")
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+        self.assertIn("default-src 'none'", response["Content-Security-Policy"])
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_source_selection_outside_project_discovery_page(self):

@@ -101,6 +101,13 @@ class FailureAlertTests(TestCase):
         self.assertEqual(FailureAlertOutbox.objects.count(), 1)
 
     def test_hourly_limit_suppresses_excess_without_double_counting(self):
+        from apps.alerts.models import ProjectAlertPolicy
+        from tests.project_fixtures import grant_test_team
+
+        grant_test_team(self.project.account, self.project)
+        ProjectAlertPolicy.objects.update_or_create(
+            project=self.project, defaults={"included_per_hour": MAX_PER_PROJECT_HOUR},
+        )
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
         for i in range(MAX_PER_PROJECT_HOUR + 2):

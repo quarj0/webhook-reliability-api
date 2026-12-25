@@ -4,6 +4,8 @@ from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed
 
+from apps.api_keys.scopes import require_django_key_scope
+
 from .models import APIKey
 
 
@@ -57,6 +59,11 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
 
         if not api_key.is_usable() or not api_key.matches(raw_key):
             raise AuthenticationFailed("Invalid or inactive API key.")
+
+        match = getattr(request, "resolver_match", None)
+        require_django_key_scope(
+            api_key.scopes, route_name=match.view_name if match else None, method=request.method,
+        )
 
         now = timezone.now()
         if api_key.last_used_at is None or api_key.last_used_at < now - timedelta(

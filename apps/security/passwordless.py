@@ -18,6 +18,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework.exceptions import ValidationError
 
+from apps.billing.workspace_entitlements import can_invite, lock_workspace, require_team_invitations
 from apps.controlplane.models import (
     AccountMembership,
     EmailChallenge,
@@ -84,9 +85,8 @@ def registered_user(email):
     user = User.objects.filter(username__iexact=address, is_active=True).first()
     if user is None:
         return None
-    if not AccountMembership.objects.filter(
-        user=user, is_active=True, account__is_active=True
-    ).exists():
+    # Retirement removes workspace access, not the registered identity.
+    if not AccountMembership.objects.filter(user=user, is_active=True).exists():
         return None
     return user
 
@@ -280,7 +280,10 @@ def verified_user(
     return user
 
 
+@transaction.atomic
 def send_invitation(*, account, email, role, invited_by, base_url):
+    lock_workspace(account.pk, require_active=True)
+    require_team_invitations(account.pk)
     if role not in {
         AccountMembership.Role.ADMIN,
         AccountMembership.Role.DEVELOPER,
@@ -330,9 +333,17 @@ def send_invitation(*, account, email, role, invited_by, base_url):
 
 @transaction.atomic
 def accept_invitation(*, token, user):
+    # Use the same workspace-first lock order as invitation creation and billing.
+    token_digest = digest(token)
+    account_id = WorkspaceInvitation.objects.filter(token_digest=token_digest).values_list(
+        "account_id", flat=True,
+    ).first()
+    if account_id is None:
+        raise ValidationError("This invitation is invalid or already used.")
+    lock_workspace(account_id, require_active=True)
     invitation = (
         WorkspaceInvitation.objects.select_for_update()
-        .filter(token_digest=digest(token))
+        .filter(token_digest=token_digest, account_id=account_id)
         .first()
     )
     if not invitation or invitation.revoked_at or invitation.accepted_at:
@@ -341,6 +352,8 @@ def accept_invitation(*, token, user):
         raise ValidationError("This invitation has expired.")
     if email_address(user.email) != email_address(invitation.email):
         raise ValidationError("This invitation was sent to a different email.")
+    if not can_invite(invitation.account_id):
+        raise ValidationError("Workspace invitations require Team or Flex.")
     membership, created = AccountMembership.objects.get_or_create(
         user=user,
         account=invitation.account,

@@ -11,6 +11,9 @@ from urllib.error import HTTPError
 from production_candidate_admission import (
     ARTIFACT_STEP,
     BUILD_STEP,
+    GO_BUILD_STEP,
+    GO_HASH_MARKER,
+    GO_R2_STEP,
     R2_STEP,
     RECEIPT_HASH_MARKER,
     RECEIPT_NAME,
@@ -18,11 +21,17 @@ from production_candidate_admission import (
     REQUIRED_STEPS,
     WORKFLOW_ID,
     admit_candidate,
+    admit_go_r2_candidate,
     admit_r2_candidate,
     select_receipt_transport,
 )
-from production_receipt_r2 import BUCKET, ReleaseBucket
-from verify_production_candidate import GitHub, verified_candidate
+from production_receipt_r2 import BUCKET, ReleaseBucket, object_key
+from verify_production_candidate import (
+    GitHub,
+    verified_candidate,
+    verified_go_candidate,
+    verified_runtime_candidate,
+)
 
 REVISION = "a" * 40
 IMAGE = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "b" * 64
@@ -323,3 +332,164 @@ class R2ReceiptTests(unittest.TestCase):
             self.jobs[0]["completed_at"] = value
             with self.assertRaisesRegex(ValueError, "expired or is future-dated"):
                 self.admit()
+
+
+class GoReceiptTests(unittest.TestCase):
+    def setUp(self):
+        old = R2ReceiptTests()
+        old.setUp()
+        self.run, self.jobs = old.run, old.jobs
+        self.jobs[0]["steps"].extend(
+            {"name": name, "status": "completed", "conclusion": "success"}
+            for name in (GO_BUILD_STEP, GO_R2_STEP)
+        )
+        self.receipt = {
+            "schema_version": 1, "kind": "go-runtime-image-set",
+            "repository": REPOSITORY, "branch": "main", "revision": REVISION,
+            "run_id": 123, "run_attempt": 2,
+            "images": {
+                "go": "ghcr.io/quarj0/hookstride-production-go@sha256:" + "a" * 64,
+                "go_egress": "ghcr.io/quarj0/hookstride-production-go-egress@sha256:" + "b" * 64,
+            },
+        }
+
+    def admit(self, payload=None, log=None):
+        if payload is None:
+            payload = json.dumps(self.receipt).encode()
+        if log is None:
+            log = GO_HASH_MARKER + hashlib.sha256(payload).hexdigest().encode() + b"\n"
+        return admit_go_r2_candidate(
+            main_revision=REVISION, run=self.run, jobs=self.jobs, data=payload, log=log,
+        )
+
+    def test_accepts_complete_exact_image_set(self):
+        self.assertEqual(self.admit(), self.receipt["images"])
+
+    def test_rejects_untrusted_images_and_missing_roles(self):
+        original = self.receipt["images"].copy()
+        for images in (
+            {"go": original["go"]},
+            {**original, "go": original["go"].replace("production", "staging")},
+            {**original, "go": original["go_egress"]},
+            {**original, "go_egress": "ghcr.io/quarj0/hookstride-production-go-egress:latest"},
+        ):
+            self.receipt["images"] = images
+            with self.subTest(images=images), self.assertRaises(ValueError):
+                self.admit()
+
+    def test_rejects_missing_rehearsal_wrong_attempt_and_tampered_bytes(self):
+        self.jobs[0]["steps"][-2]["conclusion"] = "skipped"
+        with self.assertRaises(ValueError):
+            self.admit()
+        self.jobs[0]["steps"][-2]["conclusion"] = "success"
+        self.receipt["run_attempt"] = 1
+        with self.assertRaises(ValueError):
+            self.admit()
+        self.receipt["run_attempt"] = 2
+        data = json.dumps(self.receipt).encode()
+        checksum = GO_HASH_MARKER + hashlib.sha256(data).hexdigest().encode() + b"\n"
+        with self.assertRaises(ValueError):
+            self.admit(data + b" ", checksum)
+        with self.assertRaises(ValueError):
+            self.admit(data, checksum * 2)
+        with self.assertRaises(ValueError):
+            self.admit(data, checksum.replace(GO_HASH_MARKER, RECEIPT_HASH_MARKER))
+
+
+    def test_go_bucket_key_is_independent_of_legacy_receipt(self):
+        legacy = object_key(REVISION, 123, 2)
+        go_key = object_key(REVISION, 123, 2, kind="go")
+        self.assertTrue(legacy.endswith("/candidate.json"))
+        self.assertEqual(go_key, legacy.removesuffix("candidate.json") + "go-images.json")
+        with self.assertRaises(ValueError):
+            object_key(REVISION, 123, 2, kind="../candidate")
+
+    def test_go_host_verifier_rechecks_main_and_uses_only_go_receipt(self):
+        owner = self
+        data = json.dumps(self.receipt).encode()
+
+        class Client:
+            revision = REVISION
+
+            def metadata(self, path):
+                if path == "/git/ref/heads/main":
+                    return {"ref": "refs/heads/main", "object": {
+                        "type": "commit", "sha": self.revision,
+                    }}
+                if path == "/actions/runs/123":
+                    return owner.run
+                if path == "/actions/runs/123/attempts/2/jobs?per_page=100":
+                    return {"total_count": 1, "jobs": owner.jobs}
+                raise AssertionError(path)
+
+            def job_log(self, job_id):
+                owner.assertEqual(job_id, 42)
+                return GO_HASH_MARKER + hashlib.sha256(data).hexdigest().encode() + b"\n"
+
+        class Bucket:
+            def read(self, revision, run_id, attempt, *, kind):
+                owner.assertEqual((revision, run_id, attempt, kind), (REVISION, 123, 2, "go"))
+                return data
+
+        client = Client()
+        self.assertEqual(
+            verified_go_candidate(client, 123, Bucket())["images"], self.receipt["images"],
+        )
+        original = client.job_log
+
+        def moved(job_id):
+            client.revision = "c" * 40
+            return original(job_id)
+
+        client.job_log = moved
+        with self.assertRaisesRegex(ValueError, "Main moved"):
+            verified_go_candidate(client, 123, Bucket())
+
+
+    def test_full_runtime_verifier_requires_both_receipts_from_one_attempt(self):
+        owner = self
+        django = R2ReceiptTests()
+        django.setUp()
+        go_data = json.dumps(self.receipt).encode()
+        log = django.log + GO_HASH_MARKER + hashlib.sha256(go_data).hexdigest().encode() + b"\n"
+
+        class Client:
+            revision = REVISION
+
+            def metadata(self, path):
+                if path == "/git/ref/heads/main":
+                    return {"ref": "refs/heads/main", "object": {
+                        "type": "commit", "sha": self.revision,
+                    }}
+                if path == "/actions/runs/123":
+                    return owner.run
+                if path == "/actions/runs/123/attempts/2/jobs?per_page=100":
+                    return {"total_count": 1, "jobs": owner.jobs}
+                raise AssertionError(path)
+
+            def job_log(self, job_id):
+                owner.assertEqual(job_id, 42)
+                return log
+
+        class Bucket:
+            def read(self, revision, run_id, attempt, *, kind="django"):
+                owner.assertEqual((revision, run_id, attempt), (REVISION, 123, 2))
+                return django.payload if kind == "django" else go_data
+
+        client = Client()
+        result = verified_runtime_candidate(client, 123, Bucket())
+        self.assertEqual(result["images"], {"django": IMAGE, **self.receipt["images"]})
+        self.assertEqual(result["image"], IMAGE)
+        self.jobs[0]["steps"][-1]["conclusion"] = "skipped"
+        with self.assertRaises(ValueError):
+            verified_runtime_candidate(client, 123, Bucket())
+        self.jobs[0]["steps"][-1]["conclusion"] = "success"
+
+        class ChangedBucket(Bucket):
+            def read(self, revision, run_id, attempt, *, kind="django"):
+                if kind == "go":
+                    client.revision = "c" * 40
+                return super().read(revision, run_id, attempt, kind=kind)
+
+        with self.assertRaisesRegex(ValueError, "Main moved"):
+            verified_runtime_candidate(client, 123, ChangedBucket())

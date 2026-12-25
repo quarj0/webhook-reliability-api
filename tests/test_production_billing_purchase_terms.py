@@ -16,7 +16,7 @@ class DirectPurchaseTermsTests(TestCase):
         verified_user(email="purchase@example.com", workspace_name="Purchase terms")
         self.project = Project.objects.get()
         with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
-            self.legacy = _plan_catalog()
+            self.legacy = _plan_catalog(legacy_defaults=True)
         self.revised = {
             **self.legacy,
             "flex": {**self.legacy["flex"], "credits_per_purchase": 25_000},
@@ -79,12 +79,20 @@ class DirectPurchaseTermsTests(TestCase):
         record = self.pending("flex")
         record.purchase_terms["credits_per_purchase"] = True
         record.save(update_fields=["purchase_terms"])
+        before = (record.subscription.plan_code, record.subscription.metadata)
         self.assertEqual(self.verify(record, self.legacy), "mismatch")
         record.refresh_from_db()
-        self.assertEqual(record.status, "pending")
+        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
+        self.assertIsNone(record.credits_granted)
+        record.subscription.refresh_from_db()
+        self.assertEqual((record.subscription.plan_code, record.subscription.metadata), before)
 
     def test_unsnapshotted_team_does_not_infer_terms_from_new_amount(self):
         record = self.pending("team", terms=False)
+        before = (record.subscription.plan_code, record.subscription.metadata)
         self.assertEqual(self.verify(record, self.revised), "mismatch")
         record.refresh_from_db()
-        self.assertEqual(record.status, "pending")
+        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
+        self.assertIsNone(record.credits_granted)
+        record.subscription.refresh_from_db()
+        self.assertEqual((record.subscription.plan_code, record.subscription.metadata), before)

@@ -19,6 +19,7 @@ from apps.controlplane.models import (
 )
 from apps.security.mfa import _totp, start_enrollment
 from apps.security.passwordless import send_invitation, verified_user
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -103,6 +104,46 @@ class OwnershipAndInvitationsTests(TestCase):
             ).exists()
         )
 
+    def test_transfer_rejects_recipient_who_already_owns_workspace(self):
+        self.enable_mfa(self.new_owner)
+        other_owner = verified_user(
+            email="existing-owner@example.com", workspace_name="Other Workspace"
+        )
+        other_membership = AccountMembership.objects.get(user=other_owner)
+        other_membership.user = self.new_owner
+        other_membership.save(update_fields=["user"])
+
+        response = self.transfer()
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("already owns an active workspace", str(response.json()))
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.role, AccountMembership.Role.DEVELOPER)
+        self.assertEqual(
+            AccountMembership.objects.get(user=self.owner).role,
+            AccountMembership.Role.OWNER,
+        )
+        self.assertFalse(
+            WorkspaceAuditEvent.objects.filter(
+                account=self.account, action="member.owner_transferred"
+            ).exists()
+        )
+
+    def test_transfer_allows_recipient_with_only_retired_owned_workspace(self):
+        self.enable_mfa(self.new_owner)
+        other_owner = verified_user(
+            email="retired-owner@example.com", workspace_name="Retired Workspace"
+        )
+        other_membership = AccountMembership.objects.get(user=other_owner)
+        other_membership.user = self.new_owner
+        other_membership.save(update_fields=["user"])
+        other_membership.account.is_active = False
+        other_membership.account.save(update_fields=["is_active"])
+
+        response = self.transfer()
+        self.assertEqual(response.status_code, 200, response.content)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.role, AccountMembership.Role.OWNER)
+
     def test_transfer_requires_correct_email_fresh_factor_and_recipient_mfa(self):
         self.assertEqual(self.transfer().status_code, 400)
         self.enable_mfa(self.new_owner)
@@ -151,6 +192,7 @@ class OwnershipAndInvitationsTests(TestCase):
 
     @patch("apps.security.passwordless._mail")
     def test_resend_replaces_old_invite_and_records_audit(self, mail):
+        grant_test_team(self.account)
         old = send_invitation(
             account=self.account,
             email="invitee@example.com",
@@ -182,6 +224,7 @@ class OwnershipAndInvitationsTests(TestCase):
 
     @patch("apps.security.passwordless._mail")
     def test_mail_failure_preserves_previous_invitation(self, mail):
+        grant_test_team(self.account)
         old = send_invitation(
             account=self.account,
             email="unreachable@example.com",

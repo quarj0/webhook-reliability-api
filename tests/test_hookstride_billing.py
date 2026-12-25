@@ -199,7 +199,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertRedirects(response, url, fetch_redirect_response=False)
         self.assertEqual(
             BillingRecord.objects.get().status,
-            BillingRecord.Status.FAILED,
+            BillingRecord.Status.UNVERIFIED,
         )
         self.assertContains(
             self.client.get(url, secure=True),
@@ -224,7 +224,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertEqual(
             BillingRecord.objects.get().status,
-            BillingRecord.Status.PENDING,
+            BillingRecord.Status.UNVERIFIED,
         )
 
     def _create_direct_charge(self, project, *, status="pending"):
@@ -615,7 +615,7 @@ class PricingAndMeteringTests(TestCase):
             force_authenticate(request, user=user)
             response = BillingOverviewView.as_view()(request, project_id=project.pk)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.data["records"][0]["status"], "pending")
+            self.assertEqual(response.data["records"][0]["status"], "unverified")
         verify.assert_not_called()
         record.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.PENDING)
@@ -638,7 +638,8 @@ class PricingAndMeteringTests(TestCase):
             BillingRecord.Status.REFUNDED,
         ):
             record.status = terminal_status
-            record.save(update_fields=["status"])
+            record.provider_status = "failed" if terminal_status == "failed" else ""
+            record.save(update_fields=["status", "provider_status"])
             request = APIRequestFactory().post(
                 path, {"reference": record.external_id}, format="json"
             )

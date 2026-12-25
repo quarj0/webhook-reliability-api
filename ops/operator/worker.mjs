@@ -5,7 +5,13 @@ const ARCHIVE = /^\d{8}T\d{6}Z-[a-f0-9]{32}\.dump\.age$/;
 // Daily midnight backups plus a three-hour completion grace period.
 const BACKUP_OVERDUE_MS = 27 * 60 * 60 * 1000;
 const DAYS = new Set(["1", "7", "30"]);
-const STATIC = new Map([["/", "/desk.html"], ["/overview", "/index.html"], ["/app.mjs", "/app.mjs"], ["/desk.mjs", "/desk.mjs"], ["/styles.css", "/styles.css"]]);
+const STATIC = new Map([["/legacy", "/legacy/desk.html"], ["/overview", "/legacy/index.html"], ["/legacy/overview", "/legacy/index.html"], ["/app.mjs", "/legacy/app.mjs"], ["/desk.mjs", "/legacy/desk.mjs"], ["/styles.css", "/legacy/styles.css"]]);
+const NEXT_ASSET = /^\/_next\/static\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:js|css|woff2|woff|png|svg|webp)$/;
+
+// Produced from the actual compiled HTML by the static build. Do not grant
+// arbitrary inline scripts: the same-origin entry has only these exact hashes.
+import { NEXT_SCRIPT_HASHES } from "./web/.next/operator-csp.generated.mjs";
+const NEXT_CSP = "default-src 'none'; script-src 'self' " + NEXT_SCRIPT_HASHES.join(" ") + "; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit|support-reports|announcements)$");
 const TICKET_WRITE = new RegExp("^/api/tickets/" + UUID + "$");
@@ -173,10 +179,13 @@ export default {
       }
     }
 
-    if (!STATIC.has(url.pathname)) return reply({ error: "not_found" }, 404);
-    const asset = await env.ASSETS.fetch(new Request(url.origin + STATIC.get(url.pathname)));
+    const shell = url.pathname === "/";
+    const assetPath = shell ? "/index.html" : (STATIC.get(url.pathname) || (NEXT_ASSET.test(url.pathname) ? url.pathname : null));
+    if (!assetPath) return reply({ error: "not_found" }, 404);
+    const asset = await env.ASSETS.fetch(new Request(url.origin + assetPath));
     const headers = new Headers(asset.headers);
     for (const [name, value] of Object.entries(HEADERS)) headers.set(name, value);
+    if (shell && asset.ok) headers.set("Content-Security-Policy", NEXT_CSP);
     return new Response(asset.body, { status: asset.status, headers });
   },
 };

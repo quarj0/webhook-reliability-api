@@ -116,7 +116,7 @@ def _forwarding_api_client(origin, token):
 
 def run_listener(*, origin, token, project_id, source_id, target, ttl, report, resume=None):
     """Keep credentials in memory. Never use local HTTP proxies or print bodies."""
-    base = f"/control/v1/projects/{project_id}/local-sessions/"
+    base = f"/control/v2/projects/{project_id}/local-sessions/"
     session_id = None
     stopped = False
     with (

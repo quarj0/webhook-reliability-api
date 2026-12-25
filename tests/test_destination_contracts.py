@@ -18,6 +18,7 @@ from apps.ingress.models import (
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
+from tests.project_fixtures import grant_test_team
 
 KEY = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
 
@@ -29,6 +30,7 @@ class DestinationContractTests(APITestCase):
         self.project = Project.objects.create(
             account=account, name="Production", slug="prod"
         )
+        grant_test_team(account, self.project)
         _, raw_key = APIKey.issue(project=self.project, name="Test")
         self.auth = {"HTTP_AUTHORIZATION": f"Bearer {raw_key}"}
         self.endpoint = Endpoint.objects.create(
