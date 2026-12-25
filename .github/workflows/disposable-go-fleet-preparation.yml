@@ -404,5 +404,5 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "paid-saml.xml").findall(".//testcase")
-          assert len(cases) == 15 and all(len(case) == 0 for case in cases), "paid SAML fixtures did not pass"
+          assert len(cases) == 16 and all(len(case) == 0 for case in cases), "paid SAML fixtures did not pass"
           PY
