@@ -148,7 +148,13 @@ def test_custom_example_and_selection():
         {"plan": "custom", "event_units": 0, "workspace_projects": 9},
         {"plan": "custom", "event_units": 0, "workspace_projects": 51},
         {"plan": "custom", "event_units": 0, "workspace_projects": True},
+        {"plan": "custom", "event_units": 0, "retention_days": -1},
+        {"plan": "custom", "event_units": 0, "retention_days": 6},
+        {"plan": "custom", "event_units": 0, "retention_days": 7.5},
+        {"plan": "custom", "event_units": 0, "retention_days": True},
+        {"plan": "custom", "event_units": 0, "retention_days": 91},
         {"plan": "custom", "event_units": 0, "retention_days": 100},
+        {"plan": "custom", "event_units": 0, "retention_days": 361},
         {"plan": "custom", "event_units": 0, "retention_days": 390},
         {"plan": "custom", "event_units": 0, "delivery_capacity_per_second": 70},
         {"plan": "custom", "event_units": 0, "delivery_capacity_per_second": 225},
@@ -163,11 +169,28 @@ def test_quote_reject_malformed_or_unsupported(quote_request):
         planning_quote(**quote_request)
 
 
+@pytest.mark.parametrize("days", range(7, 91))
+def test_custom_included_retention_is_whole_days_without_discount_or_addon(days):
+    quote = planning_quote("custom", 1_000_000, retention_days=days)
+    assert quote["retention_days"] == days
+    assert quote["amount_cents"] == 10_000
+    assert next(row["amount_cents"] for row in quote["line_items"] if row["code"] == "additional_retention") == 0
+
+
+@pytest.mark.parametrize("days,extra_cents", [(120, 750), (150, 1500), (360, 6750)])
+def test_custom_extended_retention_preserves_exact_steps(days, extra_cents):
+    quote = planning_quote("custom", 1_000_000, retention_days=days)
+    assert quote["amount_cents"] == 10_000 + extra_cents
+
+
 def test_candidate_catalog_is_versioned_and_stable():
     original = candidate_catalog()
     changed = candidate_catalog()
     changed["plans"]["free"]["included_units"] = 1
     assert original == candidate_catalog()
+    assert original["catalog_version"] == "continuity-draft-3"
+    assert original["custom"]["min_retention_days"] == 7
+    assert original["plans"]["custom"]["retention_days"] == 90
     assert original["credit_unit_policy"]["policy_id"] == "payload-64kib-v1"
     assert original["credit_unit_policy"]["legacy_policy_id"] == "event-v1"
     for plan in ("flex", "team", "custom"):

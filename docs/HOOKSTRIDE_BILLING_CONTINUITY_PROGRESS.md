@@ -14,3 +14,5 @@
 - Exact owner-approved starting prices and graduated schedules recorded in candidate code. Existing live billing, checkout, payment ledgers, plan grants and historical receipts unchanged. Candidate custom configuration costs require independently measured margins, capacity and actual settlement/tax/consent gates.
 - Public/owner quote fixtures, rational rounding, exact marginal rate boundaries, configuration add-on limits, and prospective payload-credit boundaries are testable without provider actions. Upper quote limits mean commercial discussion, not allocated capacity. Preserve the existing payload maximum and historical unit policy.
 - Keep this and all companion changes open and review-only. Do not merge or deploy until review is available and integration is explicitly authorized.
+
+- Candidate `continuity-draft-3` allows selecting any whole day of Custom retention from 7 through 90 at the included price; 90 stays the default. Above 90 only the existing 30-day increments through 360 days are quoted. This does not change live terms or retention.

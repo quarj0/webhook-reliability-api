@@ -296,6 +296,25 @@ class BillingCapacityQuoteTests(TestCase):
         self.assertEqual(entitlement.json()["resource_plan"], "free")
         self.assertFalse(entitlement.json()["enterprise_contract"]["approved"])
 
+    def test_custom_included_retention_choices_and_signed_readback(self):
+        for days, expected in ((7, 10000), (8, 10000), (89, 10000), (90, 10000), (120, 10750), (360, 16750)):
+            with self.subTest(days=days):
+                reply = self.post(
+                    {"plan": "custom", "event_units": 1_000_000, "retention_days": days},
+                    kind="pricing-preview/",
+                )
+                self.assertEqual(reply.status_code, 200, reply.data)
+                body = reply.json()
+                self.assertEqual(body["catalog_version"], "continuity-draft-3")
+                self.assertEqual(body["retention_days"], days)
+                self.assertEqual(body["amount_cents"], expected)
+                self.assertFalse(body["payment_available"])
+                verified = self.post({"quote": body["quote"]}, kind="pricing-preview/verify/")
+                self.assertEqual(verified.status_code, 200, verified.data)
+                self.assertEqual(verified.json()["retention_days"], days)
+                self.assertEqual(verified.json()["amount_cents"], expected)
+        self.assertEqual(BillingRecord.objects.count(), 0)
+
     def test_pricing_preview_authority_and_scope_not_identity_alone(self):
         requirements = {"plan": "team", "event_units": 250_000}
         member = get_user_model().objects.create_user(
@@ -388,6 +407,9 @@ class BillingCapacityQuoteTests(TestCase):
             {"plan": "team", "event_units": -1},
             {"plan": "team", "event_units": 1, "amount_cents": 1},
             {"plan": "team", "event_units": 1, "retention_days": 90},
+            {"plan": "custom", "event_units": 1, "retention_days": -1},
+            {"plan": "custom", "event_units": 1, "retention_days": 7.5},
+            {"plan": "custom", "event_units": 1, "retention_days": True},
             {"plan": "custom", "event_units": 1, "workspace_projects": True},
             {"plan": "custom", "event_units": 1, "delivery_capacity_per_second": None},
             {"plan": "enterprise", "event_units": 1},
@@ -400,7 +422,10 @@ class BillingCapacityQuoteTests(TestCase):
             {"plan": "free", "event_units": 50_001},
             {"plan": "flex", "event_units": 25_001},
             {"plan": "team", "event_units": 10_000_001},
+            {"plan": "custom", "event_units": 1_000_000, "retention_days": 6},
+            {"plan": "custom", "event_units": 1_000_000, "retention_days": 91},
             {"plan": "custom", "event_units": 1_000_000, "retention_days": 100},
+            {"plan": "custom", "event_units": 1_000_000, "retention_days": 361},
             {"plan": "custom", "event_units": 1_000_000, "workspace_projects": 51},
             {
                 "plan": "custom",

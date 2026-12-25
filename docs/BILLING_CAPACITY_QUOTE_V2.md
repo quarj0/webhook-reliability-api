@@ -52,7 +52,10 @@ cannot access these endpoints. Responses are private/no-store.
   credit units. Optional Custom-only `workspace_projects`, `retention_days`
   and `delivery_capacity_per_second` are exact positive integers, not strings,
   booleans or decimals. No client-provided price, currency, catalog override
-  or feature grant is accepted.
+  or feature grant is accepted. Custom retention accepts 7–90 whole days at
+  the included price (default 90), then 120–360 days in 30-day increments.
+  Selections below 7, between add-on increments, or above 360 cannot produce
+  a quote. The catalog revision changes so stale advisory quotes fail closed.
 - The response contains canonical catalog/product-policy revision, credit
   unit policy ID (`payload-64kib-v1`), selected and included-adjusted capacity,
   integer USD cents, billing period, exact rounded additive line items and
