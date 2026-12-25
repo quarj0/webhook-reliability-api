@@ -60,3 +60,32 @@ class PortalReplay(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["binding", "request_id"], name="portal_replay_request")
         ]
+
+
+class PortalLogo(models.Model):
+    """At most one small canonical logo per exact workspace."""
+
+    account = models.OneToOneField(
+        "webhooks.Account", on_delete=models.CASCADE, primary_key=True, related_name="+"
+    )
+    revision = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    png = models.BinaryField(max_length=262144, editable=False)
+    width = models.PositiveSmallIntegerField()
+    height = models.PositiveSmallIntegerField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(width__gte=1, width__lte=512, height__gte=1, height__lte=512),
+                name="portal_logo_dimensions",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.lookups.GreaterThan(models.functions.Length("png"), models.Value(0))
+                    & models.lookups.LessThanOrEqual(
+                        models.functions.Length("png"), models.Value(262144)
+                    )
+                ),
+                name="portal_logo_byte_limit",
+            ),
+        ]

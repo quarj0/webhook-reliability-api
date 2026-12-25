@@ -20,9 +20,30 @@ MFA and workspace SAML scope. Paths are rooted at
   brand and indigo accent (#4f46e5); a new custom-brand write returns
   403 PLAN_FEATURE_REQUIRED / white_label_portal. A dormant paid brand is
   retained on downgrade: standard branding edits still allow origin/type
-  changes but never overwrite dormant branding. No remote image fetching,
+  changes but never overwrite dormant branding. The effective metadata also
+  includes the current workspace logo revision (or null). No remote image fetching,
   arbitrary HTML/CSS, wildcard origins or DNS ownership claims. Removing origins revokes their existing sessions;
   removing event types removes matching subscriptions.
+- `PUT portal/logo/`: active paid owner/admin only, with an existing
+  portal configuration in that exact project. Send raw noninterlaced 8-bit RGB/RGBA PNG bytes
+  (`Content-Type: application/octet-stream` or `image/png`);
+  no filenames, image URLs, SVG, animation, multipart or arbitrary HTML.
+  Source and canonical PNG are each capped at 256 KiB; width/height are
+  at most 512 pixels. Convert JPEG, indexed/color-key transparency, and other
+  formats to explicit RGB/RGBA PNG in the client. Metadata is discarded
+  without decompressing it; CRCs, chunk order, raster stream length and filters
+  are validated and image data re-encoded with bounded standard-library zlib.
+  Success returns
+  `{logo_revision, width, height, content_type:"image/png"}`.
+  A workspace shares one current logo across its configured production portals.
+  Identical normalized bytes keep their version; replacement rotates the
+  revision and immediately denies the previous version.
+- `GET portal/logo/{logo_revision}/`: read the current paid workspace
+  logo with the same owner/admin authorization. Response is canonical PNG
+  bytes, private/no-store, nosniff, never a user-hosted redirect.
+- `DELETE portal/logo/`: remove the workspace logo and invalidate the
+  current revision. This remains available to a downgraded owner/admin
+  for data removal. Logo upload/replacement/read never works for Free.
 - `POST portal/bindings/`: immutable exclusive assignment of an existing
   **dedicated** HTTP destination to an opaque merchant customer reference.
   Optional receiver origin allowlist delegates credential-free HTTPS URL
@@ -58,12 +79,19 @@ project, binding, HTTP destination, origin, grant expiry and scope.
 Tokens are not renewable by a customer. Explicit revocation and removed
 origins never resurrect grants.
 
-- `GET session/`: current effective brand name, accent, white_label_available,
+- `GET session/`: current effective brand name, accent, logo_revision (or null), white_label_available,
   expiry and granted scopes. Every session read re-resolves actual current
   workspace eligibility under its project lock; stale grants, quotes, other
   workspaces, cancelled purchases and expired agreements cannot yield
   premium branding. Existing customer credentials still have their original
   ordinary scoped capabilities on a downgrade.
+- `GET logo/{logo_revision}/`: customer portal bearer plus exact authorized
+  Origin; same current issuer, MFA/SAML, workspace, project, destination, session
+  and paid-entitlement checks as `session/`. Only the current logo for the
+  authorized project's workspace is readable. The frontend must use authenticated
+  fetch, then a local Blob URL for rendering (revoke on change/disposal); never
+  embed bearer tokens in image URLs. Every response is private/no-store; an old
+  revision, disabled plan, expired session or foreign workspace is denied.
 - `GET destination/` (`destinations:read`): safe URL projection and selected/
   approved event types; no URL credential, signing secret or receiver auth.
 - `PATCH destination/` (`destinations:write`): approved receiver origins
@@ -99,9 +127,29 @@ subscription changes, destination update, replay and accepted test;
 the issuing actor is explicitly tied to the session and no raw token,
 receiver URL or payload is logged. Paid branding entitlement uses the existing purchase/contract
 authority; it cannot create or change a commercial purchase, invoice, plan
-price, quota, customer grant or payment. Future customer-owned custom domains, logos or automatic
+price, quota, customer grant or payment. Future customer-owned custom domains or automatic
 publisher fanout require a separately approved product/security contract.
 
 Before deployment, review actual Go integration with the exact Studio
 authority and replay branch, hosted CI, migration/rollback ordering
 (including compatible account erasure), and scope/credential abuse.
+
+
+## Logo storage and rollout
+
+The isolated API persists only one replace-in-place canonical PNG in PostgreSQL
+per workspace (one-to-one key, database size and dimension constraints).
+No object-storage account, bucket, provider API calls or paid storage product
+are introduced; all reads are protected and metadata queries select only the
+revision, not the blob. Maximum live raster bytes for 1,000 workspaces are
+about 0.26 GB (10,000 workspaces about 2.62 GB), exclusive of PostgreSQL
+TOAST, index, WAL and backup overhead. This small direct storage avoids external
+credentials/orphan cleanup. Revisit private object storage with a separate
+audited migration if measured scale warrants it. Merchant logo writes have
+their own per-user rate cap; customer reads reuse portal session limits.
+The stored logo is suppressed, not exposed, while any purchase/contract is
+inactive; optional owner deletion and workspace erasure remove it.
+
+The migration is additive and must be reviewed with the portal foundation
+before deployment. This work does not enable Cloudflare hostnames, issue
+commercial agreements, or modify frontend branding.

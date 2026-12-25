@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid5
 
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -20,7 +21,7 @@ from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle, User
 from rest_framework.views import APIView
 
 from apps.billing.enterprise_contracts import active_enterprise_contract
-from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.billing.workspace_entitlements import active_paid_subscriptions
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
@@ -35,7 +36,14 @@ from apps.webhooks.log_redaction import safe_text, safe_url
 from apps.webhooks.models import Account, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointSerializer
 
-from .models import PortalBinding, PortalConfig, PortalReplay, PortalSession, PortalSubscription
+from .models import (
+    PortalBinding,
+    PortalConfig,
+    PortalLogo,
+    PortalReplay,
+    PortalSession,
+    PortalSubscription,
+)
 
 SCOPES = (
     "events:read",
@@ -257,13 +265,23 @@ def merchant(request, project_id):
 
 def white_label_available(project):
     """Use actual workspace purchase/contract authority, never a rollout flag or quote."""
-    return effective_resource_plan(project.account_id) in ("flex", "team") or (
-        active_enterprise_contract(project.account_id) is not None
+    now = timezone.now()
+    paid = active_paid_subscriptions(project.account_id, now=now).filter(
+        Q(current_period_end__gt=now)
+        | Q(plan_code="flex", current_period_end__isnull=True)
+        | Q(plan_code="team", provider="manual", current_period_end__isnull=True)
     )
+    return paid.exists() or active_enterprise_contract(project.account_id, now=now) is not None
 
 
 def branding_data(config, paid):
+    revision = None
+    if paid:
+        revision = PortalLogo.objects.filter(account_id=config.project.account_id).values_list(
+            "revision", flat=True
+        ).first()
     return {
+        "logo_revision": str(revision) if revision else None,
         "brand_name": config.brand_name if paid else STANDARD_BRAND_NAME,
         "accent_color": config.accent_color if paid else STANDARD_ACCENT_COLOR,
         "white_label_available": paid,
