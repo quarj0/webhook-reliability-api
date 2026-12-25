@@ -8,7 +8,9 @@ export type HandoffContext = {
   httpStatus?: string;
 };
 
-const human = /^(?:(?:please[, ]+)?(?:(?:can|could|may|would) (?:i|we|you) (?:please )?|(?:i (?:want|need|would like) to |please (?:let me |help me )?))?(?:(?:speak|talk|chat|connect)(?: me)? (?:with|to) (?:a |an )?(?:real )?(?:human|person|engineer|support agent)|(?:open|create|file|submit) (?:a |the )?(?:support ticket|support request)(?: now| please)?)|(?:please )?(?:i )?(?:need|want|request) human support)(?:[.?!,:;]|$)/i;
+const human = /^(?:(?:please[, ]+)?(?:(?:can|could|may|would) (?:i|we|you) (?:please )?|(?:i (?:want|need|would like) to |please (?:let me |help me )?))?(?:(?:speak|talk|chat|connect)(?: me)? (?:with|to) (?:a |an )?(?:real )?(?:human|person|engineer|support agent)|(?:open|create|file|submit) (?:a |the )?(?:support ticket|support request)(?: now)?)|(?:please )?(?:i )?(?:need|want|request) human support)(?: about (?:billing|pricing|payment|my account|account access|delivery|webhooks?|an issue|this issue))?(?:,? please)?[?!.]*$/i;
+const declined = /\b(?:don't|don’t|do not|without|not looking to|no need to|only asking|just asking)\b/i;
+const detailLine = /^(?:project(?: name)?|event(?: id)?|destination(?: uuid| id)?|utc window|http(?: status)?|status code|authorization|otp|password|signing secret|api key|payload)\s*:/i;
 const account = /\b(?:mfa|2fa|totp|authenticator|recovery codes?|account access|sign[- ]?in|log[- ]?in)\b/i;
 const recovery = /\b(?:lost|locked out|recover(?:y)?|can't|cannot|can’t|unable|no longer (?:have|can)|new (?:phone|device))\b/i;
 const delivery = /\b(?:webhooks?|deliver(?:y|ies)|destinations?|intake|backend|retry|retries|dlq|events?)\b/i;
@@ -16,11 +18,17 @@ const unresolved = /\b(?:still|keeps?|ongoing|unresolved|persistent|repeated(?:l
 const problem = /\b(?:fail(?:s|ed|ing|ures?)?|errors?|outage|down|tim(?:e|ed) out|timeouts?|not (?:working|delivered|receiving)|stuck|missing|[45][0-9]{2})\b/i;
 
 export function explicitHumanRequest(message: string): boolean {
-  const firstLine = message.trim().split(/\r?\n/, 1)[0] ?? "";
-  if (/\b(?:don't|don’t|do not|without|not looking to|no need to)\b/i.test(firstLine)) return false;
-  return /^(?:human|human support|support agent|real person)[?!.]*$/i.test(firstLine) ||
-    /^(?:i )?(?:need|want|would like) (?:someone|a person) (?:to ask|to speak to|to talk to|to ask about this)(?: please)?[?!.]*$/i.test(firstLine) ||
-    human.test(firstLine);
+  if (declined.test(message)) return false;
+  const lines = message.trim().split(/\r?\n/);
+  if (lines.slice(1).some(line => line.trim() && !detailLine.test(line.trim()))) return false;
+  // An exact request may carry a known metadata field. Never interpret
+  // arbitrary trailing prose, quotes, instructions or diagnostic values.
+  const firstLine = (lines[0] ?? "").trim();
+  const metadata = firstLine.search(/[.?!]\s+(?=(?:authorization|otp|password|signing secret|api key|payload)\s*:)/i);
+  const request = metadata < 0 ? firstLine : firstLine.slice(0, metadata);
+  return /^(?:human|human support|support agent|real person)[?!.]*$/i.test(request) ||
+    /^(?:i )?(?:need|want|would like) (?:someone|a person) (?:to ask|to speak to|to talk to|to ask about this)(?:,? please)?[?!.]*$/i.test(request) ||
+    human.test(request);
 }
 
 // A generic follow-up never authorizes a new ticket by itself. The widget
@@ -30,10 +38,12 @@ export function confirmsHumanHandoff(message: string): boolean {
 }
 
 export function handoffTopic(message: string, needsHuman = false): HandoffTopic | null {
+  if (/\b(?:don't|don’t|do not|no need to)\b.{0,35}\b(?:human|ticket|person|support request)\b/is.test(message)) return null;
   if (account.test(message) && recovery.test(message)) return "account";
   if (delivery.test(message) && problem.test(message) && (unresolved.test(message) || needsHuman)) return "integration";
   if (needsHuman && /\b(?:refund|chargeback|payment dispute|disputed charge)\b/i.test(message)) return "billing";
-  return explicitHumanRequest(message) ? "other" : null;
+  if (explicitHumanRequest(message)) return /\b(?:billing|pricing|payment)\b/i.test(message) ? "billing" : "other";
+  return null;
 }
 
 export function handoffHref(topic: HandoffTopic): string {
@@ -127,7 +137,10 @@ export function parseQueuedHandoff(value: unknown): QueuedHandoff | null {
 }
 
 
-type PublicHandoffAttempt = { id: string; conversation?: string; projectId?: string };
+type PublicHandoffAttempt = {
+  id: string; conversation?: string; projectId?: string;
+  topic?: HandoffTopic; eventId?: string;
+};
 const publicHandoffKey = (scope: string) => "hookstride:support:pending-public-handoff:v2:" + scope;
 
 export function readPublicHandoff(scope: string, projectId?: string): PublicHandoffAttempt | null {
@@ -137,7 +150,9 @@ export function readPublicHandoff(scope: string, projectId?: string): PublicHand
         item.projectId !== projectId ||
         (item.conversation !== undefined && (typeof item.conversation !== "string" ||
           !item.conversation || item.conversation.length > 500))) return null;
-    return { id: item.id, conversation: item.conversation, projectId };
+    if (item.topic !== undefined && !["billing", "account", "integration", "other"].includes(item.topic)) return null;
+    if (item.eventId !== undefined && (!projectId || typeof item.eventId !== "string" || !handoffTicketId.test(item.eventId))) return null;
+    return { id: item.id, conversation: item.conversation, projectId, topic: item.topic, eventId: item.eventId };
   } catch { return null; }
 }
 
@@ -145,7 +160,8 @@ export function rememberPublicHandoff(scope: string, value: PublicHandoffAttempt
   try {
     sessionStorage.setItem(publicHandoffKey(scope), JSON.stringify(value));
     const saved = readPublicHandoff(scope, value.projectId);
-    return saved?.id === value.id && saved.conversation === value.conversation;
+    return saved?.id === value.id && saved.conversation === value.conversation &&
+      saved.topic === value.topic && saved.eventId === value.eventId;
   } catch { return false; }
 }
 

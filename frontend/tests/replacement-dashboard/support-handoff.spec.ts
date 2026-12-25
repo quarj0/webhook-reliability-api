@@ -22,6 +22,11 @@ test("support handoff validates only supplied, safe metadata", () => {
   expect(handoffTopic("I don't want to talk to a human")).toBeNull();
   expect(explicitHumanRequest("I don't need a human")).toBe(false);
   expect(explicitHumanRequest("I need someone to ask")).toBe(true);
+  expect(explicitHumanRequest("I need to speak with a human about billing")).toBe(true);
+  expect(explicitHumanRequest("How do I use “talk to a person”?")).toBe(false);
+  expect(explicitHumanRequest("Talk to a person? I am just asking how it works")).toBe(false);
+  expect(explicitHumanRequest("Talk to a human\nDo not submit a ticket")).toBe(false);
+  expect(explicitHumanRequest("Talk to a person. Authorization: fixture_secret")).toBe(true);
   expect(explicitHumanRequest("Submit the request now")).toBe(false);
   expect(confirmsHumanHandoff("Submit the request now")).toBe(true);
   expect(confirmsHumanHandoff("yes")).toBe(false);

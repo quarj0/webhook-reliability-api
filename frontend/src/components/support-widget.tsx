@@ -189,7 +189,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
   const activeAutoHandoff = autoHandoff?.scope === scope ? autoHandoff : null;
   const [handoffStorageError, setHandoffStorageError] = useState(false);
   const handoffFlight = useRef<string | null>(null);
-  const handoffRequest = useRef<{ id: string; scope: string; conversation?: string; projectId?: string } | null>(null);
+  const handoffRequest = useRef<{ id: string; scope: string; conversation?: string; projectId?: string; topic?: HandoffTopic; eventId?: string } | null>(null);
   const activeTicketState = activeAutoHandoff?.stage === "queued" &&
     (activeAutoHandoff.receipt.status === "open" || activeAutoHandoff.receipt.status === "in_progress");
   const [ticketDraft, setTicketDraft] = useState("");
@@ -637,7 +637,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
     let requestId = attemptId;
     if (dashboardAccountId !== undefined) {
       const saved = readAccountHandoff(dashboardAccountId);
-      const bound = saved ?? {id:attemptId, conversation:conversation || undefined};
+      const bound = saved ?? {id:attemptId, conversation:conversation || undefined, topic:offer?.topic === "other" ? undefined : offer?.topic};
       // Every replay must use the same request ID AND signed conversation.
       // Retain it even across route/mode navigation and until the ticket is closed.
       if (!saved && !rememberAccountHandoff(dashboardAccountId, bound)) {
@@ -649,7 +649,10 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
       handoffRequest.current = {...bound, scope:requestScope};
     } else {
       const saved = readPublicHandoff(requestScope, projectId);
-      const bound = saved ?? { id: requestId, conversation: conversation || undefined, projectId };
+      const eventId = projectId && offer?.context.eventId && handoffTicketId.test(offer.context.eventId)
+        ? offer.context.eventId : undefined;
+      const bound = saved ?? { id: requestId, conversation: conversation || undefined, projectId,
+        topic: offer?.topic === "other" ? undefined : offer?.topic, eventId };
       if (!saved && !rememberPublicHandoff(requestScope, bound)) {
         setHandoffStorageError(true);
         return;
@@ -670,6 +673,8 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
           message: HUMAN_HANDOFF_MESSAGE, handoff_request_id: requestId,
           ...(requestContext.conversation ? { conversation: requestContext.conversation } : {}),
           ...(requestContext.projectId ? { project_id: requestContext.projectId } : {}),
+          ...(requestContext.topic ? { handoff_topic: requestContext.topic } : {}),
+          ...(requestContext.eventId ? { event_id: requestContext.eventId } : {}),
         }),
       });
       if (liveScope.current !== requestScope) return;
