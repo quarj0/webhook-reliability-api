@@ -25,12 +25,15 @@ MFA and workspace SAML scope. Paths are rooted at
   arbitrary HTML/CSS, wildcard origins or DNS ownership claims. Removing origins revokes their existing sessions;
   removing event types removes matching subscriptions.
 - `PUT portal/logo/`: active paid owner/admin only, with an existing
-  portal configuration in that exact project. Send raw PNG or JPEG bytes
-  (`Content-Type: application/octet-stream`, `image/png` or `image/jpeg`);
+  portal configuration in that exact project. Send raw noninterlaced 8-bit RGB/RGBA PNG bytes
+  (`Content-Type: application/octet-stream` or `image/png`);
   no filenames, image URLs, SVG, animation, multipart or arbitrary HTML.
   Source and canonical PNG are each capped at 256 KiB; width/height are
-  at most 512 pixels. Image metadata is discarded; PNG text/ICC metadata
-  is filtered before raster decoding. Success returns
+  at most 512 pixels. Convert JPEG, indexed/color-key transparency, and other
+  formats to explicit RGB/RGBA PNG in the client. Metadata is discarded
+  without decompressing it; CRCs, chunk order, raster stream length and filters
+  are validated and image data re-encoded with bounded standard-library zlib.
+  Success returns
   `{logo_revision, width, height, content_type:"image/png"}`.
   A workspace shares one current logo across its configured production portals.
   Identical normalized bytes keep their version; replacement rotates the

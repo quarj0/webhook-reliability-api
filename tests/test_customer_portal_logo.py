@@ -1,10 +1,9 @@
 """Exercise actual API upload, authentication, quota, and raster normalization."""
 
-import random
 import struct
 import zlib
 from datetime import timedelta
-from io import BytesIO
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from django.contrib.auth import get_user_model
@@ -12,24 +11,50 @@ from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
-from PIL import Image
-from PIL.PngImagePlugin import PngInfo
 from rest_framework.test import APIClient
 
 from apps.billing.models import WorkspaceEnterpriseContract
 from apps.controlplane.account_erasure import purge_django
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
-from apps.customer_portal.logo_images import MAX_LOGO_BYTES, PNG_SIGNATURE
+from apps.customer_portal.logo_images import (
+    MAX_LOGO_BYTES,
+    PNG_SIGNATURE,
+    InvalidLogo,
+    canonical_logo,
+)
 from apps.customer_portal.models import PortalLogo
 from apps.webhooks.models import Account, Endpoint, Project
 from tests.enterprise_fixtures import enterprise_contract
 
 
-def image_bytes(color="blue", *, fmt="PNG", size=(40, 25), mode="RGB", **options):
-    stream = BytesIO()
-    with Image.new(mode, size, color) as image:
-        image.save(stream, format=fmt, **options)
-    return stream.getvalue()
+def image_bytes(
+    color="blue",
+    *,
+    size=(40, 25),
+    mode="RGB",
+    metadata=b"",
+    raw=None,
+    compressed=None,
+    depth=8,
+    interlace=0,
+):
+    width, height = size
+    colors = {"blue": (0, 0, 255), "red": (255, 0, 0), "pink": (255, 192, 203)}
+    pixel = bytes(colors[color] if isinstance(color, str) else color)
+    header = struct.pack(
+        ">IIBBBBB", width, height, depth, 6 if mode == "RGBA" else 2, 0, 0, interlace
+    )
+    if raw is None:
+        raw = (b"\x00" + pixel * width) * height
+    if compressed is None:
+        compressed = zlib.compress(raw)
+    return (
+        PNG_SIGNATURE
+        + png_chunk(b"IHDR", header)
+        + metadata
+        + png_chunk(b"IDAT", compressed)
+        + png_chunk(b"IEND", b"")
+    )
 
 
 def png_chunk(kind, data):
@@ -116,9 +141,11 @@ class PortalLogoTests(TestCase):
         )
 
     def test_upload_replace_delete_and_authenticated_versioned_reads(self):
-        text = PngInfo()
-        text.add_text("Comment", "private embedded text", zip=True)
-        original = image_bytes((0, 128, 255, 128), mode="RGBA", pnginfo=text)
+        original = image_bytes(
+            (0, 128, 255, 128),
+            mode="RGBA",
+            metadata=png_chunk(b"tEXt", b"Comment\x00private embedded text"),
+        )
         uploaded = self.upload(original)
         self.assertEqual(uploaded.status_code, 200, uploaded.data)
         revision = uploaded.data["logo_revision"]
@@ -139,9 +166,8 @@ class PortalLogoTests(TestCase):
             self.assertEqual(response["X-Content-Type-Options"], "nosniff")
             self.assertNotEqual(response.content, original)
             self.assertNotIn(b"private embedded text", response.content)
-            with Image.open(BytesIO(response.content)) as image:
-                self.assertEqual(image.getpixel((0, 0)), (0, 128, 255, 128))
-                self.assertNotIn("Comment", image.info)
+            self.assertEqual(response.content, image_bytes((0, 128, 255, 128), mode="RGBA"))
+            self.assertNotIn(b"Comment", response.content)
         self.assertEqual(
             self.upload(original).data["logo_revision"],
             revision,
@@ -200,9 +226,7 @@ class PortalLogoTests(TestCase):
     def test_raster_validation_rejects_bad_content_bounds_and_animations(self):
         malformed = image_bytes()[:-5]
         too_big_dimensions = image_bytes(size=(513, 1))
-        animation = BytesIO()
-        with Image.new("RGB", (10, 10), "red") as a, Image.new("RGB", (10, 10), "blue") as b:
-            a.save(animation, format="PNG", save_all=True, append_images=[b], duration=100)
+        animation = image_bytes(metadata=png_chunk(b"acTL", struct.pack(">II", 2, 0)))
         for value in (
             b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>",
             b"<html>not an image</html>",
@@ -210,7 +234,7 @@ class PortalLogoTests(TestCase):
             b"GIF89a",
             malformed,
             too_big_dimensions,
-            animation.getvalue(),
+            animation,
             image_bytes() + b"<script>trailing content</script>",
         ):
             with self.subTest(value=value[:20]):
@@ -227,26 +251,56 @@ class PortalLogoTests(TestCase):
         self.assertEqual(result.status_code, 200, result.content)
         self.assertNotIn(b"zTXt", bytes(PortalLogo.objects.get().png))
 
-    def test_jpeg_normalization_and_reencoded_byte_bound(self):
-        exif = Image.Exif()
-        exif[270] = "sensitive description"
-        jpeg = image_bytes(fmt="JPEG", exif=exif)
-        result = self.upload(jpeg, content_type="image/jpeg")
+    def test_png_only_and_reencoded_byte_bound(self):
+        result = self.upload()
         self.assertEqual(result.status_code, 200, result.content)
         row = PortalLogo.objects.get()
-        self.assertTrue(bytes(row.png).startswith(PNG_SIGNATURE))
-        with Image.open(BytesIO(bytes(row.png))) as clean:
-            self.assertNotIn("exif", clean.info)
-        # A low-quality JPEG can be tiny on upload but decode into a PNG that
-        # exceeds our persistent storage cap; retain the previous good logo.
-        stream = BytesIO()
-        noise = random.Random(1234).randbytes(512 * 512 * 3)
-        with Image.frombytes("RGB", (512, 512), noise) as image:
-            image.save(stream, format="JPEG", quality=45)
-        self.assertLess(len(stream.getvalue()), MAX_LOGO_BYTES)
-        denied = self.upload(stream.getvalue(), content_type="image/jpeg")
+        jpeg = b"\xff\xd8\xffunsupported"
+        self.assertEqual(self.upload(jpeg, content_type="image/jpeg").status_code, 415)
+        self.assertEqual(
+            self.upload(jpeg, content_type="application/octet-stream").status_code, 400
+        )
+        replacement = image_bytes("red")
+        with patch(
+            "apps.customer_portal.logo_images.zlib.compress", return_value=b"x" * MAX_LOGO_BYTES
+        ):
+            denied = self.upload(replacement)
         self.assertEqual(denied.status_code, 400, denied.content)
         self.assertEqual(PortalLogo.objects.get().revision, row.revision)
+
+    def test_png_malformed_and_bounded_streams(self):
+        raw = b"\x00" + b"\x00" * 3
+        valid = image_bytes(size=(1, 1), raw=raw)
+        header_end = 33
+        idat_end = len(valid) - 12
+        for invalid in (
+            image_bytes(size=(1, 1), raw=raw + b"x"),
+            image_bytes(size=(1, 1), raw=raw[:-1]),
+            image_bytes(size=(1, 1), raw=b"\x05" + raw[1:]),
+            image_bytes(size=(1, 1), raw=raw + b"x" * (2 * 1024 * 1024)),
+            image_bytes(size=(1, 1), compressed=zlib.compress(raw) + zlib.compress(raw)),
+            image_bytes(size=(1, 1), compressed=zlib.compress(raw)[:-1]),
+            image_bytes(size=(1, 1), compressed=zlib.compress(raw) + b"junk"),
+            image_bytes(depth=16),
+            image_bytes(interlace=1),
+            valid[:29] + bytes([valid[29] ^ 1]) + valid[30:],
+            valid[:header_end]
+            + png_chunk(b"IDAT", b"")
+            + png_chunk(b"tEXt", b"ok")
+            + valid[header_end:],
+            valid[:header_end] + png_chunk(b"ABCD", b"") + valid[header_end:],
+            valid[:header_end] + png_chunk(b"abcD", b"") + valid[header_end:],
+            valid[:header_end] + png_chunk(b"PLTE", b"rgb") + valid[header_end:],
+            valid[:idat_end] + png_chunk(b"IDAT", b"junk") + valid[idat_end:],
+        ):
+            with self.subTest(size=len(invalid)), self.assertRaises(InvalidLogo):
+                canonical_logo(invalid)
+        raw = b"".join(bytes([f, 0, 0, 0]) for f in range(5))
+        filtered = image_bytes(size=(1, 5), raw=raw)
+        self.assertEqual(canonical_logo(filtered), (filtered, 1, 5))
+        canonical, w, h = canonical_logo(image_bytes(size=(512, 512)))
+        self.assertEqual((w, h), (512, 512))
+        self.assertLessEqual(len(canonical), MAX_LOGO_BYTES)
 
     def test_scope_across_workspaces_and_different_projects_in_same_workspace(self):
         revision = self.upload().data["logo_revision"]

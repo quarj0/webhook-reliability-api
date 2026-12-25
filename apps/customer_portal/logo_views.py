@@ -37,10 +37,6 @@ class PNGLogoParser(RawLogoParser):
     media_type = "image/png"
 
 
-class JPEGLogoParser(RawLogoParser):
-    media_type = "image/jpeg"
-
-
 def require_paid_branding(project):
     if not white_label_available(project):
         raise PermissionDenied(
@@ -81,13 +77,12 @@ class MerchantLogoWriteThrottle(UserRateThrottle):
 
 class MerchantLogoView(MerchantView):
     throttle_classes = [MerchantLogoWriteThrottle]
-    parser_classes = [RawLogoParser, PNGLogoParser, JPEGLogoParser]
+    parser_classes = [RawLogoParser, PNGLogoParser]
 
     @extend_schema(
         request={
             "application/octet-stream": OpenApiTypes.BINARY,
             "image/png": OpenApiTypes.BINARY,
-            "image/jpeg": OpenApiTypes.BINARY,
         },
         responses={200: dict, 400: dict, 403: dict, 413: dict, 415: dict},
     )
