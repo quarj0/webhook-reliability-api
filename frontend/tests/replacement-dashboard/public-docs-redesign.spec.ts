@@ -232,14 +232,21 @@ test("copy buttons stay inside their own code boxes and copy only the selected c
         await expect(button).toHaveAttribute("data-copy-target", id);
         const bounds = await box.evaluate(el => {
           const outer = el.getBoundingClientRect();
-          const pre = el.querySelector("pre")!.getBoundingClientRect();
+          const preElement = el.querySelector("pre")!;
+          const pre = preElement.getBoundingClientRect();
           const icon = el.querySelector("button")!.getBoundingClientRect();
+          const preStyle = getComputedStyle(preElement);
+          const boxStyle = getComputedStyle(el);
+          const buttonStyle = getComputedStyle(el.querySelector("button")!);
           return {
             inside: icon.top >= outer.top && icon.bottom <= outer.bottom && icon.left >= outer.left && icon.right <= outer.right,
             onRight: icon.left >= pre.right,
+            singleSurface: [preStyle.borderTopWidth, preStyle.borderRightWidth, preStyle.borderBottomWidth, preStyle.borderLeftWidth].every(width => width === "0px") &&
+              preStyle.borderRadius === "0px" && preStyle.boxShadow === "none" &&
+              preStyle.backgroundColor === boxStyle.backgroundColor && buttonStyle.backgroundColor === "rgba(0, 0, 0, 0)",
           };
         });
-        expect(bounds).toEqual({ inside: true, onRight: true });
+        expect(bounds).toEqual({ inside: true, onRight: true, singleSurface: true });
         await button.click();
         await expect(button).toHaveAttribute("data-copy-state", "copied");
         expect(await page.evaluate(() => navigator.clipboard.readText())).toBe((await source.textContent())!.trim());
