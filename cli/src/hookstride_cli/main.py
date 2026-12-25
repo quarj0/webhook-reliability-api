@@ -30,6 +30,8 @@ from rich.text import Text
 from . import __version__
 
 VERSION = __version__
+MAX_EVENT_PAYLOAD_BYTES = 256 * 1024
+PUBLIC_PROBE_PATHS = {"/health/", "/ready/", "/status/", "/api/v2/health/"}
 ORIGINS = {
     "dev": "https://api-dev.hookstride.com",
     "production": "https://api.hookstride.com",
@@ -204,6 +206,21 @@ def _request(
     auth_token: str | None = None,
     submission_key: str | None = None,
 ) -> Any:
+    # Route every customer API operation through v2 only. Unversioned
+    # service probes are intentionally public and never carry credentials.
+    if path in PUBLIC_PROBE_PATHS:
+        if authenticate or auth_token is not None or method != "GET":
+            raise CLIError("Service probes must be unauthenticated GET requests.")
+    elif not (
+        authenticate
+        and path.startswith(("/api/v2/", "/control/v2/"))
+        and "//" not in path
+        and all(
+            part and all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in part)
+            for part in path.strip("/").split("/")
+        )
+    ):
+        raise CLIError("Unsupported or non-v2 API route.")
     if method not in {"GET", "POST", "PATCH"}:
         raise CLIError("Unsupported API request method.")
     headers = {"Accept": "application/json"}
@@ -466,10 +483,11 @@ def root(
 
 @app.command("status")
 def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline", help="Also check delivery-worker readiness.")) -> None:
-    """Check API readiness; add --pipeline for delivery-worker readiness."""
+    """Check control readiness and v2 API health; add --pipeline for delivery-worker readiness."""
     session = _session(ctx)
     try:
         paths = {"health": "/health/", "ready": "/ready/"}
+        paths["api_v2"] = "/api/v2/health/"
         if pipeline:
             paths["pipeline"] = "/status/"
         checks = {label: _request(session, path, authenticate=False) for label, path in paths.items()}
@@ -480,6 +498,10 @@ def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline"
             and health.get("status") in {"ok", "healthy"}
             and isinstance(readiness, dict)
             and readiness.get("status") == "ready"
+            and isinstance(checks["api_v2"], dict)
+            and checks["api_v2"].get("status") == "ok"
+            and checks["api_v2"].get("runtime") == "go"
+            and checks["api_v2"].get("api_version") == "v2"
             and (not pipeline or isinstance(checks.get("pipeline"), dict)
                  and checks["pipeline"].get("status") == "operational")
             and (
@@ -944,13 +966,20 @@ def events_send(
     payload: dict[str, Any] = {"message": "Hookstride CLI delivery test", "source": "cli"}
     if payload_file is not None:
         try:
-            if payload_file.stat().st_size > 65536:
-                raise CLIError("Payload file exceeds the 64 KB CLI limit.")
-            value = json.loads(payload_file.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError):
-            raise CLIError("Cannot read payload file as JSON.") from None
-        if not isinstance(value, dict):
-            raise CLIError("Payload file must contain a JSON object.")
+            with payload_file.open("rb") as stream:
+                raw = stream.read(MAX_EVENT_PAYLOAD_BYTES + 1)
+            if len(raw) > MAX_EVENT_PAYLOAD_BYTES:
+                raise CLIError("Payload file exceeds the 256 KiB API limit.")
+            value = json.loads(raw.decode("utf-8"))
+            if not isinstance(value, dict):
+                raise CLIError("Payload file must contain a JSON object.")
+            # Match HTTPX's compact UTF-8 representation and reject non-finite
+            # numeric values / invalid Unicode before making the request.
+            encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            if len(encoded) > MAX_EVENT_PAYLOAD_BYTES:
+                raise CLIError("JSON payload exceeds the 256 KiB API limit.")
+        except (OSError, UnicodeError, ValueError, RecursionError):
+            raise CLIError("Cannot read payload file as valid JSON.") from None
         payload = value
     if idempotency_key is not None and (
         not idempotency_key or len(idempotency_key) > 255

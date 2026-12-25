@@ -612,6 +612,8 @@ def test_console_metrics_options_and_pipeline_status(shell, monkeypatch):
             return {"status": "ok"}
         if path == "/ready/":
             return {"status": "ready"}
+        if path == "/api/v2/health/":
+            return {"status": "ok", "runtime": "go", "api_version": "v2"}
         if path == "/status/":
             return {"status": "operational"}
         return {"events": {}, "queue": {}}

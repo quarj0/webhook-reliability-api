@@ -5,6 +5,7 @@ import json
 import uuid
 
 import httpx
+import pytest
 from typer.testing import CliRunner
 
 from hookstride_cli import main as cli
@@ -304,3 +305,42 @@ def test_bad_creation_uuid_preserves_recovery_hint_without_polling(monkeypatch, 
     assert requests[0][1]["submission_key"] in str(result.exception)
     assert result.stdout == ""
     assert "unverified-response-id" not in str(result.exception)
+
+@pytest.mark.parametrize("size", [64 * 1024 + 1, 256 * 1024])
+def test_v2_event_file_accepts_larger_payloads_within_api_ceiling(monkeypatch, tmp_path, size):
+    setup(monkeypatch, tmp_path)
+    path = tmp_path / "data.json"
+    raw = b'{"data":"' + b"x" * (size - len(b'{"data":""}')) + b'"}'
+    path.write_bytes(raw)
+    assert len(raw) == size
+    calls = []
+    original = httpx.Client
+
+    def handler(request):
+        calls.append(request)
+        assert request.url.path == "/api/v2/events/"
+        assert json.loads(request.content)["payload"] == json.loads(raw)
+        return httpx.Response(201, json={"id": EVENT, "status": "pending"})
+
+    monkeypatch.setattr(cli.httpx, "Client",
+                        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send", DESTINATION,
+                                    "--payload-file", str(path)])
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"data":"' + b"x" * (256 * 1024 + 1) + b'"}',
+    b'{"data":NaN}',
+    b'{"data":Infinity}',
+    b'{"data":"\\ud800"}',
+])
+def test_invalid_or_oversized_v2_payload_never_reaches_transport(monkeypatch, tmp_path, raw):
+    setup(monkeypatch, tmp_path)
+    path = tmp_path / "data.json"
+    path.write_bytes(raw)
+    monkeypatch.setattr(cli.httpx, "Client", lambda **_kw: pytest.fail("Unexpected network request"))
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send", DESTINATION,
+                                    "--payload-file", str(path)])
+    assert result.exit_code != 0

@@ -6,16 +6,16 @@ The CLI connects to production by default. You can check service readiness witho
 
 ## Installation
 
-Requires Python 3.11 or later.
+Requires Python 3.11 or later and Hookstride API v2. This major version uses only the v2 API and Control API; it will not fall back to v1. Use the existing v1 client only with a legacy v1 deployment.
 
 ```bash
-uv tool install hookstride-cli
+uv tool install 'hookstride-cli>=2,<3'
 ```
 
 Alternatively, install with pipx:
 
 ```bash
-pipx install hookstride-cli
+pipx install 'hookstride-cli>=2,<3'
 ```
 
 Check your installation and API connectivity:
@@ -100,7 +100,7 @@ To submit your own JSON object, save it in a file:
 hookstride events send DESTINATION_UUID --type order.paid --payload-file order.json --wait
 ```
 
-Use `--payload-file` for a UTF-8 JSON object up to 64 KiB. The default event type is `webhook.test`; change it with `--type`. Without `--wait`, an accepted event is queued or durably held for credits, not necessarily delivered. A held receipt includes its expiry; replenish credits before that deadline. Expired held events are not delivered or charged. The CLI negotiates the held-event contract and creates a unique idempotency key unless you supply `--idempotency-key`. Retry an uncertain submission with the same key and unchanged data; HTTP 429 is non-acceptance. With `--wait`, a failure or timeout returns a nonzero exit code. A timeout doesn't cancel delivery. If an event ID was returned, inspect it with `events show` before sending again.
+Use `--payload-file` for a UTF-8 JSON object up to 256 KiB. The default event type is `webhook.test`; change it with `--type`. Without `--wait`, an accepted event is queued or durably held for credits, not necessarily delivered. A held receipt includes its expiry; replenish credits before that deadline. Expired held events are not delivered or charged. The CLI negotiates the held-event contract and creates a unique idempotency key unless you supply `--idempotency-key`. Retry an uncertain submission with the same key and unchanged data; HTTP 429 is non-acceptance. With `--wait`, a failure or timeout returns a nonzero exit code. A timeout doesn't cancel delivery. If an event ID was returned, inspect it with `events show` before sending again.
 
 For non-interactive sends, inject `HOOKSTRIDE_PRODUCTION_API_KEY` from your secret manager. For `--env dev`, use `HOOKSTRIDE_DEV_API_KEY` for that environment.
 
@@ -115,7 +115,7 @@ hookstride --json events export --status failed > failed-events.json
 
 - **Stats:** totals for the selected project, including events still pending.
 - **Metrics:** delivery results for a 1-, 7-, or 30-day UTC window, plus the current queue backlog.
-- **Status:** current API readiness; add `--pipeline` to include delivery-worker readiness. This isn't a historical uptime report.
+- **Status:** control-plane readiness and canonical v2 API health; add `--pipeline` to include delivery-worker readiness. An older API version is not reported as online. This isn't a historical uptime report.
 - **Export:** up to 200 matching events and their redacted attempts. Narrow your filters if the export is truncated. Treat exported event data as private.
 
 ## Confirmed actions
@@ -182,7 +182,7 @@ Run `hookstride --help` for all commands or append `--help` to a command for its
 ## Resources
 
 - [Website](https://hookstride.com)
-- [Documentation](https://hookstride.com/docs)
+- [CLI documentation](https://hookstride.com/docs/cli)
 - [Service status](https://status.hookstride.com)
 - [Support](https://hookstride.com/support)
 
