@@ -8,7 +8,8 @@ export interface InspectorAttempt {
   attempt: number;
   timestamp: string;
   status: number;
-  durationMs: number;
+  durationMs: number | string;
+  receiverMs?: number | string;
   note: string;
 }
 
@@ -19,8 +20,13 @@ export interface InspectorEvent {
   destinationName: string;
   idempotencyKey: string;
   headers: Record<string, unknown>;
+  responseHeaders?: Record<string, unknown>;
+  signingProtocol?: string | null;
+  inboundEvidence?: {source_id?:string;source_name?:string;provider?:string;message_id?:string;received_at?:string;route_count?:number}|null;
   payload: unknown;
   payloadIsRaw?: boolean;
+  creditHold?: { state: "held_for_credits" | "expired_for_credits"; expiresAt: string } | null;
+  detailsAvailable?: boolean;
   transport?: "http"|"polling"|null;
   polling?: {position:string;consumer_groups:number;polled_groups:number;acknowledged_groups:number} | null;
   timing?: { dnsMs: number; tcpMs: number; tlsMs: number; receiverMs: number };
@@ -57,6 +63,7 @@ export function EventInspectorDrawer({
 
   if (!selectedEvent) return null;
 
+  const hold = selectedEvent.creditHold;
   const timing = selectedEvent.timing || {
     dnsMs: 0,
     tcpMs: 0,
@@ -90,7 +97,7 @@ export function EventInspectorDrawer({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {selectedEvent.transport !== "polling" && <button
+            {!hold && selectedEvent.transport !== "polling" && <button
               type="button"
               disabled={live && !canLiveReplay?.(selectedEvent.id)}
               onClick={() => onReplay(selectedEvent.id)}
@@ -109,6 +116,10 @@ export function EventInspectorDrawer({
           </div>
         </div>
 
+        {hold && <div className="mx-4 mt-4 p-3 rounded-lg border border-zinc-800 text-xs text-zinc-300 space-y-1">
+          <p>{hold.state === "held_for_credits" ? "Accepted and waiting for credits. No delivery has been attempted." : "Expired without delivery or charge. The payload was removed; the receipt is kept."}</p>
+          <p>{hold.state === "held_for_credits" ? "Expires" : "Expired"}: <time dateTime={hold.expiresAt}>{hold.expiresAt}</time></p>
+        </div>}
         {selectedEvent.transport === "polling" && selectedEvent.polling && (
           <div className="m-4 p-3 rounded-lg border border-zinc-800 text-xs text-zinc-300 space-y-1">
             <p className="font-semibold text-zinc-100">Polling progress</p>
@@ -119,19 +130,27 @@ export function EventInspectorDrawer({
           </div>
         )}
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-          {selectedEvent.transport !== "polling" && <>
+          {live && selectedEvent.inboundEvidence && <div className="space-y-1">
+            <h4 className="font-mono text-[11px] uppercase text-zinc-400">Inbound source and receipt</h4>
+            <p>Source: {selectedEvent.inboundEvidence.source_name ?? selectedEvent.inboundEvidence.source_id ?? "Unavailable"}</p>
+            {selectedEvent.inboundEvidence.provider && <p>Provider: {selectedEvent.inboundEvidence.provider}</p>}
+            {selectedEvent.inboundEvidence.message_id && <p>Receipt: {selectedEvent.inboundEvidence.message_id}</p>}
+            {selectedEvent.inboundEvidence.received_at && <p>Received: {selectedEvent.inboundEvidence.received_at}</p>}
+            {typeof selectedEvent.inboundEvidence.route_count==="number" && <p>Routes: {selectedEvent.inboundEvidence.route_count}</p>}
+          </div>}
+          {!hold && selectedEvent.transport !== "polling" && <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                HMAC Auth
+                {live ? "Outbound signing" : "HMAC Auth"}
               </span>
               <span className="font-mono text-emerald-400 mt-0.5 block">
-                {live ? "—" : "Verified"}
+                {live ? selectedEvent.signingProtocol === "standard_webhooks" ? "Standard Webhooks signed" : selectedEvent.signingProtocol === "hookstride_hmac" ? "HMAC signed" : "Not observed" : "Verified"}
               </span>
             </div>
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                DNS / TCP / TLS
+                {live ? "Client DNS / TCP / TLS" : "DNS / TCP / TLS"}
               </span>
               <span className="font-mono text-zinc-200 mt-0.5 block">
                 {timing.dnsMs}/{timing.tcpMs}/{timing.tlsMs}ms
@@ -172,7 +191,7 @@ export function EventInspectorDrawer({
                     <p className="text-zinc-400 mt-0.5">{att.note}</p>
                   </div>
                   <span className="font-mono text-[11px] text-zinc-500 shrink-0">
-                    {att.timestamp} ({att.durationMs}ms)
+                    {att.timestamp} · {live ? (typeof att.durationMs === "number" ? `Dispatch ${att.durationMs}ms` : typeof att.receiverMs === "number" ? `Receiver ${att.receiverMs}ms` : "Duration unavailable") : `${att.durationMs}ms`}
                   </span>
                 </div>
               ))}
@@ -195,15 +214,22 @@ export function EventInspectorDrawer({
               </button>
             </div>
             <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
-              {JSON.stringify(selectedEvent.headers, null, 2)}
+              {live && !Object.keys(selectedEvent.headers).length ? "Headers were not retained for this attempt." : JSON.stringify(selectedEvent.headers, null, 2)}
             </pre>
           </div>
 
+          {live && <div className="space-y-2">
+            <h4 className="font-mono text-[11px] uppercase text-zinc-400">Receiver HTTP Headers</h4>
+            <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
+              {Object.keys(selectedEvent.responseHeaders ?? {}).length ? JSON.stringify(selectedEvent.responseHeaders, null, 2) : "Safe response headers were not retained for this attempt."}
+            </pre>
+            <p className="text-zinc-500">Signing indicates dispatch, not receiver-side signature verification. Reused connections and proxies may not expose all client timings.</p>
+          </div>}
           </>}
-          <div className="space-y-2">
+          {!hold && <div className="space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="font-mono text-[11px] uppercase text-zinc-400">
-                Event JSON Payload
+                {live ? "Accepted Event JSON Payload" : "Event JSON Payload"}
               </h4>
               <button
                 type="button"
@@ -214,9 +240,9 @@ export function EventInspectorDrawer({
               </button>
             </div>
             <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
-              {payloadText}
+              {live && selectedEvent.detailsAvailable === false ? "Event detail unavailable or loading." : payloadText}
             </pre>
-          </div>
+          </div>}
         </div>
       </div>
     </div>

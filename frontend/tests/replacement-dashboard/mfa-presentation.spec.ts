@@ -28,6 +28,7 @@ test("standalone MFA matches the source presentation and accepts a recovery code
   });
 
   await page.setViewportSize({ width: 1366, height: 768 });
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/mfa?next=" + encodeURIComponent(destination));
   const content = page.locator(".mfa-page");
   await expect(content).toHaveCSS("background-color", "rgb(9, 9, 11)");
@@ -39,6 +40,9 @@ test("standalone MFA matches the source presentation and accepts a recovery code
   await expect(code).toHaveCSS("border-radius", "12px");
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(content).toHaveCSS("background-color", "rgb(247, 246, 244)");
+  await expect(code).toHaveCSS("color", "rgb(23, 37, 50)");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await code.fill("1234abcdef567890");
   await content.getByRole("button", { name: "Verify and continue" }).click();

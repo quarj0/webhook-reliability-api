@@ -1,5 +1,10 @@
 .hs-auth-shell {
   min-height: 100dvh;
+  color-scheme: dark;
+  --hs-auth-field-surface: #09090b;
+  --hs-auth-field-text: #fafafa;
+  --hs-auth-field-border: #27272a;
+  --hs-auth-field-hint: #a1a1aa;
   background:
     radial-gradient(820px 460px at 12% -8%, rgba(255, 139, 101, 0.12), transparent 60%),
     radial-gradient(640px 380px at 92% 8%, rgba(16, 185, 129, 0.1), transparent 55%),
@@ -139,16 +144,22 @@
   color: #a1a1aa;
 }
 
+/* Resolve the input, real text, and hint from one palette for every theme. */
+.hs-auth-shell :is(.hs-auth-input, .hs-auth-digit) {
+  border: 1px solid var(--hs-auth-field-border);
+  background-color: var(--hs-auth-field-surface);
+  color: var(--hs-auth-field-text);
+}
+
 .hs-auth-input {
   width: 100%;
   height: 44px;
   border-radius: 10px;
-  border: 1px solid #27272a;
-  background: #09090b;
   padding: 0 13px;
   font-size: 14px;
-  color: #fafafa;
 }
+
+.hs-auth-shell .hs-auth-input::placeholder { color: var(--hs-auth-field-hint); opacity: 1; }
 
 .hs-auth-input:focus {
   outline: none;
@@ -166,9 +177,6 @@
   width: 100%;
   height: 46px;
   border-radius: 9px;
-  border: 1px solid #27272a;
-  background: #09090b;
-  color: #fafafa;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 16px;
   font-weight: 600;
@@ -212,7 +220,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  color: #71717a;
+  color: #a1a1aa;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   text-transform: uppercase;
@@ -320,7 +328,7 @@
   margin-top: 14px;
   font-size: 11px;
   line-height: 1.5;
-  color: #71717a;
+  color: #a1a1aa;
 }
 
 .hs-auth-legal a {
@@ -333,12 +341,8 @@
   padding-inline: 0;
 }
 .hs-auth-shell .hs-auth-title em { overflow-wrap: anywhere; }
-.hs-auth-shell .hs-auth-submit { background: #b95f44; }
-.hs-auth-shell .hs-auth-submit:hover:not(:disabled) { background: #ca7052; }
-.hs-auth-shell :is(.hs-auth-input, .hs-auth-digit):focus-visible {
-  outline: 3px solid #ffad91;
-  outline-offset: 2px;
-}
+.hs-auth-shell .hs-auth-submit { background: #a34d35; }
+.hs-auth-shell .hs-auth-submit:hover:not(:disabled) { background: #93422d; }
 
 .hs-auth-shell .hs-auth-alert {
   color: #fda4af;
@@ -346,23 +350,20 @@
   margin-top: 8px;
 }
 
-/* The pushed signup preview pairs a fixed dark surface with white fields.
-   Scope this palette so a saved theme cannot restyle signup or affect sign-in. */
-.hs-auth-shell[data-auth-view="signup"] { color-scheme: dark; }
+/* Preserve the source signup form's white fields and density in either mode. */
+.hs-auth-shell[data-auth-view="signup"] {
+  --hs-auth-field-surface: #fff;
+  --hs-auth-field-text: #172532;
+  --hs-auth-field-border: #d7e1e5;
+  --hs-auth-field-hint: #52616a;
+}
 .hs-auth-shell[data-auth-view="signup"] .hs-auth-form {
   display: flex;
   gap: 14px;
 }
 .hs-auth-shell[data-auth-view="signup"] .hs-auth-input {
   color-scheme: light;
-  background: #fff;
-  color: #172532;
-  border: 1px solid #d7e1e5;
   border-radius: 8px;
-}
-.hs-auth-shell[data-auth-view="signup"] .hs-auth-input::placeholder {
-  color: #52616a;
-  opacity: 1;
 }
 .hs-auth-shell[data-auth-view="signup"] .hs-auth-input:focus-visible {
   border-color: #238e83;
@@ -379,3 +380,98 @@
   outline-offset: 2px;
 }
 .hs-auth-shell[data-auth-view="signup"] .hs-auth-legal { color: #8f8f99; }
+
+/* Use browser media directly: no stale local preference or hydration required. */
+@media (prefers-color-scheme: light) {
+  .hs-auth-shell {
+    color-scheme: light;
+    --hs-auth-field-surface: #fff;
+    --hs-auth-field-text: #172532;
+    --hs-auth-field-border: #d6d2cd;
+    --hs-auth-field-hint: #52616a;
+    background:
+      radial-gradient(820px 460px at 12% -8%, rgba(255, 139, 101, 0.12), transparent 60%),
+      radial-gradient(640px 380px at 92% 8%, rgba(16, 185, 129, 0.08), transparent 55%),
+      #f7f6f4;
+    color: #172532;
+  }
+
+  .hs-auth-shell .hs-auth-kicker {
+    border-color: rgba(169, 78, 53, 0.32);
+    background: rgba(169, 78, 53, 0.08);
+    color: #8e3e29;
+  }
+
+  .hs-auth-shell .hs-auth-brand,
+  .hs-auth-shell .hs-auth-title,
+  .hs-auth-shell .hs-auth-panel h2 {
+    color: #172532;
+  }
+
+  .hs-auth-shell .hs-auth-copy,
+  .hs-auth-shell .hs-auth-label,
+  .hs-auth-shell .hs-auth-sub {
+    color: #52616a;
+  }
+
+  .hs-auth-shell .hs-auth-pills span {
+    border-color: #e2ded9;
+    background: rgba(255, 255, 255, 0.72);
+    color: #46545c;
+  }
+
+  .hs-auth-shell .hs-auth-panel {
+    border-color: #e1ddd8;
+    background: #fff;
+    box-shadow: 0 24px 60px rgba(42, 36, 31, 0.12);
+  }
+
+  .hs-auth-shell .hs-auth-divider { color: #52616a; }
+
+  .hs-auth-shell .hs-auth-divider::before,
+  .hs-auth-shell .hs-auth-divider::after {
+    background: #e1ddd8;
+  }
+
+  .hs-auth-shell .hs-auth-oauth {
+    border-color: #e1ddd8;
+    background: #f8f7f5;
+    color: #25343d;
+  }
+
+  .hs-auth-shell .hs-auth-oauth:hover {
+    border-color: #cbc4bd;
+    background: #f0eeeb;
+  }
+
+  .hs-auth-shell .hs-auth-saml-box {
+    border-color: #e1ddd8;
+    background: #f8f7f5;
+  }
+
+  .hs-auth-shell .hs-auth-meta {
+    border-color: #e1ddd8;
+    color: #52616a;
+  }
+
+  .hs-auth-shell .hs-auth-meta a,
+  .hs-auth-shell .hs-auth-linkbtn {
+    color: #a94e35;
+  }
+
+  .hs-auth-shell .hs-auth-meta a:hover,
+  .hs-auth-shell .hs-auth-linkbtn:hover {
+    color: #873b27;
+  }
+
+  .hs-auth-shell .hs-auth-legal {
+    color: #52616a;
+  }
+
+  .hs-auth-shell .hs-auth-legal a {
+    color: #52616a;
+  }
+
+  .hs-auth-shell .hs-auth-title em { color: #a94e35; }
+  .hs-auth-shell .hs-auth-alert { color: #a52f37; }
+}

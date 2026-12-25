@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { consumeSupportHandoff, SUPPORT_HANDOFF_DRAFT_EVENT } from "@/lib/support-handoff";
 import { ArrowUpRight, CheckCircle2 } from "lucide-react";
 
 const topics = [
@@ -24,6 +25,26 @@ export function SupportContactForm({
   );
   const [busy, setBusy] = useState(false);
   const [messageLength, setMessageLength] = useState(0);
+  const messageInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    // Only client navigation can carry a draft. Keep it editable, do not
+    // overwrite typed content, and never use URL/query or browser storage.
+    let cancelled = false;
+    const applyDraft = () => {
+      if (cancelled || !messageInput.current) return;
+      const draft = consumeSupportHandoff(initialTopic);
+      if (draft && !messageInput.current.value) {
+        messageInput.current.value = draft;
+        setMessageLength(draft.length);
+      }
+    };
+    queueMicrotask(applyDraft);
+    window.addEventListener(SUPPORT_HANDOFF_DRAFT_EVENT, applyDraft);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(SUPPORT_HANDOFF_DRAFT_EVENT, applyDraft);
+    };
+  }, [initialTopic]);
   const [result, setResult] = useState<{ kind: "error" | "success"; message: string } | null>(null);
 
   async function send(event: FormEvent<HTMLFormElement>) {
@@ -101,7 +122,7 @@ export function SupportContactForm({
         )}
         <div className="space-y-1.5">
           <label htmlFor="support-message" className="block font-mono text-xs text-zinc-300">Message</label>
-          <textarea id="support-message" name="message" required minLength={15} maxLength={4000} rows={6} onChange={(event) => setMessageLength(event.target.value.length)} placeholder="Describe the issue, include a project name or event ID if helpful." className="w-full rounded-xl border border-zinc-800 bg-[#09090b] p-3.5 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none" />
+          <textarea ref={messageInput} id="support-message" name="message" required minLength={15} maxLength={4000} rows={6} onChange={(event) => setMessageLength(event.target.value.length)} placeholder="Describe the issue, include a project name or event ID if helpful." className="w-full rounded-xl border border-zinc-800 bg-[#09090b] p-3.5 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none" />
         </div>
         <div hidden aria-hidden="true">
           <label>Leave this empty <input type="text" name="website" tabIndex={-1} autoComplete="off" /></label>

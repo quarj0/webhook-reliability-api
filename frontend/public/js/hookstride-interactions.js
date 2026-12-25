@@ -10,6 +10,12 @@
   const KEY = "webhook-docs-theme";
   const THEME_EVENT = "hookstride-theme-change";
 
+  const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+
+  function followsSystemTheme() {
+    return Boolean(document.querySelector(".public-shell, .docs-redesign, .hs-auth-shell, .mfa-page, .hs-invite-page"));
+  }
+
   function getSavedTheme() {
     return "dark";
   }
@@ -91,8 +97,11 @@
     const target = event.target instanceof Element ? event.target : null;
     if (!target || target.closest(".docs-redesign")) return;
 
+    const mobileLink = target.closest(".public-mobile-nav nav a");
+    if (mobileLink) mobileLink.closest("details")?.removeAttribute("open");
+
     const themeButton = target.closest("[data-hs-theme-toggle]");
-    if (themeButton) {
+    if (themeButton && !followsSystemTheme()) {
       event.preventDefault();
       event.stopImmediatePropagation();
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -256,6 +265,11 @@
   }, true);
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
+      const mobileMenu = document.querySelector(".public-mobile-nav[open]");
+      if (mobileMenu && mobileMenu.contains(document.activeElement)) {
+        mobileMenu.removeAttribute("open");
+        mobileMenu.querySelector("summary")?.focus();
+      }
       closeDocsMenu();
       closeWorkspaceMenu();
       const search = document.getElementById("endpoint-search");
@@ -282,16 +296,18 @@
     closeDocsMenu();
   });
   window.addEventListener("storage", event => {
-    if (event.key === KEY) setTheme(getSavedTheme(), false);
+    if (event.key === KEY) applyPageTheme();
   });
-  // Restore Django's preference and keep new pages in sync on client navigation.
+  systemTheme.addEventListener("change", () => {
+    if (followsSystemTheme()) applyPageTheme();
+  });
+  // Public and auth pages follow the OS; preserve private console preference
+  // when crossing between rendered shells on client navigation.
   function initialize() {
-    setTheme(getSavedTheme(), false);
+    applyPageTheme();
     openDetailsFromHash();
     if (document.body) {
-      new MutationObserver(() => {
-        setTheme(getSavedTheme(), false);
-      }).observe(document.body, { childList: true, subtree: true });
+      new MutationObserver(applyPageTheme).observe(document.body, { childList: true, subtree: true });
     }
   }
   if (document.readyState === "loading") {

@@ -42,12 +42,12 @@ export async function POST(
     return NextResponse.json({ detail: "Invalid key fields." }, { status: 400 });
   const expectedScopes = "scopes" in body ? requestedEventScopes(body.scopes) : null;
   if ("scopes" in body && !expectedScopes)
-    return NextResponse.json({ detail: "Choose valid event permissions." }, { status: 400 });
+    return NextResponse.json({ detail: "Choose valid project permissions." }, { status: 400 });
   try {
     if (expectedScopes) {
       const catalog = await djangoFetch("/control/v2/projects/" + projectId + "/api-keys/scopes/", {}, token);
       if (!catalog.ok || !allowedEventScopes(expectedScopes, await readResponse(catalog)))
-        return NextResponse.json({ detail: "Selected event permissions are unavailable." }, { status: 409 });
+        return NextResponse.json({ detail: "Selected project permissions are unavailable." }, { status: 409 });
     }
     const response = await djangoFetch(
       "/control/v2/projects/" + projectId + "/api-keys/",

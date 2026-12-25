@@ -209,8 +209,8 @@ export default function HookstrideHomePage() {
 
           {/* Interactive Code Switcher */}
           <div className="overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#111113] shadow-2xl lg:col-span-6">
-            <div className="flex items-center justify-between border-b border-zinc-800/90 bg-[#0c0c0e] px-3 py-2">
-              <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center justify-between border-b border-zinc-800/90 bg-[#0c0c0e] px-3 py-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
                 {(
                   [
                     { id: "curl", label: "cURL" },
@@ -253,7 +253,7 @@ export default function HookstrideHomePage() {
                 )}
               </button>
             </div>
-            <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-300">
+            <pre className="max-w-full overflow-x-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-300">
               <code>{CODE_SNIPPETS[activeTab]}</code>
             </pre>
           </div>

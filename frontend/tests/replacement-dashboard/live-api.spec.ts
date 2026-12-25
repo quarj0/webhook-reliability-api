@@ -79,7 +79,7 @@ test('account TOTP is authoritative and visually consistent in Production and Te
 
 test('signed-in Testing signs out the real browser session from the toolbar', async ({ page, context }) => {
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
-  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[],projects:[],capabilities:{}}}));
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:[],projects:[],capabilities:{}}}));
   const requests: string[] = [];
   let fail = true;
   await page.route('**/api/auth/logout', route => {
@@ -121,7 +121,7 @@ test('signed-in dashboard uses real inventory without writing Production data to
     }
     if (url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{
-      user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},
+      user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},
       capabilities:{create:true,deletion:true},
       memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner',can_create_project:true}],
       projects:deleted?[]:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}],
@@ -130,7 +130,7 @@ test('signed-in dashboard uses real inventory without writing Production data to
   await page.route('**/api/dashboard/testing**', route => {
     const query=new URL(route.request().url()).searchParams;
     return query.get('section')==='workspaces'
-      ? route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[],capabilities:{}}})
+      ? route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[],capabilities:{}}})
       : route.fulfill({status:503,json:{detail:'Testing unavailable.'}});
   });
   await page.route('**/api/dashboard/account?*', route => route.fulfill({status:503,json:{detail:'Account unavailable.'}}));
@@ -171,7 +171,7 @@ test('authenticated reload keeps Production or Testing without leaking sandbox d
   await page.route('**/api/dashboard/live**', route => {
     if (new URL(route.request().url()).searchParams.has('section')) return route.fulfill({json:{}});
     return route.fulfill({json:{
-      user:{id:12,email:'fixture@example.invalid'},
+      user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},
       memberships:[{account_id:workspaceId,account_name:'Live Workspace',role:'owner'}],
       projects:[{id:projectId,account_id:workspaceId,account_name:'Live Workspace',name:'Live Reload Project',slug:'live-reload-project',environment:'production',role:'owner',is_active:true}],
     }});
@@ -221,7 +221,7 @@ test('live standard key lifecycle uses backend responses and never stores the se
     }
     if(url.searchParams.get('section')==='security') return route.fulfill({json:{keys,canManage:true,create:true,catalog:{scopes:[{id:'events:write',description:'Send events',available:false}]}}});
     if(url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
@@ -304,7 +304,7 @@ test('live destination controls persist only accepted backend changes and displa
     }
     if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true,standardWebhooks:true}}});
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
   await page.goto('/dashboard');
   await page.getByRole('button',{name:'Add Destination',exact:true}).click();
@@ -403,7 +403,7 @@ test('original API key action layout does not introduce Production-only edit or 
     }
     if(url.searchParams.get('section')==='security')return route.fulfill({json:{keys,canManage:true,create:true,edit:true,remove:true,catalog:{scopes:[]}}});
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
@@ -432,7 +432,7 @@ test('source rename keeps the original dialog and only submits the supported dis
     if(url.searchParams.get('section')==='sources')return route.fulfill({json:{sources:[{id:sourceId,name,provider:'shopify',routing:'rules',is_active:true}],routes:[],capabilities:{renameSource:true}}});
     if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team'}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/Inbound Sources/}).click();
@@ -457,7 +457,11 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
  const sourceId='66666666-6666-6666-6666-666666666666',destinationId='77777777-7777-7777-7777-777777777777';
  const eventId='88888888-8888-8888-8888-888888888888';
- const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:1,created_at:'2026-12-16T12:00:00Z'};
+ const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:2,idempotency_key:'idem-fixture',last_http_status:200,last_receiver_response_ms:230.5,payload_preview:'{"token":"[REDACTED]","type":"fixture.payment"}',created_at:'2026-12-16T12:00:00Z'};
+ const heldId='99999999-9999-4999-8999-999999999999',expiredId='99999999-9999-4999-8999-999999999998';
+ const expiry='2026-12-17T12:00:00Z';
+ const held={id:heldId,event_type:event.event_type,endpoint:destinationId,destination_name:event.destination_name,origin:event.origin,created_at:event.created_at,delivered_at:null,status:'held_for_credits',transport:'http',attempt_count:0,credit_hold_expires_at:expiry};
+ const expired={...held,id:expiredId,status:'expired_for_credits',transport:'polling'};
  const writes:unknown[]=[];
  await page.route('**/api/dashboard/live**',async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -465,11 +469,19 @@ test('Production uses the original dashboard layout with live reads and no mock 
   const section=url.searchParams.get('section');
   if(section==='sources')return route.fulfill({json:{sources:[{id:sourceId,name:'Live source',provider:'shopify',routing:'rules',is_active:true,ingest_url:'https://api.example.invalid/ingest/v2/'+sourceId+'/'}],routes:[{id:'route-fixture',source:sourceId,endpoint:destinationId,event_pattern:'*',is_active:true}],destinations:[],destinationPage:1,hasNext:false,hasPrevious:false}});
   if(section==='destinations')return route.fulfill({json:{results:[{id:destinationId,name:'Live receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_enabled:false}],count:1,hasNext:false,capabilities:{}}});
-  if(section==='logs')return route.fulfill({json:{results:[event],count:1,hasNext:false}});
-  if(section==='event-detail')return route.fulfill({json:{event,endpoint_url:'https://receiver.example.invalid',payload_json:'{"id":9007199254740993,"token":"[REDACTED]"}',attempts:[{attempt_number:1,status_code:200,duration_ms:42,created_at:'2026-12-16T12:00:00Z',request_headers:{}}]}});
+  if(section==='logs'){
+   const status=url.searchParams.get('status');
+   const rows=[event,held,expired].filter(item=>!status||item.status===status);
+   return route.fulfill({json:{results:rows,count:rows.length,hasNext:false}});
+  }
+  if(section==='event-detail'&&url.searchParams.get('event')!==eventId){
+   const receipt=url.searchParams.get('event')===heldId?held:expired;
+   return route.fulfill({json:{event:receipt,attempts:[],payload_json:null}});
+  }
+  if(section==='event-detail')return route.fulfill({json:{event,endpoint_url:'https://receiver.example.invalid',payload_json:'{"id":9007199254740993,"token":"[REDACTED]"}',attempts:[{attempt_number:2,status_code:200,duration_ms:null,receiver_response_ms:230.5,created_at:'2026-12-16T12:00:10Z',request_headers:{'Content-Type':'application/json'}},{attempt_number:1,status_code:503,duration_ms:null,receiver_response_ms:17,created_at:'2026-12-16T12:00:00Z',request_headers:{}}]}});
   if(section==='overview')return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_used:3,event_quota:250000}},metrics:{events:{total:17,terminal_success_rate:100}}}});
   if(section==='security')return route.fulfill({json:{keys:[],canManage:false,create:false}});
-  return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
  });
  await page.goto('/dashboard');
  const nav=page.locator('nav');
@@ -484,9 +496,41 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await expect(page.getByRole('heading',{name:'Routing Rule Preview'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Add Connection',exact:true})).toBeDisabled();
  await nav.getByRole('button',{name:/Delivery Inspector/}).click();
+ await expect(page.getByText(/230.5ms/)).toBeVisible();
+ await expect(page.getByText('{"token":"[REDACTED]","type":"fixture.payment"}',{exact:true})).toBeVisible();
+ const queryRequest=page.waitForRequest(req=>new URL(req.url()).searchParams.get('q')==='200');
+ await page.getByRole('button',{name:'200',exact:true}).click();
+ await queryRequest;
+ const exactRequest=page.waitForRequest(req=>{const u=new URL(req.url());return u.searchParams.get('http_status')==='200'&&!u.searchParams.has('q')});
+ await page.getByRole('button',{name:'Search scope'}).click();
+ await page.getByRole('option',{name:'Scope: Exact HTTP Status'}).click();
+ await exactRequest;
+ await expect(page.getByText(eventId,{exact:true})).toBeVisible();
  await page.getByText(eventId,{exact:true}).click();
+ await expect(page.getByText('idem-fixture',{exact:true})).toBeVisible();
+ await expect(page.getByText(/Receiver 230.5ms/)).toBeVisible();
  await expect(page.getByText('{"id":9007199254740993,"token":"[REDACTED]"}',{exact:true})).toBeVisible();
  await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Clear',exact:true}).click();
+ for(const [id,caption,label,backendStatus,other] of [[heldId,'Accepted and waiting for credits. No delivery has been attempted.','Held for credits','held_for_credits',expiredId],[expiredId,'Expired without delivery or charge. The payload was removed; the receipt is kept.','Expired awaiting credits','expired_for_credits',heldId]]){
+  const statusRequest=page.waitForRequest(req=>{const u=new URL(req.url());return u.searchParams.get('section')==='logs'&&u.searchParams.get('project')===projectId&&u.searchParams.get('status')===backendStatus});
+  await page.getByRole('button',{name:'Delivery status'}).click();
+  await page.getByRole('option',{name:label,exact:true}).click();
+  await statusRequest;
+  const row=page.getByRole('row').filter({hasText:id});
+  await expect(row).toBeVisible();
+  await expect(page.getByRole('row').filter({hasText:other})).toHaveCount(0);
+  await expect(page.getByRole('row').filter({hasText:eventId})).toHaveCount(0);
+  await expect(row.getByText('Not attempted',{exact:true})).toBeVisible();
+  await expect(row.getByRole('button',{name:'Replay',exact:true})).toHaveCount(0);
+  await expect(row.getByText(id===heldId?'Payload not shown while held':'Payload removed',{exact:true})).toBeVisible();
+  await row.click();
+  await expect(page.getByText(caption,{exact:true})).toBeVisible();
+  await expect(page.locator('time').filter({hasText:expiry})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Copy Payload',exact:true})).toHaveCount(0);
+  await page.keyboard.press('Escape');
+ }
  await nav.getByRole('button',{name:/DLQ & Auto-Replay/}).click();
  await expect(page.getByText('No failed or retrying events in the loaded history.',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Configure Policies',exact:true}).click();
@@ -525,7 +569,8 @@ test('authenticated account controls use scoped backend data in both environment
   const current = '55555555-5555-5555-5555-555555555555';
   const other = '66666666-6666-6666-6666-666666666666';
   const extra = '77777777-7777-7777-7777-777777777777';
-  let user = { id:12, email:'fixture@example.invalid', first_name:'Fixture', last_name:'User',
+  const publicIdentity = '70ab5928-40d4-4d30-8f20-9f75851fc912';
+  let user = { id:publicIdentity, public_id:publicIdentity, email:'fixture@example.invalid', first_name:'Fixture', last_name:'User',
     date_joined:'2026-08-14T12:15:00Z', authentication_method:'google' };
   let revoked = false;
   let failRevoke = true;
@@ -538,8 +583,14 @@ test('authenticated account controls use scoped backend data in both environment
   });
   const session = (id: string, isCurrent: boolean) => ({
     id, current:isCurrent, device:isCurrent?'Current browser':id === other?'Other browser':null,
-    ip:null, metadata_source:null, last_active:null,
+    ip:isCurrent?'1.1.1.1':null, metadata_source:isCurrent?'frontend_edge':null, last_active:null,
     created_at:'2026-12-16T00:00:00Z', expires_at:'2026-12-18T00:00:00Z',
+  });
+  await page.route('**/api/dashboard/testing**', route => {
+    const query = new URL(route.request().url()).searchParams;
+    return route.fulfill({json:query.get("section")==="workspaces"
+      ? {user,memberships:[],projects:[],capabilities:{}}
+      : {projects:[],limit:1}});
   });
   await page.route('**/api/dashboard/account**', route => {
     const req = route.request();
@@ -571,6 +622,9 @@ test('authenticated account controls use scoped backend data in both environment
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/^Account Settings/}).click();
   await expect(page.getByRole('heading',{name:'Active Login Sessions (2+)'})).toBeVisible();
+  await expect(page.getByText(publicIdentity,{exact:true})).toBeVisible();
+  await expect(page.getByText('IP: 1.1.1.1',{exact:false})).toBeVisible();
+  await expect(page.getByText('IP: Not recorded',{exact:false}).first()).toBeVisible();
   await expect(page.getByText('Google OAuth',{exact:true})).toBeVisible();
   await expect(page.getByText('2026-08-14',{exact:true})).toBeVisible();
   await expect(page.getByText('Current browser')).toBeVisible();
@@ -630,7 +684,7 @@ test('workspace owners save the live name before the sidebar updates',async({pag
   const writes: unknown[]=[];
   await page.route('**/api/dashboard/live**',route=>{
     if(new URL(route.request().url()).searchParams.has('section'))return route.fulfill({status:503,json:{}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:workspaceId,account_name:name,role}],projects:[]}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:workspaceId,account_name:name,role}],projects:[]}});
   });
   await page.route('**/api/workspaces/'+workspaceId,route=>{
     expect(route.request().method()).toBe('PATCH');
@@ -693,7 +747,7 @@ test('the existing workspace team table and invite form use the live roster',asy
   let reads=0;
   const writes: unknown[]=[];
   const id='33333333-3333-4333-8333-333333333333';
-  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},
     memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role}],projects:[],capabilities:{}}}));
   await page.route('**/api/control/workspaces/'+workspaceId+'/team',route=>{
     const request=route.request();
@@ -759,7 +813,7 @@ test('Production source setup uses only authenticated project capabilities', asy
     switch (new URL(request.url()).searchParams.get('section')) {
       case 'sources': return route.fulfill({json:{sources:writes.length ? [{id:source,name:'Fixture Checkout source',provider:'checkout',is_active:true,ingest_url:'https://ingress.example.test/ingest/v2/'+source+'/'}] : [],routes:[],capabilities:{createSource:true},nativeSetupProviders:nativeSetup}});
       case 'destinations': return route.fulfill({json:{results:[{id:destination,name:'Fixture active receiver',is_active:true}]}});
-      case null: return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[],capabilities:{},projects:[
+      case null: return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:[],capabilities:{},projects:[
         {id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'developer',is_active:true},
       ]}});
       default: return route.fulfill({json:{results:[]}});
@@ -807,7 +861,7 @@ test('Custom HMAC requires the live Go capability and exposes a generated secret
     switch (new URL(req.url()).searchParams.get('section')) {
       case 'sources': return route.fulfill({json:{sources:writes.length ? [{id:source,name:'Custom fixture',provider:'custom',is_active:true,ingest_url:url}]:[],routes:[],capabilities:{createSource:true},nativeSetupProviders:[],customSetupAvailable:enabled}});
       case 'destinations': return route.fulfill({json:{results:[{id:destination,name:'Fixture active receiver',is_active:true}]}});
-      case null: return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[],capabilities:{},projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'developer',is_active:true}]}});
+      case null: return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:[],capabilities:{},projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'developer',is_active:true}]}});
       default: return route.fulfill({json:{results:[]}});
     }
   });
@@ -1061,11 +1115,11 @@ test('live scoped event keys advertise only available permissions and send the e
       keys,canManage:true,create:true,catalog:{version:1,scoped_issuance_available:true,scopes:[
         {id:'events:write',description:'Send events',available:true},
         {id:'events:read',description:'Read events',available:true},
-        {id:'events:replay',description:'Replay',available:true}, // unsupported, must remain disabled
+        {id:'events:replay',description:'Replay',available:false}, // backend does not advertise it
       ]},
     }});
     if(url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
@@ -1081,6 +1135,48 @@ test('live scoped event keys advertise only available permissions and send the e
   await page.getByRole('button',{name:'Generate Secret Key'}).click();
   await expect(page.getByTestId('one-time-api-key')).toHaveText(secret);
   expect(writes).toEqual([{key_action:'create',project_id:projectId,name:'Event-only',expires_days:90,scopes:['events:read','events:write']}]);
+  await expect(page.getByRole('button',{name:'Rotate',exact:true})).toBeEnabled();
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
+});
+
+test('live project key catalog v2 selects all thirteen advertised permissions', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const keyId='77777777-7777-7777-7777-777777777777';
+  const secret='whrks_'+'a'.repeat(16)+'_'+'b'.repeat(43);
+  const writes: unknown[]=[];
+  const allScopes=['alerts:read','alerts:write','destinations:read','destinations:write',
+    'events:read','events:replay','events:write','metrics:read','routes:read','routes:write',
+    'sources:read','sources:write','usage:read'];
+  let keys: Record<string,unknown>[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON(); writes.push(body);
+      keys=[{id:keyId,name:body.name,masked_key:'whrks_…1234',scopes:body.scopes,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
+      return route.fulfill({status:201,json:{id:keyId,key:secret}});
+    }
+    if(url.searchParams.get('section')==='security') return route.fulfill({json:{
+      keys,canManage:true,create:true,catalog:{version:2,scoped_issuance_available:true,scopes:[
+        ...allScopes.map(id=>({id,description:id,available:true})),
+        {id:'secrets:rotate',description:'Unknown staged grant',available:true},
+      ]},
+    }});
+    if(url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
+  await page.getByRole('button',{name:'Create API Key',exact:true}).click();
+  await page.getByLabel('Key Name').fill('Full explicit project scopes');
+  await expect(page.getByRole('button',{name:'Generate Secret Key'})).toBeDisabled();
+  await page.getByRole('button',{name:/Permissions \(Scopes\) Select permissions/}).click();
+  await expect(page.getByRole('checkbox',{name:/secrets:rotate/})).toBeDisabled();
+  for(const scope of allScopes) await page.getByRole('checkbox',{name:new RegExp(scope)}).check();
+  await expect(page.getByRole('checkbox',{name:/Full project access/})).not.toBeChecked();
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  await page.getByRole('button',{name:'Generate Secret Key'}).click();
+  await expect(page.getByTestId('one-time-api-key')).toHaveText(secret);
+  expect(writes).toEqual([{key_action:'create',project_id:projectId,name:'Full explicit project scopes',expires_days:90,scopes:allScopes}]);
   await expect(page.getByRole('button',{name:'Rotate',exact:true})).toBeEnabled();
   expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
 });
@@ -1104,7 +1200,7 @@ test('delivery throughput uses all four exact ranges with real stacked outcomes'
         buckets:Array.from({length:size},(_,i)=>({start:new Date(start+i*seconds*1000).toISOString(),delivered:i+1,retried:i+10,failed:i+20}))}});
     }
     if(section)return route.fulfill({json:{usage:{allowance:{effective_plan:'team'}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
   await page.goto('/dashboard');
   const card=page.getByRole('heading',{name:'Delivery Throughput & Retry Outcomes'}).locator('../..').locator('..');
@@ -1157,7 +1253,7 @@ test('signed-in Testing saves projects and simulations via scoped APIs without t
     if (testingMode) productionReadsWhileTesting++;
     if (new URL(route.request().url()).searchParams.has('section')) return route.fulfill({json:{}});
     return route.fulfill({json:{
-      user:{id:12,email:'fixture@example.invalid'},
+      user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},
       capabilities:{},
       memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],
       projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',
@@ -1168,7 +1264,7 @@ test('signed-in Testing saves projects and simulations via scoped APIs without t
     const request = route.request();
     if (request.method() === 'GET') {
       const query = new URL(request.url()).searchParams;
-      if(query.get('section')==='workspaces') return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[],capabilities:{}}});
+      if(query.get('section')==='workspaces') return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[],capabilities:{}}});
       expect(query.get('workspace')).toBe(workspaceId);
       if (query.get('section') === 'simulations') {
         expect(query.get('project')).toBe(testingId);
@@ -1243,7 +1339,7 @@ test('signed-in Test mode restores only a verified Testing selection and ignores
   });
   await context.route('**/api/dashboard/testing**',route=>{
     const query=new URL(route.request().url()).searchParams;
-    if(query.get('section')==='workspaces')return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Real QA Workspace',role:'owner'}],projects:[],capabilities:{}}});
+    if(query.get('section')==='workspaces')return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Real QA Workspace',role:'owner'}],projects:[],capabilities:{}}});
     expect(query.get('workspace')).toBe(workspaceId);
     if(unavailable)return route.fulfill({status:503,json:{detail:'Unavailable'}});
     if(query.get('section')==='simulations')return route.fulfill({json:{results:[],next_after:null}});
@@ -1288,7 +1384,7 @@ test('uncertain Testing simulation retries the same request after reload',async(
       // would represent a second simulation instead of a safe retry.
       return attempts.length===1?route.fulfill({status:503,json:{detail:'Uncertain'}}):route.fulfill({status:200,json:receipt});
     }
-    if(q.get('section')==='workspaces')return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Real QA Workspace',role:'owner'}],projects:[],capabilities:{}}});
+    if(q.get('section')==='workspaces')return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Real QA Workspace',role:'owner'}],projects:[],capabilities:{}}});
     if(q.get('section')==='simulations')return route.fulfill({json:{results:attempts.length?[receipt]:[],next_after:null}});
     return route.fulfill({json:{projects:[{id:testingId,name:'Testing',account_id:workspaceId,environment:'testing',role:'owner',is_active:true,updated_at:'2026-12-21T00:00:00Z'}],limit:5}});
   });
@@ -1390,11 +1486,11 @@ test('Workspace & Team uses scoped writes for role change, removal, and invitati
   let member=true;
   let reject=true;
   const writes: unknown[]=[];
-  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},
     memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:actor}],projects:[],capabilities:{}}}));
   await page.route('**/api/dashboard/testing**',route=>{
     const query=new URL(route.request().url()).searchParams;
-    return route.fulfill({json:query.get('section')==='workspaces'?{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:actor}],projects:[],capabilities:{}}:{projects:[],limit:1}});
+    return route.fulfill({json:query.get('section')==='workspaces'?{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:actor}],projects:[],capabilities:{}}:{projects:[],limit:1}});
   });
   await page.route('**/api/control/workspaces/**', route => {
     const req=route.request();
@@ -1481,7 +1577,7 @@ test('Workspace lifecycle requires exact name and preserves backend settlement d
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   let owner=true;
   const writes: unknown[]=[];
-  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:owner?[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}]:[],projects:[],capabilities:{}}}));
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:owner?[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}]:[],projects:[],capabilities:{}}}));
   await page.route('**/api/control/workspaces/'+workspaceId+'/team',route=>route.fulfill({json:{id:workspaceId, role:'owner',canInvite:false,members:[],invitations:[]}}));
   await page.route('**/api/workspaces/'+workspaceId,route=>{
     writes.push(route.request().postDataJSON());
@@ -1522,7 +1618,7 @@ test('owner transfer uses exact recipient and fresh MFA; resend confirms replace
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const root='/api/control/workspaces/'+workspaceId, member='55555555-5555-4555-8555-555555555555', initial='66666666-6666-4666-8666-666666666666', renewed='77777777-7777-4777-8777-777777777777';
   let invitation=initial;const writes:unknown[]=[];
-  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[],capabilities:{}}}));
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[],capabilities:{}}}));
   await page.route('**/api/control/workspaces/**',route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
     if(path===root+'/team')return route.fulfill({json:{id:workspaceId,role:'owner',canInvite:true,members:[{id:member,email:'recipient@example.invalid',role:'viewer'}],invitations:[{id:invitation,email:'pending@example.invalid',role:'viewer'}]}});

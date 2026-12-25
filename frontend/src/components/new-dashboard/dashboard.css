@@ -131,3 +131,34 @@
 @media (pointer: coarse) {
   .hs-dashboard .hs-compact-option { min-height: 2.25rem; }
 }
+/* Native shell styling for the retained production billing and alert controls. */
+.hookstride-production-billing { display:grid; gap:.75rem; font-size:.8125rem; line-height:1.5; }
+.hookstride-production-billing .workspace-panels,
+.hookstride-production-billing .workspace-card { display:grid; min-width:0; gap:.75rem; }
+.hookstride-production-billing .workspace-card {
+  border:1px solid #27272a; border-radius:.75rem; background:#111113; padding:1rem;
+}
+.hookstride-production-billing [hidden] { display:none !important; }
+.hookstride-production-billing .workspace-actions,
+.hookstride-production-billing .workspace-card-head {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem;
+}
+.hookstride-production-billing h2,
+.hookstride-production-billing h3 { font-weight:600; }
+.hookstride-production-billing button,
+.hookstride-production-billing select,
+.hookstride-production-billing input:not([type=checkbox]):not([type=radio]) {
+  border:1px solid #3f3f46; border-radius:.5rem; padding:.35rem .65rem; background:#18181b;
+}
+.hookstride-production-billing button:not(:disabled):hover,
+.hookstride-production-billing button[aria-pressed=true] { border-color:#818cf8; }
+.hookstride-production-billing button:disabled { opacity:.55; cursor:not-allowed; }
+.hookstride-production-billing :is(button,a,input,select):focus-visible { outline:2px solid #a5b4fc; outline-offset:2px; }
+.hookstride-production-billing a { color:#a5b4fc; text-underline-offset:.2em; text-decoration:underline; }
+.hookstride-production-billing .workspace-scroll { max-width:100%; overflow:auto; }
+.hookstride-production-billing .workspace-table { width:100%; border-collapse:collapse; text-align:left; }
+.hookstride-production-billing .workspace-table :is(td,th) { padding:.5rem; border-bottom:1px solid #27272a; }
+.hookstride-production-billing .workspace-muted { color:#a1a1aa; }
+.hookstride-production-billing :is(.billing-plan-row,.plan-feature-list,.workspace-plan) { display:grid; min-width:0; gap:.5rem; padding:.3rem 0; }
+.hookstride-production-billing :is(code,p,dd) { overflow-wrap:anywhere; }
+

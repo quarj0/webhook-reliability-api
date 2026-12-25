@@ -1,0 +1,2 @@
+/* Keep the original dark dashboard heading color under the newer public system theme. */
+.hs-dashboard[data-dashboard-preview] { --ink: #f4f4f5; }

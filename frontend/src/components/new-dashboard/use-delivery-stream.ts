@@ -7,10 +7,10 @@ export type DeliveryStreamStatus = "paused" | "connecting" | "live" | "reconnect
 // EventSource is only an invalidation transport; the caller always reads the
 // scoped, ordinary delivery-history API. No event bodies or IDs enter SSE.
 export function useDeliveryStream(enabled: boolean, projectId: string,
-  refresh: (signal: AbortSignal) => Promise<unknown>): DeliveryStreamStatus {
+  refresh: (signal: AbortSignal) => Promise<unknown>, onDenied?: () => void): DeliveryStreamStatus {
   const [status,setStatus]=useState<DeliveryStreamStatus>("paused");
-  const callback=useRef(refresh);
-  useEffect(()=>{callback.current=refresh;},[refresh]);
+  const callback=useRef({refresh,onDenied});
+  useEffect(()=>{callback.current={refresh,onDenied};},[refresh,onDenied]);
   useEffect(()=>{
     if(!enabled || !projectId){setStatus("paused");return;}
     const scope=new AbortController();
@@ -25,7 +25,7 @@ export function useDeliveryStream(enabled: boolean, projectId: string,
       try{
         do {
           pending=false;
-          try {await callback.current(scope.signal);if(active()&&source)setStatus("live");}
+          try {await callback.current.refresh(scope.signal);if(active()&&source)setStatus("live");}
           catch{if(active()&&source)setStatus("stale");}
         } while(active()&&pending);
       } finally {busy=false;}
@@ -48,7 +48,7 @@ export function useDeliveryStream(enabled: boolean, projectId: string,
       current.addEventListener("invalidate",()=>{if(valid())void refreshSnapshot();});
       current.addEventListener("rotate",()=>{if(valid())reconnect(true);});
       current.addEventListener("unavailable",()=>{if(valid())reconnect();});
-      current.addEventListener("denied",()=>{if(valid()){close();scope.abort();setStatus("denied");}});
+      current.addEventListener("denied",()=>{if(valid()){close();scope.abort();callback.current.onDenied?.();setStatus("denied");}});
       current.onerror=()=>{if(valid())reconnect();};
     }
     if(typeof EventSource==="undefined"){setStatus("unavailable");return;}

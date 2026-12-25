@@ -1,6 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
+import { readBillingReturn } from '@/lib/dashboard-billing-return';
 import { pageTitles } from './dashboard-navigation';
 
 type Environment = 'Production' | 'Testing';
@@ -33,6 +34,14 @@ function setLocation(key: 'mode' | 'section', value: string) {
   window.dispatchEvent(new Event(locationChange));
 }
 
+function clearBillingReturn() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('billing_project');
+  url.searchParams.delete('reference');
+  window.history.replaceState(null, '', url);
+  window.dispatchEvent(new Event(locationChange));
+}
+
 export function useDashboardLocation(initialEnvironment: Environment) {
   const search = useSyncExternalStore(subscribe, getSearch, getServerSearch);
   const params = new URLSearchParams(search ?? '');
@@ -40,6 +49,8 @@ export function useDashboardLocation(initialEnvironment: Environment) {
   const section = params.get('section');
   return {
     ready: search !== null,
+    billingReturn: readBillingReturn(params),
+    clearBillingReturn,
     activeEnvironment: mode === 'production' ? 'Production' : mode === 'testing' ? 'Testing' : initialEnvironment,
     activeNav: isSection(section) ? section : 'overview',
     setActiveEnvironment: (environment: Environment) => {

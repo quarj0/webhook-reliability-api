@@ -1,0 +1,167 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Send } from "lucide-react";
+import { matchedStudioReceipt, TEST_STUDIO_WORKFLOW, validStudioDraft } from "@/lib/dashboard-test-studio";
+
+type Target = { id: string; name: string; status: string; transport: string | null; signingProtocol?: string | null };
+type Attempt = { id: string; draft: string };
+const validKey = /^whrks?_[a-f0-9]{16}_[A-Za-z0-9_-]{43}$/;
+const uid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const control = "w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-zinc-200 disabled:opacity-60";
+const primary = "w-full rounded-lg bg-indigo-600 py-2.5 font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50";
+const unconfirmed = "The test may have been accepted. Re-enter your key and retry the same event, or check Delivery Inspector first.";
+
+export function LiveTestStudio({
+  project, identity, role, phase, targets, available, canAdd, onAdd, onSources, onAccepted, onInspect,
+}: {
+  project: string; identity: string; role: string; phase: "loading" | "ready" | "unavailable";
+  targets: Target[]; available: boolean; canAdd: boolean; onAdd: () => void; onSources: () => void;
+  onAccepted: () => void; onInspect: (eventId?: string) => void;
+}) {
+  const [picked, setPicked] = useState("");
+  const [eventType, setEventType] = useState("webhook.test");
+  const [payload, setPayload] = useState('{\n  "test": true,\n  "source": "hookstride_test_studio"\n}');
+  const [busy, setBusy] = useState(false);
+  const [eventId, setEventId] = useState("");
+  const [error, setError] = useState("");
+  const [canReset, setCanReset] = useState(false);
+  const inFlight = useRef<AbortController | null>(null);
+  useEffect(() => () => inFlight.current?.abort(), []);
+  const storageKey = "hookstride:production-test-studio:v1:" + identity + ":" + project;
+  const eligible = targets.filter(target => target.status === "Active" && target.transport === "http");
+  const chosen = eligible.find(target => target.id === picked);
+  const canManage = ["owner", "admin", "developer"].includes(role);
+  const canSend = canManage && available && phase === "ready" && Boolean(chosen) && Boolean(identity);
+  const signing = chosen?.signingProtocol === "standard_webhooks" ? "Standard Webhooks signature" : "Hookstride HMAC signature";
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canSend || !chosen || inFlight.current || eventId) return;
+    const input = event.currentTarget.elements.namedItem("delivery_key") as HTMLInputElement;
+    const key = input.value.trim();
+    input.value = "";
+    const kind = eventType.trim();
+    if (!validKey.test(key)) { setError("Enter an active project API key with Events: Write access."); return; }
+    if (!validStudioDraft(kind, payload)) { setError("Enter an event type (1–160 printable characters) and valid JSON up to 256 KiB."); return; }
+
+    const controller = new AbortController();
+    inFlight.current = controller;
+    setBusy(true);
+    setError("");
+    setCanReset(false);
+    let started = false;
+    let prior: Attempt | undefined;
+    try {
+      // Persist only opaque retry metadata. Never store the API key or full JSON.
+      const data = new TextEncoder().encode(JSON.stringify([chosen.id, kind, payload]));
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+      const draft = Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
+      if (controller.signal.aborted) return;
+      const saved = sessionStorage.getItem(storageKey);
+      if (saved) {
+        const decoded = JSON.parse(saved) as Attempt;
+        if (!uid.test(decoded.id) || !/^[a-f0-9]{64}$/.test(decoded.draft)) throw Error("Invalid retry record");
+        if (decoded.draft !== draft) {
+          setError("An earlier request has an unconfirmed result. Restore the same destination, event type and payload to retry it.");
+          setCanReset(true);
+          return;
+        }
+        prior = decoded;
+      }
+      const requestId = prior?.id ?? crypto.randomUUID();
+      sessionStorage.setItem(storageKey, JSON.stringify({ id: requestId, draft }));
+      started = true;
+      const response = await fetch(`/api/projects/${project}/destinations/${chosen.id}/go-test`, {
+        method: "POST", cache: "no-store", credentials: "same-origin",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+        headers: { "Content-Type": "application/json", "X-Hookstride-Delivery-Key": key },
+        body: JSON.stringify({ request_id: requestId, workflow: TEST_STUDIO_WORKFLOW, event_type: kind, payload_json: payload }),
+      });
+      const result = await response.json().catch(() => null);
+      if (controller.signal.aborted) return;
+      const received = response.status === 202 && matchedStudioReceipt(result, project, chosen.id, requestId);
+      if (received) {
+        sessionStorage.removeItem(storageKey);
+        setEventId(received);
+        onAccepted();
+      } else if (response.status < 500 && response.status !== 202) {
+        if (!prior) sessionStorage.removeItem(storageKey);
+        setError(typeof result?.detail === "string" ? result.detail : "The test was not accepted.");
+        setCanReset(Boolean(prior));
+      } else {
+        setError(unconfirmed);
+        setCanReset(true);
+      }
+    } catch {
+      if (controller.signal.aborted) return;
+      setError(started ? unconfirmed : "Test retry information could not be saved in this browser. Nothing was sent.");
+      setCanReset(started);
+    } finally {
+      inFlight.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  return <form className="grid grid-cols-1 gap-6 text-xs lg:grid-cols-3" onSubmit={submit}>
+    <fieldset className="min-w-0 space-y-4 rounded-xl border border-zinc-800/90 bg-[#111113] p-5" disabled={busy}>
+      <h2 className="text-sm font-semibold text-zinc-100">Delivery Parameters</h2>
+      {phase === "loading" ? <p role="status" className="text-zinc-400">Loading eligible destinations…</p>
+        : phase === "unavailable" ? <p role="status" className="text-zinc-400">Destination inventory could not be verified. Reload this page to retry.</p>
+        : eligible.length ? <label className="block space-y-1 text-zinc-400">Target Destination
+          <select aria-label="Target Destination" value={chosen?.id ?? ""} onChange={e => setPicked(e.target.value)} className={control}>
+            <option value="">Choose an active receiver</option>
+            {eligible.map(target => <option key={target.id} value={target.id}>{target.name}</option>)}
+          </select>
+          {picked && !chosen && <span className="block text-amber-300">The selected receiver is no longer active. Choose another receiver.</span>}
+        </label> : <div className="rounded-lg border border-dashed border-zinc-800 p-3 text-zinc-300">
+          No active HTTP destinations. Paused destinations and Polling Streams do not receive a Studio test.
+          {canAdd && <button type="button" className="ml-2 text-indigo-300 underline" onClick={onAdd}>Add destination</button>}
+        </div>}
+
+      <div className="space-y-1 text-zinc-400">
+        <span>Originating Source</span>
+        <p className="rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-zinc-200">Direct API</p>
+        <p>Studio sends directly to this receiver. To test an inbound provider or routing, send a request from its <button type="button" onClick={onSources} className="text-indigo-300 underline">source setup</button>.</p>
+      </div>
+      <label className="block space-y-1 text-zinc-400">Event Type
+        <input aria-label="Event Type" value={eventType} onChange={e => setEventType(e.target.value)} maxLength={160} required className={control} />
+      </label>
+      {canSend && !eventId && <label className="block space-y-1 text-zinc-400">Project delivery API key
+        <input name="delivery_key" type="password" autoComplete="off" spellCheck={false} maxLength={66} required className={control} />
+        <span>Use an active key for this project with Events: Write. A real test uses one event from your allowance.</span>
+      </label>}
+      {phase === "ready" && !canManage && <p className="text-zinc-400">Your project role can view destinations but cannot dispatch a test.</p>}
+      {phase === "ready" && canManage && available && !identity && <p className="text-zinc-400">Your verified account identifier is not available yet. Destinations can be viewed, but dispatch is disabled until the account refreshes.</p>}
+      {phase === "ready" && canManage && !available && <p className="text-zinc-400">Production test dispatch is not available from this project’s current delivery runtime.</p>}
+      {error && <p role="alert" className="text-rose-300">{error}</p>}
+      {canReset && <div className="flex flex-wrap gap-3">
+        <button type="button" className="text-indigo-300 underline" onClick={() => onInspect()}>Open Delivery Inspector</button>
+        <button type="button" className="text-zinc-300 underline" onClick={() => {
+          try {
+            sessionStorage.removeItem(storageKey);
+            setCanReset(false);
+            setError("A new submission will be a separate event.");
+          } catch { setError("This browser did not clear the previous request."); }
+        }}>Clear retry after checking</button>
+      </div>}
+      {eventId ? <div role="status" className="space-y-2 text-zinc-300">
+        <p>Signed test accepted for delivery. This is not a receiver confirmation.</p>
+        <p>Event ID: <code className="break-all text-indigo-300">{eventId}</code></p>
+        <button type="button" className="text-indigo-300 underline" onClick={() => onInspect(eventId)}>Inspect event</button>
+        <button type="button" className="ml-3 text-zinc-300 underline" onClick={() => setEventId("")}>Send another</button>
+      </div> : <button type="submit" disabled={!canSend} className={primary}>
+        <span className="flex items-center justify-center gap-1.5"><Send className="h-3.5 w-3.5" aria-hidden="true" />
+          {busy ? "Sending…" : "Dispatch Signed Test Event"}</span>
+      </button>}
+    </fieldset>
+    <label className="flex min-w-0 flex-col space-y-2 rounded-xl border border-zinc-800/90 bg-[#111113] p-5 lg:col-span-2">
+      <span className="flex flex-wrap justify-between gap-2 font-mono text-[11px] uppercase text-zinc-400">
+        JSON Event Payload {chosen && <span className="text-emerald-400">{signing}</span>}
+      </span>
+      <textarea aria-label="JSON Event Payload" rows={14} value={payload} disabled={busy} spellCheck={false}
+        maxLength={256 * 1024} onChange={e => setPayload(e.target.value)}
+        className="w-full flex-1 rounded-lg border border-zinc-800 bg-[#09090b] p-3.5 font-mono text-emerald-300 focus:outline-none focus:border-indigo-500/60" />
+    </label>
+  </form>;
+}
