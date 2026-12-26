@@ -50,14 +50,15 @@ class GoReplayQuota(APIException):
     default_detail = "The project allowance is exhausted or rate limited."
 
 
-def locked_replay_project(request, project_id):
+def locked_replay_project(request, project_id, *, require_go=True):
     project, member = get_project_membership(request.user, project_id)
     require_role(member, AccountMembership.Role.DEVELOPER)
     lock_workspace(project.account_id, require_active=True)
     project = get_object_or_404(
         Project.objects.select_for_update().select_related("account"),
         pk=project_id, account_id=project.account_id, is_active=True, account__is_active=True,
-        environment=Project.Environment.PRODUCTION, django_admission_epoch__isnull=False,
+        environment=Project.Environment.PRODUCTION,
+        **({"django_admission_epoch__isnull": False} if require_go else {}),
     )
     member = get_object_or_404(
         AccountMembership.objects.select_for_update(),
