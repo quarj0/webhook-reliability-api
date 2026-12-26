@@ -1,0 +1,85 @@
+name: Fresh launch legacy aggregate inventory rehearsal
+on:
+  push:
+    branches: [review/fresh-production-obligation-inventory]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/fresh-production-obligation-inventory'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: fixture_bootstrap
+          POSTGRES_PASSWORD: synthetic-only-bootstrap
+          POSTGRES_DB: r2_legacy_inventory_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U fixture_bootstrap -d r2_legacy_inventory_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      DJANGO_SETTINGS_MODULE: config.settings
+      HOOKSTRIDE_API_DEV: '0'
+      FRESH_LEGACY_SYNTHETIC: '1'
+      WEBHOOK_SIGNING_KEYS: '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
+      WEBHOOK_SIGNING_ACTIVE_KEY_ID: k1
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv sync --frozen --all-groups
+      - name: Hermetic aggregate-only tests
+        run: PYTHONPATH=scripts/ops uv run --frozen pytest -q scripts/ops/test_fresh_legacy_obligation_inventory.py
+      - name: Disposable TLS PostgreSQL and private Redis fixture
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+          REDIS_PORT: ${{ job.services.redis.ports[6379] }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$FIXTURE_PORT" =~ ^[0-9]+$ && "$REDIS_PORT" =~ ^[0-9]+$ && "$FIXTURE_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          test "$(docker exec "$FIXTURE_CONTAINER" psql -U fixture_bootstrap -d r2_legacy_inventory_fixture -At -c 'SHOW server_version_num')" = 180007
+          openssl req -new -x509 -days 1 -nodes -subj /CN=127.0.0.1 -keyout "$RUNNER_TEMP/server.key" -out "$RUNNER_TEMP/server.crt" >/dev/null 2>&1
+          docker cp "$RUNNER_TEMP/server.key" "$FIXTURE_CONTAINER:/tmp/hookstride-fixture.key"
+          docker cp "$RUNNER_TEMP/server.crt" "$FIXTURE_CONTAINER:/tmp/hookstride-fixture.crt"
+          docker exec "$FIXTURE_CONTAINER" sh -ec 'chown postgres:postgres /tmp/hookstride-fixture.key /tmp/hookstride-fixture.crt; chmod 600 /tmp/hookstride-fixture.key'
+          docker exec -i "$FIXTURE_CONTAINER" psql -U fixture_bootstrap -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE fixture LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'synthetic-only-inventory';
+          ALTER DATABASE r2_legacy_inventory_fixture OWNER TO fixture;
+          ALTER SYSTEM SET ssl_cert_file = '/tmp/hookstride-fixture.crt';
+          ALTER SYSTEM SET ssl_key_file = '/tmp/hookstride-fixture.key';
+          ALTER SYSTEM SET ssl = 'on';
+          SELECT pg_reload_conf();
+          SQL
+          for _ in $(seq 1 20); do
+            if test "$(docker exec "$FIXTURE_CONTAINER" psql -U fixture_bootstrap -d postgres -At -c 'SHOW ssl')" = on; then break; fi
+            sleep 1
+          done
+          test "$(docker exec "$FIXTURE_CONTAINER" psql -U fixture_bootstrap -d postgres -At -c 'SHOW ssl')" = on
+          export DATABASE_URL="postgresql://fixture:synthetic-only-inventory@127.0.0.1:$FIXTURE_PORT/r2_legacy_inventory_fixture?sslmode=require"
+          export CELERY_BROKER_URL="redis://127.0.0.1:$REDIS_PORT/0"
+          legacy=4552257e5bde3a27531fddf874589ad0f4b36532
+          git cat-file -e "$legacy^{commit}"
+          mkdir "$RUNNER_TEMP/legacy"
+          git archive "$legacy" apps config manage.py | tar -x -C "$RUNNER_TEMP/legacy"
+          cd "$RUNNER_TEMP/legacy"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -B manage.py migrate --noinput
+          PYTHONPATH=. "$GITHUB_WORKSPACE/.venv/bin/python" -B "$GITHUB_WORKSPACE/scripts/ci/fresh_legacy_inventory_rehearsal.py"
