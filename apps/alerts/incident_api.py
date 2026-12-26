@@ -3,15 +3,22 @@
 This is configuration and state only. Observation ingestion and notification
 dispatch are not part of this API.
 """
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import (
+    AuthenticationFailed,
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
 from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.security.saml_scope import _validated_saml_scope
 from apps.webhooks.models import Endpoint, Project
 
 from .incident_rules import KIND_MAX, RULE_FIELDS, authority_stamp, locked_scope, valid_rule
@@ -30,6 +37,41 @@ def reply(data, status=200):
     # Honest separation: a configured rule is not a running external alert.
     return Response({**data, "dispatch_state": "configuration_only"}, status=status,
                     headers={"Cache-Control": "private, no-store"})
+
+
+def _authorize_locked_mutation(request, project):
+    """Check the exact calling credential while current scope locks are held."""
+    try:
+        with transaction.atomic():
+            token = ControlToken.objects.select_for_update(
+                no_key=True, nowait=True,
+            ).filter(pk=getattr(request.auth, "pk", None), user_id=request.user.pk).first()
+            if token is None:
+                raise AuthenticationFailed("Invalid or expired control-plane token.")
+            # Keep the normal authenticator decision current until commit.
+            UserMFA.objects.select_for_update(no_key=True, nowait=True).filter(
+                user_id=request.user.pk,
+            ).first()
+            if token.login_method == ControlToken.LoginMethod.SAML:
+                member = AccountMembership.objects.filter(
+                    account_id=project.account_id, user_id=request.user.pk,
+                    is_active=True, role=AccountMembership.Role.OWNER,
+                ).first()
+                if member is None:
+                    raise PermissionDenied("Incident rule scope unavailable.")
+                # Lock the precise trust proof and joined revision rows, as
+                # in other scoped SAML mutations. Contention is fail-closed.
+                _validated_saml_scope(
+                    token, lock=True, account_id=project.account_id, membership_id=member.pk,
+                )
+            result = ControlPlaneTokenAuthentication().authenticate(request)
+            if (
+                result is None or result[0].pk != request.user.pk
+                or result[1].pk != token.pk
+            ):
+                raise AuthenticationFailed("Invalid or expired control-plane token.")
+    except DatabaseError:
+        raise AuthenticationFailed("Invalid or expired control-plane token.") from None
 
 
 class _ProjectIncidentAlertScope(ControlPlaneAuthenticatedView):
@@ -98,6 +140,9 @@ class ProjectIncidentAlertRuleView(_ProjectIncidentAlertScope):
         rule = IncidentAlertRule.objects.select_for_update().filter(
             project=project, destination=destination, kind=kind,
         ).first()
+        # Scope/recipient/rule locks may have waited since initial auth. Recheck
+        # expiry, revocation, MFA and SAML trust immediately before any write.
+        _authorize_locked_mutation(request, project)
         expected = request.data["expected_revision"]
         if expected != (rule.revision if rule else 0):
             return reply({"detail": "Rule changed. Reload before saving.",

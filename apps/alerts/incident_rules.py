@@ -5,12 +5,13 @@ evaluator. No HTTP route accepts measurement data or creates occurrences.
 """
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 from uuid import UUID
 
-from django.db import transaction
+from django.contrib.auth import get_user_model
+from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from apps.controlplane.models import AccountMembership
 from apps.webhooks.models import Account, Endpoint, Project
@@ -53,7 +54,7 @@ def valid_rule(kind, values):
 
 
 def locked_scope(project_id, destination_id, owner_id):
-    """Call inside a transaction; lock account -> project -> destination -> member."""
+    """Lock exact scope, then serialize the recipient identity with email changes."""
     account_id = Project.objects.filter(pk=project_id).values_list("account_id", flat=True).first()
     if account_id is None:
         return None
@@ -72,6 +73,18 @@ def locked_scope(project_id, destination_id, owner_id):
     ).first()
     if destination is None:
         return None
+    # Account erasure, session revocation and email confirmation take the
+    # user lock first. Never wait for that row in inverted order; a busy
+    # identity is not authority to evaluate or mutate incident state.
+    try:
+        with transaction.atomic():
+            owner = get_user_model().objects.select_for_update(
+                no_key=True, nowait=True,
+            ).filter(pk=owner_id, is_active=True).first()
+    except DatabaseError:
+        return None
+    if owner is None:
+        return None
     membership = AccountMembership.objects.select_for_update(no_key=True).filter(
         account=account, user_id=owner_id, is_active=True, role=AccountMembership.Role.OWNER,
     ).first()
@@ -81,6 +94,7 @@ def locked_scope(project_id, destination_id, owner_id):
 
 
 def authority_stamp(project, owner_id):
+    """Caller holds locked_scope, including the current recipient's user row."""
     # Rule opt-in is separate from the existing verified notification preference.
     # An owner/channel/opt-in change invalidates consecutive observations.
     failure = FailureAlertPreference.objects.select_for_update(of=("self",)).select_related(
@@ -88,6 +102,7 @@ def authority_stamp(project, owner_id):
     ).filter(project=project, enabled=True, owner_id=owner_id).first()
     if failure is not None and owner_is_verified(failure):
         stamp = ("failure", str(failure.pk), failure.updated_at.isoformat())
+        owner = failure.owner
     else:
         recovery = RecoveryAlertPreference.objects.select_for_update(of=("self",)).select_related(
             "owner", "project__account",
@@ -95,6 +110,7 @@ def authority_stamp(project, owner_id):
         if recovery is None or not available(project) or not owner_is_verified(recovery):
             return None
         stamp = ("recovery", str(recovery.pk), recovery.enabled_at.isoformat())
+        owner = recovery.owner
     valid = eligible_channels(project)
     choice = channel_defaults(project.pk, owner_id)
     kind = choice.get("channel_kind", "email")
@@ -116,8 +132,17 @@ def authority_stamp(project, owner_id):
         channels = ()
     if not channels:
         return None
-    # No credentials, destination URL, email or user-controlled labels are hashed.
-    return sha256(repr((stamp, channels)).encode("ascii")).hexdigest()
+    # The verified email-change transaction locks this same owner row and
+    # rotates the unusable password generation (including A -> B -> A).
+    # Bind authority without storing the recipient, password or auth hash;
+    # a domain-separated keyed digest cannot be used to guess addresses.
+    recipient_generation = (
+        str(owner.pk), owner.email.strip(), owner.get_session_auth_hash(),
+    )
+    return salted_hmac(
+        "hookstride.incident-authority.v2", repr((stamp, channels, recipient_generation)),
+        algorithm="sha256",
+    ).hexdigest()
 
 
 @dataclass(frozen=True)

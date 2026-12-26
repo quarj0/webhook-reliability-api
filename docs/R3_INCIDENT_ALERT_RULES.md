@@ -13,7 +13,12 @@ Only current verified workspace owners managing the exact Production HTTP
 destination can configure a rule. Existing project access, active verified
 alert recipient and plan-eligible configured channel checks determine whether
 the owner may enable a preference; a disabled/paused preference can always be
-cleared by an authorized owner. No customer workspace allowlist or service
+cleared by an authorized owner. Rule PUT revalidates the exact calling
+credential, expiry/revocation, current MFA policy and bound SAML trust after
+acquiring the mutation's scope/rule locks. The recipient user lock serializes
+with verified email change and session revocation; incompatible lock order
+is handled by denying the stale/busy mutation or observation, not waiting
+with inverted locks. No customer workspace allowlist or service
 feature toggle is used. HTTP receipt and queue semantics do not represent
 polling-stream acknowledgments.
 
@@ -41,7 +46,12 @@ rejects stale, foreign, overlapping or repeated windows; resets a streak on
 absent windows or insufficient samples; and only opens/closes after the
 customer's consecutive high/low observations. A low sample cannot close an
 incident. Changes to rule, recipient, opt-in, or channel revision cannot
-produce a false recovery or reuse historical evidence. Occurrence rows are
+produce a false recovery or reuse historical evidence. The authority stamp
+is a domain-separated keyed digest incorporating the current verified
+recipient and its existing password/session-auth generation. The verified
+email confirmation rotates that generation even if the previous address is
+later restored. The owner identity is locked during evaluation; no address,
+password or auth hash is persisted in incident evidence. Occurrence rows are
 idempotent by exact rule, revision, generation and phase. They are not an
 outbox, delivery receipt, charge, or paid notification. Each occurrence retains the exact opaque owner/preference/channel-authority stamp so future dispatch cannot use a replacement channel. Additive tables use uniform Django ORM CASCADE and a narrow PostgreSQL migration that verifies and replaces only their exact foreign-key actions with database CASCADE. Old-image owner/destination/project erasure therefore remains compatible; no existing project or endpoint relationship is changed. Before any future
 dispatch the existing verified recipient, channel revision, entitlement,
