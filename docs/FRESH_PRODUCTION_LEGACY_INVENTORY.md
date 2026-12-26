@@ -22,7 +22,9 @@ to `docker exec -i -w /app <exact-container-id> python -B -` with arguments
 database URL, cookie, token, signing key, customer row or Redis task.
 
 The script opens a bounded PostgreSQL repeatable-read READ ONLY transaction,
-requires TLS and exact expected DB, reports aggregate counts and hashes of
+requires TLS and exact expected DB, schema-qualified physical tables and
+`row_security=off` (PostgreSQL errors if policy would filter, never grants
+BYPASSRLS), reports aggregate counts and hashes of
 actual database/server identity plus database OID, and current role
 CREATEDB/CREATEROLE/superuser/bypass-RLS and preexisting Go role count.
 It reports no actual provider quota or price. Existing unexpected new Go,

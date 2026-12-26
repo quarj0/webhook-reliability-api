@@ -56,10 +56,7 @@ def test_broker_aggregate_only(kind):
     assert evidence["broker_obligations_clear"] is (kind == "none")
     assert evidence["authorizes_cutover"] is False
     assert evidence["writer_drain"].startswith("requires-independent")
-    assert (
-        b"unknown" not in str(result).encode()
-        or "unknown_list_hash_or_zset_keys" in result
-    )
+    assert b"unknown" not in str(result).encode() or "unknown_list_hash_or_zset_keys" in result
 
 
 def test_broker_refuses_unknown_transport_or_unbounded_scan():
@@ -76,10 +73,7 @@ def test_positive_obligations_and_internal_account_are_not_confused():
     for field in preflight.OBLIGATION_COUNTS:
         counts = dict.fromkeys(preflight.COUNTS, 0)
         counts[field] = 1
-        assert (
-            preflight.report(counts, {}, {}, broker)["database_obligations_clear"]
-            is False
-        )
+        assert preflight.report(counts, {}, {}, broker)["database_obligations_clear"] is False
     counts = dict.fromkeys(preflight.COUNTS, 0)
     counts["active_accounts"] = 1
     result = preflight.report(counts, {}, {}, broker)
@@ -112,6 +106,8 @@ class Cursor:
             return self.expected, "on"
         if "rolcreatedb" in self.command:
             return False, False, False, False
+        if "c.relname=ANY" in self.command:
+            return (len(preflight.REQUIRED_RELATIONS),)
         if "oid::bigint" in self.command:
             return (123,)
         return (0,)
@@ -129,18 +125,11 @@ def test_db_inventory_requires_readonly_correct_tls_pin(bad):
         ),
     )
     if bad == "none":
-        counts, pin, roles = preflight.inventory_db(
-            db, lambda **_: nullcontext(), "legacy"
-        )
+        counts, pin, roles = preflight.inventory_db(db, lambda **_: nullcontext(), "legacy")
         assert len(counts) == len(preflight.COUNTS) and pin["database_oid"] == 123
-        assert (
-            not roles["can_create_roles"]
-            and not roles["provider_slot_or_cost_verified"]
-        )
+        assert not roles["can_create_roles"] and not roles["provider_slot_or_cost_verified"]
     else:
         with pytest.raises(ValueError):
             preflight.inventory_db(db, lambda **_: nullcontext(), "legacy")
-        assert len(cursor.calls) == 5
-    assert (
-        cursor.calls[0] == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
-    )
+        assert len(cursor.calls) == 6
+    assert cursor.calls[0] == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"

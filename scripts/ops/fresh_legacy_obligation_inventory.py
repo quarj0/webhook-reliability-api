@@ -20,49 +20,64 @@ GO_ROLES = (
 )
 # Exact deployed 4552257 models. Unknown/new statuses fail conservatively.
 COUNTS = {
-    "active_accounts": "SELECT count(*) FROM webhooks_account WHERE is_active",
-    "active_nonstaff_users": """SELECT count(*) FROM auth_user
+    "inactive_accounts": "SELECT count(*) FROM public.webhooks_account WHERE NOT is_active",
+    "historical_users": "SELECT count(*) FROM public.auth_user",
+    "inactive_users": "SELECT count(*) FROM public.auth_user WHERE NOT is_active",
+    "active_accounts": "SELECT count(*) FROM public.webhooks_account WHERE is_active",
+    "active_nonstaff_users": """SELECT count(*) FROM public.auth_user
         WHERE is_active AND NOT (is_staff OR is_superuser)""",
-    "active_memberships": "SELECT count(*) FROM controlplane_accountmembership WHERE is_active",
-    "active_projects": "SELECT count(*) FROM webhooks_project WHERE is_active",
-    "active_api_keys": """SELECT count(*) FROM webhooks_apikey
+    "inactive_memberships": """SELECT count(*) FROM public.controlplane_accountmembership
+        WHERE NOT is_active""",
+    "active_memberships": """SELECT count(*) FROM public.controlplane_accountmembership
+        WHERE is_active""",
+    "active_projects": "SELECT count(*) FROM public.webhooks_project WHERE is_active",
+    "active_api_keys": """SELECT count(*) FROM public.webhooks_apikey
         WHERE is_active AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())""",
-    "active_sources": "SELECT count(*) FROM ingress_incomingsource WHERE is_active",
-    "active_destinations": "SELECT count(*) FROM webhooks_endpoint WHERE is_active",
-    "historical_events": "SELECT count(*) FROM webhooks_event",
-    "funded_pending_events": "SELECT count(*) FROM webhooks_event WHERE status='pending'",
-    "inflight_events": "SELECT count(*) FROM webhooks_event WHERE status='delivering'",
-    "event_leases_or_pending_wakeups": """SELECT count(*) FROM webhooks_event
+    "active_sources": "SELECT count(*) FROM public.ingress_incomingsource WHERE is_active",
+    "active_destinations": "SELECT count(*) FROM public.webhooks_endpoint WHERE is_active",
+    "historical_events": "SELECT count(*) FROM public.webhooks_event",
+    "funded_pending_events": "SELECT count(*) FROM public.webhooks_event WHERE status='pending'",
+    "inflight_events": "SELECT count(*) FROM public.webhooks_event WHERE status='delivering'",
+    "event_leases_or_pending_wakeups": """SELECT count(*) FROM public.webhooks_event
         WHERE delivery_lease_id IS NOT NULL OR delivery_lease_until IS NOT NULL
         OR delivery_publish_after IS NOT NULL OR (
             status NOT IN ('delivered','failed') AND next_attempt_at IS NOT NULL)""",
-    "held_or_unknown_event_states": """SELECT count(*) FROM webhooks_event
+    "held_or_unknown_event_states": """SELECT count(*) FROM public.webhooks_event
         WHERE status NOT IN ('pending','delivering','delivered','failed')""",
-    "historical_inbound_receipts": "SELECT count(*) FROM ingress_incomingreceipt",
-    "active_forwarding_sessions": """SELECT count(*) FROM ingress_localforwardingsession
+    "historical_inbound_receipts": "SELECT count(*) FROM public.ingress_incomingreceipt",
+    "active_forwarding_sessions": """SELECT count(*) FROM public.ingress_localforwardingsession
         WHERE revoked_at IS NULL AND expires_at > now()""",
-    "unacknowledged_active_forwarding": """SELECT count(*) FROM ingress_localforwardingdelivery d
-        JOIN ingress_localforwardingsession s ON d.session_id=s.id
+    "unacknowledged_active_forwarding": """SELECT count(*)
+        FROM public.ingress_localforwardingdelivery d
+        JOIN public.ingress_localforwardingsession s ON d.session_id=s.id
         WHERE d.acknowledged_at IS NULL AND s.revoked_at IS NULL AND s.expires_at > now()""",
-    "active_nonfree_subscriptions": """SELECT count(*) FROM controlplane_projectsubscription
+    "historical_subscriptions": "SELECT count(*) FROM public.controlplane_projectsubscription",
+    "inactive_subscriptions": """SELECT count(*) FROM public.controlplane_projectsubscription
+        WHERE status IN ('cancelled','inactive')""",
+    "historical_subscription_events": "SELECT count(*) FROM public.controlplane_subscriptionevent",
+    "historical_charge_rows": "SELECT count(*) FROM public.controlplane_billingrecord",
+    "refunded_charge_rows": """SELECT count(*) FROM public.controlplane_billingrecord
+        WHERE status='refunded'""",
+    "historical_refund_rows": "SELECT count(*) FROM public.controlplane_billingrefund",
+    "active_nonfree_subscriptions": """SELECT count(*) FROM public.controlplane_projectsubscription
         WHERE plan_code <> 'free' AND status NOT IN ('cancelled','inactive')""",
-    "active_granted_credit_rows": """SELECT count(*) FROM controlplane_billingrecord
+    "active_granted_credit_rows": """SELECT count(*) FROM public.controlplane_billingrecord
         WHERE credits_granted > 0 AND status='succeeded'""",
-    "paid_successful_charge_rows": """SELECT count(*) FROM controlplane_billingrecord
+    "paid_successful_charge_rows": """SELECT count(*) FROM public.controlplane_billingrecord
         WHERE amount_minor > 0 AND status='succeeded'""",
-    "pending_or_unknown_billing_rows": """SELECT count(*) FROM controlplane_billingrecord
+    "pending_or_unknown_billing_rows": """SELECT count(*) FROM public.controlplane_billingrecord
         WHERE status NOT IN ('succeeded','failed','abandoned','refunded')""",
-    "failed_or_abandoned_charge_rows": """SELECT count(*) FROM controlplane_billingrecord
+    "failed_or_abandoned_charge_rows": """SELECT count(*) FROM public.controlplane_billingrecord
         WHERE status IN ('failed','abandoned')""",
-    "refunds_requiring_review": """SELECT count(*) FROM controlplane_billingrefund
+    "refunds_requiring_review": """SELECT count(*) FROM public.controlplane_billingrefund
         WHERE status <> 'processed' OR NOT reconciled
         OR requires_review OR NOT entitlement_adjusted""",
-    "alert_outbox_pending_or_leased": """SELECT count(*) FROM alerts_failurealertoutbox
+    "alert_outbox_pending_or_leased": """SELECT count(*) FROM public.alerts_failurealertoutbox
         WHERE status NOT IN ('sent','suppressed','exhausted')
         OR lease_id IS NOT NULL OR lease_until IS NOT NULL""",
-    "support_tickets_open_or_unknown": """SELECT count(*) FROM support_supportticket
+    "support_tickets_open_or_unknown": """SELECT count(*) FROM public.support_supportticket
         WHERE status NOT IN ('resolved','closed')""",
-    "support_outbox_pending": """SELECT count(*) FROM support_supportemailoutbox
+    "support_outbox_pending": """SELECT count(*) FROM public.support_supportemailoutbox
         WHERE sent_at IS NULL AND failed_at IS NULL""",
     "go_schema_relations": """SELECT count(*) FROM pg_class c JOIN pg_namespace n
         ON n.oid=c.relnamespace WHERE n.nspname='hookstride_data'
@@ -76,8 +91,38 @@ COUNTS = {
         WHERE datname=current_database() AND pid<>pg_backend_pid()
         AND backend_type='client backend'""",
 }
+REQUIRED_RELATIONS = (
+    "alerts_failurealertoutbox",
+    "auth_user",
+    "controlplane_accountmembership",
+    "controlplane_billingrecord",
+    "controlplane_billingrefund",
+    "controlplane_projectsubscription",
+    "controlplane_subscriptionevent",
+    "ingress_incomingreceipt",
+    "ingress_incomingsource",
+    "ingress_localforwardingdelivery",
+    "ingress_localforwardingsession",
+    "support_supportemailoutbox",
+    "support_supportticket",
+    "webhooks_account",
+    "webhooks_apikey",
+    "webhooks_endpoint",
+    "webhooks_event",
+    "webhooks_project",
+)
 REVIEW_COUNTS = (
     "active_accounts",
+    "inactive_accounts",
+    "historical_users",
+    "inactive_users",
+    "inactive_memberships",
+    "historical_subscriptions",
+    "inactive_subscriptions",
+    "historical_subscription_events",
+    "historical_charge_rows",
+    "refunded_charge_rows",
+    "historical_refund_rows",
     "active_nonstaff_users",
     "active_memberships",
     "active_projects",
@@ -125,22 +170,17 @@ def inventory_db(connection, atomic, expected_database):
         cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         cursor.execute("SET LOCAL statement_timeout = '10s'")
         cursor.execute("SET LOCAL lock_timeout = '2s'")
-        cursor.execute("SET LOCAL search_path = pg_catalog, public")
-        cursor.execute(
-            "SELECT current_database(), current_setting('transaction_read_only')"
-        )
+        cursor.execute("SET LOCAL search_path = pg_catalog, public, pg_temp")
+        # PostgreSQL errors rather than silently filtering rows if RLS would
+        # apply to this session. It does not grant BYPASSRLS.
+        cursor.execute("SET LOCAL row_security = off")
+        cursor.execute("SELECT current_database(), current_setting('transaction_read_only')")
         require(cursor.fetchone() == (expected_database, "on"))
         require(connection.connection.pgconn.ssl_in_use)
         info = connection.connection.info
-        require(
-            info.dbname == expected_database
-            and isinstance(info.host, str)
-            and info.host
-        )
+        require(info.dbname == expected_database and isinstance(info.host, str) and info.host)
         fingerprint = hashlib.sha256(
-            json.dumps(
-                [info.host, info.port, info.dbname], separators=(",", ":")
-            ).encode()
+            json.dumps([info.host, info.port, info.dbname], separators=(",", ":")).encode()
         ).hexdigest()
         server_fingerprint = hashlib.sha256(
             json.dumps([info.host, info.port], separators=(",", ":")).encode()
@@ -150,13 +190,22 @@ def inventory_db(connection, atomic, expected_database):
             "SELECT oid::bigint FROM pg_database WHERE datname=current_database()",
         )
         require(database_oid > 0)
+        require(
+            scalar(
+                cursor,
+                """SELECT count(*) FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relkind IN ('r','p')
+            AND c.relname=ANY(%s)""",
+                (list(REQUIRED_RELATIONS),),
+            )
+            == len(REQUIRED_RELATIONS)
+        )
         counts = {key: scalar(cursor, query) for key, query in COUNTS.items()}
         cursor.execute("""SELECT rolcreatedb, rolcreaterole, rolsuper, rolbypassrls
             FROM pg_roles WHERE rolname=current_user""")
         role = cursor.fetchone()
-        require(
-            role is not None and len(role) == 4 and all(type(x) is bool for x in role)
-        )
+        require(role is not None and len(role) == 4 and all(type(x) is bool for x in role))
         roles = scalar(
             cursor,
             "SELECT count(*) FROM pg_roles WHERE rolname=ANY(%s)",
@@ -193,9 +242,7 @@ def inventory_broker(client, queue_names, options):
         require(isinstance(name, str) and 0 < len(name) <= 128 and name.isascii())
         require(all(32 <= ord(c) < 127 for c in name))
         base = name.encode("ascii")
-        queues.update(
-            (base, *(base + b"\x06\x16" + str(p).encode() for p in (3, 6, 9)))
-        )
+        queues.update((base, *(base + b"\x06\x16" + str(p).encode() for p in (3, 6, 9))))
     require(client.ping() is True)
     end = monotonic() + 10
     result = {
@@ -231,9 +278,7 @@ def inventory_broker(client, queue_names, options):
     for key in seen - queues - {b"unacked", b"unacked_index"}:
         require(monotonic() < end)
         kind = client.type(key)
-        require(
-            kind in {b"none", b"string", b"list", b"hash", b"set", b"zset", b"stream"}
-        )
+        require(kind in {b"none", b"string", b"list", b"hash", b"set", b"zset", b"stream"})
         if kind in {b"list", b"hash", b"zset", b"stream"}:
             result["unknown_list_hash_or_zset_keys"] += 1
     return result
@@ -289,9 +334,7 @@ def main():
 
         from config.celery import app
 
-        counts, db_pin, role = inventory_db(
-            connection, transaction.atomic, args.expected_database
-        )
+        counts, db_pin, role = inventory_db(connection, transaction.atomic, args.expected_database)
         require(settings.CELERY_BROKER_URL.startswith(("redis://", "rediss://")))
         client = redis.Redis.from_url(
             settings.CELERY_BROKER_URL,
