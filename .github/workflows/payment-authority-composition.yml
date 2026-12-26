@@ -8,6 +8,7 @@ on:
       - 'apps/billing/**'
       - 'apps/controlplane/**'
       - 'apps/security/**'
+      - 'apps/ingress/**'
       - 'config/**'
       - 'tests/test_billing_payment_intents.py'
       - 'tests/test_versioned_commercial_offers.py'
