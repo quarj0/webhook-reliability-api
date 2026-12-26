@@ -247,5 +247,6 @@ test("changelog publishes only curated release entries and verifies development 
   await expect(permalink).toBeFocused();
   await page.keyboard.press("Enter");
   await expect.poll(() => new URL(page.url()).hash).toBe("#" + first.id);
-  await expect(page.locator("#" + first.id)).toBeVisible();
+  await expect(releasedSection.locator("article").first()).toHaveAttribute("id", first.id);
+  await expect(releasedSection.locator("article").first()).toBeVisible();
 });
