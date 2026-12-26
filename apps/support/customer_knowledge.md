@@ -123,6 +123,16 @@ Some accounts require an additional authenticator verification step. For lost
 MFA access or account-recovery problems, create a support ticket; the support
 assistant cannot bypass verification or disable account protections.
 
+## Is Hookstride right for my application?
+Hookstride is useful when an application needs dependable signed webhook delivery,
+retry and recovery, routing across destinations, and delivery history without
+building and operating all of those systems independently. Accepted events can be
+retried according to delivery policy; successful receiver processing is not guaranteed.
+A single simple low-risk integration or an existing mature queue, signing, monitoring
+and recovery platform may not need Hookstride. Explain the tradeoff and ask whether
+the user sends application events, receives provider notifications, or is improving
+an existing system; do not pressure users to adopt or promise guaranteed outcomes.
+
 ## Projects and account data
 Select the correct workspace and project when reviewing events or usage.
 Account-specific assistance is available only to signed-in members with

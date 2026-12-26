@@ -286,6 +286,29 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertFalse(SupportEmailOutbox.objects.exists())
         model.assert_not_called()
 
+    @patch("apps.support.api.stream_answer")
+    def test_product_fit_natural_questions_help_without_sales_pressure(self, model):
+        conv = None
+        for q in (
+            "Do I really need hookstride?",
+            "Why use it vs building myself?",
+            "Is it overkill?",
+            "When should I use Hookstride?",
+            "What problem does Hookstride solve?",
+        ):
+            response, frames, answer = self.ask(q, conv)
+            self.assertEqual(response.status_code, 200)
+            conv = frames["start"]["conversation"]
+            self.assertIn("Not necessarily", answer)
+            self.assertIn("When you may not need it", answer)
+            self.assertIn("not a guarantee", answer)
+            self.assertIn("Are you sending", answer)
+            self.assertIn({"title": "How Hookstride works", "url": "/how-it-works"},
+                          frames["start"]["references"])
+            self.assertNotIn("action", frames)
+        model.assert_not_called()
+        self.assertFalse(SupportTicket.objects.exists())
+
     @patch("apps.support.api.stream_answer", side_effect=httpx.ReadTimeout("fixture"))
     def test_rollover_does_not_intercept_current_balance_or_billing_actions(self, model):
         from apps.controlplane.models import AccountMembership
@@ -304,6 +327,21 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertIn("effective allowance", answer.lower())
         self.assertNotIn("Only unused, active Flex", answer)
         self.assertEqual(frames.get("action"), {"kind": "project_actions"})
+        response, frames, answer = self.ask(
+            "How many unused Team credits do I have left, and do they expire at renewal?",
+            auth=self.auth, project_id=str(project.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("effective allowance", answer.lower())
+        self.assertIn("Unused Team allowance expires", answer)
+        self.assertEqual(frames.get("action"), {"kind": "project_actions"})
+        response, frames, answer = self.ask(
+            "How many credits do I have remaining after renewal?",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("I cannot verify your current workspace balance", answer)
+        self.assertIn("Unused Team allowance expires", answer)
+        self.assertNotIn("action", frames)
         response, frames, answer = self.ask(
             "Cancel renewal on my Team subscription", auth=self.auth,
             project_id=str(project.pk),

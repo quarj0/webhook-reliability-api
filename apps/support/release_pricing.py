@@ -271,6 +271,18 @@ def _credit_terms_followup(text):
     ))
 
 
+def is_credit_terms_balance_query(question, answer):
+    """Allow only a genuine current-balance read alongside deterministic lifecycle policy."""
+    text = question.casefold().strip()
+    return bool(
+        answer and _CREDIT_TERMS in answer
+        and re.search(r"\b(?:credits?|allowance|quota|balance)\b", text)
+        and re.search(r"\b(?:my|our|this workspace|selected workspace|do i have|do we have)\b", text)
+        and re.search(r"\b(?:how many|how much|show|check|read|current)\b", text)
+        and not re.search(r"\b(?:buy|purchase|cancel|upgrade|downgrade|subscribe|refund)\b", text)
+    )
+
+
 def _pricing_question(text):
     # Price comparisons must take precedence over generic usage-policy answers,
     # but refund, metering, exhausted-credit and charge disputes are separate.
