@@ -2,11 +2,11 @@
 
 Send a webhook, see whether it arrived, and inspect delivery attempts without leaving your terminal. The official [Hookstride](https://hookstride.com) CLI also lets you manage projects and destinations, and preview supported changes before applying them.
 
-The 1.3.0 source selects API v2 by default for both production and development. This release requires verified production v2 availability. Use an explicit `--api-version` for a compatible origin; `--api-url` changes the origin, not the chosen API version. You can check service readiness without signing in. For commands that access a workspace, you need a Hookstride account and the appropriate credential.
+CLI 1.3 selects API v2 by default for both production and development. Use an explicit `--api-version` for a compatible origin; `--api-url` changes the origin, not the chosen API version. You can check service readiness without signing in. For commands that access a workspace, you need a Hookstride account and the appropriate credential.
 
 ## Installation
 
-Requires Python 3.11 or later. The proposed CLI 1.3.0 supports both API v1 and API v2. Both environments default to v2 in this source. The previously published 1.2.0 defaults production to v1; until 1.3.0 is released, explicitly select v2 for a verified v2 production origin. Override the selected version explicitly with `--api-version v1` or `--api-version v2` when your environment supports it. The CLI never switches versions in response to errors and never automatically resubmits an uncertain event.
+Requires Python 3.11 or later. CLI 1.3 supports both API v1 and API v2. Both environments default to v2. If you are using CLI 1.2.0, production defaults to v1; explicitly select v2 for a verified v2 production origin. Check the installed version with hookstride --version. Override the selected version explicitly with `--api-version v1` or `--api-version v2` when your environment supports it. The CLI never switches versions in response to errors and never automatically resubmits an uncertain event.
 
 ```bash
 uv tool install hookstride-cli
