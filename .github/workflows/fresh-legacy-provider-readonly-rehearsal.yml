@@ -1,0 +1,22 @@
+name: Fresh launch exact legacy payment read-only rehearsal
+on:
+  push:
+    branches: [review/fresh-legacy-payment-inventory]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/fresh-legacy-payment-inventory'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - name: Fake-only scoped provider HTTP tests
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          PYTHONPATH=scripts/ops uv run --frozen pytest -q scripts/ops/test_fresh_legacy_paystack_inventory.py
