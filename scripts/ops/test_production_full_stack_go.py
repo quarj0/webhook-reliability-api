@@ -1,5 +1,8 @@
 """Exercise exact Go ingress selection and retirement with a fake Engine."""
 import copy
+import hashlib
+import io
+import tarfile
 import unittest
 from unittest.mock import Mock
 
@@ -7,11 +10,16 @@ from production_full_stack_docker import GO_PROJECT, clone_request, ingress_name
 from production_full_stack_go import (
     DB_BRIDGE,
     EGRESS_BRIDGE,
+    PROXY_CONFIG_PATH,
+    PROXY_CONFIG_SHA,
     PROXY_UPLINK,
     WORKER_FLAGS,
     GoIngressLifecycle,
     GoRetainedInfrastructure,
     GoWorkerLifecycle,
+    _proxy_layer_semantics,
+    default_snakeoil_drift,
+    prove_proxy_snakeoil,
     same_direct_tls_database,
 )
 from production_full_stack_transaction import INGRESS_ROLES
@@ -323,6 +331,66 @@ class DirectGatewayBindingTests(unittest.TestCase):
         ):
             with self.subTest(invalid=invalid):
                 self.assertFalse(same_direct_tls_database(invalid, invalid))
+
+
+def config_layer(content, *, timestamp=1, mode=0o644, extra=None):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as archive:
+        for name in ("etc", "etc/squid"):
+            member = tarfile.TarInfo(name)
+            member.type = tarfile.DIRTYPE
+            member.mode = 0o755
+            member.mtime = timestamp
+            archive.addfile(member)
+        member = tarfile.TarInfo(PROXY_CONFIG_PATH)
+        member.mode = mode
+        member.size = len(content)
+        member.mtime = timestamp
+        archive.addfile(member, io.BytesIO(content))
+        if extra:
+            member = tarfile.TarInfo(extra)
+            member.size = 1
+            archive.addfile(member, io.BytesIO(b"x"))
+    raw = out.getvalue()
+    return raw, "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+class ProxyTimestampProofTests(unittest.TestCase):
+    def test_only_timestamps_may_differ(self):
+        a = config_layer(b"same config", timestamp=1)
+        b = config_layer(b"same config", timestamp=2)
+        self.assertNotEqual(a[1], b[1])
+        self.assertEqual(_proxy_layer_semantics(*a), _proxy_layer_semantics(*b))
+        changed = config_layer(b"other config", timestamp=2)
+        self.assertNotEqual(_proxy_layer_semantics(*a), _proxy_layer_semantics(*changed))
+        chmod = config_layer(b"same config", mode=0o666)
+        self.assertNotEqual(_proxy_layer_semantics(*a), _proxy_layer_semantics(*chmod))
+        with self.assertRaisesRegex(ValueError, "digest changed"):
+            _proxy_layer_semantics(a[0], b[1])
+        with self.assertRaisesRegex(ValueError, "Unexpected proxy config layer member"):
+            _proxy_layer_semantics(*config_layer(b"same config", extra="usr/bin/executable"))
+
+    def test_only_exact_base_generated_artifacts_allowed(self):
+        alias = "/etc/ssl/certs/02546518.0"
+        changes = ["C /etc", "C /etc/ssl", "C /etc/ssl/certs", "A " + alias,
+                   "A /etc/ssl/certs/ssl-cert-snakeoil.pem", "C /etc/ssl/private",
+                   "A /etc/ssl/private/ssl-cert-snakeoil.key"]
+        self.assertEqual(default_snakeoil_drift(changes), alias)
+        self.assertIsNone(default_snakeoil_drift(["C /var/log/squid"]))
+        for invalid in (changes[:-1], changes + ["C /etc/ssl/certs/ca-certificates.crt"],
+                        changes + ["C /usr/sbin/squid"], changes + ["A " + alias]):
+            with self.assertRaisesRegex(ValueError, "configuration changed"):
+                default_snakeoil_drift(invalid)
+        docker = Mock()
+        docker.side_effect = [(PROXY_CONFIG_SHA + "  /etc/squid/squid.conf\n").encode(), b""]
+        prove_proxy_snakeoil(docker, "proxy", {"Config": {"Entrypoint": ["/entrypoint.sh"]}}, alias)
+        self.assertEqual(docker.call_args_list[-1].args[0][-2:], ["/entrypoint.sh", alias])
+        self.assertIn("stat -c", docker.call_args_list[-1].args[0][-4])
+        self.assertNotIn("cat \"$key\"", docker.call_args_list[-1].args[0][-4])
+        docker.side_effect = [b"wrong  /etc/squid/squid.conf\n"]
+        with self.assertRaisesRegex(ValueError, "CONNECT-only"):
+            prove_proxy_snakeoil(docker, "proxy", {"Config": {"Entrypoint": ["/entrypoint.sh"]}},
+                                 alias)
 
 
 class RetainedInfrastructureTests(unittest.TestCase):

@@ -8,6 +8,7 @@ on:
       - scripts/ops/test_production_full_stack_go.py
       - scripts/ops/test_production_full_stack_host.py
       - scripts/ci/rehearse_retained_legacy_gateway.py
+      - scripts/ci/rehearse_retained_proxy.py
       - deploy/egress/database_gateway.py
       - .github/workflows/retained-legacy-gateway.yml
   push:
@@ -19,7 +20,7 @@ jobs:
   exact-retained-gateway:
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -81,3 +82,8 @@ jobs:
           [[ "$PG_PORT" =~ ^[0-9]+$ ]]
           uv sync --frozen --all-groups
           uv run --frozen python scripts/ci/rehearse_retained_legacy_gateway.py "$D/old.py" "$D/server.crt" "$PG_PORT"
+      - name: Rehearse actual Docker timestamp layers and isolated default Squid certificate
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -B scripts/ci/rehearse_retained_proxy.py

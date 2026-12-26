@@ -46,3 +46,24 @@ closed, preserve the gateway's fixed address, CA, upstream and role isolation,
 prove the replacement's actual TLS and healthy worker path and supply recovery
 evidence before removing the old gateway. After actual replacement with the
 current exact source, the strict default applies without the legacy exception.
+
+## Retained egress image
+
+Exact image runtime equality remains the default. When only the final two
+configuration layers differ, an additional bounded local Docker image archive
+proof requires identical immutable base layers and execution configuration,
+the same normalized configuration-layer contents and security metadata, and
+the exact live CONNECT-only configuration hash. Only archive timestamps may
+differ; no symlinks, extra paths, whiteouts, changed modes or bytes are accepted.
+The archive is private, size-limited, discarded after proof, and successful
+immutable image-pair checks are cached only within the controller process.
+
+Ubuntu's immutable Squid base entrypoint creates its default unused snakeoil
+certificate/key and a matching subject-hash symlink at startup. The exact
+observed seven protected filesystem changes may be accepted only if the
+actual unchanged entrypoint includes the default generation command, the
+certificate is regular/root-owned/self-signed, its alias resolves exactly and
+matches its subject hash, and the private key and directory have restricted
+metadata. No private key bytes are read. The reviewed CONNECT-only config
+does not use these files for TLS interception; any other protected filesystem
+change, changed CA bundle, or different live configuration remains refused.

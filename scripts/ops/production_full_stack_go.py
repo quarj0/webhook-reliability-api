@@ -5,11 +5,21 @@ and hold the same writer lease around mutations. This component does not
 commission a fleet, change database authority, or authorize public routing.
 """
 import copy
+import gzip
+import hashlib
+import io
 import ipaddress
+import json
+import pathlib
+import posixpath
 import re
+import shutil
 import subprocess
+import tarfile
+import tempfile
 import time
 import unicodedata
+from functools import lru_cache
 from urllib.parse import unquote, urlsplit
 
 from production_candidate_admission import GO_IMAGES
@@ -420,6 +430,229 @@ def image_runtime(image):
     return image["RootFS"], config, image["Os"], image["Architecture"]
 
 
+# Exact reviewed HTTPS CONNECT-only egress source after production sed.
+# The known default Ubuntu Squid snakeoil certificate is not used by this
+# configuration; no TLS interception or proxy TLS trust changes are allowed.
+PROXY_CONFIG_SHA = "3c7bb12e256226c991b39642a1c1070de986d11fbc2dfab42746b185ebba5f9a"
+PROXY_CONFIG_PATH = "etc/squid/squid.conf"
+PROXY_LAYER_LIMIT = 2 * 1024 * 1024
+PROXY_ARCHIVE_LIMIT = 1024 * 1024 * 1024
+PROXY_ALLOWED_PATHS = {".", "etc", "etc/squid", PROXY_CONFIG_PATH}
+SNAKEOIL_CERT = "/etc/ssl/certs/ssl-cert-snakeoil.pem"
+SNAKEOIL_KEY = "/etc/ssl/private/ssl-cert-snakeoil.key"
+
+
+def _proxy_layer_semantics(raw, diff_id):
+    """Read a bounded authenticated config layer, never extract files."""
+    require(len(raw) <= PROXY_LAYER_LIMIT, "Proxy config layer is too large")
+    if raw.startswith(b"\x1f\x8b"):
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+            raw = stream.read(PROXY_LAYER_LIMIT + 1)
+    require(len(raw) <= PROXY_LAYER_LIMIT
+            and "sha256:" + hashlib.sha256(raw).hexdigest() == diff_id,
+            "Proxy config layer digest changed")
+    result = {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+        for member in archive:
+            require(not member.name.startswith("/")
+                    and ".." not in pathlib.PurePosixPath(member.name).parts,
+                    "Unsafe proxy layer path")
+            name = posixpath.normpath(member.name)
+            require(name in PROXY_ALLOWED_PATHS and name not in result
+                    and not member.issparse() and not member.linkname,
+                    "Unexpected proxy config layer member")
+            if name == PROXY_CONFIG_PATH:
+                require(member.isfile() and 0 < member.size <= 65536,
+                        "Unexpected proxy configuration file")
+                content_sha = hashlib.sha256(archive.extractfile(member).read()).hexdigest()
+            else:
+                require(member.isdir() and member.size == 0, "Unexpected proxy config directory")
+                content_sha = None
+            result[name] = (
+                member.type, member.mode, member.uid, member.gid, member.uname,
+                member.gname, member.size, member.linkname, member.devmajor, member.devminor,
+                tuple(sorted((k, v) for k, v in member.pax_headers.items()
+                             if k not in ("mtime", "atime", "ctime"))), content_sha,
+            )
+    require(PROXY_CONFIG_PATH in result, "Proxy config layer omitted configuration")
+    return result
+
+
+def _proxy_archive_semantics(path, old_layers, new_layers):
+    require(path.stat().st_size <= PROXY_ARCHIVE_LIMIT, "Proxy archive too large")
+    changed = [i for i, (old, new) in enumerate(zip(old_layers, new_layers, strict=False)) if old != new]
+    require(len(old_layers) == len(new_layers) and len(old_layers) >= 3 and changed
+            and set(changed) <= set(range(len(old_layers) - 2, len(old_layers))),
+            "Proxy base image changed; separate infrastructure rollout required")
+    with tarfile.open(path, mode="r:") as archive:
+        members = {}
+        for member in archive:
+            name = posixpath.normpath(member.name)
+            require(not member.name.startswith("/")
+                    and ".." not in pathlib.PurePosixPath(member.name).parts
+                    and name not in members and len(members) < 256,
+                    "Invalid proxy image archive")
+            members[name] = member
+
+        def read(name, maximum):
+            require(type(name) is str and not name.startswith("/")
+                    and ".." not in pathlib.PurePosixPath(name).parts,
+                    "Invalid proxy archive member path")
+            member = members[posixpath.normpath(name)]
+            require(member.isfile() and member.size <= maximum, "Invalid proxy archive member")
+            return archive.extractfile(member).read()
+
+        manifest = json.loads(read("manifest.json", 65536))
+        require(type(manifest) is list and 0 < len(manifest) <= 4,
+                "Invalid proxy archive manifest")
+        matched = {}
+        for entry in manifest:
+            config = json.loads(read(entry["Config"], 262144))
+            layers = tuple(config["rootfs"]["diff_ids"])
+            if layers in (old_layers, new_layers):
+                require(layers not in matched and len(entry["Layers"]) == len(layers),
+                        "Ambiguous proxy image manifest")
+                matched[layers] = entry["Layers"]
+        require(set(matched) == {old_layers, new_layers}, "Proxy image rootfs not bound")
+        final_sha = None
+        for index in changed:
+            left = _proxy_layer_semantics(read(matched[old_layers][index], PROXY_LAYER_LIMIT),
+                                          old_layers[index])
+            right = _proxy_layer_semantics(read(matched[new_layers][index], PROXY_LAYER_LIMIT),
+                                           new_layers[index])
+            require(left == right, "Proxy config layer content or metadata changed")
+            final_sha = right[PROXY_CONFIG_PATH][-1]
+        # If only the penultimate layer differs, the final identical layer
+        # remains authoritative. Validate its actual final bytes as well.
+        if changed[-1] != len(new_layers) - 1:
+            final = _proxy_layer_semantics(read(matched[new_layers][-1], PROXY_LAYER_LIMIT),
+                                           new_layers[-1])
+            final_sha = final[PROXY_CONFIG_PATH][-1]
+        require(final_sha == PROXY_CONFIG_SHA, "Proxy configuration review required")
+        return final_sha
+
+
+@lru_cache(maxsize=4)
+def _retained_proxy_layer_proof(old_id, new_id, old_layers, new_layers, size):
+    """Only cache exact successful immutable-image pair proof in this process."""
+    require(all(re.fullmatch(r"sha256:[0-9a-f]{64}", image) for image in (old_id, new_id))
+            and type(size) is int and 0 < size <= PROXY_ARCHIVE_LIMIT - 67108864,
+            "Invalid proxy image size or identity")
+    with tempfile.TemporaryDirectory(prefix="hookstride-egress-proof-") as directory:
+        require(shutil.disk_usage(directory).free >= size + 67108864,
+                "Insufficient private scratch space for proxy image proof")
+        path = pathlib.Path(directory) / "images.tar"
+        try:
+            subprocess.run(
+                ["/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "image", "save",
+                 "-o", str(path), old_id, new_id],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=120, check=True,
+            )
+            return _proxy_archive_semantics(path, old_layers, new_layers)
+        except (OSError, ValueError, KeyError, TypeError, tarfile.TarError,
+                subprocess.SubprocessError):
+            raise ValueError("Retained proxy semantic image proof refused") from None
+
+
+def retained_proxy_compatible(current, candidate):
+    """Strict runtime equality, or only two verified timestamp-only layers."""
+    if image_runtime(current) == image_runtime(candidate):
+        return True
+    current_fs, current_config, current_os, current_arch = image_runtime(current)
+    new_fs, new_config, new_os, new_arch = image_runtime(candidate)
+    old_layers, new_layers = tuple(current_fs["Layers"]), tuple(new_fs["Layers"])
+    changed = [i for i, (old, new) in enumerate(zip(old_layers, new_layers, strict=False)) if old != new]
+    require(current_config == new_config and current_os == new_os and current_arch == new_arch
+            and {k: v for k, v in current_fs.items() if k != "Layers"}
+            == {k: v for k, v in new_fs.items() if k != "Layers"}
+            and len(old_layers) == len(new_layers) and len(old_layers) >= 3 and changed
+            and set(changed) <= set(range(len(old_layers) - 2, len(old_layers)))
+            and old_layers[:-2] == new_layers[:-2]
+            and any(re.fullmatch(GO_IMAGES["go_egress"], digest)
+                    for digest in current.get("RepoDigests", [])),
+            "Proxy runtime changed; separate infrastructure rollout required")
+    require(_retained_proxy_layer_proof(
+        current["Id"], candidate["Id"], old_layers, new_layers,
+        current["Size"] + candidate["Size"],
+    ) == PROXY_CONFIG_SHA, "Proxy runtime changed; separate infrastructure rollout required")
+    return True
+
+
+def default_snakeoil_drift(changes):
+    """Exactly base-generated cert/key/alias plus parent directory metadata."""
+    protected = [line for line in changes
+                 if re.match(r"[ACD] /(?:etc|usr|bin|sbin|lib|opt)(?:/|$)", line)]
+    if not protected:
+        return None
+    aliases = [line[2:] for line in protected
+               if re.fullmatch(r"A /etc/ssl/certs/[0-9a-f]{8}\.0", line)]
+    expected = {
+        "C /etc", "C /etc/ssl", "C /etc/ssl/certs", "C /etc/ssl/private",
+        "A " + SNAKEOIL_CERT, "A " + SNAKEOIL_KEY,
+    }
+    require(len(aliases) == 1 and len(protected) == 7
+            and set(protected) == expected | {"A " + aliases[0]},
+            "Retained proxy executable or configuration changed")
+    return aliases[0]
+
+
+# No private key bytes are read. Only the expected base entrypoint behavior,
+# live exact CONNECT-only config, certificate, symlink and filesystem metadata
+# are checked. The base generated alias is not used for TLS interception.
+SNAKEOIL_PROOF = r"""
+entry="$1"; alias="$2"
+case "$entry" in /*) ;; *) entry="$(command -v "$entry")";; esac
+test -f "$entry" && test ! -L "$entry"
+set -- $(stat -c '%a %u' "$entry")
+test "$2" = 0
+case "$1" in 755|555|700|500) ;; *) exit 1;; esac
+grep -Eq '^[[:space:]]*(/usr/sbin/)?make-ssl-cert[[:space:]]+'\
+'generate-default-snakeoil([[:space:]]|$)' "$entry"
+cert=/etc/ssl/certs/ssl-cert-snakeoil.pem
+key=/etc/ssl/private/ssl-cert-snakeoil.key
+test -f "$cert" && test ! -L "$cert" && test -f "$key" && test ! -L "$key"
+test -L "$alias" && test "$(readlink -f "$alias")" = "$cert"
+set -- $(stat -c '%u %h' "$alias")
+test "$1" = 0 && test "$2" = 1
+test "$(basename "$alias")" = "$(openssl x509 -in "$cert" -noout -subject_hash).0"
+subject="$(openssl x509 -in "$cert" -noout -subject -nameopt RFC2253)"
+issuer="$(openssl x509 -in "$cert" -noout -issuer -nameopt RFC2253)"
+test "${subject#subject=}" = "${issuer#issuer=}"
+openssl verify -check_ss_sig -CAfile "$cert" "$cert" >/dev/null
+set -- $(stat -c '%a %u %g %h' "$cert")
+test "$1" = 644 && test "$2" = 0 && test "$3" = 0 && test "$4" = 1
+gid="$(getent group ssl-cert | cut -d: -f3)"
+test -n "$gid"
+set -- $(stat -c '%a %u %g %h' "$key")
+test "$2" = 0 && test "$4" = 1
+if test "$1" = 640; then test "$3" = "$gid"; else test "$1" = 600; fi
+set -- $(stat -c '%a %u' /etc/ssl/certs)
+test "$2" = 0
+case "$1" in 755|555) ;; *) exit 1;; esac
+set -- $(stat -c '%a %u %g' /etc/ssl/private)
+test "$2" = 0
+case "$1" in 700) ;; 710|750) test "$3" = "$gid";; *) exit 1;; esac
+"""
+
+
+def prove_proxy_snakeoil(docker, identity, image, alias):
+    entrypoint = image["Config"].get("Entrypoint")
+    require(type(entrypoint) is list and len(entrypoint) in (1, 2, 3),
+            "Unexpected proxy entrypoint for generated certificate")
+    entry = entrypoint[-1]
+    require(type(entry) is str
+            and re.fullmatch(r"(?:/[A-Za-z0-9_.-]+)*/?[A-Za-z0-9_.-]+\.sh", entry)
+            and ".." not in pathlib.PurePosixPath(entry).parts
+            and entrypoint[:-1] in ([], ["/bin/sh"], ["/bin/bash"], ["bash"], ["sh"],
+                                    ["/usr/bin/tini", "--"], ["/sbin/tini", "--"]),
+            "Unexpected proxy entrypoint for generated certificate")
+    live = docker(["exec", identity, "sha256sum", "/" + PROXY_CONFIG_PATH], 15).split()
+    require(live == [PROXY_CONFIG_SHA.encode(), ("/" + PROXY_CONFIG_PATH).encode()],
+            "Proxy CONNECT-only configuration changed")
+    docker(["exec", identity, "sh", "-ceu", SNAKEOIL_PROOF, "sh", entry, alias], 20)
+
+
 class GoRetainedInfrastructure:
     """Read-only checks of fixed-address dependencies under the writer lease."""
 
@@ -516,8 +749,13 @@ class GoRetainedInfrastructure:
                     for m in obj["Mounts"]), "Unexpected retained proxy mount")
         identity = obj["Id"]
         changes = self.docker(["diff", identity], 15).decode().splitlines()
-        require(all(not re.match(r"[ACD] /(?:etc|usr|bin|sbin|lib|opt)(?:/|$)", line)
-                    for line in changes), "Retained proxy executable or configuration changed")
+        alias = default_snakeoil_drift(changes)
+        if alias is not None:
+            prove_proxy_snakeoil(self.docker, identity, current, alias)
+        elif image_runtime(current) != image_runtime(candidate):
+            live = self.docker(["exec", identity, "sha256sum", "/" + PROXY_CONFIG_PATH], 15)
+            require(live.split() == [PROXY_CONFIG_SHA.encode(), ("/" + PROXY_CONFIG_PATH).encode()],
+                    "Proxy CONNECT-only configuration changed")
         self.docker(["exec", identity, "squid", "-k", "check"], 15)
 
     def verify_retained(self, plan):
