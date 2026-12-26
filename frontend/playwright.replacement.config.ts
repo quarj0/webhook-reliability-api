@@ -5,6 +5,7 @@ export default defineConfig({
   testMatch: [
     "restored-dashboard.spec.ts",
     "production-delivery.spec.ts",
+    "dashboard-test-studio.spec.ts",
     "delivery-stream.spec.ts",
     "dashboard-preflight-latency.spec.ts",
     "account-deletion-retirement.spec.ts",

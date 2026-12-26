@@ -276,11 +276,13 @@ export async function GET(request: NextRequest) {
     const observations = observed?.status === 200
       ? validateDestinationObservations(observed.data, projectId, ids)
       : null;
+    // These test flags only allow opening the signed-in test UI. The exact
+    // selected destination must pass its separate session-readiness GET before dispatch.
     return reply({ results: payload.results.map(destination => ({
       ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
     })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, testStudio: canManage && result.studioTest === true, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage, testStudio: canManage, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
