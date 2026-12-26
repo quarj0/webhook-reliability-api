@@ -37,8 +37,29 @@ runtime=$(mktemp -d "$XDG_RUNTIME_DIR/hookstride-bridge-XXXXXXXX")
 data=$(mktemp -d "$HOME/.cache/hookstride-bridge-data-XXXXXXXX")
 test "$(stat -c '%u:%a' "$runtime")" = "$uid:700"
 test "$(stat -c '%u:%a' "$data")" = "$uid:700"
-mkdir -m0700 "$runtime/state" "$runtime/client"
-jq -n --arg data "$data" --arg exec "$runtime/exec" --arg pid "$runtime/daemon.pid" '
+mkdir -m0700 "$runtime/state" "$runtime/client" "$data/store"
+# Docker may change its own nested store to 0710; outer directory must stay
+# owner-private. Reject inherited POSIX ACLs before starting the daemon.
+python3 -I - "$data" "$data/store" <<'PRIVATE_DATA_GUARD'
+import os
+import stat
+import sys
+from pathlib import Path
+outer, store = map(Path, sys.argv[1:])
+for path in (outer, store):
+    info = path.stat(follow_symlinks=False)
+    if path.resolve(strict=True) != path or not stat.S_ISDIR(info.st_mode):
+        raise SystemExit("Invalid private data directory")
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise SystemExit("Invalid private data owner or mode")
+    if set(os.listxattr(path, follow_symlinks=False)) & {
+        "system.posix_acl_access", "system.posix_acl_default",
+    }:
+        raise SystemExit("Unexpected ACL on private data directory")
+if outer.stat().st_dev != store.stat().st_dev:
+    raise SystemExit("Nested Docker store must stay on the same disk")
+PRIVATE_DATA_GUARD
+jq -n --arg data "$data/store" --arg exec "$runtime/exec" --arg pid "$runtime/daemon.pid" '
     {"data-root":$data,"exec-root":$exec,"pidfile":$pid,
       features:{"containerd-snapshotter":false},"storage-driver":"overlay2",
       "bridge":"none","iptables":false,"ip6tables":false}
@@ -68,7 +89,7 @@ ok=false
 for _ in $(seq 1 60); do
     kill -0 "$pid" 2>/dev/null || break
     if env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="$runtime/client" docker --host "unix://$runtime/docker.sock" info --format '{{json .}}' 2>/dev/null |
-       jq -e --arg data "$data" '
+       jq -e --arg data "$data/store" '
          .DockerRootDir==$data and .Driver=="overlay2" and
          ([.DriverStatus[]?|select(.[0]=="driver-type" and .[1]=="io.containerd.snapshotter.v1")]|length==0) and
          ([.SecurityOptions[]?|select(.=="name=rootless")]|length==1)

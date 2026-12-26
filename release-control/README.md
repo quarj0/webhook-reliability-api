@@ -199,3 +199,14 @@ The ordinary Docker service, context, and production host are untouched.
 There is no claim that actual rootless startup works before the owner's
 read-only preflight; if unsupported, stop rather than changing host
 security or storage configuration.
+
+
+Docker classic may change its managed data root to mode 0710 during startup
+(as observed in the owner's first successful isolated daemon). Do not weaken
+the private outer disk directory. The launcher now creates a nested store
+beneath the canonical owner-owned 0700 directory. Only that nested Docker
+store may be 0700 or 0710; both must be canonical same-device directories
+without access/default POSIX ACLs. The daemon's exact DockerRootDir must
+match the nested store. The build rechecks these guards before credentials
+and again inside the scrubbed environment. If any guard fails, only a line
+number is emitted (no shell tracing or secret values); do not rerun blindly.

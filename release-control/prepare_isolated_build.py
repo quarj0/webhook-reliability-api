@@ -10,6 +10,33 @@ from pathlib import Path
 from prepare_owner_local_build import generate as generate_build
 from prepare_owner_local_build import require
 
+# Executed using the isolated Python system interpreter (no user-site/PYTHONPATH).
+# Tests execute these exact bytes against real local directory mode mutations.
+DATA_GUARD = """import os
+import stat
+import sys
+from pathlib import Path
+
+outer = Path(sys.argv[1])
+store = Path(sys.argv[2])
+if store != outer / "store":
+    raise SystemExit("Unexpected nested Docker data path")
+dev = None
+for path, modes in ((outer, {0o700}), (store, {0o700, 0o710})):
+    info = path.stat(follow_symlinks=False)
+    if path.resolve(strict=True) != path or not stat.S_ISDIR(info.st_mode):
+        raise SystemExit("Docker data path is not a canonical directory")
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) not in modes:
+        raise SystemExit("Unexpected private Docker data owner or mode")
+    if set(os.listxattr(path, follow_symlinks=False)) & {
+        "system.posix_acl_access", "system.posix_acl_default",
+    }:
+        raise SystemExit("Unexpected ACL on private Docker data")
+    if dev is not None and info.st_dev != dev:
+        raise SystemExit("Docker data store must remain on the same local disk")
+    dev = info.st_dev
+"""
+
 
 def generate(raw, revised, root, data_root):
     # No user-controlled shell, symlink or remote socket. Runtime ownership
@@ -34,19 +61,26 @@ ISOLATED_ROOT={shlex.quote(root)}
 ISOLATED_DATA={shlex.quote(data_root)}
 test "$(readlink -f "$HOME")/.cache/$(basename "$ISOLATED_DATA")" = "$ISOLATED_DATA"
 test "$(readlink -f "$ISOLATED_DATA")" = "$ISOLATED_DATA"
-test "$(stat -c '%u:%a' "$ISOLATED_DATA")" = "{uid}:700"
+ISOLATED_STORE="$ISOLATED_DATA/store"
+verify_data_directory() {{
+    python3 -I - "$ISOLATED_DATA" "$ISOLATED_STORE" <<'PRIVATE_DATA_GUARD'
+{DATA_GUARD}
+PRIVATE_DATA_GUARD
+}}
+verify_data_directory
 case "$(findmnt -n -o FSTYPE --target "$ISOLATED_DATA")" in
     ext4|xfs|btrfs|zfs|f2fs) ;;
     *) echo "Isolated data requires local disk, not temporary/network storage" >&2; exit 1 ;;
 esac
-test "$(df -PB1 "$ISOLATED_DATA" | awk 'NR==2 {{print $4}}')" -ge 8589934592
+test "$(findmnt -n -o FSTYPE --target "$ISOLATED_STORE")" = "$(findmnt -n -o FSTYPE --target "$ISOLATED_DATA")"
+test "$(df -PB1 "$ISOLATED_STORE" | awk 'NR==2 {{print $4}}')" -ge 8589934592
 test "$(readlink -f "$ISOLATED_ROOT")" = "$ISOLATED_ROOT"
 test "$(stat -c '%u:%a' "$ISOLATED_ROOT")" = "{uid}:700"
 test -S "$ISOLATED_ROOT/docker.sock"
 test "$(stat -c '%u' "$ISOLATED_ROOT/docker.sock")" = {uid}
 export DOCKER_HOST="unix://$ISOLATED_ROOT/docker.sock"
 verify_daemon() {{
-    docker info --format '{{{{json .}}}}' | jq -e --arg data "$ISOLATED_DATA" '
+    docker info --format '{{{{json .}}}}' | jq -e --arg data "$ISOLATED_STORE" '
         .DockerRootDir == $data and
         (.Driver == "overlay2" or .Driver == "fuse-overlayfs" or .Driver == "vfs") and
         ([.DriverStatus[]? | select(.[0]=="driver-type" and .[1]=="io.containerd.snapshotter.v1")]|length==0) and
@@ -59,13 +93,22 @@ verify_daemon"""
     require(build.count('RECIPE_HELPER="$RECIPE_HELPER" GIT_CONFIG_NOSYSTEM=1') == 1)
     build = build.replace(
         'RECIPE_HELPER="$RECIPE_HELPER" GIT_CONFIG_NOSYSTEM=1',
-        'RECIPE_HELPER="$RECIPE_HELPER" DOCKER_HOST="$DOCKER_HOST" ISOLATED_ROOT="$ISOLATED_ROOT" ISOLATED_DATA="$ISOLATED_DATA" GIT_CONFIG_NOSYSTEM=1',
+        'RECIPE_HELPER="$RECIPE_HELPER" DOCKER_HOST="$DOCKER_HOST" ISOLATED_ROOT="$ISOLATED_ROOT" ISOLATED_DATA="$ISOLATED_DATA" ISOLATED_STORE="$ISOLATED_STORE" GIT_CONFIG_NOSYSTEM=1',
     )
     # The scrubbed environment invokes the same explicit socket; revalidate
     # before pulling any authenticated private base.
     marker = 'test "$(gh api user --jq .login)" = quarj0\nexport PYTHONNOUSERSITE=1'
     require(build.count(marker) == 1)
-    build = build.replace(marker, marker + "\n" + check[check.index("verify_daemon()") :])
+    # Recheck exact private data guard inside the credential-scrubbed context.
+    data_function = check[check.index("verify_data_directory()") : check.index("\ncase ")]
+    build = build.replace(
+        marker, marker + "\n" + data_function + "\n" + check[check.index("verify_daemon()") :]
+    )
+    # Report a line number only; never echo commands or credential-bearing output.
+    build = build.replace(
+        "set -Eeuo pipefail\nset +x",
+        'set -Eeuo pipefail\nset +x\ntrap \'printf "Local build guard failed at line %s; no publication attempted.\\n" "$LINENO" >&2\' ERR',
+    )
     # A workstation must not receive privileged production R2 credentials.
     # This is ONLY an exact immutable base/postimage local rehearsal, not
     # historical evidence. The independent verifier must audit on its own
