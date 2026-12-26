@@ -266,6 +266,68 @@ jobs:
           export INITIAL_FREE_GO_BINARY="$RUNNER_TEMP/hookstride-go"
           uv run --frozen python manage.py shell -c 'from scripts.ci.rehearse_initial_free_workspace import run; run()'
 
+  rehearse-timing-history-adapter:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-bootstrap-fixture
+          POSTGRES_DB: hookstride_production_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_production_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Rehearse exact restricted timing export via actual disposable login
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ && "$PG_PORT" =~ ^[0-9]+$ ]]
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          uv sync --frozen --all-groups
+          uv run --frozen python manage.py migrate --noinput
+          (cd dataplane && go build -o "$RUNNER_TEMP/hookstride-timing-go" .)
+          HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$DATABASE_URL?sslmode=disable" "$RUNNER_TEMP/hookstride-timing-go" init-schema
+          sql() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_production_fixture "$@"; }
+          pin="$(sql -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
+          sh deploy/go-production/render-fleet-bootstrap.sh hookstride_production_fixture "$pin" | sql
+          cat scripts/ci/rehearse-production-timing-v2-setup.sql \
+              dataplane/production_timing_history_v2_draft.sql \
+              scripts/ci/rehearse-production-timing-v2-adapter.sql | sql
+          export HOOKSTRIDE_TIMING_TEST_DSN="postgresql://hookstride_prod_go_api:disposable-timing-adapter-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture?sslmode=disable"
+          (cd dataplane && go test -race -count=1 -run '^TestTimingExport' -json .) | tee "$RUNNER_TEMP/timing-export.jsonl"
+          python3 - "$RUNNER_TEMP/timing-export.jsonl" <<'PY'
+          import json, sys
+          rows = [json.loads(line) for line in open(sys.argv[1])]
+          expected = {
+              "TestTimingExportRestrictedPG",
+              "TestTimingExportReadsBoundedOrderedAuthorizedBatches",
+              "TestTimingExportRejectsCardinalityOrderAndForeignRecordBeforeAppending",
+              "TestTimingExportBoundsIdentifiersCancellationAndExactWireCap",
+          }
+          observed = {r.get("Test") for r in rows if r.get("Action") == "pass"}
+          assert expected <= observed, expected - observed
+          assert not any(r.get("Action") in ("skip", "fail") and str(r.get("Test", "")).startswith("TestTimingExport") for r in rows)
+          PY
+
   rehearse-exact-go-images:
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: ubuntu-24.04

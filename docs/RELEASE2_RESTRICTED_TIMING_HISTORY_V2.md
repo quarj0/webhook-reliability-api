@@ -2,9 +2,20 @@
 
 Based on exact live-main source bab9ce489390120bca35f9a77ac869ddfe8aed57.
 This draft is **not** imported by the normal Go bootstrap, production schema
-init or HTTP adapter. It must not be run manually on a live database. Its
+init or legacy HTTP adapter. The new Go helper is deliberately not wired into any route. It must not be run manually on a live database. Its
 isolated PG18 rehearsal runs the exact main schema and role bootstrap first,
 then the fixture, draft and assertions in a single rolled-back transaction.
+
+The separate dormant Go adapter uses the same restricted login and exact v2
+readiness, a read-only repeatable snapshot and two-second maximum context.
+Detailed exports fetch at most eight identifiers per query, verify whole-batch
+row cardinality, exact ordered IDs and matching JSON record IDs before adding
+anything, retain the existing strict encoded 2 MiB wire budget, and stop before
+any further sensitive query on cancellation or truncation. Existing HTTP
+routes and legacy export code remain untouched. A separate disposable PG18
+job uses the real restricted login to verify 17 ordered records, foreign
+and non-dashboard rejection, 40 large payload truncation, summary-only
+output and direct timing table denial; fixtures never touch live data.
 
 The four additive nullable, nonnegative microsecond fields match staged
 delivery telemetry. Historical or unobserved trace components remain null
