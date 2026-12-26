@@ -351,6 +351,10 @@ class TestingResourceInventoryView(TestingResourceView):
             "key_scopes": SCOPE_OPTIONS,
             "can_manage": role in SIMULATORS,
             "can_manage_keys": role in MANAGERS,
+            "connection_count_policy": {
+                "unlimited": True, "commercial_limit": None,
+                "default_forwarding": True, "simulation_only": True,
+            },
         }
         # Report exactly the effective capacity plan and predicates used for
         # admission, scoped to this Testing project; never count Production.
