@@ -24,7 +24,11 @@ from apps.webhooks.log_redaction import (
 from apps.webhooks.models import Endpoint
 
 _client = httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False)
+_analytics_client = httpx.Client(
+    timeout=httpx.Timeout(20.0, connect=3.0), follow_redirects=False, trust_env=False,
+)
 _max_response_bytes = 2 * 1024 * 1024
+ANALYTICS_MAX_RESPONSE_BYTES = _max_response_bytes
 _event_fields = (
     "id",
     "endpoint",
@@ -61,6 +65,13 @@ _filters = (
 class GoHistoryUnavailable(APIException):
     status_code = 503
     default_detail = "Go delivery history is temporarily unavailable."
+
+
+class AnalyticsWindowTooLarge(APIException):
+    status_code = 503
+    default_detail = {
+        "code": "ANALYTICS_WINDOW_TOO_LARGE", "detail": "Choose a shorter analytics window.",
+    }
 
 
 class GoHistoryReadOnly(APIException):
@@ -104,6 +115,7 @@ _private_v2_marker = "X-Hookstride-Private-History-V2"
 _private_history_fixed_paths = frozenset({
     "events/", "events/export/", "stats/", "delivery-metrics/", "delivery-throughput/",
     "delivery-history-revision/", "delivery-security/", "destinations/observability/",
+    "advanced-analytics/",
     "recovery-notices/", "inbound-source-volume/",
 })
 _uuid_path = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -122,8 +134,8 @@ def private_history_v2_url(path):
     return legacy_url.removesuffix(legacy_suffix) + "/internal/v2/history/" + path
 
 
-def _read_history_response(url, params, headers, *, event, canonical):
-    with _client.stream("GET", url, params=params, headers=headers) as response:
+def _read_history_response(url, params, headers, *, event, canonical, client=None):
+    with (client or _client).stream("GET", url, params=params, headers=headers) as response:
         if response.headers.get("X-Hookstride-Data-Plane") != "go":
             raise GoHistoryUnavailable
         marker = response.headers.get(_private_v2_marker)
@@ -140,6 +152,19 @@ def _read_history_response(url, params, headers, *, event, canonical):
             raise NotFound("Event not found.")
         if response.status_code == 400 and params:
             raise ValidationError("Invalid delivery history filters.")
+        if client is _analytics_client and response.status_code == 503:
+            # Expose only the fixed bounded-query failure, never private response details.
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                if len(body) + len(chunk) > 1024:
+                    raise GoHistoryUnavailable
+                body.extend(chunk)
+            if json.loads(body) == {
+                "code": "ANALYTICS_WINDOW_TOO_LARGE",
+                "detail": "Choose a shorter analytics window.",
+            }:
+                raise AnalyticsWindowTooLarge
+            raise GoHistoryUnavailable
         response.raise_for_status()
         body = bytearray()
         for chunk in response.iter_bytes():
@@ -562,3 +587,19 @@ def _project_summary(project, path, fields, params=None, *, include_trend=False)
         ],
     }
     return summary
+
+
+def advanced_analytics(project, window):
+    """Canonical private-only analytics; never fall back to legacy/public routes."""
+    try:
+        token = project_history_token(project)
+        result = _read_history_response(
+            private_history_v2_url("advanced-analytics/"), {"window": window},
+            {"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.pk)},
+            event=False, canonical=True, client=_analytics_client,
+        )
+        if result is _old_history_version:
+            raise GoHistoryUnavailable
+        return result
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        raise GoHistoryUnavailable from None

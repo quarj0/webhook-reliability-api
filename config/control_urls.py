@@ -13,9 +13,15 @@ def control_urlpatterns():
             "control/v1/",
             include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
         ))
+    from apps.events.advanced_analytics import ProjectAdvancedAnalyticsView
     from apps.ingress.control_api import IncomingBindingDetailView, IncomingRegistrationRotateView
     from apps.ingress.registration import V2RegisterReferenceView
 
+    routes.append(path(
+        "control/v2/projects/<uuid:project_id>/advanced-analytics/",
+        ProjectAdvancedAnalyticsView.as_view(),
+        name="control-v2-project-advanced-analytics",
+    ))
     routes.append(path(
         "control/v2/incoming/register-reference/", V2RegisterReferenceView.as_view(),
         name="control-v2-register-reference",
