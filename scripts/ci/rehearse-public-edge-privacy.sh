@@ -29,7 +29,7 @@ docker pull traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b
 docker pull python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f6b2f55e7491539145e2978f7f97ce9144
 docker image inspect --format '{{json .RepoDigests}}' traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
 docker network create --internal "$network" >/dev/null
-python3 - "$work/route.json" <<'PY'
+python3 - "$work/route.yaml" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -83,14 +83,14 @@ ThreadingHTTPServer(("0.0.0.0", 8088), Handler).serve_forever()
 PY
 # Synthetic files contain no secrets. The containers deliberately lack
 # DAC_OVERRIDE, so make these two read-only bind inputs readable explicitly.
-chmod 0444 "$work/backend.py" "$work/route.json"
+chmod 0444 "$work/backend.py" "$work/route.yaml"
 backend="$(docker run -d --network "$network" --network-alias fixture-backend \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -v "$work/backend.py:/fixture.py:ro" python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f6b2f55e7491539145e2978f7f97ce9144 python -B /fixture.py)"
 proxy="$(docker run -d --network "$network" --network-alias fixture-proxy \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  -v "$work/route.json:/route.json:ro" traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a \
-  --entrypoints.web.address=:8080 --providers.file.filename=/route.json --log.level=ERROR)"
+  -v "$work/route.yaml:/route.yaml:ro" traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a \
+  --entrypoints.web.address=:8080 --providers.file.filename=/route.yaml --log.level=ERROR)"
 docker exec -i "$backend" python -B - <<'PY'
 import http.client
 import time
