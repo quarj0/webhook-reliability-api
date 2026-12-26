@@ -54,6 +54,9 @@ on:
       - tests/test_workspace_saml_configuration.py
       - apps/security/saml_entitlement.py
       - apps/billing/enterprise_contracts.py
+      - apps/billing/paid_security.py
+      - tests/test_paid_security_entitlement.py
+      - apps/controlplane/migrations/0017_projectsubscription_security_entitlement_epoch.py
       - apps/billing/migrations/**
       - tests/test_enterprise_contract_policy.py
       - tests/test_saml_workspace_login.py
@@ -382,4 +385,26 @@ jobs:
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
           assert len(cases) == 24 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
           assert any(case.get("name") == "test_sync_rolls_back_when_digest_belongs_to_another_project" for case in cases), "cross-project digest rollback fixture did not run"
+          PY
+      - name: Verify paid Team SAML on disposable PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/paid-saml.xml" \
+            tests/test_paid_security_entitlement.py \
+            tests/test_workspace_saml_configuration.py::test_automatic_standard_paid_saml_entitlement \
+            tests/test_workspace_saml_configuration.py::test_paid_subscription_from_another_workspace_does_not_authorize_saml \
+            tests/test_workspace_saml_configuration.py::test_team_paid_deadline_elapsed_without_any_intervening_write_never_revives \
+            tests/test_saml_workspace_login.py::test_signed_saml_login_and_scope \
+            tests/test_saml_workspace_login.py::test_paid_team_signed_session_preserves_renewal_but_never_revives_after_lapse
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "paid-saml.xml").findall(".//testcase")
+          assert len(cases) == 16 and all(len(case) == 0 for case in cases), "paid SAML fixtures did not pass"
           PY
