@@ -245,7 +245,6 @@ jobs:
           set -euo pipefail
           export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
           python3 -B -m unittest discover -s scripts/ops -p 'test_production_forward_manifest.py' -v
-          bash scripts/ci/rehearse-reviewed-forward-migration.sh
 
       - name: Rehearse fresh bootstrap and refusal of wrong database, pin and rerun
         env:
@@ -395,6 +394,42 @@ jobs:
           [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
           uv python install 3.14.6
           bash scripts/ci/rehearse-reviewed-webhooks-forward.sh
+
+  rehearse-reviewed-forward-history-old-runtime:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-bootstrap-fixture
+          POSTGRES_DB: hookstride_production_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_production_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d23d7661255f59ba750336366b9761283a4a6bad
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - name: Preserve original single historical-default controller proof on exact older source
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = d23d7661255f59ba750336366b9761283a4a6bad
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          uv sync --frozen --all-groups
+          uv run --frozen python manage.py migrate --noinput
+          bash scripts/ci/rehearse-reviewed-forward-migration.sh
 
   rehearse-timing-history-adapter:
     if: github.repository == 'quarj0/webhook-reliability-api'
