@@ -15,6 +15,8 @@ from .knowledge import (
     product_overview_reply,
     product_sdk_reply,
 )
+from .native_catalog import native_catalog_reply
+from .policy import is_private_question
 
 _DOC = "https://hookstride.com"
 _MUTATION = (
@@ -44,7 +46,7 @@ _TECHNICAL = re.compile(
 _RECEIVER = re.compile(r"\b(?:receivers?|destinations?|endpoints?|consumer|downstream)\b", re.I)
 _INTAKE = re.compile(
     r"\b(?:intake|admission|submit(?:ting)?|submission|outgoing api|"
-    r"send(?:ing)? api|hookstride api)\b|/api/v2/events/", re.I,
+    r"send(?:ing)? api|event api|events api|hookstride api)\b|/api/v2/events/", re.I,
 )
 _ROUTE = re.compile(
     r"\b(?:route|routes|routed|routing|fan[- ]?out|forward(?:ing)?|"
@@ -326,18 +328,56 @@ def _send_receive_reply(text):
     )
 
 
-def resolve_status_guidance(question):
-    """Classify explicit HTTP status evidence, not incidental numeric IDs."""
+def _intake_rate_limit_reply():
+    return _reply(
+        "If the **Hookstride event API** returned HTTP 429, intake may have rejected "
+        "the event due to quota, rate limiting or exhausted hold capacity. "
+        "Inspect the response's error code and Retry-After header; a hold-buffer-full "
+        "rejection means no event was accepted or charged. Do not start a rapid retry "
+        "loop. After the indicated limit clears, retry the same logical submission "
+        "with the original idempotency key. If you already received an accepted event "
+        "ID or 202 held receipt, poll that original event rather than re-POSTing it. "
+        "Share the non-secret error code, Retry-After value and event ID (if provided); "
+        "never share your API key, signing secret or raw payload. "
+        + _link("Billing and Refund Policy", "/billing-policy"),
+        ("Billing and Refund Policy", "/billing-policy"),
+        ("Delivery recovery", "/docs#delivery-recovery"),
+    )
+
+
+def _status_stage_followup(question, prior):
+    """Use only an immediately preceding ambiguous status question as evidence."""
     text = question.casefold().strip()
-    if explicit_action_request(text) or _SECRET_REQUEST.search(text):
+    previous = prior.casefold().strip()
+    if (not prior or is_private_question(prior) or requested_event_id(prior)
+            or _HELD_MARKER.search(previous)):
         return None
-    if requested_event_id(question) and is_diagnostics_question(question):
+    # Reuse the original stage clarifier, so arbitrary numbers, time durations,
+    # private/action requests and existing scoped diagnoses cannot establish a code.
+    prior_reply = resolve_status_guidance(prior)
+    if not prior_reply or "Which endpoint returned the code:" not in prior_reply[0]:
         return None
-    if re.search(
-        r"^\s*(?:(?:can|could|would) you (?:please )?)?"
-        r"(?:check|inspect|debug|review|diagnose|investigate)\b", text,
+    _, codes = _status_evidence(prior)
+    if codes != (429,):
+        return None
+    if re.fullmatch(
+        r"(?:it was |from |on |i mean )?(?:the )?"
+        r"(?:hookstride (?:event )?api|events? api|intake(?: api)?|"
+        r"(?:sending|outgoing|submission) (?:api|endpoint)|/api/v2/events/)"
+        r"[?.!\s]*", text,
     ):
-        return None
+        return _intake_rate_limit_reply()
+    if re.fullmatch(
+        r"(?:it was |from |on |i mean )?(?:my |our |the )?"
+        r"(?:receiver|destination|receiving endpoint|downstream service)[?.!\s]*",
+        text,
+    ):
+        return _receiver_status_reply((429,))
+    return None
+
+
+def _status_evidence(question):
+    text = question.casefold().strip()
     clean = _UUID.sub(" ", text)
     clean = re.sub(
         r"\b\d+\s*(?:credits?|events?|kib|bytes?|milliseconds?|ms|seconds?|"
@@ -351,6 +391,22 @@ def resolve_status_guidance(question):
         for match in pattern.finditer(clean)
         for code in _HTTP_CODE.findall(match["codes"])
     ))
+    return clean, codes
+
+
+def resolve_status_guidance(question):
+    """Classify explicit HTTP status evidence, not incidental numeric IDs."""
+    text = question.casefold().strip()
+    if explicit_action_request(text) or _SECRET_REQUEST.search(text):
+        return None
+    if requested_event_id(question) and is_diagnostics_question(question):
+        return None
+    if re.search(
+        r"^\s*(?:(?:can|could|would) you (?:please )?)?"
+        r"(?:check|inspect|debug|review|diagnose|investigate)\b", text,
+    ):
+        return None
+    clean, codes = _status_evidence(question)
     if _HELD_MARKER.search(clean):
         answer = held_receipt_answer(question)
         if answer:
@@ -371,6 +427,8 @@ def resolve_status_guidance(question):
         return _ambiguous_status_reply(codes)
     if receiver:
         return _receiver_status_reply(codes)
+    if intake and codes == (429,):
+        return _intake_rate_limit_reply()
     if intake and any(code in (202, 429, 503) for code in codes):
         return _reply(
             held_receipt_answer("What do 202, 429 and 503 intake responses mean?"),
@@ -411,6 +469,12 @@ def resolve_public_guide(question, prior_user_questions=(), *, allow_ambiguous=F
     ):
         return None  # Scoped diagnostic authority belongs to the existing read path.
     prior = prior_user_questions[-1] if prior_user_questions else ""
+    catalog = native_catalog_reply(question, prior if not is_private_question(prior) else "")
+    if catalog:
+        return catalog
+    stage = _status_stage_followup(question, prior)
+    if stage:
+        return stage
     fit_anchor = ""
     for earlier in prior_user_questions[-4:]:
         if product_overview_reply(earlier) or product_fit_reply(earlier):

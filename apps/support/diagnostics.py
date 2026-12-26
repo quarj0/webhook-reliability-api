@@ -61,7 +61,8 @@ def infer_diagnostic_project(user, question):
 
 
 _DIAGNOSTICS = re.compile(
-    r"\b(?:debug|diagnos(?:e|is|tic)|investigate|check|review|inspect|analy[sz]e)\b"
+    r"\b(?:debug|diagnos(?:e|is|tic)|troubleshoot(?:ing)?|investigate|check|review|"
+    r"inspect|analy[sz]e)\b"
     r".{0,80}\b(?:deliver(?:y|ies)|events?|attempts?|failures?|logs?|webhooks?)\b|"
     r"\b(?:why\s+(?:did|has|is|was)\s+(?:my|the)\s+"
     r"(?:event|webhook|destination|delivery|receiver).{0,50}"
@@ -94,7 +95,8 @@ def requested_event_id(question):
 def needs_specific_event_id(question):
     text = diagnostic_intent_text(question)
     return bool(
-        re.search(r"\b(?:my|the|this|that)\s+(?:event|webhook)\b", text, re.I)
+        (re.search(r"\b(?:my|the|this|that)\s+(?:failed\s+)?(?:events?|webhooks?)\b",
+                   text, re.I) or re.search(r"\btroubleshoot(?:ing)?\b", text, re.I))
         and not re.search(r"\b(?:latest|most recent|last)\b", text, re.I)
     )
 
