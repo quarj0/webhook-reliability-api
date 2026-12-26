@@ -25,6 +25,22 @@ test("both restored preview routes keep the current sign-in guard", async ({requ
   }
 });
 
+test("restored entry initializes team state before rendering every non-live workspace branch", async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  for (const path of [
+    '/dashboard',
+    '/dashboard-test',
+    '/dashboard?mode=testing&section=workspace',
+    '/dashboard?mode=production&section=account',
+  ]) {
+    await page.goto(path);
+    await expect(page.locator('.hs-dashboard main')).toBeVisible();
+    await expect(page.locator('nav').getByRole('button', { name: /Workspace & Team/ })).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
 const screens = [
   ['Overview', 'Delivery Overview & Telemetry'],
   ['Delivery Inspector', 'Delivery Inspector'],
