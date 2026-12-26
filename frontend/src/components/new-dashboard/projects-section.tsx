@@ -4,12 +4,15 @@
 
 import { Check, Copy, FolderKanban, Plus, Trash2 } from 'lucide-react';
 import { PlanUpgradeNotice } from './plan-upgrade';
+import { useProjectDeliveryPosture } from './use-project-delivery-posture';
 
 export function ProjectsSection({
   projects, live, currentPlan, canCreateLive, setShowCreateProjectModal,
   projectInventory, activeProjectId, setActiveProjectId, setProjectToDelete,
   setDeleteConfirmSlug, liveInventory, copyToClipboard, copiedId,
 }) {
+  const scopedProject = live ? liveInventory.projects.find(project => project.id === activeProjectId) : null;
+  const setup = useProjectDeliveryPosture(scopedProject?.id ?? null);
   const accountId = liveInventory.projects.find(p => p.id === activeProjectId)?.accountId;
   const membership = liveInventory.memberships.find(m => accountId && m.account_id === accountId)
     ?? (liveInventory.memberships.length === 1 ? liveInventory.memberships[0] : null);
@@ -126,7 +129,7 @@ export function ProjectsSection({
                             Project Setup
                           </span>
                           <span className="font-mono text-emerald-400 mt-0.5 block">
-                            {live ? 'Not reported' : proj.engineProvisioned ? `Synced (${proj.syncedAt})` : 'Pending'}
+                            {!live ? proj.engineProvisioned ? `Synced (${proj.syncedAt})` : 'Pending' : proj.id !== scopedProject?.id ? 'Select to check' : setup.loading ? 'Checking selected project…' : setup.data?.observed_at ? 'Active · worker observed' : setup.data ? 'Active · no recent observation' : 'Active · delivery unverified'}
                           </span>
                         </div>
                         <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">

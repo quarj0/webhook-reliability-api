@@ -8,6 +8,9 @@ export type WorkspaceTeam = {
   canInvite: boolean;
   members: TeamRow[];
   invitations: TeamRow[];
+  productionProjectCount?: number;
+  selfAuthenticatorEnabled?: boolean;
+  selfMembershipId?: string;
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -35,5 +38,18 @@ export function parseWorkspaceTeam(value: unknown, id: string): WorkspaceTeam | 
   const members = readRows(value.members, false);
   const invitations = readRows(value.invitations, true);
   if (!members || !invitations) return null;
-  return { id, role: value.role, canInvite: value.can_invite === true, members, invitations };
+  const projectAccess = value.production_project_access;
+  const count = record(projectAccess) && projectAccess.model === "workspace_membership"
+    ? projectAccess.project_count : null;
+  const self = value.current_member;
+  const verifiedSelf = record(self) && typeof self.membership_id === "string" &&
+    typeof self.authenticator_enabled === "boolean" &&
+    members.some(row => row.id === self.membership_id && row.role === value.role)
+    ? { selfMembershipId: self.membership_id, selfAuthenticatorEnabled: self.authenticator_enabled }
+    : {};
+  return { id, role: value.role, canInvite: value.can_invite === true, members, invitations,
+    ...(typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+      ? { productionProjectCount: count } : {}),
+    ...verifiedSelf,
+  };
 }
