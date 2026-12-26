@@ -4,7 +4,7 @@ import hashlib
 import io
 import tarfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from production_full_stack_docker import GO_PROJECT, clone_request, ingress_name, ingress_request
 from production_full_stack_go import (
@@ -463,6 +463,30 @@ class RetainedInfrastructureTests(unittest.TestCase):
         self.docker.assert_any_call([
             "exec", self.gateway, "python", "deploy/egress/database_gateway.py", "--check",
         ], 20)
+
+    def test_timestamp_fallback_is_used_by_retained_adapter_and_live_config_checked(self):
+        def images(identity):
+            image = copy.deepcopy(self.image)
+            if identity == self.plan["images"]["go_egress"]:
+                image["RootFS"]["Layers"] = ["different"]
+            return image
+
+        self.engine.image.side_effect = images
+        original = self.docker.side_effect
+
+        def docker(args, timeout):
+            if args[:3] == ["exec", self.proxy, "sha256sum"]:
+                return (PROXY_CONFIG_SHA + "  /etc/squid/squid.conf\n").encode()
+            return original(args, timeout)
+
+        self.docker.side_effect = docker
+        with patch("production_full_stack_go.retained_proxy_compatible",
+                   return_value=True) as proof:
+            self.assertTrue(self.host.verify_retained(self.plan))
+            proof.assert_called_once()
+        self.docker.assert_any_call(["exec", self.proxy, "sha256sum",
+                                     "/etc/squid/squid.conf"], 15)
+        self.engine.stop.assert_not_called()
 
     def test_refuses_different_retained_database_scope(self):
         self.objects["candidate"]["Config"]["Env"] = [

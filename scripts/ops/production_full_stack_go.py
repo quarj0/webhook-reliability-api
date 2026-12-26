@@ -480,7 +480,9 @@ def _proxy_layer_semantics(raw, diff_id):
 
 def _proxy_archive_semantics(path, old_layers, new_layers):
     require(path.stat().st_size <= PROXY_ARCHIVE_LIMIT, "Proxy archive too large")
-    changed = [i for i, (old, new) in enumerate(zip(old_layers, new_layers, strict=False)) if old != new]
+    changed = [
+        i for i, (old, new) in enumerate(zip(old_layers, new_layers, strict=False)) if old != new
+    ]
     require(len(old_layers) == len(new_layers) and len(old_layers) >= 3 and changed
             and set(changed) <= set(range(len(old_layers) - 2, len(old_layers))),
             "Proxy base image changed; separate infrastructure rollout required")
@@ -562,7 +564,9 @@ def retained_proxy_compatible(current, candidate):
     current_fs, current_config, current_os, current_arch = image_runtime(current)
     new_fs, new_config, new_os, new_arch = image_runtime(candidate)
     old_layers, new_layers = tuple(current_fs["Layers"]), tuple(new_fs["Layers"])
-    changed = [i for i, (old, new) in enumerate(zip(old_layers, new_layers, strict=False)) if old != new]
+    changed = [
+        i for i, (old, new) in enumerate(zip(old_layers, new_layers, strict=False)) if old != new
+    ]
     require(current_config == new_config and current_os == new_os and current_arch == new_arch
             and {k: v for k, v in current_fs.items() if k != "Layers"}
             == {k: v for k, v in new_fs.items() if k != "Layers"}
@@ -627,9 +631,13 @@ test -n "$gid"
 set -- $(stat -c '%a %u %g %h' "$key")
 test "$2" = 0 && test "$4" = 1
 if test "$1" = 640; then test "$3" = "$gid"; else test "$1" = 600; fi
-set -- $(stat -c '%a %u' /etc/ssl/certs)
-test "$2" = 0
-case "$1" in 755|555) ;; *) exit 1;; esac
+for dir in /etc /etc/ssl /etc/ssl/certs; do
+ test -d "$dir" && test ! -L "$dir"
+ set -- $(stat -c '%a %u %g' "$dir")
+ test "$2" = 0 && test "$3" = 0
+ case "$1" in 755|555) ;; *) exit 1;; esac
+done
+test -d /etc/ssl/private && test ! -L /etc/ssl/private
 set -- $(stat -c '%a %u %g' /etc/ssl/private)
 test "$2" = 0
 case "$1" in 700) ;; 710|750) test "$3" = "$gid";; *) exit 1;; esac
@@ -741,8 +749,9 @@ class GoRetainedInfrastructure:
         current = self.engine.image(obj["Image"])
         require(digest in candidate["RepoDigests"]
                 and candidate["Config"]["Labels"]["org.opencontainers.image.revision"]
-                == plan["revision"] and current["Id"] == obj["Image"]
-                and image_runtime(current) == image_runtime(candidate),
+                == plan["revision"] and current["Id"] == obj["Image"],
+                "Proxy runtime changed; separate infrastructure rollout required")
+        require(retained_proxy_compatible(current, candidate),
                 "Proxy runtime changed; separate infrastructure rollout required")
         # No bind or volume may replace executable or configuration paths.
         require(all(m["Destination"] in ("/var/log/squid", "/var/spool/squid")
