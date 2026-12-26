@@ -64,7 +64,7 @@ _DIAGNOSTICS = re.compile(
     r"\b(?:debug|diagnos(?:e|is|tic)|investigate|check|review|inspect|analy[sz]e)\b"
     r".{0,80}\b(?:deliver(?:y|ies)|events?|attempts?|failures?|logs?|webhooks?)\b|"
     r"\b(?:why\s+(?:did|has|is|was)\s+(?:my|the)\s+"
-    r"(?:event|webhook|destination|delivery).{0,50}"
+    r"(?:event|webhook|destination|delivery|receiver).{0,50}"
     r"(?:fail(?:s|ed|ing|ures?)?|pending|retr(?:y|ies|ied|ying))|"
     r"latest\s+(?:event|delivery|failure)\s+(?:status|log|diagnos))\b",
     re.I,
@@ -85,7 +85,7 @@ def is_diagnostics_question(question):
 def requested_event_id(question):
     """Recognize a specifically labelled event UUID, never an arbitrary UUID."""
     match = re.search(
-        r"\bevent\s+(?:id|uuid)\s*[:=]?\s*"
+        r"\bevent(?:\s+(?:id|uuid))?\s*[:=]?\s*"
         r"([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\b", question, re.I,
     )
     return UUID(match[1]) if match else None

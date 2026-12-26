@@ -26,10 +26,10 @@ PUBLIC_DOC_LINKS = {
     "Current service status and incident reporting": "/status",
     "Supported native providers and delivery formatting": "/integrations",
     "Getting started": "/docs",
-    "SDK releases and browser JavaScript": "/docs/sdks",
+    "SDK releases and browser JavaScript": "/docs#language-sdks",
     "Dead-letter handling and automatic replay availability": "/docs",
-    "Command-line interface (CLI)": "/docs/cli",
-    "CLI authentication and console": "/docs/cli",
+    "Command-line interface (CLI)": "/docs#cli-console",
+    "CLI authentication and console": "/docs#cli-console",
     "Dashboard and developer API": "/docs",
     "Project administration and team access": "/docs",
     "Deliveries, event replay and activity": "/docs",
@@ -57,7 +57,7 @@ PUBLIC_DOC_LINKS = {
     "Routing rules, reference bindings and event selection": "/docs",
     "Destination lifecycle and signing secrets": "/docs",
     "Sending events, delivery attempts and activity": "/docs",
-    "CLI installation and event testing": "/docs/cli",
+    "CLI installation and event testing": "/docs#cli-console",
     "Team invitations, roles and workspace ownership": "/dashboard",
     "Plans, subscribing and making payments": "/#pricing",
     "Payments, refunds and billing disputes": "/billing-policy",
@@ -152,22 +152,42 @@ _SDK_LANGUAGES = (
 
 def product_sdk_reply(question, previous_question=""):
     text = question.casefold()
-    sdk_context = bool(_SDK_TERM.search(previous_question))
-    language_only = bool(re.fullmatch(
-        r"(?:what about|how about|for|install(?: for)?|how do i install) "
-        r"(?:python|javascript|typescript|node(?:\.js)?|go|golang|php|java|rust|ruby|c\+\+)"
-        r"(?: sdk)?[?!.\s]*", text,
+    sdk_context = bool(
+        _SDK_TERM.search(previous_question)
+        or re.search(
+            r"\b(?:programming|supported|which|what) languages?\b", previous_question, re.I,
+        )
+    )
+    named_language = any(re.search(pattern, text) for _, _, pattern, _ in _SDK_LANGUAGES)
+    if sdk_context and re.search(r"\bgo\b", text):
+        named_language = True
+    language_inquiry = named_language and bool(re.search(
+        r"\b(?:use|install|integrate|start|example|setup|what about|how about|"
+        r"how|can i|which|for|with|show)\b", text,
     ))
+    broad_languages = re.search(
+        r"\b(?:programming|supported|server-side|client) languages?\b|"
+        r"\b(?:which|what) languages?\b", text,
+    ) and re.search(r"\b(?:hookstride|support|sdk|sdks|use)\b", text)
+    language_context = (
+        sdk_context and language_inquiry and not re.search(
+            r"\b(?:billing|pricing|refund|account recovery|routing|replay|"
+            r"mfa|credentials?|secrets?|tokens?|keys?|signature|verify|verification|"
+            r"receiver|rotat\w*|revoke|send(?:ing)?|receive|delivery status)\b", text,
+        )
+    )
     if not (
         (_SDK_TERM.search(text) and _SDK_QUESTION.search(text))
-        or (sdk_context and language_only)
+        or language_context or broad_languages
         or (sdk_context and re.fullmatch(r"(?:which|what) languages[?!.\s]*", text))
     ):
         return None
     # Do not replace an SDK delivery fault or a scoped/customer-specific
     # question with distribution guidance.
     if re.search(
-        r"\b(?:failed|failing|error|timeout|403|401|429|503|not working|my event)\b",
+        r"\b(?:failed|failing|error|timeout|202|403|401|429|503|held|hold|"
+        r"not working|my event|metering|credits?|payload size|rotat\w*|revoke|"
+        r"signature|verify|verification|receiver status)\b",
         text,
     ):
         return None
@@ -175,15 +195,15 @@ def product_sdk_reply(question, previous_question=""):
     if _SDK not in catalog:
         return None
     guide = catalog[_SDK][0]
-    refs = [{"title": _SDK, "url": "/docs/sdks", "excerpt": ""}]
+    refs = [{"title": _SDK, "url": "/docs#language-sdks", "excerpt": ""}]
     languages = [
         (name, anchor, details) for name, anchor, pattern, details in _SDK_LANGUAGES
-        if re.search(pattern, text) or (anchor == "go" and language_only
+        if re.search(pattern, text) or (anchor == "go" and language_context
                                       and re.search(r"\bgo\b", text))
     ]
     if len(languages) == 1:
         name, anchor, details = languages[0]
-        path = "/docs/sdks#sdk-" + anchor
+        path = "/docs#sdk-" + anchor
         guide += (
             "\n\n**" + name + " installation:** " + details
             + " [Open the " + name + " SDK guide](https://hookstride.com" + path + ")."
@@ -288,6 +308,42 @@ def outage_reviewed_reply(sources, question):
                 "send a test automatically. Use the explicit test action and inspect "
                 "delivery history. Never share signing secrets in support."
             )
+    titles = {source["title"] for source in sources}
+    if (
+        "Incoming connections and provider verification" in titles
+        and re.search(r"\b(?:verify|verification|signature|signing)\b", text)
+        and re.search(r"\b(?:incoming|provider|stripe|paystack|github|shopify)\b", text)
+    ):
+        return (
+            "For incoming provider verification, use that provider's documented "
+            "signature scheme and configure its supported connection in the selected "
+            "project. The original provider signature and Hookstride's outgoing "
+            "destination signature are separate; use the appropriate secret at each "
+            "boundary. Never share secrets here. Check the exact provider in the "
+            "[Integrations directory](https://hookstride.com/integrations)."
+        )
+    if (_SDK in titles and _SDK_TERM.search(text)
+            and re.search(r"\b(?:401|403|404|429|503|error|failed|compatib\w*)\b", text)):
+        return (
+                "Check that the SDK release and your environment use the same API "
+                "version, and that the project key has the required scope. For an "
+                "uncertain API submission, preserve the original idempotency key; "
+                "never submit a new logical event to retry an already accepted one. "
+                "The [SDK guide](https://hookstride.com/docs#language-sdks) details "
+                "the documented installation and compatibility options."
+            )
+    if (
+        "Routing rules, reference bindings and event selection" in titles
+        and re.search(r"\b(?:route|routing|reference bindings?)\b", text)
+    ):
+        return (
+            "Review the incoming connection and the destination matches in the "
+            "same project. Supported conditions and trusted-reference bindings "
+            "determine which verified events route to which destinations. "
+            "Test a non-sensitive sample before changing live routes. "
+            "Which event type and destination are you trying to route? "
+            "[Incoming routing](https://hookstride.com/docs#inbound-routing)."
+        )
     return None
 
 

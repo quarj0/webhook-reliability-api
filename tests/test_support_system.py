@@ -33,7 +33,7 @@ from apps.support.models import (
     SupportMessage,
     SupportTicket,
 )
-from apps.support.policy import PRIVATE_REPLY, UNVERIFIED_REPLY, is_private_question, is_safe_answer
+from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
 from apps.support.tasks import deliver_support_outbox, prune_support_conversations
 from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
 
@@ -1107,9 +1107,10 @@ class SupportAPITests(TestCase):
         body = b"".join(response.streaming_content).decode()
         self.assertIn("API keys", body)
         self.assertIn("event: done", body)
-        self.assertTrue(model.called)
-        references = model.call_args.kwargs["references"]
-        self.assertIn("Project API keys", {item["title"] for item in references})
+        model.assert_not_called()
+        self.assertIn("one-time modal", body)
+        self.assertIn("/docs#authentication", body)
+        self.assertNotIn("event: action", body)
         self.assertFalse(ControlToken.objects.filter(user=self.user).count() > 1)
 
     @patch("apps.support.api.stream_answer")
@@ -1349,14 +1350,20 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     @override_settings(SUPPORT_AI_API_KEY="")
-    def test_unconfigured_ai_does_not_create_orphan_chat(self):
+    @patch("apps.support.api.stream_answer")
+    def test_unconfigured_ai_returns_verified_fallback_without_orphan_chat(self, model):
         response = self.client.post(
             "/control/v1/support/ai/",
             {"message": "How do I configure a destination?"},
             content_type="application/json",
         )
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(SupportConversation.objects.count(), 0)
+        self.assertEqual(response.status_code, 200)
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("event: done", body)
+        self.assertIn("destination", body.lower())
+        self.assertEqual(SupportConversation.objects.count(), 1)
+        self.assertEqual(SupportConversation.objects.get().messages.count(), 2)
+        model.assert_not_called()
 
     def test_rejects_keys_before_model_call(self):
         response = self.client.post(
@@ -1460,12 +1467,15 @@ class SupportAPITests(TestCase):
         ])
         response = self.client.post(
             "/control/v1/support/ai/",
-            {"message": "How do I set up incoming webhooks?"},
+            {"message": "How do I configure webhook signature verification for Paystack?"},
             content_type="application/json",
         )
         emitted = b"".join(response.streaming_content).decode()
         self.assertNotIn("github.com", emitted.lower())
-        self.assertIn(UNVERIFIED_REPLY, emitted)
+        self.assertIn("documented", emitted)
+        self.assertIn("appropriate secret", emitted)
+        self.assertNotIn(PRIVATE_REPLY, emitted)
+        model.assert_called_once()
 
     def test_existing_unsafe_conversation_is_sanitized_on_read(self):
         from apps.support.models import SupportMessage

@@ -29,7 +29,8 @@ _PRICE = re.compile(
 _EXCLUDED = re.compile(
     r"\b(?:overage|automatic(?:ally)?|retries?|retrying|fail(?:ed|ure|s)?|"
     r"refunds?|disputes?|chargeback|idempotent|metering|payload|ki[b]?|"
-    r"per event|per request|already paid|payment reference|receipt)\b"
+    r"per event|per request|already paid|payment reference|receipt|"
+    r"held|hold|held_for_credits|expired_for_credits|replay|redeliver|202|429|503)\b"
 )
 _PLAN = re.compile(r"\b(free|flex|team|custom|enterprise)\b")
 _CREDIT_VOLUME = re.compile(

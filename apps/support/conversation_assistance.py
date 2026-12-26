@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.ingress.models import IncomingSource
 from apps.support.billing_context import verified_read_reply
+from apps.support.public_guidance import capability_question
 from apps.webhooks.models import Endpoint, Event, Project
 
 
@@ -411,7 +412,9 @@ def verified_reply(question, previous_user_question, project, user=None):
             return billing_reply
     earlier_topic = _topic(previous_user_question or "")
 
-    instructions = bool(re.search(r"\b(?:how|explain|documentation|instructions|guide)\b", text))
+    instructions = capability_question(question) or bool(re.search(
+        r"\b(?:how|explain|documentation|instructions|guide)\b", text,
+    ))
     if not instructions and re.search(r"\b(?:create|add|start)\b.{0,30}\bproject\b", text):
         return (
             "I can help create a project in a workspace you administer. "
@@ -544,7 +547,7 @@ def verified_reply(question, previous_user_question, project, user=None):
     ))
     if not topic and deictic:
         topic = earlier_topic
-    asks_for_instructions = bool(re.match(
+    asks_for_instructions = capability_question(question) or bool(re.match(
         r"^how\s+(?:do|can|should|would)\s+i\b", text,
     ))
     if topic and (_is_action_request(question) or deictic) and not asks_for_instructions:
