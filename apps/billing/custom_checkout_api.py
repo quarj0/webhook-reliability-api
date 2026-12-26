@@ -65,7 +65,7 @@ class CustomAcceptInput(StrictInput):
     terms_digest = serializers.RegexField(r"^[a-f0-9]{64}$")
     terms_version = serializers.CharField(max_length=64)
     expected_amount_minor = serializers.IntegerField(min_value=100, max_value=2_147_483_647)
-    currency = serializers.ChoiceField(choices=("GHS",))
+    currency = serializers.RegexField(r"^GHS$")
     accepted = serializers.BooleanField()
 
     def validate(self, data):

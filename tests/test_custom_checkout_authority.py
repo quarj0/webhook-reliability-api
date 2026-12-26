@@ -12,11 +12,12 @@ from django.utils import timezone
 from apps.billing.custom_periods import active_custom_period
 from apps.billing.models import CustomCheckoutPolicy, CustomCheckoutQuote, CustomWorkspacePeriod
 from apps.billing.pricing_preview_api import pricing_catalog_revision
+from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.renewal import checkout_integration_identity
 from apps.billing.usd_fx import FX_NAME
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
-from apps.controlplane.models import BillingRecord
+from apps.controlplane.models import BillingRecord, BillingRefund, ControlToken
 from tests.test_billing_payment_intents import CONFIG, client_for, create_fixture, initialize
 
 RUNTIME = "apps.billing.custom_checkout.checkout_runtime_ready"
@@ -204,3 +205,79 @@ class CustomCheckoutAuthorityTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             CustomCheckoutQuote.objects.update(amount_minor=1_000)
         self.assertEqual(CustomCheckoutQuote.objects.get().amount_minor, 212500)
+
+    @patch(RUNTIME, return_value=True)
+    @patch(INITIALIZE, side_effect=initialize)
+    @patch(RATE)
+    def test_processed_refund_revokes_only_paid_period_once(self, rate, provider, runtime):
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        q = self.quote()
+        self.assertEqual(q.status_code, 201, q.data)
+        self.assertEqual(self.intent(q.data).status_code, 201)
+        charge = BillingRecord.objects.get()
+        with patch(VERIFY, return_value=self.provider_verification(charge)):
+            self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
+        period = active_custom_period(self.project.account_id)
+        self.assertIsNotNone(period)
+        refund_status = "pending"
+
+        def provider_refund(path):
+            if path.startswith("/transaction/verify/"):
+                return {
+                    **self.provider_verification(charge),
+                    "id": 76543,
+                }
+            self.assertEqual(path, "/refund?transaction=76543")
+            return [
+                {
+                    "id": 987654,
+                    "transaction": 76543,
+                    "reference": "synthetic-refund",
+                    "amount": charge.amount_minor,
+                    "currency": charge.currency,
+                    "status": refund_status,
+                }
+            ]
+
+        def reconcile():
+            return reconcile_paystack_refund(
+                reference=charge.external_id,
+                refund_reference="synthetic-refund",
+                amount_minor=charge.amount_minor,
+                currency=charge.currency,
+            )
+
+        with patch(VERIFY, side_effect=provider_refund):
+            self.assertEqual(reconcile(), "pending")
+            self.assertIsNotNone(active_custom_period(self.project.account_id))
+            refund_status = "processed"
+            self.assertEqual(reconcile(), "processed")
+            self.assertEqual(reconcile(), "already")
+        period.refresh_from_db()
+        charge.refresh_from_db()
+        self.assertIsNotNone(period.revoked_at)
+        self.assertEqual(charge.status, BillingRecord.Status.REFUNDED)
+        self.assertIsNone(active_custom_period(self.project.account_id))
+        refund = BillingRefund.objects.get()
+        self.assertTrue(refund.requires_review)
+        self.assertFalse(refund.entitlement_adjusted)
+        self.assertEqual(CustomWorkspacePeriod.objects.count(), 1)
+
+    @patch(RUNTIME, return_value=True)
+    @patch(RATE)
+    def test_owner_session_revoked_during_provider_init_never_discloses_link(self, rate, runtime):
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        response = self.quote()
+        self.assertEqual(response.status_code, 201, response.data)
+
+        def initialize_revoked(path, *, payload):
+            ControlToken.objects.filter(pk=self.client.control_token.pk).delete()
+            return initialize(path, payload=payload)
+
+        with patch(INITIALIZE, side_effect=initialize_revoked) as provider:
+            result = self.intent(response.data)
+        self.assertIn(result.status_code, (401, 403, 404))
+        provider.assert_called_once()
+        charge = BillingRecord.objects.get()
+        self.assertEqual(charge.unissued_checkout_identity, "")
+        self.assertFalse(CustomWorkspacePeriod.objects.exists())
