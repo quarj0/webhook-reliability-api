@@ -1,5 +1,6 @@
 """Disposable exact Go forward manifest/SQL rollback rehearsal."""
 
+import hashlib
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,12 +8,16 @@ from tempfile import TemporaryDirectory
 from django.db import connection, transaction
 
 from apps.controlplane.management.commands.production_expand_go_schema import (
+    FILES,
+    PROFILE,
     apply_exact,
     catalog_digest,
     inspect,
+    profile_contract,
+    validate_profile,
     verify_legacy_inventory,
 )
-from scripts.ops.production_go_forward_manifest import FILES, PROFILE, source_bytes, validate
+from scripts.ops.production_go_forward_manifest import COMMAND_PATH, digest, source_bytes
 
 
 def require(ok, message):
@@ -98,15 +103,42 @@ def run():
             after = catalog_digest(cursor)
             transaction.savepoint_rollback(sid)
             require(catalog_digest(cursor) == before, "Fixture rollback changed catalog")
-            manifest = validate({
-                "schema_version": 1, "profile": PROFILE,
+            contract = profile_contract()
+            command = Path(COMMAND_PATH).read_bytes()
+            command_entry = {"path": COMMAND_PATH,
+                "blob_sha": hashlib.sha1(b"blob "+str(len(command)).encode()+bytes([0])+command,
+                                        usedforsecurity=False).hexdigest(),
+                "source_sha256": hashlib.sha256(command).hexdigest()}
+            manifest = validate_profile({
+                "schema_version": 2, "profile": PROFILE,
+                "role_profile": contract["role_profile"],
+                "runtime_roles": contract["runtime_roles"],
+                "api_before": contract["api_before"], "api_after": contract["api_after"],
+                "semantic_contract_sha256": digest(contract), "candidate_command": command_entry,
                 "old_revision": "a" * 40, "candidate_revision": "b" * 40,
                 "database": database, "target_id": pin,
                 "pre_catalog_sha256": before, "post_catalog_sha256": after,
                 "compatibility_proof_sha256": "c" * 64,
                 "files": list(FILES),
             })
+            source_bytes(Path.cwd(), command_entry, command=True)
             require(inspect(cursor, manifest)["state"] == "pending", "No pre-state")
+            for bad in ({**manifest, 'profile': 'unknown-future-v1'},
+                        {**manifest, 'files': list(reversed(manifest['files']))},
+                        {**manifest, 'files': manifest['files'][:1]},
+                        {**manifest, 'api_after': manifest['api_after'][:-1]}):
+                try:
+                    validate_profile(bad)
+                except ValueError:
+                    pass
+                else:
+                    raise RuntimeError('Unknown or reordered candidate profile accepted')
+            try:
+                apply_exact(cursor, manifest, [statements[0]+' ', statements[1]])
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError('Wrong SQL bytes accepted')
             # Wrong post-state must fail and roll back all SQL in the
             # caller's single atomic unit, not leave a partial install.
             try:
