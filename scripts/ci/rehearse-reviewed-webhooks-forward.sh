@@ -140,8 +140,31 @@ else:
     raise AssertionError("Immutable key grant guard failed")
 print("PASS: old runtime legacy replacement, HTTP insert, scoped deny, literal zero DB default and immutable scope")
 '
+# Same-name valid-but-weaker CHECKs must not pass an empty-plan inspection.
+scope_def="$(sql -Atc "SELECT pg_get_constraintdef(oid,true) FROM pg_constraint WHERE conname='wh_api_key_project_scopes_v3' AND conrelid='public.webhooks_apikey'::regclass")"
+transport_def="$(sql -Atc "SELECT pg_get_constraintdef(oid,true) FROM pg_constraint WHERE conname='wh_endpoint_transport_fields_valid' AND conrelid='public.webhooks_endpoint'::regclass")"
+sql -c 'ALTER TABLE public.webhooks_apikey DROP CONSTRAINT wh_api_key_project_scopes_v3, ADD CONSTRAINT wh_api_key_project_scopes_v3 CHECK(true)'
+if "${cmd[@]}" --reviewed-forward-manifest "$manifest"; then exit 1; fi
+sql -c "ALTER TABLE public.webhooks_apikey DROP CONSTRAINT wh_api_key_project_scopes_v3, ADD CONSTRAINT wh_api_key_project_scopes_v3 $scope_def"
+sql -c 'ALTER TABLE public.webhooks_endpoint DROP CONSTRAINT wh_endpoint_transport_fields_valid, ADD CONSTRAINT wh_endpoint_transport_fields_valid CHECK(true)'
+if "${cmd[@]}" --reviewed-forward-manifest "$manifest"; then exit 1; fi
+sql -c "ALTER TABLE public.webhooks_endpoint DROP CONSTRAINT wh_endpoint_transport_fields_valid, ADD CONSTRAINT wh_endpoint_transport_fields_valid $transport_def"
+# A no-op function preserves name, security, owner, trigger enabled state and search path.
+scope_function="$(sql -Atc "SELECT pg_get_functiondef('public.hookstride_immutable_project_key_grants()'::regprocedure)")"
+sql -c 'CREATE OR REPLACE FUNCTION public.hookstride_immutable_project_key_grants() RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $$ BEGIN RETURN NEW; END; $$'
+if "${cmd[@]}" --reviewed-forward-manifest "$manifest"; then exit 1; fi
+sql -c "$scope_function"
+# Changing firing columns while retaining trigger name/function must fail.
+trigger_def="$(sql -Atc "SELECT pg_get_triggerdef(oid,true) FROM pg_trigger WHERE tgname='wh_immutable_project_key_grants' AND tgrelid='public.webhooks_apikey'::regclass")"
+sql -c 'DROP TRIGGER wh_immutable_project_key_grants ON public.webhooks_apikey; CREATE TRIGGER wh_immutable_project_key_grants BEFORE UPDATE OF project_id ON public.webhooks_apikey FOR EACH ROW EXECUTE FUNCTION public.hookstride_immutable_project_key_grants()'
+if "${cmd[@]}" --reviewed-forward-manifest "$manifest"; then exit 1; fi
+sql -c "DROP TRIGGER wh_immutable_project_key_grants ON public.webhooks_apikey; $trigger_def"
+validator_def="$(sql -Atc "SELECT pg_get_functiondef('public.hookstride_project_scope_set_valid(jsonb)'::regprocedure)")"
+sql -c 'CREATE OR REPLACE FUNCTION public.hookstride_project_scope_set_valid(grants jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$ SELECT true $$'
+if "${cmd[@]}" --reviewed-forward-manifest "$manifest"; then exit 1; fi
+sql -c "$validator_def"
 sql -c 'ALTER TABLE public.webhooks_apikey DISABLE TRIGGER wh_immutable_project_key_grants'
 if "${cmd[@]}" --reviewed-forward-manifest "$manifest"; then exit 1; fi
 sql -c 'ALTER TABLE public.webhooks_apikey ENABLE TRIGGER wh_immutable_project_key_grants'
 "${cmd[@]}" --reviewed-forward-manifest "$manifest" | python3 -c 'import json,sys;assert json.load(sys.stdin)["migrations"]==[]'
-echo 'PASS: actual catalog drift before and after the exact eight-node reviewed forward plan refused'
+echo 'Same-name weakened checks, trigger/function/validator drift and disabled trigger all refused, exact catalog restored PASS'

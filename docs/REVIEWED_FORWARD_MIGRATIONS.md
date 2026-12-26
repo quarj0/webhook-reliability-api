@@ -80,9 +80,15 @@ Only the complete initial chain is accepted, under the same owner-reviewed
 manifest. The initial actual PostgreSQL `scopes IS NULL` and HTTP-only CHECK
 definitions must match the legacy catalog; apply holds the two exact tables
 under the existing lock timeout and advisory lease before checking again.
-After apply (and on recorded empty-plan inspection), verify the exact
-validated replacement CHECKs, old CHECK absence, enabled immutable scope
-and transport triggers, and canonical scope validator metadata/behavior.
+After apply (and on recorded empty-plan inspection), pin the exact PostgreSQL
+18.7 `pg_get_constraintdef`, `pg_get_triggerdef`, and `pg_get_functiondef`
+definitions with search path fixed to `pg_catalog`, then restore the original
+path. Require the exact validated replacement CHECKs, old CHECK absence,
+normal enabled immutable scope/transport triggers with matching table-owner
+functions, and exact canonical scope validator definition and behavior.
+Same-name permissive CHECKs, enabled no-op functions, changed firing columns,
+weakened validators and disabled triggers all fail closed; any PostgreSQL
+catalog rendering/version drift needs a new reviewed proof.
 An unknown or partial chain, changed source/state/catalog, unexpected
 constraint, or missing/disabled trigger fails closed. No generic removal,
 reverse migration, new runtime privilege, scoped key or polling activation is
@@ -96,7 +102,8 @@ and eight independently reviewable #1308 migration blobs in separate
 disposable checkouts. It applies them through the real manifest command,
 proves old runtime legacy key/HTTP/usage behavior and no scoped issuance,
 tests the exact catalog and immutable CHECKs, and rejects deliberate prior
-CHECK and later disabled-trigger drift. These are synthetic test-only
+CHECK drift plus same-name permissive CHECKs, no-op function, changed trigger
+firing columns, weakened validator and disabled trigger drift after apply. These are synthetic test-only
 receipts; the eventual live active/candidate revision, exact protected owner
 manifest and actual compatibility evidence remain mandatory. No migration
 files are added to this controller-only branch.

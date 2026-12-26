@@ -220,6 +220,9 @@ def _verify_initial_replacement_catalog(reviewed, *, applying):
                 "LOCK TABLE public.webhooks_apikey, public.webhooks_endpoint "
                 "IN ACCESS EXCLUSIVE MODE"
             )
+        cursor.execute("SELECT current_setting('search_path')")
+        previous_path = cursor.fetchone()[0]
+        cursor.execute("SELECT set_config('search_path','pg_catalog',true)")
         for table, name, definition in expected:
             cursor.execute(
                 """
@@ -233,12 +236,41 @@ def _verify_initial_replacement_catalog(reviewed, *, applying):
             )
             if cursor.fetchall() != [(definition,)]:
                 raise CommandError("Reviewed initial CHECK catalog differs from legacy source.")
+        cursor.execute("SELECT set_config('search_path',%s,true)", [previous_path])
+
+
+# Exact PostgreSQL 18.7 pretty-printed definitions from the immutable
+# reviewed source, rendered with search_path=pg_catalog to qualify public
+# objects consistently. Any version/semantic drift needs a fresh review.
+POST_CHECK_SHA256 = {
+    "wh_api_key_project_scopes_v3":
+        "2908edc2a56f03e781feaa2a00fb735437daeb3fc725393419097b682be26810",
+    "wh_endpoint_transport_fields_valid":
+        "6075127ba8176bf207d13c6a2301aea4254f1d308ae2fdbcd33624b01529e554",
+}
+POST_TRIGGER_SHA256 = {
+    "wh_immutable_project_key_grants": (
+        "360c01221e4107d08614c52b46261dfbe33e38b0e10bb93f28406fdde5b2e001",
+        "202e7be9f70012e48f6536148ae30c17344b564b124202e6a466a2f38ab5b6c9",
+    ),
+    "wh_endpoint_transport_guard": (
+        "157603ead68671e3980f574013b6bc8fca46e9506050c40b05e4d0047e370724",
+        "733744c5941336ed1b9b814383b765f21f9ac0584d7cdeb3b3884310beca5329",
+    ),
+}
+POST_SCOPE_VALIDATOR_SHA256 = (
+    "cfc0bd47e2e514f07c1f59c6158de551bce0c1e4dccd9a0598e34129cddde213"
+)
+
+
+def _definition_matches(value, digest):
+    return type(value) is str and hashlib.sha256(value.encode()).hexdigest() == digest
 
 
 def _catalog_check(cursor, table, name, expected):
     cursor.execute(
         """
-        SELECT count(*), count(*) FILTER (WHERE c.contype='c' AND c.convalidated)
+        SELECT c.contype,c.convalidated,pg_get_constraintdef(c.oid,true)
         FROM pg_constraint c
         JOIN pg_class t ON t.oid=c.conrelid
         JOIN pg_namespace n ON n.oid=t.relnamespace
@@ -246,91 +278,100 @@ def _catalog_check(cursor, table, name, expected):
         """,
         [table, name],
     )
-    if cursor.fetchone() != (int(expected), int(expected)):
-        raise CommandError("Reviewed CHECK replacement catalog differs.")
+    rows = cursor.fetchall()
+    if not expected:
+        if rows:
+            raise CommandError("Reviewed obsolete CHECK still present.")
+        return
+    if (len(rows) != 1 or rows[0][:2] != ("c", True)
+            or not _definition_matches(rows[0][2], POST_CHECK_SHA256[name])):
+        raise CommandError("Reviewed CHECK replacement definition differs.")
 
 
 def _catalog_guard_trigger(cursor, table, trigger, function):
     cursor.execute(
         """
-        SELECT count(*) FROM pg_trigger g
+        SELECT pg_get_triggerdef(g.oid,true),pg_get_functiondef(p.oid)
+        FROM pg_trigger g
         JOIN pg_class t ON t.oid=g.tgrelid
         JOIN pg_namespace n ON n.oid=t.relnamespace
         JOIN pg_proc p ON p.oid=g.tgfoid
         JOIN pg_namespace pn ON pn.oid=p.pronamespace
         WHERE n.nspname='public' AND t.relname=%s AND g.tgname=%s
-          AND NOT g.tgisinternal AND g.tgenabled IN ('O','A')
+          AND NOT g.tgisinternal AND g.tgenabled='O'
           AND pn.nspname='public' AND p.proname=%s AND NOT p.prosecdef
+          AND p.proowner=t.relowner
           AND p.proconfig @> ARRAY['search_path=pg_catalog']
         """,
         [table, trigger, function],
     )
-    if cursor.fetchone()[0] != 1:
-        raise CommandError("Reviewed CHECK replacement trigger differs.")
+    rows = cursor.fetchall()
+    expected_trigger, expected_function = POST_TRIGGER_SHA256[trigger]
+    if (len(rows) != 1 or not _definition_matches(rows[0][0], expected_trigger)
+            or not _definition_matches(rows[0][1], expected_function)):
+        raise CommandError("Reviewed CHECK replacement trigger/function definition differs.")
 
 
 def _verify_reviewed_replacement_catalog(reviewed):
-    """Check exact known replacement postconditions, before the durable commit."""
+    """Verify exact known final definitions, not only names or metadata."""
     names = {(item["app"], item["name"]) for item in reviewed["migrations"]}
-    scopes = {
-        ("webhooks", "0021_scoped_event_key_issuance"),
-        ("webhooks", "0025_scoped_project_key_issuance"),
-        ("webhooks", "0026_scoped_project_resource_keys"),
-    }
-    transport = ("webhooks", "0024_polling_destination_transport")
-    if not (names & scopes or transport in names):
+    selected = names & set(EXACT_CHECK_REPLACEMENTS)
+    if not selected:
         return
+    if selected != set(EXACT_CHECK_REPLACEMENTS):
+        raise CommandError("Reviewed initial CHECK replacements must apply in one exact chain.")
     with connection.cursor() as cursor:
-        if names & scopes:
-            canonical = ("webhooks", "0026_scoped_project_resource_keys") in names
-            _catalog_check(cursor, "webhooks_apikey", "wh_api_key_legacy_scope_only", False)
-            _catalog_check(
-                cursor, "webhooks_apikey", "wh_api_key_event_scopes_only", not canonical,
-            )
-            _catalog_guard_trigger(
-                cursor, "webhooks_apikey", "wh_immutable_project_key_grants",
-                "hookstride_immutable_project_key_grants",
-            )
-            _catalog_check(cursor, "webhooks_apikey", "wh_api_key_project_scopes_v3", canonical)
-            if canonical:
-                cursor.execute(
-                    """
-                    SELECT count(*) FROM pg_proc p
-                    JOIN pg_namespace n ON n.oid=p.pronamespace
-                    WHERE n.nspname='public' AND p.oid=to_regprocedure(
-                        'public.hookstride_project_scope_set_valid(jsonb)')
-                      AND NOT p.prosecdef AND p.provolatile='i'
-                      AND p.proconfig @> ARRAY['search_path=pg_catalog']
-                    """
-                )
-                if cursor.fetchone()[0] != 1:
-                    raise CommandError("Reviewed canonical project scope validator differs.")
-                cursor.execute(
-                    """
-                    SELECT public.hookstride_project_scope_set_valid(NULL),
-                           public.hookstride_project_scope_set_valid(%s::jsonb),
-                           public.hookstride_project_scope_set_valid(%s::jsonb),
-                           public.hookstride_project_scope_set_valid(%s::jsonb),
-                           public.hookstride_project_scope_set_valid(%s::jsonb),
-                           public.hookstride_project_scope_set_valid(%s::jsonb)
-                    """,
-                    [
-                        '["events:read","metrics:read"]', '[]',
-                        '["events:write","events:read"]',
-                        '["events:read","events:read"]', '["other:scope"]',
-                    ],
-                )
-                if cursor.fetchone() != (True, True, False, False, False, False):
-                    raise CommandError(
-                        "Reviewed canonical project scope validator behavior differs."
-                    )
-        if transport in names:
-            _catalog_check(cursor, "webhooks_endpoint", "wh_endpoint_http_transport_only", False)
-            _catalog_check(cursor, "webhooks_endpoint", "wh_endpoint_transport_fields_valid", True)
-            _catalog_guard_trigger(
-                cursor, "webhooks_endpoint", "wh_endpoint_transport_guard",
-                "wh_endpoint_transport_guard",
-            )
+        cursor.execute("SELECT current_setting('search_path')")
+        previous_path = cursor.fetchone()[0]
+        cursor.execute("SELECT set_config('search_path','pg_catalog',true)")
+        _catalog_check(cursor, "webhooks_apikey", "wh_api_key_legacy_scope_only", False)
+        _catalog_check(cursor, "webhooks_apikey", "wh_api_key_event_scopes_only", False)
+        _catalog_check(cursor, "webhooks_apikey", "wh_api_key_project_scopes_v3", True)
+        _catalog_guard_trigger(
+            cursor, "webhooks_apikey", "wh_immutable_project_key_grants",
+            "hookstride_immutable_project_key_grants",
+        )
+        cursor.execute(
+            """
+            SELECT pg_get_functiondef(p.oid) FROM pg_proc p
+            JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname='public' AND p.oid=to_regprocedure(
+                'public.hookstride_project_scope_set_valid(jsonb)')
+              AND NOT p.prosecdef AND p.provolatile='i'
+              AND p.proowner=(SELECT relowner FROM pg_class
+                  WHERE oid=to_regclass('public.webhooks_apikey'))
+              AND p.proconfig @> ARRAY['search_path=pg_catalog']
+            """
+        )
+        rows = cursor.fetchall()
+        if len(rows) != 1 or not _definition_matches(rows[0][0], POST_SCOPE_VALIDATOR_SHA256):
+            raise CommandError("Reviewed canonical project scope validator definition differs.")
+        cursor.execute(
+            """
+            SELECT public.hookstride_project_scope_set_valid(NULL),
+                   public.hookstride_project_scope_set_valid(%s::jsonb),
+                   public.hookstride_project_scope_set_valid(%s::jsonb),
+                   public.hookstride_project_scope_set_valid(%s::jsonb),
+                   public.hookstride_project_scope_set_valid(%s::jsonb),
+                   public.hookstride_project_scope_set_valid(%s::jsonb)
+            """,
+            [
+                '["events:read","metrics:read"]', '[]',
+                '["events:write","events:read"]',
+                '["events:read","events:read"]', '["other:scope"]',
+            ],
+        )
+        if cursor.fetchone() != (True, True, False, False, False, False):
+            raise CommandError("Reviewed canonical project scope validator behavior differs.")
+        _catalog_check(cursor, "webhooks_endpoint", "wh_endpoint_http_transport_only", False)
+        _catalog_check(cursor, "webhooks_endpoint", "wh_endpoint_transport_fields_valid", True)
+        _catalog_guard_trigger(
+            cursor, "webhooks_endpoint", "wh_endpoint_transport_guard",
+            "wh_endpoint_transport_guard",
+        )
+        # On any mismatch the durable transaction rolls back. Restore the
+        # previous path for the successful command only.
+        cursor.execute("SELECT set_config('search_path',%s,true)", [previous_path])
 
 
 def fingerprint(database, result, reviewed=None):
