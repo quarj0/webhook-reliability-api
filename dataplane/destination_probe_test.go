@@ -62,6 +62,12 @@ func TestDestinationProbeOnlyChecksHTTPS(t *testing.T) {
 		`{"url":"https://127.0.0.1/"}`,
 		`{"url":"https://169.254.169.254/"}`,
 		`{"url":"https://100.64.0.1/"}`,
+		`{"url":"https://192.0.2.5/"}`,
+		`{"url":"https://198.18.0.1/"}`,
+		`{"url":"https://198.51.100.1/"}`,
+		`{"url":"https://203.0.113.1/"}`,
+		`{"url":"https://[64:ff9b::a00:1]/"}`,
+		`{"url":"https://[2001:db8::1]/"}`,
 		`{"url":"https://[::ffff:10.0.0.1]/"}`,
 		`{"url":"https://[fc00::1]/"}`,
 		`{"url":"https://localhost./"}`,
@@ -218,3 +224,35 @@ func TestDestinationProbeTransportCannotDialDestinationDirectly(t *testing.T) {
 	}
 }
 
+func TestDestinationProbeClientPinsValidatedProxyConfiguration(t *testing.T) {
+	proxy, err := url.Parse("http://proxy.example.test:3128")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := destinationProbeClient(proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	// A caller-owned configuration object is not the transport's mutable state.
+	proxy.Host = "127.0.0.1:443"
+	transport := client.Transport.(*http.Transport)
+	request := httptest.NewRequest(http.MethodHead, "https://example.com/receiver", nil)
+	selected, err := transport.Proxy(request)
+	if err != nil || selected.String() != "http://proxy.example.test:3128" {
+		t.Fatalf("configured proxy identity changed: %v %v", selected, err)
+	}
+	for _, raw := range []string{
+		"http://name:secret@proxy.example.test:3128",
+		"http://proxy.example.test:3128/path",
+		"http://proxy.example.test:3128?unexpected",
+	} {
+		invalid, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := destinationProbeClient(invalid); !errors.Is(err, errProxyUnavailable) {
+			t.Fatalf("unsafe proxy configuration admitted: %v", err)
+		}
+	}
+}

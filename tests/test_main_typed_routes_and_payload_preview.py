@@ -108,6 +108,33 @@ class ProductionTypedRoutingTests(TestCase):
         self.assertEqual(route.conditions, new_conditions)
         self.assertEqual(route.event_pattern, "")
 
+    def test_validator_exception_never_discloses_internal_details(self):
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team", status="active",
+        )
+        typed = self.control_url("incoming/condition-routes")
+        legacy = self.control_url("incoming/routes")
+        created = self.control.post(typed, self.typed_body(), format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        route = EventRoute.objects.get(pk=created.data["id"])
+        original_conditions = route.conditions
+        suffix = f"incoming/routes/{route.pk}/conditions"
+        with patch("apps.ingress.control_api.validate_conditions",
+                   side_effect=ValueError("INTERNAL fixture secret")):
+            for url in (typed, legacy):
+                response = self.control.post(url, self.typed_body(), format="json")
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn("conditions", response.data)
+                self.assertNotIn("INTERNAL", str(response.data))
+            response = self.control.patch(self.control_url(suffix),
+                                          {"conditions": {}}, format="json")
+            self.assertEqual(response.status_code, 400, response.data)
+            self.assertIn("conditions", response.data)
+            self.assertNotIn("INTERNAL", str(response.data))
+        route.refresh_from_db()
+        self.assertEqual(route.conditions, original_conditions)
+        self.assertEqual(EventRoute.objects.count(), 1)
+
     @patch("apps.ingress.views.deliver_event.delay")
     def test_paid_typed_route_fails_closed_for_legacy_workers_and_wrong_json_type(self, delay):
         typed = self.control_url("incoming/condition-routes")
