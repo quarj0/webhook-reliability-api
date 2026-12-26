@@ -26,9 +26,12 @@ drop a deployment database to apply this history.
 
 The isolated PostgreSQL fixture evaluates the actual main ingress history
 and separate DEV ingress path before applying preserved merge leaves. It
-checks historical row identity, old main ORM coexistence, exact retained
+checks historical row identity, old main ORM inserts/deletes, exact retained
 source-default classification, partial uniqueness, Testing composite scope
-constraints, and refusal to reverse while classified rows exist. It is not
+constraints, new ORM account-scoped cascade, stale old-account deletion refusal
+when newly activated Testing data exists, and refusal to reverse while
+classified rows exist. Old account writers must be retired before Testing
+API activation; schema-only rollout has no Testing writes. It is not
 a complete DEV runtime or whole-database promotion proof; later releases
 must reconcile SAML/Testing runtime, actual restricted Go publisher/lease
 authority and all other migration histories. No customer data or provider

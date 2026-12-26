@@ -128,9 +128,58 @@ def run():
     assert not Route.objects.filter(source_id=ts.pk).exists()
     assert uuid.UUID(str(project.pk)) != testing.pk
 
+    # Old ORM deletes with no newly introduced Testing rows still work.
+    OldAccount = old.get_model("webhooks", "Account")
+    spare = OldAccount.objects.create(name="Old empty", slug="old-empty")
+    spare_id = spare.pk
+    spare.delete()
+    assert not new.get_model("webhooks", "Account").objects.filter(pk=spare_id).exists()
+    OldSource = old.get_model(APP, "IncomingSource")
+    legacy_source = OldSource.objects.create(
+        project_id=project.pk, provider="custom", routing="rules", name="Old delete",
+        signing_secret="synthetic-fixture",
+    )
+    legacy_route = route_model.objects.create(
+        source_id=legacy_source.pk, endpoint_id=endpoint.pk, event_pattern="legacy.delete",
+    )
+    legacy_route_id = legacy_route.pk
+    legacy_source.delete()
+    assert not Route.objects.filter(pk=legacy_route_id).exists()
+    assert Route.objects.filter(pk=projected.pk).exists() and TR.objects.filter(pk=tr.pk).exists()
+
+    # New Testing rows cannot be erased by a stale writer which knows nothing
+    # about the required FK. The new ORM must cascade within the exact account.
+    # Before opening Testing writes, the release must retire that old writer.
+    Account = new.get_model("webhooks", "Account")
+    other_account = Account.objects.create(name="Cascade", slug="cascade")
+    only_testing = TP.objects.create(account=other_account, name="Only Testing")
+    other_source = TS.objects.create(project=only_testing, name="Other", provider="custom")
+    other_dest = TD.objects.create(
+        project=only_testing, name="Other", url="https://fixture.invalid/other",
+        signing_ciphertext="synthetic",
+    )
+    other_route = TR.objects.create(
+        project=only_testing, source=other_source, destination=other_dest,
+    )
+    if history == "main":
+        fail_constraint(lambda: OldAccount.objects.get(pk=other_account.pk).delete())
+        assert Account.objects.filter(pk=other_account.pk).exists()
+        assert TR.objects.filter(pk=other_route.pk).exists()
+    other_account_id, only_testing_id, other_route_id = (
+        other_account.pk, only_testing.pk, other_route.pk,
+    )
+    other_account.delete()
+    assert not Account.objects.filter(pk=other_account_id).exists()
+    assert not TP.objects.filter(pk=only_testing_id).exists()
+    assert not TR.objects.filter(pk=other_route_id).exists()
+    assert TP.objects.filter(pk=testing.pk).exists() and TR.objects.filter(pk=tr.pk).exists()
+    assert Route.objects.filter(pk=projected.pk).exists()
+
     # A classified source-default row must not disappear on reverse migration.
     executor = MigrationExecutor(connection)
-    revert = [leaf for leaf in leafs if leaf[0] != APP] + [(APP, "0019_join_legacy_defaults_and_testing_histories")]
+    revert = [leaf for leaf in leafs if leaf[0] != APP] + [
+        (APP, "0019_join_legacy_defaults_and_testing_histories"),
+    ]
     try:
         executor.migrate(revert)
     except RuntimeError as exc:
@@ -139,7 +188,10 @@ def run():
         raise AssertionError("Unsafe rollback unexpectedly succeeded")
     assert TR.objects.filter(pk=tr.pk, is_source_default=True).exists()
     assert Route.objects.filter(pk=projected.pk, is_source_default=True).exists()
-    print(f"PASS: {history} branch history; preserved route/default classification, old ORM overlap, scope constraints and guarded rollback")
+    print(
+        f"PASS: {history} branch history; preserved route/default classification, "
+        "old ORM overlap, scope constraints and guarded rollback"
+    )
 
 
 run()
