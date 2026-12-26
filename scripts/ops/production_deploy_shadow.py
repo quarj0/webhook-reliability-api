@@ -16,6 +16,7 @@ from production_route_transaction import (
     _read_route,
     identify,
     identify_runtime,
+    runtime_hides_data_plane,
     writer_lease,
 )
 from verify_production_candidate import GitHub
@@ -38,7 +39,7 @@ def _run(args, limit=30):
     return result.stdout
 
 
-def _probe(origin, path, expected, expected_revision, *, data_plane=None):
+def _probe(origin, path, expected, expected_revision, *, data_plane=None, absent_data_plane=False):
     args = ["/usr/bin/curl", "-q", "--noproxy", "*", "--proto", "=https",
             "--silent", "--show-error", "--connect-timeout", "3", "--max-time", "8",
             "-H", "Cache-Control: no-cache", "--output", "/dev/null", "--dump-header", "-"]
@@ -53,7 +54,8 @@ def _probe(origin, path, expected, expected_revision, *, data_plane=None):
     plane_headers = [line.partition(":")[2].strip() for line in lines
                      if line.partition(":")[0].lower() == "x-hookstride-data-plane"]
     return (codes == [str(expected)] and headers == [expected_revision]
-            and (data_plane is None or plane_headers == [data_plane]))
+            and (not plane_headers if absent_data_plane
+                 else data_plane is None or plane_headers == [data_plane]))
 
 
 def _check_layout(route):
@@ -151,11 +153,16 @@ class RuntimeShadowHost(ShadowHost):
         for command in ("check-worker-network", "check-health"):
             _run(["/usr/bin/docker", "--host", "unix:///var/run/docker.sock",
                   "exec", go_slot, "/hookstride-data-plane", command], 10)
+        route, _ = _read_route(self.route)
+        if identify_runtime(route) != slot:
+            return False
+        plane = ({"absent_data_plane": True} if runtime_hides_data_plane(route)
+                 else {"data_plane": "go"})
         return all(
             _probe(origin, "/ready/", 200, revision)
             and _probe(origin, "/control/v2/me/", 401, revision)
-            and _probe(origin, "/api/v2/health/", 200, revision, data_plane="go")
-            and _probe(origin, "/api/v2/events/", 401, revision, data_plane="go")
+            and _probe(origin, "/api/v2/health/", 200, revision, **plane)
+            and _probe(origin, "/api/v2/events/", 401, revision, **plane)
             for origin in (True, False)
         )
 

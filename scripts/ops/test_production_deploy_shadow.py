@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from production_deploy_shadow import RuntimeShadowHost, ShadowHost, _probe
+from production_route_transaction import encode_runtime
 
 
 class ShadowTests(unittest.TestCase):
@@ -49,10 +50,25 @@ class ShadowTests(unittest.TestCase):
         )):
             self.assertTrue(_probe(False, "/api/v2/health/", 200, "aaaaaaa", data_plane="go"))
 
+    def test_sanitized_probe_requires_header_absence_and_exact_release(self):
+        baseline = b"HTTP/2 200\r\nX-Hookstride-API-Release: aaaaaaa\r\n"
+        with patch("production_deploy_shadow._run", return_value=baseline):
+            self.assertTrue(
+                _probe(False, "/api/v2/health/", 200, "aaaaaaa", absent_data_plane=True)
+            )
+        for extra in (b"X-Hookstride-Data-Plane: go\r\n", b"X-Hookstride-Data-Plane: \r\n"):
+            with patch("production_deploy_shadow._run", return_value=baseline + extra):
+                self.assertFalse(
+                    _probe(False, "/api/v2/health/", 200, "aaaaaaa", absent_data_plane=True)
+                )
+
     def test_runtime_checks_both_control_and_data_planes_at_origin_and_edge(self):
+        slot = "hookstride-prod-private-candidate-aaaaaaa"
         with (
             patch("production_deploy_shadow._probe", return_value=True) as probe,
             patch("production_deploy_shadow._run") as run,
+            patch("production_deploy_shadow._read_route",
+                  return_value=(encode_runtime(slot), None)),
         ):
             self.assertTrue(RuntimeShadowHost().public_healthy(
                 "hookstride-prod-private-candidate-aaaaaaa",
@@ -67,6 +83,21 @@ class ShadowTests(unittest.TestCase):
             probe.assert_any_call(origin, "/api/v2/health/", 200, "aaaaaaa", data_plane="go")
             probe.assert_any_call(origin, "/api/v2/events/", 401, "aaaaaaa", data_plane="go")
 
+
+    def test_sanitized_runtime_keeps_private_checks_and_requires_absence_at_both_edges(self):
+        slot = "hookstride-prod-private-candidate-aaaaaaa"
+        with (
+            patch("production_deploy_shadow._probe", return_value=True) as probe,
+            patch("production_deploy_shadow._run") as run,
+            patch("production_deploy_shadow._read_route", return_value=(
+                encode_runtime(slot, hide_data_plane=True), None,
+            )),
+        ):
+            self.assertTrue(RuntimeShadowHost().public_healthy(slot))
+        self.assertEqual(run.call_count, 2)
+        for origin in (True, False):
+            probe.assert_any_call(origin, "/api/v2/health/", 200, "aaaaaaa", absent_data_plane=True)
+            probe.assert_any_call(origin, "/api/v2/events/", 401, "aaaaaaa", absent_data_plane=True)
 
     def test_runtime_never_accepts_public_liveness_without_private_readiness(self):
         with (

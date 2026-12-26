@@ -1,0 +1,26 @@
+name: Production public edge privacy
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/ops/production_route_transaction.py
+      - scripts/ops/production_deploy_shadow.py
+      - scripts/ci/rehearse-public-edge-privacy.sh
+      - .github/workflows/production-public-edge-privacy.yml
+  push:
+    branches: [main, review/production-public-runtime-privacy-20261226]
+    paths:
+      - scripts/ops/production_route_transaction.py
+      - scripts/ops/production_deploy_shadow.py
+      - scripts/ci/rehearse-public-edge-privacy.sh
+      - .github/workflows/production-public-edge-privacy.yml
+permissions:
+  contents: read
+jobs:
+  disposable-traefik-header-privacy:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: bash scripts/ci/rehearse-public-edge-privacy.sh

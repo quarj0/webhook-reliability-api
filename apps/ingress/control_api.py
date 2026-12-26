@@ -1,5 +1,6 @@
 """Scoped incoming-provider configuration for authenticated Hookstride workspaces."""
 
+import re
 from datetime import timedelta
 from hashlib import sha256
 from secrets import compare_digest
@@ -175,20 +176,50 @@ def _project(request, project_id, *, write=False):
     return project
 
 
+_UNASSIGNED_SOURCE_PATH = "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+
+
+def _managed_ingress_capabilities(response, origin):
+    """Return public capabilities only when the edge and runtime are bound."""
+    if (response.status_code != 404
+            or response.headers.get_list("X-Hookstride-Managed-Ingress") != ["1"]):
+        return None
+    planes = response.headers.get_list("X-Hookstride-Data-Plane")
+    advertised = set(response.headers.get(NATIVE_SETUP_HEADER, "").split(","))
+    if planes == ["go"]:
+        return advertised
+    # A sanitized production route omits the public implementation marker.
+    # Require its exact release and independently prove the *configured*
+    # private generation's identity/capability. Never relax arbitrary origins.
+    releases = response.headers.get_list("X-Hookstride-API-Release")
+    if planes or origin != "https://api.hookstride.com" or len(releases) != 1:
+        return None
+    revision = releases[0]
+    if not re.fullmatch(r"[0-9a-f]{7}", revision):
+        return None
+    private = f"http://hookstride-prod-managed-go-api-{revision}:8088"
+    if settings.GO_DASHBOARD_ORIGIN.rstrip("/") != private:
+        return None
+    with _ingress_edge.stream("POST", private + _UNASSIGNED_SOURCE_PATH) as direct:
+        if (direct.status_code != 404
+                or direct.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
+                or direct.headers.get_list("X-Hookstride-Managed-Ingress") != ["1"]):
+            return None
+        return advertised & set(direct.headers.get(NATIVE_SETUP_HEADER, "").split(","))
+
+
 def _managed_ingress_reachable(origin):
-    key = "go-ingress-edge:" + sha256(origin.encode()).hexdigest()
+    key = "go-ingress-edge:v2:" + sha256(
+        (origin + "\x00" + settings.GO_DASHBOARD_ORIGIN).encode()
+    ).hexdigest()
     cached = cache.get(key)
     if cached is not None:
         return cached
     # Probe an unassigned source without a signature. It cannot accept an event.
-    check = origin + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+    check = origin + _UNASSIGNED_SOURCE_PATH
     try:
         with _ingress_edge.stream("POST", check) as response:
-            ready = (
-                response.status_code == 404
-                and response.headers.get("X-Hookstride-Data-Plane") == "go"
-                and response.headers.get("X-Hookstride-Managed-Ingress") == "1"
-            )
+            ready = _managed_ingress_capabilities(response, origin) is not None
     except (httpx.HTTPError, httpx.InvalidURL):
         ready = False
     cache.set(key, ready, timeout=45 if ready else 15)
@@ -248,20 +279,18 @@ def _native_setup(project, origin):
     ):
         return "", ()
     base = urlsplit(origin)._replace(path="").geturl()
-    cache_key = "go-native-setup:" + sha256(base.encode()).hexdigest()
+    cache_key = "go-native-setup:v2:" + sha256(
+        (base + "\x00" + settings.GO_DASHBOARD_ORIGIN).encode()
+    ).hexdigest()
     providers = cache.get(cache_key)
     if providers is None:
         providers = ()
         try:
-            probe = base + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+            probe = base + _UNASSIGNED_SOURCE_PATH
             with _ingress_edge.stream("POST", probe) as response:
-                if (
-                    response.status_code == 404
-                    and response.headers.get("X-Hookstride-Data-Plane") == "go"
-                    and response.headers.get("X-Hookstride-Managed-Ingress") == "1"
-                ):
-                    advertised = response.headers.get(NATIVE_SETUP_HEADER, "").split(",")
-                    providers = tuple(sorted(NATIVE_SETUP_PROVIDERS.keys() & set(advertised)))
+                advertised = _managed_ingress_capabilities(response, base)
+                if advertised is not None:
+                    providers = tuple(sorted(NATIVE_SETUP_PROVIDERS.keys() & advertised))
         except (httpx.HTTPError, httpx.InvalidURL):
             pass
         cache.set(cache_key, providers, timeout=45 if providers else 15)

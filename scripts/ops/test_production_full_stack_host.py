@@ -325,6 +325,8 @@ class RuntimeEntryTests(unittest.TestCase):
 
     def test_go_application_changes_are_eligible_but_not_authority_or_sql(self):
         self.assertTrue(supported_runtime_paths({"dataplane/delivery.go"}))
+        self.assertTrue(supported_runtime_paths({"ops/reliability/synthetic.py"}))
+        self.assertFalse(supported_runtime_paths({"ops/reliability/other.py"}))
         self.assertTrue(supported_runtime_paths({
             "dataplane/main.go", "apps/webhooks/views.py", "README.md",
             ".github/workflows/codeql.yml", "frontend/package.json",

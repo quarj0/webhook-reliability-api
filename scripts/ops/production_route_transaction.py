@@ -108,7 +108,7 @@ def encode(slot):
     return (json.dumps(_model(slot), indent=2) + "\n").encode()
 
 
-def runtime_model(slot):
+def runtime_model(slot, *, hide_data_plane=False):
     """One strict configuration for both data and control plane ingress.
 
     Only documented public Go prefixes are routed to Go. Private dashboard
@@ -131,11 +131,21 @@ def runtime_model(slot):
     http["services"][name] = {
         "loadBalancer": {"passHostHeader": True, "servers": [{"url": f"http://{go_slot}:8088"}]},
     }
+    if hide_data_plane:
+        # Strip the implementation marker only at the public edge. Internal
+        # Go clients and readiness keep their strict runtime identity checks.
+        middleware = "hsprod-go-public-headers"
+        http["routers"][name]["middlewares"] = [*RULE["middlewares"], middleware]
+        http["middlewares"][middleware] = {
+            "headers": {"customResponseHeaders": {"X-Hookstride-Data-Plane": ""}},
+        }
     return model
 
 
-def encode_runtime(slot):
-    return (json.dumps(runtime_model(slot), indent=2) + "\n").encode()
+def encode_runtime(slot, *, hide_data_plane=False):
+    # The legacy default preserves exact historical fresh-launch route hashes.
+    model = runtime_model(slot, hide_data_plane=hide_data_plane)
+    return (json.dumps(model, indent=2) + "\n").encode()
 
 
 def identify_runtime(config):
@@ -144,11 +154,19 @@ def identify_runtime(config):
         model = json.loads(config, object_pairs_hook=_unique)
         url = model["http"]["services"][ROUTER]["loadBalancer"]["servers"][0]["url"]
         match = re.fullmatch(r"http://([a-z0-9-]+):8000", url)
-        if not match or model != runtime_model(match[1]):
+        if not match or model not in (
+            runtime_model(match[1]), runtime_model(match[1], hide_data_plane=True),
+        ):
             raise ValueError("Unrecognized managed runtime route")
         return match[1]
     except (KeyError, IndexError, TypeError, AttributeError) as exc:
         raise ValueError("Unrecognized managed runtime route") from exc
+
+
+def runtime_hides_data_plane(config):
+    slot = identify_runtime(config)
+    model = json.loads(config, object_pairs_hook=_unique)
+    return model == runtime_model(slot, hide_data_plane=True)
 
 
 def _dirsync(path):
@@ -224,7 +242,7 @@ def cutover(route, journal, expected, candidate, check, *, lease, before_switch=
     route_identity = identify_runtime if runtime else identify
     if route_identity(before) != expected or expected == candidate:
         raise ValueError("Unexpected current route or redundant cutover")
-    after = encode_runtime(candidate) if runtime else encode(candidate)
+    after = encode_runtime(candidate, hide_data_plane=True) if runtime else encode(candidate)
     if check(expected) is not True:
         raise RuntimeError("Existing slot did not pass identity checks")
     if os.path.lexists(journal):
