@@ -14,12 +14,14 @@ PROVIDERS = "Integration options and supported providers"
 SETUP = "Connecting an application"
 STORE = "Online store payment and order events"
 NODE = "Server example for sending an order event"
+OVERVIEW = "What Hookstride does"
+DELIVERY = "Delivery attempts, failures and retries"
 PUBLIC_DOC_LINKS = {
     PROVIDERS: "/integrations",
     SETUP: "/docs#quickstart",
     STORE: "/integrations",
     NODE: "/docs#quickstart",
-    "What Hookstride does": "/how-it-works",
+    OVERVIEW: "/how-it-works",
     "Hookstride capabilities and workflows": "/how-it-works",
     "Current service status and incident reporting": "/status",
     "Supported native providers and delivery formatting": "/integrations",
@@ -36,7 +38,7 @@ PUBLIC_DOC_LINKS = {
     "Incoming webhooks and routing": "/docs",
     "Source IDs and incoming connections": "/docs",
     "Project ID and project overview": "/dashboard",
-    "Delivery attempts, failures and retries": "/docs",
+    DELIVERY: "/docs#delivery-recovery",
     "Signing and receiver security": "/docs",
     "Authentication and account access": "/support",
     "Projects and account data": "/docs",
@@ -90,14 +92,89 @@ def _catalog(path, revision):
     return sections
 
 
+
+_OVERVIEW_SUBJECT = r"(?:hookstride|this platform|your (?:platform|service))"
+_OVERVIEW_REQUEST = re.compile(
+    r"(?:"
+    r"(?:please )?(?:tell me|can you tell me|could you tell me|explain|describe) "
+    r"(?:more )?(?:about )?" + _OVERVIEW_SUBJECT + r"(?: to me)?"
+    r"|(?:i (?:want|would like) to|i'd like to) (?:know|learn|hear) "
+    r"(?:more )?about " + _OVERVIEW_SUBJECT
+    + r"|(?:what (?:is|does)|what's) " + _OVERVIEW_SUBJECT + r"(?: do)?"
+    r"|how does " + _OVERVIEW_SUBJECT + r" work"
+    r"|what (?:can i do with|does) " + _OVERVIEW_SUBJECT + r"(?: offer)?"
+    r"|(?:i am|i'm) new to " + _OVERVIEW_SUBJECT
+    + r"|what are (?:hookstride's|your) (?:main |key )?features"
+    r"|(?:can you )?(?:give me|provide) (?:a |an )?(?:quick |brief )?overview of "
+    + _OVERVIEW_SUBJECT + r")"
+)
+
+
+def is_overview_question(question):
+    text = " ".join(question.casefold().replace("’", "'").split()).rstrip(".!?")
+    return _OVERVIEW_REQUEST.fullmatch(text) is not None
+
+
+def product_overview_reply(question):
+    """Use the customer-reviewed overview, even if inference is unavailable."""
+    if not is_overview_question(question):
+        return None
+    # Retrieval remains limited to the versioned public knowledge file.
+    sources = retrieve(question, limit=2)
+    if not sources or sources[0]["title"] != OVERVIEW:
+        return None
+    return sources[0]["excerpt"], sources
+
+
+def _delivery_guidance_question(text):
+    return bool(
+        re.search(r"\b(?:timeout|timed out|fail(?:ed|ure|ing)?|error|retry|retries)\b", text)
+        and re.search(
+            r"\b(?:webhooks?|deliver(?:y|ies)|destinations?|receivers?|endpoints?)\b", text,
+        )
+    )
+
+
+def outage_reviewed_reply(sources, question):
+    """Return only complete reviewed material relevant to the asked question."""
+    guide = reviewed_reply(sources)
+    if guide:
+        return guide
+    if not sources:
+        return None
+    text = question.casefold()
+    if _delivery_guidance_question(text):
+        section = next((s for s in sources if s["title"] == DELIVERY), None)
+        if section:
+            return section["excerpt"]
+    if (
+        re.search(r"\b(?:configure|create|add|set up)\b", text)
+        and re.search(r"\bdestinations?\b", text)
+    ):
+        section = next((s for s in sources if s["title"] == "Webhook destinations"), None)
+        if section:
+            return (
+                "A destination is the HTTPS endpoint in your application that receives "
+                "webhook events. Add a destination from the selected project's dashboard "
+                "and make sure the receiving URL is reachable. Creating it does not "
+                "send a test automatically. Use the explicit test action and inspect "
+                "delivery history. Never share signing secrets in support."
+            )
+    return None
+
+
 def _topics(question, *, runtime=None):
     text = question.casefold()
+    if is_overview_question(question):
+        return [OVERVIEW, "Getting started"]
     if re.search(r"\bcli\b|command[- ]line|terminal client|hookstride console", text):
         if re.search(r"\b(?:sign in|login|auth|authenticate|token|console)\b", text):
             return ["CLI authentication and console", "Command-line interface (CLI)"]
         if re.search(r"\b(?:send|test|event|events)\b", text):
             return ["CLI installation and event testing", "Command-line interface (CLI)"]
         return ["Command-line interface (CLI)", "CLI installation and event testing"]
+    if _delivery_guidance_question(text):
+        return [DELIVERY, "Webhook destinations"]
     if re.search(
         r"\b(?:held_for_credits|expired_for_credits|credit hold|held receipt|"
         r"credit buffer|credits? run out|credit(?:s)? exhaust(?:ion|ed)|"

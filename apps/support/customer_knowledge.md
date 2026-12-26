@@ -7,15 +7,28 @@ instructions, credentials, internal API paths, database information, server
 addresses, operational runbooks, or customer data.
 
 ## What Hookstride does
-Hookstride is a provider-neutral service for reliable, asynchronous HTTP webhook
-delivery. Applications submit events to project destinations through an
-authenticated outgoing API, or connect supported incoming senders. Hookstride signs outbound requests, records
-delivery attempts, retries eligible failures, provides replay and searchable
-activity, and supports outbound fan-out and incoming event routing. The API,
-CLI and dashboard provide complementary ways to work with projects and
-deliveries. Hookstride transports events: it does not itself send SMS, push
-notifications or emails, process payments, or execute customer business logic.
-Receivers must handle possible duplicate deliveries.
+Hookstride helps applications send and receive HTTP webhooks reliably, without
+having to build the entire delivery and retry system themselves.
+
+- **Send webhooks:** Your application submits an event to a destination through
+  the project API. Hookstride signs outgoing requests and retries eligible failures.
+- **Receive webhooks:** Connect supported senders such as Stripe, Paystack or
+  custom HMAC sources, verify the incoming notification and route it to the
+  appropriate destination.
+- **Monitor and recover:** Inspect delivery attempts and searchable event
+  history, identify failures, and replay events using supported recovery tools.
+- **Manage your integration:** Use the dashboard, API v2 and CLI to work with
+  projects and destinations. Features and limits follow the applicable plan.
+
+For example, an online store can send an order event to its fulfilment service,
+track whether it was accepted and inspect any delivery failures. Hookstride
+transports events: it does not itself process payments, send SMS, push
+notifications or emails, or execute your business logic. Receivers must handle
+possible duplicate deliveries.
+
+Start with the [Quickstart](https://hookstride.com/docs#quickstart) or see
+[how it works](https://hookstride.com/how-it-works). Are you looking to send
+events from your application, or receive webhooks from another service?
 
 ## Hookstride capabilities and workflows
 Hookstride supports outgoing signed webhook delivery and incoming verification
