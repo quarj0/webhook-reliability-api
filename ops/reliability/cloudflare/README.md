@@ -200,3 +200,46 @@ operations run together; network calls retain their existing bounded timeouts.
 Do not run it from the backend host if testing that host's availability.
 A completed low-rate soak demonstrates only that workload and duration, not
 high-volume maximum capacity, failover or an SLA.
+
+## Separate Standard Webhooks QA receiver (optional, dev only)
+
+The legacy receiver and its secret/namespace are unchanged. The new
+`wrangler.standard-receiver.jsonc` deploys an independent worker with its own
+Durable Object binding and verifies Standard Webhooks symmetric signatures on
+exact raw bytes (`webhook-id.webhook-timestamp.body`) using a `whsec_` key.
+It accepts the same synthetic-only envelope/probe IDs as the legacy receiver,
+checks the signed message ID agrees with the envelope ID, supports multiple
+signature entries, and refuses stale, altered, non-synthetic or legacy-only
+requests. Private receipt reads require the separate receipt token.
+
+Local verification (no account mutation):
+
+```sh
+npm ci
+npm test
+npx wrangler deploy --dry-run --config wrangler.standard-receiver.jsonc
+```
+
+**Authorized dev operator only:** verify the intended non-production Cloudflare
+account with `npx wrangler whoami` and confirm the worker name and deployment
+scope before running a real deployment. Use the distinct Standard manifest
+only; do not overwrite the legacy test receiver or its secrets.
+
+```sh
+npx wrangler deploy --config wrangler.standard-receiver.jsonc
+# Create a Standard Webhooks HTTP destination in the commissioned Hookstride
+# dev project for the new /hookstride URL. Save its one-time whsec_ secret.
+# Populate a restricted temporary JSON file outside the repository with
+# STANDARD_SIGNING_SECRET and a separate 32+ character RECEIPT_TOKEN.
+# Do not include a Hookstride project API key, and do not commit the file.
+npx wrangler secret bulk /path/to/restricted-standard-secrets.json \
+  --config wrangler.standard-receiver.jsonc
+```
+
+Send a synthetic `hookstride.synthetic.delivery` event with a random 32-character
+hex `probe_id` and `synthetic: true` from the authorized dev project. Confirm
+the delivered event in Dashboard and authenticated `GET /receipts/<probe_id>`;
+the stored receipt contains only the verified ID and attempt count, not the
+body. For retry verification use `scenario: "retry_once"` and confirm the same
+signed event ID survives the fresh attempt timestamp. Never send real customer
+data. Keep legacy synthetic checks on the original worker.
