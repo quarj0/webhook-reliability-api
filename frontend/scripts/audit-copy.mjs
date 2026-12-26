@@ -63,12 +63,12 @@ function expectIncludes(path, value) {
     failures.push(path + ": required customer-facing statement missing: " + value);
   }
 }
-expectIncludes("src/app/page.tsx", "asynchronous delivery");
+expectIncludes("src/components/public-home-redesign.tsx", "asynchronous delivery");
 expectIncludes("src/app/how-it-works/page.tsx", "at least once");
 expectIncludes("src/app/how-it-works/page.tsx", "not exactly once");
 expectIncludes("src/app/how-it-works/page.tsx", "What can Hookstride do?");
-expectIncludes("src/app/integrations/page.tsx", "incoming connections for Stripe");
-expectIncludes("src/app/integrations/page.tsx", "not the original request bytes");
+expectIncludes("src/components/public-integration-directory.tsx", "incoming connections for Stripe");
+expectIncludes("src/components/public-integration-directory.tsx", "not the original request bytes");
 expectIncludes("src/app/docs/page.tsx", 'id="destination-payload-format"');
 expectIncludes("src/components/plan-features.tsx", "incoming gateway");
 expectIncludes("src/app/docs/page.tsx", "Receivers must handle duplicates");

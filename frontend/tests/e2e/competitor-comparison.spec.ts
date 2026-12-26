@@ -14,7 +14,10 @@ for (const [slug, title, competitor] of [
     await expect(table.getByRole("columnheader", { name: competitor })).toHaveCount(1);
     await expect(table.getByRole("rowheader", { name: "Routing and fan-out" })).toBeVisible();
     await expect(table.getByRole("rowheader", { name: "Payload transformations" })).toBeVisible();
-    await expect(table.getByRole("rowheader", { name: "Replay and recovery" })).toBeVisible();
+    const replay = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Replay and polling" }) });
+    await expect(replay).toContainText(/manual replay/i);
+    await expect(replay).toContainText(/automatic recovery/i);
+    await expect(replay).toContainText(/polling/i);
     for (const cell of await table.getByRole("cell").all()) {
       await expect(cell).toHaveText(/\S/);
     }
@@ -42,7 +45,7 @@ test("comparison index links to both competitors without overflow", async ({ pag
   await page.route("https://status.hookstride.com/**", (route) => route.abort());
   await page.setViewportSize({ width: 320, height: 900 });
   await page.goto("/compare");
-  await expect(page.locator("main").getByRole("link", { name: "Hookstride vs Hookdeck" })).toHaveAttribute("href", "/compare/hookdeck");
-  await expect(page.locator("main").getByRole("link", { name: "Hookstride vs Svix" })).toHaveAttribute("href", "/compare/svix");
+  await expect(page.locator("main").getByRole("link", { name: /Hookstride vs Hookdeck/ })).toHaveAttribute("href", "/compare/hookdeck");
+  await expect(page.locator("main").getByRole("link", { name: /Hookstride vs Svix/ })).toHaveAttribute("href", "/compare/svix");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 });

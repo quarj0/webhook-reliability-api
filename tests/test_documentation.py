@@ -7,7 +7,7 @@ from django.test import SimpleTestCase, override_settings
 from django.urls import resolve
 from django.utils.html import strip_tags
 
-from config.docs import get_catalog
+from config.docs import get_catalog, get_legacy_catalog
 
 
 def _visible_text(response):
@@ -16,6 +16,7 @@ def _visible_text(response):
 
 
 class DocumentationTests(SimpleTestCase):
+    @override_settings(LEGACY_WEBHOOK_API_ENABLED=True)
     def test_docs_are_public_and_server_rendered(self):
         response = self.client.get("/docs/")
 
@@ -48,6 +49,10 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Account API (advanced)")
         self.assertContains(response, "Webhook API")
         self.assertContains(response, 'id="post-api-v1-events"')
+        self.assertContains(
+            response,
+            "This reference describes the v1 webhook contract while legacy routes are enabled",
+        )
         self.assertContains(response, "Idempotency-Key")
         self.assertContains(response, "JavaScript")
         self.assertContains(response, "Python")
@@ -106,7 +111,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertNotIn("Save secret & activate", _visible_text(response))
         self.assertNotContains(response, "voteeasy.net")
 
-    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True, LEGACY_WEBHOOK_API_ENABLED=True)
     def test_provider_guide_explains_two_stage_stripe_setup(self):
         response = self.client.get("/docs/")
         self.assertContains(
@@ -146,6 +151,8 @@ class DocumentationTests(SimpleTestCase):
         catalog = get_catalog()
         groups = {entry["group"] for entry in catalog["endpoints"]}
         self.assertEqual(groups, {"control", "webhook", "ingress"})
+        self.assertEqual(catalog["version"], "v2")
+        self.assertTrue(all("/v1/" not in entry["path"] for entry in catalog["endpoints"]))
         endpoints = {(entry["method"], entry["path"]) for entry in catalog["endpoints"]}
         self.assertEqual(len(endpoints), len(catalog["endpoints"]))
         self.assertIn(("POST", "/control/v2/auth/google/verify/"), endpoints)
@@ -156,7 +163,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertNotContains(response, "One URL. Multiple destinations.")
         self.assertNotContains(response, "/api/v1/sources/")
 
-    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True, LEGACY_WEBHOOK_API_ENABLED=True)
     def test_inbound_reference_is_visible_when_enabled(self):
         response = self.client.get("/docs/")
         self.assertContains(response, "One URL. Multiple destinations.")
@@ -165,6 +172,43 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Register an application reference")
         self.assertContains(response, "REGISTRATION_KEY")
         self.assertNotContains(response, "Swagger UI")
+
+    def test_legacy_reference_is_preserved_until_cutover(self):
+        catalog = get_legacy_catalog()
+        self.assertEqual(catalog["version"], "v1")
+        endpoints = {(entry["method"], entry["path"]) for entry in catalog["endpoints"]}
+        self.assertIn(("POST", "/api/v1/events/"), endpoints)
+        self.assertIn(("POST", "/ingest/v1/register-reference/"), endpoints)
+        self.assertIn(("POST", "/control/v2/auth/google/verify/"), endpoints)
+
+        # Both caches may already be warm; the per-request route gate chooses the contract.
+        for legacy_enabled in (True, False, True):
+            with self.subTest(legacy_enabled=legacy_enabled):
+                with override_settings(
+                    LEGACY_WEBHOOK_API_ENABLED=legacy_enabled,
+                    WEBHOOK_INGRESS_ENABLED=True,
+                ):
+                    response = self.client.get("/docs/")
+                if legacy_enabled:
+                    self.assertContains(response, 'id="post-api-v1-events"')
+                    self.assertContains(response, 'id="post-ingest-v1-register-reference"')
+                    self.assertContains(response, 'href="#post-ingest-v1-register-reference"')
+                    self.assertContains(response, "/api/v1/events/")
+                    self.assertNotContains(response, 'id="post-api-v2-events"')
+                else:
+                    self.assertContains(response, 'id="post-api-v2-events"')
+                    self.assertContains(
+                        response, 'id="post-control-v2-projects-project-id-incoming-bindings"'
+                    )
+                    self.assertContains(
+                        response, 'href="#post-control-v2-projects-project-id-incoming-bindings"'
+                    )
+                    self.assertContains(response, "/api/v2/events/")
+                    self.assertNotContains(response, "/api/v1/events/")
+                    self.assertNotContains(response, "/api/v1/sources/")
+                    self.assertNotContains(response, "/ingest/v1/")
+                    self.assertNotContains(response, 'id="post-api-v1-events"')
+                self.assertContains(response, "Idempotency-Key")
 
     def test_provider_enum_names_match_model_choice_sets(self):
         # The fail-on-warn schema check requires disambiguated provider choices.

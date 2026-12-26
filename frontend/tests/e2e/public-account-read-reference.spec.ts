@@ -8,20 +8,20 @@ test("production reference documents read-only account destination and delivery 
     return route.abort();
   });
   await page.goto("/docs/reference");
-  // The project-key card documents the equivalent control-token operation.
-  for (const [id, title, path] of [
-    ["endpoints", "List endpoints", "destinations/"],
-    ["endpoints-id", "Endpoint details", "destinations/{destination_id}/"],
-    ["stats", "Delivery statistics", "delivery-stats/"],
+  for (const [id, title] of [
+    ["destinations", "List destinations"],
+    ["destinations-destination-id", "Destination details"],
   ]) {
-    const card = page.locator(`details#endpoint-get-api-v1-${id}`);
+    const card = page.locator(`details#endpoint-get-control-v2-projects-project-id-${id}`);
     const summary = card.locator("summary").filter({ hasText: title });
     await expect(summary).toBeVisible();
     await summary.click();
-    const description = card.locator(".endpoint-overview p");
-    await expect(description).toBeVisible();
-    await expect(description).toContainText(
-      `Control-token alternative: GET /control/v2/projects/{project_id}/${path} (workspace member`,
-    );
+    await expect(card.locator(".auth-badge")).toHaveText("Control token");
   }
+  const stats = page.locator("details#endpoint-get-api-v2-stats");
+  await stats.locator("summary").filter({ hasText: "Delivery statistics" }).click();
+  await expect(stats.locator(".auth-badge")).toHaveText("Project key");
+  await expect(stats.locator(".endpoint-overview p")).toContainText(
+    "Control-token alternative: GET /control/v2/projects/{project_id}/delivery-stats/ (workspace member)",
+  );
 });

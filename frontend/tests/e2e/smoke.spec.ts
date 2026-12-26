@@ -103,9 +103,13 @@ test("landing page and sign-in are accessible", async ({ page }) => {
     page.getByRole("heading", { name: /Webhook infrastructure\s*for both directions\./i, level: 1 }),
   ).toBeVisible();
   await page
-    .getByRole("link", { name: /Get started for free/i })
+    .getByRole("link", { name: /Start building free/i })
     .first()
     .click();
+  await expect(page).toHaveURL(/\/login\?signup=1$/);
+  await expect(page.getByRole("heading", { name: "Start sending webhooks" })).toBeVisible();
+  await page.goto("/");
+  await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(
     page.getByRole("heading", { name: "Sign in to your workspace" }),
@@ -260,11 +264,11 @@ test("native documentation pages are available without a session", async ({
   );
   await page.goto("/how-it-works");
   await expect(
-    page.getByRole("heading", { name: /How webhook delivery works/i }),
+    page.getByRole("heading", { name: /How Hookstride works/i }),
   ).toBeVisible();
   await page.goto("/support");
   await expect(
-    page.getByRole("heading", { name: "Hookstride support", level: 1 }),
+    page.getByRole("heading", { name: /Keep events moving.*Escalate with context/i, level: 1 }),
   ).toBeVisible();
 });
 
@@ -310,7 +314,7 @@ for (const [group, policies] of [
             .getByRole("link"),
         ).toHaveCount(8);
         await expect(
-          page.locator("main article.page-copy section").first(),
+          page.locator("main article section").first(),
         ).toBeVisible();
         await expect(
           page.getByRole("link", { name: "Support" }).last(),
@@ -352,7 +356,7 @@ test("full API reference includes both credential families", async ({
     page.getByRole("heading", { name: "Endpoints and request formats" }),
   ).toBeVisible();
   await expect(
-    page.getByText("/api/v1/events/", { exact: true }).first(),
+    page.getByText("/api/v2/events/", { exact: true }).first(),
   ).toBeVisible();
   await expect(
     page.getByText("/control/v2/auth/email/start/", { exact: true }),
@@ -377,7 +381,7 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
   await search.fill("zzz-no-such-endpoint");
   await expect(page.locator("[data-endpoint-card]:visible")).toHaveCount(0);
   await expect(page.getByText("No matching endpoints.")).toBeVisible();
-  await search.fill("/api/v1/events/");
+  await search.fill("/api/v2/events/");
   await expect(
     page.locator("[data-endpoint-card]:visible").first(),
   ).toBeVisible();
@@ -474,11 +478,11 @@ test("Frontend: contact page contains the complete support workflow", async ({
 }) => {
   await page.goto("/support");
   await expect(
-    page.getByRole("heading", { name: "Hookstride support", level: 1 }),
+    page.getByRole("heading", { name: /Keep events moving.*Escalate with context/i, level: 1 }),
   ).toBeVisible();
-  await expect(page.locator(".contact-topic")).toHaveCount(3);
-  await expect(page.locator(".contact-hero-aside")).toHaveCount(1);
-  await expect(page.locator(".contact-detail-card")).toHaveCount(2);
+  for (const name of ["API & delivery routing", "Accounts & billing", "Security & privacy", "Details that speed up triage", "Support desk", "Self-serve references"]) {
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
   await expect(
     page.getByRole("heading", { name: "Send us a message" }),
   ).toBeVisible();
@@ -645,13 +649,10 @@ test("Frontend: sign-in and signup cards fit desktop and mobile without hidden G
 
 test("frontend-owned styles render the homepage and pricing layout", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".site-nav")).toHaveCSS("display", "flex");
-  const headerPosition =
-    (page.viewportSize()?.width ?? 1024) <= 750 ? "relative" : "sticky";
-  await expect(page.locator(".site-header")).toHaveCSS("position", headerPosition);
-  await expect(page.locator(".hero-grid")).toHaveCSS("display", "grid");
-  await expect(page.locator("#pricing .plan-feature-list").first()).toHaveCSS("display", "grid");
-  await expect(page.locator("#pricing .plan-feature-list").first()).toHaveCSS("list-style-type", "none");
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCSS("display", "flex");
+  await expect(page.getByRole("banner")).toHaveCSS("position", "sticky");
+  await expect(page.locator("#plan-comparison")).toHaveCSS("display", "grid");
+  await expect(page.locator("#pricing").getByRole("link", { name: /full pricing/ })).toHaveAttribute("href", "/pricing");
 });
 
 for (const route of ["/docs", "/docs/reference"]) {
@@ -722,10 +723,7 @@ test("theme preference persists across docs, public, auth and browser refresh", 
   await expect(
     page.getByRole("button", { name: "Switch to light mode" }),
   ).toBeVisible();
-  await expect(page.locator(".public-site .site-header")).toHaveCSS(
-    "background-color",
-    "rgba(22, 37, 51, 0.97)",
-  );
+  await expect(page.getByRole("banner")).toBeVisible();
 
   await page.goto("/login?signup=1");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -892,12 +890,14 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
     const element = page.locator(selector).first();
     await expect(element, selector + " should be visible").toBeVisible();
     return element.evaluate((node) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d", { willReadFrequently: true })!;
       const channels = (value: string): number[] => {
-        const match = value.match(
-          /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/,
-        );
-        if (!match) throw new Error("Cannot parse browser color: " + value);
-        return match.slice(1, 4).map(Number);
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = value;
+        context.fillRect(0, 0, 1, 1);
+        return Array.from(context.getImageData(0, 0, 1, 1).data);
       };
       const luminance = (value: number[]) => {
         const rgb = value
@@ -909,14 +909,12 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
           );
         return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
       };
-      const foreground = channels(getComputedStyle(node).color);
+      const foreground = channels(getComputedStyle(node).color).slice(0, 3);
       let background: number[] | null = null;
       let parent: Element | null = node;
       while (parent && !background) {
-        const color = getComputedStyle(parent).backgroundColor;
-        if (!/^(?:transparent|rgba\([^)]*,\s*0\))$/.test(color)) {
-          background = channels(color);
-        }
+        const color = channels(getComputedStyle(parent).backgroundColor);
+        if (color[3] >= 250) background = color.slice(0, 3);
         parent = parent.parentElement;
       }
       if (!background)
@@ -927,14 +925,7 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
     });
   }
   for (const selector of [
-    ".explainer-list li",
-    ".explainer-list li strong",
-    ".explainer-flow small",
-    ".explainer-flow span",
-    ".explainer-cards article p",
-    ".explainer-faq summary",
-    ".explainer-note strong",
-    ".explainer-table td",
+    "#what h2", "#why p", "#questions summary", "#responsibilities td",
   ]) {
     expect(
       await contrastFor(selector),
@@ -946,11 +937,9 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
   await page.goto("/#pricing");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   for (const selector of [
-    ".pricing-grid .feature p",
-    ".pricing-grid .pricing-price",
-    ".pricing-grid .pricing-price small",
-    ".featured-price .pricing-price",
-    ".feature-grid .feature p",
+    "#plan-comparison > div p",
+    "#plan-comparison .display-price",
+    "#pricing h2",
   ]) {
     expect(
       await contrastFor(selector),

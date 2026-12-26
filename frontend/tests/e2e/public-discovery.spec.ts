@@ -2,11 +2,11 @@ import { expect, test } from "@playwright/test";
 
 const pages = [
   ["/", "Webhook Delivery Platform"],
-  ["/how-it-works", "How Webhook Delivery Works"],
-  ["/integrations", "Webhook Integrations and Event Routing"],
+  ["/how-it-works", "How Hookstride works — Bidirectional webhook delivery & replay"],
+  ["/integrations", "Webhook routing and integrations"],
   ["/docs", "Developer documentation"],
   ["/docs/reference", "Webhook API Reference"],
-  ["/support", "Webhook Developer Support"],
+  ["/support", "Contact Hookstride — Developer Support"],
 ] as const;
 
 test("public pages have distinct search and share metadata", { tag: "@device-independent" }, async ({ page, request }) => {
@@ -18,7 +18,8 @@ test("public pages have distinct search and share metadata", { tag: "@device-ind
   for (const [path, title] of pages) {
     const result = await page.goto(path, { waitUntil: "domcontentloaded" });
     expect(result?.ok()).toBeTruthy();
-    await expect(page).toHaveTitle(`${title} — Hookstride`);
+    const expectedTitle = title.includes("Hookstride") ? title : title + " — Hookstride";
+    await expect(page).toHaveTitle(expectedTitle);
     const canonical = page.locator('link[rel="canonical"]');
     await expect(canonical).toHaveCount(1);
     expect(new URL((await canonical.getAttribute("href"))!).href).toBe(
@@ -33,7 +34,7 @@ test("public pages have distinct search and share metadata", { tag: "@device-ind
     descriptions.add(content!);
     await expect(page.locator('meta[property="og:title"]')).toHaveAttribute(
       "content",
-      `${title} — Hookstride`,
+      expectedTitle,
     );
     await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
       "content",
@@ -48,7 +49,7 @@ test("public pages have distinct search and share metadata", { tag: "@device-ind
 test("home and docs explain the product without requiring sign-in", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Webhook infrastructure/i);
-  await expect(page.getByRole("link", { name: "Explore documentation" })).toHaveAttribute("href", "/docs");
+  await expect(page.getByRole("link", { name: "Explore docs" })).toHaveAttribute("href", "/docs");
   await page.goto("/docs");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Every event\.\s*Accounted for\.$/);
 });
