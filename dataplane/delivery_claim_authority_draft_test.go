@@ -832,8 +832,8 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 			t.Fatalf("unmapped delivery did not acknowledge: %v %v", wrote, err)
 		}
 		// A subsequent mapping must take effect without restarting this worker.
-		exec("INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1,$2)", unmapped.project, workspace[1])
 		_ = seedDelivery(t, ctx, store, unmapped)
+		exec("INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1,$2)", unmapped.project, workspace[1])
 		group[unmapped.project] = 1
 		observed := false
 		for range 30 {

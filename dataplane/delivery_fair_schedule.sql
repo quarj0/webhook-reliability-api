@@ -203,9 +203,10 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catal
       AND current_setting('role',true)='none'
       AND NOT pg_has_role(session_user,current_user,'MEMBER')
       AND has_function_privilege(session_user,'hookstride_data.next_fair_delivery_scope(uuid,boolean)','EXECUTE')
-      AND (SELECT count(*)=3 FROM pg_index
+      AND (SELECT count(*)=4 FROM pg_index
           WHERE indexrelid IN (
               to_regclass('hookstride_data.workspace_intake_projects_workspace_order_idx'),
+              to_regclass('hookstride_data.delivery_fair_authorized_project_idx'),
               to_regclass('hookstride_data.delivery_outbox_fresh_lane_idx'),
               to_regclass('hookstride_data.delivery_outbox_recovery_lane_idx')
           ) AND indisvalid AND indisready)
