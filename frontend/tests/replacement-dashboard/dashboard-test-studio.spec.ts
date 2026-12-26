@@ -158,6 +158,23 @@ test("real TLS BFF uses only canonical session endpoints, checks exact receipt a
     const headers = {Origin:tls,"Content-Type":"application/json"};
     const id="88888888-8888-8888-8888-888888888888";
     const studio = {request_id:id,workflow:"test_studio_v1",event_type:"fixture.custom",payload_json:'{"ok":true}'};
+    const noSession=await browser.newContext({ignoreHTTPSErrors:true});
+    try {
+      expect((await noSession.request.get(path+"?workflow=test_studio_v1")).status()).toBe(401);
+      expect((await noSession.request.post(path,{headers,data:studio})).status()).toBe(401);
+      await session(noSession,tls,"whrctl_studio_fixture_revoked");
+      expect((await noSession.request.get(path+"?workflow=destination_quick_test_v1")).status()).toBe(401);
+      expect((await noSession.request.post(path,{headers,data:{request_id:id}})).status()).toBe(401);
+    } finally { await noSession.close(); }
+    const unavailable=path.replace(secondary,primary);
+    for (const workflow of ["test_studio_v1","destination_quick_test_v1"]) {
+      const unavailableRead=await context.request.get(unavailable+"?workflow="+workflow);
+      expect(unavailableRead.status()).toBe(503);
+      const unavailableSend=await context.request.post(unavailable,{headers,
+        data:workflow==="test_studio_v1"?studio:{request_id:id}});
+      expect(unavailableSend.status()).toBe(503);
+      expect(await unavailableSend.json()).not.toHaveProperty("id");
+    }
     const readiness=await context.request.get(path+"?workflow=test_studio_v1");
     expect(readiness.status()).toBe(200);
     expect(await readiness.json()).toEqual({project,destination:secondary,workflow:"test_studio_v1",

@@ -29,6 +29,12 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
     const project = "11111111-1111-1111-1111-111111111111";
     const destination = "44444444-4444-4444-4444-444444444444";
     const path = `/control/v2/projects/${project}/destinations/${destination}/go-test/`;
+    const unavailable = `/control/v2/projects/${project}/destinations/33333333-3333-3333-3333-333333333333/go-test/`;
+    if ([unavailable+"session/", unavailable+"studio/session/"].includes(request.url) &&
+        !request.headers["x-hookstride-delivery-key"]) {
+      response.statusCode=503;
+      response.end(JSON.stringify({detail:"Fixture private service unavailable."}));return;
+    }
     if (![path+"session/",path+"studio/session/"].includes(request.url) ||
         request.headers["x-hookstride-delivery-key"]) {
       response.statusCode=404;
