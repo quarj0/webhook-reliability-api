@@ -388,6 +388,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
             : navSections
         }
         live={live || Boolean(testing)}
+        inventoryPhase={testing ? (testing.status === "ready" ? "ready" : testing.status === "loading" ? "loading" : "unavailable") : liveInventory.status === "ready" ? "ready" : liveInventory.status === "loading" ? "loading" : "unavailable"}
         allowance={testing ? null : allowance}
         allowancePhase={testing || !activeProjectId ? "unavailable" : liveResources.usagePhase}
         activeNav={activeNav}
@@ -404,6 +405,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         {/* Top Bar */}
         <DashboardHeader title={pageTitles[activeNav]} activeEnvironment={activeEnvironment}
           activeProject={testing ? testing.project : activeProject} setMobileNavOpen={setMobileNavOpen}
+          projectLoading={live && liveInventory.status === "loading"}
           setActiveNav={setActiveNav} email={userAccount.email} />
 
         {/* Toast Notification */}
@@ -433,12 +435,16 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
             (liveInventory.status !== "ready" ? (
               <div
                 role="status"
-                className="rounded-xl border border-zinc-800 p-5 text-sm text-zinc-300"
+                aria-label={liveInventory.status === "loading" ? "Loading workspace and projects" : "Workspace unavailable"}
+                className="rounded-xl border border-zinc-800 p-5"
               >
                 {liveInventory.status === "loading" ? (
-                  "Loading workspace and projects…"
+                  <div aria-hidden="true" className="space-y-3 animate-pulse">
+                    <div className="h-3 w-48 rounded bg-zinc-800" />
+                    <div className="h-2.5 w-4/5 rounded bg-zinc-800/70" />
+                  </div>
                 ) : (
-                  <>
+                  <p className="text-sm text-zinc-300">
                     {liveInventory.error}{" "}
                     <button
                       className="underline text-indigo-300"
@@ -446,7 +452,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     >
                       Retry
                     </button>
-                  </>
+                  </p>
                 )}
               </div>
             ) : null)}

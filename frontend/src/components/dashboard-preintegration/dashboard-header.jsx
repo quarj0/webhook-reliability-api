@@ -1,6 +1,6 @@
 import { Menu, Search, Send, UserCog } from 'lucide-react';
 
-export function DashboardHeader({ title, activeEnvironment, activeProject, setMobileNavOpen, setActiveNav, email }) {
+export function DashboardHeader({ title, activeEnvironment, activeProject, projectLoading = false, setMobileNavOpen, setActiveNav, email }) {
   return (
     <header className="h-14 px-3 sm:px-6 border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-20 shrink-0 flex items-center justify-between gap-2 sm:gap-4">
       <div className="flex items-center gap-2.5 min-w-0">
@@ -20,6 +20,8 @@ export function DashboardHeader({ title, activeEnvironment, activeProject, setMo
           <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">
             {activeProject.slug}
           </span>
+        ) : projectLoading ? (
+          <span aria-hidden="true" className="hidden sm:inline-block h-5 w-16 rounded bg-zinc-800/80 animate-pulse" />
         ) : (
           <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-amber-500/10 border border-amber-500/25 text-amber-300 shrink-0">
             no-project

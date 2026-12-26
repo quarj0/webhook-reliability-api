@@ -4,7 +4,8 @@ import dynamic from 'next/dynamic';
 import { DashboardHeader } from './dashboard-header';
 import { AccountSection } from '../new-dashboard/account-section';
 import { accountPath, sessionDisplay, useLiveAccount } from '../new-dashboard/use-live-account';
-import { liveRequest } from '../new-dashboard/live-dashboard-api';
+import { liveRequest, useLiveInventory } from '../new-dashboard/live-dashboard-api';
+import { useLiveWorkspaceTeam } from '../new-dashboard/use-live-workspace-team';
 import { ProjectHardening } from '../new-dashboard/security-section';
 import { accountProfileDisplay } from '@/lib/account-profile';
 import { LiveAccountMfa } from '../new-dashboard/live-account-mfa';
@@ -1651,11 +1652,11 @@ function useScopedList(scope, field, seed) {
 }
 
 const deliverySections = new Set([
-  'overview', 'logs', 'destinations', 'projects', 'workspace', 'security',
+  'overview', 'logs', 'destinations', 'projects', 'security',
   'alerts', 'sources', 'support', 'test-studio',
 ]);
 const dashboardSections = new Set([
-  ...deliverySections, 'dlq', 'routing', 'portal', 'billing', 'account',
+  ...deliverySections, 'dlq', 'routing', 'portal', 'billing', 'account', 'workspace',
 ]);
 const ProductionDelivery = dynamic(
   () => import('../new-dashboard/dashboard').then(module => module.ProductionDelivery),
@@ -1722,6 +1723,36 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
   }, []);
 
   const isSandboxEnv = activeEnvironment === 'Testing';
+  const liveWorkspaceEnabled = activeEnvironment === 'Production' && activeNav === 'workspace';
+  const liveWorkspaceInventory = useLiveInventory(liveWorkspaceEnabled, false);
+  const liveWorkspaceProject = liveWorkspaceInventory.status === 'ready'
+    ? liveWorkspaceInventory.projects.find((project) => project.id === productionProject) ?? liveWorkspaceInventory.projects[0] ?? null
+    : null;
+  const liveWorkspaceMembership = liveWorkspaceInventory.status === 'ready'
+    ? liveWorkspaceInventory.memberships.find((membership) => membership.account_id === liveWorkspaceProject?.accountId) ??
+      (liveWorkspaceInventory.memberships.length === 1 ? liveWorkspaceInventory.memberships[0] : null)
+    : null;
+  const liveWorkspaceId = liveWorkspaceMembership?.account_id ?? null;
+  const liveWorkspaceRoster = useLiveWorkspaceTeam(liveWorkspaceId);
+  const liveWorkspaceMembers = liveWorkspaceRoster.team
+    ? [
+        ...liveWorkspaceRoster.team.members.map((member) => ({ ...member, status: 'Active' })),
+        ...liveWorkspaceRoster.team.invitations.map((member) => ({ ...member, status: 'Pending Invite' })),
+      ].map((member) => ({
+        ...member,
+        name: member.email,
+        role: member.role === 'owner' ? 'Owner' : member.role[0].toUpperCase() + member.role.slice(1),
+        projectAccess: 'All Projects',
+        mfaEnabled: false,
+      }))
+    : [];
+  const displayedTeamMembers = liveWorkspaceEnabled ? liveWorkspaceMembers : teamMembers;
+  useEffect(() => {
+    if (!liveWorkspaceMembership) return;
+    setWorkspace((current) => ({ ...current, id: liveWorkspaceMembership.account_id,
+      name: liveWorkspaceMembership.account_name || current.name }));
+    setWorkspaceNameInput(liveWorkspaceMembership.account_name || '');
+  }, [liveWorkspaceMembership?.account_id, liveWorkspaceMembership?.account_name]);
 
   // User Account Management State
   const identity = activeNav === 'account' ? liveAccount.user : profile;
@@ -4008,6 +4039,8 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
           {/* 12. WORKSPACE & TEAM MANAGEMENT VIEW */}
           {activeNav === 'workspace' && (
             <div className="space-y-6">
+              {liveWorkspaceEnabled && liveWorkspaceInventory.status !== 'ready' && <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-400">{liveWorkspaceInventory.status === 'loading' ? 'Loading workspace…' : <>{liveWorkspaceInventory.error || 'Workspace unavailable.'} <button type="button" className="underline" onClick={liveWorkspaceInventory.refresh}>Retry</button></>}</p>}
+              {liveWorkspaceEnabled && liveWorkspaceInventory.status === 'ready' && !liveWorkspaceMembership && <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-400">No workspace membership is available for this account.</p>}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
                   <h2 className="text-sm font-semibold text-zinc-100">Organization Profile</h2>
@@ -4023,8 +4056,18 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                           className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
                         />
                         <button
-                          onClick={() => {
+                          disabled={liveWorkspaceEnabled && (liveWorkspaceInventory.status !== 'ready' || liveWorkspaceMembership?.role !== 'owner')}
+                          onClick={async () => {
                             if (!workspaceNameInput.trim()) { triggerToast('Name required', 'Enter a workspace name.'); return; }
+                            if (liveWorkspaceEnabled) {
+                              if (!liveWorkspaceId) return;
+                              try {
+                                await liveRequest('/api/workspaces/' + encodeURIComponent(liveWorkspaceId), { method: 'PATCH', body: JSON.stringify({ name: workspaceNameInput.trim() }) });
+                                setWorkspace((current) => ({ ...current, name: workspaceNameInput.trim() }));
+                                triggerToast('Workspace Updated', 'Organization display name saved.');
+                              } catch (error) { triggerToast('Workspace update failed', error.message || 'The workspace name could not be saved.'); }
+                              return;
+                            }
                             setWorkspace((w) => ({ ...w, name: workspaceNameInput.trim() }));
                             triggerToast('Workspace Updated', 'Organization display name saved.');
                           }}
@@ -4057,10 +4100,19 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                 <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
                   <h2 className="text-sm font-semibold text-zinc-100">Invite Team Collaborator</h2>
                   <form
-                    onSubmit={(e) => {
+                    onSubmit={async (e) => {
                       e.preventDefault();
                       if (!inviteEmail.trim()) return;
-                      if (userAccount.email.toLowerCase() === inviteEmail.trim().toLowerCase() || teamMembers.some(m => m.email.toLowerCase() === inviteEmail.trim().toLowerCase())) { triggerToast('Already invited', 'This email already belongs to the workspace.'); return; }
+                      if (userAccount.email.toLowerCase() === inviteEmail.trim().toLowerCase() || displayedTeamMembers.some(m => m.email.toLowerCase() === inviteEmail.trim().toLowerCase())) { triggerToast('Already invited', 'This email already belongs to the workspace.'); return; }
+                      if (liveWorkspaceEnabled) {
+                        try {
+                          if (await liveWorkspaceRoster.sendInvitation(inviteEmail.trim().toLowerCase(), inviteRole)) {
+                            setInviteEmail('');
+                            triggerToast('Invitation sent', `Workspace invitation sent to ${inviteEmail.trim()}.`);
+                          }
+                        } catch (error) { triggerToast('Invitation failed', error.message || 'The invitation could not be sent.'); }
+                        return;
+                      }
                       setTeamMembers((prev) => [
                         ...prev,
                         {
@@ -4080,6 +4132,7 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                   >
                     <input aria-label="Invite email address"
                       type="email"
+                      disabled={liveWorkspaceEnabled && (!liveWorkspaceRoster.team?.canInvite || liveWorkspaceRoster.saving)}
                       value={inviteEmail}
                       onChange={(e) => setInviteEmail(e.target.value)}
                       placeholder="colleague@company.com"
@@ -4087,6 +4140,7 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                     />
                     <div className="flex gap-2">
                       <select aria-label="Invitation role"
+                        disabled={liveWorkspaceEnabled && (!liveWorkspaceRoster.team?.canInvite || liveWorkspaceRoster.saving)}
                         value={inviteRole}
                         onChange={(e) => setInviteRole(e.target.value)}
                         className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200"
@@ -4096,6 +4150,7 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                         <option value="Viewer">Role: Viewer</option>
                       </select>
                       <button
+                        disabled={liveWorkspaceEnabled && (!liveWorkspaceRoster.team?.canInvite || liveWorkspaceRoster.saving)}
                         type="submit"
                         className="flex-1 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
                       >
@@ -4118,14 +4173,14 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/70 text-xs">
-                    {teamMembers.length===0 && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">No team members or invitations yet.</td></tr>}
-                    {teamMembers.map((m) => (
+                    {displayedTeamMembers.length===0 && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">{liveWorkspaceEnabled && liveWorkspaceRoster.loading ? 'Loading workspace team…' : liveWorkspaceEnabled && !liveWorkspaceRoster.team ? 'Workspace team unavailable.' : 'No team members or invitations yet.'}</td></tr>}
+                    {displayedTeamMembers.map((m) => (
                       <tr key={m.id}>
                         <td className="py-3 px-4">
                           <div className="font-medium text-zinc-100">{m.name}</div>
                           <div className="text-zinc-500 font-mono text-[11px]">{m.email}</div>
                         </td>
-                        <td className="py-3 px-4 font-mono text-indigo-300">{m.role === 'Owner' ? m.role : <select aria-label={'Role for '+m.email} value={m.role} className="rounded-lg border border-zinc-800 bg-[#09090b] p-1.5 text-xs" onChange={e=>{const role=e.target.value;setTeamMembers(prev=>prev.map(member=>member.id===m.id&&member.role!=='Owner'?{...member,role}:member));}}><option>Admin</option><option>Developer</option><option>Viewer</option></select>}</td>
+                        <td className="py-3 px-4 font-mono text-indigo-300">{m.role === 'Owner' ? m.role : <select aria-label={'Role for '+m.email} value={m.role} disabled={liveWorkspaceEnabled && (m.status !== 'Active' || !liveWorkspaceRoster.team || liveWorkspaceRoster.saving)} className="rounded-lg border border-zinc-800 bg-[#09090b] p-1.5 text-xs" onChange={async e=>{const role=e.target.value;if(liveWorkspaceEnabled){try{await liveWorkspaceRoster.changeMemberRole(m.id,role);}catch(error){triggerToast('Role update failed',error.message||'The role could not be updated.');}return;}setTeamMembers(prev=>prev.map(member=>member.id===m.id&&member.role!=='Owner'?{...member,role}:member));}}><option>Admin</option><option>Developer</option><option>Viewer</option></select>}</td>
                         <td className="py-3 px-4 text-zinc-400">{m.projectAccess}</td>
                         <td className="py-3 px-4 font-mono">
                           {m.mfaEnabled ? (
@@ -4135,7 +4190,7 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                           )}
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <div className="flex flex-wrap justify-end items-center gap-2"><StatusPill status={m.status} />{m.role !== 'Owner' && <button type="button" aria-label={'Remove member '+m.email} className="px-2 py-1 rounded-lg border border-zinc-800 text-rose-300" onClick={()=>setMemberToRemove(m)}>{m.status==='Pending Invite'?'Cancel invite':'Remove'}</button>}</div>
+                          <div className="flex flex-wrap justify-end items-center gap-2"><StatusPill status={m.status} />{m.role !== 'Owner' && <button type="button" aria-label={'Remove member '+m.email} disabled={liveWorkspaceEnabled && (!liveWorkspaceRoster.team || liveWorkspaceRoster.saving || (m.status === 'Pending Invite' ? !liveWorkspaceRoster.team.canInvite : !liveWorkspaceRoster.canManageMember(m.id)))} className="px-2 py-1 rounded-lg border border-zinc-800 text-rose-300" onClick={()=>setMemberToRemove(m)}>{m.status==='Pending Invite'?'Cancel invite':'Remove'}</button>}</div>
                         </td>
                       </tr>
                     ))}
@@ -4408,7 +4463,7 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
       {/* ===================================================================== */}
       {/* MODAL: REGISTER INBOUND SOURCE                                        */}
       {/* ===================================================================== */}
-      {memberToRemove && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label="Remove team member" className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">{memberToRemove.status==='Pending Invite'?'Cancel invitation?':'Remove team member?'}</h3><p className="text-xs text-zinc-400 break-all">{memberToRemove.email} will be removed from this environment's local team.</p><div className="flex justify-end gap-2"><button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 text-xs" onClick={()=>setMemberToRemove(null)}>Cancel</button><button type="button" className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs" onClick={()=>{setTeamMembers(prev=>prev.filter(m=>m.id!==memberToRemove.id||m.role==='Owner'));setMemberToRemove(null);}}>Confirm Removal</button></div></div></div>}
+      {memberToRemove && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label="Remove team member" className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">{memberToRemove.status==='Pending Invite'?'Cancel invitation?':'Remove team member?'}</h3><p className="text-xs text-zinc-400 break-all">{memberToRemove.email} {liveWorkspaceEnabled ? (memberToRemove.status === 'Pending Invite' ? 'will no longer be able to use this invitation.' : 'will lose access to this workspace.') : "will be removed from this environment's local team."}</p><div className="flex justify-end gap-2"><button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 text-xs" onClick={()=>setMemberToRemove(null)}>Cancel</button><button type="button" disabled={liveWorkspaceEnabled && liveWorkspaceRoster.saving} className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs" onClick={async ()=>{if(liveWorkspaceEnabled){try{const changed=memberToRemove.status==='Pending Invite'?await liveWorkspaceRoster.cancelInvitation(memberToRemove.id):await liveWorkspaceRoster.removeMember(memberToRemove.id);if(changed)triggerToast(memberToRemove.status==='Pending Invite'?'Invitation canceled':'Member removed','Workspace team updated.');setMemberToRemove(null);}catch(error){triggerToast('Workspace team update failed',error.message||'The change could not be confirmed.');}return;}setTeamMembers(prev=>prev.filter(m=>m.id!==memberToRemove.id||m.role==='Owner'));setMemberToRemove(null);}}>Confirm Removal</button></div></div></div>}
       {resourceEdit && <ResourceEditDialog key={scope+':'+resourceEdit.item.id} kind={resourceEdit.kind} item={resourceEdit.item} onCancel={() => setResourceEdit(null)} onSave={values => saveResourceEdit(resourceEdit.kind, resourceEdit.item.id, values)} />}
       {resourceDelete && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label={'Delete '+resourceDelete.kind} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">Delete {resourceDelete.kind}?</h3><p className="text-xs text-zinc-400 break-words">{resourceDelete.item.name} and its connected routes will be removed from this project. Historical event records will remain.</p><div className="flex justify-end gap-2"><button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 text-xs" onClick={() => setResourceDelete(null)}>Cancel</button><button type="button" className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs" onClick={confirmResourceDeletion}>Confirm Deletion</button></div></div></div>}
       {showAddSourceModal && (

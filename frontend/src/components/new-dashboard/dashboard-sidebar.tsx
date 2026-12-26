@@ -43,6 +43,7 @@ export interface DashboardSidebarProps {
   onCloseMobile: () => void;
   userAccount: SidebarUserAccount;
   live?: boolean;
+  inventoryPhase?: "loading" | "ready" | "unavailable";
   allowance?: SidebarAllowance | null;
   allowancePhase?: "loading" | "ready" | "unavailable";
 }
@@ -64,6 +65,7 @@ export function DashboardSidebar({
   onCloseMobile,
   userAccount,
   live = false,
+  inventoryPhase = "ready",
   allowance,
   allowancePhase,
 }: DashboardSidebarProps) {
@@ -157,6 +159,12 @@ export function DashboardSidebar({
                 </option>
               ))}
             </select>
+          ) : live && inventoryPhase === "loading" ? (
+            <div aria-hidden="true" className="h-8 w-full rounded-lg border border-zinc-800 bg-zinc-900/50 animate-pulse" />
+          ) : live && inventoryPhase === "unavailable" ? (
+            <div className="w-full rounded-lg border border-zinc-800 px-2.5 py-2 text-xs text-zinc-500" role="status">
+              Projects unavailable
+            </div>
           ) : (
             <button
               type="button"
