@@ -12,6 +12,7 @@ from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
 from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
+from apps.events.response_evidence import safe_go_response_evidence
 from apps.ingress.models import IncomingSource
 from apps.webhooks.log_redaction import (
     safe_headers,
@@ -418,6 +419,7 @@ def _event_detail(event, endpoint, inbound_sources=None):
             attempt = {key: item[key] for key in _attempt_fields}
         except KeyError, TypeError:
             raise GoHistoryUnavailable from None
+        response_body, response_body_state = safe_go_response_evidence(item)
         attempts.append(
             {
                 **attempt,
@@ -433,7 +435,8 @@ def _event_detail(event, endpoint, inbound_sources=None):
                 "observed_tls_ms": item.get("observed_tls_ms"),
                 "request_body": "",
                 "response_headers": safe_headers(item.get("response_headers") or {}, response=True),
-                "response_body": "",
+                "response_body": response_body,
+                "response_body_state": response_body_state,
                 "error": safe_text(item.get("error", "")),
             }
         )

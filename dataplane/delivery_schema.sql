@@ -42,6 +42,78 @@ CREATE TABLE IF NOT EXISTS hookstride_data.delivery_attempts (
     PRIMARY KEY (event_id, attempt_number)
 );
 
+-- Receiver-controlled text and keys are never retained. The restricted
+-- worker can insert only the fixed diagnostic vocabulary even if an older
+-- reader or malformed writer tries to supply arbitrary JSON.
+CREATE OR REPLACE FUNCTION hookstride_data.valid_response_body_excerpt(excerpt jsonb)
+RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
+DECLARE field record;
+BEGIN
+    -- A malformed historical row must not force expansion of a large
+    -- stored JSON value. Check storage and exact safe fields before rendering.
+    IF excerpt IS NULL OR pg_column_size(excerpt) > 1024 THEN
+        RETURN false;
+    END IF;
+    IF jsonb_typeof(excerpt) <> 'object' OR excerpt = '{}'::jsonb THEN
+        RETURN false;
+    END IF;
+    FOR field IN SELECT key, value FROM jsonb_each(excerpt) LOOP
+        IF field.key NOT IN ('ok','success','retryable','status','code','error','error_code','message')
+           OR pg_column_size(field.value) > 96 THEN
+            RETURN false;
+        END IF;
+        IF jsonb_typeof(field.value) = 'string' AND field.value #>> '{}' IN (
+            '[REDACTED]','ok','success','accepted','error','failed','rejected','bad_request',
+            'invalid_request','unauthorized','forbidden','not_found','conflict','duplicate',
+            'rate_limited','rate_limit_exceeded','too_many_requests','timeout','unavailable',
+            'service_unavailable','internal_server_error'
+        ) THEN
+            CONTINUE;
+        END IF;
+        IF field.key IN ('ok','success','retryable') AND jsonb_typeof(field.value) = 'boolean' THEN
+            CONTINUE;
+        END IF;
+        IF field.key IN ('status','code','error_code') AND jsonb_typeof(field.value) = 'number' THEN
+            IF field.value::numeric BETWEEN 100 AND 599 AND scale(field.value::numeric) = 0 THEN
+                CONTINUE;
+            END IF;
+        END IF;
+        RETURN false;
+    END LOOP;
+    RETURN octet_length(excerpt::text) <= 512;
+END;
+$$;
+
+-- The same fixed vocabulary protects Go's direct reads and both export
+-- audiences even if a malformed row predates a NOT VALID constraint. Null
+-- means absent or untrusted evidence, never an observed empty body.
+CREATE OR REPLACE FUNCTION hookstride_data.safe_response_body_state(
+    status_code smallint, body_state text, excerpt jsonb
+) RETURNS text LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
+BEGIN
+    IF body_state IS NULL OR status_code IS NULL OR status_code NOT BETWEEN 100 AND 599 THEN
+        RETURN NULL;
+    END IF;
+    IF body_state IN ('empty','over_budget','unreadable','unsupported_content','invalid_json','redacted') THEN
+        IF excerpt IS NULL THEN
+            RETURN body_state;
+        END IF;
+        RETURN NULL;
+    END IF;
+    IF body_state NOT IN ('redacted_json','safe_text') OR NOT hookstride_data.valid_response_body_excerpt(excerpt) THEN
+        RETURN NULL;
+    END IF;
+    IF body_state = 'safe_text' THEN
+        IF excerpt = jsonb_build_object('message',excerpt->>'message')
+           AND excerpt->>'message' <> '[REDACTED]' THEN
+            RETURN body_state;
+        END IF;
+        RETURN NULL;
+    END IF;
+    RETURN body_state;
+END;
+$$;
+
 ALTER TABLE hookstride_data.delivery_attempts
     ADD COLUMN IF NOT EXISTS due_wait_ms bigint CHECK (due_wait_ms >= 0),
     ADD COLUMN IF NOT EXISTS failure_type text,
@@ -51,7 +123,33 @@ ALTER TABLE hookstride_data.delivery_attempts
     ADD COLUMN IF NOT EXISTS observed_tls_us bigint CHECK (observed_tls_us >= 0),
     ADD COLUMN IF NOT EXISTS request_signing_protocol text CHECK (request_signing_protocol IN ('hookstride_hmac','standard_webhooks')),
     ADD COLUMN IF NOT EXISTS request_header_evidence jsonb,
-    ADD COLUMN IF NOT EXISTS response_header_evidence jsonb;
+    ADD COLUMN IF NOT EXISTS response_header_evidence jsonb,
+    ADD COLUMN IF NOT EXISTS response_body_excerpt jsonb,
+    ADD COLUMN IF NOT EXISTS response_body_state text;
+
+-- Existing historical rows get two NULLs. Do not scan a live attempt table
+-- under the schema install lock; NOT VALID constraints still reject every
+-- subsequent invalid insert/update.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint
+        WHERE conrelid='hookstride_data.delivery_attempts'::regclass
+          AND conname='delivery_attempt_response_excerpt_safe') THEN
+        ALTER TABLE hookstride_data.delivery_attempts ADD CONSTRAINT delivery_attempt_response_excerpt_safe
+            CHECK (response_body_excerpt IS NULL OR hookstride_data.valid_response_body_excerpt(response_body_excerpt))
+            NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_constraint
+        WHERE conrelid='hookstride_data.delivery_attempts'::regclass
+          AND conname='delivery_attempt_response_state_safe') THEN
+        ALTER TABLE hookstride_data.delivery_attempts ADD CONSTRAINT delivery_attempt_response_state_safe
+            CHECK (
+                (response_body_state IS NULL AND response_body_excerpt IS NULL)
+                OR hookstride_data.safe_response_body_state(http_status,response_body_state,response_body_excerpt) IS NOT NULL
+            ) NOT VALID;
+    END IF;
+END;
+$$;
 
 -- Optional transactional wake-up hint. The outbox remains the durable source
 -- of truth. One statement-level notification (not one per event) also covers
