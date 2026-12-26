@@ -5,26 +5,31 @@ import hmac
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier
+from threading import Barrier, Event
 from unittest.mock import patch
 from uuid import UUID
 
+import pytest
 from django.db import IntegrityError, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.test import APIClient
 
 from apps.billing.commercial_offers import StaleCommercialQuote, reserve_consented_charge
 from apps.billing.models import CommercialOfferVersion, CommercialQuoteConsent
 from apps.billing.tasks import process_paystack_refund
 from apps.billing.views import _reconcile_verified_payment
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.base import _issue_control_token
-from apps.controlplane.models import BillingRecord, BillingRefund, UserMFA
+from apps.controlplane.models import BillingRecord, BillingRefund, ControlToken, UserMFA
 from apps.controlplane.passwordless import verified_user
 from apps.security.mfa import _encrypt
+from apps.security.models import WorkspaceSAMLBinding
+from apps.security.saml_login import _issue_scoped_token
 from apps.webhooks.models import Project
+from tests import test_saml_workspace_login as saml_fixture
 from tests.project_fixtures import create_test_project
 
 PAYSTACK = "apps.billing.views._paystack"
@@ -67,10 +72,15 @@ def fixture(email="approved-offer@example.invalid"):
         confirmed_at=timezone.now(),
         encrypted_secret=_encrypt("ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP"),
     )
-    _, raw = _issue_control_token(user, mfa_verified=True)
+    return user, project, session_client(user)
+
+
+def session_client(user):
+    token, raw = _issue_control_token(user, mfa_verified=True)
     client = APIClient()
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
-    return user, project, client
+    client.control_token = token
+    return client
 
 
 def offer_url(project):
@@ -203,14 +213,18 @@ class CommercialOfferTests(TestCase):
         old = create_offer()
         quote = create_quote(self.client, self.project)
         with self.assertRaises(PermissionDenied):
-            reserve_consented_charge(self.actor, self.project.pk, quote["quote_id"])
+            reserve_consented_charge(
+                self.actor, self.project.pk, quote["quote_id"], auth=self.client.control_token
+            )
         consent(self.client, self.project, quote)
         response = self.client.delete(
             quote_url(self.project, quote["quote_id"], "consent/"), secure=True
         )
         self.assertEqual(response.status_code, 200)
         with self.assertRaises(StaleCommercialQuote):
-            reserve_consented_charge(self.actor, self.project.pk, quote["quote_id"])
+            reserve_consented_charge(
+                self.actor, self.project.pk, quote["quote_id"], auth=self.client.control_token
+            )
         next_quote = create_quote(self.client, self.project)
         consent(self.client, self.project, next_quote)
         new = create_offer(
@@ -219,7 +233,9 @@ class CommercialOfferTests(TestCase):
             starts=old.effective_from + timedelta(minutes=10),
         )
         with self.assertRaises(StaleCommercialQuote):
-            reserve_consented_charge(self.actor, self.project.pk, next_quote["quote_id"])
+            reserve_consented_charge(
+                self.actor, self.project.pk, next_quote["quote_id"], auth=self.client.control_token
+            )
         self.assertEqual(create_quote(self.client, self.project)["offer_revision"], new.revision)
         self.assertFalse(BillingRecord.objects.exists())
 
@@ -231,7 +247,9 @@ class CommercialOfferTests(TestCase):
         expires = CommercialQuoteConsent.objects.get(pk=quote["quote_id"]).expires_at
         with patch("apps.billing.commercial_offers.timezone.now", return_value=expires):
             with self.assertRaises(StaleCommercialQuote):
-                reserve_consented_charge(self.actor, self.project.pk, quote["quote_id"])
+                reserve_consented_charge(
+                    self.actor, self.project.pk, quote["quote_id"], auth=self.client.control_token
+                )
             expired = self.client.post(
                 quote_url(self.project, quote["quote_id"], "consent/"),
                 confirmation(quote),
@@ -258,9 +276,13 @@ class CommercialOfferTests(TestCase):
         original = create_offer()
         quote = create_quote(self.client, self.project)
         consent(self.client, self.project, quote)
-        record = reserve_consented_charge(self.actor, self.project.pk, quote["quote_id"])
+        record = reserve_consented_charge(
+            self.actor, self.project.pk, quote["quote_id"], auth=self.client.control_token
+        )
         self.assertEqual(
-            reserve_consented_charge(self.actor, self.project.pk, quote["quote_id"]).pk,
+            reserve_consented_charge(
+                self.actor, self.project.pk, quote["quote_id"], auth=self.client.control_token
+            ).pk,
             record.pk,
         )
         create_offer(
@@ -316,7 +338,9 @@ class CommercialOfferTests(TestCase):
         create_offer()
         quote = create_quote(self.client, self.project)
         consent(self.client, self.project, quote)
-        record = reserve_consented_charge(self.actor, self.project.pk, quote["quote_id"])
+        record = reserve_consented_charge(
+            self.actor, self.project.pk, quote["quote_id"], auth=self.client.control_token
+        )
         authoritative = CommercialQuoteConsent.objects.get(record=record)
         for override in (
             {"paid_at": authoritative.expires_at.isoformat()},
@@ -347,6 +371,43 @@ class CommercialOfferTests(TestCase):
         self.assertIsNone(record.credits_granted)
 
 
+    def test_mutation_rechecks_persisted_authority_after_entering_transaction(self):
+        create_offer()
+        quote = create_quote(self.client, self.project)
+        quote_id = quote["quote_id"]
+        token_id = self.client.control_token.pk
+
+        def revoke_after_workspace_lock(account_id, **kwargs):
+            lock_workspace(account_id, **kwargs)
+            ControlToken.objects.filter(pk=token_id).update(
+                revoked_at=timezone.now(), is_active=False
+            )
+
+        with patch(
+            "apps.billing.session_authority.lock_workspace", side_effect=revoke_after_workspace_lock
+        ):
+            denied = self.client.post(
+                quote_url(self.project, quote_id, "consent/"),
+                confirmation(quote), format="json", secure=True,
+            )
+            self.assertEqual(denied.status_code, 401, denied.data)
+        self.assertIsNone(CommercialQuoteConsent.objects.get(pk=quote_id).consented_at)
+        consent(self.client, self.project, quote)
+        with patch(
+            "apps.billing.session_authority.lock_workspace", side_effect=revoke_after_workspace_lock
+        ):
+            denied = self.client.delete(quote_url(self.project, quote_id, "consent/"), secure=True)
+            self.assertEqual(denied.status_code, 401, denied.data)
+            with self.assertRaises(AuthenticationFailed):
+                reserve_consented_charge(
+                    self.actor, self.project.pk, quote_id, auth=self.client.control_token
+                )
+        unchanged = CommercialQuoteConsent.objects.get(pk=quote_id)
+        self.assertIsNone(unchanged.revoked_at)
+        self.assertIsNone(unchanged.record_id)
+        self.assertFalse(BillingRecord.objects.exists())
+
+
 @CONFIG
 class CommercialOfferPostgresTests(TransactionTestCase):
     def test_offer_and_consent_evidence_are_immutable_and_reservation_is_unique(self):
@@ -372,7 +433,9 @@ class CommercialOfferPostgresTests(TransactionTestCase):
         def reserve():
             try:
                 barrier.wait(timeout=10)
-                return reserve_consented_charge(actor, project.pk, quote_id).pk
+                return reserve_consented_charge(
+                    actor, project.pk, quote_id, auth=client.control_token
+                ).pk
             finally:
                 connections.close_all()
 
@@ -402,3 +465,80 @@ class CommercialOfferPostgresTests(TransactionTestCase):
             )
         record.refresh_from_db()
         self.assertEqual(record.credits_granted, 800)
+
+
+    def test_pending_workspace_lock_cannot_persist_quote_after_revocation_or_expiry(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires actual PostgreSQL workspace lock contention.")
+        actor, project, _ = fixture()
+        create_offer()
+        for revoked in (True, False):
+            client = session_client(actor)
+            reached = Event()
+
+            def wait_workspace(account_id, *, reached=reached, **kwargs):
+                reached.set()
+                return lock_workspace(account_id, **kwargs)
+
+            def issue(client=client):
+                try:
+                    response = client.post(offer_url(project), {}, format="json", secure=True)
+                    return response.status_code, response.data
+                finally:
+                    connections.close_all()
+
+            with (
+                patch("apps.billing.session_authority.lock_workspace", side_effect=wait_workspace),
+                patch(PAYSTACK, side_effect=AssertionError) as provider,
+                ThreadPoolExecutor(max_workers=1) as pool,
+            ):
+                with transaction.atomic():
+                    lock_workspace(project.account_id)
+                    result = pool.submit(issue)
+                    self.assertTrue(reached.wait(5))
+                    self.assertFalse(result.done())
+                    changes = (
+                        {"is_active": False, "revoked_at": timezone.now()} if revoked
+                        else {"expires_at": timezone.now() - timedelta(seconds=1)}
+                    )
+                    ControlToken.objects.filter(pk=client.control_token.pk).update(**changes)
+                status, body = result.result(10)
+                self.assertEqual(status, 401, body)
+                provider.assert_not_called()
+            self.assertFalse(CommercialQuoteConsent.objects.exists())
+            self.assertFalse(BillingRecord.objects.exists())
+
+
+configured = saml_fixture.configured
+
+
+@pytest.mark.django_db
+def test_quote_session_binding_revoked_after_authentication_and_exact_workspace(configured):
+    _, _, project, other, owner, *_ = configured
+    binding = WorkspaceSAMLBinding.objects.get(membership=owner)
+    raw = _issue_scoped_token(binding, None)["token"]
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+    with CONFIG:
+        create_offer()
+        quote = create_quote(client, project)
+        wrong_scope = client.post(offer_url(other), {}, format="json", secure=True)
+        assert wrong_scope.status_code == 403
+
+        def invalidate_after_workspace_lock(account_id, **kwargs):
+            lock_workspace(account_id, **kwargs)
+            WorkspaceSAMLBinding.objects.filter(pk=binding.pk).update(
+                invalidated_at=timezone.now()
+            )
+
+        with patch(
+            "apps.billing.session_authority.lock_workspace",
+            side_effect=invalidate_after_workspace_lock,
+        ):
+            response = client.post(
+                quote_url(project, quote["quote_id"], "consent/"),
+                confirmation(quote), format="json", secure=True,
+            )
+        assert response.status_code == 401, response.data
+        assert CommercialQuoteConsent.objects.get(pk=quote["quote_id"]).consented_at is None
+        assert not BillingRecord.objects.exists()

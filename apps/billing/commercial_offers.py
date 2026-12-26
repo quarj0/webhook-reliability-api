@@ -19,7 +19,7 @@ from apps.billing.renewal import (
     note_unissued_checkout,
     reserve_checkout,
 )
-from apps.billing.workspace_entitlements import lock_workspace
+from apps.billing.session_authority import locked_billing_owner
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
 from apps.webhooks.models import Project
 
@@ -141,15 +141,6 @@ def owner_project(actor, project_id):
     return project
 
 
-def _locked_owner_project(actor, project_id):
-    original = owner_project(actor, project_id)
-    lock_workspace(original.account_id, require_active=True)
-    project = owner_project(actor, project_id)
-    if project.account_id != original.account_id:
-        raise NotFound()
-    return project
-
-
 def scoped_quote(actor, project_id, quote_id, *, lock=False):
     owner_project(actor, project_id)
     quotes = CommercialQuoteConsent.objects.select_related("offer")
@@ -159,6 +150,12 @@ def scoped_quote(actor, project_id, quote_id, *, lock=False):
     if quote is None:
         raise NotFound()
     return quote
+
+
+@transaction.atomic
+def read_quote(actor, project_id, quote_id, *, auth):
+    locked_billing_owner(actor, auth, project_id)
+    return scoped_quote(actor, project_id, quote_id)
 
 
 def _require_current_quote(quote, now):
@@ -175,8 +172,8 @@ def _require_current_quote(quote, now):
 
 
 @transaction.atomic
-def issue_quote(actor, project_id, plan_code):
-    project = _locked_owner_project(actor, project_id)
+def issue_quote(actor, project_id, plan_code, *, auth):
+    project = locked_billing_owner(actor, auth, project_id)
     now = timezone.now()
     offer = current_offer(plan_code, now=now)
     if offer is None:
@@ -205,8 +202,8 @@ def issue_quote(actor, project_id, plan_code):
 
 
 @transaction.atomic
-def confirm_quote(actor, project_id, quote_id, *, digest, amount, currency, consent_version):
-    _locked_owner_project(actor, project_id)
+def confirm_quote(actor, project_id, quote_id, *, auth, digest, amount, currency, consent_version):
+    locked_billing_owner(actor, auth, project_id)
     quote = scoped_quote(actor, project_id, quote_id, lock=True)
     now = timezone.now()
     plan = _require_current_quote(quote, now)
@@ -224,8 +221,8 @@ def confirm_quote(actor, project_id, quote_id, *, digest, amount, currency, cons
 
 
 @transaction.atomic
-def withdraw_consent(actor, project_id, quote_id):
-    _locked_owner_project(actor, project_id)
+def withdraw_consent(actor, project_id, quote_id, *, auth):
+    locked_billing_owner(actor, auth, project_id)
     quote = scoped_quote(actor, project_id, quote_id, lock=True)
     if quote.record_id:
         raise ValidationError("An authorized purchase must be reconciled before cancellation.")
@@ -259,9 +256,9 @@ def _prevent_unsafe_plan_switch(project, code, now):
 
 
 @transaction.atomic
-def reserve_consented_charge(actor, project_id, quote_id):
+def reserve_consented_charge(actor, project_id, quote_id, *, auth):
     """Internal future checkout boundary, not a provider initialization or public endpoint."""
-    project = _locked_owner_project(actor, project_id)
+    project = locked_billing_owner(actor, auth, project_id)
     quote = scoped_quote(actor, project_id, quote_id, lock=True)
     now = timezone.now()
     plan = _require_current_quote(quote, now)

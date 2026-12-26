@@ -11,7 +11,7 @@ from .commercial_offers import (
     PLAN_CODES,
     confirm_quote,
     issue_quote,
-    scoped_quote,
+    read_quote,
     withdraw_consent,
 )
 
@@ -82,13 +82,13 @@ class IssueCommercialQuoteView(CommercialOfferView):
             raise NotFound()
         serializer = IssueCommercialQuote(data=request.data)
         serializer.is_valid(raise_exception=True)
-        return _receipt(issue_quote(request.user, project_id, plan_code))
+        return _receipt(issue_quote(request.user, project_id, plan_code, auth=request.auth))
 
 
 class CommercialQuoteDetailView(CommercialOfferView):
     @extend_schema(responses={200: CommercialQuoteReceipt})
     def get(self, request, project_id, quote_id):
-        return _receipt(scoped_quote(request.user, project_id, quote_id))
+        return _receipt(read_quote(request.user, project_id, quote_id, auth=request.auth))
 
 
 class CommercialQuoteConsentView(CommercialOfferView):
@@ -102,6 +102,7 @@ class CommercialQuoteConsentView(CommercialOfferView):
                 request.user,
                 project_id,
                 quote_id,
+                auth=request.auth,
                 digest=data["terms_digest"],
                 amount=data["expected_amount_minor"],
                 currency=data["currency"],
@@ -111,4 +112,4 @@ class CommercialQuoteConsentView(CommercialOfferView):
 
     @extend_schema(responses={200: CommercialQuoteReceipt})
     def delete(self, request, project_id, quote_id):
-        return _receipt(withdraw_consent(request.user, project_id, quote_id))
+        return _receipt(withdraw_consent(request.user, project_id, quote_id, auth=request.auth))

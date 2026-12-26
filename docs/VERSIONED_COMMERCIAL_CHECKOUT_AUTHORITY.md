@@ -64,3 +64,7 @@ Metered/automatic authority requires separately legal approved, explicitly
 revocable consent, pricing bounds, atomic hard spend caps, a supported provider
 mandate and tests covering late money, revocation and refunds. Nothing in this
 draft claims those approvals or implicitly opts in an account.
+
+## Session authority at the transaction boundary
+
+Quote issue, detail, confirmation, withdrawal and dormant charge reservation revalidate the exact persisted Control session while holding the current active actor, workspace and owner membership. Expiry, revocation, changed credential family or lost MFA/SAML binding fail closed before writing consent or authorization. A session bound to another workspace cannot borrow the actor's ownership there. No provider work occurs under these locks.
