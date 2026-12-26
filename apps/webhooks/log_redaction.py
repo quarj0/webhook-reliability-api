@@ -105,9 +105,20 @@ SAFE_SHORT_RESPONSE = {
 
 def sensitive_key(key: str) -> bool:
     # Handle API_KEY, APIKey, apiKey, and ACCESS_TOKEN consistently.
-    normalized = str(key).replace("-", "_")
-    normalized = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", normalized)
-    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", normalized).lower()
+    key = str(key).replace("-", "_")
+    # Split ASCII acronym and camel-case boundaries in one linear scan.
+    # Backtracking over a long all-uppercase key used to take quadratic time.
+    parts = []
+    for index, char in enumerate(key):
+        if index and "A" <= char <= "Z":
+            previous = key[index - 1]
+            following = key[index + 1] if index + 1 < len(key) else ""
+            if ("a" <= previous <= "z" or "0" <= previous <= "9") or (
+                "A" <= previous <= "Z" and "a" <= following <= "z"
+            ):
+                parts.append("_")
+        parts.append(char)
+    normalized = "".join(parts).lower()
     return normalized in SENSITIVE_NAMES or normalized.endswith(SENSITIVE_SUFFIXES)
 
 

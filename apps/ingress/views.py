@@ -402,8 +402,8 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
 
         try:
             incoming = parse_message(source, request.headers, body)
-        except InvalidPayload as exc:
-            raise ValidationError({"payload": str(exc)}) from exc
+        except InvalidPayload:
+            raise ValidationError({"payload": "Invalid webhook payload."}) from None
 
         with bounded_intake_transaction():
             require_django_delivery(source.project_id)

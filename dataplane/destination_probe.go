@@ -68,6 +68,13 @@ func destinationProbeClient(proxy *url.URL) (*http.Client, error) {
 	if proxy == nil {
 		return nil, errProxyUnavailable
 	}
+	// Validate the trusted proxy configuration again and retain our own
+	// parsed copy so modifying a caller-owned URL cannot change the transport.
+	configured, err := parseDeliveryProxy(proxy.String())
+	if err != nil {
+		return nil, errProxyUnavailable
+	}
+	proxy = configured
 	port := proxy.Port()
 	if port == "" {
 		switch proxy.Scheme {
@@ -179,6 +186,36 @@ func validDestinationProbeServiceToken(token string) bool {
 	return err == nil
 }
 
+// Mirror the filtering proxy's special-use literal exclusions locally. The
+// proxy remains the authority for resolved DNS addresses at connection time;
+// do not resolve customer hostnames here and then dial a potentially rebound one.
+var probeBlockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"), netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("100::/64"), netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+}
+
+func publicProbeAddress(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
+		return false
+	}
+	for _, prefix := range probeBlockedPrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
+}
+
 // Probe targets are customer-controlled by design. Reject nonpublic literals
 // and local names here; the mandatory filtering proxy enforces policy on
 // resolved addresses at CONNECT time, including DNS rebinding, without redirects.
@@ -195,9 +232,7 @@ func validProbeReceiverURL(raw string) bool {
 		return false
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
-		addr = addr.Unmap()
-		return addr.IsGlobalUnicast() && !addr.IsPrivate() &&
-			!netip.MustParsePrefix("100.64.0.0/10").Contains(addr)
+		return publicProbeAddress(addr)
 	}
 	for _, suffix := range []string{"localhost", "local", "internal", "home.arpa", "test", "invalid"} {
 		if host == suffix || strings.HasSuffix(host, "."+suffix) {
