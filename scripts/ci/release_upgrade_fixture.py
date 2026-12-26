@@ -89,7 +89,8 @@ def main():
                         timezone.now() + timedelta(days=15) if code == "team" else None
                     ),
                 )
-                for ref, (plan, status, amount, granted, terms, provider_status) in expected.items():
+                for ref, values in expected.items():
+                    plan, status, amount, granted, terms, provider_status = values
                     if plan != code:
                         continue
                     verification_fields = (
@@ -138,7 +139,10 @@ def main():
         assert BillingRecord.objects.count() == len(expected)
         for ref, (plan, status, amount, granted, terms, provider_status) in expected.items():
             record = BillingRecord.objects.get(external_id=ref)
-            if mode == "upgraded" and verification_schema and not seeded_current and status == "pending":
+            if (
+                mode == "upgraded" and verification_schema
+                and not seeded_current and status == "pending"
+            ):
                 status = "unverified"
             if verification_schema:
                 assert record.provider_status == provider_status
