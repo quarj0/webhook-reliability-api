@@ -58,6 +58,8 @@ def test_snapshot_parity_when_canonical_billing_candidate_is_composed():
     ("What are the prices of all your plans, and what happens if I use more than included?",
      "", ["$35.00", "202 hold", "429/503"]),
     ("What about Team?", SECOND, ["$57.50"]),
+    ("What is the price of Team and do unused credits roll over?", "",
+     ["$35.00", "Unused Team allowance expires", "no automatic carryover"]),
     ("Does it expire?", "What about Flex pricing?", ["carry forward", "paid period"]),
     ("Quote custom 3 million credits, 15 projects, 120-day retention, 100 deliveries/s",
      "", ["$212.50"]),
@@ -79,6 +81,55 @@ def test_deterministic_price_and_context(question, prior, expected):
 ])
 def test_flex_covering_pack_estimate_matches_public_calculator(credits, amount):
     assert flex_estimate_cents(credits) == amount
+
+
+@pytest.mark.parametrize("question", [
+    "Do paid plans (Team, Custom, Flex) carry forward any unused credits according to their terms?",
+    "Do all paid plans roll over unused credits?",
+    "What happens to leftover Team credits at renewal?",
+    "Do Custom credits expire at the end of my contract period?",
+    "Can I carry my Free allowance into next month?",
+    "Do Flex credits expire or roll over?",
+    "If I have Team and separately purchased Flex packs, which carry over?",
+    "Does Team renew automatically and keep the balance?",
+    "Will unused credits move to my next billing cycle?",
+])
+def test_credit_lifecycle_is_explicit_not_generic_paid_carryover(question):
+    answer = release_price_answer(question)
+    assert answer and is_safe_answer(answer)
+    for phrase in (
+        "Only unused, active Flex prepaid credits carry forward",
+        "Free:** the included allowance resets each calendar month",
+        "Unused Team allowance expires at the end of that paid period; it does not roll over",
+        "Custom:** the included monthly allowance resets each contracted period",
+        "no automatic carryover unless explicitly provided in the contract",
+        "Separately purchased Flex credits retain their own recorded eligibility",
+        "not a checkout or charge",
+    ):
+        assert phrase in answer
+
+
+def test_credit_terms_followups_and_reset():
+    prior = ["What are your plans?", "Do unused credits roll over?", "What about Team?"]
+    answer = release_price_answer("How about Custom?", prior_questions=prior)
+    assert "no automatic carryover unless explicitly provided in the contract" in answer
+    assert "Only unused, active Flex" in release_price_answer(
+        "Do they carry forward?", prior_questions=["What is Flex pricing?"],
+    )
+    assert release_price_answer(
+        "Does it expire?", prior_questions=prior + ["How do I verify HMAC?"],
+    ) is None
+
+
+@pytest.mark.parametrize("question", [
+    "Does my Team API key expire?",
+    "When does a held_for_credits receipt expire?",
+    "Can I refund my unused Flex credits?",
+    "How many remaining credits do I have?",
+    "What is the Team event retention expiry?",
+])
+def test_credit_terms_does_not_hijack_other_support_topics(question):
+    assert release_price_answer(question) is None
 
 
 def test_three_turn_pricing_context_and_unrelated_reset():
@@ -205,6 +256,29 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertFalse(SupportEmailOutbox.objects.exists())
         response, _, _ = self.ask("What happens now?", conv, self.auth)
         self.assertEqual(response.status_code, 409)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_actual_rollover_and_renewal_questions_are_public_read_only(self, model):
+        conv = None
+        for q in (
+            "Paid plans (Team, Custom, Flex) carry forward any unused credits according to the plan's terms?",
+            "What about Team?",
+            "And Custom?",
+            "Does it expire?",
+            "Which credits carry forward if I have separate Flex packs with Team?",
+        ):
+            response, frames, answer = self.ask(q, conv, self.auth)
+            self.assertEqual(response.status_code, 200)
+            conv = frames["start"]["conversation"]
+            self.assertIn("Only unused, active Flex prepaid credits carry forward", answer)
+            self.assertIn("does not roll over", answer)
+            self.assertIn("unless explicitly provided in the contract", answer)
+            self.assertIn({"title": "Billing and Refund Policy", "url": "/billing-policy"},
+                          frames["start"]["references"])
+            self.assertNotIn("action", frames)
+        self.assertFalse(SupportTicket.objects.exists())
+        self.assertFalse(SupportEmailOutbox.objects.exists())
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")

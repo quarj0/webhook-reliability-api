@@ -136,9 +136,13 @@ credentials, request bodies, private logs, or customer records.
 The pricing page explains Free, Flex, Team and Custom. Use the authenticated
 workspace billing view for the owner’s effective entitlement, purchased terms,
 payment status, balances and checkout amount. Existing purchases keep their
-recorded metering terms. Free has a monthly allowance; Flex uses prepaid packs
-and unused active credits carry forward; Team and Custom use paid access
-periods. There are no surprise postpaid overages. Optional renewal or top-ups,
+recorded metering terms. Free included allowance resets each calendar month; unused
+Free allowance does not carry over. Only unused active Flex prepaid credits carry
+forward under recorded eligibility and purchase terms. Team included allowance
+resets each 30-day paid period; unused Team allowance expires and does not roll
+over. Custom included monthly allowance resets each contracted period without
+automatic carryover unless explicitly provided in the contract. Separately purchased
+Flex credits retain their own recorded terms even alongside an eligible paid plan. There are no surprise postpaid overages. Optional renewal or top-ups,
 where offered, require the workspace owner's express authorization; do not
 promise automatic replenishment. Already-funded events continue delivery and
 eligible credit-held events follow the rules in the Billing and Refund Policy.
@@ -221,8 +225,11 @@ accepted destination; a distinct verified inbound notification meters once
 regardless of its matching destinations. Existing purchases retain their
 recorded event-based terms. Workspace production balances are shared across
 eligible projects; a project’s accepted-event count is not its own independent
-credit balance. Free resets monthly; Team and Custom use their recorded paid
-period; Flex eligible credits carry forward. Testing uses separate accounting;
+credit balance. Free included allowance resets monthly. Only unused active Flex
+prepaid credits carry forward under their recorded terms. Unused Team included
+allowance expires each 30-day paid period; Custom included monthly allowance resets
+at the contracted period without automatic carryover unless explicitly contracted.
+Testing uses separate accounting;
 do not infer its balance from Production.
 
 ## Troubleshooting and human assistance

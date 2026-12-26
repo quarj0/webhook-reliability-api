@@ -745,7 +745,7 @@ class SupportChatView(APIView):
             direct[1] if direct else
             ([{"title": "Pricing", "url": "/pricing", "excerpt": ""}]
              + ([{"title": "Billing and Refund Policy", "url": "/billing-policy", "excerpt": ""}]
-                if held_policy else []))
+                if held_policy or '[Billing and Refund Policy]' in price_answer else []))
             if price_answer else
             [{"title": "Billing and Refund Policy",
               "url": "/billing-policy", "excerpt": ""}]
