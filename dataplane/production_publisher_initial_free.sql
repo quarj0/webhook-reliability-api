@@ -105,7 +105,7 @@ BEGIN
     -- helper and grant binding; no API key, destination or ingress projection.
     INSERT INTO hookstride_data.projects(id,active,monthly_limit,config_expires_at,
         paid_pending_allocation_id,paid_pending_allocation_epoch,delivery_publisher_login)
-    VALUES(project.id,false,NULL,source.expires_at,source.id,source.epoch,
+    VALUES(project.id,false,0,source.expires_at,source.id,source.epoch,
         to_regrole('hookstride_prod_go_publisher')::oid);
     INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id)
     VALUES(project.id,target_workspace);
@@ -127,7 +127,7 @@ BEGIN
     UPDATE hookstride_data.managed_inbound_authority SET prepared_allocation_id=NULL
         WHERE project_id=project.id AND prepared_allocation_id=source.id;
     IF NOT FOUND THEN RAISE insufficient_privilege USING MESSAGE='Initial Free inbound authority changed'; END IF;
-    UPDATE hookstride_data.projects SET active=true,config_expires_at=clock_timestamp(),
+    UPDATE hookstride_data.projects SET active=true,monthly_limit=NULL,config_expires_at=clock_timestamp(),
         paid_pending_allocation_id=NULL,paid_pending_allocation_epoch=NULL
         WHERE id=project.id AND NOT active AND delivery_authority_handoff_epoch=source.id
           AND delivery_authority_allocation_id=source.id AND delivery_authority_grant_epoch=source.epoch;

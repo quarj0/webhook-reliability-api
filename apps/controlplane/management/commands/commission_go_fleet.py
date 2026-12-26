@@ -74,7 +74,7 @@ class Command(BaseCommand):
         )
         mode.add_argument(
             "--production-refresh", action="store_true",
-            help="Refresh owned production workspaces and commission pristine initial Free workspaces.",
+            help="Refresh owned workspaces and commission pristine initial Free workspaces.",
         )
         parser.add_argument("--expected-target-id", required=True, type=UUID)
 
