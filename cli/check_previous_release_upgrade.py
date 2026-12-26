@@ -14,9 +14,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
-PREVIOUS = "1.0.0"
-PREVIOUS_WHEEL = "hookstride_cli-1.0.0-py3-none-any.whl"
-PREVIOUS_DIGEST = "8b23f0349318f58f6b5ea2d8f58ce593bd0ce6a45c33e00965bf7510a236cb1e"
+PREVIOUS = "1.2.0"
+PREVIOUS_WHEEL = "hookstride_cli-1.2.0-py3-none-any.whl"
+PREVIOUS_DIGEST = "a5befc6acfae47ef94812e50112d4ff97749ed4c2f0871836b214da764144428"
 PROJECTS = {
     "production": "11111111-1111-4111-8111-111111111111",
     "dev": "22222222-2222-4222-8222-222222222222",
@@ -118,15 +118,17 @@ def main() -> None:
             return subprocess.check_output([str(hookstride), *args], env=env, text=True, cwd=root)
 
         assert command("--version").strip() == f"hookstride {PREVIOUS}"
-        assert json.loads(command("--json", "config", "show"))["project"] == PROJECTS["production"]
+        before = json.loads(command("--json", "config", "show"))
+        assert before["project"] == PROJECTS["production"] and before["api_version"] == "v1"
         subprocess.run([
             "uv", "pip", "install", "--python", str(python), "--reinstall-package",
             "hookstride-cli", "--no-deps", str(wheel),
         ], check=True, env=env)
         assert command("--version").strip() == f"hookstride {expected}"
-        for name, version in (("production", "v1"), ("dev", "v2")):
+        for name, version in (("production", "v2"), ("dev", "v2")):
             config = json.loads(command("--env", name, "--json", "config", "show"))
             assert config["project"] == PROJECTS[name] and config["api_version"] == version
+        assert json.loads(command("--env", "production", "--api-version", "v1", "--json", "config", "show"))["api_version"] == "v1"
         assert settings.read_text(encoding="utf-8") == payload
         env["HOOKSTRIDE_TEST_CLI_EXECUTABLE"] = str(hookstride)
         subprocess.run([

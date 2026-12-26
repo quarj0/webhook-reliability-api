@@ -91,6 +91,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Gate tagged default-v2 CLI release on canonical production readiness
+        if: inputs.release_tag != ''
+        run: |
+          set -euo pipefail
+          required="$(python -c 'import tomllib; v=tomllib.load(open("cli/pyproject.toml", "rb"))["project"]["version"]; print(str(tuple(map(int, v.split("."))) >= (1,3,0)).lower())')"
+          if [[ "$required" == true ]]; then
+            python cli/scripts/verify_production_v2_release.py
+          else
+            test "$required" = false
+          fi
       - uses: astral-sh/setup-uv@v7
       - name: Validate CLI
         run: |
@@ -192,7 +202,15 @@ jobs:
         with:
           paths: dist/*
       - name: Publish to PyPI via GitHub OIDC (no Docker daemon)
-        run: uv publish --trusted-publishing always dist/*
+        run: |
+          set -euo pipefail
+          required="$(python -c 'import tomllib; v=tomllib.load(open("cli/pyproject.toml", "rb"))["project"]["version"]; print(str(tuple(map(int, v.split("."))) >= (1,3,0)).lower())')"
+          if [[ "$required" == true ]]; then
+            python cli/scripts/verify_production_v2_release.py
+          else
+            test "$required" = false
+          fi
+          uv publish --trusted-publishing always dist/*
 
   announce:
     name: Announce published Hookstride CLI

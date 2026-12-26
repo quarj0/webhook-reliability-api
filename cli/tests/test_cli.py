@@ -22,7 +22,7 @@ def _authenticated(monkeypatch, tmp_path):
 def test_root_banner_and_version():
     version = runner.invoke(cli.app, ["--version"])
     assert version.exit_code == 0
-    assert version.stdout.strip() == "hookstride 1.2.0"
+    assert version.stdout.strip() == "hookstride 1.3.0"
     result = runner.invoke(cli.app, [])
     assert result.exit_code == 0
     assert "HOOKSTRIDE" in result.stdout
@@ -580,6 +580,24 @@ def test_environment_socks_proxy_is_supported(monkeypatch):
     monkeypatch.setenv("all_proxy", "socks5://127.0.0.1:1")
     with httpx.Client():
         pass
+
+@pytest.mark.parametrize("origin,accepted", [
+    ("https://api.hookstride.com", True),
+    ("https://api.hookstride.com:443", True),
+    ("https://api-dev.hookstride.com", True),
+    ("https://api.hookstride.com:444", False),
+    ("https://api.hookstride.com.evil.invalid", False),
+    ("https://custom.example", False),
+])
+def test_sanitized_health_shape_only_trusted_for_canonical_tls(monkeypatch, origin, accepted):
+    def request(_session, path, **_kw):
+        return {"/health/": {"status": "ok"}, "/ready/": {"status": "ready"},
+                "/api/v2/health/": {"status": "ok", "api_version": "v2"}}[path]
+    monkeypatch.setattr(cli, "_request", request)
+    result = runner.invoke(cli.app, ["--api-url", origin, "--json", "status"])
+    assert result.exit_code == (0 if accepted else 1)
+    assert json.loads(result.stdout)["api_v2"] == {"status": "ok", "api_version": "v2"}
+
 
 @pytest.mark.parametrize("response", [
     {"status": "ok"},
