@@ -5,6 +5,7 @@ import json
 import re
 import time
 from hashlib import sha256
+from json import loads as _decode_receipt
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -97,7 +98,7 @@ async def _exchange_async(url, headers, body):
                     if len(read) + len(part) > 8192:
                         raise UnconfirmedStudioCommand
                     read.extend(part)
-                receipt = json.loads(read)
+                receipt = _decode_receipt(read)
                 if not isinstance(receipt, dict):
                     raise UnconfirmedStudioCommand
                 return reply.status_code, receipt
@@ -175,7 +176,8 @@ def _command(project, destination, *, generation=0, draft=None, quick=False):
         ):
             raise UnconfirmedStudioCommand
         return status, receipt
-    except TimeoutError, httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError:
+    except (TimeoutError, httpx.HTTPError, RecursionError, KeyError, TypeError, ValueError,
+            AttributeError):
         raise UnconfirmedStudioCommand from None
 
 

@@ -209,6 +209,47 @@ class GoStudioSessionTests(TestCase):
         self.assertEqual(APIKey.objects.count(), 0)
         self.assertEqual(Event.objects.count(), 0)
 
+    def test_deeply_nested_private_receipt_remains_uncertain_without_duplicate_dispatch(self):
+        # A response can be bounded in bytes yet exceed the JSON decoder's
+        # recursion allowance. Do not emit a 500 or invent nonacceptance.
+        malformed = b"[" * 4000 + b"0" + b"]" * 4000
+        self.assertLessEqual(len(malformed), 8192)
+
+        def upstream(request):
+            normal = self.go(request)
+            if self.calls[-1]["action"] == "dispatch":
+                return httpx.Response(
+                    201, headers={"X-Hookstride-Data-Plane": "go"},
+                    stream=httpx.ByteStream(malformed),
+                )
+            return normal
+
+        def recursion_decoder(value):
+            # Different supported Python decoder versions either reject deep
+            # nesting or return a list. Exercise the recursive failure too.
+            if bytes(value) == malformed:
+                raise RecursionError("synthetic decoder recursion limit")
+            return json.loads(value)
+
+        for decoder in (json.loads, recursion_decoder):
+            with (
+                self.subTest(decoder=decoder),
+                patch("apps.destinations.go_studio_session._decode_receipt", side_effect=decoder),
+                patch(
+                    "apps.destinations.go_studio_session._client",
+                    side_effect=lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
+                ),
+            ):
+                before = len(self.calls)
+                response = self.client.post(self.studio, self.draft, format="json")
+                self.assertEqual(response.status_code, 503)
+                self.assertIn("Retry the same test", response.data["detail"])
+                self.assertEqual(
+                    [call["action"] for call in self.calls[before:]], ["capability", "dispatch"],
+                )
+        self.assertEqual(APIKey.objects.count(), 0)
+        self.assertEqual(Event.objects.count(), 0)
+
     def test_capability_rechecks_role_target_handoff_and_token_after_private_reply(self):
         original_handoff = self.project.django_admission_epoch
         changes = [

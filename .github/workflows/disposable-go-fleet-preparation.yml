@@ -253,7 +253,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           result = parse(Path(os.environ["RUNNER_TEMP"]) / "studio-django.xml")
-          assert len(result.findall(".//testcase")) == 8
+          assert len(result.findall(".//testcase")) == 9
           assert not result.findall(".//skipped")
           PYTEST
       - name: Verify project delivery security posture and Testing isolation on PostgreSQL
