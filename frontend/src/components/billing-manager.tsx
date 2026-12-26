@@ -26,7 +26,7 @@ const resourceLabels: Record<string, string> = {
   active_projects: "Active projects",
   active_api_keys: "Active API keys",
   active_destinations: "Active destinations",
-  active_sources: "Active sources",
+  active_sources: "Inbound source connections",
   active_routes: "Active routes",
   reference_bindings: "Stored reference bindings",
   registration_keys: "Active registration keys",
@@ -50,13 +50,16 @@ const featureLabels = {
   advanced_recovery: "Advanced delivery recovery",
   advanced_analytics: "30-day delivery analytics",
 };
-function ResourceLimits({catalog, plan}: {catalog: unknown; plan: string}) {
+function ResourceLimits({catalog, unlimited, plan}: {catalog: unknown; unlimited?: unknown; plan: string}) {
   if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return null;
   const limits = (catalog as Record<string, unknown>)[plan];
   if (!limits || typeof limits !== "object") return null;
   const entries = Object.entries(resourceLabels).flatMap(([key, label]) => {
     const value = (limits as Record<string, unknown>)[key];
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{key, label, value}] : [];
+    if (key === "active_sources" && value === null && Array.isArray(unlimited) && unlimited.includes(key)) {
+      return [{key, label, value: "No plan cap" as string | number}];
+    }
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{key, label, value: value as string | number}] : [];
   });
   if (!entries.length) return null;
   return <div className="hs-plan-limits"><h4>Resource limits</h4><dl>{entries.map(({key,label,value}) => <div key={key}><dt>{label}{key!=="active_projects"&&<LimitInfo label={label}/>}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl></div>;
@@ -662,7 +665,7 @@ function BillingManagerContent({
                 );
               })}
             </dl>
-            <ResourceLimits catalog={initial.resource_limits} plan={planFeatures.plan} />
+            <ResourceLimits catalog={initial.resource_limits} unlimited={initial.resource_limits_unlimited} plan={planFeatures.plan} />
           </section>
         )}
         <section className="workspace-card" aria-labelledby="compare-plan-heading">
@@ -688,7 +691,7 @@ function BillingManagerContent({
                     return typeof included==="boolean"?<li key={feature}><span aria-hidden="true" className="plan-feature-mark">{included?"✓":"—"}</span><span>{label} <small className="workspace-muted">· {included?"Included":"Not included"}</small></span></li>:null;
                   })}
                 </ul>}
-                <ResourceLimits catalog={initial.resource_limits} plan={code}/>
+                <ResourceLimits catalog={initial.resource_limits} unlimited={initial.resource_limits_unlimited} plan={code}/>
               </article>;
             })}
           </div>

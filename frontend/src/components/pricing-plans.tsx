@@ -109,8 +109,11 @@ export function PricingPlans() {
         </section>
 
         <p className="pricing-footnote">
-          Project limits apply per workspace; other resource limits apply per
-          project. <UsageMeteringNote /> See our{" "}
+          Project limits apply per workspace; other count limits apply per project.
+          Source connections have no plan cap or per-source charge. Each source
+          may use an existing destination for one unfiltered default forwarding
+          path; additional custom routing rules retain plan limits. Supported
+          provider setup and accepted-traffic charges still apply. <UsageMeteringNote /> See our{" "}
           <Link href="/billing-policy">billing policy</Link> for details.
         </p>
       </div>

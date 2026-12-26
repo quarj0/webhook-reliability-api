@@ -138,8 +138,8 @@ const RESOURCE_LIMITS = [
   ["Projects", "1", "3", "10", "10–50 (Contract)"],
   ["API keys", "3", "10", "25", "Contract-defined"],
   ["Destinations", "3", "10", "25", "Contract-defined"],
-  ["Inbound sources", "2", "5", "15", "Contract-defined"],
-  ["Routes", "5", "25", "100", "Contract-defined"],
+  ["Inbound source connections", "No plan cap", "No plan cap", "No plan cap", "No plan cap"],
+  ["Custom routing rules", "5", "25", "100", "Contract-defined"],
   ["Reference bindings", "100", "1,000", "10,000", "Contract-defined"],
   ["Registration keys", "1", "3", "10", "Contract-defined"],
   ["Polling groups / dest", "1", "3", "10", "Contract-defined"],
@@ -528,6 +528,7 @@ export function PricingWorkbench() {
         <div className="font-mono text-[10px] uppercase tracking-wider text-orange-400">
           Standard resource limits
         </div>
+        <p className="text-xs text-zinc-400">Source connections have no plan count cap or per-source fee. Each may share an existing destination through one unfiltered default forwarding path; additional custom rules and accepted traffic remain subject to plan and usage limits.</p>
         <div className="overflow-x-auto rounded-2xl border border-zinc-800">
           <table className="w-full text-left text-xs sm:text-sm">
             <thead className="border-b border-zinc-800 bg-[#111114] font-mono text-[11px] uppercase text-zinc-400">

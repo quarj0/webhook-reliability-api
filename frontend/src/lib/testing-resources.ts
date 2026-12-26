@@ -41,7 +41,7 @@ export function inventory(v:unknown,workspace:string,project:string):Inventory|n
     typeof v.can_manage!=="boolean"||typeof v.can_manage_keys!=="boolean")return null;
   const sets:Record<Kind,Resource[]>={sources:[],destinations:[],routes:[],keys:[]};
   for(const kind of kinds){
-    const rows=v[kind];if(!Array.isArray(rows)||rows.length>(kind==="routes"?100:25))return null;
+    const rows=v[kind];if(!Array.isArray(rows)||rows.length>(kind==="sources"?1024:kind==="routes"?100:25))return null;
     const parsed=rows.map(row=>resource(row,project,kind));
     if(parsed.some(row=>!row)||new Set(parsed.map(row=>row?.id)).size!==parsed.length)return null;
     sets[kind]=parsed as Resource[];
