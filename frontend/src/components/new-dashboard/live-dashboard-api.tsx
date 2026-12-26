@@ -179,6 +179,7 @@ export function LiveDashboardContent({
     if (!projectId || !readable.has(section)) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ section, project: projectId });
+    if (section === "billing") params.set("subscription", "1");
     liveRequest(root + "?" + params, { signal: controller.signal })
       .then((data) => {
         if (!controller.signal.aborted)
@@ -269,6 +270,15 @@ export function LiveDashboardContent({
     const metrics = data?.metrics;
     return (
       <div className="space-y-5">
+        {section === "billing" && data?.subscription && (
+          <Grid>
+            <Metric label="Project plan" value={data.subscription.plan} />
+            <Metric label="Subscription status" value={data.subscription.status} />
+            {data.subscription.periodEnd && (
+              <Metric label="Period ends" value={new Date(data.subscription.periodEnd).toLocaleDateString()} />
+            )}
+          </Grid>
+        )}
         {section === "overview" && (
           <>
             <h2 className="text-sm font-semibold">Last 24 hours</h2>

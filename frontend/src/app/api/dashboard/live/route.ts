@@ -1,3 +1,5 @@
+import { destinationHealth } from "@/lib/destination-health";
+import { subscriptionSummary } from "@/lib/project-subscription";
 import { parseDeliverySecurityPosture } from "@/lib/delivery-security-posture";
 import { publicAccountSummary } from "@/lib/account-profile";
 import { parseInboundMTLS } from "@/lib/inbound-mtls";
@@ -139,13 +141,17 @@ export async function GET(request: NextRequest) {
   const page = query.get("page");
   const sourceSection=section==="sources"||section==="routing";
   const sourceSelection=sourceSection?parseSourceSelection(query):null;
-  const allowedKeys=["section","project",...(page===null?[]:["page"]),
+  const allowedKeys=["section","project",
+    ...(section === "destination-health" ? ["destination"] : []),
+    ...(section === "billing" ? ["subscription"] : []),...(page===null?[]:["page"]),
     ...(sourceSection?["sourcePage","sourceLimit","sourceQuery","sourceProvider","sourceStatus","sourceSort","routePage"]:[])];
-  if ((sourceSection&&!sourceSelection)||
+  if ((query.has("subscription") && query.get("subscription") !== "1") ||
+      (section === "destination-health" && !uuid.test(query.get("destination") ?? "")) ||
+      (sourceSection&&!sourceSelection)||
       [...query.keys()].some(k=>!allowedKeys.includes(k)||query.getAll(k).length!==1)||
       (page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
       !projectId || !uuid.test(projectId) || !section ||
-      !["overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings", "replay-capabilities", "security-posture"].includes(section) ||
+      !["destination-health", "overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings", "replay-capabilities", "security-posture"].includes(section) ||
       query.getAll("section").length !== 1 || query.getAll("project").length !== 1)
     return invalid();
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
@@ -156,6 +162,28 @@ export async function GET(request: NextRequest) {
   if (!projects) return failure(502);
   if (!projects.some(p => p.id === projectId)) return failure(404);
   const root = "/control/v2/projects/" + projectId + "/";
+  if (section === "destination-health") {
+    const id = query.get("destination")!.toLowerCase();
+    const result = await read(token, root + "destinations/" + id + "/health/", request.signal);
+    if (result.status !== 200) return failure(result.status);
+    const snapshot = destinationHealth(result.data, projectId, id);
+    return snapshot ? reply(snapshot) : failure(502);
+  }
+  // Only the read-only billing panel needs subscription details. Other pages
+  // share the usage request and must not incur an extra backend call.
+  if (section === "billing" && query.has("subscription")) {
+    const [usage, subscription] = await Promise.all([
+      read(token, root + "usage/", request.signal),
+      read(token, root + "subscription/", request.signal),
+    ]);
+    if (subscription.status === 401) return failure(401);
+    if (usage.status !== 200) return failure(usage.status);
+    if (!record(usage.data)) return failure(502);
+    return reply({
+      allowance: usage.data.allowance,
+      subscription: subscription.status === 200 ? subscriptionSummary(subscription.data) : null,
+    });
+  }
   if (section === "security-posture") {
     if (!projects.some(p => p.id === projectId && ["owner", "admin", "developer", "viewer"].includes(String(p.role)))) return failure(403);
     const result = await read(token, root + "delivery-security/");

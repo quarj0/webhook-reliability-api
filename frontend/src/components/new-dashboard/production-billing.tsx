@@ -80,7 +80,7 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
     {!visibleProject ? <p role="status">Billing is unavailable for this project in your workspace. No payment was verified.</p>
       : !owner ? <>
         <p role="status">Only workspace owners can view payment history, make purchases, or manage renewals.</p>
-        <LiveDashboardContent section="billing" projectId={projectId} account={null} memberships={[]} onNavigate={() => {}} />
+        <LiveDashboardContent key={projectId} section="billing" projectId={projectId} account={null} memberships={[]} onNavigate={() => {}} />
       </> : failedProject === projectId ? <p role="status">
         Payment history and offers are temporarily unavailable. <button type="button" className="text-indigo-300 underline" onClick={refresh}>Retry</button>
       </p> : !data ? <p role="status">Loading payment history and offers…</p>

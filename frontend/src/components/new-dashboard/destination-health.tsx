@@ -15,7 +15,7 @@ export function DestinationHealth({ project, destination }: { project: string; d
     setError("");
     try {
       const response = await fetch(
-        `/api/projects/${encodeURIComponent(project)}/destinations/${encodeURIComponent(destination)}/health`,
+        "/api/dashboard/live?" + new URLSearchParams({ section: "destination-health", project, destination }),
         { cache: "no-store" },
       );
       if (response.status === 429) {
