@@ -312,10 +312,13 @@ class EnterpriseSupportConversationTests(TestCase):
 
     @patch("apps.support.api.stream_answer", side_effect=httpx.ReadTimeout("fixture"))
     def test_rollover_does_not_intercept_current_balance_or_billing_actions(self, model):
-        from apps.controlplane.models import AccountMembership
+        from apps.controlplane.models import AccountMembership, UserMFA
         from apps.webhooks.models import Account, Project
 
         user = get_user_model().objects.get(username="enterprise@example.invalid")
+        UserMFA.objects.create(
+            user=user, encrypted_secret="synthetic-only", confirmed_at=timezone.now(),
+        )
         _, owner_token = ControlToken.issue(
             user=user, name="Verified owner fixture",
             expires_at=timezone.now() + timedelta(hours=1),
