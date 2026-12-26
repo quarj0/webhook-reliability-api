@@ -260,7 +260,17 @@ def run():
         project_id=sibling.pk, name="Uncommissioned polling", url="", transport="polling",
         auto_replay_epoch=None, auto_replay_preference=False,
     ))
-    deny_integrity(lambda: Endpoint.objects.filter(pk=polling.pk).update(project_id=sibling.pk))
+    # The older production project-scope fence runs before the transport
+    # trigger. It deliberately uses a custom SQLSTATE, not a CHECK violation.
+    try:
+        with transaction.atomic():
+            Endpoint.objects.filter(pk=polling.pk).update(project_id=sibling.pk)
+    except OperationalError as error:
+        assert getattr(error.__cause__, "sqlstate", None) == "HSF03", str(error)
+        assert error.__cause__.diag.message_primary == "endpoint project is immutable"
+    else:
+        raise AssertionError("The production endpoint project-scope fence was not enforced")
+    assert Endpoint.objects.get(pk=polling.pk).project_id == commissioned.pk
     deny_integrity(lambda: Endpoint.objects.filter(pk=polling.pk).update(
         url="https://fixture.invalid",
     ))
