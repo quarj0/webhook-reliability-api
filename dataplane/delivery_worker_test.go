@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -352,5 +353,148 @@ func TestDeliveryAttemptEvidenceRealHTTPS(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "fixture-only-auth") || strings.Contains(string(raw), "do-not-retain") {
 		t.Fatal("secret in event detail")
+	}
+	// An older worker's explicit column insert still works after the additive
+	// schema change. Historical rows must not acquire invented path or reuse.
+	historical := seedDelivery(t, ctx, store, tenant)
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.delivery_attempts
+		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,receiver_response_us)
+		VALUES($1::uuid,1,200,'delivered',10,1,1000)`, historical); err != nil {
+		t.Fatal(err)
+	}
+	historicalRaw, err := store.lookup(ctx, sha256.Sum256([]byte(tenant.key)), historical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var historicalDetail struct {
+		Attempts []map[string]any `json:"attempts"`
+	}
+	if err := json.Unmarshal(historicalRaw, &historicalDetail); err != nil || len(historicalDetail.Attempts) != 1 {
+		t.Fatalf("old worker detail: %s %v", historicalRaw, err)
+	}
+	for _, field := range []string{"observed_network_path", "observed_tls_peer", "observed_connection_reused"} {
+		if historicalDetail.Attempts[0][field] != nil {
+			t.Fatalf("invented historical evidence: %s", field)
+		}
+	}
+	// The existing mandatory PostgreSQL fixture must exercise both actual
+	// proxy transports and reused connections, not just loopback HTTPS.
+	t.Run("proxy-cold-warm", testDeliveryAttemptEvidenceProxyColdWarm)
+}
+
+func testDeliveryAttemptEvidenceProxyColdWarm(t *testing.T) {
+	for _, encrypted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "http_proxy", true: "https_proxy"}[encrypted], func(t *testing.T) {
+			deliveryAttemptEvidenceProxyColdWarm(t, encrypted)
+		})
+	}
+}
+
+func deliveryAttemptEvidenceProxyColdWarm(t *testing.T, encrypted bool) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 10)
+	ids := []string{seedDelivery(t, ctx, store, tenant), seedDelivery(t, ctx, store, tenant)}
+	var received atomic.Int64
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Webhook-Id")
+		if id != ids[0] && id != ids[1] {
+			t.Error("unexpected fixture event")
+		}
+		verifyReceiverSignature(t, r, "fixture-only-secret", id, tenant.endpoints[0])
+		received.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	var tunnels atomic.Int64
+	proxyHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != receiver.Listener.Addr().String() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		upstream, err := net.DialTimeout("tcp", receiver.Listener.Addr().String(), time.Second)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer upstream.Close()
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		tunnels.Add(1)
+		_, _ = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+		_ = rw.Flush()
+		done := make(chan struct{})
+		go func() {
+			_, _ = io.Copy(upstream, rw)
+			_ = upstream.Close()
+			close(done)
+		}()
+		_, _ = io.Copy(conn, upstream)
+		_ = conn.Close()
+		<-done
+	})
+	var proxyServer *httptest.Server
+	if encrypted {
+		proxyServer = httptest.NewTLSServer(proxyHandler)
+	} else {
+		proxyServer = httptest.NewServer(proxyHandler)
+	}
+	defer proxyServer.Close()
+	proxy, err := url.Parse(proxyServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// DNS is client-to-proxy, while CONNECT hides receiver DNS/TCP.
+	if !encrypted {
+		proxy.Host = net.JoinHostPort("localhost", proxy.Port())
+	}
+	client := deliveryReceiverClient(proxy, 1)
+	defer client.CloseIdleConnections()
+	client.Transport.(*http.Transport).TLSClientConfig = receiver.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	worker := deliveryWorker{store: store, client: client, target: deliveryTarget{
+		scope: destinationScope{tenant.project, tenant.endpoints[0]}, url: receiver.URL, secret: []byte("fixture-only-secret"),
+	}}
+	runClaim(t, ctx, worker, true)
+	runClaim(t, ctx, worker, true)
+	if received.Load() != 2 || tunnels.Load() != 1 {
+		t.Fatalf("expected 2 real requests via one tunnel; got %d/%d", received.Load(), tunnels.Load())
+	}
+	var cold, warm int
+	for _, id := range ids {
+		raw, err := store.lookup(ctx, sha256.Sum256([]byte(tenant.key)), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var detail struct {
+			Attempts []map[string]any `json:"attempts"`
+		}
+		if err := json.Unmarshal(raw, &detail); err != nil || len(detail.Attempts) != 1 {
+			t.Fatalf("attempt detail: %s %v", raw, err)
+		}
+		a := detail.Attempts[0]
+		if a["observed_network_path"] != "egress_proxy" || a["status_code"] != float64(204) {
+			t.Fatalf("wrong observed proxy evidence: %+v", a)
+		}
+		switch a["observed_connection_reused"] {
+		case false:
+			cold++
+			if (!encrypted && a["observed_dns_ms"] == nil) || (encrypted && a["observed_dns_ms"] != nil) ||
+				a["observed_connect_ms"] == nil || a["observed_tls_ms"] == nil || a["observed_tls_peer"] != "receiver" {
+				t.Fatalf("cold attempt missing real client proxy DNS/TCP or receiver TLS: %+v", a)
+			}
+		case true:
+			warm++
+			if a["observed_dns_ms"] != nil || a["observed_connect_ms"] != nil || a["observed_tls_ms"] != nil || a["observed_tls_peer"] != nil {
+				t.Fatalf("warm attempt fabricated new phase: %+v", a)
+			}
+		default:
+			t.Fatal("missing connection observation")
+		}
+	}
+	if cold != 1 || warm != 1 {
+		t.Fatalf("wrong cold/warm observations %d/%d", cold, warm)
 	}
 }

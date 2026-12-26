@@ -269,6 +269,11 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		w.observeHTTP(observation)
 	}
 	result.observedDNSUS, result.observedConnectUS, result.observedTLSUS = observation.DNSUS, observation.ConnectUS, observation.TLSUS
+	result.observedNetworkPath, result.observedTLSPeer = observation.NetworkPath, observation.TLSPeer
+	if observation.HasConnection {
+		reused := observation.Reused
+		result.observedConnectionReused = &reused
+	}
 	// A successful response or a completed HTTP write proves dispatch, not receiver verification.
 	if response != nil || observation.RequestWrittenUS != nil {
 		result.requestSigningProtocol, result.requestHeaderEvidence = deliveryHeaderEvidence(req)

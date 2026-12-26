@@ -431,6 +431,12 @@ def _event_detail(event, endpoint, inbound_sources=None):
                 "observed_dns_ms": item.get("observed_dns_ms"),
                 "observed_connect_ms": item.get("observed_connect_ms"),
                 "observed_tls_ms": item.get("observed_tls_ms"),
+                "observed_network_path": item.get("observed_network_path")
+                if item.get("observed_network_path") in ("direct", "egress_proxy") else None,
+                "observed_tls_peer": item.get("observed_tls_peer")
+                if item.get("observed_tls_peer") in ("receiver", "proxy") else None,
+                "observed_connection_reused": item.get("observed_connection_reused")
+                if isinstance(item.get("observed_connection_reused"), bool) else None,
                 "request_body": "",
                 "response_headers": safe_headers(item.get("response_headers") or {}, response=True),
                 "response_body": "",

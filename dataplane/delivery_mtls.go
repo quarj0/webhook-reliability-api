@@ -182,6 +182,7 @@ func dialMTLSReceiver(ctx context.Context, network, address string, receiver, pr
 	if proxyPort == "" {
 		proxyPort = "80"
 	}
+	requestDeliveryTrace(ctx).selectPath(proxy)
 	dialer := &net.Dialer{Timeout: 2 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(proxy.Hostname(), proxyPort))
 	if err != nil {
@@ -234,7 +235,10 @@ func dialMTLSReceiver(ctx context.Context, network, address string, receiver, pr
 		return &pair, nil
 	}
 	tunneled := tls.Client(conn, cfg)
-	if err := tunneled.HandshakeContext(ctx); err != nil || !requested {
+	handshakeStart := time.Now()
+	err = tunneled.HandshakeContext(ctx)
+	requestDeliveryTrace(ctx).observeManualTLS(handshakeStart, err == nil && requested)
+	if err != nil || !requested {
 		return nil, errMTLSRequest
 	}
 	// Recheck the durable claim after the actual TLS exchange and immediately
