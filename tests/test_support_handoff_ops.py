@@ -274,7 +274,9 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
     version = client.get(second_op, headers=staff[0]).json()["updated_at"]
     combined = {"version": version, "assignment": "claim",
                 "note": "One operator response", "reply": True}
-    results = pair(lambda index, browser: post(browser, second_op, combined, staff[index]).status_code)
+    results = pair(
+        lambda index, browser: post(browser, second_op, combined, staff[index]).status_code
+    )
     assert sorted(results) == [200, 409]
     second_ticket.refresh_from_db()
     assert second_ticket.assigned_to_id == (agent_a, agent_b)[results.index(200)].pk
