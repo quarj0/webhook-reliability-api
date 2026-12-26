@@ -114,3 +114,53 @@ def test_django_delivery_hold_requires_one_unique_scope():
     DjangoDeliveryHold.objects.create(workspace=workspace)
     with pytest.raises(IntegrityError), transaction.atomic():
         DjangoDeliveryHold.objects.create(workspace=workspace)
+
+
+@pytest.mark.parametrize("scope_kind", ["workspace", "endpoint"])
+@pytest.mark.django_db(transaction=True)
+def test_uncommitted_hold_fences_concurrent_lease_claim(scope_kind):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event as ThreadEvent
+
+    from django.db import close_old_connections, connection, connections
+
+    from apps.webhooks.delivery_holds import acquire_runtime_hold_scope
+
+    if connection.vendor != "postgresql":
+        pytest.skip("requires PostgreSQL transaction-scoped advisory locks")
+    workspace = Account.objects.create(slug="publish-held", name="Held")
+    event = add_event(workspace, "pending")
+    entered = ThreadEvent()
+
+    def acquire(event_id):
+        entered.set()
+        return acquire_runtime_hold_scope(event_id)
+
+    def claim():
+        close_old_connections()
+        try:
+            deliver_event.run(str(event.pk))
+        finally:
+            connections.close_all()
+
+    fields = {"workspace": workspace} if scope_kind == "workspace" else {"endpoint": event.endpoint}
+    with (
+        ThreadPoolExecutor(max_workers=1) as executor,
+        patch("apps.webhooks.tasks.acquire_runtime_hold_scope", side_effect=acquire),
+        patch("apps.webhooks.tasks.stream_delivery") as stream,
+    ):
+        with transaction.atomic():
+            DjangoDeliveryHold.objects.create(**fields)
+            pending = executor.submit(claim)
+            assert entered.wait(5), "worker did not begin the claim"
+            # Exclusive publication lock has not committed: the worker may
+            # neither acquire a lease nor send on its pre-commit snapshot.
+            with pytest.raises(TimeoutError):
+                pending.result(timeout=0.2)
+        pending.result(timeout=5)
+        stream.assert_not_called()
+    event.refresh_from_db()
+    assert event.status == Event.Status.PENDING
+    assert event.delivery_lease_id is None
+    assert event.attempt_count == 0
+    assert not DeliveryAttempt.objects.filter(event=event).exists()

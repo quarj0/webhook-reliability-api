@@ -1568,3 +1568,40 @@ def test_ops_runtime_holds_are_scoped_audited_and_do_not_mutate_backlog(
     endpoint.refresh_from_db()
     assert event.status == Event.Status.PENDING and event.attempt_count == 0 and endpoint.is_active
     assert LogEntry.objects.filter(change_message="ops:delivery.destination.paused").count() == 1
+
+
+@pytest.mark.django_db
+def test_django_ops_restore_rejects_independent_account_disable(client, settings, access_assertion):
+    from django.db import connection
+    from apps.webhooks.models import DjangoDeliveryHold
+
+    if connection.vendor != "postgresql":
+        pytest.skip("requires the production activation revision trigger")
+    settings.HOOKSTRIDE_OPS_DJANGO_HOLDS_ENABLED = True
+    get_user_model().objects.create_superuser(username="hold-fence", email=EMAIL)
+    account = Account.objects.create(slug="hold-fence", name="Held")
+    Project.objects.create(account=account, slug="held", name="Held")
+    path = "/internal/operator/workspaces/hold-fence/actions/"
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    common = {"workspaceId": str(account.pk), "reason": "Verify receiver ownership."}
+    suspend = client.post(path, {
+        **common, "requestId": str(uuid.uuid4()), "action": "suspend_workspace",
+    }, headers=headers, content_type="application/json")
+    assert suspend.status_code == 200, suspend.content
+    account.refresh_from_db()
+    hold = DjangoDeliveryHold.objects.get(workspace=account)
+    assert hold.account_activation_revision == account.activation_revision
+
+    # A direct Admin-style write must supersede the Ops activation authority,
+    # even when the property is already false.
+    Account.objects.filter(pk=account.pk).update(is_active=False)
+    account.refresh_from_db()
+    assert account.activation_revision > hold.account_activation_revision
+    restore = client.post(path, {
+        **common, "requestId": str(uuid.uuid4()), "action": "restore_workspace",
+        "holdVersion": suspend.json()["holdVersion"],
+    }, headers=headers, content_type="application/json")
+    assert restore.status_code == 409, restore.content
+    account.refresh_from_db()
+    assert not account.is_active
+    assert DjangoDeliveryHold.objects.filter(pk=hold.pk).exists()

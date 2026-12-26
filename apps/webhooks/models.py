@@ -483,6 +483,8 @@ class DjangoDeliveryHold(models.Model):
         related_name="django_delivery_hold",
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # Null on older or cross-runtime holds: no Django-only restore authority.
+    account_activation_revision = models.PositiveBigIntegerField(null=True, editable=False)
 
     class Meta:
         constraints = [

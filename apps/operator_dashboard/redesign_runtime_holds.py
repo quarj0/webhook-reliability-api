@@ -1,7 +1,7 @@
 """Guarded Ops hold actions for an explicitly verified Django-only deployment."""
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
 from rest_framework.exceptions import APIException, ValidationError
@@ -129,19 +129,36 @@ def change_workspace_hold(request, slug):
         if previous := _previous(workspace, data, request.user, reason):
             return _receipt(previous)
         _check_runtime(workspace)
+        if connection.vendor == "postgresql":
+            from .go_hold_publisher import HoldPublicationUnavailable
+            from .go_workspace_hold_publisher import _require_activation_revision_guard
+
+            try:
+                _require_activation_revision_guard()
+            except HoldPublicationUnavailable as exc:
+                raise HoldConflict("Workspace activation revision guard is unavailable.") from exc
         hold = DjangoDeliveryHold.objects.filter(workspace=workspace).first()
         if data["action"] == "suspend_workspace":
             if not workspace.is_active or hold:
                 raise HoldConflict("Only a currently active workspace can be suspended.")
-            hold_version = DjangoDeliveryHold.objects.create(workspace=workspace).pk
+            hold = DjangoDeliveryHold.objects.create(workspace=workspace)
+            hold_version = hold.pk
             workspace.is_active = False
         else:
-            if workspace.is_active or not hold or hold.pk != data["holdVersion"]:
+            if (
+                workspace.is_active or not hold or hold.pk != data["holdVersion"]
+                or hold.account_activation_revision is None
+                or hold.account_activation_revision != workspace.activation_revision
+            ):
                 raise HoldConflict("Refresh the workspace before removing its Ops hold.")
             hold_version = hold.pk
             workspace.is_active = True
             hold.delete()
         workspace.save(update_fields=["is_active", "updated_at"])
+        if data["action"] == "suspend_workspace":
+            workspace.refresh_from_db(fields=["activation_revision"])
+            hold.account_activation_revision = workspace.activation_revision
+            hold.save(update_fields=["account_activation_revision"])
         return _record(workspace, data, request.user, reason, hold_version)
 
 

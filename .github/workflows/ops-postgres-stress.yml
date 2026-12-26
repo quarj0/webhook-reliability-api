@@ -1,9 +1,15 @@
 name: Ops PostgreSQL stress
 on:
   push:
-    branches: [main, feature/ops-console-resilience, fix/ops-postgres-hosted-runner]
+    branches: [main, feature/ops-console-resilience, fix/ops-postgres-hosted-runner, release/ops-dashboard-r2-reconciled]
     paths:
       - 'apps/operator_dashboard/**'
+      - 'apps/webhooks/delivery_holds.py'
+      - 'apps/webhooks/tasks.py'
+      - 'apps/webhooks/models.py'
+      - 'apps/webhooks/migrations/**'
+      - 'tests/test_django_delivery_holds.py'
+      - 'tests/test_operator_go_workspace_hold_requests.py'
       - 'apps/support/**'
       - 'tests/test_operator_dashboard.py'
       - 'tests/test_support_system.py'
@@ -60,3 +66,6 @@ jobs:
           uv run python -c 'import django,os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","config.settings"); django.setup(); from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql" and connection.settings_dict["HOST"] == "127.0.0.1" and connection.settings_dict["NAME"] == "ops_ci"'
           uv run pytest -q -rs tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
             tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable'
+          uv run pytest -q -rs tests/test_django_delivery_holds.py tests/test_operator_go_workspace_hold_requests.py \
+            tests/test_operator_dashboard.py::test_ops_runtime_holds_are_scoped_audited_and_do_not_mutate_backlog \
+            tests/test_operator_dashboard.py::test_django_ops_restore_rejects_independent_account_disable

@@ -92,7 +92,11 @@ def test_restore_requires_owned_version_and_uses_immutable_request_identity(
     project = Project.objects.create(
         account=workspace, name="One", slug="one", django_admission_epoch=epoch,
     )
+    # Force the unrelated global Django hold id to differ from Go version 1.
+    peer = Account.objects.create(slug="peer-version", name="Peer")
+    DjangoDeliveryHold.objects.create(workspace=peer)
     hold = DjangoDeliveryHold.objects.create(workspace=workspace)
+    assert hold.pk != 1
     now = timezone.now().astimezone(UTC)
     allocation = WorkspaceGoAllocation.objects.create(
         workspace=workspace, epoch=1, month=now.date().replace(day=1),
@@ -118,7 +122,11 @@ def test_restore_requires_owned_version_and_uses_immutable_request_identity(
             content_type="application/json",
         )
 
-    assert submit({**payload, "holdVersion": 2}).status_code == 409
+    listing = client.get("/internal/operator/workspaces/", headers=headers)
+    assert listing.status_code == 200, listing.content
+    projection = next(row for row in listing.json()["workspaces"] if row["id"] == str(workspace.pk))
+    assert projection["opsHoldVersion"] == suspended.go_hold_version == 1
+    assert submit({**payload, "holdVersion": hold.pk}).status_code == 409
     assert submit({**payload, "requestId": str(suspended.request_id)}).status_code == 409
     receipt = submit(payload)
     assert receipt.status_code == 202, receipt.content

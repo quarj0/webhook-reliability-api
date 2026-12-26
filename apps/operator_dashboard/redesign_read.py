@@ -37,6 +37,7 @@ from . import go_diagnostics
 from .desk import StaffOpsView, choice, page
 from .fleet_queue import fleet_queue_page
 from .go_allowance import workspace_go_allowance
+from .models import OpsGoWorkspaceHoldRequest
 from .queue_inventory import queue_inventory
 from .redesign_billing import flagged_refunds, review_projection, with_latest_review
 
@@ -126,6 +127,23 @@ class OpsWorkspacesView(StaffOpsView):
                     max(0, flex_credits(sub) - outstanding_flex_credits(sub.pk))
                     for sub in entitlement.flex
                 )
+            hold_version = account.ops_hold_version
+            if Project.objects.filter(
+                account=account, django_admission_epoch__isnull=False,
+            ).exists():
+                # A Django hold row is not a Go version. Only a confirmed,
+                # still-owned suspension can supply the restore version.
+                operation = OpsGoWorkspaceHoldRequest.objects.filter(
+                    workspace=account, coordinated_at__isnull=False,
+                ).order_by("-go_hold_version").first()
+                hold_version = None
+                if (
+                    operation and not account.is_active and account.ops_hold_version is not None
+                    and operation.action == OpsGoWorkspaceHoldRequest.Action.SUSPEND
+                    and operation.django_hold_id == account.ops_hold_version
+                    and operation.account_activation_revision == account.activation_revision
+                ):
+                    hold_version = operation.go_hold_version
             result.append(
                 {
                     "id": str(account.pk),
@@ -147,7 +165,7 @@ class OpsWorkspacesView(StaffOpsView):
                     "flexCreditScope": "unreserved" if credit_balance is not None else None,
                     "dest": "30+" if len(destinations) > 30 else str(len(destinations)),
                     "status": "active" if account.is_active else "suspended",
-                    "opsHoldVersion": account.ops_hold_version,
+                    "opsHoldVersion": hold_version,
                     "projects": [redact_stored_text(project.name) for project in projects[:30]],
                     "projects_truncated": len(projects) > 30,
                     "destinations_truncated": len(destinations) > 30,
