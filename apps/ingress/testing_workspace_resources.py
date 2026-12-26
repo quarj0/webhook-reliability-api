@@ -51,7 +51,7 @@ PROVIDERS = sorted(
     {value for value, _ in IncomingSource.Provider.choices} | set(NATIVE_SETUP_PROVIDERS)
 )
 SCOPE_OPTIONS = ("events:write", "events:read")
-LIMITS = {"sources": 25, "destinations": 25, "routes": 100, "keys": 25}
+LIMITS = {"sources": 1024, "destinations": 25, "routes": 100, "keys": 25}
 CAPACITY = {
     "sources": ("active_sources", "ACTIVE_SOURCE_LIMIT"),
     "destinations": ("active_destinations", "ACTIVE_DESTINATION_LIMIT"),

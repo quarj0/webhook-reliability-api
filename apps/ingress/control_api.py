@@ -138,6 +138,7 @@ class RouteInput(serializers.Serializer):
     )
 
     conditions = serializers.JSONField(required=False)
+    source_default = serializers.BooleanField(default=False)
 
     def validate(self, attrs):
         if not valid_event_pattern(attrs["event_pattern"]):
@@ -153,6 +154,10 @@ class RouteInput(serializers.Serializer):
         if conditions and (path or value):
             raise ValidationError({"conditions": "Choose advanced or legacy matching, not both."})
         attrs["conditions"] = conditions
+        if "source_default" in self.initial_data and type(self.initial_data["source_default"]) is not bool:
+            raise ValidationError({"source_default": "Supply an explicit boolean."})
+        if attrs["source_default"] and (attrs["event_pattern"] != "*" or conditions or path or value):
+            raise ValidationError({"source_default": "Default forwarding must be unfiltered."})
         return attrs
 
 
@@ -528,6 +533,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 "offset": offset,
                 "ingest_path": "/ingest/v2/<source_id>/",
                 "capacity": ingress_capacity(project, "source"),
+                "connection_count_policy": {"commercial_limit": None, "unlimited": True},
             }
         )
 
@@ -549,10 +555,9 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             )
             if (
                 data["routing"] != IncomingSource.Routing.RULES
-                or not default_destination
                 or data.get("reference_path")
             ):
-                raise ValidationError({"routing": "Select a destination for this source."})
+                raise ValidationError({"routing": "Choose event-rule routing for this source."})
         go_custom = data["provider"] == "custom" and bool(go_origin)
         if go_custom and data["routing"] == IncomingSource.Routing.REFERENCE:
             if not _go_reference_setup_available(project, go_origin):
@@ -561,10 +566,9 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             raise ValidationError({"reference_path": "Use a reference-mode source for this field."})
         if data["provider"] == "shopify" and (
             data["routing"] != IncomingSource.Routing.RULES
-            or not default_destination
             or data.get("reference_path")
         ):
-            raise ValidationError({"routing": "Select a destination for Shopify events."})
+            raise ValidationError({"routing": "Choose event-rule routing for Shopify events."})
         if default_destination and data["routing"] != IncomingSource.Routing.RULES:
             raise ValidationError({
                 "default_destination": "Choose event-rule routing to use a default destination."
@@ -582,13 +586,14 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         active = not (
             data["provider"] == "stripe"
             and not serializer.validated_data.get("signing_secret")
-        )
+        ) and (endpoint is not None or not (native_provider or data["provider"] == "shopify"))
         with transaction.atomic():
             lock_ingress_capacity(project)
-            if active:
-                require_ingress_slot(project, "source")
-            if endpoint:
-                require_ingress_slot(project, "route")
+            if endpoint is not None:
+                endpoint = get_object_or_404(
+                    Endpoint.objects.select_for_update(of=("self",)),
+                    pk=endpoint.pk, project=project, is_active=True,
+                )
             if native_provider:
                 _lock_native_project(project)
             if data["provider"] == "shopify":
@@ -606,7 +611,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             )
             route = (
                 EventRoute.objects.create(
-                    source=source, endpoint=endpoint, event_pattern="*"
+                    source=source, endpoint=endpoint, event_pattern="*", is_source_default=True
                 )
                 if endpoint else None
             )
@@ -617,6 +622,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 "source": str(source.pk),
                 "endpoint": str(endpoint.pk),
                 "event_pattern": "*",
+                "is_source_default": True,
                 "match_path": "",
                 "match_value": "",
                 "is_active": True,
@@ -679,7 +685,12 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
                 if not source.is_active:
                     require_ingress_slot(project, "source")
             source.signing_secret = secret
-            source.is_active = True
+            # A registered native connection awaiting its first scoped route remains inert.
+            source.is_active = not (native_provider or source.provider == "shopify") or (
+                EventRoute.objects.filter(
+                    source=source, endpoint__project=project, endpoint__is_active=True, is_active=True,
+                ).exists()
+            )
             source.save(update_fields=["signing_secret", "is_active", "updated_at"])
         return Response({"updated": True})
 
@@ -701,6 +712,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                         "match_path": route.match_path,
                         "match_value": route.match_value,
                         "is_active": route.is_active,
+                        "is_source_default": route.is_source_default,
                     }
                     for route in EventRoute.objects.filter(
                         source__project=project, endpoint__project=project,
@@ -736,7 +748,16 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         try:
             with transaction.atomic():
                 lock_ingress_capacity(project)
-                require_ingress_slot(project, "route")
+                source = get_object_or_404(
+                    IncomingSource.objects.select_for_update(), pk=source.pk,
+                    project=project, routing="rules",
+                )
+                endpoint = get_object_or_404(
+                    Endpoint.objects.select_for_update(of=("self",)), pk=endpoint.pk,
+                    project=project, is_active=True,
+                )
+                if not data["source_default"]:
+                    require_ingress_slot(project, "route")
                 if data["conditions"]:
                     if not advanced_route_available(source):
                         raise PermissionDenied({
@@ -751,6 +772,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                         source=source, endpoint=endpoint, event_pattern=data["event_pattern"],
                         match_path=data.get("match_path", ""),
                         match_value=data.get("match_value", ""),
+                        is_source_default=data["source_default"],
                     )
                 source.save(update_fields=["updated_at"])
         except DjangoValidationError as exc:
@@ -758,7 +780,8 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
         return Response(
-            {"id": str(route.pk), "conditions": route.conditions}, status=status.HTTP_201_CREATED,
+            {"id": str(route.pk), "conditions": route.conditions,
+             "is_source_default": route.is_source_default}, status=status.HTTP_201_CREATED,
         )
 
 
@@ -836,6 +859,8 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                     source.provider == "shopify" and pattern not in ("*", "shopify.event")
                 ):
                     raise ValidationError({"conditions": "Unsupported typed route selector."})
+                if conditions and route.is_source_default:
+                    raise ValidationError({"conditions": "Create a separate custom route for conditions."})
                 if conditions:
                     if not advanced_route_available(source):
                         raise PermissionDenied({

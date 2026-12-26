@@ -601,20 +601,20 @@ def test_global_testing_resource_capacity_follows_plan(workspace, settings):  # 
     from apps.controlplane.models import ProjectSubscription
 
     owner, _, root = setup_workspace(workspace, settings)
-    for index in range(2):
+    for index in range(105):
         create(owner, root, "sources", {"name": f"Source {index}", "provider": "custom"})
     assert (
         owner.post(
             root + "resources/sources/", {"name": "Third", "provider": "custom"}, format="json"
         ).status_code
-        == 409
+        == 201
     )
     paused = create(
         owner, root, "sources", {"name": "Paused", "provider": "custom", "is_active": False}
     )["resource"]
     path = root + "resources/sources/" + paused["id"] + "/"
     fields = {"name": "Paused", "provider": "custom", "is_active": True}
-    assert owner.patch(path, fields, format="json").status_code == 409
+    assert owner.patch(path, fields, format="json").status_code == 200
     prod = Project.objects.create(
         account=workspace, name="Billing reference", slug="resource-billing-reference"
     )
@@ -633,7 +633,7 @@ def test_global_testing_resource_capacity_follows_plan(workspace, settings):  # 
         owner.post(
             root + "resources/sources/", {"name": "New", "provider": "custom"}, format="json"
         ).status_code
-        == 409
+        == 201
     )
     assert IncomingSource.objects.filter(project=prod).count() == 0
 
