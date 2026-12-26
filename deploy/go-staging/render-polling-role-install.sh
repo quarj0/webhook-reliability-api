@@ -66,7 +66,8 @@ REVOKE EXECUTE ON FUNCTION hookstride_data.polling_runtime_ready(uuid),
     hookstride_data.poll_runtime_ack(bytea,uuid,uuid,uuid,bigint) FROM hookstride_go_polling_runtime;
 GRANT EXECUTE ON FUNCTION hookstride_data.polling_lease_runtime_ready(uuid),
     hookstride_data.poll_runtime_lease_batch(bytea,uuid,uuid,uuid,integer,integer),
-    hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint)
+    hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint),
+    hookstride_data.poll_runtime_lease_renew(bytea,uuid,uuid,uuid,uuid,bigint)
 TO hookstride_go_polling_runtime;
 GRANT EXECUTE ON FUNCTION hookstride_data.polling_publisher_ready(uuid),
     hookstride_data.publish_polling_projection(uuid,uuid,uuid,uuid,uuid,bigint,bigint,integer,jsonb)
@@ -96,7 +97,8 @@ BEGIN
                 AND NOT(p.oid=ANY(ARRAY[
                     'hookstride_data.polling_lease_runtime_ready(uuid)'::regprocedure::oid,
                     'hookstride_data.poll_runtime_lease_batch(bytea,uuid,uuid,uuid,integer,integer)'::regprocedure::oid,
-                    'hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint)'::regprocedure::oid
+                    'hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint)'::regprocedure::oid,
+                    'hookstride_data.poll_runtime_lease_renew(bytea,uuid,uuid,uuid,uuid,bigint)'::regprocedure::oid
                 ]))
             )
         )
