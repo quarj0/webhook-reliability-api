@@ -10,6 +10,16 @@ on:
       - 'tests/test_saml_workspace_login.py'
       - 'apps/security/saml_scope.py'
       - '.github/workflows/advanced-analytics-rehearsal.yml'
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - 'apps/events/advanced_analytics.py'
+      - 'apps/events/go_history.py'
+      - 'dataplane/advanced_analytics*'
+      - 'tests/test_advanced_delivery_analytics.py'
+      - 'tests/test_saml_workspace_login.py'
+      - 'apps/security/saml_scope.py'
+      - '.github/workflows/advanced-analytics-rehearsal.yml'
 permissions:
   contents: read
 concurrency:
@@ -43,6 +53,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - run: uv python install 3.14.6
       - run: uv sync --frozen --all-groups
