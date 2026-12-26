@@ -1,6 +1,6 @@
 """Exercises real owner/share scope; no payment provider may be called."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -310,8 +310,15 @@ class BillingCapacityQuoteTests(TestCase):
     def test_policy_digest_and_selection_are_order_independent_and_clamp_unsafe_overrides(self):
         lhs = {"resources": {"retention_days": 14, "project_sources": 2}}
         rhs = {"resources": {"project_sources": 2, "retention_days": 14}}
-        left = self.post(lhs).json()
-        right = self.post(rhs).json()
+        # The response includes an absolute quote expiry; use the same
+        # instant to compare policy ordering rather than wall-clock timing.
+        instant = timezone.now().replace(microsecond=999999)
+        with patch("apps.billing.capacity_quote_api.timezone.now", return_value=instant):
+            left = self.post(lhs).json()
+            right = self.post(rhs).json()
+        self.assertEqual(
+            left["expires_at_epoch_seconds"], int((instant + timedelta(minutes=15)).timestamp()),
+        )
         self.assertEqual(
             {key: value for key, value in left.items() if key != "quote"},
             {key: value for key, value in right.items() if key != "quote"},
@@ -329,6 +336,32 @@ class BillingCapacityQuoteTests(TestCase):
         self.assertIsNone(out["standard_fit"])
         self.assertEqual(out["options"][-1]["unmet"][0]["reason"], "unverified_policy")
 
+
+    def test_quote_expiry_tracks_whole_second_boundary_and_rejects_exact_deadline(self):
+        requirements = {"resources": {"project_destinations": 4}}
+        instant = timezone.now().replace(microsecond=999999)
+        crossed = instant + timedelta(microseconds=1)
+        with patch("apps.billing.capacity_quote_api.timezone.now", return_value=instant):
+            first = self.post(requirements)
+        with patch("apps.billing.capacity_quote_api.timezone.now", return_value=crossed):
+            second = self.post(requirements)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        expiry = int((instant + timedelta(minutes=15)).timestamp())
+        self.assertEqual(first.json()["expires_at_epoch_seconds"], expiry)
+        self.assertEqual(second.json()["expires_at_epoch_seconds"], expiry + 1)
+        deadline = datetime.fromtimestamp(expiry, tz=UTC)
+        with patch(
+            "apps.billing.capacity_quote_api.timezone.now",
+            return_value=deadline - timedelta(microseconds=1),
+        ):
+            valid = self.post({"quote": first.json()["quote"]}, kind="capacity-quotes/verify/")
+        self.assertEqual(valid.status_code, 200)
+        self.assertEqual(valid.json()["expires_at_epoch_seconds"], expiry)
+        with patch("apps.billing.capacity_quote_api.timezone.now", return_value=deadline):
+            expired = self.post({"quote": first.json()["quote"]}, kind="capacity-quotes/verify/")
+        self.assertEqual(expired.status_code, 410)
+        self.assertEqual(expired.json()["code"], "QUOTE_EXPIRED")
 
     def test_pricing_preview_exact_custom_example_and_no_payment_authority(self):
         reply = self.post(
