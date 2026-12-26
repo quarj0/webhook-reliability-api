@@ -91,3 +91,14 @@ def test_native_read_only_metadata(monkeypatch, wrong):
         assert doc["bridge_proof"] is None and doc["anonymous_denied"] is True
         assert doc["acl_reviewed"] is False and doc["deployment_authorized"] is False
         assert doc["run_id"] == 123456789
+
+
+def test_docker_never_inherits_workflow_token(monkeypatch):
+    from registry_roundtrip_observation import docker_environment
+
+    monkeypatch.setenv("GH_TOKEN", "synthetic-do-not-forward")
+    monkeypatch.setenv("BASE_CONFIG_B64", "synthetic-do-not-forward")
+    monkeypatch.setenv("DOCKER_CONFIG", "/tmp/isolated-fixture")
+    env = docker_environment()
+    assert env["DOCKER_CONFIG"] == "/tmp/isolated-fixture"
+    assert "GH_TOKEN" not in env and "BASE_CONFIG_B64" not in env

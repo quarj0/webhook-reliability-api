@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from bridge_only_reconstruction import CONFIG, reconstruct
+from registry_roundtrip_observation import docker_environment
 
 PACKAGE = "ghcr.io/quarj0/hookstride-production-django-legacy-bridge"
 BASE_CONFIG = "sha256:e93c973377c3d9dd0a0ec1838a0081b60ec4db7b657ba04647073381d5468626"
@@ -38,7 +39,11 @@ def docker(args, timeout=900):
     # Caller supplies only fixed proof commands and the dedicated bridge ref
     # or locally reconstructed config ID. No old registry pull.
     return subprocess.check_output(
-        ["docker", *args], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout
+        ["docker", *args],
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+        env=docker_environment(),
     )
 
 
@@ -73,7 +78,10 @@ def verify_runtime(digest, base_manifest, base_config, work):
     tag = "hookstride-local-base-proof:" + secrets.token_hex(16)
     # Unique disposable local tag; no mutable registry tag or old package.
     exists = subprocess.run(
-        ["docker", "image", "inspect", tag], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        ["docker", "image", "inspect", tag],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=docker_environment(),
     )
     require(exists.returncode != 0)
     proof = reconstruct(
