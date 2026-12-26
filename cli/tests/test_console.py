@@ -612,6 +612,8 @@ def test_console_metrics_options_and_pipeline_status(shell, monkeypatch):
             return {"status": "ok"}
         if path == "/ready/":
             return {"status": "ready"}
+        if path == "/api/v2/health/":
+            return {"status": "ok", "runtime": "go", "api_version": "v2"}
         if path == "/status/":
             return {"status": "operational"}
         return {"events": {}, "queue": {}}
@@ -632,3 +634,21 @@ def test_console_metrics_requires_selected_project(shell, monkeypatch):
     assert shell.execute_line("metrics --days 7")
     assert not seen
     assert "No project selected" in shell.test_output.getvalue()
+
+
+def test_console_switching_preserves_selected_version_and_never_guesses(shell, monkeypatch):
+    seen = []
+    monkeypatch.setattr(shell.click_command, "main", lambda **kwargs: seen.append(kwargs["args"]))
+    assert shell.session.api_version == "v2"
+    shell.execute_line("status")
+    shell.execute_line("set env production")
+    assert shell.session.api_version == "v1"
+    shell.execute_line("status")
+    shell.execute_line("set env dev")
+    shell.execute_line("status")
+    assert [args[args.index("--api-version") + 1] for args in seen] == ["v2", "v1", "v2"]
+    special = shell_module.HookstrideConsole(cli.Session("production", None, None, False, True, "v2"))
+    # Explicit migration override remains bound to the initial environment.
+    special._set_environment("dev")
+    special._set_environment("production")
+    assert special.session.api_version == "v2"
