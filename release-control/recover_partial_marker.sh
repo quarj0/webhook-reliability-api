@@ -35,7 +35,14 @@ verify_metadata() {
     gh api "$endpoint" | jq -e --argjson n "$1" '.name == "hookstride-production-django-legacy-bridge" and .visibility == "private" and .repository.full_name == "quarj0/hookstride-private-release-control" and .repository.private == true and .version_count == $n' >/dev/null
 }
 versions() {
-    gh api --paginate --slurp "$endpoint/versions?per_page=100" | jq -e 'add | map({id,name,tags:.metadata.container.tags}) | sort_by(.id)'
+    # Older gh supports --paginate but not --slurp. jq collects complete
+    # JSON pages itself. Empty, malformed, non-array or failed pagination
+    # is not a successful inventory (pipefail is set above).
+    gh api --paginate "$endpoint/versions?per_page=100" | jq -es '
+        if length == 0 or any(.[]; type != "array") then error("invalid pages")
+        else add | map({id,name,tags:.metadata.container.tags}) | sort_by(.id)
+        end
+    '
 }
 verify_before() {
     verify_repos

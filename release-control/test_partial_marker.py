@@ -18,6 +18,10 @@ NEW = "sha256:" + "1" * 64
     ("case", "ok", "pushed"),
     [
         ("success", True, True),
+        ("old-gh-multipage", True, True),
+        ("invalid-page", False, False),
+        ("empty-pages", False, False),
+        ("pagination-failed", False, False),
         ("wrong-link", False, False),
         ("public", False, False),
         ("unexpected-prior-tag", False, False),
@@ -60,7 +64,15 @@ elif "versions?" in args[-1]:
         records.append(dict(id=77,name="{NEW}",metadata=dict(container=dict(tags=[(home/"tag").read_text()]))))
         if case=="race-after":
             old["metadata"]["container"]["tags"]=["unexpected"]
-    print(json.dumps([records]))
+    assert "--paginate" in args and "--slurp" not in args
+    if case=="empty-pages": sys.exit(0)
+    if case=="old-gh-multipage":
+        print(json.dumps(records[:1]))
+        print(json.dumps(records[1:]))
+    else:
+        print(json.dumps(records))
+    if case=="invalid-page": print(json.dumps(dict(error="unexpected second page")))
+    if case=="pagination-failed": sys.exit(1)
 else:
     print(json.dumps(dict(name="hookstride-production-django-legacy-bridge", visibility="public" if case=="public" else "private", repository=None if case=="wrong-link" else dict(full_name="quarj0/hookstride-private-release-control",private=True), version_count=2 if (home/"pushed").exists() else 1)))
 """
