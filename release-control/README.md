@@ -490,3 +490,88 @@ config without accessing the old private package. No live mutation or
 new old-package grant is authorized by this draft. The existing
 prepublication metadata/anonymous-denial observation needs only the
 dedicated bridge package reader.
+
+## Bridge-only private control observer alternative
+
+The owner chose the existing private release-control repository as trusted
+observer if possible (its bridge package Actions grant is Read only).
+Do not add public source Actions access, grant the old production package
+to that repository, use a self-hosted runner or transfer owner credentials.
+One-minute private budget probe failed before runner allocation (run
+51949985196; no steps). No retry, spending change or private main workflow
+installation without separate user approval and actual quota availability.
+
+The bridge-only reconstruction helper needs only the immutable published
+bridge image, and the exact original base raw manifest and config bytes
+(hash-pinned via the historical receipt and original verifier). The old
+metadata must be supplied by the owner via approved private channel,
+never pasted in chat/logs or committed to public/private Git history:
+the config can contain runtime env labels/defaults. No old layer bytes
+or package access are transferred. The bridge's inherited seven compressed
+layer descriptors and exact base config are independently authenticated
+by the unchanged original registry roundtrip verifier. Docker-save outer
+archive members are bounded, canonical relative regular files/directories
+only (no traversal, duplicate, symlink/hardlink/special member), one image,
+nine distinct layer locations. Stream all nine layers with bounded gzip
+validation, verify exact uncompressed ordered diff IDs, preserve only the
+first seven verified raw archive bytes. No filesystem extraction or
+modification of nested layer paths. The original two overlay tars are
+independently checked for exact expected regular file/UID/GID/0444/hash.
+
+Create a new non-overwriting private Docker-load archive with the original
+pinned base config bytes and first seven verified raw tar streams under
+a unique local-only tag. On a separate disposable GitHub-hosted classic
+daemon, load the archive (never old package pull); verify exact old config
+ID and ordered rootfs, then protected UID10001 no-network/read-only
+cap-dropped no-new-privileges Python preimage execution from reconstructed
+base and postimage from actual immutable pulled bridge. The local synthetic
+fixtures and hosted classic-load actual protected runtime proof are not
+real private registry evidence. If classic store or metadata/byte proof
+fails, stop and hold independent observer gate.
+
+The native private-controller adapter checks exact private repo/main,
+reviewed control SHA/workflow ref+SHA, actual hosted workflow_dispatch
+owner actor/triggering actor, current public source ref without token
+and exact pinned public tools revision, uses only private repo native
+GITHUB_TOKEN contents:read/packages:read. Metadata-only mode verifies
+exact two prior private package versions and anonymous denial; no private
+pull. Bridge-proof mode requires actual unique tag/digest and exact prior
+versions unchanged, privately supplied hash-pinned base metadata, pulls
+only bridge and performs the reconstruction/runtime proof. Both modes
+recheck private metadata/source/control after, produce canonical bounded
+nonsecret evidence with native run/attempt identities and a SHA256 log
+marker (artifact filename evidence.json). ACL review remains explicit.
+No tokens or raw metadata in artifact/logs, no publication or deployment
+permission. Actual independent reviewer must authenticate exact private
+run/job/log/artifact and sign verified evidence in locally enrolled trusted
+context, not trust publisher claims or pretend it was a source-repo run.
+GitHub private artifact attestations may require Enterprise Cloud; no
+assumption that this optional feature is available.
+
+
+The inert private workflow installation template is
+release-control/templates/private-bridge-observer.yml. It pins exact public
+tools revision 8eaf6491ca92c803454da68494d2bd6a7f56eba6, uses only
+contents:read/packages:read native token and GitHub-hosted ubuntu-24.04,
+manual owner-only exact reviewed private main/control/source refs, bounded
+10-minute timeout. Installing it changes private-control main SHA; review
+and pin the new actual commit/workflow ID/file SHA before any owner trust
+enrollment. No install or dispatch yet. The owner must first confirm actual
+private Actions allowance or explicitly approve bounded cost; failed
+preallocation budget probe is not permission to retry/spend. Metadata-only
+requires no old metadata, no pull and only known scratch/prior versions.
+After actual separate publication, bridge-proof may receive exact original
+base manifest/config bytes via separately authorized private repository
+secret storage (base64, GitHub secret size limit applies; otherwise hold
+and choose another approved private mechanism). These are sensitive private
+metadata, not owner tokens/private keys; decode to private runner temp,
+check raw known hashes, never print or artifact the bytes. No old package
+read needed. Private run writes only nonsecret evidence artifact and
+authenticated log checksum, native GitHub read-only evidence verifier
+reacquires exact private workflow/run/attempt/job/log/artifact metadata
+and canonical bytes, no extraction or owner key transfer. Native observation
+is not GitHub Enterprise artifact attestation or deployment authority.
+The existing owner publication plan must still be explicitly aligned to
+the new native observer identity and exact enrolled control SHA before any
+write; no fallback to pretending it is ordinary quarj0 reader or a source
+repository hosted run.

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tarfile
@@ -22,6 +23,16 @@ def require(condition):
         raise ValueError("Immutable registry roundtrip refused")
 
 
+def docker_environment():
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]}
+    # Auth exists only in an explicitly isolated Docker config; no raw
+    # GitHub token, historical metadata or arbitrary ambient override.
+    for key in ("DOCKER_CONFIG", "DOCKER_HOST"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    return env
+
+
 def read_docker(args, timeout=900):
     # Only allowed read/pull/save commands against the explicitly isolated
     # daemon already verified by the launcher. No run/tag/push or host exec.
@@ -31,7 +42,11 @@ def read_docker(args, timeout=900):
         or (args and args[0] == "pull")
     )
     return subprocess.check_output(
-        ["docker", *args], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout
+        ["docker", *args],
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+        env=docker_environment(),
     )
 
 
