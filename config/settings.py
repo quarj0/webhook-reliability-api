@@ -143,6 +143,7 @@ INSTALLED_APPS = [
     "apps.billing",
     "apps.ingress",
     "apps.support",
+    "apps.customer_portal",
     "apps.operator_dashboard",
 ]
 
@@ -362,6 +363,15 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "PREPROCESSING_HOOKS": ["config.control_urls.exclude_legacy_control_schema"],
     "COMPONENT_SPLIT_REQUEST": True,
+    "APPEND_COMPONENTS": {
+        "securitySchemes": {
+            "portalBearer": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Short-lived customer portal grant; configured Origin required.",
+            },
+        },
+    },
     "ENUM_NAME_OVERRIDES": {
         # The same plan/feature sets appear at several points in quote receipts.
         "BillingResourcePlanEnum": ["free", "flex", "team"],
