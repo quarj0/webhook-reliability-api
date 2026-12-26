@@ -130,13 +130,14 @@ Do not install or modify workstation services, create a default context or
 touch the production host from this procedure. The isolated-build generator
 requires a canonical directory under /run/user/<uid>/hookstride-bridge-<random>,
 owned by the non-root owner with mode 0700; the daemon must use its own
-docker.sock and data directory, rootless security mode, and classic
+docker.sock and separate owner-private local disk data directory, rootless security mode, and classic
 overlay2/fuse-overlayfs/vfs driver (no containerd snapshotter). Same explicit
 socket is propagated to the scrubbed build, never the ordinary default daemon.
 
 Owner only, after tool and exclusive isolated-daemon review: arrange a
 temporary directory with mktemp under the existing XDG_RUNTIME_DIR, private
-rootless state dir, dedicated data/exec/pid paths, daemon config
+rootless state dir, separate private HOME/.cache disk data directory (local
+filesystem allowlist and at least 8 GiB free), dedicated exec/pid paths, daemon config
 features.containerd-snapshotter=false and explicit local Unix socket.
 Use dockerd-rootless.sh directly, with separate XDG_RUNTIME_DIR and private
 rootlesskit state, never setup/install the service or change default Docker.
@@ -146,7 +147,8 @@ been rehearsed here, and must be verified before authenticating/pulling.
 
 Generate with prepare_isolated_build.py, the immutable original workflow,
 current reviewed source main SHA (25f6d0bb22737de1e80a4734d886847d7d3a0076 at
-the time of review), and --isolated-root exact dedicated directory. Run only
+the time of review), and --isolated-root exact dedicated runtime directory plus
+--isolated-data-root exact private local disk directory. Run only
 with verify-isolated-build-only and historical-audit-remains-separate.
 Historical R2 reader credentials must not be copied to the workstation.
 The generator retains the original exact immutable base/config/layer and
@@ -183,3 +185,17 @@ reviewed host writer lock. This is a review-only protocol, not installed in
 the deployment controller; no signer, credentials, trusted observation
 collector or production ledger is enrolled here. The result expressly
 states deployment_authorized=false. No R2 receipt write or routing action.
+
+
+The owner-only archived start_isolated_rehearsal.sh wrapper creates unique
+private runtime and local disk directories, starts a foreground child
+rootless daemon via its explicit socket/config (not systemd), verifies
+actual Docker info rootless/classic/data directory before any authentication,
+and supports verify-rootless-preflight-only (no private pull) or
+verify-isolated-nonpublishing-build (exact local build checks). Its EXIT
+trap stops only the child it started and deliberately retains both
+directories; owner may inspect evidence and separately decide cleanup.
+The ordinary Docker service, context, and production host are untouched.
+There is no claim that actual rootless startup works before the owner's
+read-only preflight; if unsupported, stop rather than changing host
+security or storage configuration.

@@ -11,10 +11,15 @@ from prepare_owner_local_build import generate as generate_build
 from prepare_owner_local_build import require
 
 
-def generate(raw, revised, root):
+def generate(raw, revised, root, data_root):
     # No user-controlled shell, symlink or remote socket. Runtime ownership
     # and daemon identity are checked again by the generated script.
     require(re.fullmatch(r"/run/user/[0-9]+/hookstride-bridge-[a-zA-Z0-9]{8,32}", root))
+    require(
+        re.fullmatch(
+            r"/home/[A-Za-z0-9._-]+/\.cache/hookstride-bridge-data-[a-zA-Z0-9]{8,32}", data_root
+        )
+    )
     uid = root.split("/")[3]
     require(uid != "0")
     build = generate_build(raw, revised)
@@ -26,13 +31,22 @@ test -z "$"""
 test -z "$"""
         + f"""{{DOCKER_CONTEXT:-}}"
 ISOLATED_ROOT={shlex.quote(root)}
+ISOLATED_DATA={shlex.quote(data_root)}
+test "$(readlink -f "$HOME")/.cache/$(basename "$ISOLATED_DATA")" = "$ISOLATED_DATA"
+test "$(readlink -f "$ISOLATED_DATA")" = "$ISOLATED_DATA"
+test "$(stat -c '%u:%a' "$ISOLATED_DATA")" = "{uid}:700"
+case "$(findmnt -n -o FSTYPE --target "$ISOLATED_DATA")" in
+    ext4|xfs|btrfs|zfs|f2fs) ;;
+    *) echo "Isolated data requires local disk, not temporary/network storage" >&2; exit 1 ;;
+esac
+test "$(df -PB1 "$ISOLATED_DATA" | awk 'NR==2 {{print $4}}')" -ge 8589934592
 test "$(readlink -f "$ISOLATED_ROOT")" = "$ISOLATED_ROOT"
 test "$(stat -c '%u:%a' "$ISOLATED_ROOT")" = "{uid}:700"
 test -S "$ISOLATED_ROOT/docker.sock"
 test "$(stat -c '%u' "$ISOLATED_ROOT/docker.sock")" = {uid}
 export DOCKER_HOST="unix://$ISOLATED_ROOT/docker.sock"
 verify_daemon() {{
-    docker info --format '{{{{json .}}}}' | jq -e --arg data "$ISOLATED_ROOT/data" '
+    docker info --format '{{{{json .}}}}' | jq -e --arg data "$ISOLATED_DATA" '
         .DockerRootDir == $data and
         (.Driver == "overlay2" or .Driver == "fuse-overlayfs" or .Driver == "vfs") and
         ([.DriverStatus[]? | select(.[0]=="driver-type" and .[1]=="io.containerd.snapshotter.v1")]|length==0) and
@@ -45,7 +59,7 @@ verify_daemon"""
     require(build.count('RECIPE_HELPER="$RECIPE_HELPER" GIT_CONFIG_NOSYSTEM=1') == 1)
     build = build.replace(
         'RECIPE_HELPER="$RECIPE_HELPER" GIT_CONFIG_NOSYSTEM=1',
-        'RECIPE_HELPER="$RECIPE_HELPER" DOCKER_HOST="$DOCKER_HOST" ISOLATED_ROOT="$ISOLATED_ROOT" GIT_CONFIG_NOSYSTEM=1',
+        'RECIPE_HELPER="$RECIPE_HELPER" DOCKER_HOST="$DOCKER_HOST" ISOLATED_ROOT="$ISOLATED_ROOT" ISOLATED_DATA="$ISOLATED_DATA" GIT_CONFIG_NOSYSTEM=1',
     )
     # The scrubbed environment invokes the same explicit socket; revalidate
     # before pulling any authenticated private base.
@@ -88,9 +102,15 @@ def main():
     p.add_argument("reviewed_workflow", type=Path)
     p.add_argument("--reviewed-source-revision", required=True)
     p.add_argument("--isolated-root", required=True)
+    p.add_argument("--isolated-data-root", required=True)
     a = p.parse_args()
     sys.stdout.write(
-        generate(a.reviewed_workflow.read_bytes(), a.reviewed_source_revision, a.isolated_root)
+        generate(
+            a.reviewed_workflow.read_bytes(),
+            a.reviewed_source_revision,
+            a.isolated_root,
+            a.isolated_data_root,
+        )
     )
 
 

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Owner-local isolated classic daemon only. Never a deployment host.
+set -Eeuo pipefail
+set +x
+mode="$1"
+source_revision="$2"
+[[ "$mode" = verify-rootless-preflight-only || "$mode" = verify-isolated-nonpublishing-build ]]
+[[ "$source_revision" =~ ^[a-f0-9]{40}$ ]]
+uid=$(id -u)
+test "$uid" != 0
+test "$XDG_RUNTIME_DIR" = "/run/user/$uid"
+test "$(stat -c '%u:%a' "$XDG_RUNTIME_DIR")" = "$uid:700"
+test -z "${DOCKER_HOST:-}"
+test -z "${DOCKER_CONTEXT:-}"
+for c in dockerd-rootless.sh rootlesskit newuidmap newgidmap docker jq findmnt uv; do
+    command -v "$c" >/dev/null
+done
+for ids in /etc/subuid /etc/subgid; do
+    awk -F: -v u="$(id -un)" -v i="$uid" '
+      $1==u || $1==i {n+=$3} END {exit !(n>=65536)}
+    ' "$ids"
+done
+test "$(readlink -f "$HOME")" = "$HOME"
+[[ "$HOME" =~ ^/home/[A-Za-z0-9._-]+$ ]]
+mkdir -p -- "$HOME/.cache"
+test "$(readlink -f "$HOME/.cache")" = "$HOME/.cache"
+test "$(stat -c %u "$HOME/.cache")" = "$uid"
+cache_mode=$(stat -c %a "$HOME/.cache")
+(( (8#$cache_mode & 8#022) == 0 ))
+case "$(findmnt -n -o FSTYPE --target "$HOME/.cache")" in
+    ext4|xfs|btrfs|zfs|f2fs) ;;
+    *) echo "Local disk required; refusing temporary/network storage" >&2; exit 1 ;;
+esac
+test "$(df -PB1 "$HOME/.cache" | awk 'NR==2 {print $4}')" -ge 8589934592
+umask 077
+runtime=$(mktemp -d "$XDG_RUNTIME_DIR/hookstride-bridge-XXXXXXXX")
+data=$(mktemp -d "$HOME/.cache/hookstride-bridge-data-XXXXXXXX")
+test "$(stat -c '%u:%a' "$runtime")" = "$uid:700"
+test "$(stat -c '%u:%a' "$data")" = "$uid:700"
+mkdir -m0700 "$runtime/state" "$runtime/client"
+jq -n --arg data "$data" --arg exec "$runtime/exec" --arg pid "$runtime/daemon.pid" '
+    {"data-root":$data,"exec-root":$exec,"pidfile":$pid,
+      features:{"containerd-snapshotter":false},"storage-driver":"overlay2",
+      "bridge":"none","iptables":false,"ip6tables":false}
+' > "$runtime/daemon.json"
+pid=
+finish() {
+    if test -n "$pid"; then
+        # Only the child started by this script; never the system Docker PID.
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    printf '%s\n' "Private rehearsal directories retained (no automatic deletion):" "$runtime" "$data"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+XDG_RUNTIME_DIR="$runtime/state" \
+DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR="$runtime/rootlesskit" \
+dockerd-rootless.sh --config-file "$runtime/daemon.json" --host "unix://$runtime/docker.sock" \
+  >"$runtime/daemon.log" 2>&1 &
+pid=$!
+ok=false
+for _ in $(seq 1 60); do
+    kill -0 "$pid" 2>/dev/null || break
+    if DOCKER_CONFIG="$runtime/client" docker --host "unix://$runtime/docker.sock" info --format '{{json .}}' 2>/dev/null |
+       jq -e --arg data "$data" '
+         .DockerRootDir==$data and .Driver=="overlay2" and
+         ([.DriverStatus[]?|select(.[0]=="driver-type" and .[1]=="io.containerd.snapshotter.v1")]|length==0) and
+         ([.SecurityOptions[]?|select(.=="name=rootless")]|length==1)
+       ' >/dev/null; then
+        ok=true
+        break
+    fi
+    sleep 1
+done
+if test "$ok" != true; then
+    echo "Separate rootless classic startup refused. No registry operation attempted." >&2
+    tail -n 25 "$runtime/daemon.log" >&2
+    exit 1
+fi
+echo "PASS: separate owner-private rootless classic daemon, no default context changes."
+if test "$mode" = verify-rootless-preflight-only; then
+    echo "Preflight only. No authentication or image pull."
+    exit 0
+fi
+# Execute only reviewed archived source and exact pinned original workflow.
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+test -f "$here/prepare_isolated_build.py"
+workflow="$here/../.github/workflows/release2-legacy-bridge-publication.yml"
+test -f "$workflow"
+uv run --no-sync --frozen python -B -E -s "$here/prepare_isolated_build.py" "$workflow" \
+  --reviewed-source-revision "$source_revision" --isolated-root "$runtime" \
+  --isolated-data-root "$data" > "$runtime/build.sh"
+bash -n "$runtime/build.sh"
+bash "$runtime/build.sh" verify-isolated-build-only historical-audit-remains-separate
+echo "Nonpublishing build completed; fresh trusted historical audit remains separately required."
+
