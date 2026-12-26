@@ -1,0 +1,262 @@
+"""Independent, explicitly source-covered Ops aggregate; no cross-source sum."""
+
+from datetime import UTC, datetime, time, timedelta
+from uuid import UUID
+
+import psycopg
+from django.conf import settings
+from django.db import DatabaseError, connection, transaction
+from django.db.models import Count, Min, Q, Subquery
+from django.db.models.functions import Coalesce
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET
+
+from apps.webhooks.models import Event, Project
+
+from .access import AccessUnavailable, authorized_operator
+from .go_diagnostics import HistoryUnavailable, integer, timestamp
+
+_LIMIT = 100000
+_STATES = (
+    "pending",
+    "delivering",
+    "delivered",
+    "failed",
+    "held_for_credits",
+    "expired_for_credits",
+)
+_QUEUE = ("due", "scheduled", "delivering", "expired")
+
+
+def _canonical_target():
+    value = settings.HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID
+    target = UUID(value)
+    if str(target) != value:
+        raise ValueError
+    return target
+
+
+def read_go(days, excluded):
+    try:
+        target = _canonical_target()
+        dsn = settings.HOOKSTRIDE_OPS_GO_FLEET_READ_DSN
+        if not dsn:
+            raise ValueError
+        with psycopg.connect(dsn, connect_timeout=3) as db:
+            db.execute("SET TRANSACTION READ ONLY")
+            db.execute("SET LOCAL statement_timeout = '2000ms'")
+            row = db.execute(
+                "SELECT hookstride_data.ops_fleet_aggregate_v2(%s::uuid,%s::integer,%s::uuid[])",
+                (target, days, list(excluded)),
+            ).fetchone()
+            if row is None:
+                raise HistoryUnavailable
+            return validate_go(row[0], target, days)
+    except psycopg.Error, ValueError, TypeError, KeyError, AttributeError:
+        raise HistoryUnavailable from None
+
+
+def _window(now, days):
+    return datetime.combine(now.astimezone(UTC).date() - timedelta(days=days - 1), time.min, UTC)
+
+
+def _counts(value, names):
+    if not isinstance(value, dict) or set(value) != set(names):
+        raise HistoryUnavailable
+    result = {name: integer(value[name], _LIMIT) for name in names}
+    if None in result.values():
+        raise HistoryUnavailable
+    return result
+
+
+def _history(value, bound):
+    if value is None and type(bound) is int and bound == _LIMIT + 1:
+        return None, bound
+    if bound is not None:
+        raise HistoryUnavailable
+    counts = _counts(value, ("accepted", *_STATES, "other"))
+    if counts["accepted"] != sum(counts[k] for k in (*_STATES, "other")):
+        raise HistoryUnavailable
+    return counts, None
+
+
+def _queue(value, bound):
+    if value is None and type(bound) is int and bound == _LIMIT + 1:
+        return None, bound
+    if (
+        bound is not None
+        or not isinstance(value, dict)
+        or set(value) != {*_QUEUE, "oldest_due_seconds"}
+    ):
+        raise HistoryUnavailable
+    counts = _counts({k: value[k] for k in _QUEUE}, _QUEUE)
+    age = integer(value["oldest_due_seconds"])
+    if (
+        counts["expired"] > counts["delivering"]
+        or sum(counts[k] for k in ("due", "scheduled", "delivering")) > _LIMIT
+        or (age is None) != (counts["due"] == 0)
+    ):
+        raise HistoryUnavailable
+    return {**counts, "oldest_due_seconds": age}, None
+
+
+def validate_go(row, target, days):
+    try:
+        if (
+            type(row["contractVersion"]) is not int
+            or row["contractVersion"] != 2
+            or row["target"] != str(target)
+            or type(row["days"]) is not int
+            or row["days"] != days
+            or row["coverage"] != "active_commissioned_production_projects"
+        ):
+            raise HistoryUnavailable
+        observed = timestamp(row["asOf"])
+        start = timestamp(row["start"])
+        if observed is None or start is None or start != _window(observed, days):
+            raise HistoryUnavailable
+        if abs((timezone.now() - observed).total_seconds()) > 60:
+            raise HistoryUnavailable
+        projects = integer(row["projects"])
+        outside = integer(row["activeProductionOutsideCoverage"])
+        if projects is None or outside is None:
+            raise HistoryUnavailable
+        history, history_bound = _history(row["history"], row["historyLowerBound"])
+        queue, queue_bound = _queue(row["queue"], row["queueLowerBound"])
+        if projects == 0 and (
+            (history and history["accepted"])
+            or (queue and any(queue[k] for k in _QUEUE))
+            or history_bound
+            or queue_bound
+        ):
+            raise HistoryUnavailable
+        return {
+            "coverage": row["coverage"],
+            "as_of": observed,
+            "start": start,
+            "projects": projects,
+            "active_production_outside_coverage": outside,
+            "history": history,
+            "history_lower_bound": history_bound,
+            "queue": queue,
+            "queue_lower_bound": queue_bound,
+        }
+    except KeyError, ValueError, TypeError, AttributeError:
+        raise HistoryUnavailable from None
+
+
+def _bounded(query):
+    selected = query.order_by().values("pk")[: _LIMIT + 1]
+    return Event.objects.filter(pk__in=Subquery(selected))
+
+
+def read_django(now, days, excluded):
+    # Legacy-authoritative projects only; handoff historical copies are not
+    # summed against current Go history (including old dashboard pilot).
+    projects = Project.objects.filter(
+        environment=Project.Environment.PRODUCTION, django_admission_epoch__isnull=True
+    )
+    if settings.GO_DASHBOARD_PROJECT_ID:
+        projects = projects.exclude(pk=UUID(settings.GO_DASHBOARD_PROJECT_ID))
+    event_rows = Event.objects.filter(endpoint__project__in=projects)
+    start = _window(now, days)
+    history_rows = _bounded(
+        event_rows.filter(created_at__range=(start, now)).exclude(
+            endpoint__project__account_id__in=excluded
+        )
+    )
+    states = history_rows.order_by().values("status").annotate(total=Count("pk"))
+    totals = {row["status"]: row["total"] for row in states}
+    count = sum(totals.values())
+    history = (
+        None
+        if count > _LIMIT
+        else {
+            "accepted": count,
+            **{key: totals.get(key, 0) for key in _STATES},
+            "other": count - sum(totals.get(key, 0) for key in _STATES),
+        }
+    )
+    pending = Q(status=Event.Status.PENDING)
+    due = pending & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
+    delivering = Q(status=Event.Status.DELIVERING)
+    work = _bounded(event_rows.filter(pending | delivering)).aggregate(
+        sampled=Count("pk"),
+        due=Count("pk", filter=due),
+        scheduled=Count("pk", filter=pending & ~due),
+        delivering=Count("pk", filter=delivering),
+        expired=Count(
+            "pk",
+            filter=delivering
+            & (Q(delivery_lease_until__isnull=True) | Q(delivery_lease_until__lte=now)),
+        ),
+        oldest=Min(Coalesce("next_attempt_at", "created_at"), filter=due),
+    )
+    oldest = work.pop("oldest")
+    sample = work.pop("sampled")
+    queue = (
+        None
+        if sample > _LIMIT
+        else {
+            **work,
+            "oldest_due_seconds": max(0, int((now - oldest).total_seconds())) if oldest else None,
+        }
+    )
+    return {
+        "coverage": "legacy_django_production_projects_excluding_handoffs",
+        "as_of": now,
+        "start": start,
+        "history": history,
+        "history_lower_bound": _LIMIT + 1 if history is None else None,
+        "queue": queue,
+        "queue_lower_bound": _LIMIT + 1 if queue is None else None,
+    }
+
+
+@never_cache
+@require_GET
+def aggregate(request):
+    try:
+        allowed = authorized_operator(request.headers.get("X-Hookstride-Operator-Assertion", ""))
+    except AccessUnavailable:
+        return JsonResponse({"error": "operator_access_unavailable"}, status=503)
+    if not allowed:
+        return JsonResponse({"error": "operator_access_required"}, status=403)
+    days = request.GET.get("days", "7")
+    if (
+        set(request.GET) - {"days"}
+        or len(request.GET.getlist("days")) > 1
+        or days not in {"1", "7", "30"}
+    ):
+        return JsonResponse({"error": "invalid_period"}, status=400)
+    excluded = settings.HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS
+    if excluded is None or len(excluded) > 1000:
+        return JsonResponse({"error": "report_unavailable"}, status=503)
+    days = int(days)
+    try:
+        with transaction.atomic():
+            if connection.vendor == "postgresql":
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL statement_timeout = '4s'")
+            django = read_django(timezone.now(), days, excluded)
+    except DatabaseError, ValueError, TypeError:
+        django = None
+    try:
+        go = read_go(days, excluded)
+    except HistoryUnavailable:
+        go = None
+    return JsonResponse(
+        {
+            "contract_version": 2,
+            "days": days,
+            "test_workspaces_excluded": len(excluded),
+            "combined_totals": None,
+            "sources": {
+                "django": {"available": django is not None, "report": django},
+                "go": {"available": go is not None, "report": go},
+            },
+        },
+        status=200 if django is not None or go is not None else 503,
+    )
