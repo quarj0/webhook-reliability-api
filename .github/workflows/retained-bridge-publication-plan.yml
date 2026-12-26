@@ -1,0 +1,22 @@
+name: Retained bridge publication plan offline rehearsal
+on:
+  push:
+    branches: [review/retained-bridge-publication-plan]
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/retained-bridge-publication-plan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          enable-cache: false
+      - name: Rehearse synthetic signed plan and retained-image verifier generation
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          PYTHONPATH=release-control uv run --frozen pytest -q release-control/test_retained_bridge_release.py release-control/test_owner_rehearsal_gate.py

@@ -161,3 +161,28 @@ def test_boundary_and_storage_refuse(tmp_path, bad):
         with pytest.raises(ValueError):
             gate.consume_review_evidence(db, **args)
         assert db.execute("SELECT count(*) FROM sqlite_master").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("kind", ["weak-table", "trigger", "public-parent"])
+def test_existing_ledger_schema_and_parent_refused(tmp_path, kind):
+    path = tmp_path / "review.sqlite"
+    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    with sqlite3.connect(path) as db:
+        if kind == "weak-table":
+            db.execute(
+                "CREATE TABLE owner_rehearsal_consumption (nonce TEXT, manifest TEXT, "
+                "observation_sha256 TEXT, consumed_at TEXT)"
+            )
+        elif kind == "trigger":
+            db.execute(gate.LEDGER_SCHEMA)
+            db.execute(
+                "CREATE TRIGGER discard AFTER INSERT ON owner_rehearsal_consumption "
+                "BEGIN DELETE FROM owner_rehearsal_consumption; END"
+            )
+        else:
+            tmp_path.chmod(0o755)
+        db.commit()
+        with pytest.raises(ValueError):
+            gate.consume_review_evidence(db, **fixture())
+        if kind != "public-parent":
+            assert db.execute("SELECT count(*) FROM owner_rehearsal_consumption").fetchone() == (0,)
