@@ -9,12 +9,14 @@ import contextlib
 import getpass
 import json
 import os
+import re
 import sys
 import tempfile
 import time
 import unicodedata
 import uuid
 import warnings
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,6 +32,11 @@ from rich.text import Text
 from . import __version__
 
 VERSION = __version__
+PAYLOAD_LIMITS = {"v1": 64 * 1024, "v2": 256 * 1024}
+DEFAULT_API_VERSIONS = {"production": "v2", "dev": "v2"}
+PUBLIC_PROBE_PATHS = {"/health/", "/ready/", "/status/", "/api/v2/health/"}
+DELIVERY_STATUSES = frozenset({"pending", "delivering", "delivered", "failed"})
+CREDIT_HOLD_STATUSES = frozenset({"held_for_credits", "expired_for_credits"})
 ORIGINS = {
     "dev": "https://api-dev.hookstride.com",
     "production": "https://api.hookstride.com",
@@ -72,10 +79,14 @@ class Session:
         project: str | None,
         json_output: bool,
         no_color: bool,
+        api_version: str | None = None,
     ) -> None:
         if environment not in ORIGINS:
             raise CLIError("Choose --env dev or --env production.")
         self.environment = environment
+        self.api_version = api_version if api_version is not None else DEFAULT_API_VERSIONS[environment]
+        if self.api_version not in PAYLOAD_LIMITS:
+            raise CLIError("Choose --api-version v1 or v2.")
         self.origin = _origin(api_url or ORIGINS[environment])
         self.project = _uuid(project) if project else None
         self.json_output = json_output
@@ -84,6 +95,13 @@ class Session:
             no_color=no_color or json_output,
             force_terminal=False if json_output else None,
         )
+
+
+    def route(self, template: str) -> str:
+        """Resolve an internal canonical route once, before any network operation."""
+        if not template.startswith(("/control/v2/", "/api/v2/")):
+            raise CLIError("Unsupported API route template.")
+        return template.replace("/v2/", f"/{self.api_version}/", 1)
 
 
 def _origin(value: str) -> str:
@@ -193,6 +211,40 @@ def _token() -> str:
     return token
 
 
+def _hold_deadline(value: Any) -> datetime | None:
+    # The API serializes an RFC3339 timestamp; require a real timezone-aware
+    # instant (Z or a numeric offset) and reject arbitrary/naive text.
+    if not isinstance(value, str) or len(value) > 40 or not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", value
+    ):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed if parsed.utcoffset() is not None else None
+    except ValueError:
+        return None
+
+
+def _valid_event_result(data: Any, api_version: str) -> bool:
+    if not isinstance(data, dict):
+        return False
+    status = data.get("status")
+    event_id = data.get("id")
+    if not isinstance(status, str) or not isinstance(event_id, str):
+        return False
+    try:
+        _uuid(event_id)
+    except CLIError:
+        return False
+    if status in DELIVERY_STATUSES:
+        return True
+    return (
+        api_version == "v2"
+        and status in CREDIT_HOLD_STATUSES
+        and _hold_deadline(data.get("credit_hold_expires_at")) is not None
+    )
+
+
 def _request(
     session: Session,
     path: str,
@@ -204,14 +256,37 @@ def _request(
     auth_token: str | None = None,
     submission_key: str | None = None,
 ) -> Any:
+    # Select the API version once from explicit client configuration. Never
+    # probe-and-fallback or resend a request to another API version.
+    if path in PUBLIC_PROBE_PATHS:
+        if path == "/api/v2/health/" and session.api_version != "v2":
+            raise CLIError("Unsupported API route for the selected version.")
+        if authenticate or auth_token is not None or method != "GET":
+            raise CLIError("Service probes must be unauthenticated GET requests.")
+    elif not (
+        authenticate
+        and path.startswith((f"/api/{session.api_version}/", f"/control/{session.api_version}/"))
+        and "//" not in path
+        and all(
+            part and all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in part)
+            for part in path.strip("/").split("/")
+        )
+    ):
+        raise CLIError("Unsupported API route for the selected version.")
     if method not in {"GET", "POST", "PATCH"}:
         raise CLIError("Unsupported API request method.")
+    if path.startswith(f"/api/{session.api_version}/") and path not in PUBLIC_PROBE_PATHS:
+        if not auth_token or not auth_token.startswith("whrk_"):
+            raise CLIError("Project delivery API key required for this operation.")
+    elif path.startswith(f"/control/{session.api_version}/") and auth_token is not None:
+        raise CLIError("Management operations require a Control API token.")
     headers = {"Accept": "application/json"}
     if submission_key is not None:
-        if method != "POST" or path != "/api/v2/events/":
+        if method != "POST" or path != f"/api/{session.api_version}/events/":
             raise CLIError("Idempotency is only available for event submission.")
         headers["Idempotency-Key"] = submission_key
-        headers["X-Hookstride-Accept-Held-Events"] = "1"
+        if session.api_version == "v2":
+            headers["X-Hookstride-Accept-Held-Events"] = "1"
     if authenticate:
         headers["Authorization"] = "Bearer " + (auth_token if auth_token is not None else _token())
     try:
@@ -239,23 +314,26 @@ def _request(
     if response.status_code == 403:
         raise CLIError("Access denied for this account or project (HTTP 403).")
     if response.status_code == 404:
+        if path == "/api/v2/health/":
+            raise CLIError("API v2 is unavailable at this origin (HTTP 404).")
         raise CLIError("Resource not found or not enabled for this project (HTTP 404).")
     if not 200 <= response.status_code < 300:
         raise CLIError(f"API request failed (HTTP {response.status_code}).")
     try:
         data = response.json()
-        if submission_key is not None and (
-            response.status_code not in {200, 201, 202}
-            or not isinstance(data, dict)
-            or (response.status_code == 202 and data.get("status") != "held_for_credits")
-            or (
-                data.get("status") in {"held_for_credits", "expired_for_credits"}
-                and not (isinstance(data.get("credit_hold_expires_at"), str) and data["credit_hold_expires_at"].strip())
-            )
-        ):
-            raise CLIError("Unexpected event acceptance response.")
+        if submission_key is not None:
+            allowed_codes = {200, 201, 202} if session.api_version == "v2" else {200, 201}
+            if response.status_code not in allowed_codes or not _valid_event_result(data, session.api_version):
+                raise CLIError("Unexpected event acceptance response.")
+            # New held acceptance is 202; 200 may be a duplicate receipt.
+            # New funded acceptance is 201 and cannot be held or expired.
+            status = data["status"]
+            if (response.status_code == 202 and status != "held_for_credits") or (
+                response.status_code == 201 and status in CREDIT_HOLD_STATUSES
+            ):
+                raise CLIError("Unexpected event acceptance response.")
         return data
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise CLIError("API returned a non-JSON response.") from exc
 
 
@@ -429,6 +507,9 @@ def console_entry(ctx: typer.Context) -> None:
 def root(
     ctx: typer.Context,
     env: str = typer.Option("production", "--env", help="production (default) or dev."),
+    api_version: str | None = typer.Option(
+        None, "--api-version", help="v1 or v2; default v2 for production and dev."
+    ),
     api_url: str | None = typer.Option(
         None, "--api-url", help="Override the API origin."
     ),
@@ -447,7 +528,7 @@ def root(
         typer.echo(f"hookstride {VERSION}")
         raise typer.Exit()
     try:
-        ctx.obj = Session(env, api_url, project, json_output, no_color)
+        ctx.obj = Session(env, api_url, project, json_output, no_color, api_version)
     except CLIError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -464,12 +545,24 @@ def root(
         )
 
 
+def _v2_health_ready(receipt: object, origin: str) -> bool:
+    """Accept legacy and sanitized public shapes without trusting a custom origin's weaker shape."""
+    if not isinstance(receipt, dict):
+        return False
+    if receipt == {"status": "ok", "runtime": "go", "api_version": "v2"}:
+        return True
+    canonical = {value for host in ORIGINS.values() for value in (host, host + ":443")}
+    return origin.lower() in canonical and receipt == {"status": "ok", "api_version": "v2"}
+
+
 @app.command("status")
 def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline", help="Also check delivery-worker readiness.")) -> None:
-    """Check API readiness; add --pipeline for delivery-worker readiness."""
+    """Check service readiness; also verify v2 health when v2 is selected."""
     session = _session(ctx)
     try:
         paths = {"health": "/health/", "ready": "/ready/"}
+        if session.api_version == "v2":
+            paths["api_v2"] = "/api/v2/health/"
         if pipeline:
             paths["pipeline"] = "/status/"
         checks = {label: _request(session, path, authenticate=False) for label, path in paths.items()}
@@ -480,6 +573,7 @@ def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline"
             and health.get("status") in {"ok", "healthy"}
             and isinstance(readiness, dict)
             and readiness.get("status") == "ready"
+            and (session.api_version == "v1" or _v2_health_ready(checks["api_v2"], session.origin))
             and (not pipeline or isinstance(checks.get("pipeline"), dict)
                  and checks["pipeline"].get("status") == "operational")
             and (
@@ -510,7 +604,7 @@ def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline"
 @auth_app.command("status")
 def auth_status(ctx: typer.Context) -> None:
     """Verify your Control API token without printing it."""
-    data = _request(_session(ctx), "/control/v2/me/")
+    data = _request(_session(ctx), _session(ctx).route("/control/v2/me/"))
     if _session(ctx).json_output:
         # Authentication status never needs to dump membership/user PII.
         _print(ctx, {"authenticated": True, "email": data.get("user", {}).get("email")})
@@ -542,7 +636,7 @@ def _ordered_projects(data: Any) -> list[dict[str, Any]]:
 def _resolve_project_choice(session: Session, value: str) -> str:
     """Accept a full UUID or a current, 1-based position from the project list."""
     if value.isascii() and value.isdecimal():
-        items = _ordered_projects(_request(session, "/control/v2/projects/"))
+        items = _ordered_projects(_request(session, session.route("/control/v2/projects/")))
         number = int(value)
         if number < 1 or number > len(items):
             raise CLIError(
@@ -556,7 +650,7 @@ def _resolve_project_choice(session: Session, value: str) -> str:
 @projects_app.command("list")
 def projects_list(ctx: typer.Context) -> None:
     """List projects accessible to the signed-in account."""
-    data = _request(_session(ctx), "/control/v2/projects/")
+    data = _request(_session(ctx), _session(ctx).route("/control/v2/projects/"))
     items = _ordered_projects(data)
     _print_or_table(
         ctx,
@@ -584,7 +678,7 @@ def projects_use(
     """Choose a default project for this environment (only saves its UUID)."""
     session = _session(ctx)
     project_id = _resolve_project_choice(session, project_id)
-    data = _request(session, f"/control/v2/projects/{project_id}/")
+    data = _request(session, session.route(f"/control/v2/projects/{project_id}/"))
     _save_project(session.environment, project_id)
     if session.json_output:
         _print(ctx, {"selected_project": project_id, "name": data.get("name")})
@@ -601,7 +695,7 @@ def destinations_list(ctx: typer.Context, page: int = typer.Option(1, min=1)) ->
     project = _project(ctx)
     data = _request(
         _session(ctx),
-        f"/control/v2/projects/{project}/destinations/",
+        _session(ctx).route(f"/control/v2/projects/{project}/destinations/"),
         params={"page": page},
     )
     items = _entries(data, "destinations")
@@ -682,7 +776,7 @@ def projects_create(
         if not slug.strip():
             raise CLIError("Project slug cannot be blank.")
         payload["slug"] = slug.strip()
-    data = _request(_session(ctx), "/control/v2/projects/", method="POST", json_body=payload)
+    data = _request(_session(ctx), _session(ctx).route("/control/v2/projects/"), method="POST", json_body=payload)
     _result(ctx, "Project created", data)
 
 
@@ -705,7 +799,7 @@ def projects_update(
         raise CLIError("Specify --name and/or --slug.")
     project_id = _uuid(project_id)
     data = _request(
-        _session(ctx), f"/control/v2/projects/{project_id}/",
+        _session(ctx), _session(ctx).route(f"/control/v2/projects/{project_id}/"),
         method="PATCH", json_body=changes,
     )
     _result(ctx, "Project updated", data)
@@ -720,7 +814,7 @@ def destinations_create(
     """Create a destination and display its signing secret exactly once."""
     project = _project(ctx)
     data = _request(
-        _session(ctx), f"/control/v2/projects/{project}/destinations/",
+        _session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/destinations/"),
         method="POST", json_body={"name": _name(name, "Destination name"), "url": _webhook_url(url)},
     )
     if not isinstance(data, dict) or not isinstance(data.get("destination"), dict):
@@ -759,7 +853,7 @@ def destinations_update(
     project = _project(ctx)
     data = _request(
         _session(ctx),
-        f"/control/v2/projects/{project}/destinations/{destination_id}/",
+        _session(ctx).route(f"/control/v2/projects/{project}/destinations/{destination_id}/"),
         method="PATCH", json_body=changes,
     )
     _result(ctx, "Destination updated", data)
@@ -769,7 +863,7 @@ def destinations_update(
 def keys_list(ctx: typer.Context) -> None:
     """List API key metadata; the server never returns the raw secret."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v2/projects/{project}/api-keys/")
+    data = _request(_session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/api-keys/"))
     items = _entries(data, "API keys")
     _print_or_table(
         ctx,
@@ -813,7 +907,7 @@ def events_list(
     if search:
         params["q"] = search
     data = _request(
-        _session(ctx), f"/control/v2/projects/{project}/events/", params=params
+        _session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/events/"), params=params
     )
     items = _entries(data, "events")
     _print_or_table(
@@ -852,7 +946,7 @@ def events_export(
         params["origin"] = origin
     if event_type:
         params["event_type"] = event_type
-    data = _request(_session(ctx), f"/control/v2/projects/{project}/events/export/", params=params)
+    data = _request(_session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/events/export/"), params=params)
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
         raise CLIError("The API did not return a JSON event export.")
     if data.get("truncated"):
@@ -865,7 +959,7 @@ def events_show(ctx: typer.Context, event_id: str = typer.Argument(...)) -> None
     """Inspect an event and its delivery attempts (redacted by the API)."""
     project = _project(ctx)
     data = _request(
-        _session(ctx), f"/control/v2/projects/{project}/events/{_uuid(event_id)}/"
+        _session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/events/{_uuid(event_id)}/")
     )
     if _session(ctx).json_output:
         _print(ctx, data)
@@ -941,16 +1035,25 @@ def events_send(
     event_type = event_type.strip()
     if not event_type or len(event_type) > 160 or any(ord(ch) < 33 or ord(ch) > 126 for ch in event_type):
         raise CLIError("Event type must contain 1–160 visible ASCII characters without spaces.")
+    session = _session(ctx)
+    payload_limit = PAYLOAD_LIMITS[session.api_version]
     payload: dict[str, Any] = {"message": "Hookstride CLI delivery test", "source": "cli"}
     if payload_file is not None:
         try:
-            if payload_file.stat().st_size > 65536:
-                raise CLIError("Payload file exceeds the 64 KB CLI limit.")
-            value = json.loads(payload_file.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError):
-            raise CLIError("Cannot read payload file as JSON.") from None
-        if not isinstance(value, dict):
-            raise CLIError("Payload file must contain a JSON object.")
+            with payload_file.open("rb") as stream:
+                raw = stream.read(payload_limit + 1)
+            if len(raw) > payload_limit:
+                raise CLIError(f"Payload file exceeds the {payload_limit // 1024} KiB API limit.")
+            value = json.loads(raw.decode("utf-8"))
+            if not isinstance(value, dict):
+                raise CLIError("Payload file must contain a JSON object.")
+            # Match HTTPX's compact UTF-8 representation and reject non-finite
+            # numeric values / invalid Unicode before making the request.
+            encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            if len(encoded) > payload_limit:
+                raise CLIError(f"JSON payload exceeds the {payload_limit // 1024} KiB API limit.")
+        except (OSError, UnicodeError, ValueError, RecursionError):
+            raise CLIError("Cannot read payload file as valid JSON.") from None
         payload = value
     if idempotency_key is not None and (
         not idempotency_key or len(idempotency_key) > 255
@@ -958,7 +1061,6 @@ def events_send(
     ):
         raise CLIError("Idempotency key must contain 1–255 visible ASCII characters without spaces.")
     submission_key = idempotency_key if idempotency_key is not None else uuid.uuid4().hex
-    session = _session(ctx)
     token = _delivery_key(session)
     retry_hint = (
         f"Retry with --idempotency-key {submission_key} and identical data."
@@ -968,13 +1070,13 @@ def events_send(
     try:
         data = _request(
             session,
-            "/api/v2/events/",
+            session.route("/api/v2/events/"),
             method="POST",
             json_body={"endpoint": destination_id, "event_type": event_type, "payload": payload},
             auth_token=token,
             submission_key=submission_key,
         )
-        if not isinstance(data, dict) or not isinstance(data.get("id"), str):
+        if not _valid_event_result(data, session.api_version):
             raise CLIError("Unexpected event creation response.")
         try:
             event_id = _uuid(data["id"])
@@ -984,7 +1086,7 @@ def events_send(
         raise CLIError(f"{exc} {retry_hint}") from None
     if not session.json_output:
         session.console.print(f"[green]✓[/green] Event accepted: {_escaped(event_id)}")
-    hold_statuses = {"held_for_credits", "expired_for_credits"}
+    hold_statuses = CREDIT_HOLD_STATUSES
 
     def output_data(*, timed_out: bool = False, poll_failed: bool = False) -> dict[str, Any]:
         result: dict[str, Any] = {"id": event_id, "status": data.get("status")}
@@ -1030,14 +1132,17 @@ def events_send(
         previous = None
         while True:
             try:
-                polled = _request(session, f"/api/v2/events/{event_id}/", auth_token=token)
-                if (
-                    not isinstance(polled, dict)
-                    or not isinstance(polled.get("status"), str)
-                    or not polled["status"]
-                    or ("id" in polled and polled["id"] != event_id)
-                ):
+                polled = _request(session, session.route(f"/api/v2/events/{event_id}/"), auth_token=token)
+                if not _valid_event_result(polled, session.api_version) or _uuid(polled["id"]) != event_id:
                     raise CLIError("Unexpected event status response.")
+                if data["status"] not in hold_statuses and polled["status"] in hold_statuses:
+                    raise CLIError("Unexpected credit hold after funded acceptance.")
+                if (
+                    data["status"] in hold_statuses and polled["status"] in hold_statuses
+                    and _hold_deadline(data.get("credit_hold_expires_at"))
+                    != _hold_deadline(polled.get("credit_hold_expires_at"))
+                ):
+                    raise CLIError("Unexpected change to the credit-hold deadline.")
             except CLIError as exc:
                 fail_wait(f"Could not check delivery status. {exc}")
             data = polled
@@ -1074,7 +1179,7 @@ def events_send(
 def billing_status(ctx: typer.Context) -> None:
     """Show the selected project's plan and Flex credit balance."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v2/projects/{project}/billing/")
+    data = _request(_session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/billing/"))
     if _session(ctx).json_output:
         _print(ctx, data)
         return
@@ -1096,7 +1201,7 @@ def billing_status(ctx: typer.Context) -> None:
 def billing_history(ctx: typer.Context) -> None:
     """View project payment history and payment statuses."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v2/projects/{project}/billing/")
+    data = _request(_session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/billing/"))
     records = data.get("records", [])
     _print_or_table(
         ctx,
@@ -1121,7 +1226,7 @@ def billing_history(ctx: typer.Context) -> None:
 def incoming_sources(ctx: typer.Context) -> None:
     """List incoming sources where the feature is available."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v2/projects/{project}/incoming/sources/")
+    data = _request(_session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/incoming/sources/"))
     items = data.get("sources", [])
     _print_or_table(
         ctx,
@@ -1145,7 +1250,7 @@ def incoming_sources(ctx: typer.Context) -> None:
 def incoming_routes(ctx: typer.Context) -> None:
     """List incoming event-routing rules for the selected project."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v2/projects/{project}/incoming/routes/")
+    data = _request(_session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/incoming/routes/"))
     routes = data.get("routes", [])
     _print_or_table(
         ctx,
@@ -1169,7 +1274,7 @@ def incoming_routes(ctx: typer.Context) -> None:
 def incoming_bindings(ctx: typer.Context) -> None:
     """List existing reference-to-destination bindings."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v2/projects/{project}/incoming/bindings/")
+    data = _request(_session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/incoming/bindings/"))
     bindings = data.get("bindings", [])
     _print_or_table(
         ctx,
@@ -1193,7 +1298,7 @@ def incoming_registration_keys(ctx: typer.Context) -> None:
     """List masked incoming registration keys (never raw credentials)."""
     project = _project(ctx)
     data = _request(
-        _session(ctx), f"/control/v2/projects/{project}/incoming/registration-keys/"
+        _session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/incoming/registration-keys/")
     )
     keys = data.get("keys", [])
     _print_or_table(
@@ -1218,7 +1323,7 @@ def incoming_registration_keys(ctx: typer.Context) -> None:
 def delivery_stats(ctx: typer.Context) -> None:
     """Show delivery success/failure totals for the selected project."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v2/projects/{project}/delivery-stats/")
+    data = _request(_session(ctx), _session(ctx).route(f"/control/v2/projects/{project}/delivery-stats/"))
     if _session(ctx).json_output:
         _print(ctx, data)
         return
@@ -1261,7 +1366,7 @@ def delivery_metrics(
     session = _session(ctx)
     project = _project(ctx)
     data = _request(
-        session, f"/control/v2/projects/{project}/delivery-metrics/",
+        session, session.route(f"/control/v2/projects/{project}/delivery-metrics/"),
         params={"days": days},
     )
     if session.json_output:
@@ -1315,7 +1420,7 @@ def _action_body(ctx: typer.Context, action: str, path: Path) -> dict[str, Any]:
 @actions_app.command("list")
 def actions_list(ctx: typer.Context) -> None:
     """List actions currently permitted for the selected project and user role."""
-    data = _request(_session(ctx), "/control/v2/support/project-actions/",
+    data = _request(_session(ctx), _session(ctx).route("/control/v2/support/project-actions/"),
                     params={"project_id": _project(ctx)})
     actions = data.get("available_actions")
     if not isinstance(actions, list):
@@ -1326,7 +1431,7 @@ def actions_list(ctx: typer.Context) -> None:
 @actions_app.command("context")
 def actions_context(ctx: typer.Context) -> None:
     """Inspect authorized IDs, current settings, usage and masked metadata for action inputs."""
-    data = _request(_session(ctx), "/control/v2/support/project-actions/",
+    data = _request(_session(ctx), _session(ctx).route("/control/v2/support/project-actions/"),
                     params={"project_id": _project(ctx)})
     _print(ctx, data)
 
@@ -1334,7 +1439,7 @@ def actions_context(ctx: typer.Context) -> None:
 @actions_app.command("workspaces")
 def actions_workspaces(ctx: typer.Context) -> None:
     """List workspaces where the user may create a project, including the first."""
-    data = _request(_session(ctx), "/control/v2/support/workspaces/")
+    data = _request(_session(ctx), _session(ctx).route("/control/v2/support/workspaces/"))
     _print_or_table(ctx, data, "Project creation workspaces", ["ID", "Name", "Role"],
                     [[w.get("id"), w.get("name"), w.get("role")] for w in data.get("workspaces", [])])
 
@@ -1344,7 +1449,7 @@ def actions_preview(ctx: typer.Context, action: str = typer.Argument(...),
                     input_file: Path = typer.Option(..., "--input-file")) -> None:
     """Read a typed JSON payload and preview an action without performing it."""
     body = _action_body(ctx, action, input_file)
-    data = _request(_session(ctx), "/control/v2/support/project-actions/preview/",
+    data = _request(_session(ctx), _session(ctx).route("/control/v2/support/project-actions/preview/"),
                     method="POST", json_body=body)
     _print_or_table(ctx, data, "Review action · no change performed", ["Field", "Value"],
                     [[key, json.dumps(value, ensure_ascii=False)] for key, value in data.get("preview", {}).items()])
@@ -1357,7 +1462,7 @@ def actions_apply(ctx: typer.Context, action: str = typer.Argument(...),
     """Preview, then explicitly confirm one permitted action using a one-use approval."""
     session = _session(ctx)
     body = _action_body(ctx, action, input_file)
-    reviewed = _request(session, "/control/v2/support/project-actions/preview/",
+    reviewed = _request(session, session.route("/control/v2/support/project-actions/preview/"),
                         method="POST", json_body=body)
     if not isinstance(reviewed.get("approval_id"), str) or not isinstance(reviewed.get("preview"), dict):
         raise CLIError("Could not retrieve a valid action preview. Try again.")
@@ -1370,7 +1475,7 @@ def actions_apply(ctx: typer.Context, action: str = typer.Argument(...),
     if not confirm and not typer.confirm("Apply this action?", default=False):
         session.console.print("Cancelled. No action performed.")
         return
-    result = _request(session, "/control/v2/support/project-actions/confirm/",
+    result = _request(session, session.route("/control/v2/support/project-actions/confirm/"),
                       method="POST", json_body={**body, "approval_id": reviewed["approval_id"]})
     if result.get("success") is not True:
         raise CLIError("The action was not confirmed as completed.")
@@ -1392,6 +1497,7 @@ def config_show(ctx: typer.Context) -> None:
     data = {
         "environment": session.environment,
         "api_url": session.origin,
+        "api_version": session.api_version,
         "project": selected,
         "token_configured": bool(
             os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").startswith("whrctl_")
@@ -1435,7 +1541,7 @@ def listen(
         if not source:
             if not sys.stdin.isatty():
                 raise CLIError("Choose an incoming source explicitly with --source UUID.")
-            data = _request(session, f"/control/v2/projects/{project}/incoming/sources/")
+            data = _request(session, session.route(f"/control/v2/projects/{project}/incoming/sources/"))
             sources = data.get("sources", [])
             _table(ctx, "Select an incoming source", ["ID", "Name", "Provider"], [
                 [item["id"], item["name"], item["provider"]]
@@ -1444,6 +1550,7 @@ def listen(
             source = typer.prompt("Source UUID")
         source = _uuid(source)
         run_listener(origin=session.origin, token=token, project_id=project,
+                     api_version=session.api_version,
                      source_id=source, target=target, ttl=ttl, resume=_uuid(resume) if resume else None,
                      report=lambda message: session.console.print(_escaped(message)))
     except ListenStopped as exc:

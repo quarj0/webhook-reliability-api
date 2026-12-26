@@ -21,7 +21,7 @@ from apps.webhooks.models import DeliveryAttempt, Event
 
 from .channels import FANOUT, active_channel, channel_defaults, send_external
 from .fanout_worker import dispatch_due, reserve_alert
-from .issues import failure_http_status, is_muted
+from .issues import failure_http_status, is_muted, outbox_issue_muted
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
 from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
 from .policy import locked_window
@@ -112,7 +112,7 @@ def _safe_message(outbox):
     alerts_url = f"{origin}/dashboard/projects/{outbox.project_id}/alerts"
     alert_action = (
         f"Ignore or snooze repeats of this issue: {alerts_url}?issue={outbox.pk}\n"
-        if outbox.issue_http_status is not None else ""
+        if outbox.http_issue_status is not None else ""
     )
     return {
         "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
@@ -188,12 +188,7 @@ def deliver_failure_alerts():
                 or outbox.recipient_email.casefold() != pref.owner.email.strip().casefold()
                 or (outbox.go_event_id and not go_terminal_alerts_enabled(outbox.project))
                 or not active_channel(outbox)
-                or (
-                    outbox.issue_http_status is not None
-                    and is_muted(
-                        outbox.project_id, outbox.event.endpoint_id, outbox.issue_http_status,
-                    )
-                )
+                or outbox_issue_muted(outbox)
             ):
                 outbox.status = FailureAlertOutbox.Status.SUPPRESSED
                 outbox.lease_id = None

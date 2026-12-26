@@ -38,6 +38,7 @@ def listener(
     poll_failures=0,
     events=None,
     stop_after=2,
+    api_version="v2",
 ):
     factory = httpx.Client
     calls, reports, options = [], [], []
@@ -47,6 +48,7 @@ def listener(
         calls.append(request)
         assert request.headers["authorization"] == "Bearer " + TOKEN
         assert request.url.host == "api.example.test"
+        assert request.url.path.startswith(f"/control/{api_version}/projects/{PROJECT}/local-sessions/")
         if request.url.path.endswith("/revoke/"):
             counts["revoke"] += 1
             return httpx.Response(200, json={"revoked": True})
@@ -92,7 +94,7 @@ def listener(
     monkeypatch.setattr(listen.time, "sleep", lambda _: None)
     return (
         dict(
-            origin="https://api.example.test",
+            origin="https://api.example.test", api_version=api_version,
             token=TOKEN,
             project_id=PROJECT,
             source_id=SOURCE,
@@ -106,8 +108,9 @@ def listener(
     )
 
 
-def test_forwarding_acknowledges_and_revokes_on_interrupt(monkeypatch):
-    args, counts, reports, options = listener(monkeypatch, stop_after=1)
+@pytest.mark.parametrize("api_version", ["v1", "v2"])
+def test_forwarding_acknowledges_and_revokes_on_interrupt(monkeypatch, api_version):
+    args, counts, reports, options = listener(monkeypatch, stop_after=1, api_version=api_version)
     listen.run_listener(**args)
     assert counts == {"poll": 2, "ack": 1, "receiver": 1, "revoke": 1}
     assert any("Forwarded" in r for r in reports)
@@ -223,22 +226,23 @@ def test_unsafe_receiver_paths_rejected(path):
 @pytest.mark.parametrize("code", [401, 403, 404, 410, 302])
 def test_auth_revocation_expiry_or_api_redirect_stops(code):
     with (
-        httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(code))) as client,
+        httpx.Client(base_url="https://api.example.test", transport=httpx.MockTransport(lambda _: httpx.Response(code))) as client,
         pytest.raises(listen.ListenStopped),
     ):
-        listen.api_call(client, "https://api.example.test/", {})
+        listen.api_call(client, f"/control/v2/projects/{PROJECT}/local-sessions/", {}, api_version="v2")
 
 
 def test_oversized_api_response_is_bounded():
     with (
         httpx.Client(
+            base_url="https://api.example.test",
             transport=httpx.MockTransport(
                 lambda _: httpx.Response(200, content=b"x" * (listen.MAX_RESPONSE_BYTES + 1))
             )
         ) as client,
         pytest.raises(listen.ListenStopped, match="safety limit"),
     ):
-        listen.api_call(client, "https://api.example.test/", {})
+        listen.api_call(client, f"/control/v2/projects/{PROJECT}/local-sessions/", {}, api_version="v2")
 
 
 def test_listen_requires_project_and_explicit_noninteractive_source(monkeypatch, tmp_path):
@@ -309,7 +313,7 @@ def test_resume_uses_existing_session_and_keeps_old_events(monkeypatch):
 
     monkeypatch.setattr(listen.httpx, "Client", client)
     listen.run_listener(
-        origin="https://api.example.test",
+        origin="https://api.example.test", api_version="v2",
         token=TOKEN,
         project_id=PROJECT,
         source_id=SOURCE,
@@ -338,7 +342,7 @@ def test_resume_expired_session_does_not_create_replacement(monkeypatch):
     )
     with pytest.raises(listen.ListenStopped, match="no longer active"):
         listen.run_listener(
-            origin="https://api.example.test",
+            origin="https://api.example.test", api_version="v2",
             token=TOKEN,
             project_id=PROJECT,
             source_id=SOURCE,
@@ -357,8 +361,23 @@ def test_listener_sanitizes_proxy_setup_failure(monkeypatch):
     monkeypatch.setattr(httpx, "Client", broken_proxy)
     with pytest.raises(listen.ListenStopped, match="Check the URL and proxy settings") as error:
         listen.run_listener(
-            origin="https://api.example.test", token=TOKEN, project_id=PROJECT, source_id=SOURCE,
+            origin="https://api.example.test", api_version="v2", token=TOKEN, project_id=PROJECT, source_id=SOURCE,
             target="http://127.0.0.1:8000/", ttl=60, report=lambda *_args: None,
         )
     assert "private details" not in str(error.value)
     assert TOKEN not in str(error.value)
+
+@pytest.mark.parametrize("path", [
+    "/control/v1/projects/11111111-1111-4111-8111-111111111111/local-sessions/",
+    "https://evil.example/control/v2/projects/11111111-1111-4111-8111-111111111111/local-sessions/",
+    "/control/v2/projects/11111111-1111-4111-8111-111111111111/local-sessions/../",
+])
+def test_local_forwarding_refuses_non_v2_route_before_network(path):
+    def handler(_request):
+        pytest.fail("Unexpected network request")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(listen.ListenStopped, match="Unsupported local forwarding API route"),
+    ):
+        listen.api_call(client, path, {}, api_version="v2")

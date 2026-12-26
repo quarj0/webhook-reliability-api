@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
+from apps.webhooks.models import Endpoint
 
 from .issues import issue_mute
 from .models import FailureAlertIssueMute, FailureAlertOutbox, FailureAlertPreference
@@ -25,19 +26,22 @@ class ProjectAlertIssueView(ControlPlaneAuthenticatedView):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.OWNER)
         return get_object_or_404(
-            FailureAlertOutbox.objects.select_related("event"),
+            FailureAlertOutbox.objects.select_related("event").filter(
+                Q(event__endpoint__project=project, issue_http_status__isnull=False) | Q(
+                    go_event_id__isnull=False, go_issue_http_status__isnull=False,
+                    go_destination_id__in=Endpoint.objects.filter(project=project).values("pk"),
+                ),
+            ),
             pk=notification_id,
             project=project,
-            event__endpoint__project=project,
-            issue_http_status__isnull=False,
         )
 
     @staticmethod
     def _key(notice):
         return {
             "project_id": notice.project_id,
-            "destination_id": notice.event.endpoint_id,
-            "http_status": notice.issue_http_status,
+            "destination_id": notice.issue_destination_id,
+            "http_status": notice.http_issue_status,
         }
 
     @staticmethod
@@ -52,9 +56,9 @@ class ProjectAlertIssueView(ControlPlaneAuthenticatedView):
             until = None
         response = Response({
             "notification_id": str(notice.pk),
-            "destination_id": str(notice.event.endpoint_id),
-            "event_id": str(notice.event_id),
-            "http_status": notice.issue_http_status,
+            "destination_id": str(notice.issue_destination_id),
+            "event_id": str(notice.event_id or notice.go_event_id),
+            "http_status": notice.http_issue_status,
             "state": state,
             "snoozed_until": until.isoformat() if until else None,
         })
@@ -95,9 +99,12 @@ class ProjectAlertIssueView(ControlPlaneAuthenticatedView):
 
             # Do not replay already reserved alerts when the issue is unmuted.
             FailureAlertOutbox.objects.filter(
+                Q(event__endpoint_id=notice.issue_destination_id,
+                  issue_http_status=notice.http_issue_status) | Q(
+                    go_destination_id=notice.issue_destination_id, go_event_id__isnull=False,
+                    go_issue_http_status=notice.http_issue_status,
+                ),
                 project_id=notice.project_id,
-                event__endpoint_id=notice.event.endpoint_id,
-                issue_http_status=notice.issue_http_status,
                 status__in=(FailureAlertOutbox.Status.PENDING, FailureAlertOutbox.Status.SENDING),
             ).update(
                 status=FailureAlertOutbox.Status.SUPPRESSED,

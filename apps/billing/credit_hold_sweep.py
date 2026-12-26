@@ -1,6 +1,7 @@
 """Pinned Go target expiry/funding and durable transfer into billing's email outbox."""
 
 import logging
+from time import monotonic
 
 import psycopg
 from django.db import transaction
@@ -12,6 +13,10 @@ from apps.webhooks.models import Account
 logger = logging.getLogger(__name__)
 BATCH = 500
 NOTICE_BATCH = 100
+# Keep the ordinary sweep and funded pass unchanged. Use spare time for
+# at most two more batches of already-logically-expired payloads.
+EXTRA_EXPIRY_BATCHES = 2
+EXTRA_EXPIRY_BUDGET_SECONDS = 20
 
 
 def _sweep_ids(target, *, expired):
@@ -136,17 +141,35 @@ def _cleanup(target):
     """, (NOTICE_BATCH,))
 
 
-def run_credit_hold_sweep(target, target_id):
+def _reconcile_batch(target, hold_ids, *, deadline=None):
     healthy = True
-    for expired in (True, False):
-        for hold_id in _sweep_ids(target, expired=expired):
-            try:
-                _process_one(target, hold_id)
-            except psycopg.Error as exc:
-                # Keep processing other tenants; a broken/stuck group never
-                # makes accepting more unfunded events look healthy.
-                logger.warning("Credit hold reconciliation failed (SQLSTATE %s)", exc.sqlstate)
-                healthy = False
+    for hold_id in hold_ids:
+        if deadline is not None and monotonic() >= deadline:
+            return healthy, False
+        try:
+            _process_one(target, hold_id)
+        except psycopg.Error as exc:
+            # Keep processing other tenants; a broken/stuck group never
+            # makes accepting more unfunded events look healthy.
+            logger.warning("Credit hold reconciliation failed (SQLSTATE %s)", exc.sqlstate)
+            healthy = False
+    return healthy, True
+
+
+def run_credit_hold_sweep(target, target_id):
+    deadline = monotonic() + EXTRA_EXPIRY_BUDGET_SECONDS
+    expired = _sweep_ids(target, expired=True)
+    expiry_healthy, _ = _reconcile_batch(target, expired)
+    funding_healthy, _ = _reconcile_batch(target, _sweep_ids(target, expired=False))
+    healthy = expiry_healthy and funding_healthy
+    for _ in range(EXTRA_EXPIRY_BATCHES):
+        if len(expired) < BATCH or not healthy or monotonic() >= deadline:
+            break
+        expired = _sweep_ids(target, expired=True)
+        batch_healthy, completed = _reconcile_batch(target, expired, deadline=deadline)
+        healthy = healthy and batch_healthy
+        if not completed:
+            break
     _transfer_notices(target, target_id)
     _cleanup(target)
     # Already accepted holds are always swept, even during a mail outage.

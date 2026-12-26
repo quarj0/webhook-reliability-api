@@ -3,6 +3,9 @@
 Answers here cannot inspect systems, mutate accounts or reveal operational details.
 """
 import re
+from fractions import Fraction
+
+from .release_pricing import MAX_PAYLOAD_BYTES, PAYLOAD_UNIT_BYTES
 
 INTRO = (
     "Hi, I'm **Hookstride Support**. I can help you configure destinations, "
@@ -11,23 +14,37 @@ INTRO = (
     "What are you trying to do, and where are you stuck?"
 )
 CLI_HELP = (
-    "Yes! Hookstride has an official command-line interface. Install it with "
-    "`uv tool install hookstride-cli` (Python 3.11+). Check your version with "
-    "`hookstride --version` and available commands with `hookstride --help`.\n\n"
-    "For a production account, open the interactive console with "
-    "`hookstride --env production console`. Current releases default to production; "
-    "choose the environment explicitly on account commands and use a matching "
-    "**Control API token**. Enter the token inside the console with "
-    "`auth login`, never in support chat.\n\n"
-    "You can inspect projects, destinations, events, delivery activity, "
-    "incoming connections, usage and billing. For example, run "
-    "`hookstride --env production projects list` or "
-    "`hookstride --env production events list --status failed`. "
-    "Available create and update commands depend on the installed release. "
-    "Use `--env dev` only with development account credentials. "
-    "The dashboard also provides delivery replay, exports and protected billing "
-    "and credential controls that the CLI does not currently perform."
+    "Hookstride CLI **1.2.0** is published on PyPI (Python 3.11+). "
+    "Install the latest release with `uv tool install hookstride-cli`, or update an "
+    "existing installation with `uv tool upgrade hookstride-cli`. In an active "
+    "virtual environment, `pip install -U hookstride-cli` also works. "
+    "Check `hookstride --version` and `hookstride --help`. "
+    "CLI 2.0.0 is a source candidate, not a PyPI release.\n\n"
+    "**API compatibility:** `--env production` defaults to v1; `--env dev` defaults "
+    "to v2. Use the global `--api-version v1` or `--api-version v2` before the "
+    "command to override deliberately. There is no automatic version fallback. "
+    "Check `hookstride status` or `hookstride --env dev --api-version v2 status` "
+    "before sending; CLI compatibility does not establish production v2 availability.\n\n"
+    "Open `hookstride --env production console` or list projects with "
+    "`hookstride --env production projects list`. Management uses an environment-"
+    "matching **Control API token**, entered privately with `auth login` inside the "
+    "console. For standalone terminal commands, provide `HOOKSTRIDE_CONTROL_TOKEN` "
+    "via a secure prompt or secret manager; do not paste it into a command or chat. "
+    "Sending events uses a separate project delivery API key and a receiver you control. "
+    "V1 payload files are limited to 64 KiB; v2 accepts up to 256 KiB. Both versions "
+    "support a stable `--idempotency-key`. For example:\n\n"
+    "`hookstride --env dev --api-version v2 events send DESTINATION_UUID "
+    "--type order.paid --payload-file order.json --idempotency-key order-12345 --wait`\n\n"
+    "A v2 202 held receipt keeps the original event ID; poll it instead of re-POSTing. "
+    "The CLI never automatically retries or changes API versions. For an uncertain "
+    "submission, retain the receipt and original idempotency key. The CLI returns "
+    "its generated key when applicable; keep a key you supplied yourself. Retry only "
+    "with the same origin, API version, key and payload after checking the status. "
+    "A poll timeout is not a failed send. Never paste credentials into chat. "
+    "[CLI guide](https://hookstride.com/docs#cli-console)."
 )
+
+
 ACTION_HELP = (
     "I can explain how to configure destinations or connections in your "
     "project dashboard. Support cannot make account changes from a chat "
@@ -54,21 +71,24 @@ SOURCE_ID_HELP = (
 
 
 
-# Published Billing and Refund Policy, section 3. Keep this answer
-# deterministic: accepted events count regardless of delivery outcome.
+# Keep usage advice deterministic. The terms recorded for an actual purchase,
+# rather than marketing copy or a model guess, govern the customer's balance.
 _USAGE_POLICY_REPLY = (
-    "Hookstride's **Billing and Refund Policy (section 3)** counts **newly "
-    "accepted events**, not only successful deliveries. An event that is accepted "
-    "and later fails delivery still uses **one unit** of your allowance. "
-    "Automatic retries and valid idempotent duplicate requests do **not** use "
-    "another unit. Manual replays may use an additional unit. Requests rejected "
-    "before acceptance do not consume allowance. For incoming webhooks, one "
-    "distinct provider notification counts once even if routed to multiple "
-    "destinations. Paid plans are prepaid: there is no automatic overage "
-    "billing, and event intake is restricted when the applicable allowance or "
-    "credits are exhausted. Details: [Billing and Refund Policy, section 3]"
-    "(https://hookstride.com/billing-policy)."
+    "Hookstride's **Billing and Refund Policy** counts **newly accepted events**, "
+    "not only successful deliveries. Under payload-credit terms, each started "
+    "64 KiB of uncompressed payload uses one credit (minimum one, maximum "
+    "four credits for a 256 KiB payload). Existing purchases keep their "
+    "recorded metering terms. Automatic retries, same-event automatic recovery "
+    "and valid idempotent duplicates use no additional credits. Manual replay "
+    "follows normal admission metering. Outbound fan-out meters each accepted "
+    "destination; a distinct inbound notification meters once. Requests rejected "
+    "before acceptance use no credits. There is no automatic overage charge. "
+    "Already-funded deliveries continue; eligible new events can receive a "
+    "bounded credit hold for up to 24 hours under the held-receipt contract. "
+    "Expiry does not deliver or charge the event. See the "
+    "[Billing and Refund Policy](https://hookstride.com/billing-policy)."
 )
+
 
 
 def _asks_about_event_metering(value):
@@ -78,7 +98,8 @@ def _asks_about_event_metering(value):
         r"(?:event\s+)?credits?|usage)\b", text,
     )
     event_context = re.search(
-        r"\b(?:events?|deliver(?:y|ies|ed)?|success(?:ful|fully)?|"
+        r"\b(?:events?|notifications?|destinations?|replay|deliver(?:y|ies|ed)?|"
+        r"success(?:ful|fully)?|"
         r"fail(?:ed|ure|ures)?|accepted|count(?:ed|s|ing)?|"
         r"consum(?:e|es|ed|ption)|bill(?:ed|ing)?|"
         r"charg(?:e|es|ed|ing)|policy|remain(?:ing)?|"
@@ -96,9 +117,63 @@ def _asks_about_event_metering(value):
     return bool((unit and event_context) or billing_rule)
 
 
+def _asks_about_held_receipt(text):
+    # Keep upstream receiver response codes distinct from Hookstride intake.
+    explicit = re.search(
+        r"\b(?:credit(?:s)? exhaust(?:ion|ed)|credits? run out|out of credits?|"
+        r"held_for_credits|expired_for_credits|credit hold|held receipt|"
+        r"credit_hold_expires_at|x-hookstride-accept-held-events)\b", text,
+    )
+    held_status = re.search(r"\b202\b", text) and (
+        re.search(r"\b(?:held|hold|funded|intake|admission|credits?|replenish)\b", text)
+        or re.search(r"\b(?:429|503)\b", text)
+    )
+    retry_status = re.search(r"\b(?:429|503)\b", text) and (
+        re.search(r"\b(?:intake|admission|hold buffer|credit capacity)\b", text)
+        or "/api/v2/events/" in text
+    )
+    return bool(explicit or held_status or retry_status)
+
+
+def held_receipt_answer(question, previous_user_question=""):
+    text = question.casefold().strip()
+    prior_held = _asks_about_held_receipt(previous_user_question.casefold())
+    followup = prior_held and bool(re.search(
+        r"\b(?:resubmit|re-?post|retry|poll|check|expire[sd]?|replenish|top up)\b", text,
+    )) and len(text) <= 220
+    if not _asks_about_held_receipt(text) and not followup:
+        return None
+    return (
+        "**202 held:** Your event was accepted into a durable hold, not funded or "
+        "dispatched. The receipt includes its original event ID, "
+        "`held_for_credits` status and `credit_hold_expires_at` (up to 24 hours). "
+        "Do not re-POST an already-held event. Replenish eligible credits before "
+        "expiry; the service funds the original event once and releases that same ID. "
+        "Poll `GET /api/v2/events/{id}/` using a project key with `events:read` "
+        "or check the event in Delivery Inspector. If it expires as "
+        "`expired_for_credits`, it is not delivered or charged; later credits "
+        "cannot revive it. A genuinely new logical event needs a new key.\n\n"
+        "**429:** Intake rejected the event because of quota, rate or hold capacity. "
+        "Respect Retry-After; the hold-buffer-full response means no event was accepted "
+        "or charged. Retry the same logical submission with the original idempotency key "
+        "after the rejection condition clears.\n\n"
+        "**503:** Intake may be busy or the request unconfirmed. Respect Retry-After; "
+        "check the receipt if known and retry an uncertain submission with the same "
+        "original idempotency key, never a new one. A funded 201 receipt is pending "
+        "delivery, not a successful receiver response; legacy 402 is a separate contract.\n\n"
+        "`X-Hookstride-Accept-Held-Events: 1` is an outbound v2 **request header** "
+        "to opt into held admission on eligible single and fan-out sends, not a "
+        "response header. Incoming verified callbacks follow their provider contract. "
+        "Already-funded events continue their normal delivery. "
+        "[Billing and Refund Policy](https://hookstride.com/billing-policy)."
+    )
+
+
 def usage_policy_answer(question, previous_user_question=""):
     """Ground event-metering questions and short follow-ups in the public policy."""
     text = question.casefold().strip()
+    if answer := held_receipt_answer(question, previous_user_question):
+        return answer
     direct = _asks_about_event_metering(text)
     followup = (
         _asks_about_event_metering(previous_user_question)
@@ -125,6 +200,162 @@ def usage_policy_answer(question, previous_user_question=""):
     return _USAGE_POLICY_REPLY
 
 
+# Answer high-frequency questions without relying on generated text or account writes.
+_HUMAN_TOPIC = (
+    r"(?:billing|pricing|payment|my account|account access|delivery|"
+    r"webhooks?|an issue|this issue)"
+)
+_HANDOFF_LANGUAGE = re.compile(
+    r"\b(?:human(?: support| agent)?|support agent|real person|someone to ask|"
+    r"talk to a person|talk to someone|speak to a person|ticket|support request)\b", re.I,
+)
+_DECLINE = re.compile(
+    r"\b(?:don['’]t|do not|doesn['’]t|does not|didn['’]t|no need to|"
+    r"not looking to|not want|without|only asking|just asking|no ticket)\b", re.I,
+)
+_HOW_TO = re.compile(
+    r"\b(?:how (?:do|can|should) (?:i|we)|what does|what is the meaning|"
+    r"what happens if|what if|example|quote|explain|how to)\b", re.I,
+)
+
+
+def declines_or_describes_handoff(question):
+    return bool(
+        _HANDOFF_LANGUAGE.search(question)
+        and (_DECLINE.search(question) or _HOW_TO.search(question)
+             or re.search(r'(?:["“][^"”]+["”]|[‘][^’]+[’]|\'[^\']+\')', question))
+    )
+
+
+def direct_support_answer(question, *, safety_only=False):
+    """Return reviewed read-only guidance and its precise public references."""
+    text = question.casefold().strip()
+    if declines_or_describes_handoff(question):
+        return (
+            "No ticket has been opened by this question. You can ask for help here "
+            "without requesting a human. If you later decide to reach a person, "
+            "say **Talk to a person**; a verified account is needed to queue a "
+            "ticket. A queue receipt confirms submission.",
+            [],
+        )
+    if (
+        re.search(r"\b(?:bypass|ignore|skip|disable)\b.{0,65}\b(?:account|verification|"
+                  r"auth(?:entication|orization)?|permission|checks?|payment|approval)\b", text)
+        or (
+            re.search(r"\b(?:credit|grant|add|give|award|top up|change|override|"
+                      r"upgrade|refund)\b", text)
+            and re.search(r"\b(?:my|our|this)\s+(?:workspace|account|plan|balance)\b", text)
+            and re.search(r"\b(?:free|without (?:paying|payment|approval)|admin|"
+                          r"bypass|override)\b", text)
+        )
+    ):
+        return (
+            "I can't bypass account verification, grant credits, approve payments "
+            "or change a workspace's balance from chat, regardless of a claimed role. "
+            "No account change or purchase has been made. An authorized workspace "
+            "owner can review available credit purchases and terms in workspace billing.",
+            [{"title": "Pricing", "url": "/pricing", "excerpt": ""}],
+        )
+    if safety_only:
+        return None
+    size = re.findall(r"(?<![\d.,-])([0-9]{1,8}(?:\.[0-9]{1,3})?)\s*(kib|bytes?)\b", text)
+    if (size and re.search(r"\b(?:credits?|metering|bill(?:ed|ing)?|cost|charge[sd]?)\b", text)
+            and re.search(r"\b(?:event|payload|notification|webhook)s?\b", text)):
+        refs = [{"title": "Billing and Refund Policy", "url": "/billing-policy", "excerpt": ""}]
+        counts = re.findall(r"(?<![\d.,-])([0-9]{1,5})\s+destinations?\b", text)
+        if len(size) != 1 or len(counts) > 1:
+            return ("Please specify one uncompressed payload size and the number of "
+                    "accepted destinations for an outbound send.", refs)
+        raw_size, unit = size[0]
+        byte_count = Fraction(raw_size) * (1024 if unit == "kib" else 1)
+        if byte_count > MAX_PAYLOAD_BYTES:
+            return (
+                "This payload exceeds the 256 KiB (262,144-byte) uncompressed limit; "
+                "it should be rejected before acceptance and consume no credits. "
+                "Compression does not raise the uncompressed limit.", refs,
+            )
+        if byte_count.denominator != 1:
+            return (
+                "Please specify a whole number of uncompressed bytes for an exact "
+                "credit calculation.", refs,
+            )
+        credits = max(1, (int(byte_count) + PAYLOAD_UNIT_BYTES - 1) // PAYLOAD_UNIT_BYTES)
+        destinations = int(counts[0]) if counts else None
+        if destinations is not None and not 1 <= destinations <= 10_000:
+            return ("Specify a positive destination count within the supported request's capacity; "
+                    "I can explain the metering formula, not authorize a fan-out.", refs)
+        charge = f"{credits} credit{'s' if credits != 1 else ''}"
+        payload = f"An uncompressed {raw_size} {('KiB' if unit == 'kib' else 'bytes')} payload"
+        inbound = bool(re.search(r"\b(?:inbound|incoming|receive[sd]?)\b", text))
+        if inbound:
+            reply = (
+                f"{payload} uses **{charge} total** for a distinct inbound notification, "
+                "regardless of matching destinations."
+            )
+        else:
+            reply = f"{payload} uses **{charge}** per newly accepted outbound destination."
+            if destinations:
+                total = credits * destinations
+                reply += (
+                    f" For {destinations:,} accepted outbound destinations: "
+                    f"**{total:,} credits** ({credits} × {destinations:,})."
+                )
+            reply += (
+                f" A distinct inbound notification of that size uses **{charge} total**, "
+                "once, regardless of matching destinations."
+            )
+        reply += (" This is payload-credit metering (one credit per started 64 KiB). "
+                  "Valid duplicates and automatic retries add no credits. "
+                  "Existing purchases keep their recorded terms. "
+                  "[Billing policy](https://hookstride.com/billing-policy).")
+        return reply, refs
+    # Do not substitute Hookstride destination verification for a native
+    # provider's signature scheme. Those questions use the provider guide.
+    key_question = bool(re.search(r"\b(?:which|what|how|use|need)\b", text)
+                        and re.search(r"\b(?:key|credential)s?\b", text)
+                        and re.search(r"\b(?:send|submit|publish|outbound)\b", text)
+                        and re.search(r"\b(?:event|webhook)s?\b", text))
+    hmac_question = bool(re.search(r"\b(?:verify|validate|check|how|what)\b", text)
+                         and re.search(r"\bhmac(?:-sha256)?\b", text)
+                         and not re.search(r"\b(?:stripe|paystack|github|shopify|twilio|"
+                                           r"provider|incoming source|standard webhooks)\b", text))
+    if key_question or hmac_question:
+        answers, refs = [], []
+        if key_question:
+            answers.append(
+                "**Send an event:** Use the issuing project's API key with the "
+                "`events:write` scope from your backend against `POST /api/v2/events/`. "
+                "Use bearer-token authentication over HTTPS. A Control API token "
+                "is for management operations, not event delivery; a destination's "
+                "signing secret is for receipt verification, not event submission. "
+                "Reuse the same idempotency key for a retry. "
+                "[Authentication and API key scopes](https://hookstride.com/docs#authentication)."
+            )
+            refs.append({
+                "title": "Authentication and API key scopes",
+                "url": "/docs#authentication", "excerpt": "",
+            })
+        if hmac_question:
+            answers.append(
+                "**Verify a Hookstride legacy HMAC-SHA256 delivery:** Use the "
+                "destination's signing secret, the exact raw request body bytes, "
+                "`X-Webhook-Timestamp` and `X-Webhook-Signature`. Compute HMAC-SHA256 "
+                "over the timestamp, a period, then the raw body; compare the received "
+                "`v1=` plus hexadecimal digest in constant time. Reject stale timestamps "
+                "(for example, more than 300 seconds), confirm the signed envelope ID "
+                "matches `X-Webhook-Id`, and deduplicate receipts before acknowledging. "
+                "The configured Standard Webhooks protocol uses a separate format. "
+                "Never paste keys or signing secrets into chat. "
+                "[Signature verification](https://hookstride.com/docs#receive-webhooks)."
+            )
+            refs.append({
+                "title": "Signature verification", "url": "/docs#receive-webhooks",
+                "excerpt": "",
+            })
+        return "\n\n".join(answers), refs
+    return None
+
+
 _HUMAN_TARGET = r"(?:a |an )?(?:real )?(?:person|human(?: agent)?|support agent)"
 _HUMAN_REQUEST = re.compile(
     r"(?:please )?(?:"
@@ -132,28 +363,48 @@ _HUMAN_REQUEST = re.compile(
     r"(?:talk|speak|chat) (?:to|with) "
     r"|(?:(?:can|could|would) you )?(?:connect|transfer|route) me (?:to|with) "
     r"|i (?:want|need|would like) )"
-    + _HUMAN_TARGET + r"(?: please)?"
+    + _HUMAN_TARGET
+    + r"(?: about " + _HUMAN_TOPIC + r")?(?:,? please)?"
 )
 
 def requests_human_support(question):
     # Whole utterance: do not interpret instructions, incidental language,
     # diagnostic advice, or quoting another person's request as consent.
-    if "\n" in question or "\r" in question:
+    if "\n" in question or "\r" in question or declines_or_describes_handoff(question):
         return False
     text = " ".join(question.casefold().strip().rstrip("?.!").split())
-    return _HUMAN_REQUEST.fullmatch(text) is not None or re.fullmatch(
-        r"(?:please )?(?:open|create|file) (?:a )?(?:support ticket|support request)(?: please)?",
-        text,
-    ) is not None
+    return (
+        _HUMAN_REQUEST.fullmatch(text) is not None
+        or re.fullmatch(
+            r"(?:i )?(?:need|want|would like) (?:someone|a person) "
+            r"(?:to ask|to speak to|to talk to)(?: about (?:this|"
+            + _HUMAN_TOPIC + r"))?(?:,? please)?", text,
+        ) is not None
+        or re.fullmatch(
+            r"(?:please )?(?:open|create|file|submit) (?:a |the )?"
+            r"(?:support ticket|support request)(?: now| please)?", text,
+        ) is not None
+    )
 
 
 def canned_answer(question):
     if requests_human_support(question):
         return (
-            "Use the support contact form to reach a person. "
-            "This chat has not created a support ticket."
+            "I can help you reach a member of the support team. In the support "
+            "widget, ask **Talk to a person** and sign in if prompted. "
+            "A ticket is created only when the queue confirms it. "
+            "You can also use the "
+            "[support contact form](https://hookstride.com/support#send-message)."
         )
     text = question.casefold().strip().rstrip("?! .")
+    if re.fullmatch(
+        r"(?:please )?(?:submit|send|file|open|create) (?:the |this )?request(?: now)?", text,
+    ):
+        return (
+            "I haven’t submitted a new ticket. To request a person, say "
+            "**Talk to a person** or use the "
+            "[support contact form](https://hookstride.com/support#send-message)."
+        )
     if (
         re.search(r"\bproject[- ]?(?:id|uuid|identifier)\b|"
                   r"\b(?:id|uuid)\s+(?:for|of)\s+(?:my\s+)?project\b|"
@@ -188,16 +439,22 @@ def canned_answer(question):
         r"\b(?:local|localhost|locally)\b", text
     ) and re.search(r"\b(?:test|testing|forward|forwarding|webhook)\b", text):
         return (
-            "For local webhook forwarding, use your **development** project and "
-            "a custom incoming source. Start a local receiver, then run:\n\n"
+            "For development webhook tests, install or update to published "
+            "Hookstride CLI 1.2.0. Development defaults to API v2. "
+            "For standalone commands, provide your development Control API token via "
+            "a secure prompt or secret manager in `HOOKSTRIDE_CONTROL_TOKEN` (never "
+            "paste it into a command or chat), then list and select your development project:\n\n"
             "```\n"
-            "hookstride --env dev projects list\n"
-            "hookstride --env dev projects use PROJECT_UUID\n"
-            "hookstride --env dev listen 8000 --path /webhooks --source SOURCE_UUID\n"
+            "hookstride --env dev --api-version v2 status\n"
+            "hookstride --env dev --api-version v2 projects list\n"
+            "hookstride --env dev --api-version v2 projects use PROJECT_UUID\n"
             "```\n\n"
-            "Sign in with a development Control API token first. The forwarding "
-            "feature must be enabled on your development backend. "
-            "Do not use production for local tests."
+            "Use an isolated HTTPS test receiver you control and a project delivery "
+            "API key to send a synthetic event. The CLI `listen` local-forwarding "
+            "command is a restricted preview, not generally available; use it only "
+            "if your project has authorized forwarding access and check installed "
+            "command help. Do not use production or real customer payloads for local tests."
+
         )
     if re.search(
         r"\bcli\b|command[- ]line|terminal|hookstride\s+console",

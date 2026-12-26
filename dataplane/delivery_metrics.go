@@ -105,9 +105,14 @@ func (a api) deliveryMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	days, _ := strconv.Atoi(rawDays)
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), deliveryMetricsLoadTimeout)
 	defer cancel()
 	snapshot, err := a.metrics.deliveryMetrics(ctx, digest, days)
+	if errors.Is(err, errMetricsBusy) {
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "SERVICE_BUSY", "detail": "delivery metrics are temporarily busy"})
+		return
+	}
 	if err != nil {
 		writeStoreError(w, err)
 		return

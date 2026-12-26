@@ -19,7 +19,11 @@ from apps.alerts.credits import PLAN_CODE, credit_offer, credit_snapshot
 from apps.alerts.entitlements import paid_alert_plan
 from apps.alerts.models import NotificationCreditPack
 from apps.billing.go_escrow_balances import outstanding_flex_credits
-from apps.billing.plan_policy import FEATURE_PLANS, active_project_limits
+from apps.billing.plan_policy import (
+    FEATURE_PLANS,
+    UNLIMITED_CONNECTION_RESOURCES,
+    active_project_limits,
+)
 from apps.billing.purchase_terms import (
     FLEX_MAX_BUNDLES_PER_CHECKOUT,
     flex_bundle_limit,
@@ -203,6 +207,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 **({"staging_catalog_preview": preview} if preview is not None else {}),
                 "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
                 "resource_limits": _resource_limits_catalog(),
+                "resource_limits_unlimited": sorted(UNLIMITED_CONNECTION_RESOURCES),
                 "plan_feature_catalog": {
                     plan: {
                         **{

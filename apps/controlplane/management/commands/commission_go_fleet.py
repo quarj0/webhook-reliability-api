@@ -18,6 +18,24 @@ from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
 from apps.events.django_admission import AdmissionFreezeConflict
 from apps.webhooks.models import Account, Project
 
+WORKSPACE_BATCH_SIZE = 100
+
+
+def active_workspace_ids():
+    """Enumerate bounded pages; no named cursor across workspace transactions."""
+    eligible = Account.objects.filter(
+        is_active=True, projects__is_active=True,
+        projects__environment=Project.Environment.PRODUCTION,
+    ).order_by("pk").values_list("pk", flat=True).distinct()
+    after = None
+    while True:
+        page = eligible if after is None else eligible.filter(pk__gt=after)
+        workspaces = list(page[:WORKSPACE_BATCH_SIZE])
+        if not workspaces:
+            return
+        yield from workspaces
+        after = workspaces[-1]
+
 
 class Command(BaseCommand):
     help = "Commission and refresh eligible Go workspaces using the prepared authority contract."
@@ -159,11 +177,7 @@ class Command(BaseCommand):
             if options["check"]:
                 self.stdout.write("Fleet target identity, roles and database guards verified.")
                 return
-            ids = Account.objects.filter(
-                is_active=True, projects__is_active=True,
-                projects__environment=Project.Environment.PRODUCTION,
-            ).order_by("pk").values_list("pk", flat=True).distinct()
-            for workspace in ids.iterator(chunk_size=100):
+            for workspace in active_workspace_ids():
                 try:
                     state = commission_workspace(
                         target, workspace_id=workspace,

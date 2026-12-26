@@ -24,6 +24,7 @@ from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, sse, status_for_project
 from apps.support.assisted_actions import diagnostic_hint
 from apps.support.conversation_assistance import verified_identifier_reply, verified_reply
+from apps.support.intents import canned_answer
 from apps.support.knowledge import retrieve
 from apps.support.mail import support_mail_payload
 from apps.support.models import (
@@ -914,17 +915,42 @@ class SupportAPITests(TestCase):
         self.assertIn("Copy ID", sources[0]["excerpt"])
         self.assertIn("There is no separate source-detail page", sources[0]["excerpt"])
 
+    def _cli_stream_text(self, response):
+        # As the widget does, reconstruct answer text from SSE delta frames.
+        # Commands can span transport chunk boundaries.
+        wire = b"".join(response.streaming_content).decode()
+        self.assertIn("event: done", wire)
+        return "".join(
+            json.loads(frame.splitlines()[1].removeprefix("data: "))["text"]
+            for frame in wire.split("\n\n")
+            if frame.startswith("event: delta\n")
+        )
+
     @patch("apps.support.api.stream_answer")
     def test_cli_is_known_and_command_examples_are_safe(self, model):
-        for question in ("Do you have a CLI I can use?", "How do I install Hookstride CLI?"):
+        for question in (
+            "Do you have a CLI I can use?", "How do I install Hookstride CLI?",
+            "What CLI version is published and can I use v2 on development?",
+        ):
             with self.subTest(question=question):
                 response = self.client.post(
                     "/control/v1/support/ai/",
                     {"message": question}, content_type="application/json",
                 )
                 self.assertEqual(response.status_code, 200)
-                body = b"".join(response.streaming_content).decode()
+                body = self._cli_stream_text(response)
                 self.assertIn("uv tool install hookstride-cli", body)
+                self.assertIn("uv tool upgrade hookstride-cli", body)
+                self.assertIn("1.2.0", body)
+                self.assertNotIn("hookstride-cli==", body)
+                self.assertIn("not a PyPI release", body)
+                self.assertIn("defaults to v1", body)
+                self.assertIn("defaults to v2", body)
+                self.assertIn("--api-version v2", body)
+                self.assertIn("256 KiB", body)
+                self.assertIn("--idempotency-key", body)
+                self.assertIn("no automatic version fallback", body)
+                self.assertNotIn("hookstride-cli>=2.0.0", body)
                 self.assertIn("hookstride --env production console", body)
                 self.assertIn("--env production", body)
                 self.assertIn("Control API token", body)
@@ -933,6 +959,39 @@ class SupportAPITests(TestCase):
             item["title"] == "Command-line interface (CLI)"
             for item in retrieve("How can I use the Hookstride CLI?")
         ))
+        model.assert_not_called()
+
+    def test_cli_development_forwarding_requires_authorized_preview(self):
+        guidance = canned_answer("How do I test webhooks locally?")
+        self.assertIn("published Hookstride CLI 1.2.0", guidance)
+        self.assertIn("Development defaults to API v2", guidance)
+        self.assertIn("restricted preview, not generally available", guidance)
+        self.assertIn("HOOKSTRIDE_CONTROL_TOKEN", guidance)
+        self.assertIn("hookstride --env dev --api-version v2 projects list", guidance)
+        self.assertNotIn("uv run --locked --project cli", guidance)
+        self.assertNotIn("hookstride-cli>=2.0.0", guidance)
+
+    @patch("apps.support.api.stream_answer")
+    def test_cli_published_version_and_dual_api_compatibility_on_v2_support(self, model):
+        response = self.client.post(
+            "/control/v2/support/ai/",
+            {"message": "Which CLI version can I install for the event API v2?"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        wire = self._cli_stream_text(response)
+        self.assertIn("1.2.0", wire)
+        self.assertIn("uv tool install hookstride-cli", wire)
+        self.assertNotIn("hookstride-cli==", wire)
+        self.assertIn("defaults to v1", wire)
+        self.assertIn("defaults to v2", wire)
+        self.assertIn("--api-version v2", wire)
+        self.assertIn("64 KiB", wire)
+        self.assertIn("256 KiB", wire)
+        self.assertIn("generated key", wire)
+        self.assertIn("key you supplied yourself", wire)
+        self.assertIn("poll it instead of re-POSTing", wire)
+        self.assertIn("does not establish production v2 availability", wire)
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
@@ -950,8 +1009,19 @@ class SupportAPITests(TestCase):
                     content_type="application/json",
                 )
                 self.assertEqual(response.status_code, 200)
-                body = b"".join(response.streaming_content).decode()
+                body = self._cli_stream_text(response)
                 self.assertIn("uv tool install hookstride-cli", body)
+                self.assertIn("uv tool upgrade hookstride-cli", body)
+                self.assertIn("1.2.0", body)
+                self.assertNotIn("hookstride-cli==", body)
+                self.assertIn("not a PyPI release", body)
+                self.assertIn("defaults to v1", body)
+                self.assertIn("defaults to v2", body)
+                self.assertIn("--api-version v2", body)
+                self.assertIn("256 KiB", body)
+                self.assertIn("--idempotency-key", body)
+                self.assertIn("no automatic version fallback", body)
+                self.assertNotIn("hookstride-cli>=2.0.0", body)
                 self.assertIn("hookstride --env production console", body)
                 self.assertIn("Control API token", body)
                 self.assertNotIn("unverified", body.lower())
@@ -1107,9 +1177,10 @@ class SupportAPITests(TestCase):
         body = b"".join(response.streaming_content).decode()
         self.assertIn("API keys", body)
         self.assertIn("event: done", body)
-        self.assertTrue(model.called)
-        references = model.call_args.kwargs["references"]
-        self.assertIn("Project API keys", {item["title"] for item in references})
+        model.assert_not_called()
+        self.assertIn("one-time modal", body)
+        self.assertIn("/docs#authentication", body)
+        self.assertNotIn("event: action", body)
         self.assertFalse(ControlToken.objects.filter(user=self.user).count() > 1)
 
     @patch("apps.support.api.stream_answer")
@@ -1284,7 +1355,7 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         output = b"".join(response.streaming_content).decode()
         self.assertIn('"kind": "ticket"', output)
-        self.assertIn("contact a person", output.lower())
+        self.assertIn("talk to a person", output.lower())
         self.assertEqual(SupportTicket.objects.count(), 0)
         model.assert_not_called()
 
@@ -1349,14 +1420,20 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     @override_settings(SUPPORT_AI_API_KEY="")
-    def test_unconfigured_ai_does_not_create_orphan_chat(self):
+    @patch("apps.support.api.stream_answer")
+    def test_unconfigured_ai_returns_verified_fallback_without_orphan_chat(self, model):
         response = self.client.post(
             "/control/v1/support/ai/",
             {"message": "How do I configure a destination?"},
             content_type="application/json",
         )
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(SupportConversation.objects.count(), 0)
+        self.assertEqual(response.status_code, 200)
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("event: done", body)
+        self.assertIn("destination", body.lower())
+        self.assertEqual(SupportConversation.objects.count(), 1)
+        self.assertEqual(SupportConversation.objects.get().messages.count(), 2)
+        model.assert_not_called()
 
     def test_rejects_keys_before_model_call(self):
         response = self.client.post(
@@ -1445,12 +1522,13 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         payload = b"".join(response.streaming_content).decode()
-        self.assertIn(PRIVATE_REPLY, payload)
+        self.assertIn("receiver availability", payload)
+        self.assertNotIn(PRIVATE_REPLY, payload)
         self.assertNotIn("greSQL", payload)
         self.assertNotIn("DATABASE_URL", payload)
         self.assertNotIn("localhost", payload)
         stored = SupportConversation.objects.first().messages.filter(role="assistant").first()
-        self.assertEqual(stored.content, PRIVATE_REPLY)
+        self.assertIn("receiver availability", stored.content)
 
     @patch("apps.support.api.stream_answer")
     def test_repo_url_is_never_exposed_from_model(self, model):
@@ -1459,12 +1537,15 @@ class SupportAPITests(TestCase):
         ])
         response = self.client.post(
             "/control/v1/support/ai/",
-            {"message": "How do I set up incoming webhooks?"},
+            {"message": "How do I configure webhook signature verification for Paystack?"},
             content_type="application/json",
         )
         emitted = b"".join(response.streaming_content).decode()
         self.assertNotIn("github.com", emitted.lower())
-        self.assertIn(PRIVATE_REPLY, emitted)
+        self.assertIn("documented", emitted)
+        self.assertIn("appropriate secret", emitted)
+        self.assertNotIn(PRIVATE_REPLY, emitted)
+        model.assert_called_once()
 
     def test_existing_unsafe_conversation_is_sanitized_on_read(self):
         from apps.support.models import SupportMessage
@@ -1539,6 +1620,52 @@ class SupportAPITests(TestCase):
                     content_type="application/json",
                 )
                 self.assertEqual(response.status_code, 400)
+
+    @patch("apps.support.api.stream_answer")
+    def test_new_hookstride_grant_families_never_persist_or_reach_model(self, model):
+        from urllib.parse import quote
+
+        samples = [
+            "whpor_" + "a" * 42 + "-",
+            "whmtls_" + "a1" * 32,
+            "whprobe_" + "b2" * 32,
+            "whtest_" + "c3" * 32,
+            "whrr_" + "d4" * 32,
+            "whrr_" + "e5" * 8 + "_" + "a" * 42 + "-",
+            "whrsam_" + "a6" * 8 + "_" + "b" * 42 + "-",
+            "whpc_" + "d7" * 32,
+            "whdr_" + "e8" * 32,
+        ]
+        path = "/control/v2/support/ai/"
+        for credential in samples:
+            # Also simulate previously persisted URL-encoded historical text.
+            encoded = "%25" + quote(f"{ord(credential[0]):02X}") + credential[1:]
+            for value in (credential, encoded):
+                with self.subTest(family=credential.split("_")[0]):
+                    response = self.client.post(
+                        path, {"message": f"Please troubleshoot {value}"},
+                        content_type="application/json", **self.auth(),
+                    )
+                    self.assertEqual(response.status_code, 400)
+        model.assert_not_called()
+        self.assertFalse(SupportMessage.objects.exists())
+        self.assertFalse(SupportConversation.objects.exists())
+
+        conversation = SupportConversation.objects.create(user=self.user)
+        for credential in samples:
+            SupportMessage.objects.create(
+                conversation=conversation, role=SupportMessage.Role.USER,
+                content=f"Please troubleshoot {credential}",
+            )
+        response = self.client.get(
+            path, {"conversation": conversation_token(conversation)}, **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response["Cache-Control"])
+        body = response.content.decode()
+        self.assertIn("[Redacted: credential material]", body)
+        for credential in samples:
+            self.assertNotIn(credential, body)
 
     def test_quoted_credential_assignments_never_persist_in_support(self):
         samples = (

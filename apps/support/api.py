@@ -29,7 +29,7 @@ from apps.security.passwordless import digest
 from apps.webhooks.log_redaction import CREDENTIAL_PATTERN
 from apps.webhooks.models import DeliveryAttempt, Event
 
-from .ai import stream_answer
+from .ai import provider_failure_category, stream_answer
 from .conversation_assistance import (
     conversation_project_scope,
     is_summary_request,
@@ -42,17 +42,32 @@ from .conversation_assistance import (
     verified_reply,
 )
 from .diagnostics import (
+    DIAGNOSTICS_EVENT_ID_REPLY,
     DIAGNOSTICS_UNAVAILABLE_REPLY,
     classify_delivery_attempt,
     diagnostic_intent_text,
     diagnostic_summary,
     infer_diagnostic_project,
     is_diagnostics_question,
+    needs_specific_event_id,
+    requested_event_id,
 )
 from .followups import contextual_answer, followup_kind
-from .intents import canned_answer, requests_human_support, usage_policy_answer
-from .knowledge import PROVIDERS, STORE, direct_reviewed_reply, retrieve, reviewed_reply
-from .lifecycle import conflicting_handover, lock_staff_ticket
+from .intents import (
+    canned_answer,
+    direct_support_answer,
+    held_receipt_answer,
+    requests_human_support,
+    usage_policy_answer,
+)
+from .knowledge import (
+    PROVIDERS,
+    STORE,
+    direct_reviewed_reply,
+    outage_reviewed_reply,
+    retrieve,
+)
+from .lifecycle import conflicting_handover, is_automatic_handoff, lock_staff_ticket
 from .models import (
     SupportConversation,
     SupportHandoffReceipt,
@@ -67,7 +82,14 @@ from .policy import (
     approved_references,
     is_private_question,
     is_safe_answer,
+    is_safe_generated_answer,
     normalize,
+)
+from .public_guidance import resolve_public_guide, resolve_status_guidance
+from .release_pricing import (
+    is_credit_terms_balance_query,
+    pricing_request_summary,
+    release_price_answer,
 )
 from .tasks import enqueue_notifications, new_notification, reply_notification_body
 
@@ -251,6 +273,14 @@ class ChatInput(serializers.Serializer):
     project_id = serializers.UUIDField(required=False)
     event_id = serializers.UUIDField(required=False)
     handoff_request_id = serializers.UUIDField(required=False)
+    handoff_topic = serializers.ChoiceField(
+        choices=("billing", "account", "integration", "other"), required=False,
+    )
+
+    def validate(self, data):
+        if "handoff_topic" in data and "handoff_request_id" not in data:
+            raise serializers.ValidationError("A handoff topic requires an explicit request.")
+        return data
 
     def validate_message(self, value):
         return safe_text(value)
@@ -281,10 +311,14 @@ def chat_stream(items):
     return response
 
 
-def _handoff_context(project, event_id):
+def _handoff_context(project, event_id, *, topic="other", price_summary=None):
     # Use only scoped, verified IDs/enums/timestamps, never a model-generated
     # summary, labels from submitted text, or receiver details.
     lines = ["The customer explicitly requested a human in Support chat."]
+    if topic != "other":
+        lines.append(f"Topic: {topic}.")
+    if price_summary:
+        lines.append(price_summary)
     if project is None:
         return "\n".join(lines)
     lines.append(f"Project reference: {project.pk}")
@@ -351,7 +385,6 @@ def _human_handoff(request, data):
     # the same request ID to a different thread, even after transcript erasure.
     from .human import owned_tickets, ticket_scope_is_readable
 
-    description = _handoff_context(project, data.get("event_id"))
     with transaction.atomic():
         receipt, _ = SupportHandoffReceipt.objects.get_or_create(
             user=user, request_id=request_id, defaults={"requested_conversation_id": signed_id},
@@ -385,12 +418,38 @@ def _human_handoff(request, data):
                 email = user.email or user.username
                 if not email:
                     raise PermissionDenied("Support cannot verify the signed-in account.")
+                # Topic is triage metadata only, never an authorization boundary.
+                # Only an already-scoped conversation may provide typed quote context.
+                previous = conv.messages.filter(role=SupportMessage.Role.USER).order_by(
+                    "-created_at"
+                ).values_list("content", flat=True).first() or ""
+                price_summary = (
+                    pricing_request_summary(previous) if not is_private_question(previous) else None
+                )
+                topic = data.get("handoff_topic", "other")
+                if topic == "other":
+                    if price_summary or re.search(
+                        r"\b(?:billing|pricing|payment)\b", data["message"], re.I
+                    ):
+                        topic = "billing"
+                    elif re.search(r"\b(?:my account|account access)\b", data["message"], re.I):
+                        topic = "account"
+                    elif re.search(r"\b(?:delivery|webhooks?)\b", data["message"], re.I):
+                        topic = "integration"
+                categories = {
+                    "billing": SupportTicket.Category.BILLING,
+                    "account": SupportTicket.Category.ACCOUNT,
+                    "integration": SupportTicket.Category.TECHNICAL,
+                    "other": SupportTicket.Category.OTHER,
+                }
                 ticket = SupportTicket.objects.create(
                     user=user, account_id=account_id, project_id=project_id, conversation=conv,
                     attached_project_ids=conversation_project_scope(conv),
                     in_app=True, transcript_shared=False, email=email,
-                    category=SupportTicket.Category.OTHER, subject="Human support requested",
-                    description=description,
+                    category=categories[topic], subject="Human support requested",
+                    description=_handoff_context(
+                        project, data.get("event_id"), topic=topic, price_summary=price_summary,
+                    ),
                 )
             receipt.ticket = ticket
             receipt.save(update_fields=["ticket"])
@@ -563,11 +622,6 @@ class SupportChatView(APIView):
         # consume human_handoff SSE and must not accidentally file a ticket.
         if explicit_human and data.get("handoff_request_id"):
             return _human_handoff(request, data)
-        if not settings.SUPPORT_AI_API_KEY and not explicit_human:
-            return Response(
-                {"detail": "AI support is not configured. Please contact Hookstride support."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
         # Public requests share a trusted backend egress IP behind a Worker.
         # The global ceiling stays finite; per-conversation caps limit individuals.
         bucket(request, purpose="chat", limit=60 if request.user.is_authenticated else 120)
@@ -597,25 +651,78 @@ class SupportChatView(APIView):
         question = data["message"]
         blocked = is_private_question(question)
         summary_mode = not blocked and is_summary_request(question)
-        followup = None if blocked or summary_mode else followup_kind(question)
-        earlier_user = (
-            conv.messages.filter(role=SupportMessage.Role.USER)
-            .order_by("-created_at").values_list("content", flat=True).first() or ""
+        scoped_event_request = bool(
+            (data.get("event_id") or requested_event_id(question))
+            and is_diagnostics_question(question)
         )
+        direct = (
+            (direct_support_answer(question, safety_only=True)
+             or (None if scoped_event_request else resolve_status_guidance(question)))
+            if not blocked and not summary_mode and not explicit_human else None
+        )
+        followup = None if blocked or summary_mode or direct else followup_kind(question)
+        prior_user_questions = list(
+            conv.messages.filter(role=SupportMessage.Role.USER)
+            .order_by("-created_at").values_list("content", flat=True)[:4]
+        )
+        earlier_user = prior_user_questions[0] if prior_user_questions else ""
         earlier_answer = (
             conv.messages.filter(role=SupportMessage.Role.ASSISTANT)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
         )
-        policy_answer = (
-            usage_policy_answer(question, earlier_user)
-            if not blocked and not summary_mode else None
+        held_policy = (
+            held_receipt_answer(question, earlier_user)
+            if not blocked and not summary_mode and not explicit_human and not direct
+            and not scoped_event_request else None
         )
-        from apps.support.billing_context import verified_read_reply
+        if (not direct and not held_policy and not blocked and not summary_mode
+                and not explicit_human and not scoped_event_request):
+            direct = direct_support_answer(question)
+            if direct:
+                followup = None
+        price_answer = (
+            release_price_answer(
+                question, earlier_user, prior_questions=list(reversed(prior_user_questions)),
+            )
+            if not blocked and not summary_mode and not explicit_human and not direct
+            and not scoped_event_request else None
+        )
+        if price_answer and held_policy:
+            price_answer += "\n\n" + held_policy
+        policy_answer = held_policy or (
+            usage_policy_answer(question, earlier_user)
+            if not blocked and not summary_mode and not price_answer and not direct
+            and not scoped_event_request else None
+        )
+        # Canonical credit/held/pricing rules and explicit status evidence
+        # take precedence over a broad public topic such as SDK or routing.
+        if not direct and not blocked and not summary_mode and not explicit_human and not (
+            price_answer or policy_answer or scoped_event_request
+        ):
+            direct = resolve_public_guide(
+                question, list(reversed(prior_user_questions)), allow_ambiguous=True,
+            )
+            if direct:
+                followup = None
+        from apps.support.billing_context import is_current_billing_query, verified_read_reply
+        rollover_balance = is_credit_terms_balance_query(question, price_answer)
         billing_read = (
             verified_read_reply(diagnostic_intent_text(question), project, request.user)
-            if not blocked and not summary_mode and not followup and request.user.is_authenticated
-            else None
+            if (
+                not blocked and not summary_mode and not followup
+                and (not price_answer or rollover_balance)
+                and not direct and request.user.is_authenticated
+                and (not policy_answer or is_current_billing_query(question))
+            ) else None
         )
+        if rollover_balance:
+            if billing_read:
+                billing_read = (billing_read[0] + "\n\n" + price_answer, billing_read[1])
+            else:
+                price_answer = (
+                    "I cannot verify your current workspace balance from this chat context. "
+                    "Sign in and select an authorized project to check it.\n\n" + price_answer
+                )
         intent = billing_read or (
             verified_identifier_reply(
                 question, earlier_user, project, request.user, earlier_answer, conv
@@ -623,7 +730,8 @@ class SupportChatView(APIView):
             or verified_reply(
                 diagnostic_intent_text(question), earlier_user, project, user=request.user
             )
-            if not blocked and not policy_answer and not summary_mode and not followup else None
+            if not blocked and not policy_answer and not price_answer and not summary_mode
+            and not followup and not direct else None
         )
         if explicit_human:
             # Keep unauthenticated/legacy prompts deterministic and read-only.
@@ -634,17 +742,31 @@ class SupportChatView(APIView):
         else:
             friendly = (
                 None if blocked or intent or summary_mode
-                else policy_answer or (None if followup else canned_answer(question))
+                else (direct[0] if direct else None) or price_answer or policy_answer or (
+                    None if followup else canned_answer(question)
+                )
             )
+        explicit_event_id = requested_event_id(question)
+        diagnostic_continuation = bool(
+            explicit_event_id and (is_diagnostics_question(earlier_user)
+                                   or resolve_status_guidance(earlier_user))
+        )
         safe_diagnostics = (
             not blocked and not intent and not summary_mode
-            and is_diagnostics_question(question)
+            and (is_diagnostics_question(question) or diagnostic_continuation)
         )
         source_list = (
+            direct[1] if direct else
+            ([{"title": "Pricing", "url": "/pricing", "excerpt": ""}]
+             + ([{"title": "Billing and Refund Policy", "url": "/billing-policy", "excerpt": ""}]
+                if held_policy or '[Billing and Refund Policy]' in price_answer else []))
+            if price_answer else
             [{"title": "Billing and Refund Policy",
               "url": "/billing-policy", "excerpt": ""}]
             if policy_answer else
-            [] if blocked or friendly or safe_diagnostics or intent or summary_mode or followup
+            [{"title": "Delivery recovery", "url": "/docs#delivery-recovery", "excerpt": ""}]
+            if safe_diagnostics and not friendly else
+            [] if blocked or friendly or intent or summary_mode or followup
             else retrieve(question)
         )
         diagnostic_project, diagnostic_reply = project, None
@@ -654,9 +776,15 @@ class SupportChatView(APIView):
                 diagnostic_project, diagnostic_reply = infer_diagnostic_project(
                     request.user, question
                 )
-            if diagnostic_project is not None:
+            event_id = data.get("event_id") or explicit_event_id
+            if (
+                diagnostic_project is not None and not event_id
+                and needs_specific_event_id(question)
+            ):
+                diagnostic_reply = DIAGNOSTICS_EVENT_ID_REPLY
+            elif diagnostic_project is not None:
                 try:
-                    project_status = status_for_project(diagnostic_project, data.get("event_id"))
+                    project_status = status_for_project(diagnostic_project, event_id)
                 except go_history.GoHistoryUnavailable:
                     diagnostic_reply = DIAGNOSTICS_UNAVAILABLE_REPLY
                 else:
@@ -674,7 +802,8 @@ class SupportChatView(APIView):
         # instead of feeding them back into the model as apparent evidence.
         previous = [
             item for item in previous
-            if (item["role"] == SupportMessage.Role.ASSISTANT and is_safe_answer(item["content"]))
+            if (item["role"] == SupportMessage.Role.ASSISTANT and is_safe_answer(item["content"])
+                and not stored_text_has_credentials(item["content"]))
             or (
                 item["role"] == SupportMessage.Role.USER
                 and not is_private_question(item["content"])
@@ -724,6 +853,15 @@ class SupportChatView(APIView):
                     result = "We've only just started this conversation."
                 elif not source_list and not summary_mode:
                     result = UNVERIFIED_REPLY
+                elif not settings.SUPPORT_AI_API_KEY:
+                    # Deterministic guidance and authorized scoped reads work even
+                    # without inference. Never contact an unconfigured provider.
+                    guide = None if summary_mode else outage_reviewed_reply(source_list, question)
+                    result = (
+                        "Here is verified general guidance:\n\n" + guide
+                        + "\n\nIf you are still blocked, ask me to help open a support request."
+                        if guide else UNVERIFIED_REPLY
+                    )
                 else:
                     # Never forward model deltas as they arrive. A bad answer
                     # cannot be retracted after a streamed token is disclosed.
@@ -739,20 +877,40 @@ class SupportChatView(APIView):
                             elif kind == "delta" and isinstance(value, str):
                                 answer.append(value)
                         generated = "".join(answer).strip()
-                    except (httpx.HTTPError, ValueError, RuntimeError):
-                        logger.warning("Support provider interrupted (no content logged)")
-                        guide = reviewed_reply(source_list)
+                    except (httpx.HTTPError, ValueError, RuntimeError) as error:
+                        logger.warning(
+                            "Support provider interrupted: category=%s (no content logged)",
+                            provider_failure_category(error),
+                        )
+                        guide = None if summary_mode else outage_reviewed_reply(
+                            source_list, question,
+                        )
                         result = (
-                            "I couldn't finish a tailored answer. Here is general guidance:\n\n"
-                            + guide if guide else
-                            "I couldn't finish that answer. Try again, or ask me to help "
-                            "open a support request if you’re still blocked."
+                            "I couldn't finish a tailored answer. Here is verified general "
+                            "guidance:\n\n" + guide
+                            + "\n\nIf you're still blocked, ask me to help open a support request."
+                            if guide else
+                            "I couldn't finish a tailored answer. I don't have enough verified "
+                            "information to answer that safely. Check the related documentation "
+                            "or ask me to help open a support request if you're still blocked."
                         )
                     else:
-                        result = generated if is_safe_answer(generated) else (
-                            reviewed_reply(source_list) or PRIVATE_REPLY
-                        )
-                if not is_safe_answer(result):
+                        if not is_safe_answer(generated) or stored_text_has_credentials(generated):
+                            # A benign question is not a request for private operations.
+                            # Discard unsafe generated text and offer only reviewed guidance.
+                            result = (
+                                None if summary_mode else outage_reviewed_reply(
+                                    source_list, question,
+                                )
+                            ) or UNVERIFIED_REPLY
+                        elif not is_safe_generated_answer(generated):
+                            result = (
+                                "I could not verify that response. No action was completed. "
+                                "Please use the documented support or billing flow."
+                            )
+                        else:
+                            result = generated
+                if not is_safe_answer(result) or stored_text_has_credentials(result):
                     result, ui_action = PRIVATE_REPLY, None
                 with transaction.atomic():
                     locked = SupportConversation.objects.select_for_update().filter(
@@ -1056,6 +1214,10 @@ class StaffTicketDetailView(APIView):
             ticket = lock_staff_ticket(ticket.pk)
             if ticket is None:
                 raise PermissionDenied("Ticket unavailable.")
+            # A durable automatic handoff has one versioned Ops write authority.
+            # Legacy control-token staff writes cannot bypass claim/version checks.
+            if is_automatic_handoff(ticket):
+                raise PermissionDenied("Use the claimed ticket in the operator support desk.")
             if conflicting_handover(ticket, data.get("status")):
                 return Response({"detail": "Another active ticket handles this chat."}, status=409)
             if "status" in data and ticket.status != data["status"]:

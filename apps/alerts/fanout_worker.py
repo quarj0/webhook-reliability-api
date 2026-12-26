@@ -13,7 +13,7 @@ from apps.webhooks.models import Endpoint
 from .channels import FANOUT, active_channel, send_configured_external
 from .credits import reserve_paid_notification
 from .fanout_settings import eligible_channels
-from .issues import is_muted
+from .issues import outbox_issue_muted
 from .models import (
     AlertChannelDelivery,
     FailureAlertOutbox,
@@ -91,9 +91,7 @@ def _authorize(delivery, parent, *, django_recovery=False):
             return None
     elif (
         (parent.go_event_id and not go_terminal_alerts_enabled(parent.project))
-        or (parent.event_id and is_muted(
-            parent.project_id, parent.event.endpoint_id, parent.issue_http_status,
-        ))
+        or outbox_issue_muted(parent)
     ):
         return None
 

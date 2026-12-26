@@ -86,6 +86,7 @@ func TestManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites(t *testing.
 	}
 	matching := `{"event_type":"order.paid","payload":{"trade":{"paid":true}}}`
 	send(path, tenant.project, token, matching, 200, 2)
+	send(path, tenant.project, token, `{"event_type":"order.paid","payload":{"expanded":`+numericExpansionFixture(9)+`}}`, 400, 0)
 	send(path, tenant.project, token, `{"event_type":"order.paid","payload":{"trade":{"paid":1}}}`, 200, 1)
 	send(path, tenant.project, token, `{"event_type":"other","payload":{}}`, 200, 0)
 	send(path, other.project, token, matching, 404, 0)

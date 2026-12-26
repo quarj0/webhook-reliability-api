@@ -223,8 +223,10 @@ class HumanHandoffTest(TestCase):
             "Please explain how others can talk to a human.",
         ):
             self.assertFalse(requests_human_support(message))
-            self.assertEqual(post(self.client, self.auth, message=message,
-                                  handoff_request_id=key).status_code, 503)
+            response = events(post(self.client, self.auth, message=message,
+                                   handoff_request_id=key,
+                                   conversation=legacy["start"]["conversation"]))
+            self.assertNotIn("action", response)
         self.assertFalse(SupportTicket.objects.exists())
         self.assertEqual(SupportConversation.objects.count(), 1)
 

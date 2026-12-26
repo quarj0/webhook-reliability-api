@@ -23,18 +23,32 @@ def home(request):
     )
 
 
-@require_safe
-def frontend_page(request):
-    return redirect(f"{_frontend_origin()}{request.get_full_path()}")
-
-
-how_it_works = frontend_page
-privacy = frontend_page
-terms = frontend_page
-support = frontend_page
-
-
-@require_safe
-def contact(request):
+def _public_redirect(request, path):
+    # The frontend origin is an operator-controlled deployment setting. Only
+    # literal, registered frontend paths may extend it; request path/host never
+    # select a redirect target. Encode query data separately from the path.
     query = request.GET.urlencode()
-    return redirect(f"{_frontend_origin()}/support/{'?' + query if query else ''}")
+    return redirect(f"{_frontend_origin()}{path}{'?' + query if query else ''}")
+
+
+@require_safe
+def how_it_works(request):
+    return _public_redirect(request, "/how-it-works/")
+
+
+@require_safe
+def privacy(request):
+    return _public_redirect(request, "/privacy/")
+
+
+@require_safe
+def terms(request):
+    return _public_redirect(request, "/terms/")
+
+
+@require_safe
+def support(request):
+    return _public_redirect(request, "/support/")
+
+
+contact = support

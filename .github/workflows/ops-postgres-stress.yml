@@ -6,6 +6,8 @@ on:
       - feature/ops-console-resilience
       - fix/ops-postgres-hosted-runner
       - fix/explicit-human-support-handoff
+      - fix/support-v2-release-policy-20261225
+      - fix/ops-handoff-claim-fence-20261226
     paths:
       - 'apps/operator_dashboard/**'
       - 'apps/support/**'
