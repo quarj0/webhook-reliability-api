@@ -1,7 +1,7 @@
 name: Private production Go topology
 on:
   push:
-    branches: [release/r2-production-go-infrastructure, review/release2-fresh-production-cutover-20261226]
+    branches: [release/r2-production-go-infrastructure, review/release2-fresh-production-cutover-20261226, review/release2-fresh-route-adapter-20261226]
   pull_request:
     branches: [release/backend-dashboard-parity]
     paths:
@@ -63,6 +63,7 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           python3 -m unittest discover -s scripts/ops -p test_production_fresh_cutover.py -v
+          python3 -m unittest discover -s scripts/ops -p test_production_fresh_routes.py -v
       - name: Validate private configuration without pulling images or accessing production
         run: |
           set -euo pipefail
