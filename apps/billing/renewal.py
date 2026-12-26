@@ -15,7 +15,7 @@ from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
-from apps.billing.purchase_terms import snapshot_plan
+from apps.billing.purchase_terms import PAYMENT_INTENT_PREFIX, snapshot_plan
 from apps.billing.team_periods import period_bounds
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
@@ -33,6 +33,20 @@ def checkout_integration_identity():
         b"paystack-checkout-v1:" + key.encode(),
         hashlib.sha256,
     ).hexdigest()
+
+
+def payment_intent_integration_matches(reference, charge_id, identity):
+    """Only the reserved integration may reconcile a newly created payment intent."""
+    if not reference.startswith(PAYMENT_INTENT_PREFIX):
+        return True
+    if not identity or identity != checkout_integration_identity():
+        return False
+    from apps.billing.models import BillingCheckoutIntent
+
+    return BillingCheckoutIntent.objects.filter(
+        charge_id=charge_id,
+        integration_identity=identity,
+    ).exists()
 
 
 def note_unissued_checkout(reference, identity):
@@ -76,6 +90,12 @@ def _unresolved_event_payment_records():
             & ~Q(external_id__startswith=PREFIX)
         )
     return records
+
+
+def unresolved_workspace_event_payments(workspace_id):
+    return _unresolved_event_payment_records().filter(
+        subscription__project__account_id=workspace_id,
+    )
 
 
 def unresolved_event_payments(subscription):
@@ -184,6 +204,15 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
         sub = ProjectSubscription.objects.select_for_update().get(project=project)
         if settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
             raise ValidationError("New purchases are temporarily unavailable.")
+        # Neither newer reservation may be bypassed through a legacy checkout
+        # or a different project in the same billing workspace.
+        from apps.billing.commercial_offers import OFFER_REFERENCE_PREFIX
+
+        if unresolved_workspace_event_payments(project.account_id).filter(
+            Q(external_id__startswith=PAYMENT_INTENT_PREFIX)
+            | Q(external_id__startswith=OFFER_REFERENCE_PREFIX)
+        ).exists():
+            raise ValidationError("Resolve the existing workspace purchase before retrying.")
         if (
             plan_code == "team" and sub.plan_code == "team"
             and sub.current_period_end and sub.current_period_end > timezone.now()
@@ -315,6 +344,13 @@ def reserve_renewal(subscription_id):
             return None
         # Do not race an existing manual checkout or uncertain prior charge.
         if unresolved_payments_block_renewal(sub):
+            return None
+        from apps.billing.commercial_offers import OFFER_REFERENCE_PREFIX
+
+        if unresolved_workspace_event_payments(sub.project.account_id).filter(
+            Q(external_id__startswith=PAYMENT_INTENT_PREFIX)
+            | Q(external_id__startswith=OFFER_REFERENCE_PREFIX)
+        ).exists():
             return None
         reference = PREFIX + hashlib.sha256(f"{sub.pk}:{end.isoformat()}".encode()).hexdigest()[:40]
         if sub.billing_records.filter(external_id=reference).exists():
