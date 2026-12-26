@@ -1,5 +1,6 @@
 """Fence one project's Django admission before any future runtime handoff."""
 
+import os
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -17,6 +18,19 @@ class DjangoAdmissionFrozen(APIException):
     default_detail = "New deliveries are temporarily paused for this project."
 
 
+class GoAdmissionPending(APIException):
+    status_code = 503
+    default_code = "GO_AUTHORITY_PENDING"
+    default_detail = "Production delivery provisioning is pending. Retry shortly."
+    wait = 30
+
+
+def production_fleet_requires_go_admission():
+    # The existing production-only service identity is the safety boundary.
+    # Misconfigured production authority must never fall back to legacy writes.
+    return os.environ.get("HOOKSTRIDE_GO_FLEET_WORKER_LOGIN") == "hookstride_prod_go_worker"
+
+
 class AdmissionFreezeConflict(ValueError):
     """An inactive or already owned project cannot start a different handoff."""
 
@@ -30,6 +44,8 @@ def require_unfrozen_django_admission(project_id):
     )
     if row.django_admission_epoch is not None:
         raise DjangoAdmissionFrozen()
+    if production_fleet_requires_go_admission():
+        raise GoAdmissionPending()
 
 
 def _require_admission_guards():

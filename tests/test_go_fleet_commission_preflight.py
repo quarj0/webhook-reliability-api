@@ -1,8 +1,10 @@
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
+import psycopg
 import pytest
 from django.core.management.base import CommandError
+from django.db import connection
 
 from apps.billing.go_escrow import GoEscrowConflict
 from apps.controlplane.go_fleet_commission import _require_owned_workspace_scope
@@ -11,6 +13,7 @@ from apps.controlplane.management.commands.commission_go_fleet import (
     Command,
     _require_production_refresh,
 )
+from apps.webhooks.models import Account, Project
 
 TARGET = UUID("11111111-1111-1111-1111-111111111111")
 MODULE = "apps.controlplane.management.commands.commission_go_fleet"
@@ -33,13 +36,14 @@ def preflight(monkeypatch):
         monkeypatch.setenv(key, value)
 
     with (
-        patch(f"{MODULE}.psycopg.connect") as connect,
+        patch(f"{MODULE}.psycopg") as target_driver,
         patch(f"{MODULE}._target_identity", return_value=TARGET) as identity,
         patch(f"{MODULE}._require_guards") as guards,
         patch(f"{MODULE}.commission_workspace") as commission,
         patch(f"{MODULE}.Account") as account,
     ):
-        target = connect.return_value.__enter__.return_value
+        target_driver.Error = psycopg.Error
+        target = target_driver.connect.return_value.__enter__.return_value
         cursor = target.cursor.return_value.__enter__.return_value
         cursor.fetchone.return_value = (True,)
         yield identity, guards, commission, account, cursor
@@ -76,12 +80,11 @@ def test_apply_rejects_unprivileged_role_check_failure(preflight):
 
 
 def test_refresh_only_propagates_guarded_mode(preflight):
-    _, _, commission, account, _ = preflight
+    _, _, commission, _, _ = preflight
     workspace = UUID("22222222-2222-2222-2222-222222222222")
-    accounts = account.objects.filter.return_value.order_by.return_value
-    accounts.values_list.return_value.distinct.return_value.iterator.return_value = [workspace]
     commission.return_value = "uncommissioned"
-    Command().handle(check=False, apply=False, refresh_only=True, expected_target_id=TARGET)
+    with patch(f"{MODULE}.active_workspace_ids", return_value=[workspace]):
+        Command().handle(check=False, apply=False, refresh_only=True, expected_target_id=TARGET)
     assert commission.call_args.kwargs["workspace_id"] == workspace
     assert commission.call_args.kwargs["refresh_only"] is True
 
@@ -147,10 +150,9 @@ def test_refresh_only_rejects_partial_ownership():
 
 
 def test_production_refresh_uses_restricted_binding_instead_of_commissioning(preflight):
-    _, guards, commission, account, _ = preflight
-    accounts = account.objects.filter.return_value.order_by.return_value
-    accounts.values_list.return_value.distinct.return_value.iterator.return_value = [TARGET]
+    _, guards, commission, _, _ = preflight
     with (
+        patch(f"{MODULE}.active_workspace_ids", return_value=[TARGET]),
         patch(f"{MODULE}._require_production_refresh") as binding,
         patch(f"{MODULE}.refresh_commissioned_workspace", return_value="refreshed") as refresh,
     ):
@@ -348,3 +350,47 @@ def test_scope_failure_precedes_all_quota_and_configuration_writes():
     extend.assert_not_called()
     publish.assert_not_called()
     prepare.assert_not_called()
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("mode", ("apply", "refresh_only", "production_refresh"))
+def test_fleet_modes_materialize_bounded_scope_without_server_side_cursor(
+    preflight, monkeypatch, mode,
+):
+    _, _, commission, _, _ = preflight
+    # Actual ORM discovery over several pages; use the production-only source
+    # scope and ensure duplicate projects do not duplicate a workspace refresh.
+    monkeypatch.setattr(f"{MODULE}.WORKSPACE_BATCH_SIZE", 2)
+    accounts = [
+        Account.objects.create(name=f"Fixture {i}", slug=f"fleet-{i}", is_active=i != 4)
+        for i in range(8)
+    ]
+    for index, account in enumerate(accounts[:7]):
+        Project.objects.create(
+            account=account, name="Production", slug="prod", is_active=index != 3,
+        )
+    Project.objects.create(account=accounts[0], name="Second production", slug="second")
+    seen = []
+
+    def transfer(_target, *, workspace_id, **_kwargs):
+        seen.append(workspace_id)
+        # Model a transaction-pool reassignment after each independent
+        # workspace transaction; no server-side cursor may survive this.
+        if connection.vendor == "postgresql":
+            connection.close()
+        return "refreshed"
+
+    commission.side_effect = transfer
+    with (
+        patch(f"{MODULE}.Account", Account),
+        patch(f"{MODULE}._require_production_refresh"),
+        patch(f"{MODULE}.refresh_commissioned_workspace", side_effect=transfer) as refresh,
+        patch.object(connection, "chunked_cursor", side_effect=AssertionError("named cursor")),
+    ):
+        Command().handle(**{mode: True}, expected_target_id=TARGET)
+    assert seen == sorted(accounts[i].pk for i in (0, 1, 2, 5, 6))
+    if mode == "production_refresh":
+        commission.assert_not_called()
+        assert refresh.call_count == 5
+    else:
+        refresh.assert_not_called()
+        assert commission.call_count == 5

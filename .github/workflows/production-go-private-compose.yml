@@ -1,9 +1,9 @@
 name: Private production Go topology
 on:
   push:
-    branches: [release/r2-production-go-infrastructure]
+    branches: [release/r2-production-go-infrastructure, review/release2-production-initial-free-authority-20261226, review/release2-clean-same-database-cutover-20261226, review/release2-clean-launch-main-batch-20261226]
   pull_request:
-    branches: [release/backend-dashboard-parity]
+    branches: [release/backend-dashboard-parity, main]
     paths:
       - docker-compose.go-production.private.yml
       - deploy/egress/Dockerfile.go-production
@@ -18,6 +18,8 @@ on:
       - scripts/ci/production_candidate.py
       - scripts/ops/production_candidate_admission.py
       - scripts/ops/production_receipt_r2.py
+      - scripts/ops/production_fresh*.py
+      - scripts/ops/test_production_fresh*.py
       - scripts/ops/verify_production_candidate.py
       - dataplane/**
       - apps/controlplane/management/commands/production_expand_schema.py
@@ -64,6 +66,11 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           docker compose -f docker-compose.go-production.private.yml config --format json \
             | python3 scripts/ci/check-go-production-compose.py
+      - name: Rehearse same-database reset coordinator and concrete owner route authority
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -m unittest discover -s scripts/ops -p 'test_production_fresh*.py' -v
       - name: Reject worker connection to a different database
         run: |
           set -euo pipefail
@@ -236,6 +243,16 @@ jobs:
             -d hookstride_production_fixture < scripts/ci/rehearse-production-api-acceptance.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-configuration.sql
+
+      - name: Rehearse verified signup through initial Free restricted v2 HTTP
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          export INITIAL_FREE_GO_BINARY="$RUNNER_TEMP/hookstride-go"
+          uv run --frozen python manage.py shell -c 'from scripts.ci.rehearse_initial_free_workspace import run; run()'
 
   rehearse-exact-go-images:
     if: github.repository == 'quarj0/webhook-reliability-api'
