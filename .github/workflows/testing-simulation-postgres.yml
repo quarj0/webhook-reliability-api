@@ -53,6 +53,10 @@ jobs:
           import sys
           from xml.etree import ElementTree
           report = ElementTree.parse(sys.argv[1])
-          assert len(report.findall(".//testcase")) == 22
+          cases = report.findall(".//testcase")
+          assert len(cases) == 23
+          assert "test_testing_default_forwarding_scales_without_custom_routes" in {
+              case.attrib["name"] for case in cases
+          }
           assert not report.findall(".//skipped")
           PY

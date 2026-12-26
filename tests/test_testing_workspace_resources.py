@@ -601,20 +601,20 @@ def test_global_testing_resource_capacity_follows_plan(workspace, settings):  # 
     from apps.controlplane.models import ProjectSubscription
 
     owner, _, root = setup_workspace(workspace, settings)
-    for index in range(2):
+    for index in range(105):
         create(owner, root, "sources", {"name": f"Source {index}", "provider": "custom"})
     assert (
         owner.post(
             root + "resources/sources/", {"name": "Third", "provider": "custom"}, format="json"
         ).status_code
-        == 409
+        == 201
     )
     paused = create(
         owner, root, "sources", {"name": "Paused", "provider": "custom", "is_active": False}
     )["resource"]
     path = root + "resources/sources/" + paused["id"] + "/"
     fields = {"name": "Paused", "provider": "custom", "is_active": True}
-    assert owner.patch(path, fields, format="json").status_code == 409
+    assert owner.patch(path, fields, format="json").status_code == 200
     prod = Project.objects.create(
         account=workspace, name="Billing reference", slug="resource-billing-reference"
     )
@@ -633,7 +633,7 @@ def test_global_testing_resource_capacity_follows_plan(workspace, settings):  # 
         owner.post(
             root + "resources/sources/", {"name": "New", "provider": "custom"}, format="json"
         ).status_code
-        == 409
+        == 201
     )
     assert IncomingSource.objects.filter(project=prod).count() == 0
 
@@ -669,6 +669,9 @@ def test_testing_resource_capacity_uses_exact_plan_and_scope(workspace, settings
                 "total": total, "active": active,
                 "active_limit": plan_resource_limits(*CAPACITY[kind])[plan],
                 "inventory_limit": LIMITS[kind],
+                **({"active_limit_unlimited": True} if kind == "sources" else {}),
+                **({"default_forwarding_active": 0, "custom_inventory_limit": 100}
+                   if kind == "routes" else {}),
             }
             for kind, (total, active) in expected.items()
         },
@@ -683,3 +686,58 @@ def test_testing_resource_capacity_uses_exact_plan_and_scope(workspace, settings
     assert revoked.status_code == 200
     counts = owner.get(root + "resources/").json()["resource_capacity"]["resources"]
     assert counts["keys"]["active"] == 0
+
+
+def test_testing_default_forwarding_scales_without_custom_routes(workspace, settings):  # noqa: F811
+    settings.HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT = 0
+    owner, testing_id, root = setup_workspace(workspace, settings)
+    before = (Event.objects.count(), Endpoint.objects.count(), IncomingSource.objects.count())
+    destination = create(owner, root, "destinations", {
+        "name": "Single simulated receiver", "url": "https://receiver.invalid",
+    })["resource"]
+    sources = []
+    for index in range(105):
+        source = create(owner, root, "sources", {
+            "name": f"Provider account {index}", "provider": "stripe",
+        })["resource"]
+        route = create(owner, root, "routes", {
+            "source_id": source["id"], "destination_id": destination["id"],
+            "source_default": True,
+        })["resource"]
+        assert route["is_source_default"] is True
+        sources.append(source)
+    payload = {
+        "source_id": sources[0]["id"], "destination_id": destination["id"],
+        "source_default": True,
+    }
+    assert owner.post(root + "resources/routes/", payload, format="json").status_code == 400
+    assert owner.post(root + "resources/routes/", {
+        **payload, "event_pattern": "other.event",
+    }, format="json").status_code == 400
+    assert owner.post(root + "resources/routes/", {
+        **payload, "source_default": False, "event_pattern": "custom.event",
+    }, format="json").status_code == 409
+    inventory = owner.get(root + "resources/").json()
+    assert len(inventory["routes"]) == 105
+    resources = inventory["resource_capacity"]["resources"]
+    assert resources["sources"]["active_limit_unlimited"] is True
+    assert resources["routes"]["active"] == 0
+    assert resources["routes"]["default_forwarding_active"] == 105
+    route_id = inventory["routes"][0]["id"]
+    old = inventory["routes"][0]
+    assert owner.patch(root + f"resources/routes/{route_id}/", {
+        "source_id": old["source_id"], "destination_id": old["destination_id"],
+        "event_pattern": "custom.event", "source_default": False,
+    }, format="json").status_code == 409
+    for source in (sources[0], sources[-1]):
+        result = owner.post(root + "events/", {
+            "request_id": str(uuid4()), "source_id": source["id"], "event_type": "order.paid",
+            "payload": {"fixture": True}, "http_status": 200,
+        }, format="json")
+        assert result.status_code == 201, result.data
+        saved = result.json()
+        assert saved["receipt"]["project_id"] == testing_id
+        assert len(saved["preview"]) == 1 and saved["preview"][0]["network_sent"] is False
+    assert (
+        Event.objects.count(), Endpoint.objects.count(), IncomingSource.objects.count()
+    ) == before

@@ -197,3 +197,24 @@ def test_status_stage_followup_does_not_guess_from_stale_or_incidental_numbers()
     ):
         result = resolve_public_guide("the event api", prior)
         assert not result or "intake may have rejected" not in result[0]
+
+
+def test_source_connection_count_policy_keeps_scope_and_usage():
+    for question in (
+        "How many inbound sources can I add on Flex?",
+        "Can I connect all 102 sources?",
+        "Is there a plan limit on inbound sources?",
+    ):
+        result = resolve_public_guide(question)
+        assert result is not None
+        answer, _ = result
+        assert "no commercial count cap" in answer
+        assert "additional custom routing rules" in answer
+        assert "verification readiness" in answer
+    for question in (
+        "How many sources can I add in my project currently?",
+        "Please connect all sources",
+        "Check my project sources",
+    ):
+        result = resolve_public_guide(question)
+        assert result is None or "no commercial count cap" not in result[0]

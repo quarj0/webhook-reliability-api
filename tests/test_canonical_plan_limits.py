@@ -30,6 +30,20 @@ class CanonicalPlanLimitsTests(SimpleTestCase):
                     {plan: limits[resource] for plan, limits in RESOURCE_LIMITS.items()},
                 )
 
+    @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=0,
+                       HOOKSTRIDE_FLEX_ACTIVE_SOURCE_LIMIT=1,
+                       HOOKSTRIDE_TEAM_ACTIVE_SOURCE_LIMIT=2)
+    def test_source_connections_do_not_consume_plan_capacity(self):
+        from apps.billing.capacity_quote import capacity_catalog, capacity_selection
+
+        self.assertEqual(plan_resource_limits("active_sources", "ACTIVE_SOURCE_LIMIT"),
+                         {"free": None, "flex": None, "team": None})
+        result = capacity_selection(capacity_catalog(), resources={"project_sources": 105},
+                                    enterprise_features=[])
+        self.assertEqual(result["standard_fit"], "free")
+        self.assertEqual(result["unlimited_resources"], ["project_sources"])
+        self.assertIs(result["payment_available"], False)
+
     @override_settings(
         HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False,
         WEBHOOK_EGRESS_PROXY="http://egress.example.test",

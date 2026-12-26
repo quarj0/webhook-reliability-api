@@ -18,7 +18,7 @@ from apps.controlplane.go_inbound_sync import (
 )
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.events.go_history import uses_go_history
-from apps.ingress.control_api import _project
+from apps.ingress.control_api import _project, route_inventory_page
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.source_lifecycle import _authorize_locked, _locked_source, _snapshot
@@ -38,9 +38,14 @@ class RouteLifecycleCreateInput(serializers.Serializer):
     endpoint = serializers.UUIDField()
     event_pattern = serializers.CharField(max_length=160)
     conditions = serializers.JSONField()
+    source_default = serializers.BooleanField(default=False)
 
     def validate(self, attrs):
-        if not isinstance(self.initial_data, dict) or set(self.initial_data) != set(self.fields):
+        supplied = set(self.initial_data) if isinstance(self.initial_data, dict) else set()
+        required = set(self.fields) - {"source_default"}
+        if not required <= supplied <= set(self.fields) or (
+            "source_default" in supplied and type(self.initial_data["source_default"]) is not bool
+        ):
             raise ValidationError("Provide the source, endpoint, event filter and conditions.")
         return attrs
 
@@ -81,6 +86,7 @@ def _route_dict(route):
         "id": str(route.pk), "source": str(route.source_id), "endpoint": str(route.endpoint_id),
         "event_pattern": route.effective_event_pattern,
         "conditions": route.conditions, "is_active": route.is_active,
+        "is_source_default": route.is_source_default,
         "match_path": route.match_path, "match_value": route.match_value,
         "source_revision": route.source.updated_at.isoformat(),
     }
@@ -111,6 +117,10 @@ def _desired(source, data, *, route=None):
         conditions = validate_conditions(data["conditions"])
     except ValueError:
         raise ValidationError({"conditions": "Invalid typed routing conditions."}) from None
+    if data.get("source_default", False) and (conditions or pattern != "*"):
+        raise ValidationError(
+            "Default forwarding must be unfiltered; create a separate custom route."
+        )
     unchanged_disabled = (
         route is not None and data["is_active"] is False
         and conditions == route.conditions and pattern == route.effective_event_pattern
@@ -180,9 +190,17 @@ class IncomingRouteLifecycleCollectionView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = _route_project(request, project_id)
-        routes = _routes(project).select_related("source")
-        return Response({"routes": [_route_dict(route) for route in routes]},
-                        headers={"Cache-Control": "private, no-store"})
+        routes, pagination = route_inventory_page(
+            request, _routes(project).select_related("source"),
+        )
+        return Response(
+            {
+                "project_id": str(project.pk),
+                "routes": [_route_dict(route) for route in routes],
+                **pagination,
+            },
+            headers={"Cache-Control": "private, no-store"},
+        )
 
     @extend_schema(request=RouteLifecycleCreateInput, responses={201: dict})
     def post(self, request, project_id):
@@ -194,14 +212,17 @@ class IncomingRouteLifecycleCollectionView(ControlPlaneAuthenticatedView):
             with transaction.atomic():
                 project, source = _locked_source(project, data["source"])
                 _authorize_locked(request, project)
-                _validate_runtime(project, source, enabling=True)
+                _validate_runtime(project, source, enabling=not data["source_default"])
                 endpoint = get_object_or_404(
                     Endpoint.objects.select_for_update(), pk=data["endpoint"], project=project,
                     is_active=True,
                 )
-                require_ingress_slot(project, "route")
+                if not data["source_default"]:
+                    require_ingress_slot(project, "route")
                 pattern, conditions = _desired(source, data)
-                route = EventRoute(source=source, endpoint=endpoint)
+                route = EventRoute(
+                    source=source, endpoint=endpoint, is_source_default=data["source_default"],
+                )
                 _write(route, pattern, conditions)
                 _touch(source)
                 route.source = source
@@ -232,14 +253,19 @@ class IncomingRouteLifecycleDetailView(ControlPlaneAuthenticatedView):
                 )
                 route.endpoint = endpoint
                 if data["is_active"]:
-                    _validate_runtime(project, source, enabling=True)
+                    _validate_runtime(project, source, enabling=not route.is_source_default)
                     if not endpoint.is_active:
                         raise ValidationError("Activate the destination before enabling a route.")
-                    if not route.is_active:
+                    if not route.is_active and not route.is_source_default:
                         require_ingress_slot(project, "route")
                 elif route.is_active:
                     _guard_last_route(project, source, route)
                 pattern, conditions = _desired(source, data, route=route)
+                if route.is_source_default and (conditions or pattern != "*"):
+                    if data["is_active"]:
+                        _validate_runtime(project, source, enabling=True)
+                        require_ingress_slot(project, "route")
+                    route.is_source_default = False
                 route.is_active = data["is_active"]
                 _write(route, pattern, conditions)
                 _touch(source)

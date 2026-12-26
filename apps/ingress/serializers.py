@@ -203,8 +203,20 @@ class RouteSerializer(serializers.ModelSerializer):
             instance = get_object_or_404(
                 EventRoute.objects.select_for_update(), pk=instance.pk, source__project=project,
             )
-            if not instance.is_active and validated_data.get("is_active", False):
+            resulting_active = validated_data.get("is_active", instance.is_active)
+            convert_default = instance.is_source_default and (
+                validated_data.get("source", instance.source).pk != instance.source_id
+                or validated_data.get("endpoint", instance.endpoint).pk != instance.endpoint_id
+                or validated_data.get("event_pattern", instance.event_pattern) != "*"
+                or bool(validated_data.get("match_path", instance.match_path))
+                or bool(validated_data.get("match_value", instance.match_value))
+            )
+            if resulting_active and (
+                convert_default or (not instance.is_active and not instance.is_source_default)
+            ):
                 require_ingress_slot(project, "route")
+            if convert_default:
+                validated_data["is_source_default"] = False
         return super().update(instance, validated_data)
 
 

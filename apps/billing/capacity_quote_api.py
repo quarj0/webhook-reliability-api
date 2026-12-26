@@ -13,6 +13,7 @@ from apps.billing.capacity_quote import (
     PLAN_ORDER,
     RESOURCE_KEYS,
     SCHEMA_VERSION,
+    UNLIMITED_CAPACITY_KEYS,
     capacity_catalog,
     capacity_selection,
     catalog_revision,
@@ -92,6 +93,9 @@ class VerifiedCapacityQuoteReceipt(serializers.Serializer):
     catalog_revision = serializers.CharField(min_length=64, max_length=64)
     requirements = CapacityRequirements()
     options = CapacityPlanOption(many=True)
+    unlimited_resources = serializers.ListField(child=serializers.ChoiceField(
+        choices=sorted(UNLIMITED_CAPACITY_KEYS),
+    ))
     lowest_standard_resource_fit = serializers.ChoiceField(choices=PLAN_ORDER, allow_null=True)
     standard_fit = serializers.ChoiceField(choices=PLAN_ORDER, allow_null=True)
     commercial_review_required = serializers.BooleanField()
@@ -129,6 +133,9 @@ class CommercialEntitlementsReceipt(serializers.Serializer):
     product_policy_version = serializers.IntegerField()
     resource_plan = serializers.ChoiceField(choices=PLAN_ORDER)
     workspace_projects = WorkspaceProjectEntitlement()
+    unlimited_resources = serializers.ListField(child=serializers.ChoiceField(
+        choices=sorted(UNLIMITED_CAPACITY_KEYS),
+    ))
     enterprise_contract = EnterpriseEntitlement()
     security_entitlements = serializers.DictField(child=SecurityEntitlement())
     proposed_security_features = serializers.ListField(
@@ -240,6 +247,7 @@ class CommercialEntitlementsView(CapacityView):
                 "proposed_security_features": proposed_security_features(allowance.plan),
                 "security_entitlements": security,
                 "workspace_projects": {"active": allowance.active, "limit": allowance.limit},
+                "unlimited_resources": sorted(UNLIMITED_CAPACITY_KEYS),
                 "enterprise_contract": {
                     "approved": agreement is not None,
                     "valid_until": agreement.valid_until if agreement else None,

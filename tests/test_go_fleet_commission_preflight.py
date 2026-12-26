@@ -1,10 +1,13 @@
 from unittest.mock import patch
 from uuid import UUID
 
+import psycopg
 import pytest
 from django.core.management.base import CommandError
+from django.db import connection
 
 from apps.controlplane.management.commands.commission_go_fleet import Command
+from apps.webhooks.models import Account, Project
 
 TARGET = UUID("11111111-1111-1111-1111-111111111111")
 MODULE = "apps.controlplane.management.commands.commission_go_fleet"
@@ -24,13 +27,14 @@ def preflight(monkeypatch):
         monkeypatch.setenv(key, value)
 
     with (
-        patch(f"{MODULE}.psycopg.connect") as connect,
+        patch(f"{MODULE}.psycopg") as target_driver,
         patch(f"{MODULE}._target_identity", return_value=TARGET) as identity,
         patch(f"{MODULE}._require_guards") as guards,
         patch(f"{MODULE}.commission_workspace") as commission,
         patch(f"{MODULE}.Account") as account,
     ):
-        target = connect.return_value.__enter__.return_value
+        target_driver.Error = psycopg.Error
+        target = target_driver.connect.return_value.__enter__.return_value
         cursor = target.cursor.return_value.__enter__.return_value
         cursor.fetchone.return_value = (True,)
         yield identity, guards, commission, account, cursor
@@ -80,3 +84,38 @@ def test_polling_rejects_unpinned_publisher_before_workspace_scan(preflight, mon
     guards.assert_not_called()
     account.objects.filter.assert_not_called()
     commission.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_apply_materializes_bounded_scope_without_server_side_cursor(preflight, monkeypatch):
+    _, _, commission, _, _ = preflight
+    # Exercise the actual ORM discovery with a tiny page bound, including a
+    # duplicate project, inactive workspace and inactive-only workspace.
+    monkeypatch.setattr(f"{MODULE}.WORKSPACE_BATCH_SIZE", 2)
+    accounts = [
+        Account.objects.create(name=f"Fixture {i}", slug=f"fleet-{i}", is_active=i != 4)
+        for i in range(6)
+    ]
+    for index, account in enumerate(accounts[:5]):
+        Project.objects.create(
+            account=account, name="Production", slug="prod", is_active=index != 3,
+        )
+    Project.objects.create(account=accounts[0], name="Second production", slug="second")
+
+    seen = []
+
+    def transfer(_target, *, workspace_id, **_kwargs):
+        seen.append(workspace_id)
+        # Transaction pooling may return us to a different physical session
+        # between workspace commits. No named server cursor may survive that.
+        if connection.vendor == "postgresql":
+            connection.close()
+        return "refreshed"
+
+    commission.side_effect = transfer
+    with (
+        patch(f"{MODULE}.Account", Account),
+        patch.object(connection, "chunked_cursor", side_effect=AssertionError("named cursor")),
+    ):
+        Command().handle(check=False, apply=True, expected_target_id=TARGET)
+    assert seen == sorted(account.pk for account in accounts[:3])

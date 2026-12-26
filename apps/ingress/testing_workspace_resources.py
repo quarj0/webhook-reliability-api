@@ -51,7 +51,12 @@ PROVIDERS = sorted(
     {value for value, _ in IncomingSource.Provider.choices} | set(NATIVE_SETUP_PROVIDERS)
 )
 SCOPE_OPTIONS = ("events:write", "events:read")
-LIMITS = {"sources": 25, "destinations": 25, "routes": 100, "keys": 25}
+SOURCE_INVENTORY_LIMIT = 1024
+CUSTOM_ROUTE_INVENTORY_LIMIT = 100
+LIMITS = {
+    "sources": SOURCE_INVENTORY_LIMIT, "destinations": 25,
+    "routes": SOURCE_INVENTORY_LIMIT + CUSTOM_ROUTE_INVENTORY_LIMIT, "keys": 25,
+}
 CAPACITY = {
     "sources": ("active_sources", "ACTIVE_SOURCE_LIMIT"),
     "destinations": ("active_destinations", "ACTIVE_DESTINATION_LIMIT"),
@@ -133,6 +138,7 @@ class RouteInput(_StrictInput):
         choices=("envelope", "raw", "mapped"), default="envelope"
     )
     field_map = serializers.JSONField(default=dict)
+    source_default = serializers.BooleanField(required=False)
     is_active = serializers.BooleanField(default=True)
 
     def validate(self, attrs):
@@ -146,6 +152,14 @@ class RouteInput(_StrictInput):
                 raise ValueError()
         except ValueError, TypeError:
             raise ValidationError("Invalid bounded condition or field mapping.") from None
+        if "source_default" in self.initial_data and type(
+            self.initial_data["source_default"]
+        ) is not bool:
+            raise ValidationError("Supply an explicit source-default boolean.")
+        if attrs.get("source_default") and not _plain_forwarding(attrs):
+            raise ValidationError(
+                "Testing default forwarding must be unfiltered and untransformed."
+            )
         return attrs
 
 
@@ -235,6 +249,7 @@ def _metadata(row, kind):
         "source_id": row.source_id,
         "destination_id": row.destination_id,
         "event_pattern": row.event_pattern,
+        "is_source_default": row.is_source_default,
         "conditions": row.conditions,
         "payload_format": row.payload_format,
         "field_map": row.field_map,
@@ -256,7 +271,14 @@ def _resource(project, kind, resource_id):
     return row
 
 
-def _route_fields(project, attrs):
+def _plain_forwarding(attrs):
+    return (
+        attrs["event_pattern"] == "*" and not attrs["conditions"]
+        and attrs["payload_format"] == "envelope" and not attrs["field_map"]
+    )
+
+
+def _route_fields(project, attrs, row=None):
     if (
         not TestingWorkspaceSource.objects.filter(
             project=project,
@@ -268,6 +290,22 @@ def _route_fields(project, attrs):
         ).exists()
     ):
         raise NotFound("Testing route resources do not belong to this project.")
+    requested = attrs.pop("source_default", None)
+    if row is None:
+        default = requested is True
+    else:
+        default = (
+            row.is_source_default and requested is not False and _plain_forwarding(attrs)
+            and attrs["source_id"] == row.source_id
+            and attrs["destination_id"] == row.destination_id
+        )
+        if requested is True and not default:
+            raise ValidationError("Create a separate unfiltered source-default path.")
+    if default and TestingWorkspaceRoute.objects.filter(
+        project=project, source_id=attrs["source_id"], is_source_default=True,
+    ).exclude(pk=row.pk if row is not None else None).exists():
+        raise ValidationError("This Testing source already has a default forwarding path.")
+    attrs["is_source_default"] = default
     return attrs
 
 
@@ -288,6 +326,8 @@ def _authorize(request, workspace_id, project_id, kind=None, *, write=False):
 def _active_filter(kind, now):
     if kind == "keys":
         return Q(revoked_at__isnull=True, expires_at__gt=now)
+    if kind == "routes":
+        return Q(is_active=True, is_source_default=False)
     return Q(is_active=True)
 
 
@@ -311,6 +351,10 @@ class TestingResourceInventoryView(TestingResourceView):
             "key_scopes": SCOPE_OPTIONS,
             "can_manage": role in SIMULATORS,
             "can_manage_keys": role in MANAGERS,
+            "connection_count_policy": {
+                "unlimited": True, "commercial_limit": None,
+                "default_forwarding": True, "simulation_only": True,
+            },
         }
         # Report exactly the effective capacity plan and predicates used for
         # admission, scoped to this Testing project; never count Production.
@@ -328,6 +372,11 @@ class TestingResourceInventoryView(TestingResourceView):
                 "active_limit": plan_resource_limits(*CAPACITY[kind])[plan],
                 "inventory_limit": LIMITS[kind],
             }
+        capacity["sources"]["active_limit_unlimited"] = True
+        capacity["routes"]["default_forwarding_active"] = TestingWorkspaceRoute.objects.filter(
+            project=project, is_source_default=True, is_active=True,
+        ).count()
+        capacity["routes"]["custom_inventory_limit"] = CUSTOM_ROUTE_INVENTORY_LIMIT
         result["resource_capacity"] = {"plan": plan, "resources": capacity}
         return Response(result)
 
@@ -340,8 +389,16 @@ class TestingResourceCreateView(TestingResourceView):
         project, _ = _authorize(request, workspace_id, project_id, kind, write=True)
         fields = _input(kind, request)
         rows = MODELS[kind].objects.filter(project=project)
-        if rows.count() >= LIMITS[kind] or (
-            (kind == "keys" or fields["is_active"]) and not _active_slot(project, kind)
+        if kind == "routes":
+            fields = _route_fields(project, fields)
+        default = kind == "routes" and fields["is_source_default"]
+        custom_inventory_full = (
+            kind == "routes" and not default
+            and rows.filter(is_source_default=False).count() >= CUSTOM_ROUTE_INVENTORY_LIMIT
+        )
+        if rows.count() >= LIMITS[kind] or custom_inventory_full or (
+            not default and (kind == "keys" or fields["is_active"])
+            and not _active_slot(project, kind)
         ):
             return Response({"detail": "Testing resource limit reached."}, status=409)
         if kind in ("sources", "destinations") and rows.filter(name=fields["name"]).exists():
@@ -350,7 +407,7 @@ class TestingResourceCreateView(TestingResourceView):
         if kind == "keys":
             row, secret = _new_key(project, fields)
         elif kind == "routes":
-            row = rows.create(project=project, **_route_fields(project, fields))
+            row = rows.create(project=project, **fields)
         elif kind == "destinations":
             row = TestingWorkspaceDestination(project=project, **fields)
             secret = _new_signing_secret(project, row)
@@ -371,7 +428,17 @@ class TestingResourceDetailView(TestingResourceView):
         if kind == "keys":
             raise PermissionDenied("Testing keys must be rotated or revoked.")
         fields = _input(kind, request)
-        if fields["is_active"] and not row.is_active and not _active_slot(project, kind):
+        if kind == "routes":
+            fields = _route_fields(project, fields, row=row)
+        default = kind == "routes" and fields["is_source_default"]
+        converts_default = kind == "routes" and row.is_source_default and not default
+        if converts_default and TestingWorkspaceRoute.objects.filter(
+            project=project, is_source_default=False,
+        ).count() >= CUSTOM_ROUTE_INVENTORY_LIMIT:
+            return Response({"detail": "Testing custom rule inventory limit reached."}, status=409)
+        if fields["is_active"] and not default and (
+            not row.is_active or converts_default
+        ) and not _active_slot(project, kind):
             return Response({"detail": "Testing active resource limit reached."}, status=409)
         if (
             kind in ("sources", "destinations")
@@ -384,8 +451,6 @@ class TestingResourceDetailView(TestingResourceView):
             .exists()
         ):
             return Response({"detail": "Testing resource name already exists."}, status=409)
-        if kind == "routes":
-            fields = _route_fields(project, fields)
         if kind == "destinations" and fields["signing_protocol"] != row.signing_protocol:
             raise ValidationError(
                 "Rotate the certificate-free Testing signing key to change protocol."

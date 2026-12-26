@@ -15,6 +15,7 @@ from apps.billing.plan_policy import (
 )
 
 SCHEMA_VERSION = 2
+UNLIMITED_CAPACITY_KEYS = frozenset({"project_sources"})
 PLAN_ORDER = ("free", "flex", "team")
 CAPACITY_KEYS = {
     "workspace_projects": ("active_projects", "ACTIVE_PROJECT_LIMIT"),
@@ -73,6 +74,7 @@ def catalog_revision(catalog):
         "plans": catalog,
         "enterprise_features": sorted(ENTERPRISE_CONTRACT_FEATURES),
         "plan_order": PLAN_ORDER,
+        "unlimited_resources": sorted(UNLIMITED_CAPACITY_KEYS),
         "proposed_security_features": {
             plan: proposed_security_features(plan) for plan in PLAN_ORDER
         },
@@ -98,6 +100,8 @@ def capacity_selection(catalog, *, resources, enterprise_features):
             if name not in resources:
                 continue
             limit = catalog[plan][name]
+            if name in UNLIMITED_CAPACITY_KEYS and limit is None:
+                continue
             if limit is None or resources[name] > limit:
                 matched = False
                 mismatches.append(
@@ -131,6 +135,7 @@ def capacity_selection(catalog, *, resources, enterprise_features):
     )
     return {
         "options": options,
+        "unlimited_resources": sorted(UNLIMITED_CAPACITY_KEYS),
         "lowest_standard_resource_fit": resource_match,
         "standard_fit": match,
         "commercial_review_required": match is None,
