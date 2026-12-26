@@ -1650,7 +1650,13 @@ function useScopedList(scope, field, seed) {
   return [items, setItems, removeProject, records];
 }
 
-const deliverySections = new Set(['overview', 'logs', 'destinations', 'projects', 'workspace', 'security']);
+const deliverySections = new Set([
+  'overview', 'logs', 'destinations', 'projects', 'workspace', 'security',
+  'alerts', 'sources', 'support', 'test-studio',
+]);
+const dashboardSections = new Set([
+  ...deliverySections, 'dlq', 'routing', 'portal', 'billing', 'account',
+]);
 const ProductionDelivery = dynamic(
   () => import('../new-dashboard/dashboard').then(module => module.ProductionDelivery),
   { loading: () => <div role="status" className="hs-dashboard min-h-screen bg-[#09090b] p-6 text-xs text-zinc-400">Loading deliveries…</div> },
@@ -1667,23 +1673,22 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
   const [entry] = useState(() => {
     const query = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
     const section = query.get('section') || 'overview';
-    return query.get('mode') === 'production' && deliverySections.has(section) ? section : null;
+    const mode = query.get('mode');
+    return (mode === 'production' || mode === 'testing') && dashboardSections.has(section)
+      ? { section, environment: mode === 'production' ? 'Production' : 'Testing' }
+      : null;
   });
-  const [activeEnvironment, setActiveEnvironment] = useState(entry ? 'Production' : initialEnvironment);
-  const [activeNav, setActiveNav] = useState(entry || 'overview');
+  const [activeEnvironment, setActiveEnvironment] = useState(entry?.environment || initialEnvironment);
+  const [activeNav, setActiveNav] = useState(entry?.section || 'overview');
   const isDelivery = activeEnvironment === 'Production' && deliverySections.has(activeNav);
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (isDelivery) {
-      url.searchParams.set('mode', 'production');
+    if (dashboardSections.has(activeNav)) {
+      url.searchParams.set('mode', activeEnvironment.toLowerCase());
       url.searchParams.set('section', activeNav);
-    } else if (url.searchParams.get('mode') === 'production' &&
-               deliverySections.has(url.searchParams.get('section') || 'overview')) {
-      url.searchParams.delete('mode');
-      url.searchParams.delete('section');
     } else return;
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
-  }, [activeNav, isDelivery]);
+  }, [activeNav, activeEnvironment]);
   const [profile, setProfile] = useState(initialProfile);
   const account = useLiveAccount(activeNav === 'account');
   // Retain only the latest verified identity when leaving Account Settings.
