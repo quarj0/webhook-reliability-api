@@ -1650,7 +1650,7 @@ function useScopedList(scope, field, seed) {
   return [items, setItems, removeProject, records];
 }
 
-const deliverySections = new Set(['overview', 'logs', 'destinations']);
+const deliverySections = new Set(['overview', 'logs', 'destinations', 'projects', 'workspace', 'security']);
 const ProductionDelivery = dynamic(
   () => import('../new-dashboard/dashboard').then(module => module.ProductionDelivery),
   { loading: () => <div role="status" className="hs-dashboard min-h-screen bg-[#09090b] p-6 text-xs text-zinc-400">Loading deliveries…</div> },
