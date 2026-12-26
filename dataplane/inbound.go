@@ -21,12 +21,13 @@ import (
 )
 
 type inboundMessage struct {
-	Key, Type    string
-	Reference    string
-	Fingerprint  [32]byte
-	Body         []byte
-	Destinations []string
-	Transformed  map[string][]byte
+	Key, Type                            string
+	Reference                            string
+	Fingerprint                          [32]byte
+	Body                                 []byte
+	Destinations                         []string
+	Transformed                          map[string][]byte
+	verifiedProvider, verificationScheme string
 }
 type inboundResult struct {
 	ID                  string     `json:"id"`
@@ -95,7 +96,8 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !inboundSignature(src.Provider, src.Secret, enrichSourceHeaders(r), body, time.Now()) {
+	verifiedProvider, verificationScheme, verified := inboundVerification(src.Provider, src.Secret, enrichSourceHeaders(r), body, time.Now())
+	if !verified {
 		writeError(w, 401, "webhook signature rejected")
 		return
 	}
@@ -116,6 +118,9 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			writeError(w, 503, "batched inbound intake is unavailable")
 			return
+		}
+		for i := range messages {
+			messages[i].verifiedProvider, messages[i].verificationScheme = verifiedProvider, verificationScheme
 		}
 		results, err := store.acceptInboundBatch(r.Context(), src, messages)
 		if err != nil {
@@ -141,6 +146,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		// The verifier authenticated the exact, unique Webhook-Id value.
 		msg.Key = r.Header.Get("Webhook-Id")
 	}
+	msg.verifiedProvider, msg.verificationScheme = verifiedProvider, verificationScheme
 	result, err := a.inbound.acceptInbound(r.Context(), src, msg)
 	if err != nil {
 		writeStoreError(w, err)

@@ -213,8 +213,8 @@ func reserveInboundItem(ctx context.Context, tx pgx.Tx, source inboundSource, ms
 	var result inboundResult
 	result.Type = msg.Type
 	result.Routed = len(msg.Destinations)
-	err := tx.QueryRow(ctx, `INSERT INTO hookstride_data.inbound_receipts(project_id,source_id,external_id,fingerprint,routed)
- VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id::text`, source.Project, source.ID, msg.Key, msg.Fingerprint[:], result.Routed).Scan(&result.ID)
+	err := tx.QueryRow(ctx, `INSERT INTO hookstride_data.inbound_receipts(project_id,source_id,external_id,fingerprint,routed,verified_provider,verification_scheme)
+ VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,'')) ON CONFLICT DO NOTHING RETURNING id::text`, source.Project, source.ID, msg.Key, msg.Fingerprint[:], result.Routed, msg.verifiedProvider, msg.verificationScheme).Scan(&result.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var digest []byte
 		err = tx.QueryRow(ctx, `SELECT id::text,fingerprint,routed,COALESCE(CASE WHEN credit_hold_status='held_for_credits' AND credit_hold_expires_at<=clock_timestamp() THEN 'expired_for_credits' ELSE credit_hold_status END,''),credit_hold_expires_at FROM hookstride_data.inbound_receipts WHERE project_id=$1 AND source_id=$2 AND external_id=$3`, source.Project, source.ID, msg.Key).Scan(&result.ID, &digest, &result.Routed, &result.Status, &result.CreditHoldExpiresAt)

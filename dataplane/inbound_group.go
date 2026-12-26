@@ -39,7 +39,7 @@ func (g *groupedIntake) acceptInboundBatch(ctx context.Context, source inboundSo
 
 func (g *groupedIntake) commitInbound(route managedRoute, calls []*inboundCall) {
 	active := calls[:0]
-	var keys, types, bodies []string
+	var keys, types, bodies, providers, schemes []string
 	var fingerprints [][]byte
 	for _, c := range calls {
 		if err := c.ctx.Err(); err != nil {
@@ -51,6 +51,8 @@ func (g *groupedIntake) commitInbound(route managedRoute, calls []*inboundCall) 
 		types = append(types, c.message.Type)
 		bodies = append(bodies, string(c.message.payloadFor(route.destination)))
 		fingerprints = append(fingerprints, c.message.Fingerprint[:])
+		providers = append(providers, c.message.verifiedProvider)
+		schemes = append(schemes, c.message.verificationScheme)
 	}
 	if len(active) == 0 {
 		return
@@ -58,7 +60,7 @@ func (g *groupedIntake) commitInbound(route managedRoute, calls []*inboundCall) 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	records, err := g.bulkIntake(ctx, inboundBulkStatement, len(active),
-		route.project, route.source, []byte(route.snapshot), route.destination, keys, fingerprints, types, bodies)
+		route.project, route.source, []byte(route.snapshot), route.destination, keys, fingerprints, types, bodies, providers, schemes)
 	for i, c := range active {
 		if errors.Is(err, errRetrySeparately) {
 			result, perRequestErr := g.postgresStore.acceptInbound(c.ctx, c.source, c.message)
