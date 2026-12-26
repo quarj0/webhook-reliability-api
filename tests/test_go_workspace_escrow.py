@@ -40,7 +40,11 @@ from apps.controlplane.go_paid_pending_publisher import (
     publish_inactive_paid_project_shells,
 )
 from apps.controlplane.models import AccountMembership, ProjectSubscription
-from apps.events.django_admission import AdmissionFreezeConflict, freeze_workspace_admission
+from apps.events.django_admission import (
+    AdmissionFreezeConflict,
+    freeze_workspace_admission,
+    read_workspace_drain,
+)
 from apps.events.legacy_receipts import stage_legacy_outbound_receipts
 from apps.webhooks.acceptance_receipts import payload_digest
 from apps.webhooks.allowances import usage_snapshot
@@ -95,6 +99,76 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
         target = MagicMock()
         cursor = target.cursor.return_value.__enter__.return_value
         return grant, args, target, cursor
+
+    def test_commissioned_mixed_production_testing_scope_never_meters_or_freezes_testing(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires real PostgreSQL source admission guards")
+        # The main source still prohibits Testing. Emulate only the future
+        # additive constraint on the Django-owned disposable test database.
+        self.assertTrue(connection.settings_dict["NAME"].startswith("test_"))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT EXISTS (SELECT FROM pg_constraint "
+                "WHERE conrelid='webhooks_project'::regclass "
+                "AND conname='wh_project_environment_production_only')"
+            )
+            had_legacy_constraint = cursor.fetchone()[0]
+            if had_legacy_constraint:
+                cursor.execute(
+                    "ALTER TABLE webhooks_project DROP CONSTRAINT "
+                    "wh_project_environment_production_only"
+                )
+        try:
+            testing = Project.objects.create(
+                account=self.owner, name="Testing", slug="testing",
+                environment=Project.Environment.TESTING,
+            )
+            testing_endpoint = Endpoint.objects.create(
+                project=testing, name="Fixture", url="https://testing.example.test/hooks",
+            )
+            Event.objects.create(endpoint=testing_endpoint, event_type="test.event", payload={})
+            pin = uuid4()
+            grant = reserve_remaining_paid(workspace_id=self.owner.pk, target_id=pin)
+            self.assertEqual(set(grant.project_ids), {str(self.project.pk), str(self.sibling.pk)})
+            self.assertEqual(grant.units, 10)
+            freeze_workspace_admission(
+                workspace_id=self.owner.pk, project_ids=grant.project_ids, epoch=grant.pk,
+            )
+            testing.refresh_from_db()
+            self.assertIsNone(testing.django_admission_epoch)
+            self.assertTrue(read_workspace_drain(
+                workspace_id=self.owner.pk, project_ids=grant.project_ids, epoch=grant.pk,
+            ).drained)
+            self.assertEqual(
+                reserve_remaining_paid(workspace_id=self.owner.pk, target_id=pin).pk, grant.pk,
+            )
+            with self.assertRaises(GoEscrowConflict):
+                go_escrow._record_project_usage(grant, {str(testing.pk): 1})
+            self.assertFalse(UsageMonthly.objects.filter(
+                project=testing, go_events_ingested__gt=0,
+            ).exists())
+
+            # A previously corrupted archived Testing sibling is not silently
+            # excluded from the exact source fence and reservation assertions.
+            Project.objects.filter(pk=testing.pk).update(
+                is_active=False, django_admission_epoch=grant.pk,
+            )
+            with self.assertRaisesRegex(GoEscrowConflict, "legacy admission fence"):
+                reserve_remaining_paid(workspace_id=self.owner.pk, target_id=pin)
+            with self.assertRaisesRegex(AdmissionFreezeConflict, "legacy admission fence"):
+                read_workspace_drain(
+                    workspace_id=self.owner.pk, project_ids=grant.project_ids, epoch=grant.pk,
+                )
+        finally:
+            Project.objects.filter(
+                account=self.owner, environment=Project.Environment.TESTING,
+            ).delete()
+            if had_legacy_constraint:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "ALTER TABLE webhooks_project ADD CONSTRAINT "
+                        "wh_project_environment_production_only CHECK (environment = 'production')"
+                    )
 
     def test_commissioned_flex_extension_reserves_once_and_requires_full_fence(self):
         grant, args, _, _ = self._commissioned_usage_fixture()

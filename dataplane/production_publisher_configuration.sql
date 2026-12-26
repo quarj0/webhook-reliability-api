@@ -104,6 +104,13 @@ BEGIN
     IF NOT FOUND THEN
         RAISE insufficient_privilege USING MESSAGE = 'Configuration source workspace unavailable';
     END IF;
+    PERFORM 1 FROM public.webhooks_project WHERE account_id = target_workspace
+        ORDER BY id FOR NO KEY UPDATE;
+    IF EXISTS (SELECT FROM public.webhooks_project p WHERE p.account_id = target_workspace
+        AND coalesce(to_jsonb(p)->>'environment', 'production') <> 'production'
+        AND p.django_admission_epoch IS NOT NULL) THEN
+        RAISE insufficient_privilege USING MESSAGE = 'Non-Production project has a legacy admission fence';
+    END IF;
     SELECT array_agg(q.id ORDER BY q.id), bool_and(q.fenced)
       INTO source_scope, source_fenced
       FROM (
@@ -111,6 +118,7 @@ BEGIN
           AND coalesce(to_jsonb(p)->>'environment', 'production') = 'production') AS fenced
         FROM public.webhooks_project p
         WHERE p.account_id = target_workspace AND p.is_active
+          AND coalesce(to_jsonb(p)->>'environment', 'production') = 'production'
         ORDER BY p.id LIMIT 201 FOR NO KEY UPDATE
       ) q;
     IF source_scope IS NULL OR cardinality(source_scope) NOT BETWEEN 1 AND 200
@@ -353,8 +361,14 @@ BEGIN
         RAISE insufficient_privilege USING MESSAGE = 'Configuration publisher workspace unavailable';
     END IF;
     PERFORM 1 FROM public.webhooks_project WHERE account_id = target_workspace ORDER BY id FOR UPDATE;
+    IF EXISTS (SELECT FROM public.webhooks_project p WHERE p.account_id = target_workspace
+        AND coalesce(to_jsonb(p)->>'environment', 'production') <> 'production'
+        AND p.django_admission_epoch IS NOT NULL) THEN
+        RAISE insufficient_privilege USING MESSAGE = 'Non-Production project has a legacy admission fence';
+    END IF;
     SELECT array_agg(p.id ORDER BY p.id) INTO scope FROM public.webhooks_project p
-        WHERE p.account_id = target_workspace AND p.is_active;
+        WHERE p.account_id = target_workspace AND p.is_active
+          AND coalesce(to_jsonb(p)->>'environment', 'production') = 'production';
     IF scope IS NULL OR cardinality(scope) NOT BETWEEN 1 AND 200
        OR EXISTS (SELECT FROM public.webhooks_project p WHERE p.id = ANY(scope)
           AND (p.django_admission_epoch IS DISTINCT FROM expected_handoff
