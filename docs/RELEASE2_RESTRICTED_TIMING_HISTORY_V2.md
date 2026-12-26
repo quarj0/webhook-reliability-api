@@ -13,7 +13,10 @@ worker INSERT statements remain valid before and after expansion. New readers
 use two versioned functions whose signatures preserve legacy response shape,
 exact scoped-key identity and project, configuration/key expiry, Production
 scope, explicit dashboard-only export checks, bounded list offset/export,
-and tuple-scoped outbox timing. Detail attempts are capped at the newest 100;
+and tuple-scoped outbox timing. Malformed UUIDs are never cast, lists enforce
+bounded valid status/origin/search/time/HTTP filters, and detail ID arrays are
+one-dimensional, non-null and bounded. Unknown historical internal-error text
+is reduced to `unknown`; invalid HTTP status values become null. Detail attempts are capped at the newest 100;
 the historical delivered timestamp is preserved. Response bodies stay
 suppressed; no new credentials, request payload formats, held/polling or
 commercial semantics are introduced. Legacy functions are unchanged.

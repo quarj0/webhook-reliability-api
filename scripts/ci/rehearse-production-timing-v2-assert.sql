@@ -1,7 +1,7 @@
 
 SET SESSION AUTHORIZATION hookstride_prod_go_worker;
 INSERT INTO hookstride_data.delivery_attempts(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,receiver_response_us,due_wait_ms,failure_type)
-VALUES ('33000000-0000-4000-8000-000000000001',2,429,'retry',2,1400,22000,0,NULL);
+VALUES ('33000000-0000-4000-8000-000000000001',2,429,'retry',2,1400,22000,0,'synthetic_internal_untrusted_text');
 INSERT INTO hookstride_data.delivery_attempts(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,receiver_response_us,due_wait_ms,failure_type,dispatch_duration_us,observed_dns_us,observed_connect_us,observed_tls_us)
 VALUES ('33000000-0000-4000-8000-000000000001',3,200,'delivered',3,1500,27000,0,NULL,28750,NULL,1250,2200),
        ('33000000-0000-4000-8000-000000000002',1,200,'delivered',3,1500,27000,0,NULL,999999,888888,777777,666666);
@@ -63,6 +63,7 @@ BEGIN
         OR (r.record->'attempts'->0->>'observed_tls_ms')::numeric IS DISTINCT FROM 2.2
         OR r.record->'attempts'->0->>'observed_dns_ms' IS NOT NULL
         OR r.record->'attempts'->1->>'duration_ms' IS NOT NULL
+        OR r.record->'attempts'->1->>'error' IS DISTINCT FROM 'unknown'
         OR r.record->'attempts'->2->>'duration_ms' IS NOT NULL
         OR r.record->'attempts'->0->>'status_code' IS DISTINCT FROM '200' THEN
         RAISE EXCEPTION 'Timing units, absent trace, legacy writes, or project scope failed';
@@ -77,7 +78,15 @@ BEGIN
        OR NOT EXISTS(SELECT FROM hookstride_data.api_event_list_v2(dashboard_key,'','','','','','',0,NULL,NULL,50,0,true,'',''))
        OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(dashboard_key,'','','','','','',0,NULL,NULL,50,1,true,'',''))
        OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(own_key,'','','','','','',0,NULL,NULL,50,1000001,false,'',''))
-       OR EXISTS(SELECT FROM hookstride_data.api_event_details_v2(own_key,array_fill(own_event,ARRAY[201])) WHERE authorized) THEN
+       OR EXISTS(SELECT FROM hookstride_data.api_event_details_v2(own_key,array_fill(own_event,ARRAY[201])) WHERE authorized)
+       OR EXISTS(SELECT FROM hookstride_data.api_event_details_v2(own_key,ARRAY[own_event,NULL::uuid]) WHERE authorized)
+       OR EXISTS(SELECT FROM hookstride_data.api_event_details_v2(own_key,ARRAY[[own_event],[foreign_event]]) WHERE authorized)
+       OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(own_key,'','','invalid-uuid','','','',0,NULL,NULL,50,0,false,'',''))
+       OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(own_key,'','','','','','not-uuid',0,NULL,NULL,50,0,false,'',''))
+       OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(own_key,'','','','','','',0,NULL,NULL,50,0,false,'bad',''))
+       OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(own_key,'invalid','','','','','',0,NULL,NULL,50,0,false,'',''))
+       OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(own_key,'','','','','','',600,NULL,NULL,50,0,false,'',''))
+       OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(own_key,'','','','','','',0,'infinity',NULL,50,0,false,'','')) THEN
         RAISE EXCEPTION 'Export or history bounds broadened';
     END IF;
     FOR forbidden IN SELECT decode(repeat(k,32),'hex') FROM unnest(ARRAY['03','04','05','06','07','08','09','10','ff']) k LOOP
