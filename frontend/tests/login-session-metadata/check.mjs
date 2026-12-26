@@ -34,7 +34,7 @@ const tokens = { email:'whrctl_email_fixture_token', complete:'whrctl_mfa_fixtur
 const expires = new Date(Date.now()+3600000).toISOString();
 const publicIdentity = '70ab5928-40d4-4d30-8f20-9f75851fc912';
 const profile = {id:7,public_id:publicIdentity,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User',date_joined:'2026-12-01T12:00:00Z',authentication_method:'email_code'};
-let emailMode = 'direct', metadataStatus = 204, metadata = [], loginRequests=[];
+let emailMode = 'direct', metadataStatus = 204, metadata = [], loginRequests=[], oauthNonce;
 function seal(value) {
   const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',createHash('sha256').update(cookieKey).digest(),iv);
   const ciphertext=Buffer.concat([cipher.update(JSON.stringify(value)),cipher.final()]);
@@ -73,7 +73,7 @@ const fixture=createServer(async(req,res)=>{
     assert.equal(req.headers['user-agent'],ua);
     assert.equal(req.headers['cf-connecting-ip'],undefined);
     assert.notEqual(req.headers['x-forwarded-for'],'9.9.9.9');
-    if (loginPath==='google') assert.equal(JSON.parse(raw).id_token,'fixture-only-id-token');
+    if (loginPath==='google') assert.deepEqual(JSON.parse(raw),{id_token:'fixture-only-id-token',nonce:oauthNonce,signup:true});
     loginRequests.push(loginPath);
     if (loginPath==='email'&&emailMode==='challenge') return send(202,{requires_mfa:true,enrollment_required:true,can_skip_enrollment:true,challenge});
     if (loginPath==='email'&&emailMode==='fail') return send(400,{detail:'Invalid code'});
@@ -92,7 +92,7 @@ await Promise.all([once(reserve,'listening'),once(fixture,'listening')]);
 const port=reserve.address().port;reserve.close();const origin='http://127.0.0.1:'+port;
 const preload=resolve('tests/login-session-metadata/oauth-fixture.cjs');
 const server=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port',String(port)],{
-  env:{...process.env,NEXT_TELEMETRY_DISABLED:'1',NODE_OPTIONS:[process.env.NODE_OPTIONS,`--require=${preload}`].filter(Boolean).join(" "),HOOKSTRIDE_SESSION_SECRET:cookieKey,HOOKSTRIDE_LOGIN_METADATA_SECRET:withoutSecret ? '' : key,HOOKSTRIDE_LOGIN_METADATA_EDGE:'',HOOKSTRIDE_BACKEND_ORIGIN:'http://127.0.0.1:'+fixture.address().port,HOOKSTRIDE_PUBLIC_SITE_ORIGIN:'https://hookstride.com',GOOGLE_OAUTH_CLIENT_ID:'fixture-client',GOOGLE_OAUTH_CLIENT_SECRET:'fixture-secret'},stdio:'inherit',
+  env:{...process.env,NEXT_TELEMETRY_DISABLED:'1',NODE_OPTIONS:[process.env.NODE_OPTIONS,`--require=${preload}`].filter(Boolean).join(" "),HOOKSTRIDE_SESSION_SECRET:cookieKey,HOOKSTRIDE_LOGIN_METADATA_SECRET:withoutSecret ? '' : key,HOOKSTRIDE_LOGIN_METADATA_EDGE:'',HOOKSTRIDE_BACKEND_ORIGIN:'http://127.0.0.1:'+fixture.address().port,HOOKSTRIDE_PUBLIC_SITE_ORIGIN:origin,HOOKSTRIDE_GOOGLE_REDIRECT_URI:'',GOOGLE_OAUTH_CLIENT_ID:'fixture-client',GOOGLE_OAUTH_CLIENT_SECRET:'fixture-secret'},stdio:'inherit',
 });
 server.once("exit",(code,signal)=>{if(code!==0 && signal!=="SIGTERM") console.error("Login fixture server exited",{code,signal});});
 const requestHeaders={Origin:origin,'Content-Type':'application/json','User-Agent':ua,'CF-Connecting-IP':'8.8.8.8','X-Forwarded-For':'9.9.9.9'};
@@ -126,9 +126,28 @@ try {
   assert.equal(response.status,200);headerCookie(response,'hookstride_web_session');assert.equal(metadata.at(-1),tokens.saml);
   response=await post('/api/auth/mfa/settings',{action:'disable',code:'123456'},sessionCookie);
   assert.equal(response.status,200);assert.equal(metadata.at(-1),tokens.settings);
-  const state={state:'fixture-state',nonce:'fixture-nonce',verifier:'fixture-verifier',redirectUri:'https://hookstride.com/api/auth/google/callback',createdAt:Date.now()};
-  response=await fetch(origin+'/api/auth/google/callback?state=fixture-state&code=fixture-code',{headers:{...requestHeaders,Cookie:'hookstride_google_oauth='+seal(state)},redirect:'manual'});
+  // Exercise the real OAuth start and callback end to end with synthetic
+  // Google exchange and v2 Django fixtures, never the external provider.
+  response=await fetch(origin+'/api/auth/google/start?intent=signup',{redirect:'manual'});
+  assert.equal(response.status,307);
+  const authorization=new URL(response.headers.get('location'));
+  assert.equal(authorization.origin,'https://accounts.google.com');
+  assert.equal(authorization.searchParams.get('redirect_uri'),origin+'/api/auth/google/callback');
+  assert.equal(authorization.searchParams.get('code_challenge_method'),'S256');
+  oauthNonce=authorization.searchParams.get('nonce');
+  const state=authorization.searchParams.get('state');
+  assert.ok(oauthNonce && state);
+  const oauthCookie=headerCookie(response,'hookstride_google_oauth');
+  const callback=origin+'/api/auth/google/callback?'+new URLSearchParams({state,code:'fixture-code'});
+  response=await fetch(callback,{headers:{...requestHeaders,Cookie:oauthCookie},redirect:'manual'});
   assert.equal(response.status,307);headerCookie(response,'hookstride_web_session');assert.equal(metadata.at(-1),tokens.google);
+  // Even a correctly sealed cookie from a different callback configuration
+  // must not get to the token exchange or create a session.
+  const foreignState={state:'fixture-state',nonce:'fixture-nonce',verifier:'fixture-verifier',redirectUri:'https://hookstride.com/api/auth/google/callback',createdAt:Date.now()};
+  response=await fetch(origin+'/api/auth/google/callback?state=fixture-state&code=fixture-code',{headers:{...requestHeaders,Cookie:'hookstride_google_oauth='+seal(foreignState)},redirect:'manual'});
+  assert.equal(response.status,307);
+  assert.match(new URL(response.headers.get('location')).searchParams.get('google_error'),/Invalid Google sign-in callback/);
+  assert.ok(!response.headers.getSetCookie().some(item=>item.startsWith('hookstride_web_session=')));
   emailMode='fail';const prior=metadata.length;
   response=await post('/api/auth/verify',{challenge,code:'12345678'});assert.equal(response.status,400);assert.equal(metadata.length,prior);
   emailMode='direct';metadataStatus=403;response=await post('/api/auth/verify',{challenge,code:'12345678'});

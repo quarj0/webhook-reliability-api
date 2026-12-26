@@ -252,11 +252,12 @@ In the **`hookstride-dev` Cloudflare Worker**, keep
 `HOOKSTRIDE_SESSION_SECRET` (distinct, 32+ random characters) as a
 **runtime Secret** and set `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` to
 `https://hookstride-dev.quarjoba.workers.dev` as **Text**.
-Google sign-in is **disabled on this dev UI Worker**, so no
-`GOOGLE_OAUTH_CLIENT_ID` or `GOOGLE_OAUTH_CLIENT_SECRET` bindings
-are needed there. Delete stale placeholder Text variables of those names
-from the dev Worker's Settings → Variables and Secrets. Do not replace
-them with production credentials or disable strict config checks.
+Google sign-in can use this development Worker once a dedicated dev Google
+OAuth web client is registered for
+`https://hookstride-dev.quarjoba.workers.dev/api/auth/google/callback`
+and its encrypted client ID/secret are configured on both the dev Worker
+and the dev Django API. Do not reuse production credentials. Email/MFA
+deployments continue to work before Google credentials are provisioned.
 
 Production `main` retains both encrypted Google OAuth bindings and the
 working Google login UI. No production auth changes are required.
