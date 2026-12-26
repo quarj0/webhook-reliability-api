@@ -5,9 +5,12 @@ and hold the same writer lease around mutations. This component does not
 commission a fleet, change database authority, or authorize public routing.
 """
 import copy
+import ipaddress
 import re
 import subprocess
 import time
+import unicodedata
+from urllib.parse import unquote, urlsplit
 
 from production_candidate_admission import GO_IMAGES
 from production_full_stack_docker import ingress_name, verify_ingress_peer, verify_peer
@@ -23,6 +26,76 @@ CHECKS = {"go-api": "check-health", "go-destination-probe": "check-probe-health"
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def _direct_tls_database_uri(value):
+    """Canonicalize only a direct, explicitly verified PostgreSQL URI.
+
+    Credentials remain in process memory, never in guard error messages.
+    Reject ambiguous libpq routing, startup options and TLS aliases rather
+    than treating them as equivalent. Percent escapes are decoded once.
+    """
+    require(type(value) is str and 0 < len(value) <= 8192
+            and all(33 <= ord(ch) <= 126 for ch in value)
+            and "#" not in value and "\\" not in value
+            and not re.search(r"%(?![0-9A-Fa-f]{2})", value),
+            "Invalid direct TLS database URI")
+
+    def decode(raw):
+        result = unquote(raw, encoding="utf-8", errors="strict")
+        require(bool(result) and not any(unicodedata.category(ch).startswith("C")
+                                         for ch in result), "Invalid direct TLS database URI")
+        return result
+
+    uri = urlsplit(value)
+    require(uri.scheme in ("postgres", "postgresql") and uri.netloc.count("@") == 1,
+            "Invalid direct TLS database URI")
+    userinfo, authority = uri.netloc.split("@")
+    user_raw, separator, password_raw = userinfo.partition(":")
+    require(separator and user_raw and password_raw, "Invalid direct TLS database URI")
+    user, password = decode(user_raw), decode(password_raw)
+    require(re.fullmatch(r"[A-Za-z0-9_.-]{1,63}", user)
+            and uri.path.startswith("/") and uri.path.count("/") == 1,
+            "Invalid direct TLS database URI")
+    database = decode(uri.path[1:])
+    require(re.fullmatch(r"[A-Za-z0-9_.-]{1,63}", database),
+            "Invalid direct TLS database URI")
+
+    if authority.startswith("["):
+        match = re.fullmatch(r"\[([0-9A-Fa-f:.]+)\](?::([0-9]{1,5}))?", authority)
+        require(match, "Invalid direct TLS database URI")
+        host = str(ipaddress.IPv6Address(match[1]))
+    else:
+        match = re.fullmatch(r"([A-Za-z0-9.-]{1,253})(?::([0-9]{1,5}))?", authority)
+        require(match, "Invalid direct TLS database URI")
+        host = match[1].lower()
+        require(all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                    for label in host.split(".")), "Invalid direct TLS database URI")
+        if re.fullmatch(r"[0-9.]+", host):
+            host = str(ipaddress.IPv4Address(host))
+    port = int(match[2]) if match[2] is not None else 5432
+    require(0 < port <= 65535 and (match[2] is None or str(port) == match[2]),
+            "Invalid direct TLS database URI")
+
+    query = {}
+    for pair in uri.query.split("&"):
+        require(pair.count("=") == 1, "Invalid direct TLS database URI")
+        key_raw, val_raw = pair.split("=")
+        key, val = decode(key_raw), decode(val_raw)
+        require(key not in query, "Invalid direct TLS database URI")
+        query[key] = val
+    require(query == {"sslmode": "verify-full", "sslrootcert": "/run/hookstride-db/ca.crt"},
+            "Invalid direct TLS database URI")
+    return (uri.scheme, user, password, host, port, database,
+            query["sslmode"], query["sslrootcert"])
+
+
+def same_direct_tls_database(left, right):
+    """Equal effective scope and credentials, allowing only URI representation."""
+    try:
+        return _direct_tls_database_uri(left) == _direct_tls_database_uri(right)
+    except (ValueError, UnicodeError, TypeError):
+        return False
 
 
 def private_bridge(engine, name):
@@ -382,7 +455,7 @@ class GoRetainedInfrastructure:
         api = self.engine.inspect(plan["new_slot"])
         env = dict(entry.split("=", 1) for entry in config["Env"])
         api_env = dict(entry.split("=", 1) for entry in api["Config"]["Env"])
-        require(env.get("DATABASE_URL") and env["DATABASE_URL"] == api_env.get("DATABASE_URL")
+        require(same_direct_tls_database(env.get("DATABASE_URL"), api_env.get("DATABASE_URL"))
                 and env.get("DATABASE_GATEWAY_BIND_HOST") == "10.240.246.4",
                 "Retained gateway database binding changed")
         mounts = obj["Mounts"]

@@ -28,6 +28,14 @@ with a restricted login, scoped RLS, SCRAM channel binding, verified TLS hostnam
 connection cap, rejected writes, rejected wrong TLS identity and normal recovery.
 No production database, customer, credentials, or provider operations are used.
 
+The retained Go gateway still requires the exact fixed topology, gateway script,
+psycopg/libpq versions, CA and live `--check`. Its source database binding compares
+only canonical direct PostgreSQL URIs: exact effective database, credentials,
+host/port, explicitly verified TLS mode and CA, no route aliases or unknown or
+duplicate parameters. Equivalent percent encoding/query ordering is accepted;
+actual libpq parsing and negative identity/scope/TLS cases are tested. No password
+or user change is authorized by this comparison.
+
 This profile is **retained only**, not permission to terminate or replace the
 legacy gateway. A future separately reviewed maintenance/replacement procedure
 must fence and drain its exact worker consumers, verify all active sessions fully

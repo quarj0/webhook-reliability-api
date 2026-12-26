@@ -8,6 +8,7 @@ import sys
 import psycopg
 
 sys.path.insert(0, str(pathlib.Path("scripts/ops").resolve()))
+from production_full_stack_go import same_direct_tls_database  # noqa: E402
 from production_full_stack_host import PUBLISHER_SESSION_PROOF_SQL  # noqa: E402
 
 EXPECTED_SESSION = ("legacy_gateway_reader", "legacy_gateway_reader",
@@ -108,7 +109,24 @@ async def exercise(module, ca, pg_port):
         assert gateway.active == 0
 
 
+def libpq_representation_proof():
+    # Validate the exact accepted representation with libpq's parser too.
+    # No credentials or endpoints from outside this disposable test.
+    left = ("postgresql://control:p:ss@db.example.com:5432/hookstride"
+            "?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt")
+    right = ("postgresql://%63ontrol:p%3Ass@DB.EXAMPLE.COM/hook%73tride"
+             "?sslrootcert=%2frun%2fhookstride-db%2fca.crt&sslmode=verify%2Dfull")
+    assert same_direct_tls_database(left, right)
+    a, b = (psycopg.conninfo.conninfo_to_dict(uri) for uri in (left, right))
+    for opts in (a, b):
+        opts["host"] = opts["host"].lower()
+        opts["port"] = opts.get("port", "5432")
+    assert a == b
+    print("PASS equivalent direct TLS URI matches actual libpq parsing")
+
+
 def main():
+    libpq_representation_proof()
     old, ca, port = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), int(sys.argv[3])
     current = pathlib.Path("deploy/egress/database_gateway.py")
     modules = (

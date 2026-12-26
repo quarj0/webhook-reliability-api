@@ -12,6 +12,7 @@ from production_full_stack_go import (
     GoIngressLifecycle,
     GoRetainedInfrastructure,
     GoWorkerLifecycle,
+    same_direct_tls_database,
 )
 from production_full_stack_transaction import INGRESS_ROLES
 
@@ -31,7 +32,9 @@ def profile(role, identity, revision):
             "Hostname": name, "User": "65532:65532",
             "Entrypoint": ["/hookstride-data-plane"],
             "Cmd": ["serve-production-ingress" if role == "go-api" else "serve-probes"],
-            "Env": ["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://hookstride-production-go-egress:3128"],
+            "Env": [
+                "HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://hookstride-production-go-egress:3128",
+            ],
             "Labels": {"org.opencontainers.image.revision": revision,
                        "com.docker.compose.project": GO_PROJECT,
                        "com.docker.compose.service": role, "traefik.enable": "false"},
@@ -252,6 +255,63 @@ class GoWorkerTests(unittest.TestCase):
             self.host.verify_worker(self.plan, "old")
 
 
+DIRECT_DSN = (
+    "postgresql://control:p%40ss@db.example.com:5432/hookstride"
+    "?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+)
+EQUIVALENT_DSN = (
+    "postgresql://%63ontrol:p%40ss@DB.EXAMPLE.COM/hook%73tride"
+    "?sslrootcert=%2frun%2fhookstride-db%2fca.crt&sslmode=verify%2Dfull"
+)
+
+
+class DirectGatewayBindingTests(unittest.TestCase):
+    def test_only_equivalent_uri_representation_is_accepted(self):
+        self.assertTrue(same_direct_tls_database(DIRECT_DSN, EQUIVALENT_DSN))
+        self.assertTrue(same_direct_tls_database(DIRECT_DSN, DIRECT_DSN))
+        self.assertTrue(same_direct_tls_database(
+            DIRECT_DSN.replace("p%40ss", "p:ss"),
+            EQUIVALENT_DSN.replace("p%40ss", "p%3Ass"),
+        ))
+
+    def test_different_identity_scope_or_tls_is_refused(self):
+        for changed in (
+            DIRECT_DSN.replace("control:", "another:"),
+            DIRECT_DSN.replace("p%40ss", "other"),
+            DIRECT_DSN.replace("db.example.com", "foreign.example.com"),
+            DIRECT_DSN.replace(":5432", ":5433"),
+            DIRECT_DSN.replace("/hookstride?", "/foreign?"),
+            DIRECT_DSN.replace("verify-full", "require"),
+            DIRECT_DSN.replace("ca.crt", "other.crt"),
+            DIRECT_DSN.replace("postgresql://", "postgres://"),
+        ):
+            with self.subTest(changed=changed):
+                self.assertFalse(same_direct_tls_database(DIRECT_DSN, changed))
+
+    def test_identical_unsafe_uris_are_not_treated_as_compatible(self):
+        for invalid in (
+            DIRECT_DSN + "&sslmode=verify-full", DIRECT_DSN + "&sslrootcert=/other",
+            DIRECT_DSN + "&hostaddr=127.0.0.1", DIRECT_DSN + "&host=foreign",
+            DIRECT_DSN + "&user=other", DIRECT_DSN + "&service=foo",
+            DIRECT_DSN + "&options=-c%20role%3Dother",
+            DIRECT_DSN + "&application_name=extra",
+            DIRECT_DSN + "#", DIRECT_DSN + "%", DIRECT_DSN + "%ZZ",
+            DIRECT_DSN.replace("p%40ss", "p%00ss"),
+            DIRECT_DSN.replace("p%40ss", "p%FFss"),
+            DIRECT_DSN.replace("control:", "control%2F:"),
+            DIRECT_DSN.replace("/hookstride?", "/hook%2Fstride?"),
+            DIRECT_DSN.replace("db.example.com", "db.example.com,other"),
+            DIRECT_DSN.replace("db.example.com", "%2Ftmp%2Fsocket"),
+            DIRECT_DSN.replace(":5432", ":"),
+            DIRECT_DSN.replace(":5432", ":05432"),
+            DIRECT_DSN.replace(":5432", ":65536"),
+            DIRECT_DSN.replace("db.example.com", "127.1"),
+            " " + DIRECT_DSN, DIRECT_DSN.replace("db.example.com", "db.\nexample.com"),
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(same_direct_tls_database(invalid, invalid))
+
+
 class RetainedInfrastructureTests(unittest.TestCase):
     def setUp(self):
         self.gateway, self.proxy = "3" * 64, "4" * 64
@@ -266,7 +326,7 @@ class RetainedInfrastructureTests(unittest.TestCase):
         gateway["Config"]["Labels"]["com.docker.compose.service"] = "database-gateway"
         gateway["Config"].update(
             Cmd=["python", "deploy/egress/database_gateway.py"],
-            Env=["DATABASE_URL=fixture", "DATABASE_GATEWAY_BIND_HOST=10.240.246.4"],
+            Env=["DATABASE_URL=" + DIRECT_DSN, "DATABASE_GATEWAY_BIND_HOST=10.240.246.4"],
         )
         gateway["NetworkSettings"]["Networks"] = {
             DB_BRIDGE: {"IPAddress": "10.240.246.4",
@@ -284,6 +344,7 @@ class RetainedInfrastructureTests(unittest.TestCase):
         for obj in (gateway, proxy):
             obj["State"]["Health"] = {"Status": "healthy"}
         candidate = copy.deepcopy(gateway)
+        candidate["Config"]["Env"] = ["DATABASE_URL=" + EQUIVALENT_DSN]
         self.objects = {self.gateway: gateway, self.proxy: proxy, "candidate": candidate}
         self.engine.inspect.side_effect = self.objects.__getitem__
         self.engine.network.side_effect = lambda name: {
@@ -317,6 +378,17 @@ class RetainedInfrastructureTests(unittest.TestCase):
         self.assertTrue(self.host.verify_retained(self.plan))
         self.assertTrue(all(call.args[0][0] in {"ps", "exec", "diff"}
                             for call in self.docker.call_args_list))
+        self.engine.stop.assert_not_called()
+        self.docker.assert_any_call([
+            "exec", self.gateway, "python", "deploy/egress/database_gateway.py", "--check",
+        ], 20)
+
+    def test_refuses_different_retained_database_scope(self):
+        self.objects["candidate"]["Config"]["Env"] = [
+            "DATABASE_URL=" + EQUIVALENT_DSN.replace("hook%73tride", "foreign"),
+        ]
+        with self.assertRaisesRegex(ValueError, "database binding changed"):
+            self.host.verify_retained(self.plan)
         self.engine.stop.assert_not_called()
 
     def test_refuses_duplicate_gateway_or_changed_address(self):
