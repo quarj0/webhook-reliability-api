@@ -21,7 +21,6 @@ BLOCKED_DESTINATION_PREFIXES = tuple(
     )
 )
 BLOCKED_DESTINATION_NAMES = ("localhost", "local", "internal", "home.arpa", "test", "invalid")
-_AMBIGUOUS_ADDRESS_PART = re.compile(r"(?:[0-9]+|0x[0-9a-f]+)\Z", re.I)
 
 
 def public_destination_address(address) -> bool:
@@ -36,6 +35,15 @@ def public_destination_address(address) -> bool:
             address.version == network.version and address in network
             for network in BLOCKED_DESTINATION_PREFIXES
         )
+    )
+
+
+def _ambiguous_address_part(label: str) -> bool:
+    # ASCII label syntax is already checked. Avoid regex backtracking on
+    # repeated zeros while rejecting every decimal or hexadecimal component.
+    return (bool(label) and all("0" <= ch <= "9" for ch in label)) or (
+        label.startswith("0x") and len(label) > 2
+        and all(ch in "0123456789abcdef" for ch in label[2:])
     )
 
 
@@ -59,7 +67,7 @@ def public_destination_host(raw: str) -> bool:
             or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
                    for label in labels)):
         return False
-    if all(_AMBIGUOUS_ADDRESS_PART.fullmatch(label) for label in labels):
+    if all(_ambiguous_address_part(label) for label in labels):
         return False
     return not any(
         host == suffix or host.endswith("." + suffix) for suffix in BLOCKED_DESTINATION_NAMES
