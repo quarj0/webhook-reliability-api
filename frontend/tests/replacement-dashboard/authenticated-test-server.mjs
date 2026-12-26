@@ -24,6 +24,39 @@ const fixtureTokens = new Set([
 const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, async (request, response) => {
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "private, no-store");
+  // Only synthetic signed session credentials may exercise canonical test routes.
+  if (request.headers.authorization === "Bearer whrctl_studio_session_fixture_only") {
+    const project = "11111111-1111-1111-1111-111111111111";
+    const destination = "44444444-4444-4444-4444-444444444444";
+    const path = `/control/v2/projects/${project}/destinations/${destination}/go-test/`;
+    if (![path+"session/",path+"studio/session/"].includes(request.url) ||
+        request.headers["x-hookstride-delivery-key"]) {
+      response.statusCode=404;
+      response.end(JSON.stringify({detail:"Fixture session route unavailable."}));
+      return;
+    }
+    const workflow=request.url===path+"studio/session/"?"test_studio_v1":"destination_quick_test_v1";
+    const receipt={project,destination,workflow,authorization:"dashboard_session"};
+    if(request.method==="GET"){
+      response.end(JSON.stringify({...receipt,dispatch:"live"}));
+      return;
+    }
+    if(request.method==="POST"){
+      let raw="";
+      for await(const chunk of request)raw+=chunk;
+      const body=JSON.parse(raw);
+      const fields=workflow==="test_studio_v1"?["request_id","workflow","event_type","payload_json"]:["request_id"];
+      if(Object.keys(body).length!==fields.length||Object.keys(body).some(key=>!fields.includes(key))){
+        response.statusCode=400;
+        response.end(JSON.stringify({detail:"Unexpected fixture test body."}));return;
+      }
+      response.statusCode=202;
+      response.end(JSON.stringify({...receipt,id:"77777777-7777-7777-7777-777777777777",
+        request_id:body.request_id,destination:body.event_type==="wrong.receipt"?"33333333-3333-3333-3333-333333333333":destination}));
+      return;
+    }
+    response.statusCode=405;response.end("{}");return;
+  }
   if (dashboardPreflightFixture(request, response)) return;
   if (await billingFixture(request, response)) return;
   if (request.method === "POST" && request.url === "/control/v2/support/contact/") {

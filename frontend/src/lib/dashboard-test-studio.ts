@@ -1,4 +1,6 @@
 export const TEST_STUDIO_WORKFLOW = "test_studio_v1";
+export const QUICK_TEST_WORKFLOW = "destination_quick_test_v1";
+export type SessionTestWorkflow = typeof TEST_STUDIO_WORKFLOW | typeof QUICK_TEST_WORKFLOW;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 export function validStudioDraft(eventType: unknown, payload: unknown): boolean {
@@ -8,12 +10,26 @@ export function validStudioDraft(eventType: unknown, payload: unknown): boolean 
   try { JSON.parse(payload); return true; } catch { return false; }
 }
 
-export function matchedStudioReceipt(
-  value: unknown, project: string, destination: string, requestId: string,
+export function matchesSessionTestCapability(
+  value: unknown, project: string, destination: string, workflow: SessionTestWorkflow,
+): boolean {
+  if (!value || typeof value !== "object") return false;
+  const capability = value as Record<string, unknown>;
+  return capability.authorization === "dashboard_session" && capability.dispatch === "live"
+    && capability.workflow === workflow && capability.project === project
+    && capability.destination === destination;
+}
+
+export function matchedSessionTestReceipt(
+  value: unknown, project: string, destination: string, requestId: string, workflow: SessionTestWorkflow,
 ): string | null {
   if (!value || typeof value !== "object") return null;
   const receipt = value as Record<string, unknown>;
-  return receipt.workflow === TEST_STUDIO_WORKFLOW
+  return receipt.authorization === "dashboard_session" && receipt.workflow === workflow
     && receipt.project === project && receipt.destination === destination && receipt.request_id === requestId
     && typeof receipt.id === "string" && uuid.test(receipt.id) ? receipt.id : null;
+}
+
+export function matchedStudioReceipt(value: unknown, project: string, destination: string, requestId: string) {
+  return matchedSessionTestReceipt(value, project, destination, requestId, TEST_STUDIO_WORKFLOW);
 }
