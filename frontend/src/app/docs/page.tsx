@@ -373,11 +373,13 @@ export default async function DocsPage() {
               </CodeBlock>
               <p className="muted-caption">
                 Use a <strong>Control API token</strong> from your dashboard,
-                not a webhook API key. The CLI defaults to production;{" "}
-                <code>--env dev</code> selects development. The console
+                not a webhook API key. CLI 1.2.0 defaults to API v1 for production and API v2 when{" "}
+                <code>--env dev</code> selects development. Override the API version with{" "}
+                <code>--api-version v1</code> or <code>--api-version v2</code> only when the selected origin supports it. The CLI does not switch versions on errors. The console
                 prompt shows <code>[production]</code> or{" "}
                 <code>[production:project-id]</code>. Install from PyPI using
-                the command above.
+                the command above to install the latest release; use <code>uv tool upgrade hookstride-cli</code> to upgrade. For reproducible builds, optionally pin <code>hookstride-cli==1.2.0</code>. Check development API v2 readiness with{" "}
+                <code>hookstride --env dev --api-version v2 status</code>.
               </p>
             </div>
           </section>

@@ -10,7 +10,7 @@ from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress
 from apps.billing.workspace_entitlements import require_plan_feature
 from apps.webhooks.models import Endpoint
 
-from .delivery_contracts import InvalidDeliveryContract, validate_field_map
+from .delivery_contracts import InvalidDeliveryContract, field_map_error_message, validate_field_map
 from .models import (
     EndpointDeliveryContract,
     EventRoute,
@@ -338,7 +338,7 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
         try:
             return validate_field_map(value)
         except InvalidDeliveryContract as exc:
-            raise serializers.ValidationError(str(exc)) from exc
+            raise serializers.ValidationError(field_map_error_message(exc)) from None
 
     def validate(self, attrs):
         mode = attrs.get(

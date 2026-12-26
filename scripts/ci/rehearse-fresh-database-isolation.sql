@@ -15,15 +15,23 @@ SET SESSION AUTHORIZATION hookstride_prod_go_api;
 DO $$ BEGIN
     BEGIN
         PERFORM 1 FROM public.legacy_rollback_marker;
-        RAISE EXCEPTION 'Fresh API role read old rollback database';
+        RAISE EXCEPTION 'Fresh role read old rollback database';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+    BEGIN
+        UPDATE public.legacy_rollback_marker SET marker='unexpected';
+        RAISE EXCEPTION 'Fresh role modified old rollback data';
     EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END; $$;
 RESET SESSION AUTHORIZATION;
 SET SESSION AUTHORIZATION hookstride_prod_go_worker;
 DO $$ BEGIN
     BEGIN
+        PERFORM 1 FROM public.legacy_rollback_marker;
+        RAISE EXCEPTION 'Fresh role read old rollback database';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+    BEGIN
         UPDATE public.legacy_rollback_marker SET marker='unexpected';
-        RAISE EXCEPTION 'Fresh worker role modified old rollback data';
+        RAISE EXCEPTION 'Fresh role modified old rollback data';
     EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END; $$;
 RESET SESSION AUTHORIZATION;
@@ -31,7 +39,11 @@ SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
 DO $$ BEGIN
     BEGIN
         PERFORM 1 FROM public.legacy_rollback_marker;
-        RAISE EXCEPTION 'Fresh publisher role read old rollback database';
+        RAISE EXCEPTION 'Fresh role read old rollback database';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+    BEGIN
+        UPDATE public.legacy_rollback_marker SET marker='unexpected';
+        RAISE EXCEPTION 'Fresh role modified old rollback data';
     EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END; $$;
 RESET SESSION AUTHORIZATION;
@@ -39,7 +51,11 @@ SET SESSION AUTHORIZATION hookstride_prod_go_legacy;
 DO $$ BEGIN
     BEGIN
         PERFORM 1 FROM public.legacy_rollback_marker;
-        RAISE EXCEPTION 'Fresh legacy-scoped login read archived rollback data';
+        RAISE EXCEPTION 'Fresh role read old rollback database';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+    BEGIN
+        UPDATE public.legacy_rollback_marker SET marker='unexpected';
+        RAISE EXCEPTION 'Fresh role modified old rollback data';
     EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END; $$;
 RESET SESSION AUTHORIZATION;

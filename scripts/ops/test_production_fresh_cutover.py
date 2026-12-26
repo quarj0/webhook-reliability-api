@@ -133,6 +133,16 @@ class FixtureHost:
         self.new_writable=False
         return True
 
+    def fence_old_writes_for_rollback(self, _):
+        if not self._step("fence_old_writes_for_rollback"):
+            return False
+        self.old_writers=False
+        self.maintenance=True
+        return True
+
+    def verify_old_rollback_route(self, _):
+        return self._step("verify_old_rollback_route") and not self.new_route and not self.new_writable
+
     def restore_old_route_while_fenced(self, _):
         assert not self.new_writable
         if not self._step("restore_old_route_while_fenced"):
@@ -142,7 +152,8 @@ class FixtureHost:
         return True
 
     def ensure_old_writers_only(self, _):
-        assert self.maintenance and not self.new_writable
+        assert not self.new_route and not self.new_writable
+        assert self.journal.read()["state"]=="rollback-authorized"
         if not self._step("ensure_old_writers_only"):
             return False
         self.new_writers=False
@@ -154,6 +165,7 @@ class FixtureHost:
 
     def open_old_route(self, _):
         assert self.old_writers and not self.new_writers and not self.new_route
+        assert self.journal.read()["state"]=="rollback-authorized"
         if not self._step("open_old_route"):
             return False
         self.maintenance=False
@@ -260,6 +272,58 @@ class FreshCutoverTests(TestCase):
             recover(host,self.journal)
         self.assertEqual(self.journal.read()["state"],"maintenance")
         self.assertNotIn("restore_old_route_while_fenced",host.events)
+
+    def test_visible_commit_rename_without_directory_sync_never_opens(self):
+        host=FixtureHost(self.journal)
+        sync=self.journal._sync_parent
+        def fail_commit_sync():
+            if self.journal.read()["state"]=="committed":
+                raise OSError("synthetic directory sync failure")
+            sync()
+        self.journal._sync_parent=fail_commit_sync
+        with self.assertRaises(OSError):
+            self.start(host)
+        self.assertEqual(self.journal.read()["state"],"committed")
+        self.assertNotIn("open_new_route",host.events)
+        with self.assertRaises(OSError):
+            recover(host,self.journal)
+        self.assertFalse(host.new_writable)
+        self.assertNotIn("ensure_new_writers_only",host.events)
+        self.journal._sync_parent=sync
+        self.assertEqual(recover(host,self.journal),"opened")
+        self.assertTrue(host.new_writable)
+
+    def test_rollback_authority_sync_precedes_old_writers(self):
+        host=FixtureHost(self.journal,refuse="verify_current_candidate_receipt")
+        sync=self.journal._sync_parent
+        def fail_rollback_sync():
+            if self.journal.read()["state"]=="rollback-authorized":
+                raise OSError("synthetic directory sync failure")
+            sync()
+        self.journal._sync_parent=fail_rollback_sync
+        with self.assertRaises(OSError):
+            self.start(host)
+        self.assertEqual(self.journal.read()["state"],"rollback-authorized")
+        self.assertFalse(host.old_writers)
+        with self.assertRaises(OSError):
+            recover(host,self.journal)
+        self.assertNotIn("ensure_old_writers_only",host.events)
+        self.journal._sync_parent=sync
+        self.assertEqual(recover(host,self.journal),"rolled-back")
+        self.assertTrue(host.old_writers)
+
+    def test_reopened_old_authority_recovery_does_not_require_unchanged_backup(self):
+        host=FixtureHost(self.journal,refuse="verify_current_candidate_receipt",fail="verify_old_public_health")
+        with self.assertRaises(RuntimeError):
+            self.start(host)
+        self.assertEqual(self.journal.read()["state"],"rollback-authorized")
+        self.assertTrue(host.old_writers)
+        self.assertFalse(host.maintenance)
+        host.fail=None
+        host.refuse="verify_old_database_unchanged"
+        self.assertEqual(recover(host,self.journal),"rolled-back")
+        self.assertFalse(host.new_writable)
+        self.assertTrue(host.old_writers)
 
     def test_committed_journal_cannot_transition_to_old_route(self):
         self.journal.begin(self.plan)

@@ -48,8 +48,11 @@ a stale archive over any writes.
    fenced, prove route, distinct DB and actual old writer shutdown. Persist the
    commit before any public writes on the new database. Open only new writers.
 5. Precommit failure restores old route/writers only if new never writable and
-   old database intact. Postcommit failure fences new writes and recovers
-   forward with exact new route/DB. Never restore old automatically after
+   old database intact. Persist rollback authority before opening old writers;
+   recovery resumes the exact old route without requiring an unchanged backup
+   after legitimate restored old writes. Every recovery must fsync the exact
+   authority record and its directory before opening writers. Postcommit failure
+   fences new writes and recovers forward with exact new route/DB. Never restore old automatically after
    any possible new writes or authority; no old data is erased.
 
 The hosted fixture creates **two disposable logical databases on one PG18.7
@@ -58,7 +61,10 @@ Go schema bootstrap, restricted role tests, actual image rehearsal run on the
 new synthetic database. Then actual session roles cannot read/mutate the old
 sentinel; old marker and absence of Go schema are unchanged and OIDs differ.
 It does not prove production provider capacity, full v2 source composition,
-live route/maintenance middleware, or real secrets. Unit simulator proves
+live route/maintenance middleware, or real secrets. The concrete adapter must
+also prove actual separated new Django login/schema-owner authority over TLS,
+with no old object read or mutation, no elevated runtime role, and no implicit
+administrator fallback; the CI bootstrap owner is synthetic and does not prove that. Unit simulator proves
 journal crash/rollback phases and no ordinary controller changes. All CI data
 is synthetic; no remote DB creation or actual launch is authorized by this PR.
 

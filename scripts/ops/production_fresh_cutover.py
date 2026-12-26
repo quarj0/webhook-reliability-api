@@ -32,7 +32,7 @@ FIELDS = {
 }
 STATES = (
     "prepared", "maintenance", "old-drained", "new-route-fenced", "committed",
-    "opened", "rolled-back",
+    "opened", "rollback-authorized", "rolled-back",
 )
 MAX_BYTES = 16384
 
@@ -109,13 +109,11 @@ class Journal:
     def exists(self):
         return os.path.lexists(self.path)
 
-    def read(self):
-        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
-                    and info.st_nlink == 1 and not info.st_mode & 0o077, "Untrusted journal")
-            data = stream.read(MAX_BYTES + 1)
+    def _read_record(self, stream):
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                and info.st_nlink == 1 and not info.st_mode & 0o077, "Untrusted journal")
+        data = stream.read(MAX_BYTES + 1)
         require(0 < len(data) <= MAX_BYTES, "Invalid journal size")
         value = json.loads(data, object_pairs_hook=unique)
         require(type(value) is dict and set(value) == {"plan", "state", "fingerprint"}
@@ -123,6 +121,28 @@ class Journal:
         validate(value["plan"])
         require(value["fingerprint"] == fingerprint(value["plan"]), "Journal fingerprint mismatch")
         return value
+
+    def read(self):
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            return self._read_record(stream)
+
+    def _sync_parent(self):
+        parent = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+
+    def ensure_durable(self, plan, state):
+        expected = {"plan":plan, "state":state, "fingerprint":fingerprint(plan)}
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            require(self._read_record(stream) == expected, "Journal authority changed")
+            os.fsync(stream.fileno())
+            self._sync_parent()
+            require(os.path.samestat(os.fstat(stream.fileno()), self.path.lstat())
+                    and self.read() == expected, "Journal authority changed during sync")
 
     def _write(self, record, *, initial):
         data = (json.dumps(record, sort_keys=True) + "\n").encode()
@@ -138,11 +158,7 @@ class Journal:
                 os.unlink(tmp)
             else:
                 os.replace(tmp, self.path)
-            parent = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                os.fsync(parent)
-            finally:
-                os.close(parent)
+            self._sync_parent()
         finally:
             Path(tmp).unlink(missing_ok=True)
 
@@ -153,11 +169,12 @@ class Journal:
     def advance(self, plan, before, after):
         require(before in STATES and after in STATES, "Unknown transition")
         allowed = {
-            "prepared": {"maintenance", "rolled-back"},
-            "maintenance": {"old-drained", "rolled-back"},
-            "old-drained": {"new-route-fenced", "rolled-back"},
-            "new-route-fenced": {"committed", "rolled-back"},
+            "prepared": {"maintenance", "rollback-authorized"},
+            "maintenance": {"old-drained", "rollback-authorized"},
+            "old-drained": {"new-route-fenced", "rollback-authorized"},
+            "new-route-fenced": {"committed", "rollback-authorized"},
             "committed": {"opened"},
+            "rollback-authorized": {"rolled-back"},
         }
         require(after in allowed.get(before, set()), "Invalid journal transition")
         require(self.read() == {"plan":plan, "state":before, "fingerprint":fingerprint(plan)},
@@ -169,18 +186,31 @@ def _restore_before_commit(host, journal, plan, state):
     # A new write may never be lost by restoring the old database/route. A
     # crashed adapter must prove the new write fence still covers ALL paths.
     require(host.verify_new_write_fence(plan) is True, "New writes cannot be excluded")
+    require(host.fence_old_writes_for_rollback(plan) is True, "Old writes not fenced for rollback")
     require(host.verify_old_database_unchanged(plan) is True, "Old database identity/state changed")
     require(host.restore_old_route_while_fenced(plan) is True, "Old route restore failed")
+    require(host.verify_old_rollback_route(plan) is True, "Old route/DB pin mismatch")
+    journal.advance(plan,state,"rollback-authorized")
+    _forward_after_rollback_authority(host,journal,plan)
+
+
+def _forward_after_rollback_authority(host, journal, plan):
+    # Even a visible rename can be lost to power loss if the parent sync failed.
+    # Never reopen the old writer until its restored authority is durable.
+    journal.ensure_durable(plan,"rollback-authorized")
+    require(host.verify_new_write_fence(plan) is True, "New writes cannot be excluded")
+    require(host.verify_old_rollback_route(plan) is True, "Old route/DB pin mismatch")
     require(host.ensure_old_writers_only(plan) is True, "Old singleton recovery refused")
     require(host.verify_old_private_health(plan) is True, "Old release not healthy")
     require(host.open_old_route(plan) is True, "Old route remains fenced")
     require(host.verify_old_public_health(plan) is True, "Old public release not healthy")
-    journal.advance(plan,state,"rolled-back")
+    journal.advance(plan,"rollback-authorized","rolled-back")
 
 
 def _forward_after_commit(host, journal, plan):
     # Commit is fsynced BEFORE any public new writes are possible. Even if
     # actual writes are unknown after a crash, never restore old automatically.
+    journal.ensure_durable(plan,"committed")
     require(host.verify_new_route_and_database(plan) is True, "Committed fresh route drift")
     require(host.verify_old_writers_stopped(plan) is True, "Old writer may still be active")
     require(host.ensure_new_writers_only(plan) is True, "New singleton authority unavailable")
@@ -237,7 +267,7 @@ def apply(host, journal, plan, *, approved_plan_sha256):
             if state == "committed":
                 require(host.fence_new_writes_for_forward_recovery(plan) is True,
                         "Could not restore retryable new-route maintenance")
-            elif state not in ("opened", "rolled-back"):
+            elif state not in ("opened", "rolled-back", "rollback-authorized"):
                 _restore_before_commit(host, journal, plan, state)
             raise
         return "opened"
@@ -258,6 +288,9 @@ def recover(host,journal):
                         "Could not restore retryable new-route maintenance")
                 raise
             return "opened"
+        if state == "rollback-authorized":
+            _forward_after_rollback_authority(host,journal,plan)
+            return "rolled-back"
         if state == "opened":
             require(host.verify_old_writers_stopped(plan) is True
                     and host.verify_new_route_and_database(plan) is True
