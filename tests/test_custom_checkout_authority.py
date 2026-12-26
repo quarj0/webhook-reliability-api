@@ -21,6 +21,8 @@ from apps.billing.usd_fx import FX_NAME
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord, BillingRefund, ControlToken
+from apps.controlplane.passwordless import verified_user
+from tests.project_fixtures import create_test_project
 from tests.test_billing_payment_intents import CONFIG, client_for, create_fixture, initialize
 
 RUNTIME = "apps.billing.custom_checkout.checkout_runtime_ready"
@@ -286,6 +288,53 @@ class CustomCheckoutAuthorityTests(TestCase):
         charge = BillingRecord.objects.get()
         self.assertEqual(charge.unissued_checkout_identity, "")
         self.assertFalse(CustomWorkspacePeriod.objects.exists())
+
+    @patch(RUNTIME, return_value=True)
+    @patch(INITIALIZE)
+    @patch(RATE)
+    def test_foreign_preview_and_quote_cannot_initialize(self, rate, provider, runtime):
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        signed = self.preview()
+        q = self.quote(signed)
+        self.assertEqual(q.status_code, 201, q.data)
+        other = verified_user(email="custom-other@example.invalid", workspace_name="Other")
+        project = create_test_project(other)
+        client = client_for(other)
+        prefix = f"/control/v2/projects/{project.pk}/billing/custom/"
+        foreign_preview = client.post(
+            prefix + "quote/",
+            {"preview_quote": signed},
+            format="json",
+            secure=True,
+        )
+        self.assertEqual(foreign_preview.status_code, 404, foreign_preview.data)
+        foreign_intent = client.post(
+            prefix + "payment-intent/",
+            self.accepted(q.data),
+            format="json",
+            secure=True,
+            HTTP_IDEMPOTENCY_KEY="foreign-custom",
+        )
+        self.assertEqual(foreign_intent.status_code, 404, foreign_intent.data)
+        rate.assert_called_once()
+        provider.assert_not_called()
+        self.assertFalse(BillingRecord.objects.exists())
+
+    @patch(RUNTIME, return_value=True)
+    @patch(INITIALIZE)
+    @patch(RATE)
+    def test_stale_fx_or_revoked_approval_refuses_new_charge(self, rate, provider, runtime):
+        signed = self.preview()
+        rate.return_value = RateObservation(Decimal("10"), self.now - timedelta(hours=37))
+        self.assertEqual(self.quote(signed).status_code, 503)
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        q = self.quote(signed)
+        self.assertEqual(q.status_code, 201, q.data)
+        self.policy.revoked_at = timezone.now()
+        self.policy.save(update_fields=["revoked_at"])
+        self.assertEqual(self.intent(q.data).status_code, 503)
+        provider.assert_not_called()
+        self.assertFalse(BillingRecord.objects.exists())
 
 
 @skipUnless(connection.vendor == "postgresql", "requires PostgreSQL")

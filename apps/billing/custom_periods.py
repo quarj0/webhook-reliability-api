@@ -18,6 +18,7 @@ def active_custom_period(workspace_id, *, now=None):
             starts_at__lte=now,
             ends_at__gt=now,
             record__status="succeeded",
+            record__provider_status="success",
             record__plan_code="custom",
             record__provider="direct",
             record__subscription__project__account_id=workspace_id,
@@ -25,9 +26,10 @@ def active_custom_period(workspace_id, *, now=None):
             quote__workspace_id=workspace_id,
             quote__project_id=F("record__subscription__project_id"),
             quote__intent__charge_id=F("record_id"),
+            quote__intent__subscription_id=F("record__subscription_id"),
             contract__workspace_id=workspace_id,
             contract__status="approved",
-            contract__approved_at__lte=now,
+            contract__approved_at=F("starts_at"),
             contract__valid_from=F("starts_at"),
             contract__valid_until=F("ends_at"),
             payload_policy="payload-64kib-v1",
@@ -38,7 +40,7 @@ def active_custom_period(workspace_id, *, now=None):
     if row is None:
         return None
     from .custom_checkout import digest, plan_snapshot, terms_for
-    from .purchase_terms import snapshot_plan
+    from .purchase_terms import PAYMENT_INTENT_PREFIX, is_billing_provider_reference, snapshot_plan
 
     quote = row.quote
     selection = quote.selection
@@ -52,6 +54,12 @@ def active_custom_period(workspace_id, *, now=None):
         return None
     if (
         not immutable_match
+        or not row.record.external_id.startswith(PAYMENT_INTENT_PREFIX)
+        or not is_billing_provider_reference(row.record.external_id)
+        or not quote.owner_identity
+        or (quote.owner_id is not None and quote.owner_identity != str(quote.owner_id))
+        or quote.intent.owner_id != quote.owner_id
+        or selection.get("catalog_revision") != quote.policy.catalog_revision
         or row.ends_at != row.starts_at + timedelta(days=30)
         or row.starts_at != row.verified_at
         or not quote.issued_at <= quote.intent.created_at <= row.provider_paid_at < quote.expires_at

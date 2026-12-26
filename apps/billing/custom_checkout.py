@@ -238,18 +238,24 @@ def anchor(record):
         )
         .first()
     )
+    if quote is None or not isinstance(quote.selection, dict):
+        return None
+    try:
+        snapshot_matches = record.reserved_plan == snapshot_plan(
+            plan_snapshot(quote)
+        ) and quote.terms_digest == digest(terms_for(quote))
+    except KeyError, TypeError, ValueError, ArithmeticError:
+        return None
     if (
-        quote is None
+        not snapshot_matches
         or not quote.owner_identity
         or (quote.owner_id is not None and quote.owner_identity != str(quote.owner_id))
         or quote.intent.owner_id != quote.owner_id
         or quote.intent.subscription_id != record.subscription_id
         or quote.intent.integration_identity != checkout_integration_identity()
         or quote.intent.integration_identity != quote.policy.integration_identity
-        or record.reserved_plan != snapshot_plan(plan_snapshot(quote))
         or (record.amount_minor, record.currency) != (quote.amount_minor, quote.currency)
         or not quote.issued_at <= quote.intent.created_at < quote.expires_at
-        or quote.terms_digest != digest(terms_for(quote))
     ):
         return None
     return quote
