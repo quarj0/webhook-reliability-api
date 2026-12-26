@@ -63,7 +63,7 @@ export function DeadLetterQueueSection({
                 {pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1">Clear receipt and start new request (may charge again)</button>}
               </div>
             )}
-            <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+            <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">

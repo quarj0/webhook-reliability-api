@@ -767,7 +767,10 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
                 {/* Destination inventory and replay policies */}
-                {!showNoProjectEmptyState && activeNav === "destinations" && (
+                {!showNoProjectEmptyState && activeNav === "destinations" && live && liveResources.destinationPhase === "loading" && (
+                  <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-300">Loading project data…</p>
+                )}
+                {!showNoProjectEmptyState && activeNav === "destinations" && (!live || liveResources.destinationPhase === "ready") && (
                   <DestinationsSection
                     testRequestIds={destinationTestRequestIds}
                     copyToClipboard={copyToClipboard}

@@ -1746,7 +1746,6 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
         mfaEnabled: false,
       }))
     : [];
-  const displayedTeamMembers = liveWorkspaceEnabled ? liveWorkspaceMembers : teamMembers;
   useEffect(() => {
     if (!liveWorkspaceMembership) return;
     setWorkspace((current) => ({ ...current, id: liveWorkspaceMembership.account_id,
@@ -1907,6 +1906,7 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
 
   // Team, Security, Billing & Flex Credits State
   const [teamMembers, setTeamMembers] = usePersistentState(activeEnvironment, 'team', isSandboxEnv ? INITIAL_TEAM : []);
+  const displayedTeamMembers = liveWorkspaceEnabled ? liveWorkspaceMembers : teamMembers;
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('Developer');
   const [memberToRemove,setMemberToRemove] = useState(null);
