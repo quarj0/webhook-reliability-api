@@ -425,3 +425,36 @@ jobs:
           assert any(case.get("name") == "test_sync_rolls_back_when_digest_belongs_to_another_project" for case in cases), "cross-project digest rollback fixture did not run"
           assert any(case.get("name") == "test_signed_saml_revocation_during_private_observation" for case in cases), "late signed SAML revocation fixture did not run"
           PY
+      - name: Verify native payload storage and retention on both disposable databases
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          uv run pytest -q --junitxml="$RUNNER_TEMP/payload-storage.xml" tests/test_native_payload_compression.py
+          (
+            cd dataplane
+            go test -json -count=1 -run '^Test(PayloadTOASTCompressionPreservesAcceptedJSON|RetentionDrainRemovesBacklogBeyondOneBatchWithoutCrossingScope|RetentionKeepsPendingAndPreservesPrunedReceipts|RetentionDrainFairBoundedAndIsolatesErrors|RetentionDrainStopsOnCancellation|DeliveryClaimAuthorityFencesLegacyWorkerBeforeV2|TestingReceiptRetentionIsScopedAndBounded)$' .
+          ) > "$RUNNER_TEMP/payload-storage-go.jsonl" || { cat "$RUNNER_TEMP/payload-storage-go.jsonl"; exit 1; }
+          cat "$RUNNER_TEMP/payload-storage-go.jsonl"
+          uv run python - <<'PYCODE'
+          import json, os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          temp = Path(os.environ["RUNNER_TEMP"])
+          cases = parse(temp / "payload-storage.xml").findall(".//testcase")
+          expected = {"test_real_migration_and_roundtrip"}
+          assert expected <= {case.attrib["name"] for case in cases if len(case) == 0}
+          events = [json.loads(line) for line in (temp / "payload-storage-go.jsonl").read_text().splitlines()]
+          expected_go = {"TestPayloadTOASTCompressionPreservesAcceptedJSON",
+                         "TestRetentionDrainRemovesBacklogBeyondOneBatchWithoutCrossingScope",
+                         "TestRetentionKeepsPendingAndPreservesPrunedReceipts",
+                         "TestRetentionDrainFairBoundedAndIsolatesErrors", "TestRetentionDrainStopsOnCancellation",
+                         "TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2",
+                         "TestTestingReceiptRetentionIsScopedAndBounded"}
+          assert expected_go <= {event.get("Test") for event in events if event.get("Action") == "pass"}
+          PYCODE
