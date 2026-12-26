@@ -251,10 +251,6 @@ def _credit_terms_question(text):
         r"(?:renew|buy|purchase|add credits)\b", text,
     ):
         return False
-    if re.search(r"\b(?:how many|show|check|read)\b", text) and re.search(
-        r"\b(?:my|our|current|remain(?:ing|s)?|left|do i have|do we have)\b", text,
-    ) and not re.search(r"\b(?:roll(?:s|ing)?[ -]*over|carry|expire|reset|renew)\b", text):
-        return False
     if _CREDIT_CONTEXT.search(text):
         return True
     return bool((_PLAN.search(text) or re.search(r"\bplans?\b", text))
