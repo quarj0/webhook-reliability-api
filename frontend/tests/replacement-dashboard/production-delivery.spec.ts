@@ -73,38 +73,39 @@ test('live destination controls persist only accepted backend changes and displa
   await page.getByTitle('Toggle Secret Visibility').click();
   await expect(copy).toBeDisabled();
   await expect(page.getByRole('heading',{name:'Live Receiver',exact:true})).toBeVisible();
-  const deliveryKey = 'whrk_' + 'a'.repeat(16) + '_' + 'b'.repeat(43);
   const testId = '4d444444-4444-4444-4444-444444444444';
   const requests: Record<string,unknown>[] = [];
-  await page.route('**/api/projects/'+projectId+'/destinations/'+destinationId+'/go-test',async route=>{
+  await page.route('**/api/projects/'+projectId+'/destinations/'+destinationId+'/go-test*',async route=>{
     const request=route.request();
-    expect(request.headers()['x-hookstride-delivery-key']).toBe(deliveryKey);
+    expect(request.headers()['x-hookstride-delivery-key']).toBeUndefined();
+    if(request.method()==='GET')return route.fulfill({status:200,json:{project:projectId,destination:destinationId,
+      workflow:'destination_quick_test_v1',authorization:'dashboard_session',dispatch:'live'}});
     const body=request.postDataJSON();
     expect(Object.keys(body)).toEqual(['request_id']);
     requests.push(body);
     if(requests.length===1) return route.fulfill({status:503,json:{detail:'Confirmation unavailable'}});
-    return route.fulfill({status:202,json:{id:testId}});
+    return route.fulfill({status:202,json:{id:testId,project:projectId,destination:destinationId,request_id:body.request_id,workflow:'destination_quick_test_v1',authorization:'dashboard_session'}});
   });
   await page.getByRole('button',{name:'Test',exact:true}).click();
   const testDialog=page.getByRole('dialog',{name:'Send signed test event'});
-  await testDialog.getByLabel('Project delivery API key').fill(deliveryKey);
+  await expect(testDialog.getByLabel('Project delivery API key')).toHaveCount(0);
   await testDialog.getByRole('button',{name:'Send signed test'}).click();
   await expect(testDialog.getByRole('alert')).toContainText('Retry this same test');
-  await expect(testDialog.getByLabel('Project delivery API key')).toHaveValue('');
+  await expect(testDialog.getByLabel('Project delivery API key')).toHaveCount(0);
   await testDialog.getByRole('button',{name:'Cancel'}).click();
   const navigation=page.locator('nav');
   await navigation.getByRole('button',{name:/Delivery Inspector/}).click();
   await expect(testDialog).toHaveCount(0);
   await navigation.getByRole('button',{name:/Destinations/}).click();
   await page.getByRole('button',{name:'Test',exact:true}).click();
-  await testDialog.getByLabel('Project delivery API key').fill(deliveryKey);
+  await expect(testDialog.getByLabel('Project delivery API key')).toHaveCount(0);
   await testDialog.getByRole('button',{name:'Send signed test'}).click();
   await expect(testDialog.getByRole('status')).toContainText('Signed test accepted for delivery');
   await expect(testDialog.getByRole('status')).toContainText(testId);
   expect(requests[0].request_id).toBe(requests[1].request_id);
   await testDialog.getByRole('button',{name:'Done'}).click();
   await page.getByRole('button',{name:'Test',exact:true}).click();
-  await testDialog.getByLabel('Project delivery API key').fill(deliveryKey);
+  await expect(testDialog.getByLabel('Project delivery API key')).toHaveCount(0);
   await testDialog.getByRole('button',{name:'Send signed test'}).click();
   await expect(testDialog.getByRole('status')).toContainText('Signed test accepted for delivery');
   expect(requests[2].request_id).not.toBe(requests[1].request_id);
