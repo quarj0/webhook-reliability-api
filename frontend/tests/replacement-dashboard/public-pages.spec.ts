@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { changelogForOrigin, developmentSiteOrigin } from "../../src/lib/changelog";
+import { readFileSync } from "node:fs";
+import { createChangelog, developmentSiteOrigin } from "../../src/lib/changelog-policy";
+
+const releasedNotes = JSON.parse(readFileSync(new URL("../../src/data/changelog-released.json", import.meta.url), "utf8"));
+const developmentNotes = JSON.parse(readFileSync(new URL("../../src/data/changelog-development.json", import.meta.url), "utf8"));
+const changelogForOrigin = createChangelog(releasedNotes, developmentNotes);
 
 // Local test machines may already have a system Chromium. Hosted CI can keep
 // the normal Playwright-installed browser.
@@ -189,6 +194,12 @@ test("changelog publishes only curated release entries and verifies development 
   expect(changelogForOrigin("https://untrusted.example").development).toEqual([]);
   expect(preview.released).toEqual(production.released);
   expect(preview.development.length).toBeGreaterThan(0);
+  const firstNote = releasedNotes[0];
+  expect(() => createChangelog([firstNote, firstNote], [])).toThrow(/unique/);
+  expect(() => createChangelog([firstNote], [firstNote])).toThrow(/unique/);
+  expect(() => createChangelog([firstNote, { ...firstNote, id: '2099-01-01-future', date: '2099-01-01' }], [])).toThrow(/newest-first/);
+  expect(() => createChangelog([{ ...firstNote, links: [{ label: 'Unsafe', href: '//example.org' }] }], [])).toThrow(/public site/);
+  expect(() => createChangelog([{ ...firstNote, links: [{ label: 'Private', href: '/dashboard' }] }], [])).toThrow(/public site/);
 
   const ids = [...preview.released, ...preview.development].map(entry => entry.id);
   expect(new Set(ids).size).toBe(ids.length);
