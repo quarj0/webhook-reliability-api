@@ -206,7 +206,7 @@ def safe_value(value: object, *, depth: int = 0):
         return "[TRUNCATED]"
     if isinstance(value, dict):
         return {
-            bounded(HOOKSTRIDE_CREDENTIAL_PATTERN.sub(REDACTED, str(key)), 100): (
+            HOOKSTRIDE_CREDENTIAL_PATTERN.sub(REDACTED, str(key))[:100]: (
                 REDACTED
                 if sensitive_key(str(key))
                 else safe_value(item, depth=depth + 1)
