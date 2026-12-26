@@ -69,16 +69,11 @@ class DeliverySecurityPostureTests(TestCase):
     def test_exact_project_role_membership_and_testing_scope(self):
         other = Account.objects.create(name="Other", slug="other-posture")
         hidden = Project.objects.create(account=other, name="Other", slug="other")
-        testing = uuid4()
         testing = TestingWorkspaceProject.objects.create(account=self.account, name="Testing")
         with patch("apps.events.go_history.delivery_security_observation") as read:
             self.assertEqual(self.client.get(path(testing)).status_code, 404)
             self.assertEqual(APIClient().get(path(self.project)).status_code, 401)
             self.assertEqual(self.client.get(path(hidden)).status_code, 404)
-            self.assertEqual(
-                self.client.get(f"/control/v2/projects/{testing}/delivery-security/").status_code,
-                404,
-            )
             self.project.is_active = False
             self.project.save(update_fields=["is_active"])
             self.assertEqual(self.client.get(path(self.project)).status_code, 404)
