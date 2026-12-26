@@ -1,4 +1,4 @@
-# Enterprise workspace SAML SSO
+# Workspace SAML SSO (Team and Custom)
 
 ## Supported protocol and access model
 
@@ -14,10 +14,14 @@ from one pinned public X.509 certificate; no remote metadata retrieval,
 unsolicited or encrypted assertions, email linking, automatic provisioning,
 role promotion or IdP-initiated login is supported.
 
-All workspaces with a current approved canonical Enterprise commercial
-agreement receive SAML and mTLS plan features; the separate per-feature pilot
-grant is retired and never converted into paid entitlement. Commercial
-agreement validity is independent of IdP/domain setup and deployment readiness.
+SAML is included on every active Team plan and current approved Custom
+(Enterprise) commercial agreement. Free and Flex do not include SAML.
+An active, exact-workspace standard Team entitlement comes from verified
+direct billing with a current paid period, or an explicit operator-managed
+manual Team plan. No synthetic Custom agreement or per-workspace feature
+allowlist is necessary. A separate per-feature pilot grant is retired and
+never converted into paid entitlement. Commercial eligibility is independent
+of IdP/domain setup and deployment readiness.
 Workspace configuration and subject mapping require its active owner with a
 fresh existing local MFA session. Certificate changes invalidate prior bindings
 and tokens; entitlement expiry/revocation and inactive members deny access.
@@ -27,8 +31,17 @@ older rolling-deployment binaries. The public login endpoints use the existing
 anonymous authentication throttle and a bounded per-workspace pending request
 limit. A local disposable PostgreSQL suite validates concurrent ACS replay
 consumption and the durable membership revocation fence.
-Changing trust or updating the entitlement generation (including renewal)
-requires confirming member bindings again. Existing passwordless email and
+Changing trust or replacing the entitlement authority requires confirming
+member bindings again. An uninterrupted Team renewal preserves the configured
+IdP and bindings; lapse, cancellation, refund-driven loss of entitlement,
+plan/authority changes, workspace deactivation and backing project ownership
+changes fence off the old
+trust even when a later purchase becomes active. Archiving the paid backing
+project does not void the workspace purchase. A fresh authenticated owner
+must reconfigure and bind subjects after an interrupted purchase. Team SAML
+sessions and DNS verification leases are bounded to the verified paid period
+at issuance; a renewed period may require signing in or renewing domain proof
+again, but it never resets uninterrupted pinned trust. Existing passwordless email and
 Google login remain independent fallback routes. Local enrolled MFA is always
 required for SAML; the IdP proof cannot enroll or skip the authenticator.
 SAML-issued `whrsam_` sessions are confined to an explicit workspace and
@@ -171,13 +184,13 @@ two simultaneous ACS submissions create exactly one handoff.
 The isolated Django API tests use genuinely signed SAML responses and verify
 the login flow up to workspace-confined token admission. Hosted CI and the
 Django runtime image install distro-maintained XMLSec. A deployed test IdP,
-an approved custom contract and live dev browser verification remain explicit
+a verified Team plan or approved Custom agreement and live dev browser verification remain explicit
 acceptance prerequisites before claiming deployed SSO readiness.
 
 ### Company email domain discovery
 
 A workspace owner with a recent locally verified MFA dashboard session and an
-active SAML custom contract can configure one exact company email domain after
+active Team plan or approved Custom agreement can configure one exact company email domain after
 the IdP settings and signing certificate are valid. In Workspace & Team →
 Enterprise SAML SSO, enter the domain (for example, `company.com`) and request a
 DNS proof. Add the **exact** displayed TXT value at
@@ -189,14 +202,14 @@ A bundled Public Suffix List (including private suffixes) blocks claims of publi
 suffixes. Wildcards, unknown suffixes, addresses and URLs are rejected. DNS proof
 is not identity verification, account creation, or account linking. Only one
 currently verified association can own an exact domain; pending proof reserves
-nothing. Associations are bounded to 30 days, contract expiry or certificate
+nothing. Associations are bounded to 30 days, commercial authority expiry or certificate
 expiry, whichever comes first; request and verify a new proof to renew.
 Requesting renewal proof for the same exact domain leaves the still-current
 association available until its original expiry; only successful new DNS proof
 can extend that expiry. Changing domains removes the old association until the
 new domain is verified.
 Removing discovery, changing the IdP or its certificate, or revoking the SAML
-contract removes the association. Current account and trust state are always
+entitlement removes access to the association. Current account and trust state are always
 checked again before starting SAML.
 
 The public SSO form accepts a work email but submits only the normalized company

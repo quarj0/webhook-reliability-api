@@ -25,7 +25,7 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def configured(settings, tmp_path):
+def configured(settings, tmp_path, request):
     cache.clear()
     settings.HOOKSTRIDE_SAML_SP_ORIGIN = "https://api.example.invalid"
     settings.HOOKSTRIDE_FRONTEND_ORIGIN = "https://frontend.example.invalid"
@@ -45,10 +45,18 @@ def configured(settings, tmp_path):
         encrypted_secret=_encrypt(SECRET),
         confirmed_at=timezone.now(),
     )
-    WorkspaceSAMLConfiguration.objects.create(
-        account=workspace,
-        enterprise_contract=enterprise_contract(workspace),
-    )
+    if getattr(request, "param", "custom") == "team":
+        from apps.controlplane.models import ProjectSubscription
+
+        ProjectSubscription.objects.create(
+            project=own_project, provider="direct", plan_code="team", status="active",
+            current_period_end=timezone.now() + timedelta(days=30),
+        )
+    else:
+        WorkspaceSAMLConfiguration.objects.create(
+            account=workspace,
+            enterprise_contract=enterprise_contract(workspace),
+        )
     key, cert, _ = _certificate(tmp_path, "idp")
     management = APIClient()
     _, raw = _issue_control_token(user, mfa_verified=True)
@@ -112,6 +120,7 @@ def _complete(client, challenge):
     )
 
 
+@pytest.mark.parametrize("configured", ["custom", "team"], indirect=True)
 @pytest.mark.parametrize("domain_discovery", [False, True])
 def test_signed_saml_login_and_scope(configured, tmp_path, settings, monkeypatch, domain_discovery):
     workspace, second, own, other, owner, _, _, manager, binding = configured
@@ -454,4 +463,81 @@ def test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session(
     assert owner_view.status_code == 200 and owner_view.data["status"] == "unconfigured"
     config.refresh_from_db()
     assert config.enterprise_contract_id == replacement.pk
+    assert client.get("/control/v2/me/", secure=True).status_code == 401
+
+@pytest.mark.parametrize("configured", ["team"], indirect=True)
+def test_paid_team_signed_session_preserves_renewal_but_never_revives_after_lapse(
+    configured, tmp_path, monkeypatch,
+):
+    from apps.billing.models import WorkspaceEnterpriseContract
+    from apps.controlplane.models import ProjectSubscription
+    from apps.security.models import WorkspaceSAMLBinding, WorkspaceSAMLDomain
+
+    workspace, _, own, _, _, _, _, manager, binding = configured
+    configuration = WorkspaceSAMLConfiguration.objects.get(account=workspace)
+    revision = configuration.revision
+    epoch = configuration.team_subscription_epoch
+    subscription = ProjectSubscription.objects.get(project=own)
+    assert configuration.team_subscription_id == subscription.pk and epoch
+    assert configuration.enterprise_contract_id is None
+    assert not WorkspaceEnterpriseContract.objects.filter(workspace=workspace).exists()
+    route = f"/control/v2/workspaces/{workspace.id}/saml/domain/"
+    assert (
+        manager.put(route, {"domain": "example.com"}, format="json", secure=True).status_code
+        == 200
+    )
+    monkeypatch.setattr("apps.security.saml_domains._proof_present", lambda *a: True)
+    assert manager.post(route, {}, format="json", secure=True).status_code == 200
+    client, acs, payload = _start_and_sign(configured, tmp_path, discovery=True)
+    accepted = client.post(
+        acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True,
+    )
+    assert accepted.status_code == 302, accepted.content
+    challenge = parse_qs(urlsplit(accepted["Location"]).fragment)["challenge"][0]
+    completed = _complete(client, challenge)
+    assert completed.status_code == 200, completed.content
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {completed.data['token']}")
+
+    # An uninterrupted verified renewal does not reset the IdP or existing sessions.
+    ProjectSubscription.objects.filter(pk=subscription.pk).update(
+        current_period_end=timezone.now() + timedelta(days=60),
+    )
+    assert client.get("/control/v2/me/", secure=True).status_code == 200
+    assert manager.get(binding, secure=True).data["bound"] is True
+    configuration.refresh_from_db()
+    assert configuration.revision == revision
+    assert configuration.team_subscription_epoch == epoch
+
+    # Purchasing the plan is workspace-wide. Archive the backing paid
+    # project while retaining the purchase; the SAML session stays scoped
+    # and must not admit operations targeting the now-inactive project.
+    Project.objects.filter(pk=own.pk).update(is_active=False)
+    assert client.get("/control/v2/me/", secure=True).status_code == 200
+    assert client.get(f"/control/v2/projects/{own.id}/", secure=True).status_code == 403
+    assert manager.get(binding, secure=True).data["bound"] is True
+    Project.objects.filter(pk=own.pk).update(is_active=True)
+    assert client.get(f"/control/v2/projects/{own.id}/", secure=True).status_code == 200
+
+    # No request occurs during the lapse and repayment, so only the durable
+    # DB generation can distinguish the formerly expired grant.
+    ProjectSubscription.objects.filter(pk=subscription.pk).update(
+        current_period_end=timezone.now() - timedelta(seconds=1),
+    )
+    ProjectSubscription.objects.filter(pk=subscription.pk).update(
+        current_period_end=timezone.now() + timedelta(days=30),
+    )
+    assert client.get("/control/v2/me/", secure=True).status_code == 401
+    anonymous = APIClient()
+    assert anonymous.get(
+        "/control/v2/auth/saml/discover/", {"domain": "example.com"}, secure=True,
+    )["Location"].endswith("/login/saml?unavailable=1")
+    assert anonymous.get(
+        f"/control/v2/auth/saml/{workspace.id}/start/", secure=True,
+    ).status_code == 400
+    owner_view = manager.get(f"/control/v2/workspaces/{workspace.id}/saml/", secure=True)
+    assert owner_view.status_code == 200 and owner_view.data["status"] == "unconfigured"
+    configuration.refresh_from_db()
+    assert configuration.revision != revision and configuration.team_subscription_epoch != epoch
+    assert not WorkspaceSAMLBinding.objects.filter(configuration=configuration).exists()
+    assert not WorkspaceSAMLDomain.objects.filter(configuration=configuration).exists()
     assert client.get("/control/v2/me/", secure=True).status_code == 401
