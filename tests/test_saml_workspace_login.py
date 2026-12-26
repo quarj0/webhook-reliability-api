@@ -461,6 +461,7 @@ def test_signed_saml_advanced_analytics_scope_and_revocation(configured, tmp_pat
     from django.db import connection
 
     from apps.events.advanced_analytics import local_snapshot
+    from apps.ingress.models import TestingWorkspaceProject
     from apps.security.models import WorkspaceSAMLBinding
 
     workspace, _, own, other, owner, *_ = configured
@@ -478,12 +479,9 @@ def test_signed_saml_advanced_analytics_scope_and_revocation(configured, tmp_pat
         return f"/control/v2/projects/{project.pk}/advanced-analytics/"
 
     assert client.get(path(other)).status_code == 403
-    testing = Project.objects.create(
-        account=workspace,
-        name="Testing",
-        slug="analytics-testing",
-        environment=Project.Environment.TESTING,
-    )
+    # Testing is its own persisted namespace; production Project rows are
+    # deliberately constrained to production by the database.
+    testing = TestingWorkspaceProject.objects.create(account=workspace, name="Analytics testing")
     assert client.get(path(testing)).status_code == 403
     result = client.get(path(own))
     if connection.vendor != "postgresql":
