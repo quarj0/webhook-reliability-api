@@ -51,6 +51,7 @@ type acceptance struct {
 	// Non-nil only for the distinct private dashboard route; never decoded
 	// from an ordinary public event acceptance request.
 	DashboardReplay *dashboardReplayScope
+	DashboardStudio *dashboardStudioScope
 }
 
 type postgresStore struct {
@@ -64,6 +65,12 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 	}
 	_, boundMTLS := boundMTLSFromContext(ctx)
 	if input.DashboardReplay != nil && (boundMTLS || input.DestinationTest || input.ReplayedFrom == "" || input.Key == "" || len(input.Deliveries) != 0 || input.WithDetail) {
+		return nil, false, errAuthorization
+	}
+	if input.DashboardStudio != nil && (boundMTLS || input.DashboardReplay != nil || input.DestinationTest ||
+		input.ReplayedFrom != "" || input.BulkReplay || input.WithDetail || input.SourceID != "" ||
+		len(input.Deliveries) != 1 || input.Deliveries[0].Endpoint != input.DashboardStudio.Destination ||
+		input.Scope != input.DashboardStudio.Destination || input.Key == "") {
 		return nil, false, errAuthorization
 	}
 	if !boundMTLS && input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
@@ -97,6 +104,8 @@ func (s postgresStore) acceptTransaction(ctx context.Context, key [32]byte, inpu
 	}
 	if input.DashboardReplay != nil {
 		project, limit, err = lockedDashboardReplayScope(ctx, tx, key, *input.DashboardReplay, input.BulkReplay)
+	} else if input.DashboardStudio != nil {
+		project, limit, err = lockedDashboardStudioScope(ctx, tx, *input.DashboardStudio)
 	} else {
 		err = tx.QueryRow(ctx, `
 		SELECT p.id::text, p.monthly_limit,
@@ -193,7 +202,7 @@ func (s postgresStore) acceptTransaction(ctx context.Context, key [32]byte, inpu
 	if rollbackErr := funded.Rollback(ctx); rollbackErr != nil {
 		return nil, false, rollbackErr
 	}
-	if !errors.Is(err, errQuota) || !input.AllowCreditHold || input.ReplayedFrom != "" || input.DestinationTest || input.DashboardReplay != nil {
+	if !errors.Is(err, errQuota) || !input.AllowCreditHold || input.ReplayedFrom != "" || input.DestinationTest || input.DashboardReplay != nil || input.DashboardStudio != nil {
 		return nil, false, err
 	}
 	accepted, err = holdOutbound(ctx, tx, project, items, input)

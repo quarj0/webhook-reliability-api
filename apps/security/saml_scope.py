@@ -31,6 +31,8 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-destination-delivery",
         "control-destination-detail",
         "control-destination-go-test",
+        "control-destination-go-quick-test-session",
+        "control-destination-go-test-studio-session",
         "control-destination-list",
         "control-destination-mtls-preparation",
         "control-destination-observability",
