@@ -117,10 +117,10 @@ def _desired(source, data, *, route=None):
         conditions = validate_conditions(data["conditions"])
     except ValueError:
         raise ValidationError({"conditions": "Invalid typed routing conditions."}) from None
-    if (data.get("source_default", False) or (route is not None and route.is_source_default)) and (
-        conditions or pattern != "*"
-    ):
-        raise ValidationError("Default forwarding must be unfiltered; create a separate custom route.")
+    if data.get("source_default", False) and (conditions or pattern != "*"):
+        raise ValidationError(
+            "Default forwarding must be unfiltered; create a separate custom route."
+        )
     unchanged_disabled = (
         route is not None and data["is_active"] is False
         and conditions == route.conditions and pattern == route.effective_event_pattern
@@ -253,6 +253,11 @@ class IncomingRouteLifecycleDetailView(ControlPlaneAuthenticatedView):
                 elif route.is_active:
                     _guard_last_route(project, source, route)
                 pattern, conditions = _desired(source, data, route=route)
+                if route.is_source_default and (conditions or pattern != "*"):
+                    if data["is_active"]:
+                        _validate_runtime(project, source, enabling=True)
+                        require_ingress_slot(project, "route")
+                    route.is_source_default = False
                 route.is_active = data["is_active"]
                 _write(route, pattern, conditions)
                 _touch(source)

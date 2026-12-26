@@ -1838,3 +1838,41 @@ def test_test_studio_accepts_only_one_scoped_signed_event(
                 (probe_id, event_id),
             ]
     assert control.get(root + "events/").data["count"] == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_managed_default_forwarding_seals_over_102_source_connections(staging_project, settings):
+    from apps.controlplane.go_inbound_sync import seal_managed_sources
+    from apps.ingress.models import EventRoute, IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
+    project = staging_project()
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com")
+    sources = []
+    for index in range(105):
+        source = IncomingSource.objects.create(
+            project=project, provider="shopify", name=f"Account {index}", routing="rules",
+            signing_secret=f"synthetic-shopify-key-{index}",
+        )
+        EventRoute.objects.create(
+            source=source, endpoint=endpoint, event_pattern="*", is_source_default=True,
+        )
+        sources.append(source)
+    peer = staging_project()
+    peer_endpoint = Endpoint.objects.create(project=peer, name="Other", url="https://example.com")
+    other = IncomingSource.objects.create(
+        project=peer, provider="shopify", name="Other account", routing="rules",
+        signing_secret="synthetic-other-key",
+    )
+    EventRoute.objects.create(
+        source=other, endpoint=peer_endpoint, event_pattern="*", is_source_default=True,
+    )
+    key = b"x" * 32
+    sealed = dict(seal_managed_sources(project.pk, key))
+    assert set(sealed) == {source.pk for source in sources}
+    for source in sources:
+        body = sealed[source.pk]
+        aad = f"hookstride:go-inbound:v1:{project.pk}:{source.pk}".encode("ascii")
+        decoded = json.loads(AESGCM(key).decrypt(body[:12], body[12:], aad))
+        assert decoded["routes"] == [{"event_pattern": "*", "destination": str(endpoint.pk)}]

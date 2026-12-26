@@ -154,9 +154,14 @@ class RouteInput(serializers.Serializer):
         if conditions and (path or value):
             raise ValidationError({"conditions": "Choose advanced or legacy matching, not both."})
         attrs["conditions"] = conditions
-        if "source_default" in self.initial_data and type(self.initial_data["source_default"]) is not bool:
+        if (
+            "source_default" in self.initial_data
+            and type(self.initial_data["source_default"]) is not bool
+        ):
             raise ValidationError({"source_default": "Supply an explicit boolean."})
-        if attrs["source_default"] and (attrs["event_pattern"] != "*" or conditions or path or value):
+        if attrs["source_default"] and (
+            attrs["event_pattern"] != "*" or conditions or path or value
+        ):
             raise ValidationError({"source_default": "Default forwarding must be unfiltered."})
         return attrs
 
@@ -462,6 +467,10 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 Q(name__icontains=search) | Q(provider__icontains=search) | id_match
             )
         count = sources.count()
+        if count > 1024 and (data.get("limit") is None or data["sort"] == "volume"):
+            raise ValidationError(
+                "Use paginated name, newest or route ordering for large source inventories."
+            )
         sources = sources.annotate(
             connected_destinations=Count(
                 "routes__endpoint",
@@ -688,7 +697,8 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
             # A registered native connection awaiting its first scoped route remains inert.
             source.is_active = not (native_provider or source.provider == "shopify") or (
                 EventRoute.objects.filter(
-                    source=source, endpoint__project=project, endpoint__is_active=True, is_active=True,
+                    source=source, endpoint__project=project,
+                    endpoint__is_active=True, is_active=True,
                 ).exists()
             )
             source.save(update_fields=["signing_secret", "is_active", "updated_at"])
@@ -859,17 +869,21 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                     source.provider == "shopify" and pattern not in ("*", "shopify.event")
                 ):
                     raise ValidationError({"conditions": "Unsupported typed route selector."})
-                if conditions and route.is_source_default:
-                    raise ValidationError({"conditions": "Create a separate custom route for conditions."})
                 if conditions:
                     if not advanced_route_available(source):
                         raise PermissionDenied({
                             "conditions": "Advanced routing is unavailable for this source.",
                         })
+                    if route.is_source_default:
+                        if route.is_active:
+                            require_ingress_slot(project, "route")
+                        route.is_source_default = False
                     route.event_pattern = ""
                     route.condition_pattern = pattern
                     route.conditions = conditions
-                    route.save(update_fields=["event_pattern", "condition_pattern", "conditions"])
+                    route.save(update_fields=[
+                        "event_pattern", "condition_pattern", "conditions", "is_source_default",
+                    ])
                 elif source.uses_go:
                     route.event_pattern = pattern
                     route.condition_pattern = route.condition_signature = ""

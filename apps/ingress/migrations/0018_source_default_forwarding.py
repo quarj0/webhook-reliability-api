@@ -7,8 +7,12 @@ def refuse_loss_of_default_classification(apps, schema_editor):
         schema_editor.execute(
             'LOCK TABLE "ingress_eventroute" IN ACCESS EXCLUSIVE MODE'
         )
-    if EventRoute.objects.using(schema_editor.connection.alias).filter(is_source_default=True).exists():
-        raise RuntimeError("Remove source-default forwarding records before reversing this migration.")
+    if EventRoute.objects.using(schema_editor.connection.alias).filter(
+        is_source_default=True
+    ).exists():
+        raise RuntimeError(
+            "Remove source-default forwarding records before reversing this migration."
+        )
 
 
 class Migration(migrations.Migration):

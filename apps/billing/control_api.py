@@ -20,7 +20,9 @@ from apps.alerts.entitlements import paid_alert_plan
 from apps.alerts.models import NotificationCreditPack
 from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.plan_policy import (
-    FEATURE_PLANS, UNLIMITED_CONNECTION_RESOURCES, active_project_limits,
+    FEATURE_PLANS,
+    UNLIMITED_CONNECTION_RESOURCES,
+    active_project_limits,
 )
 from apps.billing.purchase_terms import (
     FLEX_MAX_BUNDLES_PER_CHECKOUT,

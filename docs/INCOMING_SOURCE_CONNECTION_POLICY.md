@@ -11,9 +11,10 @@ activated merely because their names are catalogued.
 For event-rule routing, one unfiltered default forwarding route per source can
 reuse an existing active destination and does not consume custom routing-rule
 capacity. Additional routes, conditions and filters still consume the applicable
-custom routing-rule allowance. A source default cannot be converted to a
-conditional rule or duplicated; historic rows retain their explicit count
-classification. A native source registered without a forwarding destination
+custom routing-rule allowance. A source default cannot be duplicated. Converting it into a filtered or
+conditional rule requires the appropriate plan entitlement and an available
+custom-rule slot, and removes the source-default classification. Historic rows
+retain their explicit count classification. A native source registered without a forwarding destination
 remains paused until a valid route is installed and the source is resumed.
 
 The API exposes source capacity as null plus an explicit unlimited policy marker.

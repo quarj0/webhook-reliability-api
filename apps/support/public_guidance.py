@@ -474,6 +474,33 @@ def resolve_public_guide(question, prior_user_questions=(), *, allow_ambiguous=F
     ):
         return None  # Scoped diagnostic authority belongs to the existing read path.
     prior = prior_user_questions[-1] if prior_user_questions else ""
+    if (
+        re.search(
+            r"^how many (?:incoming |inbound )?sources? (?:can|may) i "
+            r"(?:add|connect|configure)", text,
+        )
+        or re.fullmatch(
+            r"can i connect (?:all (?:102 |the )?)?(?:native |incoming |inbound )?"
+            r"sources[?.!]?", text,
+        )
+        or re.search(
+            r"^is there a (?:plan |commercial )?(?:count |number )?limit on "
+            r"(?:incoming |inbound )?sources?", text,
+        )
+    ) and not is_private_question(question) and not re.search(
+        r"\b(?:currently|already|remaining|used|my workspace|my account|my project|error|failed)\b",
+        text,
+    ):
+        return _reply(
+            "Source connections have no commercial count cap or per-source fee on any plan. "
+            "Distinct accounts for the same provider may each use a separate verified connection. "
+            "Each source may use one unfiltered default forwarding path to an "
+            "existing destination; "
+            "additional custom routing rules and accepted event traffic remain subject to limits. "
+            "Provider setup and verification readiness still apply; a catalog entry is not proof "
+            "of a live connection. " + _link("Integrations", "/integrations"),
+            ("Integrations", "/integrations"),
+        )
     catalog = native_catalog_reply(question, prior if not is_private_question(prior) else "")
     if catalog:
         return catalog
