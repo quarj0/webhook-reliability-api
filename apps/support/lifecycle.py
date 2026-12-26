@@ -1,6 +1,6 @@
 """Serialize staff transitions against new handovers and history deletion."""
 
-from .models import SupportConversation, SupportTicket
+from .models import SupportConversation, SupportHandoffReceipt, SupportTicket
 
 ACTIVE = (SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS)
 
@@ -25,3 +25,8 @@ def conflicting_handover(ticket, new_status):
             conversation_id=ticket.conversation_id, in_app=True, status__in=ACTIVE,
         ).exclude(pk=ticket.pk).exists()
     )
+
+
+def is_automatic_handoff(ticket):
+    """Durable handoff identity, including after the AI transcript is erased."""
+    return ticket.in_app and SupportHandoffReceipt.objects.filter(ticket_id=ticket.pk).exists()

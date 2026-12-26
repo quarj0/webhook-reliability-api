@@ -67,7 +67,7 @@ from .knowledge import (
     outage_reviewed_reply,
     retrieve,
 )
-from .lifecycle import conflicting_handover, lock_staff_ticket
+from .lifecycle import conflicting_handover, is_automatic_handoff, lock_staff_ticket
 from .models import (
     SupportConversation,
     SupportHandoffReceipt,
@@ -1214,6 +1214,10 @@ class StaffTicketDetailView(APIView):
             ticket = lock_staff_ticket(ticket.pk)
             if ticket is None:
                 raise PermissionDenied("Ticket unavailable.")
+            # A durable automatic handoff has one versioned Ops write authority.
+            # Legacy control-token staff writes cannot bypass claim/version checks.
+            if is_automatic_handoff(ticket):
+                raise PermissionDenied("Use the claimed ticket in the operator support desk.")
             if conflicting_handover(ticket, data.get("status")):
                 return Response({"detail": "Another active ticket handles this chat."}, status=409)
             if "status" in data and ticket.status != data["status"]:
