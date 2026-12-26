@@ -1573,6 +1573,7 @@ def test_ops_runtime_holds_are_scoped_audited_and_do_not_mutate_backlog(
 @pytest.mark.django_db
 def test_django_ops_restore_rejects_independent_account_disable(client, settings, access_assertion):
     from django.db import connection
+
     from apps.webhooks.models import DjangoDeliveryHold
 
     if connection.vendor != "postgresql":
