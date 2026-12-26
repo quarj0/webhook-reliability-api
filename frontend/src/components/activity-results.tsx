@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { parseEventPage, readActivity } from "@/lib/activity-read";
+import { activityExportHref } from "@/lib/activity-export-link";
 import { ActivityAttempts } from "./activity-attempts";
 import { inspectorTime } from "@/lib/inspector-display";
 import { InspectorFilter, type InspectorField } from "./inspector-filter";
@@ -230,13 +231,8 @@ export function ActivityResults({
   const hasFilters = Object.entries(filters).some(
     ([key, value]) => key !== "page_size" && value,
   );
-  const exportQuery = new URLSearchParams(filters);
-  const exportBase = "/api/projects/" + projectId + "/events/export?";
-  const exportLink = (format: string) => {
-    const params = new URLSearchParams(exportQuery);
-    params.set("export_type", format);
-    return exportBase + params.toString();
-  };
+  const exportLink = (format: "csv" | "json") =>
+    activityExportHref(projectId, filters, format);
 
   return (
     <section

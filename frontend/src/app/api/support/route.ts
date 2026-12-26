@@ -12,6 +12,21 @@ const topics = new Set([
 ]);
 type ContactInput = Record<string, unknown>;
 
+// Match the existing contact-email policy without overlapping repetitions.
+// The scan is linear even for an address with many dots and no valid suffix.
+function validContactEmail(raw: string): boolean {
+  const email = raw.trim();
+  if (email.length > 254 || /\s/.test(email)) return false;
+  const at = email.indexOf("@");
+  const dot = email.lastIndexOf(".");
+  return (
+    at > 0 &&
+    email.lastIndexOf("@") === at &&
+    dot > at + 1 &&
+    dot < email.length - 1
+  );
+}
+
 function isValid(input: ContactInput): boolean {
   const name = input.name,
     email = input.email,
@@ -21,8 +36,7 @@ function isValid(input: ContactInput): boolean {
     name.trim().length > 0 &&
     name.trim().length <= 120 &&
     typeof email === "string" &&
-    email.trim().length <= 254 &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
+    validContactEmail(email) &&
     typeof message === "string" &&
     message.trim().length >= 15 &&
     message.length <= 4000 &&

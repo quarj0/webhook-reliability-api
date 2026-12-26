@@ -88,3 +88,41 @@ test("mixed funded and held/expired receipts remain available without permitting
   assert.match(guidanceForDelivery(expired.status, null, false).detail, /without delivery or charge/);
   assert.equal(parseEventPage(page([{...hold, status:"arbitrary_future_status"}])), null);
 });
+
+test("activity export retains the exact same-origin scoped path and encoded filters", () => {
+  const {activityExportHref} = load("../../src/lib/activity-export-link.ts");
+  const project = row(1).id;
+  const filters = { q: 'javascript:alert(1)&export_type=evil#fragment', endpoint: '//evil.example/path', export_type: "invalid" };
+  for (const kind of ["csv", "json"]) {
+    const href = activityExportHref(project, filters, kind);
+    const url = new URL(href, "https://site.test");
+    assert.equal(url.origin, "https://site.test");
+    assert.equal(url.pathname, "/api/projects/" + project + "/events/export");
+    assert.equal(url.searchParams.get("q"), filters.q);
+    assert.equal(url.searchParams.get("endpoint"), filters.endpoint);
+    assert.deepEqual(url.searchParams.getAll("export_type"), [kind]);
+    assert.equal(url.hash, "");
+  }
+  for (const invalid of ["..", "//evil.example", "javascript:alert(1)", "../another", "%2f%2f"]) {
+    assert.equal(activityExportHref(invalid, filters, "csv"), undefined);
+  }
+});
+
+test("support contact accepts bounded valid emails and rejects malformed dot-heavy inputs without backend calls", async () => {
+  let calls = 0;
+  const {POST} = load("../../src/app/api/support/route.ts", {
+    "next/server": { NextResponse: Response },
+    "@/lib/session": { validRequestOrigin: request => request.headers.get("origin") === "https://site.test" },
+    "@/lib/backend": { djangoFetch: async () => { calls++; return Response.json({ok:true}); }, readResponse: response => response.json() },
+  });
+  const send = (email, origin = "https://site.test") => POST(new Request("https://site.test/api/support", {
+    method: "POST", headers: {"origin":origin,"content-type":"application/json"},
+    body: JSON.stringify({ name:"Synthetic QA", email, message:"A synthetic support request", topic:"billing" }),
+  }));
+  for (const email of ["a@example.test","  first+tag@a.b.test  ","a@" + "b".repeat(249) + ".c"]) assert.equal((await send(email)).status, 200);
+  for (const email of ["@example.test","a@.test","a@example.","a@b@c.test","a @example.test","a@example","a@" + ".".repeat(252),"a@" + ".".repeat(100_000)]) {
+    assert.equal((await send(email)).status, 400);
+  }
+  assert.equal((await send("a@example.test","https://evil.test")).status, 403);
+  assert.equal(calls, 3);
+});
