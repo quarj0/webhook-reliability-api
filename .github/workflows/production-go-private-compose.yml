@@ -1,7 +1,7 @@
 name: Private production Go topology
 on:
   push:
-    branches: [release/r2-production-go-infrastructure]
+    branches: [release/r2-production-go-infrastructure, review/release2-production-outbound-v2-contract-20261226]
   pull_request:
     branches: [release/backend-dashboard-parity]
     paths:
@@ -220,6 +220,20 @@ jobs:
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','public.webhooks_project','SELECT') OR has_table_privilege('hookstride_prod_go_api','public.webhooks_project','SELECT')")" = f
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.events','SELECT')")" = t
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.projects','UPDATE')")" = f
+
+      - name: Rehearse dormant restricted v2 outbound acceptance and held receipts
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/hs-v2-outbound-fixture/dataplane /tmp/hs-v2-outbound-fixture/scripts/ci
+          docker cp dataplane/production_credit_hold_v2_draft.sql "$PG_CONTAINER:/tmp/hs-v2-outbound-fixture/dataplane/"
+          docker cp dataplane/production_api_acceptance_v2_draft.sql "$PG_CONTAINER:/tmp/hs-v2-outbound-fixture/dataplane/"
+          docker cp scripts/ci/rehearse-production-api-acceptance-v2.sql "$PG_CONTAINER:/tmp/hs-v2-outbound-fixture/scripts/ci/"
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
+            -d hookstride_production_fixture -f /tmp/hs-v2-outbound-fixture/scripts/ci/rehearse-production-api-acceptance-v2.sql
 
       - name: Verify restricted publisher session identity, scope, and grant idempotency
         env:
