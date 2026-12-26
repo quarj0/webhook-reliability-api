@@ -151,7 +151,7 @@ export function LiveTestStudio({
       </label>
       {canCheck && !eventId && <div className="space-y-1 text-zinc-400">
         {readiness === "checking" ? <p role="status">Checking live test authorization…</p>
-          : readiness === "ready" ? <p>Your signed-in project role authorizes this test. A real test uses credits from your allowance based on payload size.</p>
+          : readiness === "ready" ? <p>Your signed-in project role authorizes this test. A real test uses your project's event allowance under current workspace billing terms.</p>
           : <p role="status">Dashboard session tests are unavailable for this destination. <button type="button"
               className="text-indigo-300 underline" onClick={() => { setCapability({target:scopeKey,phase:"checking"}); setProbe(value => value+1); }}>
               Check again</button></p>}
