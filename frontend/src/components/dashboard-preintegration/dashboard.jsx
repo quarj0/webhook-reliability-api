@@ -1,5 +1,6 @@
 'use client';
 
+import { LiveAccountMfa } from '../new-dashboard/live-account-mfa';
 import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore, useRef } from 'react';
 import {
   Activity,
@@ -1842,7 +1843,6 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     const key = activeEnvironment + ':' + p.id;
     return {...p, destinationsCount:(destinationRecords[key] || []).length, sourcesCount:(sourceRecords[key] || []).length, activeKeysCount:(keyRecords[key] || []).filter(k=>k.status==='active' && (!k.expiresAt || k.expiresAt >= new Date().toISOString().slice(0,10))).length};
   }),[projects,activeEnvironment,destinationRecords,sourceRecords,keyRecords]);
-  const [mfaEnabled, setMfaEnabled] = usePersistentState(activeEnvironment, 'mfa', true);
   const [ssrfProtection, setSsrfProtection] = usePersistentState(activeEnvironment, 'ssrf', true);
   const [payloadRedaction, setPayloadRedaction] = usePersistentState(activeEnvironment, 'redaction', true);
   const { planId: currentPlanId, setPlanId: setCurrentPlanId,
@@ -2257,7 +2257,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     setProjects([]); setActiveProjectId(''); setTeamMembers([]); setBillingRecords([]); setSupportTickets([]);
     setPreviewEmailChallenge(null);
     setCurrentPlanId('free'); setFlexPurchasedBalance(0); setAccountUsage(0);
-    setMfaEnabled(true); setSsrfProtection(true); setPayloadRedaction(true);
+    setSsrfProtection(true); setPayloadRedaction(true);
     setWorkspace({id:'preview_workspace',name:'Workspace',slug:'workspace',dataPlaneStatus:'Not connected',tenantIsolation:'Preview'});
     setUserAccount({id:'preview_account',fullName:'Preview account',email:'preview@example.invalid',pendingEmail:'',authProvider:'Not connected',createdAt:'—',activeSessions:[]});
     setAccountDeletedScreen(true);
@@ -4274,19 +4274,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs">
                   <h3 className="text-sm font-semibold text-zinc-100">Authentication & MFA</h3>
-                  <div className="flex items-center justify-between py-2 border-b border-zinc-800/70">
-                    <span className="text-zinc-300">TOTP Authenticator App</span>
-                    <button
-                      onClick={() => setMfaEnabled((v) => !v)}
-                      className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
-                        mfaEnabled
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-zinc-800 text-zinc-400'
-                      }`}
-                    >
-                      {mfaEnabled ? 'Enabled' : 'Disabled'}
-                    </button>
-                  </div>
+                  <LiveAccountMfa />
                   <div className="flex items-center justify-between py-2">
                     <span className="text-zinc-300">Passwordless Email & Google OAuth</span>
                     <span className="font-mono text-emerald-400">Active</span>

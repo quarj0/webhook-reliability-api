@@ -119,6 +119,10 @@ for (const [name, viewport, mobile] of [
       legacyRequests.push(route.request().url());
       await route.abort();
     });
+    await page.route('**/api/account/authenticator', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({json:{enabled:false,can_enable:true}});
+    });
     await page.goto('/dashboard');
     await expect(page.locator('.hs-dashboard')).toBeVisible();
     for (const [nav, heading] of screens) {
@@ -462,13 +466,17 @@ for (const [name, viewport, mobile] of [
   ['mobile', {width:390,height:844}, true],
   ['compact mobile', {width:320,height:740}, true],
 ] as const) {
-  test('production '+name+' '+colorScheme+': all screens render independently without network requests', async ({page}) => {
+  test('production '+name+' '+colorScheme+': all screens render with only the account MFA status request', async ({page}) => {
     await page.setViewportSize(viewport);
     await page.emulateMedia({ colorScheme });
     const errors:string[]=[];
     const requests:string[]=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/api/**',async route=>{requests.push(route.request().url());await route.abort();});
+    await page.route('**/api/account/authenticator', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({json:{enabled:false,can_enable:true}});
+    });
     await page.goto('/dashboard');
     if(mobile)await page.getByRole('button',{name:'Open navigation menu'}).click();
     await page.getByRole('button',{name:'Production',exact:true}).click();
@@ -662,4 +670,48 @@ test('open dashboard and event inspector react to system theme changes in place'
   await expect(page.getByRole('heading',{name:'Delivery Inspector',exact:true})).toBeVisible();
   await page.emulateMedia({colorScheme:'dark'});
   await assertThemeAndViewport(page, 'dark');
+});
+
+for (const mobile of [false, true]) test((mobile ? 'mobile ' : 'desktop ') + 'Security enrolls TOTP inside the dashboard and refreshes account status', async ({page}) => {
+  let enabled = false;
+  const secret = 'JBSWY3DPEHPK3PXP';
+  await page.route('**/api/account/authenticator', route =>
+    route.fulfill({json:{enabled,can_enable:!enabled,can_disable:false}}));
+  await page.route('**/api/auth/mfa/settings', route => {
+    expect(route.request().postDataJSON()).toEqual({action:'enable'});
+    return route.fulfill({json:{success:true}});
+  });
+  await page.route('**/api/auth/mfa/enroll', route =>
+    route.fulfill({json:{secret,uri:'otpauth://totp/fixture?secret='+secret}}));
+  await page.route('**/api/auth/mfa/complete', route => {
+    enabled = route.request().postDataJSON().code === '123456';
+    return enabled ? route.fulfill({json:{success:true,recovery_codes:['fixture-recovery']}})
+      : route.fulfill({status:400,json:{detail:'Invalid code.'}});
+  });
+  if (mobile) await page.setViewportSize({width:390,height:844});
+  await page.goto('/dashboard');
+  await navigate(page,'API Keys & Security',mobile);
+  const url = page.url();
+  const launch = page.getByRole('button',{name:'Turn on two-step verification'});
+  await launch.click();
+  const dialog = page.getByRole('dialog',{name:'Enable two-step verification'});
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(launch).toBeFocused();
+  await launch.click();
+  await dialog.getByRole('button',{name:'Continue to MFA setup'}).click();
+  await expect(dialog.getByRole('img',{name:/scan this QR code/i})).toBeVisible();
+  await expect(page).toHaveURL(url);
+  for (const code of ['111111','123456']) {
+    await dialog.getByLabel('Authenticator code').fill(code);
+    await dialog.getByRole('button',{name:'Verify and enable'}).click();
+    if (code === '111111') await expect(dialog.getByRole('alert')).toHaveText('Invalid code.');
+  }
+  const recovery = page.getByRole('dialog',{name:'Save your recovery codes'});
+  await expect(recovery).toContainText('fixture-recovery');
+  await recovery.getByRole('button',{name:'Done'}).click();
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  await expect(page).toHaveURL(url);
+  expect(await page.evaluate(() => JSON.stringify(localStorage)+JSON.stringify(sessionStorage)))
+    .not.toMatch(/JBSWY3DPEHPK3PXP|fixture-recovery/);
 });
