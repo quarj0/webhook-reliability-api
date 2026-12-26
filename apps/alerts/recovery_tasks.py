@@ -34,11 +34,26 @@ from .tasks import (
     go_terminal_alerts_enabled,
     owner_is_verified,
 )
+from .transport import require_email_acceptance
 
 logger = logging.getLogger(__name__)
 Status = FailureAlertOutbox.Status
 KINDS = frozenset({"circuit_opened", "circuit_closed", "delivery_recovered", "terminal_failure"})
 MAX_NOTICE_AGE = timedelta(hours=12)
+PREFERENCE_BATCH_SIZE = 100
+
+
+def _iter_preferences(preferences):
+    """Bound each query without retaining a session cursor during alert work."""
+    ordered = preferences.order_by("pk")
+    after = None
+    while True:
+        page = ordered if after is None else ordered.filter(pk__gt=after)
+        batch = list(page[:PREFERENCE_BATCH_SIZE])
+        if not batch:
+            return
+        yield from batch
+        after = batch[-1].pk
 
 
 def plan_allows_recovery(project):
@@ -196,7 +211,7 @@ def reconcile_recovery_alerts():
     preferences = RecoveryAlertPreference.objects.select_related(
         "owner", "project__account",
     ).filter(enabled=True, project__is_active=True, project__account__is_active=True)
-    for pref in preferences.iterator(chunk_size=100):
+    for pref in _iter_preferences(preferences):
         try:
             reconcile_preference(pref)
         except (go_history.GoHistoryUnavailable, httpx.HTTPError):
@@ -244,7 +259,7 @@ def send_recovery_email(notice):
         },
         json=safe_recovery_message(notice), timeout=10,
     )
-    response.raise_for_status()
+    require_email_acceptance(response)
 
 
 def suppress(notice):
@@ -280,7 +295,7 @@ def deliver_recovery_alerts():
     projects = RecoveryAlertPreference.objects.filter(
         enabled=True, project__is_active=True, project__account__is_active=True,
     ).select_related("project")
-    for preference in projects.iterator(chunk_size=100):
+    for preference in _iter_preferences(projects):
         if go_history.uses_go_history(preference.project):
             _deliver_project_recovery_alerts(preference.project_id)
 
@@ -440,7 +455,7 @@ def reconcile_go_terminal_failures():
     preferences = FailureAlertPreference.objects.select_related("owner", "project__account").filter(
         enabled=True, project__is_active=True, project__account__is_active=True,
     )
-    for preference in preferences.iterator(chunk_size=100):
+    for preference in _iter_preferences(preferences):
         try:
             reconcile_terminal_preference(preference)
         except (go_history.GoHistoryUnavailable, httpx.HTTPError):
