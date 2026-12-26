@@ -62,3 +62,25 @@ func TestDeliveryExtendedRecoveryPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestedRetryAfterUnsignedBounds(t *testing.T) {
+	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"0", 0},
+		{"1", time.Second},
+		{"86399", maxDeliveryRetryAfter - time.Second},
+		{"86400", maxDeliveryRetryAfter},
+		{"86401", maxDeliveryRetryAfter},
+		{"9223372036854775808", maxDeliveryRetryAfter},
+		{"18446744073709551615", maxDeliveryRetryAfter},
+		{"18446744073709551616", 0},
+		{"-1", 0},
+	} {
+		if got := requestedDelay(tc.value, now); got != tc.want {
+			t.Fatalf("Retry-After %q: got %s, want %s", tc.value, got, tc.want)
+		}
+	}
+}
