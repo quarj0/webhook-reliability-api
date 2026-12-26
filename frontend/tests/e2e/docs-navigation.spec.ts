@@ -33,3 +33,13 @@ test("the public quickstart distinguishes event acceptance from delivery", async
   await expect(quickstart.getByRole("link", { name: "Delivery Logs" })).toBeVisible();
   await expect(quickstart).toContainText("HTTP 2xx attempt");
 });
+
+test("public CLI installation pins published dual-version release without claiming production v2", async ({ page }) => {
+  await page.goto("/docs#cli-console");
+  const guide = page.locator("#cli-console");
+  await expect(guide.locator("#guide-cli-install")).toContainText("hookstride-cli==1.2.0");
+  await expect(guide).toContainText("CLI 1.2.0 defaults to API v1 for production and API v2");
+  await expect(guide).toContainText("hookstride --env dev --api-version v2 status");
+  await expect(guide).toContainText("does not switch versions on errors");
+  await expect(guide.locator("#guide-cli-commands")).toContainText("hookstride --env production projects list");
+});
