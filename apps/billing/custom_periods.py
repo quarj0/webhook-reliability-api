@@ -51,7 +51,8 @@ def _paid_terms_match(row):
         and quote.intent.owner_id == quote.owner_id
         and selection.get("catalog_revision") == quote.policy.catalog_revision
         and quote.issued_at <= quote.intent.created_at <= row.provider_paid_at < quote.expires_at
-        and row.provider_paid_at <= row.verified_at < row.activation_deadline
+        and row.provider_paid_at <= row.verified_at
+        and row.activation_deadline == row.verified_at + timedelta(minutes=15)
         and (row.record.amount_minor, row.record.currency) == (quote.amount_minor, quote.currency)
         and quote.intent.integration_identity == quote.policy.integration_identity
         and row.credit_units == selection.get("capacity_units")
@@ -71,6 +72,7 @@ def pending_custom_period(workspace_id):
             starts_at__isnull=True,
             ends_at__isnull=True,
             activation_digest="",
+            verified_at__lte=timezone.now(),
         )
         .first()
     )
@@ -142,8 +144,17 @@ def custom_paid_receipt_status(record):
             and _paid_terms_match(historical)
             and re.fullmatch(r"[a-f0-9]{64}", historical.activation_digest)
         ):
-            # Historical completed purchase receipt remains paid after expiry.
-            return "succeeded"
+            # A source stamp alone cannot prove that a historical purchase
+            # ever became usable. Keep the actual final target evidence.
+            try:
+                from .custom_runtime import paid_period_activation_confirmed
+            except ImportError:
+                return "activation_review_required"
+            return (
+                "succeeded"
+                if paid_period_activation_confirmed(historical) is True
+                else "activation_review_required"
+            )
         return "review_required"
     return paid_period_state(row)
 

@@ -198,11 +198,17 @@ def eligible_workspace(project, now):
         plan_code="flex",
         project__environment="production",
     )
-    if any(
-        outstanding_flex_credits(row.pk) or int((row.metadata or {}).get("flex_credits", 0)) > 0
-        for row in prior_flex
-    ):
-        return False
+    for row in prior_flex:
+        metadata = row.metadata or {}
+        if not isinstance(metadata, dict):
+            return False
+        remaining = metadata.get("flex_credits", 0)
+        # Historical paid terms are protected even if a stored numeric value is
+        # malformed. Never turn ambiguous balance into an eligible zero.
+        if type(remaining) is not int or remaining < 0:
+            return False
+        if remaining or outstanding_flex_credits(row.pk):
+            return False
     prior_contract = WorkspaceEnterpriseContract.objects.filter(
         workspace_id=workspace_id,
         status=WorkspaceEnterpriseContract.Status.APPROVED,

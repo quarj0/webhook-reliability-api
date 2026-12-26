@@ -8,7 +8,7 @@ from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.db import IntegrityError, close_old_connections, connection, transaction
+from django.db import IntegrityError, close_old_connections, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -273,8 +273,9 @@ class CustomCheckoutAuthorityTests(TestCase):
         charge = BillingRecord.objects.get()
         with patch(VERIFY, return_value=self.provider_verification(charge)):
             self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
-        period = active_custom_period(self.project.account_id)
+        period = pending_custom_period(self.project.account_id)
         self.assertIsNotNone(period)
+        self.assertIsNone(active_custom_period(self.project.account_id))
         refund_status = "pending"
 
         def provider_refund(path):
@@ -425,7 +426,7 @@ class ConcurrentCustomAuthorityTests(TransactionTestCase):
                 )
                 return reply.status_code, reply.data
             finally:
-                close_old_connections()
+                connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             replies = [f.result(timeout=15) for f in (pool.submit(post), pool.submit(post))]
@@ -442,7 +443,7 @@ class ConcurrentCustomAuthorityTests(TransactionTestCase):
                 barrier.wait(timeout=5)
                 return _reconcile_verified_payment(charge.external_id)
             finally:
-                close_old_connections()
+                connections.close_all()
 
         with patch(VERIFY, return_value=payment), ThreadPoolExecutor(max_workers=2) as pool:
             replies = [f.result(timeout=15) for f in (pool.submit(verify), pool.submit(verify))]

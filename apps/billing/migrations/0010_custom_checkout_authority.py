@@ -51,7 +51,7 @@ def install_guards(apps, editor):
                        OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NOT NULL
                        OR OLD.activation_review_at IS NOT NULL
                        OR NEW.activation_review_at IS NOT NULL
-                       OR NEW.ends_at IS DISTINCT FROM NEW.starts_at + interval '30 days'
+                       OR NEW.ends_at IS DISTINCT FROM NEW.starts_at + interval '720 hours'
                        OR NEW.activation_digest !~ '^[a-f0-9]{64}$'))
                 THEN RAISE EXCEPTION USING ERRCODE='23514', MESSAGE='Custom period is immutable';
                 END IF;
