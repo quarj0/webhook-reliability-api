@@ -121,6 +121,7 @@ def test_django_delivery_hold_requires_one_unique_scope():
 def test_uncommitted_hold_fences_concurrent_lease_claim(scope_kind):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event as ThreadEvent
+    from time import monotonic, sleep
 
     from django.db import close_old_connections, connection, connections
 
@@ -131,8 +132,11 @@ def test_uncommitted_hold_fences_concurrent_lease_claim(scope_kind):
     workspace = Account.objects.create(slug="publish-held", name="Held")
     event = add_event(workspace, "pending")
     entered = ThreadEvent()
+    worker_pid = []
 
     def acquire(event_id):
+        connection.ensure_connection()
+        worker_pid.append(connection.connection.info.backend_pid)
         entered.set()
         return acquire_runtime_hold_scope(event_id)
 
@@ -153,10 +157,21 @@ def test_uncommitted_hold_fences_concurrent_lease_claim(scope_kind):
             DjangoDeliveryHold.objects.create(**fields)
             pending = executor.submit(claim)
             assert entered.wait(5), "worker did not begin the claim"
-            # Exclusive publication lock has not committed: the worker may
-            # neither acquire a lease nor send on its pre-commit snapshot.
-            with pytest.raises(TimeoutError):
-                pending.result(timeout=0.2)
+            # Prove the worker actually reached the advisory-lock wait,
+            # rather than relying on scheduling or slow DB connection startup.
+            deadline = monotonic() + 5
+            with connection.cursor() as cursor:
+                while True:
+                    cursor.execute(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks "
+                        "WHERE pid=%s AND locktype='advisory' AND NOT granted)",
+                        worker_pid,
+                    )
+                    if cursor.fetchone()[0]:
+                        break
+                    assert not pending.done(), "worker finished before hold committed"
+                    assert monotonic() < deadline, "worker did not wait for publication"
+                    sleep(0.01)
         pending.result(timeout=5)
         stream.assert_not_called()
     event.refresh_from_db()
