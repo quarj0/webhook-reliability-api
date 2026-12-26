@@ -243,7 +243,9 @@ class FleetFunctionTests(TransactionTestCase):
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
             # Revoked PUBLIC execution and no arbitrary direct reader privileges.
-            cursor.execute("CREATE ROLE hookstride_ops_fleet_negative LOGIN NOSUPERUSER NOBYPASSRLS")
+            cursor.execute(
+                "CREATE ROLE hookstride_ops_fleet_negative LOGIN NOSUPERUSER NOBYPASSRLS"
+            )
             self.addCleanup(self.cleanup_negative_role)
             cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO hookstride_ops_fleet_negative")
             cursor.execute("SET SESSION AUTHORIZATION hookstride_ops_fleet_negative")
@@ -266,7 +268,9 @@ class FleetFunctionTests(TransactionTestCase):
                     )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
-            cursor.execute("REVOKE CREATE ON SCHEMA hookstride_data FROM hookstride_ops_fleet_reader")
+            cursor.execute(
+                "REVOKE CREATE ON SCHEMA hookstride_data FROM hookstride_ops_fleet_reader"
+            )
             cursor.execute(
                 "GRANT SELECT (id) ON hookstride_data.events TO hookstride_ops_fleet_reader"
             )
