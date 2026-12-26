@@ -389,3 +389,89 @@ class DjangoDestinationRecoveryNotice(models.Model):
                 fields=["destination", "observed_at"], name="alert_django_recovery_dest_at",
             ),
         ]
+
+
+class IncidentAlertRule(models.Model):
+    """Explicit owner-configured incident thresholds; no implicit default rule."""
+
+    class Kind(models.TextChoices):
+        FAILURE_RATE = "failure_rate_bps", "Failure rate (basis points)"
+        BACKLOG_DEPTH = "backlog_depth", "Queued deliveries"
+        BACKLOG_AGE = "backlog_age_seconds", "Oldest queued delivery (seconds)"
+        LATENCY = "receiver_p95_ms", "Receiver p95 latency (milliseconds)"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, editable=False)
+    destination = models.ForeignKey(Endpoint, on_delete=models.CASCADE, editable=False)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=24, choices=Kind.choices, editable=False)
+    revision = models.PositiveBigIntegerField(default=1)
+    enabled = models.BooleanField()
+    enter_threshold = models.PositiveIntegerField()
+    exit_threshold = models.PositiveIntegerField()
+    window_seconds = models.PositiveIntegerField()
+    min_samples = models.PositiveIntegerField()
+    open_windows = models.PositiveSmallIntegerField()
+    close_windows = models.PositiveSmallIntegerField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "destination", "kind"], name="alert_incident_rule_scope",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    kind__in=["failure_rate_bps", "backlog_depth",
+                              "backlog_age_seconds", "receiver_p95_ms"],
+                    revision__gt=0, enter_threshold__gt=models.F("exit_threshold"),
+                    window_seconds__gte=60, window_seconds__lte=3600,
+                    min_samples__gte=1, min_samples__lte=1000000,
+                    open_windows__gte=2, open_windows__lte=24,
+                    close_windows__gte=2, close_windows__lte=24,
+                ), name="alert_incident_rule_bounds",
+            ),
+        ]
+
+
+class IncidentAlertState(models.Model):
+    """One durable window cursor for the current rule and preference revision."""
+
+    rule = models.OneToOneField(IncidentAlertRule, on_delete=models.CASCADE, primary_key=True)
+    revision = models.PositiveBigIntegerField()
+    authority_stamp = models.CharField(max_length=64)
+    authority_since = models.DateTimeField()
+    last_window_end = models.DateTimeField(null=True)
+    generation = models.PositiveBigIntegerField(default=0)
+    active = models.BooleanField(default=False)
+    open_streak = models.PositiveSmallIntegerField(default=0)
+    close_streak = models.PositiveSmallIntegerField(default=0)
+
+
+class IncidentAlertOccurrence(models.Model):
+    """Logical confirmed transition, not an external notification or payment."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    rule = models.ForeignKey(IncidentAlertRule, on_delete=models.CASCADE)
+    revision = models.PositiveBigIntegerField()
+    generation = models.PositiveBigIntegerField()
+    authority_stamp = models.CharField(max_length=64, editable=False)
+    phase = models.CharField(max_length=8, choices=[("opened", "Opened"), ("closed", "Closed")])
+    window_end = models.DateTimeField()
+    observed_at = models.DateTimeField()
+    observed_value = models.PositiveIntegerField()
+    sample_count = models.PositiveBigIntegerField()
+    threshold = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["rule", "revision", "generation", "phase"],
+                name="alert_incident_occurrence_once",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gt=0, generation__gt=0,
+                                   phase__in=["opened", "closed"]),
+                name="alert_incident_occurrence_valid",
+            ),
+        ]

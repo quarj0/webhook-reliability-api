@@ -53,6 +53,8 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-incoming-source-secret",
         "control-incoming-sources",
         "control-project-alert-channel-kind",
+        "control-project-incident-alert-rules",
+        "control-project-incident-alert-rule",
         "control-project-alert-channels",
         "control-project-alert-issue",
         "control-project-alert-issue-mute-detail",
