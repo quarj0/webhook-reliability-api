@@ -10,6 +10,7 @@ import secrets
 import socket
 import subprocess
 import time
+from datetime import timedelta
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -17,9 +18,11 @@ from urllib.request import ProxyHandler, Request, build_opener
 import psycopg
 from django.db import connection
 from django.test import override_settings
+from django.utils import timezone
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from apps.billing.go_escrow import GoEscrowConflict, reserve_remaining_free
 from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.go_production_config import stage_commissioned_configuration
 from apps.controlplane.go_production_initial_free import activate_initial_free
@@ -102,7 +105,8 @@ def run():
                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as proc:
             try:
                 def post(dest, receipt):
-                    payload=json.dumps({"endpoint":str(dest),"event_type":"fixture.signup","payload":{"a":1}}).encode()
+                    payload=json.dumps({"endpoint":str(dest),"event_type":"fixture.signup",
+                                        "payload":{"a":1}}).encode()
                     req=Request(f"http://127.0.0.1:{port}/api/v2/events/",data=payload,method="POST",
                         headers={"Authorization":"Bearer "+key,"Idempotency-Key":receipt,
                                  "Content-Type":"application/json"})
@@ -171,6 +175,73 @@ def run():
                     else:
                         raise AssertionError("Foreign initial reservation accepted")
                     assert refresh_commissioned_workspace(publisher,**context)=="refreshed"
+                    # An acknowledged target must never be compensated, even
+                    # if a caller misses the publisher response.
+                    with connection.cursor() as c:
+                        c.execute(
+                            "SELECT hookstride_data.release_unpublished_initial_free(%s,%s,%s)",
+                            (project.account_id,allocation.pk,target_id),
+                        )
+                        assert c.fetchone()==(False,)
+                    try:
+                        publisher.execute(
+                            "SELECT hookstride_data.release_unpublished_initial_free(%s,%s,%s)",
+                            (project.account_id,allocation.pk,target_id),
+                        )
+                    except psycopg.errors.InsufficientPrivilege:
+                        pass
+                    else:
+                        raise AssertionError("Publisher may not cancel source reservations")
+
+                    # Deterministic eligibility race between committed source
+                    # reservation and real restricted target publication.
+                    raced,_,_=signup("owner-race")
+                    def change_owner_after_reserve(**kwargs):
+                        reserved=reserve_remaining_free(**kwargs)
+                        AccountMembership.objects.filter(account_id=raced.account_id).update(
+                            is_active=False,
+                        )
+                        return reserved
+                    with patch(
+                        "apps.controlplane.go_production_initial_free.reserve_remaining_free",
+                        side_effect=change_owner_after_reserve,
+                    ):
+                        try:
+                            activate_initial_free(publisher,workspace_id=raced.account_id,
+                                                  expected_target_id=target_id)
+                        except psycopg.errors.InsufficientPrivilege:
+                            pass
+                        else:
+                            raise AssertionError("Revoked owner acquired initial authority")
+                    assert not WorkspaceGoAllocation.objects.filter(
+                        workspace_id=raced.account_id,
+                    ).exists()
+                    # Stale source-only reservation from the previous UTC
+                    # month is released under exact no-target proof before a
+                    # fresh first reservation. No epoch inflation/quota reset.
+                    stale,_,_=signup("month-rollover")
+                    old=reserve_remaining_free(workspace_id=stale.account_id,target_id=target_id)
+                    prev=(timezone.now().date().replace(day=1)-timedelta(days=1)).replace(day=1)
+                    WorkspaceGoAllocation.objects.filter(pk=old.pk).update(
+                        month=prev,expires_at=timezone.now()-timedelta(days=1),
+                    )
+                    assert activate_initial_free(publisher,workspace_id=stale.account_id,
+                                                 expected_target_id=target_id)
+                    fresh=WorkspaceGoAllocation.objects.get(workspace_id=stale.account_id)
+                    assert fresh.epoch==1 and fresh.month!=prev
+                    # Wrong target fails before any durable reservation.
+                    wrong,_,_=signup("wrong-target")
+                    try:
+                        activate_initial_free(publisher,workspace_id=wrong.account_id,
+                                              expected_target_id=foreign.pk)
+                    except GoEscrowConflict:
+                        pass
+                    else:
+                        raise AssertionError("Wrong target reserved Free credits")
+                    assert not WorkspaceGoAllocation.objects.filter(
+                        workspace_id=wrong.account_id,
+                    ).exists()
+
                 with connection.cursor() as c:
                     c.execute("SELECT consumed FROM hookstride_data.workspace_intake_grants "
                               "WHERE workspace_id=%s",(project.account_id,))

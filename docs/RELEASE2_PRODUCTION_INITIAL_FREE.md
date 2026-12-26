@@ -25,6 +25,14 @@ source epoch and target active atomically in the same PostgreSQL database.
 No target key/destination/inbound configuration is published in this step.
 Config lease is deliberately expired until the existing source snapshot
 fingerprint and restricted publisher installs the verified current config.
+A failed or stale source-only reservation can be released only by the existing
+source owner in the same DB after advisory/workspace/project locks prove the
+exact first Free allocation is unobserved, every source fence is null and no
+matching target project/binding/grant/membership exists. Ambiguous successful
+commits are never released. A rejected/expired source-only reservation therefore
+cannot indefinitely park Free credits or inflate a later month/epoch. Initial
+activation verifies idle publisher target pin and exact same database/OID/server
+metadata before reservation; owner membership and active user rows are locked.
 An interrupted activation either rolls back all authority writes or retries
 the exact existing binding without changing its grant/counters. Existing
 paid/current refresh paths are unchanged; the ordinary app/scheduler never
@@ -42,7 +50,9 @@ transport mocked, no external messages), creates actual project/key and
 destination, uses restricted publisher and API logins, checks pre-activation
 and interim HTTP v2 denial, then calls actual Go v2 POST over loopback and
 duplicate stable identity, cross-project denial, exact one charge/outbox,
-and idempotent initial authority retry. Separate existing private production
+and idempotent initial authority retry, ambiguous-commit release refusal,
+actual revoked-owner-after-reservation compensation, stale UTC-month recovery
+and wrong-target no reservation. Separate existing private production
 image rehearsal still verifies production TLS/egress/network/role boundary.
 No production role, database, user, event, payment or traffic is modified in
 this review candidate.

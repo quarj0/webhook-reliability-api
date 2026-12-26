@@ -81,6 +81,10 @@ BEGIN
         AND s.provider='direct' AND s.plan_code='free' AND s.status='active'
         AND s.external_customer_id='' AND s.external_subscription_id='' AND s.current_period_end IS NULL FOR SHARE;
     IF NOT FOUND THEN RAISE insufficient_privilege USING MESSAGE='Initial Free subscription changed'; END IF;
+    PERFORM 1 FROM public.controlplane_accountmembership m JOIN public.auth_user u ON u.id=m.user_id
+        WHERE m.account_id=target_workspace AND m.is_active AND m.role='owner' AND u.is_active
+        FOR SHARE OF m,u;
+    IF NOT FOUND THEN RAISE insufficient_privilege USING MESSAGE='Initial Free owner changed'; END IF;
     SELECT * INTO source FROM public.billing_workspacegoallocation
         WHERE id=target_allocation AND workspace_id=target_workspace FOR SHARE;
     IF NOT FOUND OR source.target_id IS DISTINCT FROM expected_target OR source.epoch<>1
@@ -141,3 +145,79 @@ REVOKE ALL ON FUNCTION hookstride_data.publish_initial_free_workspace(uuid,uuid,
     FROM PUBLIC,hookstride_prod_go_api,hookstride_prod_go_worker,hookstride_prod_go_legacy;
 GRANT EXECUTE ON FUNCTION hookstride_data.publish_initial_free_workspace(uuid,uuid,uuid)
     TO hookstride_prod_go_publisher;
+
+-- Source owner compensation, same shared DB only. A failed/ambiguous initial
+-- grant attempt may have left a source reservation, not a target grant.
+-- Never delete a reservation if any ownership/fence/grant could exist.
+CREATE FUNCTION hookstride_data.release_unpublished_initial_free(
+    target_workspace uuid,target_allocation uuid,expected_target uuid
+) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET lock_timeout='3s' AS $$
+DECLARE
+    source public.billing_workspacegoallocation%ROWTYPE;
+    reserved_project uuid;
+BEGIN
+    IF session_user<>(SELECT pg_get_userbyid(relowner) FROM pg_class
+                        WHERE oid='public.billing_workspacegoallocation'::regclass)
+       OR current_user<>(SELECT pg_get_userbyid(relowner) FROM pg_class
+                        WHERE oid='hookstride_data.projects'::regclass)
+       OR session_user IN ('hookstride_prod_go_api','hookstride_prod_go_worker',
+                            'hookstride_prod_go_publisher','hookstride_prod_go_legacy')
+       OR current_setting('transaction_isolation')<>'read committed'
+       OR current_setting('session_replication_role')<>'origin'
+       OR expected_target IS NULL OR (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+             IS DISTINCT FROM expected_target THEN
+        RAISE insufficient_privilege USING MESSAGE='Initial reservation release authority refused';
+    END IF;
+    PERFORM set_config('synchronous_commit','on',true);
+    PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||target_workspace::text,0));
+    PERFORM 1 FROM public.webhooks_account WHERE id=target_workspace FOR NO KEY UPDATE;
+    IF NOT FOUND THEN RETURN false; END IF;
+    PERFORM p.id FROM public.webhooks_project p WHERE p.account_id=target_workspace
+        ORDER BY p.id FOR NO KEY UPDATE;
+    SELECT * INTO source FROM public.billing_workspacegoallocation a
+        WHERE a.id=target_allocation AND a.workspace_id=target_workspace FOR UPDATE;
+    IF NOT FOUND OR source.target_id IS DISTINCT FROM expected_target OR source.source<>'free'
+       OR source.epoch<>1 OR source.subscription_id IS NOT NULL OR source.period_start IS NOT NULL
+       OR source.consumed IS NOT NULL OR source.observed_consumed IS NOT NULL
+       OR source.usage_observed_at IS NOT NULL OR source.project_usage IS NOT NULL
+       OR source.refund_seal_requested_at IS NOT NULL
+       OR jsonb_typeof(source.project_ids) IS DISTINCT FROM 'array'
+       OR jsonb_array_length(source.project_ids)<>1 THEN
+        RETURN false;
+    END IF;
+    reserved_project:=(source.project_ids->>0)::uuid;
+    IF reserved_project IS NULL OR NOT EXISTS (SELECT FROM public.webhooks_project p
+          WHERE p.id=reserved_project AND p.account_id=target_workspace)
+       OR EXISTS (SELECT FROM public.webhooks_project p WHERE p.account_id=target_workspace AND p.django_admission_epoch IS NOT NULL)
+       OR EXISTS (SELECT FROM public.billing_workspacegoallocation a WHERE a.workspace_id=target_workspace AND a.id<>source.id)
+       OR EXISTS (SELECT FROM hookstride_data.projects p WHERE p.id IN (SELECT src.id FROM public.webhooks_project src WHERE src.account_id=target_workspace)
+                        OR p.delivery_authority_allocation_id=source.id
+                    OR p.paid_pending_allocation_id=source.id)
+       OR EXISTS (SELECT FROM hookstride_data.workspace_intake_projects b WHERE b.workspace_id=target_workspace OR b.project_id IN (
+            SELECT src.id FROM public.webhooks_project src WHERE src.account_id=target_workspace))
+       OR EXISTS (SELECT FROM hookstride_data.workspace_intake_grants g WHERE g.workspace_id=target_workspace OR g.allocation_id=source.id)
+       OR EXISTS (SELECT FROM hookstride_data.workspace_intake_grant_projects gp WHERE gp.project_id IN (SELECT src.id FROM public.webhooks_project src WHERE src.account_id=target_workspace)
+            OR gp.allocation_id=source.id)
+       THEN RETURN false;
+    END IF;
+    -- The only release permitted is an unobserved source-only reservation
+    -- proven never published under the same target/workspace lock. No
+    -- metered or possibly owned grant is changed. A fresh retry may reserve
+    -- the canonical same-month identity again, or the new UTC month.
+    DELETE FROM public.billing_workspacegoallocation a
+      WHERE a.id=source.id AND a.workspace_id=target_workspace;
+    RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.release_unpublished_initial_free(uuid,uuid,uuid)
+  FROM PUBLIC,hookstride_prod_go_api,hookstride_prod_go_worker,hookstride_prod_go_publisher,hookstride_prod_go_legacy;
+
+DO $initial_release_grant$
+DECLARE source_owner name;
+BEGIN
+    SELECT pg_get_userbyid(relowner) INTO STRICT source_owner FROM pg_class
+        WHERE oid='public.billing_workspacegoallocation'::regclass;
+    EXECUTE format('GRANT EXECUTE ON FUNCTION hookstride_data.release_unpublished_initial_free(uuid,uuid,uuid) TO %I',source_owner);
+END;
+$initial_release_grant$;

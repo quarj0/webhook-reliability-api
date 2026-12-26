@@ -4,10 +4,15 @@ Source balance is the existing durable Django reservation. The restricted
 shared-database publisher verifies the entire pristine source again and
 atomically establishes its first immutable intake fence and Go grant.
 """
-from django.db import connection
-from django.db.models import Q
+from datetime import UTC
 
-from apps.billing.go_escrow import GoEscrowConflict, reserve_remaining_free
+import psycopg
+from django.db import connection, transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from apps.billing.go_escrow import GoEscrowConflict, _target_identity, reserve_remaining_free
+from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
 from apps.ingress.models import IncomingMessage, IncomingReceipt, LocalForwardingSession
 from apps.webhooks.models import AcceptanceReceipt, Event, Project, UsageMonthly
@@ -53,23 +58,66 @@ def pristine_free_project(workspace_id):
     return project.pk
 
 
+def _release_unpublished(allocation, expected_target_id):
+    """Exact source-owner same-DB proof; never cancel a possibly active grant."""
+    with transaction.atomic(durable=True), connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT hookstride_data.release_unpublished_initial_free(%s,%s,%s)",
+            (allocation.workspace_id,allocation.pk,expected_target_id),
+        )
+        return cursor.fetchone()==(True,)
+
+
 def activate_initial_free(target, *, workspace_id, expected_target_id):
-    if connection.in_atomic_block:
-        raise GoEscrowConflict("Initial Free activation requires a committed source reservation.")
+    if connection.in_atomic_block or _target_identity(target) != expected_target_id:
+        raise GoEscrowConflict("Expected a committed source and idle pinned publisher.")
+    with connection.cursor() as cursor:
+        cursor.execute("""SELECT id,current_database(),
+              (SELECT oid FROM pg_database WHERE datname=current_database()),
+              inet_server_addr()::text,inet_server_port()
+              FROM hookstride_data.workspace_escrow_authority WHERE singleton""")
+        source_binding=cursor.fetchone()
+    with target.transaction(),target.cursor() as cursor:
+        cursor.execute("""SELECT id,current_database(),
+              (SELECT oid FROM pg_database WHERE datname=current_database()),
+              inet_server_addr()::text,inet_server_port()
+              FROM hookstride_data.workspace_escrow_authority WHERE singleton""")
+        target_binding=cursor.fetchone()
+    if (source_binding is None or source_binding[0]!=expected_target_id
+            or target_binding!=source_binding):
+        raise GoEscrowConflict("Initial Free requires the same pinned source database.")
     project_id = pristine_free_project(workspace_id)
+    now=timezone.now().astimezone(UTC)
+    existing=list(WorkspaceGoAllocation.objects.filter(
+        workspace_id=workspace_id,
+    ).order_by("epoch")[:2])
+    if len(existing)>1:
+        raise GoEscrowConflict("Multiple initial reservations need explicit reconciliation.")
+    if existing and (
+        project_id is None or existing[0].month!=now.date().replace(day=1)
+        or existing[0].expires_at<=now
+    ) and not _release_unpublished(existing[0],expected_target_id):
+        raise GoEscrowConflict("Initial reservation could not be proven unpublished.")
     if project_id is None:
         return False
     allocation = reserve_remaining_free(workspace_id=workspace_id,target_id=expected_target_id)
     if allocation.workspace_id != workspace_id or allocation.target_id != expected_target_id:
         raise GoEscrowConflict("Initial Free source reservation identity changed.")
-    # Real restricted publisher, not a schema owner/sync DSN. The definitive
-    # scope, source guard, first grant and empty-history check is SQL-side.
-    with target.transaction(), target.cursor() as cursor:
-        cursor.execute("SET LOCAL statement_timeout = '15s'")
-        cursor.execute(
-            "SELECT hookstride_data.publish_initial_free_workspace(%s,%s,%s)",
-            (workspace_id,allocation.pk,expected_target_id),
-        )
-        if cursor.fetchone() != (project_id,):
-            raise GoEscrowConflict("Initial Free publisher refused the exact project.")
+    # Real restricted publisher, not a schema owner/sync DSN. If the target
+    # fails or the result is ambiguous, source-owner compensation must prove
+    # under the same workspace lock that no authority or grant ever appeared.
+    try:
+        with target.transaction(), target.cursor() as cursor:
+            cursor.execute("SET LOCAL statement_timeout = '15s'")
+            cursor.execute(
+                "SELECT hookstride_data.publish_initial_free_workspace(%s,%s,%s)",
+                (workspace_id,allocation.pk,expected_target_id),
+            )
+            if cursor.fetchone() != (project_id,):
+                raise GoEscrowConflict("Initial Free publisher refused the exact project.")
+    except (psycopg.Error,GoEscrowConflict):
+        # False includes the uncertain-but-committed case; preserve source
+        # reservation and re-read binding during the next regular sweep.
+        _release_unpublished(allocation,expected_target_id)
+        raise
     return True
