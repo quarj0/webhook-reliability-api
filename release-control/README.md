@@ -586,7 +586,10 @@ exact reviewed inert template in the existing private control repository.
 Review its resulting actual private main revision and workflow bytes, and
 independently record the GitHub repository ID, workflow ID, workflow SHA256,
 and pinned public tools revision. The old empty private main revision
-65710642... is explicitly invalid for native enrollment.
+65710642... is explicitly invalid for native enrollment. Enrollment itself
+authenticates the actual existing private workflow, exact reviewed template
+bytes, active workflow ID, public tool commit and both current main refs
+before creating the one-time local authority files.
 
 Use the existing one-time owner-global enrollment with:
 `observer_actor = github-actions:quarj0/hookstride-private-release-control`,
@@ -613,7 +616,10 @@ with the separately enrolled observer key. The owner document also requires
 the actual private revision; the writer checks both main refs before and after
 publication against fixed enrollment. The writer verifies the observer's
 signature and all native receipt pins, IDs, hashes, schema, freshness and the
-exact independently re-read package inventory. A native run is not by itself
+exact independently re-read package inventory. The writer independently
+re-fetches authenticated native run/log/artifact evidence both before typed
+approval and immediately before reserving, compares every immutable receipt
+field with the signed observer result and rechecks freshness after the reads. A native run is not by itself
 an owner signature, publication grant, or deployment grant. Fresh independent
 host and observer proof expire after 15 minutes. Postpublication native
 bridge-proof receipt still needs the separately approved authenticated

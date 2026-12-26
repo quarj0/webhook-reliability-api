@@ -428,3 +428,69 @@ def test_global_anchor_tamper_refused(tmp_path, monkeypatch):
     anchor.write_bytes(signing.canonical(payload))
     with pytest.raises(ValueError), journal.open_enrolled():
         pass
+
+
+@pytest.mark.parametrize(
+    "changed", ["none", "private-ref", "workflow-bytes", "workflow-id", "actor"]
+)
+def test_native_enrollment_requires_installed_exact_workflow(changed):
+    import base64
+    import hashlib
+
+    import global_publication_journal as journal
+    from native_private_observer import REPO, SOURCE_REPO, WORKFLOW
+
+    template = (
+        Path(journal.__file__).parent / "templates/private-bridge-observer.yml"
+    ).read_bytes()
+    tools = next(
+        line.split()[-1].decode() for line in template.splitlines() if b"TOOLS_SHA:" in line
+    )
+    source, control = "a" * 40, "b" * 40
+    pins = {
+        "trusted_source": source,
+        "control_revision": control,
+        "native_observer": {
+            "repository_id": 1,
+            "workflow_id": 2,
+            "tools_revision": tools,
+            "workflow_sha256": hashlib.sha256(template).hexdigest(),
+        },
+    }
+    root, public = "/repos/" + REPO, "/repos/" + SOURCE_REPO
+
+    class Fixture:
+        def doc(self, path):
+            if path == "/user":
+                return {"login": "wrong" if changed == "actor" else "quarj0"}
+            if path in (root, public):
+                return {
+                    "full_name": path.removeprefix("/repos/"),
+                    "private": path == root,
+                    "fork": False,
+                    "default_branch": "main",
+                    "id": 1,
+                }
+            if path == root + "/git/ref/heads/main":
+                return {"object": {"sha": "0" * 40 if changed == "private-ref" else control}}
+            if path == public + "/git/ref/heads/main":
+                return {"object": {"sha": source}}
+            if path == public + "/commits/" + tools:
+                return {"sha": tools}
+            if path == root + "/contents/" + WORKFLOW + "?ref=" + control:
+                return {
+                    "type": "file",
+                    "path": WORKFLOW,
+                    "encoding": "base64",
+                    "content": base64.b64encode(
+                        template + (b" " if changed == "workflow-bytes" else b"")
+                    ).decode(),
+                }
+            assert path == root + "/actions/workflows/private-bridge-observer.yml"
+            return {"path": WORKFLOW, "state": "active", "id": 3 if changed == "workflow-id" else 2}
+
+    if changed == "none":
+        journal.verify_installed_native_workflow(pins, Fixture())
+    else:
+        with pytest.raises(ValueError):
+            journal.verify_installed_native_workflow(pins, Fixture())

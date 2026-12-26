@@ -111,6 +111,37 @@ def check_daemon():
     return image[0]["RootFS"]["Layers"]
 
 
+def recheck_native_observer(signed_receipt, pins, inventory, github):
+    """An observer signature is not a substitute for actual native GH evidence."""
+    from native_private_observer import verify
+    from retained_bridge_release import verify_native_receipt, verify_package_inventory
+
+    native = pins["native_observer"]
+    require(native is not None)
+    actual = verify(
+        github,
+        run=signed_receipt["run_id"],
+        attempt=signed_receipt["run_attempt"],
+        job=signed_receipt["job_id"],
+        artifact=signed_receipt["artifact_id"],
+        source=pins["trusted_source"],
+        control=pins["control_revision"],
+        tools=native["tools_revision"],
+        workflow_sha256=native["workflow_sha256"],
+        actor="quarj0",
+        mode="metadata",
+        now=datetime.now(UTC),
+    )
+    require(
+        {k: v for k, v in actual.items() if k != "verified_at"}
+        == {k: v for k, v in signed_receipt.items() if k != "verified_at"}
+    )
+    observed = verify_native_receipt(
+        actual, pins["trusted_source"], pins["control_revision"], native, datetime.now(UTC)
+    )
+    require(verify_package_inventory(observed) == verify_package_inventory(inventory))
+
+
 def load_plan(directory, inventory, source, now, pins, anchor_hash):
     from retained_bridge_release import parse
 
@@ -119,7 +150,7 @@ def load_plan(directory, inventory, source, now, pins, anchor_hash):
     owner = private_file(directory / "owner.json")
     observer = private_file(directory / "observer.json")
     nonce = parse(owner)["nonce"]
-    result = review_publication_plan(
+    kwargs = dict(
         owner_raw=owner,
         owner_signature=private_file(directory / "owner.signature", 64),
         observer_raw=observer,
@@ -140,6 +171,18 @@ def load_plan(directory, inventory, source, now, pins, anchor_hash):
         trusted_challenge=nonce,
         now=now,
     )
+    result = review_publication_plan(**kwargs)
+    if pins["native_observer"] is not None:
+        from native_private_observer import GitHub
+
+        recheck_native_observer(parse(observer)["native_verification"], pins, inventory, GitHub())
+        refs(source, pins["control_revision"])
+        require(observe("quarj0", 2, MARKER)["inventory"] == inventory)
+        # Recheck all signed documents after potentially slow authenticated
+        # reads, not at the pre-network time. The writer calls load_plan
+        # before typed approval and again immediately before reservation.
+        kwargs["now"] = datetime.now(UTC)
+        result = review_publication_plan(**kwargs)
     require(result["publication_authorized"] is False and result["deployment_authorized"] is False)
     return result, nonce
 

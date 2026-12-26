@@ -310,3 +310,99 @@ def test_native_metadata_export_launcher():
     assert "--metadata-export" in launcher
     assert "export_private_base_metadata.py" in check
     assert "verify-retained-bridge-only" in check
+
+
+@pytest.mark.parametrize("change", ["none", "forged-run", "changed-log", "wrong-artifact", "stale"])
+def test_writer_rechecks_actual_native_evidence(monkeypatch, change):
+    import copy
+
+    import native_private_observer
+    import owner_publication_writer as writer
+
+    args = fixture("none")
+    signed = r.parse(args["observer_raw"])["native_verification"]
+    actual = copy.deepcopy(signed)
+    if change == "forged-run":
+        actual["run_id"] += 1
+    elif change == "changed-log":
+        actual["job_log_sha256"] = "0" * 64
+    elif change == "wrong-artifact":
+        actual["artifact_id"] += 1
+    elif change == "stale":
+        actual["verified_at"] = (args["now"] - timedelta(minutes=16)).isoformat()
+    pins = {
+        "native_observer": args["trusted_native_observer"],
+        "control_revision": args["trusted_control_revision"],
+        "trusted_source": args["trusted_source"],
+    }
+    calls = []
+
+    def verify(github, **kwargs):
+        calls.append(kwargs)
+        assert kwargs["run"] == signed["run_id"] and kwargs["artifact"] == signed["artifact_id"]
+        return actual
+
+    monkeypatch.setattr(native_private_observer, "verify", verify)
+    if change == "none":
+        writer.recheck_native_observer(signed, pins, args["trusted_inventory"], object())
+    else:
+        with pytest.raises(ValueError):
+            writer.recheck_native_observer(signed, pins, args["trusted_inventory"], object())
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_native_writer_load_plan_cannot_bypass_recheck(tmp_path, monkeypatch, changed):
+    import copy
+
+    import native_private_observer
+    import owner_publication_writer as writer
+
+    args = fixture("none")
+    names = ["owner_raw", "observer_raw", "owner_signature", "observer_signature"]
+    files = ["owner.json", "observer.json", "owner.signature", "observer.signature"]
+    for name, path in zip(names, files, strict=True):
+        output = tmp_path / path
+        output.write_bytes(args[name])
+        output.chmod(0o600)
+    pins = {
+        k: args[k]
+        for k in ("owner_pin", "observer_pin", "host_key_pin", "trusted_source", "trusted_host_pin")
+    }
+    pins.update({k + "_hex": args[k].hex() for k in ("owner_key", "observer_key", "host_key")})
+    pins.update(
+        observer_actor=args["trusted_observer_actor"],
+        control_revision=args["trusted_control_revision"],
+        native_observer=args["trusted_native_observer"],
+    )
+    signed = r.parse(args["observer_raw"])["native_verification"]
+    receipt = copy.deepcopy(signed)
+    if changed:
+        receipt["artifact_sha256"] = "sha256:" + "0" * 64
+    calls = []
+    monkeypatch.setattr(
+        native_private_observer, "verify", lambda *a, **kw: calls.append(kw) or receipt
+    )
+    monkeypatch.setattr(writer, "refs", lambda *a: None)
+    monkeypatch.setattr(writer, "observe", lambda *a: {"inventory": args["trusted_inventory"]})
+    if changed:
+        with pytest.raises(ValueError):
+            writer.load_plan(
+                tmp_path,
+                args["trusted_inventory"],
+                SOURCE,
+                args["now"],
+                pins,
+                args["trusted_enrollment_sha256"],
+            )
+    else:
+        result, nonce = writer.load_plan(
+            tmp_path,
+            args["trusted_inventory"],
+            SOURCE,
+            args["now"],
+            pins,
+            args["trusted_enrollment_sha256"],
+        )
+        assert result["publication_authorized"] is False and nonce == args["trusted_challenge"]
+    assert len(calls) == 1
