@@ -317,7 +317,8 @@ class EnterpriseSupportConversationTests(TestCase):
 
         user = get_user_model().objects.get(username="enterprise@example.invalid")
         _, owner_token = ControlToken.issue(
-            user=user, name="Verified owner fixture", expires_at=timezone.now() + timedelta(hours=1),
+            user=user, name="Verified owner fixture",
+            expires_at=timezone.now() + timedelta(hours=1),
             mfa_verified=True,
         )
         auth = {"HTTP_AUTHORIZATION": "Bearer " + owner_token}
