@@ -72,22 +72,25 @@ def validate_public_webhook_url(value: str, *, resolve_dns: bool = True) -> str:
     The configured filtering proxy independently resolves and filters the
     actual connection, so a stale registration DNS answer never grants bypass.
     """
-    if (not isinstance(value, str) or "\\" in value or "#" in value
+    if (not isinstance(value, str) or "\\" in value
             or any(ch.isspace() or ord(ch) < 32 for ch in value)):
         raise ValidationError("Webhook URL is invalid.")
     try:
         parsed = urlparse(value)
         host = parsed.hostname
-        explicit_port = parsed.port
     except (ValueError, TypeError) as exc:
         raise ValidationError("Webhook URL is invalid.") from exc
+    try:
+        explicit_port = parsed.port
+    except ValueError as exc:
+        raise ValidationError("Webhook URL has an invalid port.") from exc
     if parsed.scheme not in {"http", "https"}:
         raise ValidationError("Webhook URL must use http or https.")
     if not host:
         raise ValidationError("Webhook URL must include a hostname.")
     if parsed.username is not None or parsed.password is not None:
         raise ValidationError("Webhook URL must not include credentials.")
-    if parsed.fragment:
+    if "#" in value:
         raise ValidationError("Webhook URL must not include a fragment.")
     if explicit_port is not None and explicit_port < 1:
         raise ValidationError("Webhook URL has an invalid port.")
