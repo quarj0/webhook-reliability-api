@@ -223,22 +223,23 @@ def test_unsafe_receiver_paths_rejected(path):
 @pytest.mark.parametrize("code", [401, 403, 404, 410, 302])
 def test_auth_revocation_expiry_or_api_redirect_stops(code):
     with (
-        httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(code))) as client,
+        httpx.Client(base_url="https://api.example.test", transport=httpx.MockTransport(lambda _: httpx.Response(code))) as client,
         pytest.raises(listen.ListenStopped),
     ):
-        listen.api_call(client, "https://api.example.test/", {})
+        listen.api_call(client, f"/control/v2/projects/{PROJECT}/local-sessions/", {})
 
 
 def test_oversized_api_response_is_bounded():
     with (
         httpx.Client(
+            base_url="https://api.example.test",
             transport=httpx.MockTransport(
                 lambda _: httpx.Response(200, content=b"x" * (listen.MAX_RESPONSE_BYTES + 1))
             )
         ) as client,
         pytest.raises(listen.ListenStopped, match="safety limit"),
     ):
-        listen.api_call(client, "https://api.example.test/", {})
+        listen.api_call(client, f"/control/v2/projects/{PROJECT}/local-sessions/", {})
 
 
 def test_listen_requires_project_and_explicit_noninteractive_source(monkeypatch, tmp_path):
@@ -362,3 +363,18 @@ def test_listener_sanitizes_proxy_setup_failure(monkeypatch):
         )
     assert "private details" not in str(error.value)
     assert TOKEN not in str(error.value)
+
+@pytest.mark.parametrize("path", [
+    "/control/v1/projects/11111111-1111-4111-8111-111111111111/local-sessions/",
+    "https://evil.example/control/v2/projects/11111111-1111-4111-8111-111111111111/local-sessions/",
+    "/control/v2/projects/11111111-1111-4111-8111-111111111111/local-sessions/../",
+])
+def test_local_forwarding_refuses_non_v2_route_before_network(path):
+    def handler(_request):
+        pytest.fail("Unexpected network request")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(listen.ListenStopped, match="Unsupported local forwarding API route"),
+    ):
+        listen.api_call(client, path, {})

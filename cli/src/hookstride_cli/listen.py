@@ -38,6 +38,10 @@ def local_url(port: int, path: str) -> str:
 
 
 def api_call(client, path, body, *, method="POST"):
+    # All polling and acknowledgement calls use canonical control v2.
+    # Never forward the management credential to a legacy or absolute URL.
+    if not re.fullmatch(r"/control/v2/projects/[0-9a-f-]+/local-sessions/(?:[0-9a-f-]+/(?:poll/|revoke/|events/[0-9a-f-]+/ack/))?", path):
+        raise ListenStopped("Unsupported local forwarding API route.")
     try:
         with client.stream(method, path, json=body) as response:
             if response.status_code in (401, 403, 404):
