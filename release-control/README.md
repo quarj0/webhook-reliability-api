@@ -230,3 +230,49 @@ isolated runtime before rebuilding the overlay. The original full pre/postimage
 verification remains unchanged. No runtime test actual execution is claimed
 by the offline CI; the owner must separately verify this on the isolated
 daemon. No image publication or deployment authority.
+
+## Trusted host historical and current-serving observation
+
+The owner independently completed the full isolated nonpublishing classic
+build, including base 7-layer and 2-overlay checks and non-root runtime
+postimages. The verified bridge config at this observation was
+sha256:42c760e9a034b81af7d979005b0138ece26820f7069c0c9fff84afaf4396f52c.
+Retain that isolated private store; do not publish a different rebuild
+without exact local verification again.
+
+The trusted_host_observation.py helper is a distinct read-only operation
+for the actual Hookstride production VPS, not the workstation. Before
+running the helper on the host, independently verify the exact reviewed
+Git commit and extract only release-control/trusted_host_observation.py
+and scripts/ops from the immutable reviewed tree into a new root-private
+0700 temporary directory. Use a credential-scrubbed fresh public Git
+checkout (no hooks or local mutable source); never install it in the
+existing rollout directory or run a controller --apply. Execute the
+archived helper as root with an isolated Python interpreter (-I -B), PATH
+including /usr/local/bin for AWS CLI, and only exact reviewed current
+source revision plus --confirm historical-serving-read-only. No shell
+source of existing credentials; the helper reads only the five exact
+allowlisted per-host READ config values from the protected root-owned
+0600 /root/.config/hookstride/api-rollout.env file, refuses ambiguous
+assignments and never prints any value. It reuses the existing historical
+audit and read-only R2 role, exact 14-day freshness/log/receipt validation;
+no writer credentials, R2 write, registry pull, production exec or route
+change.
+
+The helper additionally uses the existing read-only route identification,
+private active-container profile, and origin/public health checks to pin
+the old serving revision, exact container and image manifest, driver and
+ordered seven diff IDs. It refuses pending rollover transitions or any
+unexpected current image/route/health. Current source main and serving
+observation are checked before and after the audit; this is not a route
+writer lock or permission for any change. Output is only nonsecret
+immutable identities, health, hashed local host identifier (never raw
+machine-id), timestamp, audit proof and evidence SHA256, explicitly
+deployment_authorized=false. Actual host trust and key attestation remain
+separate: root operator must independently enroll owner and observer key
+fingerprints and independently verify the exact desired runtime receipt,
+private registry roundtrip/ACL, actual restored DB rehearsal, one-use
+authorization and reviewed controller gate. This helper does not enroll
+a key, issue an admission receipt, touch registry or DB state, or publish
+the bridge. If historical evidence expires or actual serving identity
+differs, stop; no timestamp manipulation or unsafe fallback.
