@@ -33,7 +33,7 @@ from . import __version__
 
 VERSION = __version__
 PAYLOAD_LIMITS = {"v1": 64 * 1024, "v2": 256 * 1024}
-DEFAULT_API_VERSIONS = {"production": "v1", "dev": "v2"}
+DEFAULT_API_VERSIONS = {"production": "v2", "dev": "v2"}
 PUBLIC_PROBE_PATHS = {"/health/", "/ready/", "/status/", "/api/v2/health/"}
 DELIVERY_STATUSES = frozenset({"pending", "delivering", "delivered", "failed"})
 CREDIT_HOLD_STATUSES = frozenset({"held_for_credits", "expired_for_credits"})
@@ -508,7 +508,7 @@ def root(
     ctx: typer.Context,
     env: str = typer.Option("production", "--env", help="production (default) or dev."),
     api_version: str | None = typer.Option(
-        None, "--api-version", help="v1 or v2; default v1 for production and v2 for dev."
+        None, "--api-version", help="v1 or v2; default v2 for production and dev."
     ),
     api_url: str | None = typer.Option(
         None, "--api-url", help="Override the API origin."

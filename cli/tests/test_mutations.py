@@ -58,7 +58,7 @@ def test_project_update_only_changes_requested_fields(monkeypatch, tmp_path):
     ])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["name"] == "Operations"
-    assert calls == [(f"/control/v1/projects/{PROJECT}/", {
+    assert calls == [(f"/control/v2/projects/{PROJECT}/", {
         "method": "PATCH", "json_body": {"name": "Operations"},
     })]
 
@@ -103,7 +103,7 @@ def test_destination_create_returns_one_time_secret_without_saving_it(monkeypatc
     assert result.exit_code == 0, result.output
     assert secret in result.stdout
     assert "save this now" in result.stdout
-    assert calls == [("production", f"/control/v1/projects/{PROJECT}/destinations/", {
+    assert calls == [("production", f"/control/v2/projects/{PROJECT}/destinations/", {
         "method": "POST",
         "json_body": {"name": "Receiver", "url": "https://example.com/hooks"},
     })]
@@ -155,7 +155,7 @@ def test_post_and_patch_send_token_in_header_only_and_do_not_follow_redirects(mo
 
     monkeypatch.setattr(cli.httpx, "Client",
                         lambda **opts: original(transport=httpx.MockTransport(handler), **opts))
-    session = cli.Session("production", None, None, True, True)
+    session = cli.Session("production", None, None, True, True, "v1")
     for method in ("POST", "PATCH"):
         assert cli._request(
             session, "/control/v1/projects/", method=method, json_body={"name": "Test"}
@@ -175,7 +175,7 @@ def test_forbidden_write_responses_never_expose_backend_body(monkeypatch):
             403, json={"detail": "test_secret_do_not_echo"}
         )), **opts
     ))
-    session = cli.Session("production", None, None, True, True)
+    session = cli.Session("production", None, None, True, True, "v1")
     try:
         cli._request(session, f"/control/v1/projects/{PROJECT}/",
                      method="PATCH", json_body={"name": "New"})

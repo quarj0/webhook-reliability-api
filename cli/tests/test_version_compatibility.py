@@ -158,8 +158,8 @@ def run(server, tmp_path, *args):
 
 
 @pytest.mark.parametrize(("options", "version"), [
-    ([], "v1"), (["--env", "dev"], "v2"),
-    (["--env", "production", "--api-version", "v2"], "v2"),
+    ([], "v2"), (["--env", "dev"], "v2"),
+    (["--env", "production", "--api-version", "v1"], "v1"),
     (["--env", "dev", "--api-version", "v1"], "v1"),
 ])
 def test_selected_version_pins_control_and_public_routes(server, tmp_path, options, version):
@@ -250,12 +250,12 @@ def test_post_acceptance_poll_failure_keeps_receipt_and_does_not_resend(server, 
 def test_status_probes_selected_version_and_never_sends_credentials(server, tmp_path):
     calls = server[2]
     calls.clear()
-    v1 = run(server, tmp_path, "--json", "status")
+    v1 = run(server, tmp_path, "--api-version", "v1", "--json", "status")
     assert v1.returncode == 0, v1.stderr
     assert "api_v2" not in json.loads(v1.stdout)
     assert [x["path"] for x in calls] == ["/health/", "/ready/"]
     calls.clear()
-    v2 = run(server, tmp_path, "--env", "dev", "--json", "status", "--pipeline")
+    v2 = run(server, tmp_path, "--json", "status", "--pipeline")
     assert v2.returncode == 0, v2.stderr
     assert json.loads(v2.stdout)["api_v2"]["api_version"] == "v2"
     assert [x["path"] for x in calls] == ["/health/", "/ready/", "/api/v2/health/", "/status/"]
@@ -267,7 +267,7 @@ def test_invalid_version_and_cross_audience_routes_fail_before_transport(monkeyp
     for value in ("", "v3", "../v2"):
         with pytest.raises(cli.CLIError, match="Choose --api-version"):
             cli.Session("production", None, PROJECT, True, True, value)
-    session = cli.Session("production", None, PROJECT, True, True)
+    session = cli.Session("production", None, PROJECT, True, True, "v1")
     with pytest.raises(cli.CLIError, match="selected version"):
         cli._request(session, "/control/v2/projects/")
     with pytest.raises(cli.CLIError, match="delivery API key"):
@@ -281,7 +281,7 @@ def test_v1_payload_file_limit_stays_64_kib(server, tmp_path):
     calls.clear()
     path = tmp_path / "payload.json"
     path.write_text(json.dumps({"large": "x" * 65536}))
-    result = run(server, tmp_path, "--project", PROJECT, "--json", "events", "send", DEST,
+    result = run(server, tmp_path, "--api-version", "v1", "--project", PROJECT, "--json", "events", "send", DEST,
                  "--payload-file", str(path))
     assert result.returncode != 0 and "64 KiB" in result.stderr
     assert not calls
@@ -429,3 +429,20 @@ def test_v2_funded_event_cannot_be_reclassified_as_held_by_a_poll(server, tmp_pa
     assert receipt["accepted"] and receipt["poll_failed"] and receipt["id"] == EVENT
     assert receipt["status"] == "pending" and receipt["idempotency_key"] == calls[0]["key"]
     assert [x["method"] for x in calls] == ["POST", "GET"]
+
+def test_default_production_payload_limit_is_256_kib(server, tmp_path):
+    calls = server[2]
+    calls.clear()
+    path = tmp_path / "payload.json"
+    path.write_text(json.dumps({"large": "x" * 65536}))
+    result = run(server, tmp_path, "--project", PROJECT, "--json", "events", "send", DEST,
+                 "--payload-file", str(path), "--idempotency-key", "default-v2-large")
+    assert result.returncode == 0, result.stderr
+    assert [(x["method"], x["path"]) for x in calls] == [("POST", "/api/v2/events/")]
+    assert calls[0]["hold"] == "1"
+    calls.clear()
+    path.write_text(json.dumps({"large": "x" * 262144}))
+    result = run(server, tmp_path, "--project", PROJECT, "--json", "events", "send", DEST,
+                 "--payload-file", str(path))
+    assert result.returncode != 0 and "256 KiB" in result.stderr
+    assert not calls

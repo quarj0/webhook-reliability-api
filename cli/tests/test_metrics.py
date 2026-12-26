@@ -156,7 +156,7 @@ def test_json_event_export_preserves_truncation_and_filters_without_mutations(mo
     assert "truncated" in result.stderr.lower()
     assert calls == [
         (
-            f"/control/v1/projects/{PROJECT}/events/export/",
+            f"/control/v2/projects/{PROJECT}/events/export/",
             {
                 "params": {
                     "export_type": "json",
