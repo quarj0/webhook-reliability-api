@@ -53,6 +53,7 @@ from .followups import contextual_answer, followup_kind
 from .intents import (
     canned_answer,
     direct_support_answer,
+    held_receipt_answer,
     requests_human_support,
     usage_policy_answer,
 )
@@ -661,7 +662,11 @@ class SupportChatView(APIView):
             )
             if not blocked and not summary_mode and not explicit_human and not direct else None
         )
-        policy_answer = (
+        held_policy = (
+            held_receipt_answer(question, earlier_user)
+            if not blocked and not summary_mode and not price_answer and not direct else None
+        )
+        policy_answer = held_policy or (
             usage_policy_answer(question, earlier_user)
             if not blocked and not summary_mode and not price_answer and not direct else None
         )
@@ -704,8 +709,11 @@ class SupportChatView(APIView):
             direct[1] if direct else
             [{"title": "Pricing", "url": "/pricing", "excerpt": ""}]
             if price_answer else
-            [{"title": "Billing and Refund Policy",
-              "url": "/billing-policy", "excerpt": ""}]
+            ([{"title": "Credit metering and continuity",
+               "url": "/docs#credit-metering", "excerpt": ""}]
+             if held_policy else [])
+            + [{"title": "Billing and Refund Policy",
+                "url": "/billing-policy", "excerpt": ""}]
             if policy_answer else
             [] if blocked or friendly or safe_diagnostics or intent or summary_mode or followup
             else retrieve(question)

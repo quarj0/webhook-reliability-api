@@ -101,25 +101,63 @@ def _asks_about_event_metering(value):
     return bool((unit and event_context) or billing_rule)
 
 
+def _asks_about_held_receipt(text):
+    # Keep upstream receiver response codes distinct from Hookstride intake.
+    explicit = re.search(
+        r"\b(?:credit(?:s)? exhaust(?:ion|ed)|credits? run out|out of credits?|"
+        r"held_for_credits|expired_for_credits|credit hold|held receipt|"
+        r"credit_hold_expires_at|x-hookstride-accept-held-events)\b", text,
+    )
+    held_status = re.search(r"\b202\b", text) and (
+        re.search(r"\b(?:held|hold|funded|intake|admission|credits?|replenish)\b", text)
+        or re.search(r"\b(?:429|503)\b", text)
+    )
+    retry_status = re.search(r"\b(?:429|503)\b", text) and (
+        re.search(r"\b(?:intake|admission|hold buffer|credit capacity)\b", text)
+        or "/api/v2/events/" in text
+    )
+    return bool(explicit or held_status or retry_status)
+
+
+def held_receipt_answer(question, previous_user_question=""):
+    text = question.casefold().strip()
+    prior_held = _asks_about_held_receipt(previous_user_question.casefold())
+    followup = prior_held and bool(re.search(
+        r"\b(?:resubmit|re-?post|retry|poll|check|expire[sd]?|replenish|top up)\b", text,
+    )) and len(text) <= 220
+    if not _asks_about_held_receipt(text) and not followup:
+        return None
+    return (
+        "**202 held:** Your event was accepted into a durable hold, not funded or "
+        "dispatched. The receipt includes its original event ID, "
+        "`held_for_credits` status and `credit_hold_expires_at` (up to 24 hours). "
+        "Do not re-POST an already-held event. Replenish eligible credits before "
+        "expiry; the service funds the original event once and releases that same ID. "
+        "Poll `GET /api/v2/events/{id}/` using a project key with `events:read` "
+        "or check the event in Delivery Inspector. If it expires as "
+        "`expired_for_credits`, it is not delivered or charged; later credits "
+        "cannot revive it. A genuinely new logical event needs a new key.\n\n"
+        "**429:** Intake rejected the event because of quota, rate or hold capacity. "
+        "Respect Retry-After; the hold-buffer-full response means no event was accepted "
+        "or charged. Retry the same logical submission with the original idempotency key "
+        "after the rejection condition clears.\n\n"
+        "**503:** Intake may be busy or the request unconfirmed. Respect Retry-After; "
+        "check the receipt if known and retry an uncertain submission with the same "
+        "original idempotency key, never a new one. A funded 201 receipt is pending "
+        "delivery, not a successful receiver response; legacy 402 is a separate contract.\n\n"
+        "`X-Hookstride-Accept-Held-Events: 1` is an outbound v2 **request header** "
+        "to opt into held admission on eligible single and fan-out sends, not a "
+        "response header. Incoming verified callbacks follow their provider contract. "
+        "Already-funded events continue their normal delivery. "
+        "[Credit metering and continuity](https://hookstride.com/docs#credit-metering)."
+    )
+
+
 def usage_policy_answer(question, previous_user_question=""):
     """Ground event-metering questions and short follow-ups in the public policy."""
     text = question.casefold().strip()
-    if re.search(
-        r"\b(?:credit(?:s)? exhaust(?:ion|ed)|credits? run out|out of credits?|"
-        r"held_for_credits|expired_for_credits|credit hold|held receipt)\b", text,
-    ):
-        return (
-            "Funded deliveries keep running when credits run out. Eligible v2 "
-            "submissions can receive HTTP 202 with **held_for_credits** and "
-            "an expiry up to 24 hours under the negotiated hold contract. "
-            "202 is not funded delivery. Replenishment before expiry funds the "
-            "original event once; an expired hold is not sent or charged. "
-            "If new intake or a hold cannot be accepted, v2 returns a retryable "
-            "rejection such as HTTP 429 (full capacity/quota; respect Retry-After) "
-            "or 503 (temporarily busy). Legacy HTTP 402 is separate. "
-            "Reuse the original idempotency key when retrying an uncertain submission. "
-            "[Billing and Refund Policy](https://hookstride.com/billing-policy)."
-        )
+    if answer := held_receipt_answer(question, previous_user_question):
+        return answer
     direct = _asks_about_event_metering(text)
     followup = (
         _asks_about_event_metering(previous_user_question)

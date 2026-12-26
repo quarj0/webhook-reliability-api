@@ -111,7 +111,9 @@ notification counts once; outbound fan-out meters each accepted destination.
 Automatic retries, same-event automatic recovery and valid idempotent
 duplicates do not consume extra credits. Manual replay uses normal admission
 metering. Distinguish held-for-credits from funded acceptance and delivery;
-expiry is not a charge or delivery. No surprise postpaid overages. Optional
+never advise re-POSTing an already confirmed 202 hold. The held opt-in header
+is an outbound request header, not a response header.
+Expiry is not a charge or delivery. No surprise postpaid overages. Optional
 renewal/top-ups require explicit authorization. Never claim a public price,
 domain, feature or package release proves a particular account's current
 entitlement, checkout, activation or publication. Cite the billing-policy page
