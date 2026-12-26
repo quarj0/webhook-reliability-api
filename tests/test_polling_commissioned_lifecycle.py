@@ -148,7 +148,7 @@ def _assert_global_plan_matrix(
                        return_value=[(2, 1, 6, "", ("8.8.8.8", 443))]):
                 standard = tenant_client.post(child_root, {
                     "name": "Standard fixture",
-                    "url": "https://standard.example.invalid/webhook",
+                    "url": "https://example.com/webhook",
                     "signing_protocol": "standard_webhooks",
                 }, format="json")
             assert standard.status_code == 201, standard.data

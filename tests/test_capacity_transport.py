@@ -164,6 +164,43 @@ class CapacityTransportTests(unittest.TestCase):
         self.assertEqual(result["event_id"], EVENT_ID)
         self.assertEqual(paths[-1], f"/api/v2/events/{EVENT_ID}/")
 
+    def test_sanitized_public_release_reconciles_and_rejects_foreign_edge(self):
+        release = {"X-Hookstride-API-Release": "abc1234"}
+        paths = []
+
+        def server(request):
+            paths.append(request.url.path)
+            if request.url.path == "/api/v2/health/":
+                return httpx.Response(200, headers=release, json={
+                    "status": "ok", "runtime": "go", "api_version": "v2",
+                })
+            if request.method == "POST":
+                return httpx.Response(201, headers=release, json={"id": EVENT_ID})
+            if request.url.host == "receiver.example.com":
+                return httpx.Response(200, json={
+                    "received": True, "event_id": EVENT_ID, "verified": True,
+                })
+            return httpx.Response(200, headers=release, json={
+                "id": EVENT_ID, "endpoint": DESTINATION,
+                "event_type": synthetic.EVENT_TYPE, "status": "delivered",
+            })
+
+        with PooledOpener(transport=httpx.MockTransport(server)) as opener:
+            result = synthetic.send_and_verify(
+                "https://api.hookstride.com", "https://receiver.example.com",
+                DESTINATION, "test-only", "test-only", opener=opener,
+            )
+        self.assertEqual(result["stage"], "go_reconciled")
+        self.assertEqual(paths.count("/api/v2/events/"), 1)
+        paths.clear()
+        with PooledOpener(transport=httpx.MockTransport(server)) as opener:
+            result = synthetic.send_and_verify(
+                "https://foreign.example", "https://receiver.example.com",
+                DESTINATION, "test-only", "test-only", opener=opener,
+            )
+        self.assertEqual(result["stage"], "go_runtime")
+        self.assertEqual(paths, ["/api/v2/health/"])
+
     def test_legacy_probe_mode_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "retired"):
             synthetic.send_and_verify(

@@ -133,7 +133,7 @@ class GoDestinationTestView(ControlPlaneAuthenticatedView):
         idempotency_key = f"{prefix}:{draft['request_id']}"
         try:
             response = _client.post(
-                go_api_url("events/", version="v2") if studio else go_api_url("events/"),
+                go_api_url("events/", version="v2"),
                 headers={
                     "Authorization": f"Bearer {key}",
                     "Content-Type": "application/json",

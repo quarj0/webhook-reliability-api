@@ -162,7 +162,7 @@ func TestDeliveryLatencyUnderConcurrentIntake(t *testing.T) {
 				w.WriteHeader(204)
 			}))
 			defer receiver.Close()
-			client := deliveryReceiverClient(nil, tc.parallel)
+			client := fixtureDirectReceiverClient(tc.parallel)
 			defer client.CloseIdleConnections()
 			worker := deliveryWorker{store: postgresStore{workerPool}, target: deliveryTarget{
 				scope: destinationScope{tenant.project, tenant.endpoints[0]}, url: receiver.URL, secret: []byte("fixture-secret"),

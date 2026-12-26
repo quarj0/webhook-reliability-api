@@ -1,42 +1,7 @@
-# Versioned payload units and retention economics (review only)
+# Native payload compression and retention capacity
 
-This draft does not switch the payable meter, change a customer's balance,
-publish a new offer, shorten a retention window, or change signing bytes.
-
-## Candidate unit contract
-
-* Maximum supported logical payload: 256 KiB (262,144 bytes). Keep the
-  existing route-specific request/envelope/transform budgets; local
-  forwarding has a separate 64 KiB encoded-envelope limit.
-* Proposed commercial policy ID: `payload-64kib-v1`: one credit for each
-  started 64 KiB of **uncompressed** accepted payload; minimum one and
-  maximum four. A 65,536-byte payload uses one, 65,537 uses two,
-  131,073 uses three and 196,609 through 262,144 use four.
-* Existing purchased terms remain `event-v1`: one credit per existing
-  billable unit. Do not migrate, re-debit or reinterpret old receipts,
-  existing contracts or prepaid credits. The helpers in Go and Django are
-  pure review-only calculations; they are not called from live quota code.
-* Future activation requires a versioned offer, explicit acceptance,
-  an authoritative immutable entitlement and atomic debit/publication.
-  Re-use the accepted receipt on an exact retry without a second debit.
-  Compression ratio, retries, internal envelope metadata and storage bytes do
-  not define a customer charge.
-* Proposed measurement at a **new** acceptance: for outbound count the
-  validated uncompressed canonical JSON payload associated with each existing
-  billable item; for incoming single notifications measure the authenticated
-  uncompressed original body before routing or transformation. Existing
-  inbound billing counts accepted notifications, not route copies. Batch
-  providers require provider-specific evidence for each authenticated
-  notification's uncompressed size; do not calculate it from normalized
-  historical rows or reserialized signatures. Missing evidence blocks
-  commissioning that provider under this policy. Manual replay must preserve
-  applicable existing offer terms; automatic retry/replay does not create a
-  new billable event. There is no new per-route charge here.
-
-Provider-specific batch semantics, future charge allocation on replay, mixed
-legacy/new credit consumption, sizes, fan-out and retained-byte budgets must
-be reconciled in the eventual versioned payable admission implementation.
-An accepted historical record cannot retroactively acquire size units.
+This change does not alter pricing, credit units, payload maximums, signing bytes,
+retention terms, or customer balances. New commercial metering is separate.
 
 ## Native at-rest compression
 
@@ -93,17 +58,16 @@ and expired-credit hold cleanup limits still require measurement.
 
 ## Capacity sizing and release gates
 
-Use a 30-day planning period **and** the actual paid retention period to
-model logical payload volume. At 64 KiB per credit and one retained copy,
-250k Team units/month with 90 days are up to 49.152 GB decimal (45.78 GiB),
-1M Custom units/month with 90 days up to 196.608 GB (183.11 GiB), and 10M
-units/month up to 1.966 TB (1.79 TiB). These are steady-state logical
-upper envelopes, not maximum retained database sizes. For inbound fan-out
-multiply by actual routed payload copies (maximum existing fan-out 25,
-transforms may amplify input), add separately measured attempt storage,
-metadata, data still pending, dedup receipts, indexes and backups. Legacy
-event units may reach 256 KiB each, so size the legacy cohort at its own
-terms. Do not promise an assumed compression discount or unlimited fan-out.
+Use actual paid retention and original purchased terms to model logical
+payload volume. Today's event-based ledger is unchanged; a single accepted
+event can retain up to 256 KiB of logical payload, subject to existing
+route-specific validation. For example, 250,000 event units/month retained
+for 90 days represent up to 196.608 GB decimal (183.11 GiB) of logical
+payload for one retained copy. For inbound fan-out, multiply by actual
+routed copies (transforms may amplify input), then add measured attempt
+storage, pending jobs, dedupe receipts, indexes and backup storage. These
+are logical planning envelopes, not maximum physical database sizes. Do not
+promise an assumed compression discount or unlimited fan-out.
 
 Measure actual physical footprint per cohort via bounded synthetic
 load/retention sweeps and scoped, privacy-safe aggregates of row counts,

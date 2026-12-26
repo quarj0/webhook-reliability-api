@@ -174,6 +174,34 @@ class AlertIssueActionsTests(TestCase):
         self.assertEqual(self.failure(503).status, FailureAlertOutbox.Status.PENDING)
 
     @patch("apps.alerts.tasks._send_email")
+    def test_worker_rechecks_mute_or_pause_after_claim(self, send):
+        original = FailureAlertOutbox.save
+        for action in ("mute", "pause"):
+            with self.subTest(action=action):
+                notice = self.failure(503)
+
+                def claim_then_change(row, *args, action=action, **kwargs):
+                    original(row, *args, **kwargs)
+                    if row.status == FailureAlertOutbox.Status.SENDING:
+                        if action == "mute":
+                            FailureAlertIssueMute.objects.create(
+                                project=self.project, destination=self.first,
+                                http_status=503, ignored=True,
+                            )
+                        else:
+                            FailureAlertPreference.objects.filter(project=self.project).update(
+                                enabled=False,
+                            )
+
+                with patch.object(FailureAlertOutbox, "save", claim_then_change):
+                    deliver_failure_alerts()
+                send.assert_not_called()
+                notice.refresh_from_db()
+                self.assertEqual(notice.status, FailureAlertOutbox.Status.SUPPRESSED)
+                FailureAlertIssueMute.objects.filter(project=self.project).delete()
+                FailureAlertPreference.objects.filter(project=self.project).update(enabled=True)
+
+    @patch("apps.alerts.tasks._send_email")
     def test_worker_rechecks_mute_before_send(self, send):
         notice = self.failure(503)
         FailureAlertIssueMute.objects.create(

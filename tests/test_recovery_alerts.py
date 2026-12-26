@@ -2,8 +2,9 @@ from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -471,3 +472,42 @@ class RecoveryAlertTests(TestCase):
             preference.refresh_from_db()
             self.assertEqual(preference.go_last_sequence, 0)
             self.assertFalse(FailureAlertOutbox.objects.exists())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_periodic_alert_scans_survive_source_session_recycling(settings):
+    settings.GO_RECOVERY_ALERTS_ENABLED = True
+    settings.GO_TERMINAL_ALERTS_ENABLED = True
+    module = "apps.alerts.recovery_tasks"
+    owner = get_user_model().objects.create_user(username="pool-alerts", email="pool@example.net")
+    projects = []
+    for index in range(6):
+        account = Account.objects.create(name=f"Pool alert {index}", slug=f"pool-alert-{index}",
+                                         is_active=index != 4)
+        project = Project.objects.create(account=account, name="Production", slug="prod",
+                                         is_active=index != 5)
+        projects.append(project)
+        for model in (RecoveryAlertPreference, FailureAlertPreference):
+            model.objects.create(project=project, owner=owner, enabled=index != 3)
+    seen = []
+
+    def visit(preference_or_id):
+        seen.append(getattr(preference_or_id, "project_id", preference_or_id))
+        if connection.vendor == "postgresql":
+            connection.close()
+
+    expected = [project.pk for project in projects[:3]]
+    with (
+        patch(f"{module}.PREFERENCE_BATCH_SIZE", 2),
+        patch.object(connection, "chunked_cursor", side_effect=AssertionError("named cursor")),
+        patch(f"{module}.reconcile_preference", side_effect=visit),
+        patch(f"{module}.reconcile_terminal_preference", side_effect=visit),
+        patch(f"{module}.go_history.uses_go_history", return_value=True),
+        patch(f"{module}._deliver_project_recovery_alerts", side_effect=visit),
+    ):
+        for task in (
+            reconcile_recovery_alerts, reconcile_go_terminal_failures, deliver_recovery_alerts,
+        ):
+            task()
+            assert seen == expected
+            seen.clear()

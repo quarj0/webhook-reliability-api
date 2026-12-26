@@ -215,6 +215,63 @@ class FailureAlertTests(TestCase):
         )
 
     @patch("apps.alerts.tasks._send_email")
+    def test_legacy_failure_claim_cannot_send_after_expiry(self, sender):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        queue_failure(self.failed_event().pk)
+        original = FailureAlertOutbox.save
+
+        def claim_then_expire(row, *args, **kwargs):
+            original(row, *args, **kwargs)
+            if row.status == FailureAlertOutbox.Status.SENDING:
+                FailureAlertOutbox.objects.filter(pk=row.pk).update(
+                    lease_until=timezone.now() - timedelta(seconds=1),
+                )
+
+        with patch.object(FailureAlertOutbox, "save", claim_then_expire):
+            deliver_failure_alerts()
+        sender.assert_not_called()
+        self.assertEqual(FailureAlertOutbox.objects.get().status, FailureAlertOutbox.Status.SENDING)
+        deliver_failure_alerts()
+        sender.assert_called_once()
+
+    @patch("apps.alerts.tasks._send_email")
+    def test_legacy_failure_claim_rechecks_owner_before_network(self, sender):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        queue_failure(self.failed_event().pk)
+        original = FailureAlertOutbox.save
+
+        def claim_then_revoke(row, *args, **kwargs):
+            original(row, *args, **kwargs)
+            if row.status == FailureAlertOutbox.Status.SENDING:
+                AccountMembership.objects.filter(account=self.account, user=self.owner).update(
+                    role=AccountMembership.Role.VIEWER,
+                )
+
+        with patch.object(FailureAlertOutbox, "save", claim_then_revoke):
+            deliver_failure_alerts()
+        sender.assert_not_called()
+        self.assertEqual(
+            FailureAlertOutbox.objects.get().status, FailureAlertOutbox.Status.SUPPRESSED
+        )
+
+    @patch("apps.alerts.tasks._send_email")
+    def test_old_uncertain_failure_email_cannot_repeat_past_provider_dedup(self, sender):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        queue_failure(self.failed_event().pk)
+        FailureAlertOutbox.objects.update(
+            attempts=1, created_at=timezone.now()-timedelta(hours=25),
+            next_attempt_at=timezone.now()-timedelta(seconds=1),
+        )
+        deliver_failure_alerts()
+        sender.assert_not_called()
+        self.assertEqual(
+            FailureAlertOutbox.objects.get().status, FailureAlertOutbox.Status.EXHAUSTED,
+        )
+
+    @patch("apps.alerts.tasks._send_email")
     def test_email_error_is_retried_without_leaking_error(self, sender):
         import httpx
         self.preference.enabled = True

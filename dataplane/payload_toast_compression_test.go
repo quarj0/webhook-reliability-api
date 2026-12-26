@@ -7,30 +7,6 @@ import (
 	"testing"
 )
 
-func TestCandidatePayloadCreditUnits(t *testing.T) {
-	for _, tc := range []struct{ n, want int }{
-		{0, 1}, {1, 1}, {65535, 1}, {65536, 1}, {65537, 2},
-		{131072, 2}, {131073, 3}, {196608, 3}, {196609, 4}, {262144, 4},
-	} {
-		got, err := candidatePayloadCreditUnits(sizedPayloadUnitPolicy, tc.n)
-		if err != nil || got != tc.want {
-			t.Fatalf("size=%d, units=%d err=%v, want %d", tc.n, got, err, tc.want)
-		}
-		got, err = candidatePayloadCreditUnits(legacyPayloadUnitPolicy, tc.n)
-		if err != nil || got != 1 {
-			t.Fatalf("legacy changed, size=%d units=%d err=%v", tc.n, got, err)
-		}
-	}
-	for _, n := range []int{-1, 262145, int(^uint(0) >> 1)} {
-		if _, err := candidatePayloadCreditUnits(sizedPayloadUnitPolicy, n); err == nil {
-			t.Fatalf("invalid size %d accepted", n)
-		}
-	}
-	if _, err := candidatePayloadCreditUnits("unknown", 1); err == nil {
-		t.Fatal("unknown policy accepted")
-	}
-}
-
 // Exercise real intake and JSONB reads on native compression. The HMAC
 // renderer never sees physical bytes; exact logical JSON equality survives.
 func TestPayloadTOASTCompressionPreservesAcceptedJSON(t *testing.T) {
@@ -97,6 +73,10 @@ func TestPayloadTOASTCompressionPreservesAcceptedJSON(t *testing.T) {
 	WHERE project_id=$1::uuid AND id=$3::uuid
 	`, tenant.project, raw, id).Scan(&stored, &logical, &exact, &compressor); err != nil {
 		t.Fatal(err)
+	}
+	var charged int64
+	if err := pool.QueryRow(ctx, "SELECT COALESCE(sum(accepted),0) FROM hookstride_data.monthly_usage WHERE project_id=$1::uuid", tenant.project).Scan(&charged); err != nil || charged != 1 {
+		t.Fatalf("compression changed legacy event debit: charged=%d err=%v", charged, err)
 	}
 	if !exact || compressor != "lz4" || stored >= logical/4 {
 		t.Fatalf("logical loss or ineffective synthetic compression: exact=%v codec=%q stored=%d logical=%d", exact, compressor, stored, logical)
