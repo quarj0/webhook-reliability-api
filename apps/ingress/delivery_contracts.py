@@ -1,11 +1,13 @@
 """Safe, bounded JSON delivery formats; no eval, templates, or arbitrary code."""
 
 import json
-import re
+import math
+import string
 
 from django.conf import settings
 
-SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+SEGMENT_START = frozenset(string.ascii_letters + "_")
+SEGMENT_TAIL = SEGMENT_START | frozenset(string.digits)
 FORBIDDEN = {"__proto__", "prototype", "constructor"}
 EVENT_FIELDS = {"event.id", "event.type", "event.created_at"}
 
@@ -21,7 +23,8 @@ def _segments(value, *, maximum=6):
         )
     parts = value.split(".")
     if not 1 <= len(parts) <= maximum or any(
-        not SEGMENT.fullmatch(part) or part in FORBIDDEN for part in parts
+        not part or part[0] not in SEGMENT_START or not SEGMENT_TAIL.issuperset(part[1:])
+        or part in FORBIDDEN for part in parts
     ):
         raise InvalidDeliveryContract("Field path contains unsupported components.")
     return parts
@@ -51,6 +54,8 @@ def validate_field_map(value):
             literal = expression["const"]
             if literal is not None and type(literal) not in (str, int, float, bool):
                 raise InvalidDeliveryContract("Only scalar JSON constants are allowed.")
+            if type(literal) is float and not math.isfinite(literal):
+                raise InvalidDeliveryContract("Constant number must be finite.")
             if isinstance(literal, str) and len(literal) > 255:
                 raise InvalidDeliveryContract("Constant text is too long.")
         else:
@@ -58,7 +63,11 @@ def validate_field_map(value):
                 "Map each field to a source path or scalar constant."
             )
         result[destination] = expression
-    if len(json.dumps(result, allow_nan=False)) > 4096:
+    try:
+        encoded = json.dumps(result, allow_nan=False)
+    except ValueError:
+        raise InvalidDeliveryContract("Invalid JSON field map.") from None
+    if len(encoded) > 4096:
         raise InvalidDeliveryContract("Field map is too large.")
     return result
 

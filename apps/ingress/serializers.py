@@ -337,8 +337,8 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
             return {}
         try:
             return validate_field_map(value)
-        except InvalidDeliveryContract as exc:
-            raise serializers.ValidationError(str(exc)) from exc
+        except InvalidDeliveryContract:
+            raise serializers.ValidationError("Invalid JSON field map.") from None
 
     def validate(self, attrs):
         mode = attrs.get(
