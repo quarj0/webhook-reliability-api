@@ -113,3 +113,18 @@ test("plan capacity panels and actions align in each responsive row", async ({ p
     }
   }
 });
+
+
+test("rollover is limited to eligible active Flex packs, not included paid-period allowance", async ({ page }) => {
+  await page.goto("/pricing");
+  const flex = page.locator('[data-pricing-tier="flex"]');
+  const team = page.locator('[data-pricing-tier="team"]');
+  const custom = page.locator('[data-pricing-tier="custom"]');
+  await expect(flex).toContainText("Unused active credits carry forward");
+  await expect(team).toContainText("No allowance rollover");
+  await expect(custom).toContainText("No rollover of included period credits");
+  await expect(page.getByText("Only unused active Flex prepaid pack credits carry forward while eligible.", { exact: false })).toBeVisible();
+  await page.goto("/billing-policy");
+  await expect(page.getByText("Separately purchased eligible Flex credits retain their original terms", { exact: false })).toBeVisible();
+  await expect(page.getByText("Standard Custom included monthly allowances do not accumulate across billing periods.", { exact: false })).toBeVisible();
+});
