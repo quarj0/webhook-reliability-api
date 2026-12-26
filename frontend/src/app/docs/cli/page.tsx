@@ -110,7 +110,7 @@ export default function CliDocsPage() {
           <tr><td>Accepted, but not delivered</td><td>Inspect the returned event ID, destination status and receiver HTTP attempts.</td></tr>
           <tr><td>API unavailable</td><td>Check status, the service status page and current API version. The published 1.0.0 status command does not prove v2 readiness.</td></tr>
         </tbody></table></div>
-        <p>For persistent issues, contact <Link href="/support" className="guide-link">Support</Link> with the project and event IDs, UTC time and HTTP status. Do not share private payloads or credentials. <Link href="/docs#errors" className="guide-link">Errors &amp; limits</Link> · <Link href="/docs/sdks" className="guide-link">Language SDKs</Link>.</p>
+        <p>For persistent issues, contact <Link href="/support" className="guide-link">Support</Link> with the project and event IDs, UTC time and HTTP status. Do not share private payloads or credentials. <Link href="/docs/reference#errors" className="guide-link">Errors &amp; limits</Link> · <Link href="/docs/sdks" className="guide-link">Language SDKs</Link>.</p>
       </ClientGuideSection>
     </DocsClientPage>
   );

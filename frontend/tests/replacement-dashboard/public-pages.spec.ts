@@ -46,6 +46,8 @@ test("source homepage direct navigation and docs remain reachable", async ({ pag
   await page.setViewportSize({width:1366,height:768});
   await page.goto("/",{waitUntil:"domcontentloaded"});
   await expect(page.getByRole("heading",{level:1})).toContainText("for both directions");
+  await expect(page.locator('pre[aria-label="Webhook code example"]')).toContainText("https://api-dev.hookstride.com/api/v2/events/");
+  await expect(page.locator('pre[aria-label="Webhook code example"]')).toContainText("$HOOKSTRIDE_DEV_API_KEY");
   await page.getByRole("button",{name:"Hookstride CLI",exact:true}).click();
   await expect(page.locator('pre[aria-label="Webhook code example"]')).toContainText("hookstride-cli==1.0.0");
   await expect(page.locator('pre[aria-label="Webhook code example"]')).not.toContainText("--idempotency-key");

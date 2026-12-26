@@ -17,9 +17,9 @@ import { PublicShell } from "@/components/public-shell";
 import { FLEX_PACKS } from "@/lib/billing-catalog";
 
 const CODE_SNIPPETS = {
-  curl: `# API v2 example. Verify deployment availability before migration.
-curl -X POST 'https://api.hookstride.com/api/v2/events/' \\
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
+  curl: `# Development API v2 example. Use a development project delivery key.
+curl -X POST 'https://api-dev.hookstride.com/api/v2/events/' \\
+  -H "Authorization: Bearer $HOOKSTRIDE_DEV_API_KEY" \\
   -H 'Content-Type: application/json' \\
   -H 'Idempotency-Key: order-1042-paid' \\
   -d '{

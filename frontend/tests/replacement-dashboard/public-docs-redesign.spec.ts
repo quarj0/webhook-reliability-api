@@ -336,6 +336,10 @@ test("CLI has dedicated documentation, accurate release boundaries, and reusable
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe((await page.locator("#cli-uv-install").textContent())!.trim());
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("hookstride-cli==1.0.0");
   await expect(page.locator("main details")).toHaveCount(0);
+  await expect(page.locator("#troubleshooting").getByRole("link", { name: "Errors & limits" })).toHaveAttribute("href", "/docs/reference#errors");
+  await page.locator("#troubleshooting").getByRole("link", { name: "Errors & limits" }).click();
+  await expect(page).toHaveURL(/\/docs\/reference#errors$/);
+  await expect(page.locator("#errors")).toBeVisible();
 });
 
 test("SDK docs cover eight languages with setup, send, verify, and tests in narrow mobile themes", async ({ page }) => {
