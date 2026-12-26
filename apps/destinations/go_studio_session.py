@@ -5,6 +5,7 @@ import json
 import re
 import time
 from hashlib import sha256
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -16,10 +17,11 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.events.go_dashboard_replay import locked_replay_project as locked_dashboard_project
@@ -104,6 +106,7 @@ def _command(project, destination, *, generation=0, draft=None, quick=False):
         key_id, signer = _signer()
         body = json.dumps(wire, separators=(",", ":"), ensure_ascii=True).encode("ascii")
         signature = base64.urlsafe_b64encode(signer.sign(body)).decode("ascii").rstrip("=")
+        deadline = monotonic() + 3
         with _client.stream(
             "POST",
             f"{origin}/internal/v2/dashboard/studio/{action}/",
@@ -114,15 +117,16 @@ def _command(project, destination, *, generation=0, draft=None, quick=False):
             },
             content=body,
         ) as reply:
-            if reply.headers.get("X-Hookstride-Data-Plane") != "go":
+            if (reply.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
+                    or monotonic() > deadline):
                 raise UnconfirmedStudioCommand
             read = bytearray()
             for part in reply.iter_bytes():
-                read += part
-                if len(read) > 8192:
+                if len(read) + len(part) > 8192 or monotonic() > deadline:
                     raise UnconfirmedStudioCommand
+                read.extend(part)
             receipt = json.loads(read)
-            if not isinstance(receipt, dict):
+            if not isinstance(receipt, dict) or monotonic() > deadline:
                 raise UnconfirmedStudioCommand
             if draft is not None and reply.status_code == 429:
                 return reply.status_code, {}
@@ -187,9 +191,29 @@ class GoStudioSessionView(ControlPlaneAuthenticatedView):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         destination = _destination(project, destination_id)
+        account_id, handoff = project.account_id, project.django_admission_epoch
+        user_id, token_id = request.user.pk, request.auth.pk
         try:
             _command(project, destination)
         except UnconfirmedStudioCommand:
+            return Response(
+                {"detail": "Live Studio is not ready for this destination."},
+                status=503,
+                headers=_headers,
+            )
+        # The private observation may outlive the original control authority.
+        # Re-authenticate the original bearer including current MFA/SAML policy;
+        # then recheck the exact role, account, handoff and active destination.
+        fresh = ControlPlaneTokenAuthentication().authenticate(request)
+        if (fresh is None or (fresh[0].pk, fresh[1].pk) != (user_id, token_id)
+                or fresh[1].name != "Dashboard session"):
+            raise AuthenticationFailed("The dashboard session changed.")
+        project, membership = get_project_membership(fresh[0], project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        if project.account_id != account_id:
+            raise Http404
+        _destination(project, destination_id)
+        if project.django_admission_epoch != handoff:
             return Response(
                 {"detail": "Live Studio is not ready for this destination."},
                 status=503,

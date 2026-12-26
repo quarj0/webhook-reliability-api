@@ -43,6 +43,7 @@ def test_signed_saml_native_studio_is_confined_to_workspace(
     assert complete.status_code == 200 and complete.data["token"].startswith("whrsam_")
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {complete.data['token']}")
     calls = []
+    revoke_during_capability = [False]
     request_id, event_id = str(uuid4()), str(uuid4())
     draft = {
         "request_id": request_id, "workflow": "test_studio_v1",
@@ -63,6 +64,9 @@ def test_signed_saml_native_studio_is_confined_to_workspace(
         assert command["contract"] == CONTRACT
         assert request.url.host == "hookstride-go-dashboard"
         calls.append(command["action"])
+        if revoke_during_capability[0]:
+            assert command["action"] == "capability"
+            assert manager.delete(binding, secure=True).status_code == 204
         reply = {"contract": CONTRACT, **scope, "generation": 19}
         if command["action"] != "capability":
             assert command["generation"] == 19 and command["request_id"] == request_id
@@ -98,6 +102,9 @@ def test_signed_saml_native_studio_is_confined_to_workspace(
         assert client.get(wrong_destination).status_code == 404
         denied = client.post(wrong_destination, {"request_id": request_id}, format="json")
         assert denied.status_code == 404
-        assert manager.delete(binding, secure=True).status_code == 204
+        revoke_during_capability[0] = True
+        stale = client.get(own_studio)
+        assert stale.status_code in (401, 403)
+        assert "dispatch" not in stale.data
         assert client.post(own_studio, draft, format="json").status_code in (401, 403)
-        assert len(calls) == 6
+        assert len(calls) == 7

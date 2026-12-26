@@ -128,6 +128,84 @@ class GoStudioSessionTests(TestCase):
             httpx.Client(transport=httpx.MockTransport(self.go)),
         )
 
+    def test_private_deadline_denies_slow_headers_and_trickled_dispatch_body(self):
+        elapsed = [0.0]
+        mode = ["headers"]
+
+        class SlowReceipt(httpx.SyncByteStream):
+            def __init__(self, content):
+                self.content = content
+
+            def __iter__(self):
+                yield self.content[:12]
+                elapsed[0] += 3.1
+                yield self.content[12:]
+
+        def upstream(request):
+            reply = self.go(request)
+            if mode[0] == "headers":
+                elapsed[0] += 3.1
+                return reply
+            if self.calls[-1]["action"] == "dispatch":
+                return httpx.Response(
+                    reply.status_code, headers=reply.headers,
+                    stream=SlowReceipt(reply.content),
+                )
+            return reply
+
+        with (
+            httpx.Client(transport=httpx.MockTransport(upstream)) as go,
+            patch("apps.destinations.go_studio_session._client", go),
+            patch("apps.destinations.go_studio_session.monotonic", side_effect=lambda: elapsed[0]),
+        ):
+            self.assertEqual(self.client.get(self.studio).status_code, 503)
+            mode[0] = "dispatch"
+            response = self.client.post(self.studio, self.draft, format="json")
+            self.assertEqual(response.status_code, 503)
+            self.assertIn("Retry the same test", response.data["detail"])
+        # A late result is uncertain, not a second automatic dispatch or an
+        # invented accepted receipt. No test transport writes local events.
+        self.assertEqual([call["action"] for call in self.calls], [
+            "capability", "capability", "dispatch",
+        ])
+        self.assertEqual(APIKey.objects.count(), 0)
+        self.assertEqual(Event.objects.count(), 0)
+
+    def test_capability_rechecks_role_target_handoff_and_token_after_private_reply(self):
+        original_handoff = self.project.django_admission_epoch
+        changes = [
+            (lambda: AccountMembership.objects.filter(pk=self.member.pk).update(role="viewer"),
+             lambda: AccountMembership.objects.filter(pk=self.member.pk).update(role="developer"),
+             403),
+            (lambda: Endpoint.objects.filter(pk=self.destination.pk).update(is_active=False),
+             lambda: Endpoint.objects.filter(pk=self.destination.pk).update(is_active=True),
+             404),
+            (lambda: Project.objects.filter(pk=self.project.pk).update(
+                 django_admission_epoch=uuid4()),
+             lambda: Project.objects.filter(pk=self.project.pk).update(
+                 django_admission_epoch=original_handoff),
+             503),
+            (lambda: self.token.revoke(), lambda: None, 401),
+        ]
+        for mutate, restore, expected in changes:
+            def upstream(request, mutate=mutate):
+                response = self.go(request)
+                mutate()
+                return response
+
+            with (
+                self.subTest(expected=expected),
+                httpx.Client(transport=httpx.MockTransport(upstream)) as go,
+                patch("apps.destinations.go_studio_session._client", go),
+            ):
+                denied = self.client.get(self.studio)
+                self.assertEqual(denied.status_code, expected, denied.data)
+                self.assertNotIn("dispatch", denied.data)
+            restore()
+        self.assertEqual([call["action"] for call in self.calls], ["capability"] * 4)
+        self.assertEqual(APIKey.objects.count(), 0)
+        self.assertEqual(Event.objects.count(), 0)
+
     def test_signed_session_issues_custom_and_fixed_quick_commands_without_project_keys(self):
         with self.mock_go():
             capability = self.client.get(self.studio)
