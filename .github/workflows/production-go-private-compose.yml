@@ -416,7 +416,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: d23d7661255f59ba750336366b9761283a4a6bad
+          ref: 309dc990654c1bda73e05f8365ebd9baf6657bc1
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - name: Preserve original single historical-default controller proof on exact older source
@@ -425,7 +425,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(git rev-parse HEAD)" = d23d7661255f59ba750336366b9761283a4a6bad
+          test "$(git rev-parse HEAD)" = 309dc990654c1bda73e05f8365ebd9baf6657bc1
           export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
           uv sync --frozen --all-groups
           uv run --frozen python manage.py migrate --noinput
