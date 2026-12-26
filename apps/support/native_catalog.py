@@ -34,7 +34,9 @@ def _catalog_question(text):
     # The generic "providers/integrations" shorthand can mean authentication,
     # billing, SDKs or alert delivery. Only an explicitly incoming context may
     # disambiguate those terms as source catalog questions.
-    incoming = re.search(r"\b(?:incoming|inbound|native|webhook)\b", text)
+    incoming = re.search(
+        r"\b(?:incoming|inbound|native|webhook sources?|receiv(?:e|ing) webhooks?)\b", text,
+    )
     if re.search(
         r"\b(?:saml|sso|idp|login|sign[ -]in|authentication provider|"
         r"alerts?|notification channels?|outbound|checkout|payment (?:processor|gateway)|"

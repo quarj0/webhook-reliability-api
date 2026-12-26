@@ -168,6 +168,7 @@ def test_source_catalog_public_count_is_registry_backed(question):
     "Which payment providers does Hookstride support for checkout?",
     "Which SAML providers are supported?",
     "What outbound alert integrations do you support?",
+    "What outbound webhook alert integrations do you support?",
     "Which SDK integrations are available?",
 ])
 def test_catalog_never_intercepts_scoped_or_mutating_requests(question):
