@@ -47,6 +47,10 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     """Fetch provider-confirmed refund state; record once, adjust only unused full grants."""
     from apps.alerts.credits import PLAN_CODE, freeze_refunded_pack
     from apps.billing.commercial_offers import commercial_charge_anchor, is_commercial_reference
+    from apps.billing.custom_checkout import (
+        anchor as custom_charge_anchor,
+    )
+    from apps.billing.custom_checkout import reconcile_custom_refund, revoke_custom_period
     from apps.billing.purchase_terms import record_plan
     from apps.billing.views import _paystack, _plan_catalog
 
@@ -59,6 +63,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     if is_commercial_reference(reference) and commercial_charge_anchor(charge) is None:
         # A provider/account change requires explicit reconciliation, rather
         # than attributing a new-catalog refund to a different integration.
+        return "mismatch"
+    if charge.plan_code == "custom" and custom_charge_anchor(charge) is None:
         return "mismatch"
     identity = checkout_integration_identity()
     if not payment_intent_integration_matches(reference, charge.pk, identity):
@@ -111,6 +117,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 return "mismatch"
             if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
                 return "mismatch"
+            if record.plan_code == "custom" and custom_charge_anchor(record) is None:
+                return "mismatch"
             workspace_id = record.subscription.project.account_id
             lock_workspace(workspace_id)
             processed = False
@@ -142,6 +150,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 )
             if processed and record.plan_code == PLAN_CODE:
                 freeze_refunded_pack(record)
+            elif processed and record.plan_code == "custom":
+                revoke_custom_period(record)
             elif processed and record.status == BillingRecord.Status.SUCCEEDED:
                 request_refund_seal(workspace_id, record.occurred_at, timezone.now())
             if record.status in (
@@ -174,6 +184,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         if not payment_intent_integration_matches(reference, record.pk, identity):
             return "mismatch"
         if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
+            return "mismatch"
+        if record.plan_code == "custom" and custom_charge_anchor(record) is None:
             return "mismatch"
         workspace_id = record.subscription.project.account_id
         lock_workspace(workspace_id)
@@ -216,6 +228,11 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         if refund.reconciled:
             return "already"
 
+        if record.plan_code == "custom":
+            full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(
+                billing_record=record, status=BillingRefund.Status.PROCESSED,
+            ).exclude(pk=refund.pk).exists()
+            return reconcile_custom_refund(record, refund, full=full)
         if record.plan_code == PLAN_CODE:
             adjusted, spent = freeze_refunded_pack(record)
             full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(

@@ -207,7 +207,10 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
         # Neither newer reservation may be bypassed through a legacy checkout
         # or a different project in the same billing workspace.
         from apps.billing.commercial_offers import OFFER_REFERENCE_PREFIX
+        from apps.billing.custom_periods import active_custom_period
 
+        if active_custom_period(project.account_id):
+            raise ValidationError("A prepaid Custom period is still active.")
         if unresolved_workspace_event_payments(project.account_id).filter(
             Q(external_id__startswith=PAYMENT_INTENT_PREFIX)
             | Q(external_id__startswith=OFFER_REFERENCE_PREFIX)
@@ -346,7 +349,10 @@ def reserve_renewal(subscription_id):
         if unresolved_payments_block_renewal(sub):
             return None
         from apps.billing.commercial_offers import OFFER_REFERENCE_PREFIX
+        from apps.billing.custom_periods import active_custom_period
 
+        if active_custom_period(sub.project.account_id):
+            return None
         if unresolved_workspace_event_payments(sub.project.account_id).filter(
             Q(external_id__startswith=PAYMENT_INTENT_PREFIX)
             | Q(external_id__startswith=OFFER_REFERENCE_PREFIX)

@@ -35,6 +35,7 @@ def control_urlpatterns():
     routes.append(path("control/v2/", include("apps.destinations.polling_urls")))
     routes.append(path("control/v2/", include("apps.billing.commercial_offer_urls")))
     routes.append(path("control/v2/", include("apps.billing.intent_urls")))
+    routes.append(path("control/v2/", include("apps.billing.custom_checkout_urls")))
     routes.append(path("control/v2/", include("apps.controlplane.urls")))
     return routes
 

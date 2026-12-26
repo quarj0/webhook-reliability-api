@@ -1,0 +1,206 @@
+"""Isolated Custom commercial authority; provider and runtime evidence are simulated."""
+
+from datetime import timedelta
+from decimal import Decimal
+from unittest import skipUnless
+from unittest.mock import patch
+
+from django.db import IntegrityError, connection, transaction
+from django.test import TestCase
+from django.utils import timezone
+
+from apps.billing.custom_periods import active_custom_period
+from apps.billing.models import CustomCheckoutPolicy, CustomCheckoutQuote, CustomWorkspacePeriod
+from apps.billing.pricing_preview_api import pricing_catalog_revision
+from apps.billing.renewal import checkout_integration_identity
+from apps.billing.usd_fx import FX_NAME
+from apps.billing.usd_pricing import RateObservation
+from apps.billing.views import _reconcile_verified_payment
+from apps.controlplane.models import BillingRecord
+from tests.test_billing_payment_intents import CONFIG, client_for, create_fixture, initialize
+
+RUNTIME = "apps.billing.custom_checkout.checkout_runtime_ready"
+RATE = "apps.billing.custom_checkout_api.observed_rate"
+INITIALIZE = "apps.billing.custom_checkout_api._paystack"
+VERIFY = "apps.billing.views._paystack"
+SELECTION = {
+    "plan": "custom",
+    "event_units": 3_000_000,
+    "workspace_projects": 15,
+    "retention_days": 120,
+    "delivery_capacity_per_second": 100,
+}
+
+
+@skipUnless(connection.vendor == "postgresql", "requires PostgreSQL")
+@CONFIG
+class CustomCheckoutAuthorityTests(TestCase):
+    def setUp(self):
+        self.assertEqual(connection.vendor, "postgresql")
+        self.owner, self.project = create_fixture()
+        self.client = client_for(self.owner)
+        self.prefix = f"/control/v2/projects/{self.project.pk}/billing/"
+        self.now = timezone.now()
+        self.policy = CustomCheckoutPolicy.objects.create(
+            revision=1,
+            approval_reference="synthetic-approved-terms",
+            approved_at=self.now - timedelta(hours=2),
+            effective_from=self.now - timedelta(hours=1),
+            effective_until=self.now + timedelta(hours=2),
+            catalog_revision=pricing_catalog_revision(),
+            terms_version="synthetic-custom-v1",
+            settlement_currency="GHS",
+            fx_source=FX_NAME,
+            tax_mode="included_as_quoted",
+            integration_identity=checkout_integration_identity(),
+            runtime_manifest_digest="a" * 64,
+        )
+
+    def preview(self):
+        res = self.client.post(
+            self.prefix + "pricing-preview/",
+            SELECTION,
+            format="json",
+            secure=True,
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["amount_cents"], 21250)
+        self.assertFalse(res.data["payment_available"])
+        return res.data["quote"]
+
+    def quote(self, token=None):
+        return self.client.post(
+            self.prefix + "custom/quote/",
+            {"preview_quote": token or self.preview()},
+            format="json",
+            secure=True,
+        )
+
+    def accepted(self, q, **overrides):
+        return {
+            "quote_id": q["quote_id"],
+            "terms_digest": q["terms_digest"],
+            "terms_version": q["terms_version"],
+            "expected_amount_minor": q["amount_minor"],
+            "currency": "GHS",
+            "accepted": True,
+            **overrides,
+        }
+
+    def intent(self, q, key="stable-custom", **overrides):
+        return self.client.post(
+            self.prefix + "custom/payment-intent/",
+            self.accepted(q, **overrides),
+            HTTP_IDEMPOTENCY_KEY=key,
+            format="json",
+            secure=True,
+        )
+
+    def provider_verification(self, charge, **overrides):
+        quote = CustomCheckoutQuote.objects.get(intent__charge=charge)
+        return {
+            "reference": charge.external_id,
+            "amount": charge.amount_minor,
+            "currency": charge.currency,
+            "status": "success",
+            "paid_at": quote.intent.created_at.isoformat(),
+            **overrides,
+        }
+
+    @patch(INITIALIZE)
+    @patch(RATE)
+    def test_missing_runtime_or_revoked_policy_cannot_fetch_rate_or_initialize(
+        self, rate, provider
+    ):
+        token = self.preview()
+        self.assertEqual(self.quote(token).status_code, 503)
+        with patch(RUNTIME, return_value=True):
+            self.policy.revoked_at = timezone.now()
+            self.policy.save(update_fields=["revoked_at"])
+            self.assertEqual(self.quote(token).status_code, 503)
+        rate.assert_not_called()
+        provider.assert_not_called()
+        self.assertFalse(CustomCheckoutQuote.objects.exists())
+        self.assertFalse(BillingRecord.objects.exists())
+
+    @patch(RUNTIME, return_value=True)
+    @patch(INITIALIZE, side_effect=initialize)
+    @patch(RATE)
+    def test_exact_quote_consent_one_initialize_and_verified_capacity(
+        self, rate, provider, runtime
+    ):
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        token = self.preview()
+        first = self.quote(token)
+        self.assertEqual(first.status_code, 201, first.data)
+        q = first.data
+        self.assertEqual(q["amount_minor"], 212500)
+        same = self.quote(token)
+        self.assertEqual(same.status_code, 200, same.data)
+        self.assertEqual(q, same.data)
+        rate.assert_called_once()
+        self.assertEqual(self.intent(q, accepted=False).status_code, 400)
+        self.assertEqual(self.intent(q, expected_amount_minor=1_000).status_code, 409)
+        self.assertEqual(self.intent(q, terms_digest="b" * 64).status_code, 409)
+        provider.assert_not_called()
+        initial = self.intent(q)
+        self.assertEqual(initial.status_code, 201, initial.data)
+        self.assertEqual(initial.data["status"], "requires_payment")
+        repeat = self.intent(q)
+        self.assertEqual(repeat.status_code, 200, repeat.data)
+        self.assertEqual(initial.data, repeat.data)
+        self.assertEqual(self.intent(q, key="other").status_code, 409)
+        provider.assert_called_once()
+        self.assertEqual(provider.call_args.kwargs["payload"]["amount"], "212500")
+        charge = BillingRecord.objects.get()
+        self.assertFalse(CustomWorkspacePeriod.objects.exists())
+        self.assertEqual(charge.status, BillingRecord.Status.UNVERIFIED)
+        with patch(VERIFY, return_value=self.provider_verification(charge)):
+            self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
+            self.assertEqual(_reconcile_verified_payment(charge.external_id), "already")
+        period = active_custom_period(self.project.account_id)
+        self.assertIsNotNone(period)
+        self.assertEqual(period.credit_units, 3_000_000)
+        self.assertEqual(period.project_limit, 15)
+        self.assertEqual(period.retention_days, 120)
+        self.assertEqual(period.delivery_capacity_per_second, 100)
+        self.assertEqual(period.ends_at - period.starts_at, timedelta(days=30))
+        self.assertEqual(period.payload_policy, "payload-64kib-v1")
+        self.assertEqual(period.record_id, charge.pk)
+        self.assertEqual(CustomWorkspacePeriod.objects.count(), 1)
+        read = self.client.get(self.prefix + "custom/period/", secure=True)
+        self.assertEqual(read.status_code, 200, read.data)
+        self.assertEqual(read.data["credit_units"], 3_000_000)
+
+    @patch(RUNTIME, return_value=True)
+    @patch(INITIALIZE, side_effect=initialize)
+    @patch(RATE)
+    def test_late_verified_payment_does_not_grant_capacity(self, rate, provider, runtime):
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        q = self.quote()
+        self.assertEqual(q.status_code, 201, q.data)
+        self.assertEqual(self.intent(q.data).status_code, 201)
+        charge = BillingRecord.objects.get()
+        quote = CustomCheckoutQuote.objects.get()
+        with patch(
+            VERIFY,
+            return_value=self.provider_verification(
+                charge,
+                paid_at=quote.expires_at.isoformat(),
+            ),
+        ):
+            self.assertEqual(_reconcile_verified_payment(charge.external_id), "conflict")
+        self.assertFalse(CustomWorkspacePeriod.objects.exists())
+        charge.refresh_from_db()
+        self.assertEqual(charge.status, BillingRecord.Status.UNVERIFIED)
+
+    @patch(RUNTIME, return_value=True)
+    @patch(RATE)
+    def test_database_guards_preserve_approved_policy_and_quote(self, rate, runtime):
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        self.assertEqual(self.quote().status_code, 201)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CustomCheckoutPolicy.objects.filter(pk=self.policy.pk).update(revision=2)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CustomCheckoutQuote.objects.update(amount_minor=1_000)
+        self.assertEqual(CustomCheckoutQuote.objects.get().amount_minor, 212500)

@@ -91,7 +91,7 @@ class CheckoutIntentReceipt(serializers.Serializer):
             "review_required",
         ),
     )
-    plan_code = serializers.ChoiceField(choices=("flex", "team"))
+    plan_code = serializers.ChoiceField(choices=("flex", "team", "custom"))
     amount_minor = serializers.IntegerField(min_value=100)
     currency = serializers.CharField(min_length=3, max_length=3)
     authorization_url = serializers.URLField(allow_null=True)
@@ -209,8 +209,17 @@ def _receipt(intent, identity=None):
         elif not identity or identity != intent.integration_identity:
             state = "unconfirmed"
         elif intent.state == BillingCheckoutIntent.State.READY:
-            state = "requires_payment"
-            authorization_url = intent.authorization_url
+            if record.plan_code == "custom":
+                from apps.billing.custom_checkout import custom_intent_link_eligible
+
+                if custom_intent_link_eligible(intent):
+                    state = "requires_payment"
+                    authorization_url = intent.authorization_url
+                else:
+                    state = "unconfirmed"
+            else:
+                state = "requires_payment"
+                authorization_url = intent.authorization_url
         elif (
             intent.state == BillingCheckoutIntent.State.INITIALIZING
             and intent.created_at + INITIALIZATION_WINDOW > timezone.now()
