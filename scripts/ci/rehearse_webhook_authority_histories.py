@@ -6,7 +6,7 @@ import uuid
 from datetime import date
 from types import SimpleNamespace
 
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.db.migrations.exceptions import IrreversibleError
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
@@ -104,8 +104,12 @@ def run():
     OldUsage = old.get_model(APP, "UsageMonthly")
     account = OldAccount.objects.create(name=f"Fixture {history}", slug=f"fixture-{history}")
     project = OldProject.objects.create(
+        account=account, name="Legacy Django fixture", slug="legacy-django",
+    )
+    frozen_epoch = uuid.uuid4()
+    commissioned = OldProject.objects.create(
         account=account, name="Commissioned fixture", slug="commissioned",
-        django_admission_epoch=uuid.uuid4(),
+        django_admission_epoch=frozen_epoch,
     )
     sibling = OldProject.objects.create(account=account, name="Other", slug="other")
     legacy_endpoint = OldEndpoint.objects.create(
@@ -118,9 +122,20 @@ def run():
         project_id=project.pk, period_start=date(2026, 1, 1),
         events_ingested=7, go_events_ingested=3,
     )
+    # Positive Django metering belongs only to its still-unfrozen legacy
+    # project. A distinct frozen Go project must continue refusing it.
+    try:
+        with transaction.atomic():
+            OldUsage.objects.create(
+                project_id=commissioned.pk, period_start=date(2026, 1, 1), events_ingested=1,
+            )
+    except OperationalError as error:
+        assert getattr(error.__cause__, "sqlstate", None) == "HSF01", str(error)
+    else:
+        raise AssertionError("Frozen project accepted positive legacy usage")
     before = None
     if history == "dev":
-        before = dormant_variants(old, project.pk)
+        before = dormant_variants(old, commissioned.pk)
     applied = MigrationRecorder(connection).applied_migrations()
     assert FINAL not in applied
     assert ((DEV in applied) == (history == "dev"))
@@ -140,6 +155,19 @@ def run():
     assert final_endpoint.auto_replay_max_replays == 1
     assert Key.objects.get(pk=legacy_key.pk).scopes is None
     assert Usage.objects.get(pk=usage.pk).go_events_ingested == 3
+    assert new.get_model(APP, "Project").objects.get(
+        pk=commissioned.pk,
+    ).django_admission_epoch == frozen_epoch
+    try:
+        with transaction.atomic():
+            Usage.objects.create(
+                project_id=commissioned.pk, period_start=date(2026, 1, 1), events_ingested=1,
+            )
+    except OperationalError as error:
+        assert getattr(error.__cause__, "sqlstate", None) == "HSF01", str(error)
+    else:
+        raise AssertionError("Schema transition weakened the frozen Django metering guard")
+    assert not Usage.objects.filter(project_id=commissioned.pk).exists()
     assert {MAIN, DEV, FINAL} <= set(MigrationRecorder(connection).applied_migrations())
 
     # A stale main ORM can still create and revoke/delete ordinary credentials
@@ -186,7 +214,7 @@ def run():
         )
         assert Endpoint.objects.get(pk=polling.pk).transport == "polling"
     else:
-        scoped, raw, standard, polling = dormant_variants(new, project.pk)
+        scoped, raw, standard, polling = dormant_variants(new, commissioned.pk)
 
     # Existing main code does not issue new scopes or accept the newer token family.
     from apps.api_keys.scopes import scope_catalog
@@ -199,7 +227,7 @@ def run():
     assert scope_catalog()["scoped_issuance_available"] is False
     try:
         RuntimeKey.issue(
-            project=RuntimeProject.objects.get(pk=project.pk),
+            project=RuntimeProject.objects.get(pk=commissioned.pk),
             name="Must refuse", scopes=["events:read"],
         )
     except PermissionDenied:
@@ -215,7 +243,7 @@ def run():
         raise AssertionError("Legacy runtime accepted the uncommissioned scoped token family")
     try:
         _project_payload(
-            project.pk,
+            commissioned.pk,
             SimpleNamespace(
                 disabled_reason="", environment="production",
                 key_scopes={b"x" * 32: ["usage:read"]},
