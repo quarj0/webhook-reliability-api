@@ -1,0 +1,78 @@
+name: Exact retained legacy gateway compatibility
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/ops/production_full_stack_host.py
+      - scripts/ops/test_production_full_stack_host.py
+      - scripts/ci/rehearse_retained_legacy_gateway.py
+      - deploy/egress/database_gateway.py
+      - .github/workflows/retained-legacy-gateway.yml
+  push:
+    branches:
+      - review/main-retained-legacy-gateway-20261226
+permissions:
+  contents: read
+jobs:
+  exact-retained-gateway:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - name: Verify controller exact profile and terminal authority
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -B -m unittest discover -s scripts/ops -p 'test_production_full_stack_host.py' -v
+      - name: Rehearse actual exact legacy and current TLS gateways against restricted PostgreSQL
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          umask 077
+          D="$(mktemp -d "$RUNNER_TEMP/gateway.XXXXXX")"
+          CID=""
+          trap 'if [ -n "$CID" ]; then docker rm -f "$CID" >/dev/null; fi; rm -rf "$D"' EXIT
+          old=4552257e5bde3a27531fddf874589ad0f4b36532
+          git fetch --no-tags --depth=1 origin "$old"
+          test "$(git rev-parse FETCH_HEAD)" = "$old"
+          git show "$old:deploy/egress/database_gateway.py" > "$D/old.py"
+          echo '3279925ec4788f6cb8d08ca97ea9139d1e8c998176abe55bbdb6a448967b9847  '"$D/old.py" | sha256sum -c -
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -keyout "$D/server.key" \
+            -out "$D/server.crt" 2>/dev/null
+          CID="$(docker run -d -e POSTGRES_PASSWORD=disposable-gateway-owner \
+            -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 -p 127.0.0.1::5432 postgres:18.7)"
+          for _ in $(seq 1 60); do
+            if docker exec "$CID" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$CID" pg_isready -U postgres -h 127.0.0.1
+          docker cp "$D/server.key" "$CID:/tmp/gateway-key"
+          docker cp "$D/server.crt" "$CID:/tmp/gateway-cert"
+          docker exec -u root "$CID" install -o postgres -g postgres -m 0600 /tmp/gateway-key /tmp/gateway-server.key
+          docker exec -u root "$CID" install -o postgres -g postgres -m 0644 /tmp/gateway-cert /tmp/gateway-server.crt
+          for setting in "ssl = 'on'" "ssl_cert_file = '/tmp/gateway-server.crt'" "ssl_key_file = '/tmp/gateway-server.key'"; do
+            docker exec "$CID" psql -X -U postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET $setting"
+          done
+          docker restart "$CID" >/dev/null
+          for _ in $(seq 1 60); do
+            if docker exec "$CID" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$CID" pg_isready -U postgres -h 127.0.0.1
+          docker exec -i "$CID" psql -X -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE legacy_gateway_reader LOGIN NOINHERIT PASSWORD 'disposable-gateway-reader';
+          CREATE TABLE gateway_scope(id int, tenant text);
+          INSERT INTO gateway_scope VALUES (1, 'mine'), (2, 'foreign');
+          ALTER TABLE gateway_scope ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY own_scope ON gateway_scope FOR SELECT TO legacy_gateway_reader USING (tenant='mine');
+          GRANT SELECT ON gateway_scope TO legacy_gateway_reader;
+          SQL
+          PG_PORT="$(docker port "$CID" 5432/tcp | cut -d: -f2)"
+          [[ "$PG_PORT" =~ ^[0-9]+$ ]]
+          uv sync --frozen --all-groups
+          uv run --frozen python scripts/ci/rehearse_retained_legacy_gateway.py "$D/old.py" "$D/server.crt" "$PG_PORT"

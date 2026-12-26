@@ -74,6 +74,30 @@ from verify_production_candidate import GitHub
 PENDING = HOST_HOME / "pending-full-stack-rollout.json"
 ROOT_SCRIPT = "/opt/hookstride-api-rollout/production_full_stack_host.py"
 GATEWAY = "database-gateway"
+# Exact 4552257 retained-only TCP gateway: current source differs solely by
+# accepting/drained state and signal-driven graceful shutdown. Never stop it
+# with this profile, never apply the exception to the production Go gateway.
+LEGACY_RETAINED_DJANGO_GATEWAY = (
+    b"3279925ec4788f6cb8d08ca97ea9139d1e8c998176abe55bbdb6a448967b9847 3.3.5 180006"
+)
+CURRENT_RETAINED_DJANGO_GATEWAY = (
+    b"3c78cc5d37eb86699dfbe4d23df69cf0cd048486a8ff7cfd3cb7533368d20e8a 3.3.5 180006"
+)
+LEGACY_GATEWAY_TLS_PROBE = (
+    "import os,psycopg; from psycopg.conninfo import conninfo_to_dict; "
+    "assert os.environ['POSTGRES_CONNECT_HOSTADDR']=='10.240.242.4' "
+    "and os.environ['POSTGRES_CONNECT_PORT']=='5432'; "
+    "dsn=os.environ['HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL']; "
+    "opts=conninfo_to_dict(dsn); "
+    "assert opts.get('sslmode')=='verify-full' "
+    "and opts.get('sslrootcert')=='/run/hookstride-db/ca.crt'; "
+    "password=os.environ.get('HOOKSTRIDE_GO_PUBLISHER_DATABASE_PASSWORD'); "
+    "extra={'password':password} if password and not opts.get('password') else {}; "
+    "\nwith psycopg.connect(dsn,hostaddr='10.240.242.4',port=5432,"
+    "channel_binding='require',connect_timeout=8,autocommit=True,**extra) as connection:\n"
+    "    assert connection.pgconn.ssl_in_use; "
+    "assert connection.execute('SELECT current_user, 1').fetchone()==('hookstride_prod_go_publisher',1)"
+)
 SIGNATURE = (
     "import hashlib,psycopg; from pathlib import Path; "
     "p=Path('deploy/egress/database_gateway.py'); "
@@ -131,6 +155,18 @@ HOST_FILES = frozenset({
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def retained_django_gateway_compatible(gateway, application, *, legacy_peer=None):
+    """Strict by default; one exact historical retained-only profile."""
+    if gateway == application:
+        return True
+    return (
+        gateway.strip() == LEGACY_RETAINED_DJANGO_GATEWAY
+        and application.strip() == CURRENT_RETAINED_DJANGO_GATEWAY
+        and legacy_peer is not None
+        and legacy_peer.strip() == CURRENT_RETAINED_DJANGO_GATEWAY
+    )
 
 
 MIGRATION_PATH = re.compile(r"apps/([A-Za-z0-9_]+)/migrations/([0-9][A-Za-z0-9_]*)\.py")
@@ -294,9 +330,20 @@ class FullStackHost:
         require((endpoint.get("IPAMConfig") or {}).get("IPv4Address") == "10.240.242.2",
                 "Worker fixed address not explicitly configured")
         _docker(["exec", worker["Id"], "python", "-B", "-c", ROUTE_PROBE])
-        require(_docker(["exec", services[GATEWAY]["Id"], "python", "-B", "-c", SIGNATURE])
-                == _docker(["exec", slot, "python", "-B", "-c", SIGNATURE]),
+        gateway_signature = _docker(["exec", services[GATEWAY]["Id"], "python", "-B", "-c", SIGNATURE])
+        candidate_signature = _docker(["exec", slot, "python", "-B", "-c", SIGNATURE])
+        legacy_peer = None
+        if gateway_signature != candidate_signature and private_network is not None:
+            active = self.host.active()
+            require(active["revision"] == old_revision, "Retained gateway active generation changed")
+            legacy_peer = _docker(["exec", active["slot"], "python", "-B", "-c", SIGNATURE])
+        require(retained_django_gateway_compatible(gateway_signature, candidate_signature,
+                                                   legacy_peer=legacy_peer),
                 "Gateway compatibility requires separate review")
+        if legacy_peer is not None:
+            # Exact live restricted publisher route; no application rows,
+            # credentials or provider operations are touched or printed.
+            _docker(["exec", worker["Id"], "python", "-B", "-c", LEGACY_GATEWAY_TLS_PROBE], 20)
         return services, image
 
     def prepare(self, active, candidate, *, migrations=None):
@@ -527,9 +574,53 @@ class RuntimeFullStackHost(FullStackHost):
             role, obj, self.private_network, revision, self.engine.network(self.private_network),
         )
 
+    def _retained_live_api_slots(self, plan):
+        # Before journal creation both APIs must run. During terminal recovery
+        # only the exact journal-authorized serving API may be running.
+        self._bound(plan)
+        running = {side: plan[side + "_slot"] for side in ("old", "new")
+                   if self._api_identity(plan, side)["State"]["Running"] is True}
+        if set(running) == {"old", "new"}:
+            return running
+        require(len(running) == 1, "Retained gateway requires a serving API")
+        side = next(iter(running))
+        active_revision = plan["old_revision"] if side == "old" else plan["revision"]
+        require(self.host.active() == {"slot": running[side], "revision": active_revision},
+                "Retained gateway serving API changed")
+        states = {"pending", "rolled-back"} if side == "old" else {"committed"}
+        paths = [PENDING, *(HOST_HOME / ("full-stack-" + plan["revision"] + "-" + state + ".json")
+                            for state in ("committed", "rolled-back"))]
+        records = [Journal(path).read() for path in paths if os.path.lexists(path)]
+        require(len(records) == 1 and records[0]["plan"] == plan
+                and records[0]["state"] in states, "Retained gateway journal authority changed")
+        return running
+
     def verify_retained(self, plan):
         self._bound(plan)
-        return self._gateway(plan) and self.retained.verify_retained(plan)
+        if "api_ids" not in plan:
+            # Historical unbound journals keep strict original behavior.
+            return self._gateway(plan) and self.retained.verify_retained(plan)
+        running = self._retained_live_api_slots(plan)
+        gateway = self.engine.inspect(plan["gateway"])
+        if (_exact_service(GATEWAY) != plan["gateway"]
+                or gateway["State"].get("Health", {}).get("Status") != "healthy"):
+            return False
+        gateway_signature = _docker(["exec", plan["gateway"], "python", "-B", "-c", SIGNATURE])
+        signatures = {side: _docker(["exec", slot, "python", "-B", "-c", SIGNATURE])
+                      for side, slot in running.items()}
+        # Preflight required both exact current application signatures before
+        # journaling the legacy exception. A retired API cannot be exec'd;
+        # an exact terminal journal and serving API remain mandatory.
+        current_side = "new" if "new" in signatures else "old"
+        application = signatures[current_side]
+        other_side = "old" if current_side == "new" else "new"
+        legacy_peer = signatures.get(other_side, application)
+        if not retained_django_gateway_compatible(gateway_signature, application,
+                                                   legacy_peer=legacy_peer):
+            return False
+        # The Go gateway keeps exact strict signature equality, using the
+        # bound live API after rollback rather than executing a stopped peer.
+        return self.retained.verify_retained({**plan, "new_slot": running[current_side]})
 
     def verify_previous_ingress(self, plan):
         self._bound(plan)
