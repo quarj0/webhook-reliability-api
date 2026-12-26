@@ -58,7 +58,7 @@ func (a api) inboundRoutingPreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid or oversized preview input")
 		return
 	}
-	result, err := routeInboundMessage(source, inboundMessage{Type: input.EventType}, payload)
+	result, err := routeInboundMessage(source, inboundMessage{Type: input.EventType, Body: input.Payload}, payload)
 	if err != nil {
 		writeError(w, 400, "invalid routing sample")
 		return
