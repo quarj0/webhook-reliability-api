@@ -7,20 +7,19 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core import signing
-from django.db import connection
+from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
 from apps.billing.capacity_quote_api import _scope
-from apps.billing.custom_periods import active_custom_period
-from apps.billing.go_escrow_balances import outstanding_flex_credits
+from apps.billing.custom_eligibility import custom_commercial_eligible
 from apps.billing.models import (
     CustomCheckoutPolicy,
     CustomCheckoutQuote,
     CustomWorkspacePeriod,
     WorkspaceEnterpriseContract,
-    WorkspaceGoAllocation,
 )
 from apps.billing.pricing_preview_api import (
     PRICING_SALT,
@@ -37,12 +36,11 @@ from apps.billing.purchase_terms import (
 from apps.billing.renewal import checkout_integration_identity
 from apps.billing.usd_fx import FX_NAME
 from apps.billing.usd_pricing import MAX_GATEWAY_AMOUNT_MINOR
-from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
     AccountMembership,
     BillingRecord,
     BillingRefund,
-    ProjectSubscription,
 )
 
 HASH = re.compile(r"[a-f0-9]{64}")
@@ -170,57 +168,7 @@ def plan_snapshot(quote):
 
 
 def eligible_workspace(project, now):
-    workspace_id = project.account_id
-    if (
-        getattr(project, "subscription", None) is None
-        or project.subscription.provider
-        not in (
-            ProjectSubscription.Provider.DIRECT,
-            ProjectSubscription.Provider.MANUAL,
-        )
-        or active_custom_period(workspace_id, now=now)
-        or CustomWorkspacePeriod.objects.filter(
-            workspace_id=workspace_id,
-            starts_at__isnull=True,
-            revoked_at__isnull=True,
-        ).exists()
-        or active_paid_subscriptions(workspace_id, now=now).filter(plan_code="team").exists()
-        or WorkspaceGoAllocation.objects.filter(
-            workspace_id=workspace_id,
-            consumed__isnull=True,
-        )
-        .exclude(source=WorkspaceGoAllocation.Source.FREE)
-        .exists()
-    ):
-        return False
-    prior_flex = ProjectSubscription.objects.filter(
-        project__account_id=workspace_id,
-        plan_code="flex",
-        project__environment="production",
-    )
-    for row in prior_flex:
-        metadata = row.metadata or {}
-        if not isinstance(metadata, dict):
-            return False
-        remaining = metadata.get("flex_credits", 0)
-        # Historical paid terms are protected even if a stored numeric value is
-        # malformed. Never turn ambiguous balance into an eligible zero.
-        if type(remaining) is not int or remaining < 0:
-            return False
-        if remaining or outstanding_flex_credits(row.pk):
-            return False
-    prior_contract = WorkspaceEnterpriseContract.objects.filter(
-        workspace_id=workspace_id,
-        status=WorkspaceEnterpriseContract.Status.APPROVED,
-    ).first()
-    return prior_contract is None or (
-        prior_contract.valid_until <= now
-        and CustomWorkspacePeriod.objects.filter(
-            contract=prior_contract,
-            workspace_id=workspace_id,
-            ends_at__lte=now,
-        ).exists()
-    )
+    return custom_commercial_eligible(project, now)
 
 
 def payable(project, policy, selection, now):
@@ -287,6 +235,43 @@ def custom_intent_link_eligible(intent):
     )
 
 
+def _lock_paid_owner(quote):
+    """Exact current owner under the charge/workspace transaction.
+
+    Session revocation takes actor before workspace. Settlement already owns
+    workspace, so use savepoint NOWAIT rather than waiting in reverse order.
+    A contended or revoked identity cannot create new paid authority.
+    """
+    if quote.owner_id is None:
+        return False
+    try:
+        with transaction.atomic():
+            actor = (
+                get_user_model()
+                .objects.select_for_update(nowait=True)
+                .filter(
+                    pk=quote.owner_id,
+                    is_active=True,
+                )
+                .first()
+            )
+            if actor is None:
+                return False
+            member = (
+                AccountMembership.objects.select_for_update(nowait=True)
+                .filter(
+                    account_id=quote.workspace_id,
+                    user_id=actor.pk,
+                    is_active=True,
+                    role=AccountMembership.Role.OWNER,
+                )
+                .first()
+            )
+            return member is not None
+    except DatabaseError:
+        return False
+
+
 def settle_custom_payment(record, payment):
     """Caller holds the charge lock; record funding once, without activating capacity."""
     quote = anchor(record)
@@ -340,13 +325,7 @@ def settle_custom_payment(record, payment):
             billing_record=record,
             status=BillingRefund.Status.PROCESSED,
         ).exists()
-        or not AccountMembership.objects.filter(
-            account_id=quote.workspace_id,
-            user_id=quote.owner_id,
-            is_active=True,
-            user__is_active=True,
-            role=AccountMembership.Role.OWNER,
-        ).exists()
+        or not _lock_paid_owner(quote)
         or not eligible_workspace(project, now)
     ):
         return "conflict"

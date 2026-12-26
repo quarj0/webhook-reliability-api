@@ -46,8 +46,15 @@ review; there is no automatic refund, recurring charge or unverified clock
 restart. A processed refund revokes this exact authority and requires
 reconciliation; it never guesses spent credits. Existing Team/Flex purchases
 and written agreements retain their original terms. No automatic Custom renewal
-or postpaid overage. A later purchase requires prior exact period/grant
-settlement and no overlapping funding.
+or postpaid overage. The shared commercial transition guard protects existing
+funded Team periods (including cancelled renewal), unused or ambiguous Flex
+balances, unsupported subscription providers, and all unrelated manual
+agreements across the workspace. An exact zero-balance Flex subscription and an
+exact expired self-service Custom contract may be considered only when the
+runtime can prove prior allocation reconciliation. Activation uses the same
+guard while excluding only the authenticated pending purchase ID; it cannot
+silently apply a different commercial rule after payment. A later purchase
+requires prior exact period/grant settlement and no overlapping funding.
 
 **Required independent runtime dependency:** the actual reviewed implementation
 of apps.billing.custom_runtime.checkout_runtime_ready(project, policy, selection)

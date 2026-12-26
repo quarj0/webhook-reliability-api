@@ -3,16 +3,18 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
-from threading import Barrier
+from threading import Barrier, Event
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, close_old_connections, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.billing.custom_eligibility import custom_commercial_eligible
 from apps.billing.custom_periods import (
     active_custom_period,
     legacy_event_purchase_allowed,
@@ -23,6 +25,7 @@ from apps.billing.models import (
     CustomCheckoutPolicy,
     CustomCheckoutQuote,
     CustomWorkspacePeriod,
+    WorkspaceEnterpriseContract,
     WorkspaceGoAllocation,
 )
 from apps.billing.pricing_preview_api import pricing_catalog_revision
@@ -31,9 +34,9 @@ from apps.billing.renewal import checkout_integration_identity
 from apps.billing.usd_fx import FX_NAME
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
-from apps.controlplane.models import BillingRecord, BillingRefund, ControlToken
+from apps.controlplane.models import BillingRecord, BillingRefund, ControlToken, ProjectSubscription
 from apps.controlplane.passwordless import verified_user
-from tests.project_fixtures import create_test_project
+from tests.project_fixtures import create_test_project, grant_test_team
 from tests.test_billing_payment_intents import CONFIG, client_for, create_fixture, initialize
 
 RUNTIME = "apps.billing.custom_checkout.checkout_runtime_ready"
@@ -198,6 +201,21 @@ class CustomCheckoutAuthorityTests(TestCase):
         self.assertIsNone(period.starts_at)
         self.assertIsNone(period.ends_at)
         self.assertIsNone(period.contract_id)
+        self.assertFalse(custom_commercial_eligible(self.project, timezone.now()))
+        self.assertTrue(
+            custom_commercial_eligible(
+                self.project,
+                timezone.now(),
+                pending_period_id=period.pk,
+            )
+        )
+        self.assertFalse(
+            custom_commercial_eligible(
+                self.project,
+                timezone.now(),
+                pending_period_id=uuid4(),
+            )
+        )
         with self.assertRaises(IntegrityError), transaction.atomic():
             CustomWorkspacePeriod.objects.filter(pk=period.pk).update(credit_units=9_000_000)
         with self.assertRaises(IntegrityError), transaction.atomic():
@@ -388,6 +406,61 @@ class CustomCheckoutAuthorityTests(TestCase):
         provider.assert_not_called()
         self.assertFalse(BillingRecord.objects.exists())
 
+    @patch(RUNTIME, return_value=True)
+    @patch(INITIALIZE)
+    @patch(RATE)
+    def test_zero_flex_eligible_but_new_balance_refuses_checkout(self, rate, provider, runtime):
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        subscription = self.project.subscription
+        subscription.plan_code = "flex"
+        subscription.provider = ProjectSubscription.Provider.DIRECT
+        subscription.status = ProjectSubscription.Status.ACTIVE
+        subscription.metadata = {"flex_credits": 0}
+        subscription.save(update_fields=["plan_code", "provider", "status", "metadata"])
+        q = self.quote()
+        self.assertEqual(q.status_code, 201, q.data)
+        self.assertTrue(custom_commercial_eligible(self.project, timezone.now()))
+        subscription.metadata = {"flex_credits": 1}
+        subscription.save(update_fields=["metadata"])
+        self.assertEqual(self.intent(q.data).status_code, 503)
+        self.assertFalse(custom_commercial_eligible(self.project, timezone.now()))
+        provider.assert_not_called()
+        self.assertFalse(BillingRecord.objects.exists())
+
+    @patch(RUNTIME, return_value=True)
+    @patch(INITIALIZE)
+    @patch(RATE)
+    def test_sibling_cancelled_renewal_and_expired_manual_contract_protected(
+        self,
+        rate,
+        provider,
+        runtime,
+    ):
+        grant_test_team(self.project.account)
+        previous = ProjectSubscription.objects.get(
+            project__account_id=self.project.account_id,
+            plan_code="team",
+        )
+        previous.status = ProjectSubscription.Status.CANCELLED
+        previous.current_period_end = self.now + timedelta(days=1)
+        previous.save(update_fields=["status", "current_period_end"])
+        signed = self.preview()
+        self.assertEqual(self.quote(signed).status_code, 503)
+        previous.current_period_end = self.now - timedelta(days=1)
+        previous.save(update_fields=["current_period_end"])
+        self.assertTrue(custom_commercial_eligible(self.project, timezone.now()))
+        WorkspaceEnterpriseContract.objects.create(
+            workspace_id=self.project.account_id,
+            reference="synthetic-manual-contract",
+            approved_at=self.now - timedelta(days=60),
+            valid_from=self.now - timedelta(days=60),
+            valid_until=self.now - timedelta(days=30),
+        )
+        self.assertEqual(self.quote(signed).status_code, 503)
+        rate.assert_not_called()
+        provider.assert_not_called()
+        self.assertFalse(BillingRecord.objects.exists())
+
 
 @skipUnless(connection.vendor == "postgresql", "requires PostgreSQL")
 @CONFIG
@@ -451,3 +524,54 @@ class ConcurrentCustomAuthorityTests(TransactionTestCase):
         self.assertEqual(CustomWorkspacePeriod.objects.count(), 1)
         self.assertEqual(pending_custom_period(self.project.account_id).record_id, charge.pk)
         self.assertIsNone(active_custom_period(self.project.account_id))
+
+    @patch(RUNTIME, return_value=True)
+    @patch(INITIALIZE, side_effect=initialize)
+    @patch(RATE)
+    def test_owner_lock_contention_cannot_create_paid_pending_until_revalidation(
+        self,
+        rate,
+        provider,
+        runtime,
+    ):
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        q = self.quote()
+        self.assertEqual(q.status_code, 201, q.data)
+        initial = self.client.post(
+            self.prefix + "custom/payment-intent/",
+            self.accepted(q.data),
+            HTTP_IDEMPOTENCY_KEY="owner-race",
+            secure=True,
+            format="json",
+        )
+        self.assertEqual(initial.status_code, 201, initial.data)
+        charge = BillingRecord.objects.get()
+        payment = self.provider_verification(charge)
+        held, release = Event(), Event()
+
+        def hold_actor():
+            close_old_connections()
+            try:
+                with transaction.atomic():
+                    get_user_model().objects.select_for_update().get(pk=self.owner.pk)
+                    held.set()
+                    if not release.wait(timeout=10):
+                        raise AssertionError("Fixture did not release actor lock.")
+            finally:
+                connections.close_all()
+
+        with patch(VERIFY, return_value=payment), ThreadPoolExecutor(max_workers=1) as pool:
+            holder = pool.submit(hold_actor)
+            try:
+                self.assertTrue(held.wait(timeout=5))
+                self.assertEqual(_reconcile_verified_payment(charge.external_id), "conflict")
+                self.assertFalse(CustomWorkspacePeriod.objects.exists())
+                charge.refresh_from_db()
+                self.assertEqual(charge.status, BillingRecord.Status.UNVERIFIED)
+            finally:
+                release.set()
+                holder.result(timeout=10)
+            self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
+        self.assertIsNotNone(pending_custom_period(self.project.account_id))
+        self.assertIsNone(active_custom_period(self.project.account_id))
+        provider.assert_called_once()
