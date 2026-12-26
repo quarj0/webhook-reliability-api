@@ -1106,6 +1106,7 @@ def test_legacy_go_delivery_bridge_queue_scope_and_bounded_report(
     assert report["go"] == {"available": False, "report": None}
     assert report["queue"]["due"] == 1 and report["queue"]["scheduled"] == 1
     assert report["queue"]["delivering"] == 1 and report["queue"]["expired"] == 1
+    assert report["queue"]["oldest_due_seconds"] >= 0
     assert report["failed_count"] == 1 and report["next_page"] is None
     assert report["failed_deliveries"] == [{
         "eventId": str(failed.pk), "workspaceId": str(account.pk), "projectId": str(legacy.pk),

@@ -87,3 +87,21 @@ test('default automatic overview refresh also refreshes delivery diagnostics',as
   await expect(page.getByText('The receiver reported a server failure.')).toBeVisible();
   await expect(page.getByText(/Diagnostics updated/)).toBeVisible();
 });
+
+
+test('new operator shell against an older backend never fabricates delivery metrics',async({page,request},info)=>{
+  await request.get('/__fixture__/reset');
+  await request.get('/__fixture__/legacy-backend');
+  await page.goto('/');
+  await expect(page.getByText('Production · Live report')).toBeVisible();
+  if(info.project.name==='mobile')await page.getByRole('button',{name:'Toggle navigation'}).click();
+  await page.getByRole('button',{name:/Delivery & Polling/i}).click();
+  await expect(page.getByText('Legacy delivery report unavailable. Retry diagnostics.')).toBeVisible();
+  await expect(page.getByText('No retained failed legacy deliveries in this page and period.')).toHaveCount(0);
+  await expect(page.getByText('The receiver reported a server failure.')).toHaveCount(0);
+  for(const label of ['Due records','Scheduled retry','In progress','Failed events']) {
+    await expect(page.getByText(label,{exact:true}).locator('xpath=..').getByText('—',{exact:true})).toBeVisible();
+  }
+  await expect(page.getByRole('button',{name:/Pause|Replay|Resume/})).toHaveCount(0);
+  expect((await (await request.get('/__fixture__/requests')).json()).every(x=>x.method==='GET')).toBeTruthy();
+});
