@@ -876,7 +876,10 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertFalse(SupportEmailOutbox.objects.exists())
 
     @patch("apps.support.api.stream_answer")
-    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
     def test_catalog_preserves_scoped_source_inventory_and_diagnostics(self, model):
         from apps.controlplane.models import AccountMembership
         from apps.ingress.models import IncomingSource

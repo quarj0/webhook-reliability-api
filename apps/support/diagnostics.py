@@ -61,9 +61,9 @@ def infer_diagnostic_project(user, question):
 
 
 _DIAGNOSTICS = re.compile(
-    r"\b(?:debug|diagnos(?:e|is|tic)|troubleshoot(?:ing)?|investigate|check|review|"
-    r"inspect|analy[sz]e)\b"
+    r"\b(?:debug|diagnos(?:e|is|tic)|investigate|check|review|inspect|analy[sz]e)\b"
     r".{0,80}\b(?:deliver(?:y|ies)|events?|attempts?|failures?|logs?|webhooks?)\b|"
+    r"\btroubleshoot(?:ing)?\b.{0,60}\b(?:events?|webhooks?)\b|"
     r"\b(?:why\s+(?:did|has|is|was)\s+(?:my|the)\s+"
     r"(?:event|webhook|destination|delivery|receiver).{0,50}"
     r"(?:fail(?:s|ed|ing|ures?)?|pending|retr(?:y|ies|ied|ying))|"

@@ -82,6 +82,5 @@ def native_catalog_reply(question, previous_question=""):
         "You do not need to select a project to ask about the product catalog. "
         "Which incoming provider are you connecting? "
         "[Integrations](https://hookstride.com/integrations).",
-        [{"title": "Integrations", "url": "/integrations", "excerpt": ""},
-         {"title": "Receive webhooks", "url": "/docs#receive-webhooks", "excerpt": ""}],
+        [{"title": "Integrations", "url": "/integrations", "excerpt": ""}],
     )
