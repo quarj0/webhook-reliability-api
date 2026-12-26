@@ -665,6 +665,7 @@ class TestingWorkspaceRoute(models.Model):
     conditions = models.JSONField(default=dict, blank=True)
     payload_format = models.CharField(max_length=12, default="envelope")
     field_map = models.JSONField(default=dict, blank=True)
+    is_source_default = models.BooleanField(default=False, db_default=False, editable=False)
     is_active = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -673,6 +674,18 @@ class TestingWorkspaceRoute(models.Model):
             models.CheckConstraint(
                 condition=models.Q(payload_format__in=("envelope", "raw", "mapped")),
                 name="testing_route_payload_format",
+            ),
+            models.UniqueConstraint(
+                fields=["source"], condition=models.Q(is_source_default=True),
+                name="testing_one_source_default",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(is_source_default=False)
+                    | models.Q(event_pattern="*", conditions={}, payload_format="envelope",
+                               field_map={})
+                ),
+                name="testing_source_default_plain",
             ),
         ]
 

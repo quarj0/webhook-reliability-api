@@ -21,5 +21,8 @@ The API exposes source capacity as null plus an explicit unlimited policy marker
 Billing capacity quotes also identify the source resource as unlimited, never
 infer this meaning for unrelated null limits, and remain non-payable planning
 evidence. Testing simulation retains its separate 1,024-record inventory safety
-bound, independent of commercial plan. No new paid rate, credential or provider
+bound, independent of commercial plan. Its metadata-only route inventory allows
+one unfiltered, untransformed default path per Testing source in addition to the
+existing 100 custom-route inventory ceiling; this never sends real provider
+traffic or affects Production. No new paid rate, credential or provider
 activation is included.

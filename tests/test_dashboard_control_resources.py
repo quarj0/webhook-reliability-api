@@ -417,7 +417,9 @@ class DashboardResourceContractTests(TestCase):
         payload = {"name": "Custom", "provider": "custom", "routing": "rules"}
         first = self.client.post(sources, payload, format="json")
         self.assertEqual(first.status_code, 201, first.data)
-        self.assertIsNone(self.client.get(sources).data["capacity"])
+        self.assertEqual(self.client.get(sources).data["capacity"], {
+            "active": 1, "limit": None, "unlimited": True,
+        })
         self.assertTrue(self.client.get(sources).data["connection_count_policy"]["unlimited"])
         self.assertEqual(self.client.post(sources, payload, format="json").status_code, 201)
         stripe = self.client.post(

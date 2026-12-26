@@ -70,6 +70,32 @@ class RouteLifecycleTests(TestCase):
         self.assertEqual(len(projection["routes"]), route_count)
         return projection["routes"]
 
+    @override_settings(HOOKSTRIDE_TEAM_ACTIVE_ROUTE_LIMIT=0)
+    def test_paused_source_can_prepare_first_default_without_active_delivery(self):
+        self.source.is_active = False
+        self.source.save(update_fields=["is_active"])
+        data = {
+            "source": str(self.source.pk), "endpoint": str(self.endpoint.pk),
+            "event_pattern": "*", "conditions": {},
+        }
+        with self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)):
+            self.assertEqual(self.api.post(self.path, data, format="json").status_code, 400)
+            foreign = self.api.post(self.path, {
+                **data, "endpoint": str(self.foreign.pk), "source_default": True,
+            }, format="json")
+            self.assertEqual(foreign.status_code, 404)
+            created = self.api.post(self.path, {
+                **data, "source_default": True,
+            }, format="json")
+            self.assertEqual(created.status_code, 201, created.data)
+            self.assertTrue(created.data["route"]["is_source_default"])
+            self.source.refresh_from_db()
+            self.assertFalse(self.source.is_active)
+            duplicate = self.api.post(self.path, {
+                **data, "source_default": True,
+            }, format="json")
+            self.assertEqual(duplicate.status_code, 400)
+
     def test_management_mutations_acknowledge_exact_projection_and_preserve_scope(self):
         def pending(*args, **kwargs):
             return {

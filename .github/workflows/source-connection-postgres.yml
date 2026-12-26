@@ -13,6 +13,7 @@ on:
       - 'tests/test_dashboard_control_resources.py'
       - 'tests/test_universal_ingress.py'
       - 'tests/test_go_project_sync.py'
+      - 'tests/test_route_lifecycle.py'
       - 'tests/test_testing_workspace_resources.py'
       - 'tests/test_canonical_plan_limits.py'
       - 'tests/test_support_public_guidance.py'
@@ -66,7 +67,7 @@ jobs:
       - name: Verify source count, repeated provider, signed intake and concurrency
         run: |
           set -euo pipefail
-          uv run pytest -q -rs tests/test_source_connection_concurrency.py tests/test_dashboard_control_resources.py::DashboardResourceContractTests::test_source_default_forwarding_independent_of_custom_route_limit tests/test_dashboard_control_resources.py::DashboardResourceContractTests::test_source_creation_rechecks_expiry_after_workspace_lock tests/test_universal_ingress.py::UniversalIngressAPITests::test_source_default_signed_delivery_bills_distinct_sources_once tests/test_universal_ingress.py::UniversalIngressAPITests::test_legacy_default_route_conversion_requires_custom_capacity tests/test_testing_workspace_resources.py::test_global_testing_resource_capacity_follows_plan tests/test_canonical_plan_limits.py::CanonicalPlanLimitsTests::test_source_connections_do_not_consume_plan_capacity tests/test_support_public_guidance.py::test_source_connection_count_policy_keeps_scope_and_usage tests/test_go_project_sync.py::test_managed_default_forwarding_seals_over_102_source_connections --junitxml="$RUNNER_TEMP/source.xml"
+          uv run pytest -q -rs tests/test_source_connection_concurrency.py tests/test_dashboard_control_resources.py::DashboardResourceContractTests::test_source_default_forwarding_independent_of_custom_route_limit tests/test_dashboard_control_resources.py::DashboardResourceContractTests::test_source_creation_rechecks_expiry_after_workspace_lock tests/test_universal_ingress.py::UniversalIngressAPITests::test_source_default_signed_delivery_bills_distinct_sources_once tests/test_universal_ingress.py::UniversalIngressAPITests::test_legacy_default_route_conversion_requires_custom_capacity tests/test_testing_workspace_resources.py::test_global_testing_resource_capacity_follows_plan tests/test_testing_workspace_resources.py::test_testing_default_forwarding_scales_without_custom_routes tests/test_canonical_plan_limits.py::CanonicalPlanLimitsTests::test_source_connections_do_not_consume_plan_capacity tests/test_support_public_guidance.py::test_source_connection_count_policy_keeps_scope_and_usage tests/test_go_project_sync.py::test_managed_default_forwarding_seals_over_102_source_connections tests/test_route_lifecycle.py::RouteLifecycleTests::test_paused_source_can_prepare_first_default_without_active_delivery --junitxml="$RUNNER_TEMP/source.xml"
           python3 - "$RUNNER_TEMP/source.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
@@ -78,9 +79,11 @@ jobs:
               "test_legacy_default_route_conversion_requires_custom_capacity",
               "test_source_default_signed_delivery_bills_distinct_sources_once",
               "test_global_testing_resource_capacity_follows_plan",
+              "test_testing_default_forwarding_scales_without_custom_routes",
               "test_source_connections_do_not_consume_plan_capacity",
               "test_source_connection_count_policy_keeps_scope_and_usage",
               "test_managed_default_forwarding_seals_over_102_source_connections",
+              "test_paused_source_can_prepare_first_default_without_active_delivery",
           }
           names = {case.attrib["name"] for case in cases}
           assert required <= names, f"Missing exact regression cases: {required - names}"

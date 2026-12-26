@@ -554,8 +554,16 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 "limit": limit,
                 "offset": offset,
                 "ingest_path": "/ingest/v2/<source_id>/",
-                "capacity": ingress_capacity(project, "source"),
-                "connection_count_policy": {"commercial_limit": None, "unlimited": True},
+                "capacity": {
+                    "active": IncomingSource.objects.filter(
+                        project=project, is_active=True,
+                    ).count(),
+                    "limit": None,
+                    "unlimited": True,
+                },
+                "connection_count_policy": {
+                    "commercial_limit": None, "unlimited": True, "default_forwarding": True,
+                },
             }
         )
 
