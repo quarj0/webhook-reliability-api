@@ -1653,7 +1653,7 @@ function useScopedList(scope, field, seed) {
 
 const deliverySections = new Set([
   'overview', 'logs', 'dlq', 'destinations', 'projects', 'security',
-  'alerts', 'sources', 'support', 'test-studio',
+  'sources', 'support', 'test-studio',
 ]);
 const dashboardSections = new Set([
   ...deliverySections, 'dlq', 'routing', 'portal', 'billing', 'account', 'workspace',
