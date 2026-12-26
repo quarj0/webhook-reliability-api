@@ -1,0 +1,124 @@
+name: Reviewed billing and alert recovery PostgreSQL composition
+on:
+  push:
+    branches:
+      - review/dev-billing-alert-composition-20261226
+      - backend-dev
+    paths:
+      - 'apps/billing/**'
+      - 'apps/controlplane/**'
+      - 'apps/security/**'
+      - 'apps/alerts/**'
+      - 'config/**'
+      - 'dataplane/**'
+      - 'tests/test_billing_capacity_quote.py'
+      - 'tests/test_continuity_cap.py'
+      - 'tests/test_continuity_pricing.py'
+      - 'tests/test_paid_security_entitlement.py'
+      - 'tests/test_recovery_alerts.py'
+      - 'tests/test_hookstride_billing.py'
+      - 'tests/test_paystack_refunds.py'
+      - 'tests/fixtures/continuity_pricing_v2.json'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - '.github/workflows/reviewed-billing-alert-composition.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reviewed-billing-alert-composition-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-billing-alert-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-billing-alert-ci
+          POSTGRES_DB: hookstride_ci
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:disposable-billing-alert-ci@127.0.0.1:55432/hookstride_ci
+      HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL: postgresql://ci:disposable-billing-alert-ci@127.0.0.1:55432/hookstride_data_plane_test?sslmode=disable
+    steps:
+      - name: Require disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Install SAML verification dependency
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
+      - name: Verify isolated PostgreSQL identities and migration graph
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql"; assert connection.pg_version == 180007; assert connection.settings_dict["HOST"] == "127.0.0.1"; assert connection.settings_dict["NAME"] == "hookstride_ci"'
+          uv run python manage.py makemigrations --check --dry-run
+          uv run python manage.py migrate --noinput
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_ci -c 'CREATE DATABASE hookstride_data_plane_test'
+      - name: Run exact cumulative billing, paid entitlement and alert tests on PostgreSQL
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rs tests/test_billing_capacity_quote.py tests/test_continuity_cap.py tests/test_continuity_pricing.py tests/test_paid_security_entitlement.py tests/test_recovery_alerts.py --junitxml="$RUNNER_TEMP/billing-alert.xml"
+          python3 - "$RUNNER_TEMP/billing-alert.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          required = {
+              "test_pricing_preview_exact_custom_example_and_no_payment_authority",
+              "test_pricing_preview_preserves_workspace_bound_saml_scope",
+              "test_blocked_renewal_crossing_paid_expiry_rotates_epoch_on_postgres",
+              "test_go_generation_replay_does_not_reserve_or_rebroadcast_occurrence",
+              "test_go_issue_mute_revokes_fanout_without_sending_or_replaying",
+          }
+          names = {case.attrib["name"] for case in cases}
+          assert required <= names, f"Missing exact regression cases: {required - names}"
+          assert len(cases) >= 30 and not any(case.findall("skipped") for case in cases)
+          print("Mandatory PostgreSQL cumulative billing and alerts tests executed:", len(cases))
+          PY
+          uv run pytest -q -rs tests/test_hookstride_billing.py tests/test_paystack_refunds.py
+      - name: Run actual Go recovery notice PostgreSQL tests
+        working-directory: dataplane
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -json -run '^TestRecoveryNotice(ScopeTransitionsAndRollback|TerminalFailureOnce|IssueDoesNotReusePriorHTTPOrCrossProject)$' . | tee "$RUNNER_TEMP/recovery-notices.jsonl"
+          python3 - "$RUNNER_TEMP/recovery-notices.jsonl" <<'PY'
+          import json, sys
+          required = {
+              "TestRecoveryNoticeScopeTransitionsAndRollback",
+              "TestRecoveryNoticeTerminalFailureOnce",
+              "TestRecoveryNoticeIssueDoesNotReusePriorHTTPOrCrossProject",
+          }
+          rows = [json.loads(line) for line in open(sys.argv[1])]
+          passed = {row.get("Test") for row in rows if row.get("Action") == "pass"}
+          assert required <= passed, f"Missing actual PostgreSQL Go recovery tests: {required - passed}"
+          assert not any(row.get("Action") == "skip" for row in rows)
+          print("Mandatory recovery notice database cases passed:", len(required))
+          PY

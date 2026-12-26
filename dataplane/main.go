@@ -90,6 +90,11 @@ func main() {
 			WHERE table_schema = 'hookstride_data' AND table_name = 'recovery_notices'
 				AND column_name = 'event_id'
 		)
+		AND EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'hookstride_data' AND table_name = 'recovery_notices'
+				AND column_name = 'terminal_http_status'
+		)
 		AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
 		AND to_regprocedure('hookstride_data.accept_single_event(bytea,text,text,bytea,text,jsonb)') IS NOT NULL
 		AND EXISTS (
