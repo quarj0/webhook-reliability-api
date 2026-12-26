@@ -50,7 +50,11 @@ def test_local_build_cannot_publish_or_fabricate_hosted_evidence():
     assert "8ae4c5f1f382a887689892888721d96af7b8c301dd3cd905badbe0c19b4c5812" in out
     assert "env -i" in out and "docker push" not in out
     assert "clone --no-checkout --filter=blob:none" in out
-    assert out.index('cd "$workdir/recipe"') < out.index('helper="$PWD/scripts/ci/legacy_bridge"')
+    assert 'helper="$RECIPE_HELPER/scripts/ci/legacy_bridge"' in out
+    assert 'helper="$PWD/scripts/ci/legacy_bridge"' not in out
+    assert "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null" in out
+    assert 'gitclean -C "$workdir/recipe" archive' in out
+    assert 'gitclean -C "$workdir/recipe" checkout' in out
     assert "PYTHONNOUSERSITE=1" in out
     assert out.index("set +x") < out.index("production_legacy_receipt_audit.py")
     assert "GITHUB_RUN_ID" not in out and "GITHUB_RUN_ATTEMPT" not in out

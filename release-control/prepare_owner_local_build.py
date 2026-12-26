@@ -42,6 +42,10 @@ def generate(raw, reviewed_revision):
         '"execution": "owner-local",\n    "deployment_authorized": False,',
     )
     require("GITHUB_RUN_ID" not in build and "GITHUB_RUN_ATTEMPT" not in build)
+    require(build.count('helper="$PWD/scripts/ci/legacy_bridge"') == 1)
+    build = build.replace(
+        'helper="$PWD/scripts/ci/legacy_bridge"', 'helper="$RECIPE_HELPER/scripts/ci/legacy_bridge"'
+    )
     build = build.replace('"$GITHUB_OUTPUT"', '"$LOCAL_RESULT"')
     require("GITHUB_OUTPUT" not in build)
     require(not any(word in pull + build for word in ("docker push", "aws s3", "rclone")))
@@ -61,13 +65,18 @@ test "$(docker context show)" = default
 test "${{2:-}}" = authorize-historical-read-audit-only
 workdir=$(mktemp -d)
 trap 'rm -rf -- "$workdir"' EXIT
-mkdir "$workdir/audit"
-env -i PATH="$PATH" HOME="$HOME" git -c credential.helper= -c core.hooksPath=/dev/null \
-clone --no-checkout --filter=blob:none https://github.com/quarj0/webhook-reliability-api.git \
-"$workdir/recipe"
-git -C "$workdir/recipe" -c core.hooksPath=/dev/null checkout --detach \
-7664b0fde995856835c5ee3c2163a901cccc5b3d
-git -C "$workdir/recipe" archive {MAIN} scripts/ops | tar -x -C "$workdir/audit"
+mkdir "$workdir/audit" "$workdir/helper"
+gitclean() {{
+  env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+  git -c credential.helper= -c core.hooksPath=/dev/null "$@"
+}}
+gitclean clone --no-checkout --filter=blob:none \
+https://github.com/quarj0/webhook-reliability-api.git "$workdir/recipe"
+gitclean -C "$workdir/recipe" checkout --detach 7664b0fde995856835c5ee3c2163a901cccc5b3d
+gitclean -C "$workdir/recipe" diff --exit-code HEAD
+gitclean -C "$workdir/recipe" archive {MAIN} scripts/ops | tar -x -C "$workdir/audit"
+gitclean -C "$workdir/recipe" archive 7664b0fde995856835c5ee3c2163a901cccc5b3d \
+scripts/ci/legacy_bridge | tar -x -C "$workdir/helper"
 audit="$workdir/audit/scripts/ops/production_legacy_receipt_audit.py"
 python3 -B -E -s "$audit" >"$workdir/audit.json"
 python3 -B - "$workdir/audit.json" <<'AUDIT'
@@ -83,8 +92,9 @@ AUDIT
 # No R2 credentials or inherited token environment reach the Docker build.
 cd "$workdir/recipe"
 export DOCKER_CONFIG="$workdir/registry" LOCAL_RESULT="$workdir/build-id"
+export RECIPE_HELPER="$workdir/helper"
 env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="$DOCKER_CONFIG" LOCAL_RESULT="$LOCAL_RESULT" \
-bash -s <<'LOCAL'
+RECIPE_HELPER="$RECIPE_HELPER" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null bash -s <<'LOCAL'
 set -Eeuo pipefail
 set +x
 test "$(gh api user --jq .login)" = quarj0
