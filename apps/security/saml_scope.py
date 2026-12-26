@@ -70,6 +70,7 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-project-delivery-history-revision",
         "control-project-delivery-stats",
         "control-project-delivery-throughput",
+        "control-v2-project-advanced-analytics",
         "control-project-delivery-window-metrics",
         "control-project-detail",
         "control-project-event-detail",

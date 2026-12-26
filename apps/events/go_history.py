@@ -27,6 +27,7 @@ _analytics_client = httpx.Client(
     timeout=httpx.Timeout(20.0, connect=3.0), follow_redirects=False, trust_env=False,
 )
 _max_response_bytes = 2 * 1024 * 1024
+ANALYTICS_MAX_RESPONSE_BYTES = _max_response_bytes
 _event_fields = (
     "id",
     "endpoint",

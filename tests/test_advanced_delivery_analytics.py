@@ -193,3 +193,63 @@ class AdvancedAnalyticsTests(TestCase):
             ),
         ):
             self.assertEqual(self.client.get(self.path()).status_code, 503)
+
+    @skipUnless(connection.vendor == "postgresql", "real PostgreSQL response and fresh auth")
+    def test_slow_snapshot_rechecks_token_user_and_authority(self):
+        from uuid import uuid4
+
+        from apps.events.advanced_analytics import local_snapshot
+
+        self.team()
+        token = ControlToken.objects.get(user__username="analytics@example.test")
+        user = token.user
+        cases = (
+            (
+                lambda: ControlToken.objects.filter(pk=token.pk).update(revoked_at=timezone.now()),
+                lambda: ControlToken.objects.filter(pk=token.pk).update(revoked_at=None),
+                401,
+            ),
+            (
+                lambda: ControlToken.objects.filter(pk=token.pk).update(
+                    expires_at=self.now - timedelta(seconds=1)
+                ),
+                lambda: ControlToken.objects.filter(pk=token.pk).update(
+                    expires_at=self.now + timedelta(hours=1)
+                ),
+                401,
+            ),
+            (
+                lambda: get_user_model().objects.filter(pk=user.pk).update(is_active=False),
+                lambda: get_user_model().objects.filter(pk=user.pk).update(is_active=True),
+                401,
+            ),
+            (
+                lambda: Project.objects.filter(pk=self.project.pk).update(
+                    django_admission_epoch=uuid4()
+                ),
+                lambda: None,  # Epoch is immutable; TestCase rolls back the fixture.
+                503,
+            ),
+        )
+        for mutate, restore, code in cases:
+
+            def read(*args, mutate=mutate):
+                result = local_snapshot(*args)
+                mutate()
+                return result
+
+            try:
+                with patch("apps.events.advanced_analytics.local_snapshot", side_effect=read):
+                    result = self.client.get(self.path())
+                self.assertEqual(result.status_code, code, result.data)
+                self.assertNotIn("current", result.data)
+            finally:
+                restore()
+
+    @skipUnless(connection.vendor == "postgresql", "real PostgreSQL response size")
+    def test_local_snapshot_over_budget_fails_closed(self):
+        self.team()
+        with patch("apps.events.go_history.ANALYTICS_MAX_RESPONSE_BYTES", 16):
+            result = self.client.get(self.path())
+        self.assertEqual(result.status_code, 503)
+        self.assertNotIn("current", result.data)

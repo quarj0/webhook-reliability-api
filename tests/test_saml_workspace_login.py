@@ -455,3 +455,48 @@ def test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session(
     config.refresh_from_db()
     assert config.enterprise_contract_id == replacement.pk
     assert client.get("/control/v2/me/", secure=True).status_code == 401
+
+
+def test_signed_saml_advanced_analytics_scope_and_revocation(configured, tmp_path, monkeypatch):
+    from django.db import connection
+
+    from apps.events.advanced_analytics import local_snapshot
+    from apps.security.models import WorkspaceSAMLBinding
+
+    workspace, _, own, other, owner, *_ = configured
+    client, acs, payload = _start_and_sign(configured, tmp_path)
+    response = client.post(
+        acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True
+    )
+    assert response.status_code == 302
+    challenge = parse_qs(urlsplit(response["Location"]).fragment)["challenge"][0]
+    verified = _complete(client, challenge)
+    assert verified.status_code == 200
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {verified.data['token']}")
+
+    def path(project):
+        return f"/control/v2/projects/{project.pk}/advanced-analytics/"
+
+    assert client.get(path(other)).status_code == 403
+    testing = Project.objects.create(
+        account=workspace,
+        name="Testing",
+        slug="analytics-testing",
+        environment=Project.Environment.TESTING,
+    )
+    assert client.get(path(testing)).status_code == 403
+    result = client.get(path(own))
+    if connection.vendor != "postgresql":
+        assert result.status_code == 503
+        return
+    assert result.status_code == 200, result.data
+
+    def revoked_during_read(*args):
+        result = local_snapshot(*args)
+        WorkspaceSAMLBinding.objects.filter(membership=owner).update(invalidated_at=timezone.now())
+        return result
+
+    monkeypatch.setattr("apps.events.advanced_analytics.local_snapshot", revoked_during_read)
+    result = client.get(path(own))
+    assert result.status_code == 401, result.data
+    assert "current" not in result.data

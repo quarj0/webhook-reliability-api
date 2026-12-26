@@ -7,6 +7,8 @@ on:
       - 'apps/events/go_history.py'
       - 'dataplane/advanced_analytics*'
       - 'tests/test_advanced_delivery_analytics.py'
+      - 'tests/test_saml_workspace_login.py'
+      - 'apps/security/saml_scope.py'
       - '.github/workflows/advanced-analytics-rehearsal.yml'
 permissions:
   contents: read
@@ -44,10 +46,14 @@ jobs:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - run: uv python install 3.14.6
       - run: uv sync --frozen --all-groups
+      - name: Install XML signature verification for signed SAML fixture
+        run: |
+          sudo apt-get update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
       - name: Django exact retained analytics against PostgreSQL
         run: |
           uv run python manage.py shell -c 'from django.db import connection; assert connection.vendor == "postgresql"'
-          uv run pytest -q tests/test_advanced_delivery_analytics.py --junitxml="$RUNNER_TEMP/analytics.xml"
+          uv run pytest -q tests/test_advanced_delivery_analytics.py tests/test_saml_workspace_login.py::test_signed_saml_advanced_analytics_scope_and_revocation --junitxml="$RUNNER_TEMP/analytics.xml"
           python3 - "$RUNNER_TEMP/analytics.xml" <<'PY'
           import sys
           from xml.etree import ElementTree

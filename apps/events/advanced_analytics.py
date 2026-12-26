@@ -13,12 +13,13 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.billing.enterprise_contracts import active_enterprise_contract
 from apps.billing.workspace_entitlements import effective_resource_plan
 from apps.controlplane.access import get_project_membership
+from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.events import go_history
 from apps.events.throughput import WINDOWS
@@ -266,8 +267,8 @@ def validate_snapshot(data, project, window):
         raise go_history.GoHistoryUnavailable from None
 
 
-def authorize(request, project_id):
-    project, _ = get_project_membership(request.user, project_id)
+def authorize(user, project_id):
+    project, _ = get_project_membership(user, project_id)
     if project.environment != Project.Environment.PRODUCTION:
         raise Http404
     plan = effective_resource_plan(project.account_id)
@@ -311,7 +312,10 @@ def local_snapshot(project, window, retention):
                 raise go_history.GoHistoryUnavailable
             if row[0] is None:
                 raise go_history.AnalyticsWindowTooLarge
-            return json.loads(row[0]) if isinstance(row[0], str) else row[0]
+            raw = row[0] if isinstance(row[0], str) else json.dumps(row[0])
+            if len(raw.encode("utf-8")) > go_history.ANALYTICS_MAX_RESPONSE_BYTES:
+                raise go_history.GoHistoryUnavailable
+            return json.loads(raw)
     except DatabaseError:
         raise go_history.GoHistoryUnavailable from None
     finally:
@@ -328,17 +332,38 @@ class ProjectAdvancedAnalyticsView(ControlPlaneAuthenticatedView):
         responses=OpenApiTypes.OBJECT,
     )
     def get(self, request, project_id):
-        project, retention = authorize(request, project_id)
+        project, retention = authorize(request.user, project_id)
         params = request.query_params
         window = params.get("window", "7d")
         if set(params) - {"window"} or len(params.getlist("window")) > 1 or window not in WINDOWS:
             raise ValidationError({"window": "Choose 1h, 24h, 7d or 30d."})
-        if go_history.uses_go_history(project):
+        uses_go = go_history.uses_go_history(project)
+        epoch = project.django_admission_epoch
+        if uses_go:
             data = go_history.advanced_analytics(project, window)
         else:
             data = local_snapshot(project, window, retention)
         data = validate_snapshot(data, project, window)
         # A paid entitlement/tenant revocation during a slow read must not
         # turn the completed query into newly authorized data.
-        authorize(request, project_id)
+        # Repeat the original bearer authentication (including expiry, active
+        # user, MFA and the exact SAML binding/revision) from fresh DB rows.
+        fresh = ControlPlaneTokenAuthentication().authenticate(request)
+        if fresh is None or fresh[0].pk != request.user.pk or fresh[1].pk != request.auth.pk:
+            raise AuthenticationFailed("Invalid or expired control-plane token.")
+        current_project, current_retention = authorize(fresh[0], project_id)
+        if (
+            current_project.account_id != project.account_id
+            or current_project.django_admission_epoch != epoch
+            or go_history.uses_go_history(current_project) != uses_go
+            or current_retention != retention
+        ):
+            raise go_history.GoHistoryUnavailable
+        # Compact canonical JSON is also bounded at the outward API boundary;
+        # never return a truncated aggregate or arbitrary upstream additions.
+        if (
+            len(json.dumps(data, separators=(",", ":")).encode("utf-8"))
+            > go_history.ANALYTICS_MAX_RESPONSE_BYTES
+        ):
+            raise go_history.GoHistoryUnavailable
         return Response(data, headers={"Cache-Control": "private, no-store"})

@@ -53,6 +53,8 @@ WITH scope AS MATERIALIZED (
 )
 `
 
+const analyticsMaxResponseBytes = 2 * 1024 * 1024
+
 var errAnalyticsTooLarge = errors.New("analytics window exceeds bounded exact aggregation")
 
 type analyticsReader interface {
@@ -150,6 +152,33 @@ func (s postgresStore) advancedAnalytics(ctx context.Context, digest [32]byte, p
 	}
 	if data == nil {
 		return nil, errAnalyticsTooLarge
+	}
+	if len(data) > analyticsMaxResponseBytes {
+		return nil, errors.New("analytics response exceeds limit")
+	}
+	// The transaction is READ COMMITTED: after a long aggregate, recheck
+	// the exact live digest/scope and publisher lease before releasing data.
+	var receipt struct {
+		Coverage struct {
+			RetentionDays int `json:"retention_days"`
+		} `json:"coverage"`
+	}
+	if err = json.Unmarshal(data, &receipt); err != nil {
+		return nil, err
+	}
+	var valid bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+ SELECT 1 FROM hookstride_data.dashboard_read_keys k JOIN hookstride_data.projects p ON p.id=k.project_id
+ WHERE k.digest=$1 AND p.id=$2::uuid AND p.active AND p.environment='production'
+  AND p.config_expires_at>statement_timestamp() AND isfinite(p.config_expires_at)
+  AND p.log_retention_days=$3 AND p.log_retention_days BETWEEN 1 AND 366
+  AND (SELECT count(*) FROM hookstride_data.scoped_history_keys h WHERE h.digest=$1)=1
+ )`, digest[:], project, receipt.Coverage.RetentionDays).Scan(&valid)
+	if err != nil {
+		return nil, err
+	}
+	if !valid {
+		return nil, errAuthorization
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
