@@ -9,7 +9,7 @@ import { LiveAccountMfa } from './live-account-mfa';
 import { BackupPasskeySettings } from '@/components/backup-passkey-settings';
 
 export function AccountSection({
-  handleSaveProfileName, authenticated, profileNameInput, setProfileNameInput,
+  handleSaveProfileName, authenticated, hideMfa = false, profileNameInput, setProfileNameInput,
   userAccount, handleRequestEmailChange, newEmailInput, setNewEmailInput,
   previewEmailChallenge, handleVerifyNewEmail, setUserAccount, setPreviewEmailChallenge,
   setEmailVerifyCode, emailVerifyCode, handleRevokeSession,
@@ -25,7 +25,7 @@ export function AccountSection({
                 {/* Personal Profile Card */}
                 <form
                   onSubmit={handleSaveProfileName}
-                  className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs"
+                  className="min-w-0 p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs"
                 >
                   <div className="flex items-center justify-between">
                     <div>
@@ -47,7 +47,7 @@ export function AccountSection({
                         value={profileNameInput}
                         disabled={profileDisabled}
                         onChange={(e) => setProfileNameInput(e.target.value)}
-                        className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 focus:outline-none focus:border-indigo-500/60"
+                        className="min-w-0 flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 focus:outline-none focus:border-indigo-500/60"
                       />
                       <button
                         type="submit"
@@ -76,7 +76,7 @@ export function AccountSection({
                 </form>
 
                 {/* Change Primary Email Card */}
-                <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs">
+                <div className="min-w-0 p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs">
                   <div className="flex items-center justify-between">
                     <div>
                       <h2 className="text-sm font-semibold text-zinc-100">
@@ -92,9 +92,9 @@ export function AccountSection({
                   <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                        {authenticated ? 'Account email' : 'Preview email'}
+                        {authenticated ? 'Current Verified Email' : 'Preview email'}
                       </span>
-                      <span className="font-mono text-zinc-100 mt-0.5 block">
+                      <span className="font-mono text-zinc-100 mt-0.5 block break-all">
                         {userAccount.email}
                       </span>
                     </div>
@@ -115,7 +115,7 @@ export function AccountSection({
                           disabled={authenticated}
                           onChange={(e) => setNewEmailInput(e.target.value)}
                           placeholder="new-address@yourdomain.com"
-                          className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
+                          className="min-w-0 flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
                         />
                         <button
                           type="submit"
@@ -153,7 +153,7 @@ export function AccountSection({
                           value={emailVerifyCode}
                           onChange={(e) => setEmailVerifyCode(e.target.value)}
                           placeholder="6-digit verification code"
-                          className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
+                          className="min-w-0 flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
                         />
                         <button
                           type="submit"
@@ -168,7 +168,7 @@ export function AccountSection({
                 </div>
               </div>
 
-              {authenticated && (
+              {authenticated && !hideMfa && (
                 <section className="rounded-xl border border-zinc-800/90 bg-[#111113] p-5 space-y-3 text-xs">
                   <h2 className="text-sm font-semibold text-zinc-100">Authentication &amp; MFA</h2>
                   <LiveAccountMfa onSessionChanged={liveAccount.refresh} />
@@ -201,11 +201,11 @@ export function AccountSection({
                       className="p-4 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2 break-all">
                           <span className="font-medium text-zinc-100">{sess.device}</span>
                           {sess.current && <StatusPill status="Active" />}
                         </div>
-                        <p className="font-mono text-[11px] text-zinc-500 mt-0.5">
+                        <p className="break-all font-mono text-[11px] text-zinc-500 mt-0.5">
                           IP: {sess.ip} • {sess.lastActive}
                         </p>
                       </div>
@@ -226,7 +226,7 @@ export function AccountSection({
               </div>
 
               {/* Danger Zone: Delete Account */}
-              <div className="p-5 rounded-xl bg-[#111113] border border-rose-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="min-w-0 p-5 rounded-xl bg-[#111113] border border-rose-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 text-xs">
                   <div className="flex items-center gap-2 text-rose-400">
                     <ShieldAlert className="w-4 h-4" />

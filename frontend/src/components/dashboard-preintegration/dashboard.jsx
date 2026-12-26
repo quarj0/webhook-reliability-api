@@ -1,5 +1,10 @@
 'use client';
 
+import { AccountSection } from '../new-dashboard/account-section';
+import { accountPath, sessionDisplay, useLiveAccount } from '../new-dashboard/use-live-account';
+import { liveRequest } from '../new-dashboard/live-dashboard-api';
+import { ProjectHardening } from '../new-dashboard/security-section';
+import { accountProfileDisplay } from '@/lib/account-profile';
 import { LiveAccountMfa } from '../new-dashboard/live-account-mfa';
 import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore, useRef } from 'react';
 import {
@@ -37,9 +42,6 @@ import {
   Terminal,
   Menu,
   UserCog,
-  Mail,
-  LogOut,
-  ShieldCheck,
 } from 'lucide-react';
 
 // ============================================================================
@@ -1580,17 +1582,6 @@ function slugSafe(name) { return /[a-z0-9]/i.test(name); }
 function generatePreviewSigningSecret() {
   return 'whsec_' + Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
-// Equal-size integer buckets, with the leftover 32-bit range rejected.
-// The preview code is six digits but is not a real authentication credential.
-function generatePreviewVerificationCode() {
-  const bucketSize = Math.floor(2 ** 32 / 900000);
-  const upperBound = bucketSize * 900000;
-  const sample = new Uint32Array(1);
-  do {
-    crypto.getRandomValues(sample);
-  } while (sample[0] >= upperBound);
-  return String(100000 + Math.floor(sample[0] / bucketSize));
-}
 function storageKey(environment, field) {
   return STORAGE_PREFIX + ':' + environment + ':' + field;
 }
@@ -1663,16 +1654,21 @@ function useScopedList(scope, field, seed) {
 const subscribeToHydration = () => () => {};
 const getClientHydrationSnapshot = () => true;
 const getServerHydrationSnapshot = () => false;
-export default function App({ initialEnvironment = 'Testing' } = {}) {
+export default function App({ initialEnvironment = 'Testing', initialProfile }) {
   const ready = useSyncExternalStore(subscribeToHydration, getClientHydrationSnapshot, getServerHydrationSnapshot);
   const [activeEnvironment, setActiveEnvironment] = useState(initialEnvironment);
   const [activeNav, setActiveNav] = useState('overview');
+  const [profile, setProfile] = useState(initialProfile);
+  const account = useLiveAccount(activeNav === 'account');
+  // Retain only the latest verified identity when leaving Account Settings.
+  if (account.user && account.user !== profile) setProfile(account.user);
+  if (account.identityDenied && profile) setProfile(null);
   const previewBilling = usePreviewBillingState(activeEnvironment, INITIAL_BILLING_RECORDS);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
-  return <EnvironmentDashboard key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} previewBilling={previewBilling} />;
+  return <EnvironmentDashboard liveAccount={account} profile={profile} key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} previewBilling={previewBilling} />;
 }
 
-function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, previewBilling }) {
+function EnvironmentDashboard({ liveAccount, profile, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, previewBilling }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // Rolling telemetry needs a stable timestamp, not a new Date.now() on every
   // render. Update in the simulation event handlers and on a modest interval.
@@ -1692,14 +1688,29 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const isSandboxEnv = activeEnvironment === 'Testing';
 
   // User Account Management State
-  const [userAccount, setUserAccount] = usePersistentState(activeEnvironment, 'account', isSandboxEnv ? INITIAL_USER_ACCOUNT : { id: 'preview_account', fullName: 'Preview account', email: 'preview@example.invalid', pendingEmail: '', authProvider: 'Not connected', createdAt: '—', activeSessions: [] });
-  const [profileNameInput, setProfileNameInput] = useState(userAccount.fullName);
-  const [newEmailInput, setNewEmailInput] = useState('');
-  const [emailVerifyCode, setEmailVerifyCode] = useState('');
-  const [previewEmailChallenge, setPreviewEmailChallenge] = usePersistentState(activeEnvironment, 'email-change-challenge', null);
+  const identity = activeNav === 'account' ? liveAccount.user : profile;
+  const name = [identity?.first_name, identity?.last_name].filter(Boolean).join(' ');
+  const userAccount = {
+    id: identity?.public_id, email: identity?.email || '—',
+    fullName: name || identity?.email || 'Account',
+    ...accountProfileDisplay(identity),
+    activeSessions: (liveAccount.sessions ?? []).map(sessionDisplay),
+  };
+  const [profileDraft, setProfileDraft] = useState(null);
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
-  const [accountDeletedScreen, setAccountDeletedScreen] = usePersistentState(activeEnvironment, 'account-deleted', false);
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [accountError, setAccountError] = useState('');
+  const accountFlight = useRef(false);
+  const accountScope = JSON.stringify([activeNav, identity?.public_id, identity?.email]);
+  const [lastAccountScope, setLastAccountScope] = useState(accountScope);
+  if (lastAccountScope !== accountScope) {
+    setLastAccountScope(accountScope);
+    setProfileDraft(null);
+    setShowDeleteAccountModal(false);
+    setDeleteAccountConfirmText('');
+    setAccountError('');
+  }
 
   // Workspace & Project State
   const [workspace, setWorkspace] = usePersistentState(activeEnvironment, 'workspace', isSandboxEnv ? INITIAL_WORKSPACE : { id: 'preview_workspace', name: 'Workspace', slug: 'workspace', dataPlaneStatus: 'Not connected', tenantIsolation: 'Preview' });
@@ -1843,8 +1854,6 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     const key = activeEnvironment + ':' + p.id;
     return {...p, destinationsCount:(destinationRecords[key] || []).length, sourcesCount:(sourceRecords[key] || []).length, activeKeysCount:(keyRecords[key] || []).filter(k=>k.status==='active' && (!k.expiresAt || k.expiresAt >= new Date().toISOString().slice(0,10))).length};
   }),[projects,activeEnvironment,destinationRecords,sourceRecords,keyRecords]);
-  const [ssrfProtection, setSsrfProtection] = usePersistentState(activeEnvironment, 'ssrf', true);
-  const [payloadRedaction, setPayloadRedaction] = usePersistentState(activeEnvironment, 'redaction', true);
   const { planId: currentPlanId, setPlanId: setCurrentPlanId,
     flexBalance: flexPurchasedBalance, setFlexBalance: setFlexPurchasedBalance,
     records: billingRecords, setRecords: setBillingRecords } = previewBilling;
@@ -1927,7 +1936,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   // Simulated Live Event Stream when active (Testing Sandbox only when projects & endpoints exist)
   useEffect(() => {
-    if (accountDeletedScreen || !liveStreamActive || !isSandboxEnv || !hasProjects || endpoints.length === 0) return;
+    if (!liveStreamActive || !isSandboxEnv || !hasProjects || endpoints.length === 0) return;
     const interval = setInterval(() => {
       const availableEndpoints = endpoints.filter(ep => ep.status === 'Active' && ep.circuitState === 'Closed');
       if (!availableEndpoints.length) return;
@@ -1984,7 +1993,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       recordAccepted();
     }, 6500);
     return () => clearInterval(interval);
-  }, [accountDeletedScreen, liveStreamActive, isSandboxEnv, hasProjects, endpoints, activeProject?.slug, setEvents, recordAccepted]);
+  }, [liveStreamActive, isSandboxEnv, hasProjects, endpoints, activeProject?.slug, setEvents, recordAccepted]);
 
   // Environment-aware event stream (Testing isolates mock data)
   const envScopedEvents = useMemo(() => {
@@ -2056,12 +2065,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   // The preview has no network receiver. Recovery is simulated only after an
   // explicit recovery action or a scheduled sweep against an active endpoint.
   useEffect(() => {
-    if (!isSandboxEnv || !hasProjects || accountDeletedScreen || !replayAccess.automatic) return;
+    if (!isSandboxEnv || !hasProjects || !replayAccess.automatic) return;
     const timer = setInterval(() => {
       setEvents(previous => recoverPreviewEvents(previous, endpoints, 'scheduled', Date.now()));
     }, 15000);
     return () => clearInterval(timer);
-  }, [isSandboxEnv, hasProjects, accountDeletedScreen, replayAccess.automatic, endpoints, setEvents]);
+  }, [isSandboxEnv, hasProjects, replayAccess.automatic, endpoints, setEvents]);
 
   // Filtered, Sorted & Paginated Inbound Sources
   const filteredSources = useMemo(() => {
@@ -2156,116 +2165,59 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   // ============================================================================
   // ACCOUNT MANAGEMENT HANDLERS
   // ============================================================================
-  const handleSaveProfileName = (e) => {
-    e.preventDefault();
-    if (!profileNameInput.trim()) return;
-    const trimmed = profileNameInput.trim();
-    setUserAccount((prev) => ({ ...prev, fullName: trimmed }));
-    setTeamMembers((prev) =>
-      prev.map((m) => (m.id === 'mem_01' ? { ...m, name: trimmed } : m))
-    );
-    triggerToast('Profile Updated', 'Your display name has been updated across your workspace.');
-  };
+  async function accountMutation(action) {
+    if (accountFlight.current || !liveAccount.user || liveAccount.loading) return;
+    accountFlight.current = true;
+    setAccountBusy(true);
+    setAccountError('');
+    try {
+      await action();
+    } catch (error) {
+      setAccountError(error.message || 'Account request failed. Please try again.');
+    } finally {
+      accountFlight.current = false;
+      setAccountBusy(false);
+    }
+  }
 
-  const handleRequestEmailChange = async (e) => {
-    e.preventDefault();
-    const targetEmail = newEmailInput.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
-      triggerToast('Invalid Email', 'Please enter a valid email address.');
-      return;
-    }
-    if (targetEmail === userAccount.email.toLowerCase()) {
-      triggerToast('Same Email', 'The new email matches your current primary email.');
-      return;
-    }
-    if (!isSandboxEnv) {
-      try {
-        await hookstrideApi.requestEmailChange(targetEmail);
-      } catch {
-        // Fallback to local verification flow if backend route is not yet wired
+  function handleSaveProfileName(event) {
+    event.preventDefault();
+    const full_name = (profileDraft ?? name).trim();
+    if (!full_name || !liveAccount.capabilities.profile) return;
+    void accountMutation(async () => {
+      await liveRequest(accountPath, {method:'PATCH', body:JSON.stringify({full_name})});
+      setProfileDraft(null);
+      liveAccount.refresh();
+      triggerToast('Profile updated', 'Your display name has been saved.');
+    });
+  }
+
+  function handleRevokeSession(session_id) {
+    if (!liveAccount.sessions?.some(item => item.id === session_id && !item.current)) return;
+    void accountMutation(async () => {
+      await liveRequest(accountPath, {method:'POST', body:JSON.stringify({session_id})});
+      liveAccount.refresh();
+      triggerToast('Session revoked', 'The selected session has been signed out.');
+    });
+  }
+
+  function handleConfirmDeleteAccount(event) {
+    event.preventDefault();
+    if (!liveAccount.capabilities.deletion || !identity?.email || deleteAccountConfirmText !== identity.email) return;
+    void accountMutation(async () => {
+      const response = await fetch('/api/account/deletion', {
+        method:'DELETE', credentials:'same-origin', cache:'no-store',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({confirmation_email:deleteAccountConfirmText}),
+      });
+      if (response.status !== 202) {
+        const data = await response.json().catch(() => null);
+        throw new Error(typeof data?.detail === 'string' ? data.detail : 'Account deletion was not accepted.');
       }
-    }
-    const code = generatePreviewVerificationCode();
-    setPreviewEmailChallenge({email:targetEmail, code, expiresAt:Date.now()+600000, attempts:0});
-    setUserAccount((prev) => ({ ...prev, pendingEmail: targetEmail }));
-    setNewEmailInput('');
-    setEmailVerifyCode('');
-    triggerToast(
-      'Verification challenge created',
-      `A local verification challenge was created for ${targetEmail}. No email was sent.`
-    );
-  };
+      window.location.replace('/account/deletion/complete');
+    });
+  }
 
-  const handleVerifyNewEmail = (e) => {
-    e.preventDefault();
-    if (!userAccount.pendingEmail) return;
-    const challenge = previewEmailChallenge;
-    if (!challenge || challenge.email !== userAccount.pendingEmail || challenge.expiresAt <= Date.now() || challenge.attempts >= 5) {
-      setPreviewEmailChallenge(null);
-      setUserAccount(prev => ({...prev,pendingEmail:''}));
-      setEmailVerifyCode('');
-      triggerToast('Challenge expired', 'Request a new verification code.');
-      return;
-    }
-    if (emailVerifyCode.trim() !== challenge.code) {
-      setPreviewEmailChallenge(prev => ({...prev,attempts:prev.attempts+1}));
-      triggerToast('Invalid Code', 'The verification code does not match.');
-      return;
-    }
-    const confirmedEmail = userAccount.pendingEmail;
-    setPreviewEmailChallenge(null);
-    setUserAccount((prev) => ({
-      ...prev,
-      email: confirmedEmail,
-      pendingEmail: '',
-    }));
-    setTeamMembers((prev) =>
-      prev.map((m) => (m.id === 'mem_01' ? { ...m, email: confirmedEmail } : m))
-    );
-    setEmailVerifyCode('');
-    triggerToast(
-      'Primary Email Updated',
-      `Preview profile email updated to ${confirmedEmail}; no real account changed.`
-    );
-  };
-
-  const handleRevokeSession = (sessionId) => {
-    setUserAccount((prev) => ({
-      ...prev,
-      activeSessions: prev.activeSessions.filter((s) => s.id !== sessionId),
-    }));
-    triggerToast('Session Revoked', 'Preview session removed; no real device was signed out.');
-  };
-
-  const handleConfirmDeleteAccount = async (e) => {
-    e.preventDefault();
-    if (deleteAccountConfirmText.trim() !== userAccount.email) {
-      triggerToast('Confirmation Mismatch', `Type "${userAccount.email}" exactly to confirm.`);
-      return;
-    }
-    if (!isSandboxEnv) {
-      try {
-        await hookstrideApi.deleteAccount(deleteAccountConfirmText.trim());
-      } catch {
-        // Proceed with local account termination state
-      }
-    }
-    setShowDeleteAccountModal(false);
-    for (const project of projects) {
-      clearSources(project.id); clearEndpoints(project.id); clearConnections(project.id); clearIssues(project.id); clearEvents(project.id); clearApiKeys(project.id); clearProjectConfiguration(project.id);
-    }
-    setProjects([]); setActiveProjectId(''); setTeamMembers([]); setBillingRecords([]); setSupportTickets([]);
-    setPreviewEmailChallenge(null);
-    setCurrentPlanId('free'); setFlexPurchasedBalance(0); setAccountUsage(0);
-    setSsrfProtection(true); setPayloadRedaction(true);
-    setWorkspace({id:'preview_workspace',name:'Workspace',slug:'workspace',dataPlaneStatus:'Not connected',tenantIsolation:'Preview'});
-    setUserAccount({id:'preview_account',fullName:'Preview account',email:'preview@example.invalid',pendingEmail:'',authProvider:'Not connected',createdAt:'—',activeSessions:[]});
-    setAccountDeletedScreen(true);
-  };
-
-  // ============================================================================
-  // ACTION HANDLERS
-  // ============================================================================
   const handleDispatchTestWebhook = (e) => {
     e?.preventDefault();
     if (!isSandboxEnv) {
@@ -2753,46 +2705,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   const maxTrafficVal = Math.max(...trafficSeries.map((d) => d.delivered + d.retried + d.failed), 1);
 
-  const workspaceWideNavs = new Set(['projects', 'workspace', 'billing', 'support', 'account']);
+  const workspaceWideNavs = new Set(['projects', 'workspace', 'billing', 'support', 'account', 'security']);
   const showNoProjectEmptyState = !hasProjects && !workspaceWideNavs.has(activeNav) && !(activeNav === 'portal' && !isSandboxEnv);
-
-  // Full-screen terminal confirmation if user permanently deleted their account
-  if (accountDeletedScreen) {
-    return (
-      <div data-dashboard-preview className="hs-dashboard min-h-screen bg-[#09090b] text-zinc-100 flex items-center justify-center p-6 font-sans">
-        <div className="max-w-md w-full rounded-2xl bg-[#111113] border border-zinc-800 p-8 text-center space-y-5">
-          <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto text-rose-400">
-            <LogOut className="w-6 h-6" />
-          </div>
-          <div className="space-y-2">
-            <span className="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 font-mono text-[11px] text-zinc-400">
-              Account Terminated
-            </span>
-            <h1 className="text-lg font-semibold text-zinc-100">
-              Preview account deleted
-            </h1>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              The account settings and owned project configurations have been removed from this environment's local preview. The other environment has not been changed.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setUserAccount(isSandboxEnv ? INITIAL_USER_ACCOUNT : { id: 'preview_account', fullName: 'Preview account', email: 'preview@example.invalid', pendingEmail: '', authProvider: 'Not connected', createdAt: '—', activeSessions: [] });
-              setProfileNameInput(isSandboxEnv ? INITIAL_USER_ACCOUNT.fullName : 'Preview account');
-              setDeleteAccountConfirmText('');
-              setAccountDeletedScreen(false);
-              setActiveNav('overview');
-            }}
-            className="w-full py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-200 cursor-pointer"
-          >
-            Start New Preview Session
-          </button>
-          <button type="button" className="w-full py-2.5 rounded-xl border border-zinc-800 text-xs text-zinc-300" onClick={() => {setActiveNav('overview');setActiveEnvironment(isSandboxEnv?'Production':'Testing');}}>Switch to {isSandboxEnv?'Production':'Testing'}</button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div data-dashboard-preview className="hs-dashboard min-h-screen lg:h-screen lg:overflow-hidden bg-[#09090b] text-zinc-100 flex flex-col lg:flex-row font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
@@ -2922,7 +2836,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
           {storageError && <p role="alert" className="p-3 rounded-xl border border-rose-500/30 text-rose-300 text-xs">Browser storage is unavailable. Recent changes may not survive a reload.</p>}
-          <p className="text-xs text-zinc-400" role="note">Local {isSandboxEnv ? 'testing simulation' : 'dashboard preview'} · not connected to live delivery or billing.</p>
+          <p className="text-xs text-zinc-400" role="note">{['account','security'].includes(activeNav) ? 'Account and sign-in changes apply to both Testing and Production.' : <>Local {isSandboxEnv ? 'testing simulation' : 'dashboard preview'} · not connected to live delivery or billing.</>}</p>
           {/* ZERO-PROJECT WORKSPACE EMPTY STATE */}
           {showNoProjectEmptyState && (
             <div className="rounded-2xl bg-[#111113] border border-zinc-800/90 p-8 sm:p-12 text-center max-w-2xl mx-auto my-8 space-y-5">
@@ -4269,49 +4183,19 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
           {/* 13. API KEYS & SECURITY VIEW */}
           {!showNoProjectEmptyState && activeNav === 'security' && (
             <div className="space-y-6">
-              <ApiKeysSection key={scope} environment={activeEnvironment} projectId={activeProjectId} apiKeys={apiKeys} setApiKeys={setApiKeys} />
+              {hasProjects && <ApiKeysSection key={scope} environment={activeEnvironment} projectId={activeProjectId} apiKeys={apiKeys} setApiKeys={setApiKeys} />}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs">
                   <h3 className="text-sm font-semibold text-zinc-100">Authentication & MFA</h3>
                   <LiveAccountMfa showBackupPasskeys />
                   <div className="flex items-center justify-between py-2">
-                    <span className="text-zinc-300">Passwordless Email & Google OAuth</span>
-                    <span className="font-mono text-emerald-400">Active</span>
+                    <span className="text-zinc-300">Authentication Method</span>
+                    <span className="font-mono text-emerald-400">{userAccount.authProvider}</span>
                   </div>
                 </div>
 
-                <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs">
-                  <h3 className="text-sm font-semibold text-zinc-100">
-                    Delivery Network Hardening
-                  </h3>
-                  <div className="flex items-center justify-between py-2 border-b border-zinc-800/70">
-                    <span className="text-zinc-300">SSRF & Private-Network Blocklist</span>
-                    <button
-                      onClick={() => setSsrfProtection((v) => !v)}
-                      className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
-                        ssrfProtection
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-zinc-800 text-zinc-400'
-                      }`}
-                    >
-                      {ssrfProtection ? 'Enforced' : 'Off'}
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <span className="text-zinc-300">Sensitive Header & Secret Redaction</span>
-                    <button
-                      onClick={() => setPayloadRedaction((v) => !v)}
-                      className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
-                        payloadRedaction
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-zinc-800 text-zinc-400'
-                      }`}
-                    >
-                      {payloadRedaction ? 'Enforced' : 'Off'}
-                    </button>
-                  </div>
-                </div>
+                <ProjectHardening testing={isSandboxEnv} />
               </div>
             </div>
           )}
@@ -4535,217 +4419,13 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
           {/* 15. ACCOUNT MANAGEMENT VIEW (PROFILE, CHANGE EMAIL, SESSIONS & DELETE ACCOUNT) */}
           {activeNav === 'account' && (
-            <div className="space-y-6">
-              {/* Top Row: Personal Identity & Change Email */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Personal Profile Card */}
-                <form
-                  onSubmit={handleSaveProfileName}
-                  className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-sm font-semibold text-zinc-100">Personal Profile</h2>
-                      <p className="text-zinc-400 mt-0.5">
-                        Manage your personal identity and sign-in credentials
-                      </p>
-                    </div>
-                    <StatusPill status="Verified" />
-                  </div>
-
-                  <div>
-                    <label className="text-zinc-400 block mb-1">Full Name</label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        required
-                        aria-label="Full Name"
-                        value={profileNameInput}
-                        onChange={(e) => setProfileNameInput(e.target.value)}
-                        className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 focus:outline-none focus:border-indigo-500/60"
-                      />
-                      <button
-                        type="submit"
-                        className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-zinc-400">Account ID</span>
-                      <span className="font-mono text-zinc-200">{userAccount.id}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-zinc-400">Authentication Method</span>
-                      <span className="font-mono text-indigo-300">{userAccount.authProvider}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-zinc-400">Member Since</span>
-                      <span className="font-mono text-zinc-300">{userAccount.createdAt}</span>
-                    </div>
-                  </div>
-                </form>
-
-                {/* Change Primary Email Card */}
-                <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-sm font-semibold text-zinc-100">
-                        Primary Email Address
-                      </h2>
-                      <p className="text-zinc-400 mt-0.5">
-                        Used for magic-link authentication, billing receipts, and security alerts
-                      </p>
-                    </div>
-                    <Mail className="w-4 h-4 text-indigo-400 shrink-0" />
-                  </div>
-
-                  <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
-                    <div>
-                      <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                        Current Verified Email
-                      </span>
-                      <span className="font-mono text-zinc-100 mt-0.5 block">
-                        {userAccount.email}
-                      </span>
-                    </div>
-                    <StatusPill status="Verified" />
-                  </div>
-
-                  {!userAccount.pendingEmail ? (
-                    <form onSubmit={handleRequestEmailChange} className="space-y-2.5">
-                      <label className="text-zinc-400 block">New Email Address</label>
-                      <div className="flex gap-2">
-                        <input aria-label="New email address"
-                          type="email"
-                          required
-                          value={newEmailInput}
-                          onChange={(e) => setNewEmailInput(e.target.value)}
-                          placeholder="new-address@yourdomain.com"
-                          className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
-                        />
-                        <button
-                          type="submit"
-                          className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium shrink-0 cursor-pointer"
-                        >
-                          Send Verification
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <form
-                      onSubmit={handleVerifyNewEmail}
-                      className="p-3.5 rounded-lg bg-amber-500/8 border border-amber-500/30 space-y-3"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-amber-200 font-medium">
-                          Confirm change to <span className="font-mono">{userAccount.pendingEmail}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => { setUserAccount(prev => ({...prev,pendingEmail:''})); setPreviewEmailChallenge(null); setEmailVerifyCode(''); }}
-                          className="text-[11px] font-mono text-zinc-400 hover:text-zinc-200 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                      <div className="flex gap-2">
-                        <input aria-label="Verification code"
-                          type="text"
-                          required
-                          maxLength={6}
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          value={emailVerifyCode}
-                          onChange={(e) => setEmailVerifyCode(e.target.value)}
-                          placeholder="6-digit verification code"
-                          className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
-                        />
-                        <button
-                          type="submit"
-                          className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium shrink-0 cursor-pointer"
-                        >
-                          Verify & Switch
-                        </button>
-                      </div>
-                      {previewEmailChallenge && <p className="text-xs text-zinc-400">Local preview code: <code data-testid="preview-email-code" className="font-mono text-zinc-200">{previewEmailChallenge.code}</code> (no email sent)</p>}
-                    </form>
-                  )}
-                </div>
-              </div>
-
-              {/* Active Sessions Card */}
-              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
-                <div className="p-4 border-b border-zinc-800/90 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    <div>
-                      <h3 className="text-sm font-semibold text-zinc-100">
-                        Active Login Sessions ({userAccount.activeSessions.length})
-                      </h3>
-                      <p className="text-xs text-zinc-400 mt-0.5">
-                        Devices and CLI sessions currently authenticated with your account
-                      </p>
-                    </div>
-                  </div>
-                </div>
-                <div className="divide-y divide-zinc-800/70 text-xs">
-                  {userAccount.activeSessions.map((sess) => (
-                    <div
-                      key={sess.id}
-                      className="p-4 flex flex-wrap items-center justify-between gap-3"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium text-zinc-100">{sess.device}</span>
-                          {sess.current && <StatusPill status="Active" />}
-                        </div>
-                        <p className="font-mono text-[11px] text-zinc-500 mt-0.5">
-                          IP: {sess.ip} • {sess.lastActive}
-                        </p>
-                      </div>
-                      {!sess.current && (
-                        <button
-                          type="button"
-                          onClick={() => handleRevokeSession(sess.id)}
-                          className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 cursor-pointer"
-                        >
-                          Revoke Session
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Danger Zone: Delete Account */}
-              <div className="p-5 rounded-xl bg-[#111113] border border-rose-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1 text-xs">
-                  <div className="flex items-center gap-2 text-rose-400">
-                    <ShieldAlert className="w-4 h-4" />
-                    <h3 className="text-sm font-semibold text-zinc-100">
-                      Danger Zone — Delete Personal Account
-                    </h3>
-                  </div>
-                  <p className="text-zinc-400 leading-relaxed max-w-2xl">
-                    Permanently delete your HookStride user account, revoke all active browser and CLI sessions, and remove access to owned workspaces. This action is irreversible.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeleteAccountConfirmText('');
-                    setShowDeleteAccountModal(true);
-                  }}
-                  className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-medium text-white cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Delete Account
-                </button>
-              </div>
+            <div className="space-y-4">
+              {accountError && !showDeleteAccountModal && <p role="alert" className="text-xs text-rose-300">{accountError}</p>}
+              <AccountSection authenticated hideMfa liveAccount={liveAccount} userAccount={userAccount}
+                accountBusy={accountBusy} profileNameInput={profileDraft ?? name} setProfileNameInput={setProfileDraft}
+                handleSaveProfileName={handleSaveProfileName} handleRevokeSession={handleRevokeSession}
+                setDeleteAccountConfirmText={setDeleteAccountConfirmText}
+                setShowDeleteAccountModal={() => {setAccountError(''); setShowDeleteAccountModal(true);}} />
             </div>
           )}
         </main>
@@ -5073,7 +4753,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       {/* ===================================================================== */}
       {/* MODAL: DELETE PERSONAL ACCOUNT CONFIRMATION                           */}
       {/* ===================================================================== */}
-      {showDeleteAccountModal && (
+      {activeNav === 'account' && showDeleteAccountModal && identity?.email && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleConfirmDeleteAccount}
@@ -5099,8 +4779,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </button>
             </div>
 
+            {accountError && <p role="alert" className="text-xs text-rose-300">{accountError}</p>}
             <div className="space-y-2.5 text-xs">
-              <p className="text-zinc-300 leading-relaxed">
+              <p className="text-zinc-300 leading-relaxed break-words">
                 You are about to permanently delete <strong className="text-zinc-100">{userAccount.fullName}</strong> (
                 <span className="font-mono text-zinc-200">{userAccount.email}</span>). All active sessions and personal access tokens will be revoked immediately.
               </p>
@@ -5132,7 +4813,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </button>
               <button
                 type="submit"
-                disabled={deleteAccountConfirmText.trim() !== userAccount.email}
+                disabled={accountBusy || deleteAccountConfirmText !== identity.email}
                 className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
               >
                 Permanently Delete Account

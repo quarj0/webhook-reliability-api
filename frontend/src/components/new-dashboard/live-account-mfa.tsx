@@ -21,6 +21,7 @@ export function LiveAccountMfa({ onSessionChanged, showBackupPasskeys = false }:
   const [version, setVersion] = useState(0);
   const [error, setError] = useState("");
   const [rotating, setRotating] = useState(false);
+  const [disabling, setDisabling] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
   const [enrollmentCodes, setEnrollmentCodes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -80,19 +81,21 @@ export function LiveAccountMfa({ onSessionChanged, showBackupPasskeys = false }:
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 py-2 border-b border-zinc-800/70">
         <span className="text-zinc-300">TOTP Authenticator App</span>
-        <span data-testid="totp-status" role="status" className={`px-2.5 py-1 rounded font-mono ${status.enabled ? "bg-emerald-500/15 text-emerald-300" : "bg-zinc-800 text-zinc-300"}`}>
-          {status.enabled ? "Enabled" : "Disabled"}
-        </span>
-      </div>
-      {!rotating && status.enabled && status.can_disable === true &&
-        <AuthenticatorSettings dashboard enabled={status.enabled} canDisable={status.can_disable === true}
-          onUpdated={() => {setNotice("Two-step verification is off."); refresh(); onSessionChanged?.();}} />}
-      {!status.enabled && status.can_enable === true && (
-        <button type="button" onClick={()=>{setNotice("");setEnrolling(true);}}
-          className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300">
-          Turn on two-step verification
+        <button type="button" data-testid="totp-status"
+          disabled={rotating || disabling || (status.enabled ? status.can_disable !== true : status.can_enable !== true)}
+          aria-label={status.enabled ? "Disable TOTP Authenticator App" : "Enable TOTP Authenticator App"}
+          onClick={() => {
+            setNotice("");
+            if (status.enabled) setDisabling(true);
+            else setEnrolling(true);
+          }}
+          className={`px-2.5 py-1 rounded font-mono enabled:cursor-pointer disabled:opacity-60 focus-visible:outline-indigo-300 ${status.enabled ? "bg-emerald-500/15 text-emerald-300" : "bg-zinc-800 text-zinc-300"}`}>
+          {status.enabled ? (status.can_disable ? "Disable" : "Enabled") : (status.can_enable ? "Enable" : "Disabled")}
         </button>
-      )}
+      </div>
+      {disabling && status.enabled && status.can_disable === true &&
+        <AuthenticatorSettings onCancel={() => setDisabling(false)}
+          onUpdated={() => {setDisabling(false); setNotice("Two-step verification is off."); refresh(); onSessionChanged?.();}} />}
       {enrolling && <DashboardMfaEnrollment onCancel={()=>setEnrolling(false)} onCompleted={nextCodes=>{
         setEnrolling(false);
         if (nextCodes.length) setEnrollmentCodes(nextCodes);
@@ -108,7 +111,7 @@ export function LiveAccountMfa({ onSessionChanged, showBackupPasskeys = false }:
         }} />}
       {!status.enabled && status.can_enable !== true &&
         <p className="text-zinc-400">Authenticator setup is unavailable on this server.</p>}
-      {status.enabled && status.can_rotate === true && !rotating && (
+      {status.enabled && status.can_rotate === true && !disabling && !rotating && (
         <button className={button} type="button" onClick={() => {setRotating(true); setNotice("");}}>Rotate recovery codes</button>
       )}
       {rotating && (

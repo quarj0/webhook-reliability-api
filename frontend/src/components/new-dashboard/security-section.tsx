@@ -5,7 +5,7 @@
 import { ApiKeysSection } from './api-keys-section';
 import { useEffect, useState } from 'react';
 import { parseDeliverySecurityPosture } from '@/lib/delivery-security-posture';
-import { LiveKeys, liveRequest } from './live-dashboard-api';
+import { LiveKeys, liveRequest, useLiveInventory } from './live-dashboard-api';
 import { LiveAccountMfa } from './live-account-mfa';
 
 export function SecuritySection({
@@ -64,7 +64,27 @@ export function SecuritySection({
   );
 }
 
-export function DeliverySecurityCard({ projectId, live, authenticated }: { projectId: string | null; live: boolean; authenticated: boolean }) {
+// Preview project IDs cannot be used for production reads. Select from the
+// authenticated inventory and keep the scope visible inside the policy card.
+export function ProjectHardening({testing}: {testing: boolean}) {
+  const inventory = useLiveInventory(!testing);
+  const [selected, setSelected] = useState("");
+  const projects = inventory.projects;
+  const project = projects.find(item => item.id === selected) ?? projects[0];
+  const scope = inventory.status === "loading" ? <p role="status">Loading production projects…</p>
+    : inventory.error ? <p role="alert">Projects unavailable. <button type="button" className="underline" onClick={inventory.refresh}>Retry</button></p>
+    : !project ? <p>No production projects available.</p>
+    : <label className="block space-y-1 text-zinc-400">Production project
+        <select aria-label="Production project" className="block w-full rounded-lg border border-zinc-800 bg-[#09090b] p-2 text-zinc-100"
+          value={project.id} onChange={event => setSelected(event.target.value)}>
+          {projects.map(item => <option key={item.id} value={item.id}>{item.accountName} / {item.name}</option>)}
+        </select>
+      </label>;
+  return <DeliverySecurityCard key={project?.id ?? "empty"} projectId={project?.id ?? null}
+    live={!testing} authenticated scopeControl={testing ? null : scope} />;
+}
+
+export function DeliverySecurityCard({ projectId, live, authenticated, scopeControl }: { projectId: string | null; live: boolean; authenticated: boolean; scopeControl?: React.ReactNode }) {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(Boolean(live && authenticated && projectId));
   useEffect(() => {
@@ -89,6 +109,7 @@ export function DeliverySecurityCard({ projectId, live, authenticated }: { proje
   return (
     <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs" data-testid="delivery-security-posture">
       <h3 className="text-sm font-semibold text-zinc-100">Delivery Network Hardening</h3>
+      {scopeControl}
       {['SSRF & Private-Network Blocklist', 'Sensitive Header & Secret Redaction'].map(label => (
         <div key={label} className="flex items-center justify-between gap-3 py-2 border-b border-zinc-800/70">
           <span className="text-zinc-300">{label}</span>
@@ -98,7 +119,7 @@ export function DeliverySecurityCard({ projectId, live, authenticated }: { proje
       {!live || !authenticated ? <p className="text-zinc-400">Testing does not make live receiver network requests.</p>
         : state?.runtime_verification === 'recent_worker_observation' ? <p className="text-zinc-400">Recent ordinary HTTP worker observation: {new Date(state.observed_at).toLocaleString()}. A worker that passed startup network isolation used the configured filtered proxy with redirects disabled. This is not a fleet-wide audit, diagnostic redaction verification, or mTLS readiness proof.</p>
         : state ? <p className="text-zinc-400">No recent delivery worker observation. Required platform policies still apply.</p>
-        : !loading ? <p className="text-zinc-400">Project security status could not be verified. No protection settings can be changed here.</p> : null}
+        : projectId && !loading ? <p className="text-zinc-400">Project security status could not be verified. No protection settings can be changed here.</p> : null}
     </div>
   );
 }

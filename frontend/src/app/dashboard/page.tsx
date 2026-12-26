@@ -12,7 +12,6 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage() {
-  // The original disconnected dashboard is restored, but private URLs still require sign-in.
-  await requireDashboardSession();
-  return <Dashboard initialEnvironment="Testing" />;
+  const profile = await requireDashboardSession();
+  return <Dashboard initialProfile={profile} initialEnvironment="Testing" />;
 }

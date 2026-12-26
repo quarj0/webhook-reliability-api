@@ -1,149 +1,51 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { accountSecurityRequest } from "./new-dashboard/account-security-request";
 import { type FormEvent, useState } from "react";
 
-export function AuthenticatorSettings({
-  enabled,
-  canDisable,
-  onUpdated,
-  dashboard = false,
-}: {
-  enabled: boolean;
-  canDisable: boolean;
-  onUpdated?: () => void;
-  dashboard?: boolean;
+export function AuthenticatorSettings({onCancel, onUpdated}: {
+  onCancel: () => void;
+  onUpdated: () => void;
 }) {
-  const router = useRouter();
-  const primary = dashboard
-    ? "rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300 disabled:opacity-50"
-    : "workspace-button";
-  const secondary = dashboard
-    ? "rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300 disabled:opacity-50"
-    : "workspace-button workspace-button-alt";
-  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [feedback, setFeedback] = useState("");
 
-  async function update(
-    action: "enable" | "disable",
-    event?: FormEvent<HTMLFormElement>,
-  ) {
-    event?.preventDefault();
+  async function disable(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (busy) return;
     setBusy(true);
     setFeedback("");
     try {
-      const response = await fetch("/api/auth/mfa/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          code: action === "disable" ? code.trim() : undefined,
-        }),
+      const result = await accountSecurityRequest<{success: boolean}>("/api/auth/mfa/settings", {
+        action: "disable", code: code.trim(),
       });
-      const result = (await response.json()) as {
-        success?: boolean;
-        detail?: string;
-      };
-      if (!response.ok || !result.success) {
-        setFeedback(
-          result.detail || "Could not update authenticator settings.",
-        );
-        return;
-      }
-      if (action === "enable") {
-        router.push("/mfa?settings=1");
-      } else {
-        setCode("");
-        setConfirming(false);
-        setFeedback("Two-step verification is off.");
-        if (onUpdated) onUpdated();
-        else router.refresh();
-      }
-    } catch {
-      setFeedback("The security service is temporarily unavailable.");
+      if (result.success !== true) throw new Error("Could not disable two-step verification.");
+      onUpdated();
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "The security service is unavailable.");
     } finally {
       setBusy(false);
+      setCode("");
     }
   }
 
   return (
-    <>
-      {!enabled ? (
-        <button
-          type="button"
-          className={primary}
-          disabled={busy}
-          onClick={() => void update("enable")}
-        >
-          {busy ? "Starting setup…" : "Turn on two-step verification"}
+    <form className="space-y-3" onSubmit={disable}>
+      <label className="block space-y-1 text-zinc-300">
+        <span>Current authenticator or recovery code</span>
+        <input type="password" required minLength={6} maxLength={32} autoComplete="one-time-code"
+          className="block w-full rounded-lg border border-zinc-700 bg-[#09090b] px-3 py-2 text-zinc-100"
+          disabled={busy} value={code} onChange={event => setCode(event.target.value)} />
+      </label>
+      <p className="text-zinc-400">Turning off your authenticator revokes recovery codes and signs out other sessions.</p>
+      {feedback && <p role="alert" className="text-rose-300">{feedback}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={busy} className="rounded-lg bg-rose-600 px-3 py-2 font-semibold text-white disabled:opacity-50">
+          {busy ? "Verifying…" : "Confirm turn off"}
         </button>
-      ) : (
-        canDisable &&
-        (confirming ? (
-          <form
-            className={dashboard ? "space-y-2" : "workspace-form-grid"}
-            onSubmit={(event) => void update("disable", event)}
-          >
-            <label className={dashboard ? "block space-y-1 text-zinc-300" : "workspace-field"}>
-              <span>Current authenticator or recovery code</span>
-              <input
-                className={dashboard ? "block w-full rounded-lg border border-zinc-700 bg-[#09090b] px-3 py-2 text-zinc-100" : undefined}
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                required
-                minLength={6}
-                maxLength={32}
-                autoComplete="one-time-code"
-                disabled={busy}
-              />
-            </label>
-            <p className={dashboard ? "text-zinc-400" : "workspace-muted workspace-full"}>
-              Turning off your authenticator revokes recovery codes and signs
-              out other sessions.
-            </p>
-            <div className={dashboard ? "flex flex-wrap gap-2" : "workspace-actions workspace-full"}>
-              <button
-                type="submit"
-                disabled={busy}
-                className={primary}
-              >
-                {busy ? "Verifying…" : "Confirm turn off"}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                className={secondary}
-                onClick={() => {
-                  setConfirming(false);
-                  setCode("");
-                  setFeedback("");
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        ) : (
-          <button
-            type="button"
-            className={secondary}
-            onClick={() => {
-              setConfirming(true);
-              setFeedback("");
-            }}
-          >
-            Turn off two-step verification
-          </button>
-        ))
-      )}
-      {feedback && (
-        <p role="status" className={dashboard ? "text-zinc-300" : "workspace-note"}>
-          {feedback}
-        </p>
-      )}
-    </>
+        <button type="button" disabled={busy} className="rounded-lg border border-zinc-700 px-3 py-2 text-zinc-100" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
   );
 }

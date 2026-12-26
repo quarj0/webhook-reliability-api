@@ -119,6 +119,8 @@ for (const [name, viewport, mobile] of [
       legacyRequests.push(route.request().url());
       await route.abort();
     });
+    await page.route('**/api/dashboard/account?page=1', route => route.fulfill({json:accountFixture()}));
+    await page.route('**/api/dashboard/live', route => route.fulfill({json:{user:accountFixture().user,projects:[],memberships:[]}}));
     await page.route('**/api/account/authenticator', route => {
       expect(route.request().method()).toBe('GET');
       return route.fulfill({json:{enabled:false,can_enable:true}});
@@ -414,26 +416,60 @@ test('source and destination edits persist and deletions remove only linked rout
   await expect(page.getByRole('button',{name:'Edit source Stripe renamed'})).toHaveCount(0);
 });
 
-test('workspace and account profile changes persist independently in both environments', async ({page}) => {
-  await page.setViewportSize({width:1366,height:768});
+function accountFixture() {
+  const public_id = '70ab5928-40d4-4d30-8f20-9f75851fc912';
+  return {
+    user:{id:public_id,public_id,first_name:'Fixture',last_name:'User',email:'fixture@example.invalid',
+      date_joined:'2026-10-01T12:00:00Z',authentication_method:'google'},
+    capabilities:{profile:true,emailChange:false,deletion:true},
+    session_page:{sessions:[],next_page:null,has_more:false},
+  };
+}
+
+test('workspace stays separate while the signed-in profile and email follow the account', async ({page}) => {
+  const data = accountFixture();
+  data.capabilities.emailChange = true;
+  await page.route('**/api/dashboard/account**', route => {
+    if (route.request().method() === 'PATCH') {
+      expect(route.request().postDataJSON()).toEqual({full_name:'Testing profile'});
+      data.user.first_name = 'Testing';
+      data.user.last_name = 'profile';
+    }
+    return route.fulfill({json:data});
+  });
+  const challenge = 'a'.repeat(64);
+  const email = 'testing-profile@example.invalid';
+  await page.route('**/api/account/email-change', route => {
+    if (route.request().method() === 'GET') return route.fulfill({json:{pending:null}});
+    expect(route.request().postDataJSON()).toEqual({email});
+    return route.fulfill({json:{pending_email:email,challenge,expires_at:new Date(Date.now()+300000).toISOString()}});
+  });
+  await page.route('**/api/account/email-change/confirm', route => {
+    const body = route.request().postDataJSON();
+    expect(body.challenge).toBe(challenge);
+    if (body.code !== '123456') return route.fulfill({status:400,json:{detail:'Invalid code.'}});
+    data.user.email = email;
+    return route.fulfill({json:{email}});
+  });
   await page.goto('/dashboard');
   await navigate(page,'Workspace & Team');
   await page.getByLabel('Workspace Name',{exact:true}).fill('Testing organization');
   await page.getByRole('button',{name:'Save',exact:true}).click();
   await navigate(page,'Account Settings');
+  await expect(page.getByText('Google OAuth',{exact:true})).toBeVisible();
   await page.getByLabel('Full Name',{exact:true}).fill('Testing profile');
   await page.getByRole('button',{name:'Save',exact:true}).click();
-  await page.getByPlaceholder('new-address@yourdomain.com').fill('testing-profile@example.invalid');
+  await expect(page.locator('aside')).toContainText('Testing profile');
+  await page.getByLabel('New Email Address').fill(email);
   await page.getByRole('button',{name:'Send Verification',exact:true}).click();
-  const code=(await page.getByTestId('preview-email-code').textContent())!;
-  await page.getByLabel('Verification code',{exact:true}).fill(code==='000000'?'111111':'000000');
-  await page.getByRole('button',{name:'Verify & Switch',exact:true}).click();
-  await expect(page.getByTestId('preview-email-code')).toBeVisible();
-  await page.getByLabel('Verification code',{exact:true}).fill(code);
-  await page.getByRole('button',{name:'Verify & Switch',exact:true}).click();
-  await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
+  for (const code of ['000000','123456']) {
+    await page.getByLabel('Verification code',{exact:true}).fill(code);
+    await page.getByRole('button',{name:'Verify & Switch',exact:true}).click();
+    if (code === '000000') await expect(page.getByText('Invalid code.')).toBeVisible();
+  }
+  await expect(page.locator('aside')).toContainText(email);
   await page.getByRole('button',{name:'Production',exact:true}).click();
-  await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Preview account');
+  await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
   await navigate(page,'Workspace & Team');
   await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Workspace');
   await page.getByRole('button',{name:'Testing',exact:true}).click();
@@ -441,7 +477,8 @@ test('workspace and account profile changes persist independently in both enviro
   await page.reload();
   await navigate(page,'Account Settings');
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
-  await expect(page.getByText('testing-profile@example.invalid',{exact:true}).first()).toBeVisible();
+  await expect(page.locator('aside')).toContainText(email);
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(email);
 });
 
 test('quota usage is shared across projects but not environments', async ({page}) => {
@@ -466,13 +503,15 @@ for (const [name, viewport, mobile] of [
   ['mobile', {width:390,height:844}, true],
   ['compact mobile', {width:320,height:740}, true],
 ] as const) {
-  test('production '+name+' '+colorScheme+': all screens render with only the account MFA status request', async ({page}) => {
+  test('production '+name+' '+colorScheme+': all screens render with scoped account and security requests', async ({page}) => {
     await page.setViewportSize(viewport);
     await page.emulateMedia({ colorScheme });
     const errors:string[]=[];
     const requests:string[]=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/api/**',async route=>{requests.push(route.request().url());await route.abort();});
+    await page.route('**/api/dashboard/account?page=1', route => route.fulfill({json:accountFixture()}));
+    await page.route('**/api/dashboard/live', route => route.fulfill({json:{user:accountFixture().user,projects:[],memberships:[]}}));
     await page.route('**/api/account/authenticator', route => {
       expect(route.request().method()).toBe('GET');
       return route.fulfill({json:{enabled:false,can_enable:true}});
@@ -620,32 +659,44 @@ test('project resource counts reflect the actual environment inventory', async (
   await expect(project).toContainText('2 dest');
 });
 
-test('preview email verification rejects the uneven random tail', async ({page}) => {
-  // A 32-bit draw above the last complete six-digit bucket must be retried.
-  // Keep all other randomness on its normal browser implementation.
-  await page.addInitScript(() => {
-    const original = crypto.getRandomValues.bind(crypto);
-    let draws = 0;
-    Object.defineProperty(crypto, 'getRandomValues', {
-      configurable: true,
-      value: (buffer: ArrayBufferView) => {
-        if (buffer instanceof Uint32Array && buffer.length === 1) {
-          buffer[0] = draws++ === 0 ? 0xffffffff : Math.floor(2 ** 32 / 900000) * 899999;
-          return buffer;
-        }
-        return original(buffer);
-      },
-    });
+test('session revocation excludes this browser and deletion requires exact email and acceptance',async({page})=>{
+  const current = {id:'11111111-1111-4111-8111-111111111111',device:'This browser',current:true,ip:null,last_active:null};
+  const other = {...current,id:'22222222-2222-4222-8222-222222222222',device:'Second browser',current:false};
+  let revoked = false;
+  await page.route('**/api/dashboard/account**', route=>{
+    if (route.request().method()==='POST') {
+      expect(route.request().postDataJSON()).toEqual({session_id:other.id});
+      revoked=true;
+      return route.fulfill({status:204});
+    }
+    const pageTwo = route.request().url().endsWith('page=2');
+    return route.fulfill({json:{...accountFixture(),session_page:{
+      sessions:pageTwo?[other]:[current],has_more:!revoked&&!pageTwo,next_page:revoked||pageTwo?null:2,
+    }}});
   });
-  await page.setViewportSize({width:1366,height:768});
+  let attempts=0;
+  await page.route('**/api/account/deletion',route=>{
+    expect(route.request().method()).toBe('DELETE');
+    expect(route.request().postDataJSON()).toEqual({confirmation_email:'fixture@example.invalid'});
+    return ++attempts===1 ? route.fulfill({status:403,json:{detail:'Sign in again.'}}) : route.fulfill({status:202});
+  });
   await page.goto('/dashboard');
   await navigate(page,'Account Settings');
-  await page.getByPlaceholder('new-address@yourdomain.com').fill('random-tail@example.invalid');
-  await page.getByRole('button',{name:'Send Verification',exact:true}).click();
-  await expect(page.getByTestId('preview-email-code')).toHaveText('999999');
-  await page.getByLabel('Verification code',{exact:true}).fill('999999');
-  await page.getByRole('button',{name:'Verify & Switch',exact:true}).click();
-  await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
+  await page.getByRole('button',{name:'Load more'}).click();
+  await expect(page.getByText('Second browser')).toBeVisible();
+  await page.getByRole('button',{name:'Revoke Session'}).click();
+  await expect(page.getByText('Active Login Sessions (1)')).toBeVisible();
+  await expect(page.getByText('Second browser')).toHaveCount(0);
+  await page.getByRole('button',{name:'Delete Account',exact:true}).click();
+  const confirm = page.getByLabel('Confirm account deletion');
+  await confirm.fill('fixture@example.invalid ');
+  const submit = page.getByRole('button',{name:'Permanently Delete Account'});
+  await expect(submit).toBeDisabled();
+  await confirm.fill('fixture@example.invalid');
+  await submit.click();
+  await expect(page.getByText('Sign in again.')).toBeVisible();
+  await submit.click();
+  await expect(page).toHaveURL(/account\/deletion\/complete/);
 });
 
 test('open dashboard and event inspector react to system theme changes in place', async ({page}) => {
@@ -694,7 +745,7 @@ for (const mobile of [false, true]) test((mobile ? 'mobile ' : 'desktop ') + 'Se
   await page.goto('/dashboard');
   await navigate(page,'API Keys & Security',mobile);
   const url = page.url();
-  const launch = page.getByRole('button',{name:'Turn on two-step verification'});
+  const launch = page.getByRole('button',{name:'Enable TOTP Authenticator App'});
   await launch.click();
   const dialog = page.getByRole('dialog',{name:'Enable two-step verification'});
   await expect(dialog).toBeVisible();
@@ -744,4 +795,37 @@ test('Security lists backup passkeys and requires confirmation to revoke one', a
   await form.getByRole('button',{name:'Confirm revoke'}).click();
   await expect(page.getByText('No backup passkeys registered.')).toBeVisible();
   await expect(card).toHaveCount(0);
+});
+
+test('Disable TOTP requires a current factor and stays in Security',async({page})=>{
+  let enabled=true;
+  await page.route('**/api/account/authenticator',route=>route.fulfill({json:{enabled,can_disable:enabled,can_enable:!enabled}}));
+  await page.route('**/api/account/authenticator/backup-passkeys',route=>route.fulfill({json:{available:false}}));
+  await page.route('**/api/auth/mfa/settings',route=>{
+    expect(route.request().postDataJSON()).toEqual({action:'disable',code:'123456'});
+    enabled=false;
+    return route.fulfill({json:{success:true}});
+  });
+  await page.goto('/dashboard');
+  await navigate(page,'API Keys & Security');
+  await page.getByRole('button',{name:'Disable TOTP Authenticator App'}).click();
+  await page.getByLabel('Current authenticator or recovery code').fill('123456');
+  await page.getByRole('button',{name:'Confirm turn off'}).click();
+  await expect(page.getByRole('button',{name:'Enable TOTP Authenticator App'})).toBeVisible();
+  await expect(page).toHaveURL(/dashboard$/);
+});
+
+test('hardening always identifies the production project and rejects mismatched evidence',async({page})=>{
+  const projects = ['First','Second'].map((name,i)=>({name,id:String(i+1),account_name:'Workspace'}));
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:accountFixture().user,memberships:[],projects}}));
+  await page.route('**/api/dashboard/live?section=security-posture**',route=>route.fulfill({json:{
+    project_id:'1',environment:'production',policy_version:1,public_destination_policy:'required',
+    diagnostic_redaction_policy:'required',runtime_verification:'not_attested',observed_at:null,
+  }}));
+  await page.goto('/dashboard');
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await navigate(page,'API Keys & Security');
+  await expect(page.getByText('Required policy')).toHaveCount(2);
+  await page.getByLabel('Production project',{exact:true}).selectOption('2');
+  await expect(page.getByText('Unavailable',{exact:true})).toHaveCount(2);
 });
