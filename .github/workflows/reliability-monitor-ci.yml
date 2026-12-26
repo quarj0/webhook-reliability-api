@@ -6,6 +6,7 @@ on:
     paths:
       - 'ops/reliability/cloudflare/**'
       - 'ops/operator/**'
+      - 'apps/operator_dashboard/legacy_delivery.py'
       - '.github/workflows/reliability-monitor-ci.yml'
 
 permissions:
