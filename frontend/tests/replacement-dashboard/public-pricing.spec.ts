@@ -135,11 +135,9 @@ test("every tier separates source connections from custom route allowances", asy
   const cards = page.locator("[data-pricing-tier]");
   await expect(cards).toHaveCount(4);
   for (const card of await cards.all()) {
-    await expect(card.getByText(/No source plan cap/)).toBeVisible();
+    await expect(card.getByText("Unlimited incoming sources", {exact:true})).toBeVisible();
+    await expect(card.getByText(/\b(?:2|5|15) active sources\b|\b(?:5|25|100) custom routes\b|Configurable sources & routes/)).toHaveCount(0);
   }
-  await expect(cards.nth(0)).toContainText("5 custom routes");
-  await expect(cards.nth(1)).toContainText("25 custom routes");
-  await expect(cards.nth(2)).toContainText("100 custom routes");
   await page.goto("/billing-policy");
   await expect(page.getByText(/Incoming source connections carry no commercial count cap/)).toBeVisible();
   await expect(page.getByText(/accepted traffic, payload, verification and abuse controls remain in effect/)).toBeVisible();
