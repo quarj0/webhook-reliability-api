@@ -86,12 +86,22 @@ export function SourcesSection({
   const awaitingSources = live && !liveResources.sourcesConfirmed;
   const loadingSources = awaitingSources && !liveResources.missingPrimary;
   const filtered = sourceQuery.trim() || sourceProviderFilter !== "All" || sourceStatusFilter !== "All";
-  const emptyState = loadingSources
-    ? <span role="status" className="inline-flex items-center gap-2 text-zinc-400">
-        <span aria-hidden="true" className="size-3 rounded-full border-2 border-zinc-700 border-t-indigo-400 motion-safe:animate-spin"/>
-        Loading sources…
-      </span>
-    : awaitingSources ? "Sources unavailable."
+  const emptyState = loadingSources ? (
+    <div role="status" aria-label="Loading sources" className={sourceViewMode === 'grid' ? 'grid md:grid-cols-2 gap-4' : 'space-y-5'}>
+      {[0, 1].map(row => sourceViewMode === 'grid' ? (
+        <div key={row} aria-hidden="true" className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-4">
+          <div className="hs-source-shimmer h-4 w-2/5 rounded" />
+          <div className="hs-source-shimmer h-3 w-5/6 rounded" />
+          <div className="hs-source-shimmer h-3 w-1/3 rounded" />
+        </div>
+      ) : (
+        <div key={row} aria-hidden="true" className="grid grid-cols-[2fr_3fr_1.5fr_1fr_1fr_1fr] gap-6 items-center">
+          {['w-4/5','w-full','w-3/4','w-1/2','w-4/5','w-full'].map((width,index) =>
+            <div key={index} className={'hs-source-shimmer h-3 rounded ' + width} />)}
+        </div>
+      ))}
+    </div>
+  ) : awaitingSources ? "Sources unavailable."
     : filtered ? "No sources match your filters." : "No inbound sources registered in this environment yet.";
   const availableManaged = live && !liveResources?.loading ? liveResources?.nativeSetupProviders ?? [] : [];
   const customSetupAvailable = live && !liveResources?.loading && liveResources?.customSetupAvailable === true;
@@ -227,7 +237,7 @@ export function SourcesSection({
               </div>
             </div>
 
-            {sourceViewMode === 'grid' && !paginatedSources.length ? (
+            {sourceViewMode === 'grid' && loadingSources ? emptyState : sourceViewMode === 'grid' && !paginatedSources.length ? (
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 py-10 text-center text-xs text-zinc-500">{emptyState}</div>
             ) : sourceViewMode === 'table' ? (
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
