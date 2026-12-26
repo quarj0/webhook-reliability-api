@@ -22,6 +22,7 @@ const (
 )
 
 type deliveryWorker struct {
+	dispatchLeaseCheck func(context.Context, destinationScope, deliveryJob) (bool, error)
 	// Test fixtures may install trust for their synthetic receiver; production uses nil.
 	mtlsClientFactory       func(destinationScope, string, *url.URL, []byte, []byte, time.Time, func(context.Context) error) (*destinationMTLSClient, error)
 	mtlsProxy               *url.URL
@@ -102,6 +103,20 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 			"due_wait_ms", job.dueWaitMS, "event_age_ms", job.eventAgeMS)
 	}
 
+	// A fresh claim already leaves sufficient budget. Only a delayed
+	// claimant needs the renewal round trip before destination guards.
+	// The later pre-dispatch check always uses authoritative database time.
+	if time.Since(started) >= deliveryLease-deliveryPrepareReserve {
+		leaseCtx, cancelLease := context.WithTimeout(context.WithoutCancel(ctx), deliveryDBTimeout)
+		owned, err := w.store.prepareDeliveryLease(
+			leaseCtx, destinationScope{w.target.scope.project, job.destination}, *job,
+		)
+		cancelLease()
+		if err != nil || !owned {
+			return true, err
+		}
+	}
+
 	// Finish an in-flight attempt during graceful shutdown within fixed limits.
 	requestCtx, cancelRequest := context.WithTimeout(context.WithoutCancel(ctx), deliveryHTTPTimeout)
 	var result deliveryResult
@@ -139,6 +154,11 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	result.commissionedReplay = w.commissionedReplay
 	result.commissioned = w.commissioned
 	cancelRequest()
+	if errors.Is(err, errDeliveryLeaseLost) {
+		// Nothing reached the receiver. Keep the durable job for the current
+		// owner or normal expiry/reclaim; do not debit an attempt.
+		return true, nil
+	}
 	if err != nil {
 		slog.Error("delivery request preparation failed", "event_id", job.id)
 		return true, err
@@ -225,6 +245,22 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 	}
 	if err != nil {
 		return result, err
+	}
+
+	check := w.dispatchLeaseCheck
+	if check == nil {
+		check = func(ctx context.Context, scope destinationScope, job deliveryJob) (bool, error) {
+			return w.store.verifyDeliveryDispatchLease(ctx, scope, job, w.commissioned)
+		}
+	}
+	leaseCtx, cancelLease := context.WithTimeout(ctx, deliveryDBTimeout)
+	current, err := check(leaseCtx, target.scope, job)
+	cancelLease()
+	if err != nil {
+		return result, err
+	}
+	if !current {
+		return result, errDeliveryLeaseLost
 	}
 
 	sentAt := time.Now()
