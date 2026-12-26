@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { FLEX_PACKS, PAYLOAD_CREDIT_BANDS, estimateTeamMonthlyUsd, estimateCustomMonthlyUsd } from "../../src/lib/billing-catalog";
-import { confirmsHumanHandoff, explicitHumanRequest, extractHandoffContext, handoffHref, handoffTopic, HUMAN_HANDOFF_MESSAGE } from "../../src/lib/support-handoff";
+import { confirmsHumanHandoff, declinesOrDescribesHandoff, explicitHumanRequest, extractHandoffContext, handoffHref, handoffTopic, HUMAN_HANDOFF_MESSAGE } from "../../src/lib/support-handoff";
 
 if (process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE) {
   test.use({ launchOptions: { executablePath: process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE } });
@@ -22,6 +22,9 @@ test("support handoff validates only supplied, safe metadata", () => {
   expect(handoffTopic("I don't want to talk to a human")).toBeNull();
   expect(explicitHumanRequest("I don't need a human")).toBe(false);
   expect(explicitHumanRequest("I need someone to ask")).toBe(true);
+  expect(explicitHumanRequest("I need someone to ask about billing.")).toBe(true);
+  expect(handoffTopic("I need someone to ask about billing.")).toBe("billing");
+  expect(declinesOrDescribesHandoff("How do I use ‘talk to a person’? I don’t want to open a ticket.")).toBe(true);
   expect(explicitHumanRequest("I need to speak with a human about billing")).toBe(true);
   expect(explicitHumanRequest("How do I use “talk to a person”?")).toBe(false);
   expect(explicitHumanRequest("Talk to a person? I am just asking how it works")).toBe(false);
@@ -223,17 +226,21 @@ test("enterprise question followed by a guest human request verifies instead of 
     await expect(question).toBeEnabled();
     await expect(dialog.getByText(/\$57.50/).last()).toBeVisible();
   }
-  await question.fill("I need someone to ask");
+  await question.fill("I need someone to ask about billing.");
   await dialog.getByRole("button", { name: "Send question" }).click();
   await expect(dialog.getByRole("link", { name: /sign in to verify/i })).toBeVisible();
   await expect(dialog.getByText(/queued for a member/)).toHaveCount(0);
   const attempt = requests[2];
   expect(attempt).toMatchObject({ message: HUMAN_HANDOFF_MESSAGE,
-    conversation: "fixture-enterprise", handoff_request_id: expect.any(String) });
+    conversation: "fixture-enterprise", handoff_topic: "billing", handoff_request_id: expect.any(String) });
   await question.fill("Submit the request now");
   await dialog.getByRole("button", { name: "Send question" }).click();
   await expect.poll(() => requests.length).toBe(4);
-  expect(requests[3]).toEqual(attempt);
+  expect(requests[3]).not.toHaveProperty("handoff_request_id");
+  await question.fill("I need someone to ask about billing.");
+  await dialog.getByRole("button", { name: "Send question" }).click();
+  await expect.poll(() => requests.length).toBe(5);
+  expect(requests[4]).toEqual(attempt);
 });
 
 test("contextual support offer becomes a single explicit request, not another AI turn", async ({ page }) => {
@@ -378,4 +385,86 @@ test("definitive guest rejection cannot poison handoff after sign-in", async ({ 
   await expect(dialog.getByText("Waiting for a support agent.")).toBeVisible();
   expect(attempts).toHaveLength(2);
   expect(attempts[1].handoff_request_id).not.toBe(attempts[0].handoff_request_id);
+});
+
+test("negative quoted how-to invalidates prior offer and ignores stale server action", async ({ page }) => {
+  const requests: Record<string, unknown>[] = [];
+  const decline = "How do I use ‘talk to a person’? I don’t want to open a ticket.";
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (url.pathname === "/api/support/ai" && route.request().method() === "POST") {
+      const data = route.request().postDataJSON() as Record<string, unknown>;
+      requests.push(data);
+      if (data.handoff_request_id) return route.fulfill({ status: 401, json: {} });
+      const frames = [
+        ["start", {conversation: "fixture-decline", references: []}],
+        ...(data.message === "This isn't helping." || data.message === decline ? [["action", {kind: "ticket"}]] : []),
+        ["delta", {text: "Fixture response."}], ["done", {id: "answer-" + requests.length}],
+      ];
+      return route.fulfill({ contentType: "text/event-stream", body: frames.map(([name, data]) =>
+        "event: " + name + "\n" + "data: " + JSON.stringify(data) + "\n\n").join("") });
+    }
+    if (url.pathname.startsWith("/api/support")) return route.fulfill({ status: 401, json: {} });
+    return route.continue();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  const question = dialog.getByLabel("Your support question");
+  await question.fill("This isn't helping.");
+  await dialog.getByRole("button", { name: "Send question" }).click();
+  await expect(dialog.getByRole("button", { name: "Request a person" })).toBeVisible();
+  for (const message of [decline, "Submit the request now"]) {
+    await question.fill(message);
+    await dialog.getByRole("button", { name: "Send question" }).click();
+    await expect(question).toBeEnabled();
+    await expect(dialog.getByRole("button", { name: "Request a person" })).toHaveCount(0);
+    await expect(dialog.getByRole("link", { name: /sign in to verify/i })).toHaveCount(0);
+  }
+  expect(requests).toHaveLength(3);
+  expect(requests.every(data => !data.handoff_request_id)).toBe(true);
+});
+
+test("expired conversation cap offers a real fresh chat even if guest history is empty", async ({ page }) => {
+  const requests: Record<string, unknown>[] = [];
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (url.pathname === "/api/support/ai" && route.request().method() === "POST") {
+      const data = route.request().postDataJSON() as Record<string, unknown>;
+      requests.push(data);
+      if (data.conversation) return route.fulfill({ status: 429, json: {detail: "Start a new support conversation."} });
+      const frames = [["start", {conversation: "fixture-" + requests.length, references: []}],
+        ["delta", {text: "Fresh conversation reply."}], ["done", {id: "reply-" + requests.length}]];
+      return route.fulfill({ contentType: "text/event-stream", body: frames.map(([name, data]) =>
+        "event: " + name + "\n" + "data: " + JSON.stringify(data) + "\n\n").join("") });
+    }
+    if (url.pathname === "/api/support/ai" && url.searchParams.has("history"))
+      return route.fulfill({ status: 200, json: {conversations: []} });
+    if (url.pathname.startsWith("/api/support")) return route.fulfill({ status: 404, json: {} });
+    return route.continue();
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  const question = dialog.getByLabel("Your support question");
+  for (const message of ["How much is Flex?", "What about Team?"]) {
+    await question.fill(message);
+    await dialog.getByRole("button", { name: "Send question" }).click();
+    await expect(question).toBeEnabled();
+  }
+  await expect(dialog.getByLabel("Conversation limit")).toBeVisible();
+  await dialog.getByRole("button", {name:"Start a new conversation", exact:true}).click();
+  await expect(dialog.getByLabel("Conversation limit")).toHaveCount(0);
+  await question.fill("What about Custom?");
+  await dialog.getByRole("button", { name: "Send question" }).click();
+  await expect(dialog.getByText("Fresh conversation reply.")).toBeVisible();
+  expect(requests[1]).toMatchObject({conversation:"fixture-1"});
+  expect(requests[2]).not.toHaveProperty("conversation");
+  await dialog.getByRole("button", {name:"Conversation history"}).click();
+  await expect(dialog.getByText("No previous conversations for this project.")).toBeVisible();
+  await dialog.getByRole("button", {name:"Start a new conversation", exact:true}).click();
+  await expect(question).toBeVisible();
 });
