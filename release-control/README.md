@@ -551,7 +551,7 @@ assumption that this optional feature is available.
 
 The inert private workflow installation template is
 release-control/templates/private-bridge-observer.yml. It pins exact public
-tools revision 8eaf6491ca92c803454da68494d2bd6a7f56eba6, uses only
+tools revision cc05c7ad13460f947ef8c2f36cb8de9e20862634, uses only
 contents:read/packages:read native token and GitHub-hosted ubuntu-24.04,
 manual owner-only exact reviewed private main/control/source refs, bounded
 10-minute timeout. Installing it changes private-control main SHA; review

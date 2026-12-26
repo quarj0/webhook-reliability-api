@@ -118,7 +118,7 @@ def test_inert_private_workflow_template():
     assert job["permissions"] == expected and job["runs-on"] == "ubuntu-24.04"
     assert job["timeout-minutes"] == 10
     assert "workflow_dispatch" in raw
-    assert "TOOLS_SHA: 8eaf6491ca92c803454da68494d2bd6a7f56eba6" in raw
+    assert "TOOLS_SHA: cc05c7ad13460f947ef8c2f36cb8de9e20862634" in raw
     assert (
         "docker push" not in raw and "id-token: write" not in raw and "packages: write" not in raw
     )
