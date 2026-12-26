@@ -468,3 +468,32 @@ test("expired conversation cap offers a real fresh chat even if guest history is
   await dialog.getByRole("button", {name:"Start a new conversation", exact:true}).click();
   await expect(question).toBeVisible();
 });
+
+test("credential rejection gives safe actionable guidance without echoing the input", async ({ page }) => {
+  const credential = "whsec_" + "f".repeat(32);
+  const requests: Record<string, unknown>[] = [];
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (url.pathname === "/api/support/ai" && route.request().method() === "POST") {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ status: 400, json: {
+        message: ["Please remove credentials, verification codes and other secrets."],
+      } });
+    }
+    if (url.pathname.startsWith("/api/support")) return route.fulfill({ status: 404, json: {} });
+    return route.continue();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  const question = dialog.getByLabel("Your support question");
+  await question.fill("Is this signing secret safe? " + credential);
+  await dialog.getByRole("button", { name: "Send question" }).click();
+  await expect(dialog.getByText("[Message omitted for credential safety]", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/If you pasted a real credential, rotate or revoke it/)).toBeVisible();
+  await expect(dialog.getByText(credential)).toHaveCount(0);
+  await expect(question).toHaveValue("");
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).not.toHaveProperty("handoff_request_id");
+});

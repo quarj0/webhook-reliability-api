@@ -828,6 +828,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
       if (!response.ok || !response.body) {
         const problem = (await response.json().catch(() => ({}))) as {
           detail?: string;
+          message?: unknown;
           human_ticket_id?: string;
         };
         if (response.status === 409 &&
@@ -841,6 +842,16 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
             toast.error("Your message hasn’t been sent. Open your support inbox once it’s available.");
           }
           return;
+        }
+        if (response.status === 400 && (
+          problem.detail === "Please remove credentials, verification codes and other secrets." ||
+          (Array.isArray(problem.message) &&
+            problem.message.includes("Please remove credentials, verification codes and other secrets.")))) {
+          // The backend rejected before storing or sending this message to the AI.
+          // Remove its optimistic bubble instead of displaying a pasted secret.
+          setMessages(previous => previous.map(item => item.id === "user-" + id
+            ? { ...item, content: "[Message omitted for credential safety]" } : item));
+          throw new Error("For your security, please remove API keys, signing secrets, passwords or verification codes and try again. If you pasted a real credential, rotate or revoke it through the appropriate account controls.");
         }
         if (response.status === 429 && problem.detail === "Start a new support conversation.") {
           setConversationLimit(true);
