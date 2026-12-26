@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { PlanUpgradeNotice, usePlanRestriction, usePlanRestrictionResolver } from './plan-upgrade';
+import { DestinationHealth } from "./destination-health";
 import { DestinationMTLS } from './destination-mtls';
 import { SignedDestinationTest } from './signed-destination-test';
 import { PollingDestinationCard } from './polling-destination-card';
@@ -330,6 +331,10 @@ export function DestinationsSection({
                             </div>
                           </div>
 
+                          {live && activeProjectId && ep.transport === "http" && !recoveryMetricsLocked && (
+                            <DestinationHealth key={activeProjectId + ":" + ep.id + ":" + ep.status}
+                              project={activeProjectId} destination={ep.id} />
+                          )}
                           <PlanUpgradeNotice feature="advanced_recovery" showBillingLink={!automaticReplayLocked && !scheduledReplayLocked} />
 
                           {/* Replace a confirmed plan-locked control with its upgrade path. */}
