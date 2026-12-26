@@ -1,15 +1,18 @@
 """Isolated Custom commercial authority; provider and runtime evidence are simulated."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
+from threading import Barrier
 from unittest import skipUnless
 from unittest.mock import patch
 
-from django.db import IntegrityError, connection, transaction
-from django.test import TestCase
+from django.db import IntegrityError, close_old_connections, connection, transaction
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
+from rest_framework.test import APIClient
 
-from apps.billing.custom_periods import active_custom_period
+from apps.billing.custom_periods import active_custom_period, legacy_event_purchase_allowed
 from apps.billing.models import CustomCheckoutPolicy, CustomCheckoutQuote, CustomWorkspacePeriod
 from apps.billing.pricing_preview_api import pricing_catalog_revision
 from apps.billing.refunds import reconcile_paystack_refund
@@ -169,6 +172,7 @@ class CustomCheckoutAuthorityTests(TestCase):
         self.assertEqual(period.payload_policy, "payload-64kib-v1")
         self.assertEqual(period.record_id, charge.pk)
         self.assertEqual(CustomWorkspacePeriod.objects.count(), 1)
+        self.assertFalse(legacy_event_purchase_allowed(self.project.account_id))
         read = self.client.get(self.prefix + "custom/period/", secure=True)
         self.assertEqual(read.status_code, 200, read.data)
         self.assertEqual(read.data["credit_units"], 3_000_000)
@@ -258,6 +262,7 @@ class CustomCheckoutAuthorityTests(TestCase):
         self.assertIsNotNone(period.revoked_at)
         self.assertEqual(charge.status, BillingRecord.Status.REFUNDED)
         self.assertIsNone(active_custom_period(self.project.account_id))
+        self.assertFalse(legacy_event_purchase_allowed(self.project.account_id))
         refund = BillingRefund.objects.get()
         self.assertTrue(refund.requires_review)
         self.assertFalse(refund.entitlement_adjusted)
@@ -281,3 +286,66 @@ class CustomCheckoutAuthorityTests(TestCase):
         charge = BillingRecord.objects.get()
         self.assertEqual(charge.unissued_checkout_identity, "")
         self.assertFalse(CustomWorkspacePeriod.objects.exists())
+
+
+@skipUnless(connection.vendor == "postgresql", "requires PostgreSQL")
+@CONFIG
+class ConcurrentCustomAuthorityTests(TransactionTestCase):
+    def setUp(self):
+        CustomCheckoutAuthorityTests.setUp(self)
+
+    preview = CustomCheckoutAuthorityTests.preview
+    quote = CustomCheckoutAuthorityTests.quote
+    accepted = CustomCheckoutAuthorityTests.accepted
+    provider_verification = CustomCheckoutAuthorityTests.provider_verification
+
+    @patch(RUNTIME, return_value=True)
+    @patch(INITIALIZE, side_effect=initialize)
+    @patch(RATE)
+    def test_concurrent_custom_reservation_and_settlement_one_period(self, rate, provider, runtime):
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        quote = self.quote()
+        self.assertEqual(quote.status_code, 201, quote.data)
+        payload = self.accepted(quote.data)
+        credentials = self.client._credentials
+        barrier = Barrier(2)
+
+        def post():
+            close_old_connections()
+            try:
+                client = APIClient()
+                client.credentials(**credentials)
+                barrier.wait(timeout=5)
+                reply = client.post(
+                    self.prefix + "custom/payment-intent/",
+                    payload,
+                    HTTP_IDEMPOTENCY_KEY="parallel-custom",
+                    format="json",
+                    secure=True,
+                )
+                return reply.status_code, reply.data
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = [f.result(timeout=15) for f in (pool.submit(post), pool.submit(post))]
+        self.assertEqual(sorted(code for code, _ in replies), [200, 201], replies)
+        self.assertEqual(len({data["reference"] for _, data in replies}), 1)
+        provider.assert_called_once()
+        charge = BillingRecord.objects.get()
+        payment = self.provider_verification(charge)
+        barrier = Barrier(2)
+
+        def verify():
+            close_old_connections()
+            try:
+                barrier.wait(timeout=5)
+                return _reconcile_verified_payment(charge.external_id)
+            finally:
+                close_old_connections()
+
+        with patch(VERIFY, return_value=payment), ThreadPoolExecutor(max_workers=2) as pool:
+            replies = [f.result(timeout=15) for f in (pool.submit(verify), pool.submit(verify))]
+        self.assertEqual(sorted(replies), ["already", "succeeded"])
+        self.assertEqual(CustomWorkspacePeriod.objects.count(), 1)
+        self.assertEqual(active_custom_period(self.project.account_id).record_id, charge.pk)

@@ -471,6 +471,10 @@ def _reconcile_verified_payment(reference):
             return "mismatch"
 
         lock_workspace(record.subscription.project.account_id)
+        from apps.billing.custom_periods import legacy_event_purchase_allowed
+
+        if not legacy_event_purchase_allowed(record.subscription.project.account_id):
+            return "conflict"
         subscription = ProjectSubscription.objects.select_for_update().get(
             pk=record.subscription_id
         )

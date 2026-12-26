@@ -66,3 +66,18 @@ def active_custom_period(workspace_id, *, now=None):
     ):
         return None
     return row
+
+
+def legacy_event_purchase_allowed(workspace_id):
+    """A historical Custom reservation never becomes a legacy balance by inference."""
+    if not CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exists():
+        return True
+    if active_custom_period(workspace_id):
+        return False
+    # An expired or refunded period can still own funded delivery and source
+    # reservations. Only the independent runtime reconciliation can release it.
+    try:
+        from .custom_runtime import legacy_purchase_allowed
+    except ImportError:
+        return False
+    return legacy_purchase_allowed(workspace_id) is True

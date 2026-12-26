@@ -86,6 +86,7 @@ jobs:
               "test_database_guards_preserve_approved_policy_and_quote",
               "test_processed_refund_revokes_only_paid_period_once",
               "test_owner_session_revoked_during_provider_init_never_discloses_link",
+              "test_concurrent_custom_reservation_and_settlement_one_period",
               "test_same_key_parallel_initialization_and_parallel_settlement_are_exact_once",
               "test_workspace_lock_wait_revoked_or_expired_before_reservation_does_not_initialize",
               "test_offer_and_consent_evidence_are_immutable_and_reservation_is_unique",

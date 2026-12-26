@@ -67,15 +67,12 @@ def checkout_runtime_ready(project, policy, selection):
     return runtime_ready(project, policy, selection) is True
 
 
-def current_policy(now):
-    policy = (
-        CustomCheckoutPolicy.objects.filter(
-            approved_at__lte=now,
-            effective_from__lte=now,
-        )
-        .order_by("-revision")
-        .first()
-    )
+def current_policy(now, *, lock=False):
+    rows = CustomCheckoutPolicy.objects.filter(
+        approved_at__lte=now,
+        effective_from__lte=now,
+    ).order_by("-revision")
+    policy = (rows.select_for_update() if lock else rows).first()
     if (
         policy is None
         or policy.revoked_at is not None
@@ -182,7 +179,7 @@ def eligible_workspace(project, now):
             ProjectSubscription.Provider.MANUAL,
         )
         or active_custom_period(workspace_id, now=now)
-        or active_paid_subscriptions(workspace_id, now=now).exists()
+        or active_paid_subscriptions(workspace_id, now=now).filter(plan_code="team").exists()
         or WorkspaceGoAllocation.objects.filter(
             workspace_id=workspace_id,
             consumed__isnull=True,
@@ -303,10 +300,12 @@ def settle_custom_payment(record, payment):
     now = timezone.now()
     record.refresh_from_db()
     quote = anchor(record)
+    if quote is None:
+        return "conflict"
+    policy = CustomCheckoutPolicy.objects.select_for_update().get(pk=quote.policy_id)
     if (
-        quote is None
-        or record.status == BillingRecord.Status.REFUNDED
-        or quote.policy.revoked_at is not None
+        record.status == BillingRecord.Status.REFUNDED
+        or policy.revoked_at is not None
         or paid_at > now
     ):
         return "conflict"
@@ -330,7 +329,7 @@ def settle_custom_payment(record, payment):
             role=AccountMembership.Role.OWNER,
         ).exists()
         or not eligible_workspace(project, now)
-        or not checkout_runtime_ready(project, quote.policy, quote.selection)
+        or not checkout_runtime_ready(project, policy, quote.selection)
     ):
         return "conflict"
     subscription = ProjectSubscription.objects.select_for_update().get(pk=record.subscription_id)

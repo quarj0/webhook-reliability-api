@@ -131,7 +131,7 @@ class CustomCheckoutQuoteView(PaymentIntentBase):
             project = locked_billing_owner(request.user, request.auth, project_id)
             now = timezone.now()
             selection, preview_expiry = decode_preview(token, project, request.user, now)
-            policy = current_policy(now)
+            policy = current_policy(now, lock=True)
             if not payable(project, policy, selection, now):
                 return unavailable()
             policy_id = policy.pk
@@ -162,7 +162,7 @@ class CustomCheckoutQuoteView(PaymentIntentBase):
             )
             now = timezone.now()
             selection, preview_expiry = decode_preview(token, project, request.user, now)
-            policy = current_policy(now)
+            policy = current_policy(now, lock=True)
             if not payable(project, policy, selection, now) or policy.pk != policy_id:
                 return unavailable()
             try:
@@ -253,7 +253,7 @@ class CustomPaymentIntentView(PaymentIntentBase):
             if quote.intent_id is not None:
                 return Response({"code": "QUOTE_ALREADY_RESERVED"}, status=409)
             now = timezone.now()
-            policy = current_policy(now)
+            policy = current_policy(now, lock=True)
             if (
                 quote.expires_at <= now
                 or quote.terms_digest != digest(terms_for(quote))
@@ -301,8 +301,23 @@ class CustomPaymentIntentView(PaymentIntentBase):
             note_unissued_checkout(charge.external_id, identity)
 
         try:
-            if identity != checkout_integration_identity() or quote.expires_at <= timezone.now():
-                raise ValueError("Payment authority changed.")
+            with transaction.atomic():
+                project = locked_billing_owner(
+                    request.user,
+                    request.auth,
+                    project_id,
+                    workspace_id=workspace_id,
+                )
+                now = timezone.now()
+                policy = current_policy(now, lock=True)
+                if (
+                    identity != checkout_integration_identity()
+                    or quote.expires_at <= now
+                    or policy is None
+                    or policy.pk != quote.policy_id
+                    or not payable(project, policy, quote.selection, now)
+                ):
+                    raise ValueError("Payment authority changed.")
             reply = _paystack(
                 "/transaction/initialize",
                 payload={
