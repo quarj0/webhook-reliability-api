@@ -240,6 +240,7 @@ func main() {
 			admission:                      admission,
 			inboundVolumeReader:            postgresStore{metrics},
 			sourceStateReader:              postgresStore{metrics},
+			incidentObservationReader:      postgresStore{metrics},
 			destinationHealthReader:        postgresStore{metrics},
 			destinationObservabilityReader: postgresStore{metrics},
 			throughputReader:               postgresStore{metrics},

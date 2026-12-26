@@ -37,6 +37,7 @@ type api struct {
 	metrics                        deliveryMetricsStore
 	inboundVolumeReader            inboundVolumeStore
 	sourceStateReader              sourceStateStore
+	incidentObservationReader      incidentObservationReader
 	destinationHealthReader        destinationHealthStore
 	destinationObservabilityReader destinationObservabilityStore
 	throughputReader               throughputReader
@@ -132,6 +133,10 @@ func (a api) routes() http.Handler {
 	privateHistoryRoute := func(path string, handler http.HandlerFunc) {
 		mux.HandleFunc("GET /api/v1/"+path, handler)
 		registerPrivateHistoryV2(mux, path, handler)
+	}
+	if a.incidentObservationReader != nil {
+		registerPrivateHistoryV2(mux, "destinations/{id}/incident-observation/{$}",
+			bounded(make(chan struct{}, 2), a.incidentObservation))
 	}
 	if a.inboundVolumeReader != nil {
 		privateHistoryRoute("inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))
