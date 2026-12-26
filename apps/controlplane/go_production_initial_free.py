@@ -77,6 +77,14 @@ def activate_initial_free(target, *, workspace_id, expected_target_id):
               inet_server_addr()::text,inet_server_port()
               FROM hookstride_data.workspace_escrow_authority WHERE singleton""")
         source_binding=cursor.fetchone()
+        cursor.execute("""SELECT current_user=(SELECT pg_get_userbyid(relowner) FROM pg_class
+             WHERE oid='public.billing_workspacegoallocation'::regclass)
+             AND current_user=(SELECT pg_get_userbyid(relowner) FROM pg_class
+             WHERE oid='public.webhooks_project'::regclass)
+             AND current_user=(SELECT pg_get_userbyid(relowner) FROM pg_class
+             WHERE oid='hookstride_data.projects'::regclass)""")
+        if cursor.fetchone()!=(True,):
+            raise GoEscrowConflict("Initial Free shared source/schema ownership refused.")
     with target.transaction(),target.cursor() as cursor:
         cursor.execute("""SELECT id,current_database(),
               (SELECT oid FROM pg_database WHERE datname=current_database()),
@@ -100,7 +108,14 @@ def activate_initial_free(target, *, workspace_id, expected_target_id):
         raise GoEscrowConflict("Initial reservation could not be proven unpublished.")
     if project_id is None:
         return False
-    allocation = reserve_remaining_free(workspace_id=workspace_id,target_id=expected_target_id)
+    try:
+        allocation = reserve_remaining_free(workspace_id=workspace_id,target_id=expected_target_id)
+    except GoEscrowConflict:
+        # The current quota may have changed after an earlier source-only
+        # reservation. Release only with the same exact never-published proof.
+        if existing:
+            _release_unpublished(existing[0],expected_target_id)
+        raise
     if allocation.workspace_id != workspace_id or allocation.target_id != expected_target_id:
         raise GoEscrowConflict("Initial Free source reservation identity changed.")
     # Real restricted publisher, not a schema owner/sync DSN. If the target

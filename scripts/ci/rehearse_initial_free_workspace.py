@@ -229,6 +229,25 @@ def run():
                                                  expected_target_id=target_id)
                     fresh=WorkspaceGoAllocation.objects.get(workspace_id=stale.account_id)
                     assert fresh.epoch==1 and fresh.month!=prev
+                    # Quota reduction after a source-only reservation
+                    # must not strand the original complete Free hold.
+                    changed,_,_=signup("quota-reduced")
+                    reserve_remaining_free(workspace_id=changed.account_id,target_id=target_id)
+                    Project.objects.filter(pk=changed.pk).update(monthly_event_quota=500)
+                    try:
+                        activate_initial_free(publisher,workspace_id=changed.account_id,
+                                              expected_target_id=target_id)
+                    except GoEscrowConflict:
+                        pass
+                    else:
+                        raise AssertionError("Stale reservation quota accepted")
+                    assert not WorkspaceGoAllocation.objects.filter(
+                        workspace_id=changed.account_id,
+                    ).exists()
+                    assert activate_initial_free(publisher,workspace_id=changed.account_id,
+                                                 expected_target_id=target_id)
+                    revised=WorkspaceGoAllocation.objects.get(workspace_id=changed.account_id)
+                    assert revised.units==500
                     # Wrong target fails before any durable reservation.
                     wrong,_,_=signup("wrong-target")
                     try:

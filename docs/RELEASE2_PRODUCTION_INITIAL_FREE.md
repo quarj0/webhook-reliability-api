@@ -32,7 +32,8 @@ matching target project/binding/grant/membership exists. Ambiguous successful
 commits are never released. A rejected/expired source-only reservation therefore
 cannot indefinitely park Free credits or inflate a later month/epoch. Initial
 activation verifies idle publisher target pin and exact same database/OID/server
-metadata before reservation; owner membership and active user rows are locked.
+metadata before reservation; current source and Go schema owner must be the exact
+same existing owner, and owner membership and active user rows are locked.
 An interrupted activation either rolls back all authority writes or retries
 the exact existing binding without changing its grant/counters. Existing
 paid/current refresh paths are unchanged; the ordinary app/scheduler never
@@ -51,7 +52,8 @@ destination, uses restricted publisher and API logins, checks pre-activation
 and interim HTTP v2 denial, then calls actual Go v2 POST over loopback and
 duplicate stable identity, cross-project denial, exact one charge/outbox,
 and idempotent initial authority retry, ambiguous-commit release refusal,
-actual revoked-owner-after-reservation compensation, stale UTC-month recovery
+actual revoked-owner-after-reservation compensation, changed-quota source-only release,
+stale UTC-month recovery
 and wrong-target no reservation. Separate existing private production
 image rehearsal still verifies production TLS/egress/network/role boundary.
 No production role, database, user, event, payment or traffic is modified in

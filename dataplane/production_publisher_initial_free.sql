@@ -14,6 +14,10 @@ DECLARE
 BEGIN
     IF target_workspace IS NULL OR target_allocation IS NULL OR expected_target IS NULL
        OR NOT hookstride_data.verify_production_publisher(expected_target)
+       OR current_user<>(SELECT pg_get_userbyid(relowner) FROM pg_class
+                          WHERE oid='public.billing_workspacegoallocation'::regclass)
+       OR current_user<>(SELECT pg_get_userbyid(relowner) FROM pg_class
+                          WHERE oid='public.webhooks_project'::regclass)
        OR current_setting('transaction_isolation') <> 'read committed' THEN
         RAISE insufficient_privilege USING MESSAGE='Initial Free publisher authority refused';
     END IF;
@@ -161,6 +165,7 @@ BEGIN
                         WHERE oid='public.billing_workspacegoallocation'::regclass)
        OR current_user<>(SELECT pg_get_userbyid(relowner) FROM pg_class
                         WHERE oid='hookstride_data.projects'::regclass)
+       OR session_user<>current_user
        OR session_user IN ('hookstride_prod_go_api','hookstride_prod_go_worker',
                             'hookstride_prod_go_publisher','hookstride_prod_go_legacy')
        OR current_setting('transaction_isolation')<>'read committed'
