@@ -45,6 +45,50 @@ def run():
             cursor.execute("SET LOCAL search_path=pg_catalog")
             verify_legacy_inventory(cursor)
             before = catalog_digest(cursor)
+            # Same-name RLS policy expression, view, sequence/namespace rights and
+            # explicit grant-option drift must all change the exact digest.
+            sid = transaction.savepoint()
+            cursor.execute("CREATE POLICY fixture_policy ON hookstride_data.projects USING(false)")
+            restrictive = catalog_digest(cursor)
+            cursor.execute("ALTER POLICY fixture_policy ON hookstride_data.projects USING(true)")
+            require(catalog_digest(cursor) != restrictive, "Same-name permissive RLS drift hidden")
+            transaction.savepoint_rollback(sid)
+            sid = transaction.savepoint()
+            cursor.execute("CREATE VIEW hookstride_data.fixture_view AS SELECT 1 AS value")
+            old_view = catalog_digest(cursor)
+            cursor.execute("CREATE OR REPLACE VIEW hookstride_data.fixture_view "
+                           "AS SELECT 2 AS value")
+            require(catalog_digest(cursor) != old_view, "Same-name view body drift hidden")
+            transaction.savepoint_rollback(sid)
+            sid = transaction.savepoint()
+            cursor.execute("CREATE SEQUENCE hookstride_data.fixture_sequence")
+            old_sequence = catalog_digest(cursor)
+            cursor.execute("GRANT USAGE ON SEQUENCE hookstride_data.fixture_sequence "
+                           "TO hookstride_prod_go_worker")
+            require(catalog_digest(cursor) != old_sequence, "Sequence privilege drift hidden")
+            transaction.savepoint_rollback(sid)
+            sid = transaction.savepoint()
+            cursor.execute("GRANT CREATE ON SCHEMA hookstride_data TO hookstride_prod_go_worker")
+            require(catalog_digest(cursor) != before, "Worker schema CREATE drift hidden")
+            try:
+                verify_legacy_inventory(cursor)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("Worker schema CREATE privilege accepted")
+            transaction.savepoint_rollback(sid)
+            sid = transaction.savepoint()
+            cursor.execute("GRANT EXECUTE ON FUNCTION hookstride_data.api_event_stats(bytea) "
+                           "TO hookstride_prod_go_api WITH GRANT OPTION")
+            require(catalog_digest(cursor) != before, "Definer grant option drift hidden")
+            try:
+                verify_legacy_inventory(cursor)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("API grant option accepted")
+            transaction.savepoint_rollback(sid)
+            require(catalog_digest(cursor) == before, "Drift fixtures changed base catalog")
             # Hash only actual installed reviewed SQL catalog, then reverse
             # the uncommitted isolated fixture. No production proof is made.
             sid = transaction.savepoint()

@@ -34,12 +34,14 @@ Do not use the synthetic fixture's manifest as owner evidence. Determine the
 pre/post hashes from actual reviewed compatible-schema rehearsal with exact
 source/revisions and validate the real active catalog against that scope.
 The semantic hash includes Go catalog tables, columns/defaults, functions,
-constraints/indexes/triggers and effective runtime role/table/column/routine
-permissions; owner names normalize to same-owner identity only. Database
+constraints/indexes/triggers, canonical RLS policies/roles/conditions, view
+bodies, sequence definitions and effective runtime schema/sequence/table/
+column/routine permissions, plus exact ACL grantor/grantee/grant-option state.
+Owner names normalize to same-owner identity only. Database
 identity / target / real owner are independently required. PostgreSQL version
 or catalog drift refuses safely. The host checks current candidate immutable
 tree, both new regular paths and root authority files; the candidate checks
-its own source bytes and valid actual DB TLS/identity/target/owner again.
+its own source bytes and actual DB TLS verify-full/identity/target/owner again.
 Legacy execute-only API's exact 13 definer signatures, role attributes,
 schema restrictions and no direct table rights are checked before and after.
 The three new definer wrappers remain ungranted to all runtime roles.
@@ -67,7 +69,9 @@ future grant. No production command has been executed by this candidate.
 
 Native GitHub-hosted PostgreSQL fixture checks both exact immutable source
 checkouts and real bootstrapped roles, actual catalog pre/post proof, atomic
-rollback on incorrect post hash, idempotent exact post recognition, legacy
+rollback on incorrect post hash, explicit same-name permissive RLS/view drift,
+sequence/schema privilege and API grant-option refusal, idempotent exact post
+recognition, legacy
 API readiness true/new timing readiness false, old worker INSERT and null
 new receipt/timing; fixture all rolled back. This is source-level control
 evidence, not actual live deployment or observed worker evidence.

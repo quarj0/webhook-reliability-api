@@ -40,6 +40,64 @@ NEW_DEFINERS = (
 # Compare all objects in the Go schema; normalize the schema owner's name only
 # so an isolated reviewed bootstrap can prove the same exact definitions.
 CATALOG_QUERIES = (
+    """SELECT n.nspname,n.nspowner=(SELECT relowner FROM pg_class
+          WHERE oid='hookstride_data.projects'::regclass),r.rolname,
+        has_schema_privilege(r.oid,n.oid,'USAGE'),has_schema_privilege(r.oid,n.oid,'CREATE')
+        FROM pg_namespace n CROSS JOIN pg_roles r
+        WHERE n.nspname IN ('hookstride_data','public') AND r.rolname=ANY(%s)
+        ORDER BY n.nspname COLLATE "C",r.rolname COLLATE "C" """,
+    """SELECT c.relname,p.polname,p.polcmd,p.polpermissive,
+        ARRAY(SELECT CASE WHEN role_id=0 THEN 'PUBLIC' ELSE pg_get_userbyid(role_id) END
+              FROM unnest(p.polroles) role_id ORDER BY 1),
+        coalesce(pg_get_expr(p.polqual,p.polrelid),''),
+        coalesce(pg_get_expr(p.polwithcheck,p.polrelid),'')
+        FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='hookstride_data'
+        ORDER BY c.relname COLLATE "C",p.polname COLLATE "C" """,
+    """SELECT c.relname,pg_get_viewdef(c.oid)
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='hookstride_data' AND c.relkind IN ('v','m')
+        ORDER BY c.relname COLLATE "C" """,
+    """SELECT r.rolname,c.relname,format_type(s.seqtypid,NULL),s.seqstart,s.seqincrement,
+        s.seqmax,s.seqmin,s.seqcache,s.seqcycle,
+        has_sequence_privilege(r.oid,c.oid,'USAGE'),has_sequence_privilege(r.oid,c.oid,'SELECT'),
+        has_sequence_privilege(r.oid,c.oid,'UPDATE')
+        FROM pg_roles r CROSS JOIN pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_sequence s ON s.seqrelid=c.oid
+        WHERE n.nspname='hookstride_data' AND r.rolname=ANY(%s)
+        ORDER BY r.rolname COLLATE "C",c.relname COLLATE "C" """,
+    # Normalize owner's ACL identity, never erase another role's grants or
+    # grant option. Effective privileges alone lose explicit ACL provenance.
+    """WITH owner AS (SELECT relowner AS oid FROM pg_class
+          WHERE oid='hookstride_data.projects'::regclass),
+      acl AS (
+        SELECT 'schema'::text AS kind,n.nspname::text AS identity,a.*
+        FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
+        WHERE n.nspname IN ('hookstride_data','public')
+        UNION ALL
+        SELECT 'relation',c.relname::text,a.* FROM pg_class c
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE n.nspname='hookstride_data'
+        UNION ALL
+        SELECT 'column',c.relname::text||'.'||col.attname::text,a.* FROM pg_class c
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_attribute col ON col.attrelid=c.oid
+        CROSS JOIN LATERAL aclexplode(col.attacl) a
+        WHERE n.nspname='hookstride_data' AND col.attnum>0 AND NOT col.attisdropped
+        UNION ALL
+        SELECT 'function',p.oid::regprocedure::text,a.* FROM pg_proc p
+        JOIN pg_namespace n ON n.oid=p.pronamespace
+        CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+        WHERE n.nspname='hookstride_data'
+      )
+      SELECT kind,identity,
+        CASE WHEN grantee=0 THEN 'PUBLIC' WHEN grantee=owner.oid THEN '<owner>'
+             ELSE pg_get_userbyid(grantee) END AS recipient,
+        CASE WHEN grantor=owner.oid THEN '<owner>' ELSE pg_get_userbyid(grantor) END AS issuer,
+        privilege_type,is_grantable FROM acl CROSS JOIN owner
+      ORDER BY kind COLLATE "C",identity COLLATE "C",recipient,issuer,
+               privilege_type,is_grantable""",
     """SELECT c.relname,c.relkind,c.relrowsecurity,c.relforcerowsecurity,
         c.relowner=(SELECT relowner FROM pg_class WHERE oid='hookstride_data.projects'::regclass)
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -118,6 +176,12 @@ def verify_legacy_inventory(cursor):
       AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
             OR r.rolreplication OR r.rolbypassrls OR r.rolinherit)
       AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid)
+      AND NOT EXISTS(SELECT FROM pg_auth_members m JOIN pg_roles giver ON giver.oid=m.member
+          WHERE m.roleid=r.oid AND (m.inherit_option OR m.set_option OR NOT m.admin_option
+             OR NOT (giver.rolsuper OR giver.rolcreaterole)))
+      AND NOT EXISTS(SELECT FROM pg_db_role_setting st WHERE st.setrole=r.oid)
+      AND NOT has_schema_privilege(r.oid,'hookstride_data','CREATE')
+      AND NOT has_schema_privilege(r.oid,'public','CREATE')
       ORDER BY r.rolname""", [list(ROLE_NAMES)])
     require({row[0] for row in cursor.fetchall()} == set(ROLE_NAMES),
             "Go runtime role identity/authority changed")
@@ -130,6 +194,7 @@ def verify_legacy_inventory(cursor):
     cursor.execute("""SELECT p.oid,
         p.proowner=(SELECT relowner FROM pg_class WHERE oid='hookstride_data.projects'::regclass)
         AND coalesce(p.proconfig @> ARRAY['search_path=pg_catalog'],false)
+        AND NOT has_function_privilege('hookstride_prod_go_api',p.oid,'EXECUTE WITH GRANT OPTION')
         AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
             WHERE a.grantee=0 AND a.privilege_type='EXECUTE')
         FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
@@ -211,7 +276,8 @@ class Command(BaseCommand):
             statements = [source_bytes(Path(__file__).resolve().parents[4], entry)
                           for entry in manifest["files"]]
             connection.ensure_connection()
-            require(connection.vendor == "postgresql" and connection.connection.pgconn.ssl_in_use,
+            require(connection.vendor == "postgresql" and connection.connection.pgconn.ssl_in_use
+                    and connection.connection.info.dsn_parameters.get("sslmode") == "verify-full",
                     "Verified TLS PostgreSQL connection required")
             with transaction.atomic(), connection.cursor() as cursor:
                 if options["apply_manifest"] is None:
