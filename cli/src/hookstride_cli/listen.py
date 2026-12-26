@@ -37,7 +37,13 @@ def local_url(port: int, path: str) -> str:
     return f"http://127.0.0.1:{port}{path}"
 
 
-def api_call(client, path, body, *, method="POST"):
+def api_call(client, path, body, *, api_version, method="POST"):
+    # All polling and acknowledgement calls use the same selected version.
+    # Never send a management credential to another version or absolute URL.
+    if api_version not in {"v1", "v2"} or not re.fullmatch(
+        rf"/control/{api_version}/projects/[0-9a-f-]+/local-sessions/(?:[0-9a-f-]+/(?:poll/|revoke/|events/[0-9a-f-]+/ack/))?", path
+    ):
+        raise ListenStopped("Unsupported local forwarding API route.")
     try:
         with client.stream(method, path, json=body) as response:
             if response.status_code in (401, 403, 404):
@@ -114,9 +120,11 @@ def _forwarding_api_client(origin, token):
         ) from None
 
 
-def run_listener(*, origin, token, project_id, source_id, target, ttl, report, resume=None):
+def run_listener(*, origin, token, project_id, api_version, source_id, target, ttl, report, resume=None):
     """Keep credentials in memory. Never use local HTTP proxies or print bodies."""
-    base = f"/control/v2/projects/{project_id}/local-sessions/"
+    if api_version not in {"v1", "v2"}:
+        raise ListenStopped("Unsupported local forwarding API version.")
+    base = f"/control/{api_version}/projects/{project_id}/local-sessions/"
     session_id = None
     stopped = False
     with (
@@ -128,7 +136,7 @@ def run_listener(*, origin, token, project_id, source_id, target, ttl, report, r
         try:
             try:
                 if resume:
-                    active = api_call(api, base, None, method="GET").get("sessions", [])
+                    active = api_call(api, base, None, api_version=api_version, method="GET").get("sessions", [])
                     if not isinstance(active, list) or any(not isinstance(i, dict) for i in active):
                         raise ListenStopped("Invalid session list response.")
                     created = next(
@@ -144,7 +152,7 @@ def run_listener(*, origin, token, project_id, source_id, target, ttl, report, r
                             "Session is no longer active for this token and source."
                         )
                 else:
-                    created = api_call(api, base, {"source_id": source_id, "ttl_seconds": ttl})
+                    created = api_call(api, base, {"source_id": source_id, "ttl_seconds": ttl}, api_version=api_version)
             except RetryPoll:
                 raise ListenStopped(
                     "Could not start a session. Check API connectivity and try again."
@@ -165,10 +173,10 @@ def run_listener(*, origin, token, project_id, source_id, target, ttl, report, r
                     # A dropped ACK response must not cause a second local POST
                     # in this process. ACK is idempotent; repeat it before polling.
                     if pending_ack:
-                        api_call(api, f"{base}{session_id}/events/{pending_ack}/ack/", {})
+                        api_call(api, f"{base}{session_id}/events/{pending_ack}/ack/", {}, api_version=api_version)
                         report(f"Forwarded · {pending_ack}")
                         pending_ack = None
-                    result = api_call(api, f"{base}{session_id}/poll/", {"wait_seconds": 0})
+                    result = api_call(api, f"{base}{session_id}/poll/", {"wait_seconds": 0}, api_version=api_version)
                     events = result.get("events")
                     if not isinstance(events, list) or len(events) > 5:
                         raise ListenStopped("Invalid event batch.")
@@ -205,7 +213,7 @@ def run_listener(*, origin, token, project_id, source_id, target, ttl, report, r
                             report(f"Receiver HTTP {code} · {event_id} · will retry")
                             continue
                         pending_ack = event_id
-                        api_call(api, f"{base}{session_id}/events/{event_id}/ack/", {})
+                        api_call(api, f"{base}{session_id}/events/{event_id}/ack/", {}, api_version=api_version)
                         report(f"Forwarded · {event_id}")
                         pending_ack = None
                 except RetryPoll:
@@ -219,7 +227,7 @@ def run_listener(*, origin, token, project_id, source_id, target, ttl, report, r
         finally:
             if session_id:
                 try:
-                    api_call(api, f"{base}{session_id}/revoke/", {})
+                    api_call(api, f"{base}{session_id}/revoke/", {}, api_version=api_version)
                     report("Session revoked")
                 except (RetryPoll, ListenStopped):
                     report("Revocation not confirmed · session will expire automatically")

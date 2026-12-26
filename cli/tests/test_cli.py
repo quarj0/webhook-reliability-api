@@ -4,6 +4,7 @@ import json
 import uuid
 
 import httpx
+import pytest
 from typer.testing import CliRunner
 
 from hookstride_cli import main as cli
@@ -19,7 +20,9 @@ def _authenticated(monkeypatch, tmp_path):
 
 
 def test_root_banner_and_version():
-    assert runner.invoke(cli.app, ["--version"]).exit_code == 0
+    version = runner.invoke(cli.app, ["--version"])
+    assert version.exit_code == 0
+    assert version.stdout.strip() == "hookstride 1.2.0"
     result = runner.invoke(cli.app, [])
     assert result.exit_code == 0
     assert "HOOKSTRIDE" in result.stdout
@@ -449,13 +452,14 @@ def test_status_online_shows_one_compact_indicator(monkeypatch):
         called.append((path, kwargs.get("authenticate")))
         return (
             {"status": "ok"} if path == "/health/"
+            else {"status": "ok", "runtime": "go", "api_version": "v2"} if path == "/api/v2/health/"
             else {"status": "ready", "checks": {"database": True, "cache": True}}
         )
 
     monkeypatch.setattr(cli, "_request", fake_request)
-    result = runner.invoke(cli.app, ["status"])
+    result = runner.invoke(cli.app, ["--api-version", "v2", "status"])
     assert result.exit_code == 0
-    assert called == [("/health/", False), ("/ready/", False)]
+    assert called == [("/health/", False), ("/ready/", False), ("/api/v2/health/", False)]
     assert "Hookstride" in result.stdout
     assert "● Online" in result.stdout
     assert "Hookstride API" not in result.stdout
@@ -471,7 +475,7 @@ def test_status_offline_on_unreachable_api(monkeypatch):
         raise cli.CLIError("Unable to reach the Hookstride API.")
 
     monkeypatch.setattr(cli, "_request", fake_request)
-    result = runner.invoke(cli.app, ["status"])
+    result = runner.invoke(cli.app, ["--api-version", "v2", "status"])
     assert result.exit_code == 1
     assert "● Offline" in result.stdout
     assert "Health endpoint responded" not in result.stdout
@@ -483,10 +487,11 @@ def test_status_offline_when_not_ready_despite_healthy(monkeypatch):
         cli, "_request",
         lambda _session, path, **_kwargs: (
             {"status": "ok"} if path == "/health/"
+            else {"status": "ok", "runtime": "go", "api_version": "v2"} if path == "/api/v2/health/"
             else {"status": "not_ready", "checks": {"database": False}}
         ),
     )
-    result = runner.invoke(cli.app, ["status"])
+    result = runner.invoke(cli.app, ["--api-version", "v2", "status"])
     assert result.exit_code == 1
     assert "● Offline" in result.stdout
     assert "● Online" not in result.stdout
@@ -497,25 +502,28 @@ def test_status_offline_when_dependency_check_fails(monkeypatch):
         cli, "_request",
         lambda _session, path, **_kwargs: (
             {"status": "ok"} if path == "/health/"
+            else {"status": "ok", "runtime": "go", "api_version": "v2"} if path == "/api/v2/health/"
             else {"status": "ready", "checks": {"database": True, "cache": False}}
         ),
     )
-    result = runner.invoke(cli.app, ["status"])
+    result = runner.invoke(cli.app, ["--api-version", "v2", "status"])
     assert result.exit_code == 1
     assert "● Offline" in result.stdout
 
 
-def test_status_json_remains_unchanged(monkeypatch):
+def test_status_json_preserves_control_checks_and_includes_v2(monkeypatch):
     monkeypatch.setattr(
         cli, "_request",
         lambda _session, path, **_kwargs: (
             {"status": "ok"} if path == "/health/"
+            else {"status": "ok", "runtime": "go", "api_version": "v2"} if path == "/api/v2/health/"
             else {"status": "ready", "checks": {"database": True}}
         ),
     )
-    result = runner.invoke(cli.app, ["--json", "status"])
+    result = runner.invoke(cli.app, ["--api-version", "v2", "--json", "status"])
     assert result.exit_code == 0
     assert json.loads(result.stdout) == {
+        "api_v2": {"status": "ok", "runtime": "go", "api_version": "v2"},
         "health": {"status": "ok"},
         "ready": {"status": "ready", "checks": {"database": True}},
     }
@@ -526,12 +534,14 @@ def test_status_json_unready_is_nonzero_but_keeps_original_checks(monkeypatch):
         cli, "_request",
         lambda _session, path, **_kwargs: (
             {"status": "ok"} if path == "/health/"
+            else {"status": "ok", "runtime": "go", "api_version": "v2"} if path == "/api/v2/health/"
             else {"status": "not_ready", "checks": {"cache": False}}
         ),
     )
-    result = runner.invoke(cli.app, ["--json", "status"])
+    result = runner.invoke(cli.app, ["--api-version", "v2", "--json", "status"])
     assert result.exit_code == 1
     assert json.loads(result.stdout) == {
+        "api_v2": {"status": "ok", "runtime": "go", "api_version": "v2"},
         "health": {"status": "ok"},
         "ready": {"status": "not_ready", "checks": {"cache": False}},
     }
@@ -542,7 +552,7 @@ def test_status_json_unreachable_is_nonzero(monkeypatch):
         cli, "_request",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(cli.CLIError("Disconnected")),
     )
-    result = runner.invoke(cli.app, ["--json", "status"])
+    result = runner.invoke(cli.app, ["--api-version", "v2", "--json", "status"])
     assert result.exit_code != 0
     assert "● Offline" not in result.stdout
 
@@ -554,7 +564,7 @@ def test_proxy_setup_failure_is_reported_without_transport_details(monkeypatch, 
         raise ImportError("SOCKS proxy fixture with private details")
 
     monkeypatch.setattr(httpx, "Client", broken_proxy)
-    result = runner.invoke(cli.app, ["--json", "status"])
+    result = runner.invoke(cli.app, ["--api-version", "v2", "--json", "status"])
 
     assert result.exit_code == 1
     assert isinstance(result.exception, cli.CLIError)
@@ -570,3 +580,67 @@ def test_environment_socks_proxy_is_supported(monkeypatch):
     monkeypatch.setenv("all_proxy", "socks5://127.0.0.1:1")
     with httpx.Client():
         pass
+
+@pytest.mark.parametrize("response", [
+    {"status": "ok"},
+    {"status": "ok", "runtime": "go", "api_version": "v1"},
+    {"status": "ok", "runtime": "django", "api_version": "v2"},
+    {"status": "not_ready", "runtime": "go", "api_version": "v2"},
+])
+def test_status_fails_closed_if_v2_identity_is_incorrect(monkeypatch, response):
+    def request(_session, path, **_kw):
+        return {"/health/": {"status": "ok"}, "/ready/": {"status": "ready"},
+                "/api/v2/health/": response}[path]
+    monkeypatch.setattr(cli, "_request", request)
+    result = runner.invoke(cli.app, ["--api-version", "v2", "--json", "status"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["api_v2"] == response
+
+
+@pytest.mark.parametrize("path", [
+    "/api/v1/events/", "/control/v1/me/", "/api/v2/../v1/events/",
+    "/api/v2/%2e%2e/v1/events/", "//evil.example/api/v2/events/",
+    "https://evil.example/api/v2/events/", "/api/v2/events/?next=/api/v1/",
+    "/control/v2/me/#fragment",
+])
+def test_v2_transport_refuses_noncanonical_routes_before_network(monkeypatch, path):
+    monkeypatch.setattr(cli.httpx, "Client", lambda **_kw: pytest.fail("Unexpected network request"))
+    with pytest.raises(cli.CLIError, match="selected version"):
+        cli._request(cli.Session("dev", None, PROJECT, False, True), path)
+
+
+def test_public_v2_probe_never_transmits_credentials(monkeypatch):
+    original = httpx.Client
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert "Authorization" not in request.headers
+        return httpx.Response(200, json={"status": "ok", "runtime": "go", "api_version": "v2"})
+
+    monkeypatch.setattr(cli.httpx, "Client",
+                        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    session = cli.Session("dev", None, PROJECT, False, True)
+    for path in cli.PUBLIC_PROBE_PATHS:
+        with pytest.raises(cli.CLIError, match="unauthenticated GET"):
+            cli._request(session, path, auth_token="whrk_fixture")
+    result = cli._request(session, "/api/v2/health/", authenticate=False)
+    assert result["api_version"] == "v2"
+    assert len(calls) == 1
+
+def test_v2_status_missing_reports_origin_not_project(monkeypatch):
+    original = httpx.Client
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        if request.url.path == "/api/v2/health/":
+            return httpx.Response(404, json={})
+        return httpx.Response(200, json={"status": "ready" if request.url.path == "/ready/" else "ok"})
+
+    monkeypatch.setattr(cli.httpx, "Client",
+                        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    with pytest.raises(cli.CLIError, match="API v2 is unavailable at this origin"):
+        cli._request(cli.Session("dev", None, PROJECT, True, True),
+                     "/api/v2/health/", authenticate=False)
+    assert paths == ["/api/v2/health/"]
