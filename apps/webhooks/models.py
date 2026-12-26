@@ -99,12 +99,6 @@ class APIKey(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(scopes__isnull=True),
-                name="wh_api_key_legacy_scope_only",
-            ),
-        ]
 
     @classmethod
     @transaction.atomic
@@ -195,12 +189,19 @@ class Endpoint(models.Model):
         HTTP = "http", "HTTP"
         POLLING = "polling", "Polling"
 
+    class SigningProtocol(models.TextChoices):
+        HOOKSTRIDE_HMAC = "hookstride_hmac", "Hookstride HMAC SHA-256"
+        STANDARD_WEBHOOKS = "standard_webhooks", "Standard Webhooks"
+
+    class AutoReplayTrigger(models.TextChoices):
+        SUCCESSFUL_DELIVERY = "successful_delivery", "Successful delivery"
+        SCHEDULED_SWEEPS = "scheduled_sweeps", "Scheduled sweeps"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
     name = models.CharField(max_length=120)
     url = models.URLField(max_length=500)
-    # The HTTP-only constraint prevents mixed-version workers from
-    # treating a pull destination as an HTTP receiver during rollout.
+    # Transport is immutable; polling has no HTTP receiver or signing key.
     transport = models.CharField(
         max_length=7, choices=Transport.choices, default=Transport.HTTP,
         db_default=Transport.HTTP, editable=False,
@@ -214,6 +215,14 @@ class Endpoint(models.Model):
         editable=False,
     )
     signing_secret_ciphertext = models.TextField(default="", blank=True, editable=False)
+    standard_signing_secret_ciphertext = models.TextField(
+        default="", db_default="", blank=True, editable=False,
+    )
+    # Immutable through the destination API; retries use the same signing protocol.
+    signing_protocol = models.CharField(
+        max_length=20, choices=SigningProtocol.choices, default=SigningProtocol.HOOKSTRIDE_HMAC,
+        db_default=SigningProtocol.HOOKSTRIDE_HMAC, editable=False,
+    )
     objects = EndpointQuerySet.as_manager()
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -221,6 +230,16 @@ class Endpoint(models.Model):
 
     auto_replay_epoch = models.UUIDField(null=True, default=uuid.uuid4, editable=False)
     auto_replay_preference = models.BooleanField(null=True, default=None, editable=False)
+    # Preserve the existing single-replay semantics for old rows and mixed
+    # application versions. Runtime policy projection is a separate rollout.
+    auto_replay_trigger = models.CharField(
+        max_length=24, choices=AutoReplayTrigger.choices,
+        default=AutoReplayTrigger.SUCCESSFUL_DELIVERY,
+        db_default=AutoReplayTrigger.SUCCESSFUL_DELIVERY, editable=False,
+    )
+    auto_replay_max_replays = models.PositiveSmallIntegerField(
+        default=1, db_default=1, editable=False,
+    )
 
     @property
     def auto_replay_enabled(self) -> bool:
@@ -314,8 +333,47 @@ class Endpoint(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(transport="http"),
-                name="wh_endpoint_http_transport_only",
+                condition=(
+                    models.Q(transport="http")
+                    | models.Q(
+                        transport="polling", url="", signing_protocol="hookstride_hmac",
+                        signing_secret_legacy="", signing_secret_ciphertext="",
+                        standard_signing_secret_ciphertext="", auto_replay_epoch__isnull=True,
+                        auto_replay_preference=False, auto_replay_preference__isnull=False,
+                    )
+                ),
+                name="wh_endpoint_transport_fields_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(signing_protocol__in=["hookstride_hmac", "standard_webhooks"]),
+                name="wh_endpoint_signing_protocol_valid",
+            ),
+            # An older Django control plane cannot re-seal or rotate a Standard
+            # Webhooks key into the legacy format, even after a rollback.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        signing_protocol="hookstride_hmac", standard_signing_secret_ciphertext="",
+                    )
+                    | (
+                        models.Q(
+                            signing_protocol="standard_webhooks", signing_secret_ciphertext="",
+                            signing_secret_legacy="",
+                        )
+                        & ~models.Q(standard_signing_secret_ciphertext="")
+                    )
+                ),
+                name="wh_endpoint_signing_key_protocol",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(auto_replay_trigger__in=[
+                    "successful_delivery", "scheduled_sweeps",
+                ]),
+                name="wh_endpoint_auto_replay_trigger_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(auto_replay_max_replays__gte=1, auto_replay_max_replays__lte=10),
+                name="wh_endpoint_auto_replay_cap_valid",
             ),
         ]
 
@@ -425,7 +483,7 @@ class UsageMonthly(models.Model):
     period_start = models.DateField()
     events_ingested = models.PositiveBigIntegerField(default=0)
     monthly_plan_events = models.PositiveBigIntegerField(null=True, editable=False)
-    go_events_ingested = models.PositiveBigIntegerField(default=0, editable=False)
+    go_events_ingested = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
     delivery_attempts = models.PositiveBigIntegerField(default=0)
     events_delivered = models.PositiveBigIntegerField(default=0)
     events_failed = models.PositiveBigIntegerField(default=0)

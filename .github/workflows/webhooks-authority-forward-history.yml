@@ -1,0 +1,59 @@
+name: Webhooks scoped authority forward migration histories
+on:
+  push:
+    branches: [review/main-webhooks-scope-schema-20261226]
+permissions:
+  contents: read
+jobs:
+  postgres-histories:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/main-webhooks-scope-schema-20261226'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-webhooks-history-ci
+          POSTGRES_DB: hookstride_webhooks_main
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_webhooks_main"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:disposable-webhooks-history-ci@127.0.0.1:55432/hookstride_webhooks_main
+    steps:
+      - name: Require disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Create separate disposable database histories
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_webhooks_main -c 'CREATE DATABASE hookstride_webhooks_dev'
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Rehearse exact independent current-main and DEV webhooks histories
+        run: |
+          set -euo pipefail
+          WEBHOOK_CI_HISTORY=main uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_webhook_authority_histories.py").read())' | tee "$RUNNER_TEMP/webhooks-main.log"
+          WEBHOOK_CI_HISTORY=dev DATABASE_URL=postgresql://ci:disposable-webhooks-history-ci@127.0.0.1:55432/hookstride_webhooks_dev uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_webhook_authority_histories.py").read())' | tee "$RUNNER_TEMP/webhooks-dev.log"
+          grep -F 'PASS: main webhooks history' "$RUNNER_TEMP/webhooks-main.log"
+          grep -F 'PASS: dev webhooks history' "$RUNNER_TEMP/webhooks-dev.log"
+      - name: Preserve existing legacy Django scope boundary and publisher refusal
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rs tests/test_api_key_scope_foundation.py tests/test_restricted_project_authentication.py tests/test_go_key_scope_projection.py tests/test_production_publisher_staging.py
