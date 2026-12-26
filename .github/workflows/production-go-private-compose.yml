@@ -1,7 +1,7 @@
 name: Private production Go topology
 on:
   push:
-    branches: [release/r2-production-go-infrastructure]
+    branches: [release/r2-production-go-infrastructure, review/release2-production-event-history-v2-20261226]
   pull_request:
     branches: [release/backend-dashboard-parity]
     paths:
@@ -121,7 +121,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18.7
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: disposable-bootstrap-fixture
@@ -232,6 +232,10 @@ jobs:
             -d hookstride_production_fixture < scripts/ci/rehearse-production-publisher.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-api-history.sql
+          { cat scripts/ci/rehearse-production-history-v2-setup.sql; \
+            cat dataplane/event_history_v2_draft.sql; \
+            cat scripts/ci/rehearse-production-history-v2-assert.sql; } | \
+            docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_production_fixture
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-api-acceptance.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
