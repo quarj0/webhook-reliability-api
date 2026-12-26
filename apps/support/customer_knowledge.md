@@ -243,6 +243,7 @@ Testing uses separate accounting;
 do not infer its balance from Production.
 
 ## Troubleshooting and human assistance
+For a bare 429 or 503, clarify whether the code came from the Hookstride event API or the receiving destination. Retain the immediately previous status and stage clarification when the user answers. A 429 intake rejection can mean quota, rate or hold capacity; inspect the non-secret error code and Retry-After, never assume a receiver failed. If rejected, retry the same logical event with the original idempotency key after the limit clears. If an accepted event ID or 202 held receipt already exists, poll the original rather than re-POSTing it.
 For delivery problems, provide the project, event ID, destination ID, HTTP
 status and approximate UTC window. Never include access tokens, signing keys,
 authentication or recovery codes or raw customer payloads. When an explicit
@@ -478,7 +479,7 @@ availability is not shown, say that it cannot be verified for this account.
 Do not claim a separate dead-letter queue or a replay attempt unless observed.
 
 ## Integration options and supported providers
-Hookstride can verify incoming webhooks from **Paystack, Stripe, GitHub and signed Custom JSON**, among other supported sources. Find each provider’s verification and setup guide in the [Integrations directory](https://hookstride.com/integrations). Select a provider offered in your project and use its documented verification credentials. Custom requires its documented signing format. For a sender without a compatible integration, verify its notification in your application first and submit an authenticated outgoing event.
+Incoming provider examples such as Paystack, Stripe, GitHub and Custom HMAC are not an exhaustive list. The public incoming-source catalog is separate from a workspace’s configured sources and managed setup availability. Use the reviewed catalog guidance backed by the Go registry for counts and verifier metadata; never infer a total from example provider names. Catalog-only entries without a supported verifier are not functional native integrations. The development and production setup capabilities are checked separately; select a provider offered in your project and use its documented verification credentials. Find the provider’s guide in the [Integrations directory](https://hookstride.com/integrations). Custom requires its documented signing format. For a sender without a compatible integration, verify its notification in your application first and submit an authenticated outgoing event.
 
 You can also send your own events to HTTP destinations from any server language. Are you receiving events from a provider or sending events to another app?
 
