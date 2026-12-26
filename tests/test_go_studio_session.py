@@ -1,6 +1,7 @@
 import base64
 import json
 import time
+from copy import copy
 from datetime import timedelta
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -251,7 +252,23 @@ class GoStudioSessionTests(TestCase):
         self.assertEqual(Event.objects.count(), 0)
 
     def test_capability_rechecks_role_target_handoff_and_token_after_private_reply(self):
-        original_handoff = self.project.django_admission_epoch
+        # A persisted handoff is intentionally immutable on PostgreSQL.
+        # Exercise the defensive stale-observation guard with a different
+        # in-memory scope returned by the second membership resolution;
+        # never disable or bypass the actual admission epoch database fence.
+        stale_project = copy(self.project)
+        stale_project.django_admission_epoch = uuid4()
+        with (
+            self.mock_go(),
+            patch(
+                "apps.destinations.go_studio_session.get_project_membership",
+                side_effect=[(self.project, self.member), (stale_project, self.member)],
+            ),
+        ):
+            stale = self.client.get(self.studio)
+            self.assertEqual(stale.status_code, 503)
+            self.assertNotIn("dispatch", stale.data)
+
         changes = [
             (lambda: AccountMembership.objects.filter(pk=self.member.pk).update(role="viewer"),
              lambda: AccountMembership.objects.filter(pk=self.member.pk).update(role="developer"),
@@ -259,11 +276,9 @@ class GoStudioSessionTests(TestCase):
             (lambda: Endpoint.objects.filter(pk=self.destination.pk).update(is_active=False),
              lambda: Endpoint.objects.filter(pk=self.destination.pk).update(is_active=True),
              404),
-            (lambda: Project.objects.filter(pk=self.project.pk).update(
-                 django_admission_epoch=uuid4()),
-             lambda: Project.objects.filter(pk=self.project.pk).update(
-                 django_admission_epoch=original_handoff),
-             503),
+            (lambda: Project.objects.filter(pk=self.project.pk).update(is_active=False),
+             lambda: Project.objects.filter(pk=self.project.pk).update(is_active=True),
+             404),
             (lambda: self.token.revoke(), lambda: None, 401),
         ]
         for mutate, restore, expected in changes:
@@ -282,7 +297,7 @@ class GoStudioSessionTests(TestCase):
                 self.assertEqual(denied.status_code, expected, denied.data)
                 self.assertNotIn("dispatch", denied.data)
             restore()
-        self.assertEqual([call["action"] for call in self.calls], ["capability"] * 4)
+        self.assertEqual([call["action"] for call in self.calls], ["capability"] * 5)
         self.assertEqual(APIKey.objects.count(), 0)
         self.assertEqual(Event.objects.count(), 0)
 
