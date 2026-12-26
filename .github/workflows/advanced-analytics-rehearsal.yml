@@ -60,4 +60,4 @@ jobs:
           cache-dependency-path: dataplane/go.sum
       - name: Real Go private route and exact scoped PostgreSQL analytics
         working-directory: dataplane
-        run: go test -race -count=1 -v -run '^TestAdvancedAnalyticsRetainedExactPrivateScope$'
+        run: go test -race -count=1 -v -run '^TestAdvancedAnalytics(RetainedExactPrivateScope|PrivateRouteBudget)$'

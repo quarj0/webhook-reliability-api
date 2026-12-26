@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"net/http"
@@ -140,4 +141,47 @@ func TestAdvancedAnalyticsRetainedExactPrivateScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	request(token, tenant.project, path, 401)
+}
+
+type analyticsDeadlineReader struct {
+	entered chan time.Duration
+	release chan struct{}
+}
+
+func (s analyticsDeadlineReader) advancedAnalytics(ctx context.Context, _ [32]byte, _, _ string) (json.RawMessage, error) {
+	deadline, _ := ctx.Deadline()
+	s.entered <- time.Until(deadline)
+	select {
+	case <-s.release:
+		return json.RawMessage(`{}`), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestAdvancedAnalyticsPrivateRouteBudget(t *testing.T) {
+	reader := analyticsDeadlineReader{make(chan time.Duration, 1), make(chan struct{})}
+	handler := api{analyticsReader: reader}.routes()
+	request := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, privateHistoryV2Base+"advanced-analytics/?window=30d", nil)
+		r.Header.Set("Authorization", "Bearer whdr_"+strings.Repeat("a", 64))
+		r.Header.Set("X-Hookstride-Project", "00000000-0000-0000-0000-000000000001")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- request() }()
+	defer close(reader.release)
+	select {
+	case budget := <-reader.entered:
+		if budget < 17*time.Second || budget > 18*time.Second {
+			t.Fatalf("incorrect advanced context budget %s", budget)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("private route did not enter reader")
+	}
+	if w := request(); w.Code != 503 || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("wrong concurrent response: %d %s", w.Code, w.Body.String())
+	}
 }

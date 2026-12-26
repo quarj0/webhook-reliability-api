@@ -197,7 +197,7 @@ func (a api) routes() http.Handler {
 	registerPrivateHistoryV2(mux, "delivery-metrics/{$}", metricsHistory)
 	privateHistoryRoute("delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
 	// Advanced analytics is private-only; Django gates paid workspace access.
-	registerPrivateHistoryV2(mux, "advanced-analytics/{$}", bounded(make(chan struct{}, 1), a.advancedAnalytics))
+	registerPrivateHistoryV2(mux, "advanced-analytics/{$}", boundedFor(make(chan struct{}, 1), 18*time.Second, a.advancedAnalytics))
 	// Private dashboard invalidation only; never register a public API alias.
 	privateHistoryRoute("delivery-history-revision/{$}", bounded(make(chan struct{}, 8), a.deliveryHistoryRevision))
 	// Project dashboard authority only, not a public customer API capability.
@@ -239,6 +239,10 @@ func (a api) routes() http.Handler {
 }
 
 func bounded(slots chan struct{}, next http.HandlerFunc) http.HandlerFunc {
+	return boundedFor(slots, 5*time.Second, next)
+}
+
+func boundedFor(slots chan struct{}, budget time.Duration, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case slots <- struct{}{}:
@@ -248,7 +252,7 @@ func bounded(slots chan struct{}, next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "SERVICE_BUSY", "detail": "service is busy"})
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), budget)
 		defer cancel()
 		next(w, r.WithContext(ctx))
 	}

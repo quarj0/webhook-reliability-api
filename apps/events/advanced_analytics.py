@@ -16,7 +16,7 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from apps.billing.enterprise_contracts import enterprise_feature_available
+from apps.billing.enterprise_contracts import active_enterprise_contract
 from apps.billing.workspace_entitlements import effective_resource_plan
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -271,7 +271,7 @@ def authorize(request, project_id):
     if project.environment != Project.Environment.PRODUCTION:
         raise Http404
     plan = effective_resource_plan(project.account_id)
-    custom = enterprise_feature_available(project.account_id, "advanced_analytics")
+    custom = active_enterprise_contract(project.account_id) is not None
     if plan != "team" and not custom:
         raise PermissionDenied(
             {
