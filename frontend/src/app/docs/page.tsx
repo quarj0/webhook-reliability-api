@@ -330,7 +330,7 @@ export default async function DocsPage() {
                 ><DocsCopyGlyph /></button>
               </h3>
               <CodeBlock id="guide-cli-install">
-                {"uv tool install hookstride-cli==1.2.0"}
+                {"uv tool install hookstride-cli"}
               </CodeBlock>
               <h3 className="guide-subheading">
                 CLI: run a command{" "}
@@ -378,7 +378,7 @@ export default async function DocsPage() {
                 <code>--api-version v1</code> or <code>--api-version v2</code> only when the selected origin supports it. The CLI does not switch versions on errors. The console
                 prompt shows <code>[production]</code> or{" "}
                 <code>[production:project-id]</code>. Install from PyPI using
-                the command above. Check development API v2 readiness with{" "}
+                the command above to install the latest release; use <code>uv tool upgrade hookstride-cli</code> to upgrade. For reproducible builds, optionally pin <code>hookstride-cli==1.2.0</code>. Check development API v2 readiness with{" "}
                 <code>hookstride --env dev --api-version v2 status</code>.
               </p>
             </div>
