@@ -3,9 +3,9 @@ import Link from "next/link";
 const groups = [
   { title: "Product", links: [["/how-it-works", "Webhook infrastructure"], ["/integrations", "Integrations"], ["/pricing", "Pricing"], ["/use-cases", "Use cases"], ["/compare", "Compare"]] },
   { title: "Tools & references", links: [["/docs", "Documentation"], ["/docs#cli-console", "CLI & console"], ["/docs#language-sdks", "Language SDKs"], ["/docs/reference", "API reference"], ["/tools", "Developer tools"], ["/docs/performance", "Performance"]] },
-  { title: "Learn", links: [["/docs#quickstart", "Quickstart"], ["/docs#send-events", "Send webhooks"], ["/docs#receive-webhooks", "Receive webhooks"], ["/docs#authentication", "Authentication & API keys"], ["/docs#payload-transformation", "Routing & transformations"], ["/billing-policy#main", "Billing & usage"]] },
+  { title: "Learn", links: [["/docs#quickstart", "Quickstart"], ["/docs#send-events", "Send webhooks"], ["/docs#receive-webhooks", "Receive webhooks"], ["/docs#authentication", "Authentication & API keys"], ["/docs#payload-transformation", "Routing & transformations"], ["/guides/at-least-once-delivery-and-idempotency", "Delivery & idempotency guide"], ["/billing-policy#main", "Billing & usage"]] },
   { title: "Resources", links: [["/changelog", "Changelog"], ["/support", "Contact support"], ["https://discord.gg/G9TPsSbcrf", "Discord community"], ["https://status.hookstride.com/", "Service status"]] },
-  { title: "Legal & compliance", links: [["/terms", "Terms of Service"], ["/privacy", "Privacy Policy"], ["/billing-policy", "Billing & refunds"], ["/acceptable-use", "Acceptable use"], ["/cookies", "Cookies & storage"], ["/data-processing", "Data Processing Addendum"], ["/subprocessors", "Subprocessors"], ["/security-policy", "Security & vulnerability reporting"]] },
+  { title: "Legal & compliance", links: [["/terms", "Terms of Service"], ["/privacy", "Privacy Policy"], ["/billing-policy", "Billing & refunds"], ["/acceptable-use", "Acceptable use"], ["/cookies", "Cookies & storage"], ["/data-processing", "Data Processing Addendum"], ["/subprocessors", "Subprocessors"], ["/security-policy", "Security & vulnerability reporting"], ["/security", "Security model"]] },
 ] as const;
 
 export function PublicFooter({ compact = false, versionLabel, overviewHref }: { compact?: boolean; versionLabel?: string; overviewHref?: string }) {
@@ -22,7 +22,7 @@ export function PublicFooter({ compact = false, versionLabel, overviewHref }: { 
             <p className="mt-2 text-zinc-400">© {new Date().getFullYear()} Hookstride. All rights reserved.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-zinc-400">
-            <a href="https://status.hookstride.com/" className="text-zinc-400 underline">Production service status</a>
+            {!compact && <div style={{backgroundColor:"#09090b",borderRadius:8,padding:4,maxWidth:"100%"}}><iframe src="https://status.hookstride.com/badge?theme=dark" title="Hookstride production status" width={250} height={30} loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" style={{display:"block",border:0,colorScheme:"normal",maxWidth:"100%"}} /></div>}
             {versionLabel && <span className="font-mono">{versionLabel}</span>}
             {overviewHref && <a href={overviewHref} className="text-orange-400 hover:underline">Back to top ↑</a>}
           </div>
