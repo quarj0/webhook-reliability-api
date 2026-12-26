@@ -198,7 +198,7 @@ def _plan_names(value):
 _CREDIT_LIFECYCLE = re.compile(
     r"\b(?:roll(?:s|ed|ing)?[ -]*over|rollover|carry|carries|carried|carrying|"
     r"expir(?:e[sd]?|ing|y|ation)|reset(?:s|ting)?|renew(?:s|ed|ing|al)?|"
-    r"lose|lost|forfeit|next (?:month|period|cycle))\b"
+    r"lose|lost|forfeit|next (?:(?:billing|paid|calendar) )?(?:month|period|cycle))\b"
 )
 _CREDIT_CONTEXT = re.compile(
     r"\b(?:credits?|allowance[s]?|quota[s]?|prepaid|packs?|paid plans?|"

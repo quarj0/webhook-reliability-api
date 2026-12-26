@@ -300,7 +300,7 @@ class EnterpriseSupportConversationTests(TestCase):
             response, frames, answer = self.ask(q, conv)
             self.assertEqual(response.status_code, 200)
             conv = frames["start"]["conversation"]
-            self.assertIn("Not necessarily", answer)
+            self.assertIn("Not necessarily", answer, q)
             self.assertIn("When you may not need it", answer)
             self.assertIn("not a guarantee", answer)
             self.assertIn("Are you sending", answer)
@@ -316,12 +316,17 @@ class EnterpriseSupportConversationTests(TestCase):
         from apps.webhooks.models import Account, Project
 
         user = get_user_model().objects.get(username="enterprise@example.invalid")
+        _, owner_token = ControlToken.issue(
+            user=user, name="Verified owner fixture", expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=True,
+        )
+        auth = {"HTTP_AUTHORIZATION": "Bearer " + owner_token}
         account = Account.objects.create(name="Credit scope QA", slug="credit-scope-qa")
         project = Project.objects.create(account=account, name="Scoped", slug="scoped")
         AccountMembership.objects.create(user=user, account=account,
                                          role=AccountMembership.Role.OWNER)
         response, frames, answer = self.ask(
-            "How many unused Flex credits remain in my workspace?", auth=self.auth,
+            "How many unused Flex credits remain in my workspace?", auth=auth,
             project_id=str(project.pk),
         )
         self.assertEqual(response.status_code, 200)
@@ -330,14 +335,14 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertEqual(frames.get("action"), {"kind": "project_actions"})
         response, frames, answer = self.ask(
             "How many unused Team credits do I have left, and do they expire at renewal?",
-            auth=self.auth, project_id=str(project.pk),
+            auth=auth, project_id=str(project.pk),
         )
         self.assertEqual(response.status_code, 200)
         self.assertIn("effective allowance", answer.lower())
         self.assertIn("Unused Team allowance expires", answer)
         self.assertEqual(frames.get("action"), {"kind": "project_actions"})
         response, frames, answer = self.ask(
-            "Show current credit balance and when it expires", auth=self.auth,
+            "Show current credit balance and when it expires", auth=auth,
             project_id=str(project.pk),
         )
         self.assertEqual(response.status_code, 200)
@@ -352,7 +357,7 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertIn("Unused Team allowance expires", answer)
         self.assertNotIn("action", frames)
         response, frames, answer = self.ask(
-            "Cancel renewal on my Team subscription", auth=self.auth,
+            "Cancel renewal on my Team subscription", auth=auth,
             project_id=str(project.pk),
         )
         self.assertEqual(response.status_code, 200)
@@ -361,7 +366,7 @@ class EnterpriseSupportConversationTests(TestCase):
         model.assert_not_called()
 
         response, frames, answer = self.ask(
-            "My credits are low; when does my Team API key expire?", auth=self.auth,
+            "My credits are low; when does my Team API key expire?", auth=auth,
         )
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("Only unused, active Flex", answer)

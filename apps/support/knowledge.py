@@ -172,7 +172,7 @@ def product_fit_reply(question, previous_question=""):
         "for investigation. It is not a guarantee that every receiver will succeed.\n\n"
         "**When you may not need it:** one simple low-risk integration, or an "
         "application that already has dependable queueing, signing, retry, "
-        "monitoring and recovery infrastructure.\n\n"
+        "monitoring and recovery mechanisms.\n\n"
         "Are you sending your own application events, receiving events from other "
         "providers, or trying to improve an existing webhook system?",
         [{"title": "How Hookstride works", "url": "/how-it-works", "excerpt": ""},
