@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 const samples = [
   ["/", "/pricing", "/how-it-works", "/integrations", "/integrations/stripe"],
   ["/docs", "/docs/reference", "/docs/performance", "/compare", "/compare/hookdeck"],
-  ["/docs/cli", "/docs/sdks"],
+  ["/docs/cli", "/docs/sdks", "/changelog"],
   ["/tools", "/tools/webhook-signature-verifier", "/support", "/terms", "/privacy"],
   ["/integrations/paystack", "/integrations/github", "/integrations/shopify", "/integrations/resend", "/integrations/custom"],
   ["/compare/build-vs-buy", "/compare/svix", "/compare/hook0", "/security", "/security-policy"],
@@ -210,3 +210,28 @@ for (const theme of ["light", "dark"] as const) {
     } finally { await context.close(); }
   });
 }
+
+test("changelog release cards and links remain readable in both system themes", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    for (const width of [1366, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/changelog");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const entry = page.getByRole("region", { name: "Released updates" }).locator("article").first();
+      for (const locator of [
+        entry.locator("h3"), entry.locator(".changelog-category"), entry.locator(".changelog-summary"),
+        entry.locator(".changelog-highlights li").first(), entry.locator(".changelog-links a").first(),
+      ]) {
+        expect((await contrast(locator)).rate, `${theme} at ${width}px`).toBeGreaterThanOrEqual(4.5);
+      }
+      await noViewportOverflow(page);
+      const permalink = entry.getByRole("link", { name: /Permalink to / });
+      await permalink.focus();
+      await expect(permalink).toBeFocused();
+      await expect(permalink).toHaveCSS("outline-style", "solid");
+      await page.screenshot({ path: `test-results/public-source-design/changelog-${theme}-${width}.png`, fullPage: true });
+    }
+  }
+});
