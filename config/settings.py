@@ -733,7 +733,10 @@ GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
 GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 # Global readiness fences must not be tied to a single workspace or project.
-GO_TRUSTED_REFERENCE_ROLLOUT = env_optional_bool("HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT")
+# Automatic on a supported fleet. Explicit false is an emergency rollback only.
+GO_TRUSTED_REFERENCE_ROLLOUT = env_optional_bool(
+    "HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT", True,
+)
 GO_TRUSTED_REFERENCE_DATABASE_URL = env_optional_text(
     "HOOKSTRIDE_GO_TRUSTED_REFERENCE_DATABASE_URL", "",
 )

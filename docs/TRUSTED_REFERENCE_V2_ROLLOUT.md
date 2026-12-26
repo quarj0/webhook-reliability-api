@@ -23,23 +23,31 @@ them. Do not retire v1 for a still-unmigrated incoming source.
 
 ## Cross-stack validation
 
-- Keep `HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT` off while the approved Go
-  schema and public runtime, Django API, and fleet config sync are being
-  updated. Do not publish a reference-mode snapshot to a mixed-version fleet.
-- Use a dedicated non-inherited login for the Django reference client. Grant
-  schema usage and execute on the exact
-  `publish_trusted_reference_binding(uuid,uuid,uuid,uuid,uuid,uuid,text)`
-  and `retire_trusted_reference_binding(uuid,uuid,uuid,uuid,uuid,uuid,text)`
-  functions only. Do not grant table access or reuse an owner, config-sync,
-  ingress-writer, worker or dashboard credential.
-- Configure the API-only DSN with certificate hostname verification and a
-  separately pinned `HOOKSTRIDE_GO_TRUSTED_REFERENCE_TARGET_ID`. The
-  database validates the active target and workspace/project/source/destination.
+- There is no customer or per-workspace enable switch. After the canonical
+  fleet schema and services are upgraded, the runtime discovers the feature
+  automatically. In a mixed-version deployment the projector keeps reference
+  source identities inert until the updated Go schema is present. For an
+  emergency rollback only, explicitly set
+  `HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT=0` on the Django and Go services.
+- Once per environment, install a dedicated non-inherited login for the Django
+  reference client. Give it schema usage and execute on the exact
+  `trusted_reference_publisher_ready(uuid)`,
+  `publish_trusted_reference_binding(uuid,uuid,uuid,uuid,uuid,uuid,text)` and
+  `retire_trusted_reference_binding(uuid,uuid,uuid,uuid,uuid,uuid,text)`
+  functions only. Do not grant table access, grant the internal assertion
+  function, or use an owner, config-sync, ingress-writer, worker or dashboard
+  credential.
+- Configure the API-only `HOOKSTRIDE_GO_TRUSTED_REFERENCE_DATABASE_URL` in
+  your secret manager with certificate hostname verification, and pin its
+  target using the separately verified `HOOKSTRIDE_GO_TRUSTED_REFERENCE_TARGET_ID`.
+  The API requires a read-only receipt from this exact target, with both write
+  privileges and no broader role access, in addition to the canonical private
+  database/schema and public Go ingress capabilities.
 - The Go ingress login needs access only to read its scoped routing projection.
   The existing trusted fleet publication role owns snapshot and generation
   regeneration; the web role must not get these privileges.
-- Enable the same global readiness setting on the validated dev runtimes. Use
-  the current v2 edge status, then a disposable project and real receiver to
+- Check the current v2 edge capability and scoped authenticated API receipt.
+  Use a disposable project and real receiver to
   verify matching and unmatched, stale and duplicate retries, wrong project,
   retirement and deliberate re-registration, paused source, re-activation,
   quota accounting, and a failed projector without a success response.

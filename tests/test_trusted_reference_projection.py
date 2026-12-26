@@ -1,11 +1,15 @@
 """Exercise trusted reference lifecycle against the real disposable Go schema."""
 
 import os
+from hashlib import sha256
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import httpx
 import psycopg
 import pytest
+from django.core.cache import cache
 from django.test import override_settings
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -16,8 +20,12 @@ from apps.controlplane.go_inbound_sync import (
     sync_trusted_reference_generation,
 )
 from apps.controlplane.go_project_sync import sync_destinations
-from apps.ingress.control_api import delete_workspace_reference_binding
+from apps.ingress.control_api import (
+    _go_reference_setup_available,
+    delete_workspace_reference_binding,
+)
 from apps.ingress.models import IncomingSource, ReferenceBinding
+from apps.ingress.reference_store import publish_reference_binding, reference_publication_ready
 from apps.webhooks.models import Account, Endpoint, Project
 
 
@@ -141,7 +149,7 @@ def test_rollout_off_allows_authorized_retirement_and_reprojects_without_revivin
             )
             sync_destinations(cur, project.pk, [(destination.pk, destination.name)])
 
-            def project_sources(rollout):
+            def project_sources(rollout, *, supported=True):
                 with override_settings(GO_TRUSTED_REFERENCE_ROLLOUT=rollout), target.transaction():
                     active_ids, inert_ids = set(), set()
                     configs, revisions = seal_managed_source_projection(
@@ -161,15 +169,105 @@ def test_rollout_off_allows_authorized_retirement_and_reprojects_without_revivin
                            WHERE id=%s AND project_id=%s""",
                         (source.pk, project.pk),
                     )
-                    expected_epoch = activation if rollout else None
-                    assert cur.fetchone() == (rollout, rollout, rollout, expected_epoch)
+                    live = rollout and supported
+                    expected_epoch = activation if live else None
+                    assert cur.fetchone() == (live, live, live, expected_epoch)
 
+            # Django may lead its Go schema during an ordinary rolling update.
+            # Simulate that exact schema boundary without committing DDL changes.
+            with target.transaction(force_rollback=True):
+                cur.execute(
+                    "ALTER FUNCTION hookstride_data.trusted_reference_publisher_ready(uuid)"
+                    " RENAME TO disposable_readiness_missing",
+                )
+                project_sources(True, supported=False)
             project_sources(True)
             project_sources(False)
-            with override_settings(
-                GO_TRUSTED_REFERENCE_DATABASE_URL=make_conninfo(dsn, user=role, password=password),
+            publisher_dsn = make_conninfo(dsn, user=role, password=password)
+            def ready(dsn=publisher_dsn, target=database_id):
+                with override_settings(
+                    GO_TRUSTED_REFERENCE_DATABASE_URL=dsn,
+                    GO_TRUSTED_REFERENCE_TARGET_ID=str(target),
+                ):
+                    return reference_publication_ready()
+
+            # Neither syntactically valid credentials nor one write grant can
+            # advertise readiness; use a read-only connection to verify both.
+            assert not ready()
+            cur.execute(sql.SQL(
+                "GRANT EXECUTE ON FUNCTION"
+                " hookstride_data.trusted_reference_publisher_ready(uuid) TO {}",
+            ).format(sql.Identifier(role)))
+            assert not ready()
+            cur.execute(sql.SQL(
+                "GRANT EXECUTE ON FUNCTION hookstride_data.publish_trusted_reference_binding"
+                "(uuid,uuid,uuid,uuid,uuid,uuid,text) TO {}",
+            ).format(sql.Identifier(role)))
+            assert ready()
+            # An edge or proxy without every exact marker cannot enable setup;
+            # a warm real edge receipt cannot hide a database grant revocation.
+            edge_origin = f"https://{uuid4().hex}.isolated-reference.test"
+            edge_cache_key = "go-trusted-reference:" + sha256(edge_origin.encode()).hexdigest()
+            edge_headers = {
+                "X-Hookstride-Data-Plane": "go",
+                "X-Hookstride-Managed-Ingress": "1",
+                "X-Hookstride-Trusted-Reference": "v1",
+            }
+
+            def probe(request):
+                assert request.method == "POST"
+                assert request.url.path == "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+                assert request.content == b""
+                assert request.headers.get("Authorization") is None
+                return httpx.Response(404, headers=edge_headers)
+
+            with httpx.Client(transport=httpx.MockTransport(probe)) as client, patch(
+                "apps.ingress.control_api._ingress_edge", client,
+            ), override_settings(
+                GO_TRUSTED_REFERENCE_DATABASE_URL=publisher_dsn,
                 GO_TRUSTED_REFERENCE_TARGET_ID=str(database_id),
             ):
+                cache.delete(edge_cache_key)
+                assert _go_reference_setup_available(project, edge_origin, fresh_edge=True)
+                edge_headers["X-Hookstride-Data-Plane"] = "proxy"
+                assert not _go_reference_setup_available(project, edge_origin, fresh_edge=True)
+                edge_headers["X-Hookstride-Data-Plane"] = "go"
+                assert _go_reference_setup_available(project, edge_origin, fresh_edge=True)
+                cur.execute(sql.SQL(
+                    "GRANT SELECT ON hookstride_data.projects TO {}",
+                ).format(sql.Identifier(role)))
+                assert not _go_reference_setup_available(project, edge_origin)
+                cur.execute(sql.SQL(
+                    "REVOKE SELECT ON hookstride_data.projects FROM {}",
+                ).format(sql.Identifier(role)))
+                assert _go_reference_setup_available(project, edge_origin)
+                cache.delete(edge_cache_key)
+            assert not ready(target=uuid4())
+            assert not ready(dsn=dsn)
+            cur.execute(sql.SQL("GRANT SELECT ON hookstride_data.projects TO {}").format(
+                sql.Identifier(role),
+            ))
+            assert not ready()
+            cur.execute(sql.SQL("REVOKE SELECT ON hookstride_data.projects FROM {}").format(
+                sql.Identifier(role),
+            ))
+            assert ready()
+            cur.execute(sql.SQL(
+                "REVOKE EXECUTE ON FUNCTION hookstride_data.publish_trusted_reference_binding"
+                "(uuid,uuid,uuid,uuid,uuid,uuid,text) FROM {}",
+            ).format(sql.Identifier(role)))
+            assert not ready()
+            with override_settings(
+                GO_TRUSTED_REFERENCE_ROLLOUT=False,
+                GO_TRUSTED_REFERENCE_DATABASE_URL=publisher_dsn,
+                GO_TRUSTED_REFERENCE_TARGET_ID=str(database_id),
+            ):
+                with patch("apps.ingress.reference_store._write_reference") as writer:
+                    assert not publish_reference_binding(
+                        workspace=owner.pk, project=project.pk, source=source.pk,
+                        destination=destination.pk, binding=removed.pk, reference=removed.reference,
+                    )
+                    writer.assert_not_called()
                 assert delete_workspace_reference_binding(project, removed.pk).status_code == 204
             assert not ReferenceBinding.objects.filter(pk=removed.pk).exists()
             # A stale Django snapshot must also be fenced by the immutable

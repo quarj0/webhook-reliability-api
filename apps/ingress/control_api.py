@@ -48,6 +48,7 @@ from apps.ingress.native_setup import (
 )
 from apps.ingress.reference_store import (
     publish_reference_binding,
+    reference_publication_ready,
     reference_target,
     retire_reference_binding,
 )
@@ -277,7 +278,7 @@ def shopify_setup_available(project):
     )
 
 
-def _go_reference_setup_available(project, origin):
+def _go_reference_setup_available(project, origin, *, fresh_edge=False):
     if (
         not origin or not settings.GO_TRUSTED_REFERENCE_ROLLOUT
         or project.environment != Project.Environment.PRODUCTION
@@ -287,8 +288,8 @@ def _go_reference_setup_available(project, origin):
     base = urlsplit(origin)._replace(path="").geturl()
     key = "go-trusted-reference:" + sha256(base.encode()).hexdigest()
     ready = cache.get(key)
-    if ready is not None:
-        return ready
+    if ready is not None and not fresh_edge:
+        return ready and reference_publication_ready()
     try:
         probe = base + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
         with _ingress_edge.stream("POST", probe) as response:
@@ -301,7 +302,8 @@ def _go_reference_setup_available(project, origin):
     except (httpx.HTTPError, httpx.InvalidURL):
         ready = False
     cache.set(key, ready, timeout=30 if ready else 10)
-    return ready
+    # Never cache a positive database-authority receipt across a role revocation.
+    return ready and reference_publication_ready()
 
 
 def _native_setup(project, origin):
@@ -555,7 +557,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 raise ValidationError({"routing": "Select a destination for this source."})
         go_custom = data["provider"] == "custom" and bool(go_origin)
         if go_custom and data["routing"] == IncomingSource.Routing.REFERENCE:
-            if not _go_reference_setup_available(project, go_origin):
+            if not _go_reference_setup_available(project, go_origin, fresh_edge=True):
                 raise ValidationError({"routing": "Trusted reference intake is not ready."})
         elif go_custom and data.get("reference_path"):
             raise ValidationError({"reference_path": "Use a reference-mode source for this field."})

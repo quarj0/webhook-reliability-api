@@ -164,3 +164,20 @@ $function$;
 REVOKE ALL ON FUNCTION hookstride_data.retire_trusted_reference_binding(
     uuid,uuid,uuid,uuid,uuid,uuid,text
 ) FROM PUBLIC;
+
+
+-- Read-only readiness for the same execute-only audience. No binding or project
+-- is read or changed. Keep this explicitly granted alongside the two writes.
+CREATE OR REPLACE FUNCTION hookstride_data.trusted_reference_publisher_ready(target_database uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
+BEGIN
+    PERFORM hookstride_data.assert_trusted_reference_publisher(target_database);
+    RETURN COALESCE(has_function_privilege(session_user, to_regprocedure(
+        'hookstride_data.publish_trusted_reference_binding(uuid,uuid,uuid,uuid,uuid,uuid,text)'
+    )::oid, 'EXECUTE'),false)
+    AND COALESCE(has_function_privilege(session_user, to_regprocedure(
+        'hookstride_data.retire_trusted_reference_binding(uuid,uuid,uuid,uuid,uuid,uuid,text)'
+    )::oid, 'EXECUTE'),false);
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.trusted_reference_publisher_ready(uuid) FROM PUBLIC;

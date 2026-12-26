@@ -159,14 +159,8 @@ func main() {
 		log.Fatal(err)
 	}
 	if managedSources != nil && managedSources.commissioned &&
-		os.Getenv("HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT") == "1" {
-		var trustedReady bool
-		err = writer.QueryRow(startup, `
-			SELECT COALESCE(has_table_privilege(
-			    to_regclass('hookstride_data.inbound_reference_bindings')::oid,'SELECT'
-			),false)
-		`).Scan(&trustedReady)
-		managedSources.trustedReferenceReady = err == nil && trustedReady
+		trustedReferenceAutoEnabled(os.Getenv("HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT")) {
+		managedSources.trustedReferenceReady = trustedReferenceReaderReady(startup, writer)
 	}
 	if managedSources != nil && len(sources) > 0 {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
