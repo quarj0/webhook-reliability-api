@@ -7,6 +7,11 @@ on:
         description: "Publish an existing, reviewed stable CLI release (e.g. cli-v1.0.0); leave empty to validate only"
         required: false
         type: string
+      announce_discord:
+        description: "Post a Discord release announcement only with separate explicit approval"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -192,7 +197,7 @@ jobs:
   announce:
     name: Announce published Hookstride CLI
     needs: [build, publish]
-    if: needs.publish.result == 'success'
+    if: needs.publish.result == 'success' && inputs.announce_discord == true
     permissions:
       contents: write
     uses: ./.github/workflows/announce-package-release.yml

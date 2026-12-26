@@ -37,7 +37,7 @@ def server(tmp_path_factory):
     ], check=True, capture_output=True)
     calls: list[dict] = []
     accepted: dict[tuple[str, str], dict] = {}
-    mode = {"poll_status": 200}
+    mode = {"poll_status": 200, "post_override": None, "poll_override": None}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -82,6 +82,8 @@ def server(tmp_path_factory):
                 assert self.headers.get("Authorization") == f"Bearer {KEY}"
                 if mode["poll_status"] != 200:
                     self.reply(mode["poll_status"], {"detail": "fixture error"})
+                elif mode["poll_override"] is not None:
+                    self.reply(200, mode["poll_override"])
                 else:
                     self.reply(200, {"id": EVENT, "status": "delivered", "attempt_count": 1})
             else:
@@ -98,6 +100,10 @@ def server(tmp_path_factory):
             assert self.headers.get("X-Hookstride-Accept-Held-Events") == ("1" if version == "v2" else None)
             idem = self.headers.get("Idempotency-Key")
             assert idem
+            if mode["post_override"] is not None:
+                code, receipt = mode["post_override"]
+                self.reply(code, receipt)
+                return
             if idem.startswith("error-"):
                 self.reply(int(idem.split("-")[1]), {"detail": "fixture error"})
                 return
@@ -278,3 +284,110 @@ def test_v1_payload_file_limit_stays_64_kib(server, tmp_path):
                  "--payload-file", str(path))
     assert result.returncode != 0 and "64 KiB" in result.stderr
     assert not calls
+
+
+@pytest.mark.parametrize("version", ["v1", "v2"])
+@pytest.mark.parametrize("malformed", [
+    {}, {"status": None}, {"status": []}, {"status": {"private": "status"}},
+    {"status": ""}, {"status": "unknown"}, {"status": 123},
+])
+def test_malformed_initial_2xx_receipt_preserves_generated_key_without_retry(server, tmp_path, version, malformed):
+    _, _, calls, _, mode = server
+    calls.clear()
+    mode["post_override"] = (201, {"id": EVENT, **malformed})
+    try:
+        result = run(server, tmp_path, "--api-version", version, "--project", PROJECT, "--json",
+                     "events", "send", DEST, "--wait")
+    finally:
+        mode["post_override"] = None
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "Unexpected event acceptance response" in result.stderr
+    assert len(calls) == 1 and calls[0]["method"] == "POST"
+    assert calls[0]["key"] in result.stderr
+    assert "identical data" in result.stderr and "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize("code,status,deadline", [
+    (202, "held_for_credits", None), (202, "held_for_credits", []),
+    (202, "held_for_credits", "garbage"), (202, "held_for_credits", "2026-12-27T00:00:00"),
+    (202, "held_for_credits", "2026-12-27T25:00:00Z"),
+    (202, "held_for_credits", "2026-12-27T00:00:00+00:99"),
+    (202, "expired_for_credits", EXPIRES), (201, "held_for_credits", EXPIRES),
+    (201, "expired_for_credits", EXPIRES), (202, "pending", EXPIRES),
+    (200, "held_for_credits", "2026-12-27T00:00:00"),
+])
+def test_malformed_held_receipts_fail_closed_without_autoretry(server, tmp_path, code, status, deadline):
+    _, _, calls, _, mode = server
+    calls.clear()
+    mode["post_override"] = (code, {"id": EVENT, "status": status, "credit_hold_expires_at": deadline})
+    try:
+        result = run(server, tmp_path, "--api-version", "v2", "--project", PROJECT, "--json",
+                     "events", "send", DEST, "--idempotency-key", "original-key")
+    finally:
+        mode["post_override"] = None
+    assert result.returncode == 1
+    assert result.stdout == "" and "Unexpected event acceptance response" in result.stderr
+    assert "original --idempotency-key" in result.stderr and "Traceback" not in result.stderr
+    assert len(calls) == 1 and calls[0]["key"] == "original-key"
+
+
+@pytest.mark.parametrize("deadline", ["2026-12-27T00:00:00.123456789Z", "2026-12-27T00:00:00+00:00"])
+def test_duplicate_held_receipt_accepts_actual_aware_timestamp_formats(server, tmp_path, deadline):
+    _, _, calls, _, mode = server
+    calls.clear()
+    mode["post_override"] = (200, {"id": EVENT, "status": "held_for_credits", "credit_hold_expires_at": deadline})
+    try:
+        result = run(server, tmp_path, "--api-version", "v2", "--project", PROJECT, "--json",
+                     "events", "send", DEST)
+    finally:
+        mode["post_override"] = None
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["credit_hold_expires_at"] == deadline
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("poll", [
+    {"id": EVENT, "status": []}, {"id": EVENT, "status": {}}, {"id": EVENT},
+    {"id": EVENT, "status": "unrecognized"}, {"status": "delivered"},
+    {"id": DEST, "status": "delivered"},
+    {"id": EVENT, "status": "held_for_credits", "credit_hold_expires_at": "naive"},
+    {"id": EVENT, "status": "held_for_credits", "credit_hold_expires_at": "2026-12-28T00:00:00Z"},
+])
+def test_malformed_poll_never_overwrites_last_verified_held_receipt(server, tmp_path, poll):
+    _, _, calls, _, mode = server
+    calls.clear()
+    mode["post_override"] = (202, {"id": EVENT, "status": "held_for_credits", "credit_hold_expires_at": EXPIRES})
+    mode["poll_override"] = poll
+    try:
+        result = run(server, tmp_path, "--api-version", "v2", "--project", PROJECT, "--json",
+                     "events", "send", DEST, "--wait")
+    finally:
+        mode.update(post_override=None, poll_override=None)
+    assert result.returncode == 1 and "Traceback" not in result.stderr
+    receipt = json.loads(result.stdout)
+    assert receipt["accepted"] and receipt["poll_failed"] and receipt["id"] == EVENT
+    assert receipt["status"] == "held_for_credits" and receipt["credit_hold_expires_at"] == EXPIRES
+    assert receipt["idempotency_key"] == calls[0]["key"]
+    assert [x["method"] for x in calls] == ["POST", "GET"]
+
+
+@pytest.mark.parametrize("poll", [
+    {"id": EVENT, "status": []}, {"id": EVENT, "status": {}},
+    {"id": EVENT, "status": "held_for_credits", "credit_hold_expires_at": EXPIRES},
+])
+def test_v1_malformed_poll_keeps_last_verified_funded_receipt(server, tmp_path, poll):
+    _, _, calls, _, mode = server
+    calls.clear()
+    mode["post_override"] = (201, {"id": EVENT, "status": "pending"})
+    mode["poll_override"] = poll
+    try:
+        result = run(server, tmp_path, "--project", PROJECT, "--json", "events", "send", DEST, "--wait")
+    finally:
+        mode.update(post_override=None, poll_override=None)
+    assert result.returncode == 1 and "Traceback" not in result.stderr
+    receipt = json.loads(result.stdout)
+    assert receipt["accepted"] and receipt["poll_failed"] and receipt["id"] == EVENT
+    assert receipt["status"] == "pending" and "credit_hold_expires_at" not in receipt
+    assert receipt["idempotency_key"] == calls[0]["key"]
+    assert [x["method"] for x in calls] == ["POST", "GET"]

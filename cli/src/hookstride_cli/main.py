@@ -9,12 +9,14 @@ import contextlib
 import getpass
 import json
 import os
+import re
 import sys
 import tempfile
 import time
 import unicodedata
 import uuid
 import warnings
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -33,6 +35,8 @@ VERSION = __version__
 PAYLOAD_LIMITS = {"v1": 64 * 1024, "v2": 256 * 1024}
 DEFAULT_API_VERSIONS = {"production": "v1", "dev": "v2"}
 PUBLIC_PROBE_PATHS = {"/health/", "/ready/", "/status/", "/api/v2/health/"}
+DELIVERY_STATUSES = frozenset({"pending", "delivering", "delivered", "failed"})
+CREDIT_HOLD_STATUSES = frozenset({"held_for_credits", "expired_for_credits"})
 ORIGINS = {
     "dev": "https://api-dev.hookstride.com",
     "production": "https://api.hookstride.com",
@@ -207,6 +211,40 @@ def _token() -> str:
     return token
 
 
+def _hold_deadline(value: Any) -> datetime | None:
+    # The API serializes an RFC3339 timestamp; require a real timezone-aware
+    # instant (Z or a numeric offset) and reject arbitrary/naive text.
+    if not isinstance(value, str) or len(value) > 40 or not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", value
+    ):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed if parsed.utcoffset() is not None else None
+    except ValueError:
+        return None
+
+
+def _valid_event_result(data: Any, api_version: str) -> bool:
+    if not isinstance(data, dict):
+        return False
+    status = data.get("status")
+    event_id = data.get("id")
+    if not isinstance(status, str) or not isinstance(event_id, str):
+        return False
+    try:
+        _uuid(event_id)
+    except CLIError:
+        return False
+    if status in DELIVERY_STATUSES:
+        return True
+    return (
+        api_version == "v2"
+        and status in CREDIT_HOLD_STATUSES
+        and _hold_deadline(data.get("credit_hold_expires_at")) is not None
+    )
+
+
 def _request(
     session: Session,
     path: str,
@@ -283,16 +321,17 @@ def _request(
         raise CLIError(f"API request failed (HTTP {response.status_code}).")
     try:
         data = response.json()
-        if submission_key is not None and (
-            response.status_code not in ({200, 201, 202} if session.api_version == "v2" else {200, 201})
-            or not isinstance(data, dict)
-            or (response.status_code == 202 and data.get("status") != "held_for_credits")
-            or (
-                data.get("status") in {"held_for_credits", "expired_for_credits"}
-                and (session.api_version != "v2" or not (isinstance(data.get("credit_hold_expires_at"), str) and data["credit_hold_expires_at"].strip()))
-            )
-        ):
-            raise CLIError("Unexpected event acceptance response.")
+        if submission_key is not None:
+            allowed_codes = {200, 201, 202} if session.api_version == "v2" else {200, 201}
+            if response.status_code not in allowed_codes or not _valid_event_result(data, session.api_version):
+                raise CLIError("Unexpected event acceptance response.")
+            # New held acceptance is 202; 200 may be a duplicate receipt.
+            # New funded acceptance is 201 and cannot be held or expired.
+            status = data["status"]
+            if (response.status_code == 202 and status != "held_for_credits") or (
+                response.status_code == 201 and status in CREDIT_HOLD_STATUSES
+            ):
+                raise CLIError("Unexpected event acceptance response.")
         return data
     except ValueError as exc:
         raise CLIError("API returned a non-JSON response.") from exc
@@ -1032,7 +1071,7 @@ def events_send(
             auth_token=token,
             submission_key=submission_key,
         )
-        if not isinstance(data, dict) or not isinstance(data.get("id"), str):
+        if not _valid_event_result(data, session.api_version):
             raise CLIError("Unexpected event creation response.")
         try:
             event_id = _uuid(data["id"])
@@ -1042,7 +1081,7 @@ def events_send(
         raise CLIError(f"{exc} {retry_hint}") from None
     if not session.json_output:
         session.console.print(f"[green]✓[/green] Event accepted: {_escaped(event_id)}")
-    hold_statuses = {"held_for_credits", "expired_for_credits"}
+    hold_statuses = CREDIT_HOLD_STATUSES
 
     def output_data(*, timed_out: bool = False, poll_failed: bool = False) -> dict[str, Any]:
         result: dict[str, Any] = {"id": event_id, "status": data.get("status")}
@@ -1089,18 +1128,14 @@ def events_send(
         while True:
             try:
                 polled = _request(session, session.route(f"/api/v2/events/{event_id}/"), auth_token=token)
-                if (
-                    not isinstance(polled, dict)
-                    or not isinstance(polled.get("status"), str)
-                    or not polled["status"]
-                    or ("id" in polled and polled["id"] != event_id)
-                    or (polled.get("status") in hold_statuses and (
-                        session.api_version != "v2"
-                        or not isinstance(polled.get("credit_hold_expires_at"), str)
-                        or not polled["credit_hold_expires_at"].strip()
-                    ))
-                ):
+                if not _valid_event_result(polled, session.api_version) or _uuid(polled["id"]) != event_id:
                     raise CLIError("Unexpected event status response.")
+                if (
+                    data["status"] in hold_statuses and polled["status"] in hold_statuses
+                    and _hold_deadline(data.get("credit_hold_expires_at"))
+                    != _hold_deadline(polled.get("credit_hold_expires_at"))
+                ):
+                    raise CLIError("Unexpected change to the credit-hold deadline.")
             except CLIError as exc:
                 fail_wait(f"Could not check delivery status. {exc}")
             data = polled
