@@ -1,5 +1,6 @@
 import {test,expect} from "@playwright/test";
 import {createCipheriv,createHash,randomBytes} from "node:crypto";
+import {inventory} from "../../src/lib/testing-resources";
 
 const workspace="11111111-1111-1111-1111-111111111111",project="22222222-2222-2222-2222-222222222222";
 const source="33333333-3333-3333-3333-333333333333",destination="44444444-4444-4444-4444-444444444444",keyId="55555555-5555-5555-5555-555555555555",receiptId="66666666-6666-6666-6666-666666666666",deliveryId="77777777-7777-7777-7777-777777777777";
@@ -71,4 +72,15 @@ test("persisted Testing resources and signed simulations remain isolated from Pr
   await expect(page.getByText("Rehearsal recorded. No payload was resent and no network delivery took place.")).toBeVisible();
   expect(writes).toHaveLength(3);expect(productionCalls).toBe(0);
   expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain(secret);
+});
+
+
+test("source decoder accepts more than 102 connections but preserves scope and inventory safety",()=>{
+  const base={project_id:project,environment:"testing",is_active:true,updated_at:new Date().toISOString()};
+  const sources=Array.from({length:105},(_,i)=>({...base,id:"00000000-0000-0000-0000-"+String(i+1).padStart(12,"0"),name:"Account "+i,provider:"stripe"}));
+  const value={project_id:project,account_id:workspace,environment:"testing",providers:["stripe"],key_scopes:["events:read"],can_manage:true,can_manage_keys:true,sources,destinations:[],routes:[],keys:[]};
+  expect(inventory(value,workspace,project)?.sources).toHaveLength(105);
+  expect(inventory({...value,sources:[...sources,sources[0]]},workspace,project)).toBeNull();
+  expect(inventory({...value,sources:[...sources.slice(1),{...sources[0],project_id:workspace}]},workspace,project)).toBeNull();
+  expect(inventory({...value,sources:Array(1025).fill(sources[0])},workspace,project)).toBeNull();
 });

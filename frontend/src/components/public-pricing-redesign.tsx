@@ -33,7 +33,7 @@ const TIERS = [
       "1 active project",
       "3 active API keys",
       "3 active destinations",
-      "2 active sources & 5 routes",
+      "No source plan cap · 5 custom routes",
       "7-day event retention",
     ],
     features: [
@@ -58,7 +58,7 @@ const TIERS = [
       "3 active projects",
       "10 active API keys",
       "10 active destinations",
-      "5 active sources & 25 routes",
+      "No source plan cap · 25 custom routes",
       "30-day event retention",
     ],
     features: [
@@ -83,7 +83,7 @@ const TIERS = [
       "10 active projects",
       "25 active API keys",
       "25 active destinations",
-      "15 active sources & 100 routes",
+      "No source plan cap · 100 custom routes",
       "90-day event retention",
     ],
     features: [
@@ -107,7 +107,7 @@ const TIERS = [
     limits: [
       "10–50 projects (contract)",
       "Configurable API keys & destinations",
-      "Configurable sources & routes",
+      "No source plan cap · custom routes",
       "7–90d included; extend to 360d",
       "Priority support",
     ],

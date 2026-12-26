@@ -586,7 +586,9 @@ export default async function DocsPage() {
                 <h3>Connect your sender</h3>
                 <p>
                   Create a source in the dashboard and copy its gateway URL into
-                  the sender&apos;s webhook settings.
+                  the sender&apos;s webhook settings. Source connections have no
+                  commercial plan count cap; each distinct provider account can
+                  connect separately when its verification and setup are available.
                 </p>
                 <Link href="/dashboard">
                   Connect a source <span aria-hidden="true">→</span>
@@ -597,6 +599,9 @@ export default async function DocsPage() {
                 <h3>Choose destinations</h3>
                 <p>
                   Add destinations within your project and fan-out limits.
+                  One unfiltered default forwarding path per source can reuse an
+                  existing destination without consuming a custom routing rule.
+                  Additional rules remain subject to plan limits.
                   Route by event type, an exact JSON field value where supported,
                   or a trusted reference. Shopify uses event subscriptions.
                 </p>

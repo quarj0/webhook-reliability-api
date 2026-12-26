@@ -49,6 +49,13 @@ export default function BillingPolicyPage() {
           </li>
         </ul>
         <p>
+          Incoming source connections carry no commercial count cap or
+          per-source fee on any plan. Each may use one unfiltered default
+          forwarding path to an existing destination. Additional custom routing
+          rules remain subject to applicable plan limits; accepted traffic,
+          payload, verification and abuse controls remain in effect.
+        </p>
+        <p>
           See{" "}
           <Link href="/pricing" className="underline">
             Pricing

@@ -128,3 +128,19 @@ test("rollover is limited to eligible active Flex packs, not included paid-perio
   await expect(page.getByText("Separately purchased eligible Flex credits retain their original terms", { exact: false })).toBeVisible();
   await expect(page.getByText("Standard Custom included monthly allowances do not accumulate across billing periods.", { exact: false })).toBeVisible();
 });
+
+
+test("every tier separates source connections from custom route allowances", async ({ page }) => {
+  await page.goto("/pricing");
+  const cards = page.locator("[data-pricing-tier]");
+  await expect(cards).toHaveCount(4);
+  for (const card of await cards.all()) {
+    await expect(card.getByText(/No source plan cap/)).toBeVisible();
+  }
+  await expect(cards.nth(0)).toContainText("5 custom routes");
+  await expect(cards.nth(1)).toContainText("25 custom routes");
+  await expect(cards.nth(2)).toContainText("100 custom routes");
+  await page.goto("/billing-policy");
+  await expect(page.getByText(/Incoming source connections carry no commercial count cap/)).toBeVisible();
+  await expect(page.getByText(/accepted traffic, payload, verification and abuse controls remain in effect/)).toBeVisible();
+});
