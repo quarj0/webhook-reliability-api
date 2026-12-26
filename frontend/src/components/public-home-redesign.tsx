@@ -40,7 +40,7 @@ const LIFECYCLE_STAGES = [
   {
     id: "accepted",
     label: "1. Accepted",
-    status: "202 Accepted",
+    status: "201 Created",
     color: "text-orange-400 border-orange-500/40 bg-orange-500/10",
     title: "Durable Intake & Idempotency",
     detail:
@@ -100,7 +100,7 @@ export default function HookstrideHomePage() {
 
       <main id="main" className="mx-auto max-w-6xl px-4 sm:px-6">
         {/* Hero Section */}
-        <section className="grid grid-cols-1 items-center gap-10 py-16 lg:grid-cols-12 lg:py-24">
+        <section id="about" className="scroll-mt-28 grid grid-cols-1 items-center gap-10 py-16 lg:grid-cols-12 lg:py-24">
           <div className="space-y-6 lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -152,7 +152,7 @@ export default function HookstrideHomePage() {
           </div>
 
           {/* Interactive Code Switcher */}
-          <div className="overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#111113] shadow-2xl lg:col-span-6">
+          <div id="getting-started" className="scroll-mt-28 overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#111113] shadow-2xl lg:col-span-6">
             <div className="flex items-center justify-between border-b border-zinc-800/90 bg-[#0c0c0e] px-3 py-2">
               <div className="flex items-center gap-1">
                 {(
@@ -165,6 +165,7 @@ export default function HookstrideHomePage() {
                   <button
                     key={tab.id}
                     type="button"
+                    aria-pressed={activeTab === tab.id}
                     onClick={() => {
                       setActiveTab(tab.id);
                       setCopied(false);
@@ -208,9 +209,9 @@ export default function HookstrideHomePage() {
         <section
           aria-label="Illustrative delivery flow"
           id="lifecycle"
-          className="space-y-6 border-t border-zinc-800/80 py-16"
+          className="scroll-mt-28 space-y-6 border-t border-zinc-800/80 py-16"
         >
-          <div className="max-w-2xl space-y-2">
+          <div id="how-it-works" className="scroll-mt-28 max-w-2xl space-y-2">
             <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
               Delivery Lifecycle
             </span>
@@ -230,6 +231,7 @@ export default function HookstrideHomePage() {
                 <button
                   key={stage.id}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => setActiveStageId(stage.id)}
                   className={`rounded-xl border p-4 text-left transition-all cursor-pointer ${
                     selected
@@ -269,7 +271,7 @@ export default function HookstrideHomePage() {
         </section>
 
         {/* Three Focused Pillars (Replaces repetitive 01-06 blocks) */}
-        <section className="grid grid-cols-1 gap-4 border-t border-zinc-800/80 py-16 md:grid-cols-3">
+        <section id="features" className="scroll-mt-28 grid grid-cols-1 gap-4 border-t border-zinc-800/80 py-16 md:grid-cols-3">
           {[
             {
               icon: ShieldCheck,
@@ -307,10 +309,11 @@ export default function HookstrideHomePage() {
           })}
         </section>
 
-        <section className="space-y-5 border-t border-zinc-800/80 py-16">
+        <section id="use-cases" className="scroll-mt-28 space-y-5 border-t border-zinc-800/80 py-16">
           <h2 id="native-sources-heading" className="text-2xl font-semibold text-zinc-100">Explore webhook integrations</h2>
           <p className="text-sm text-zinc-400">Browse setup and verification guidance for supported webhook providers. Check Connections in your project for Shopify availability.</p>
-          <Link className="font-mono text-orange-400 underline" href="/integrations">Browse integrations →</Link>
+          <p className="text-sm text-zinc-400">Build event-driven payment notifications, commerce updates, and developer-tool automations.</p>
+          <div className="flex flex-wrap gap-4"><Link className="font-mono text-orange-400 underline" href="/integrations">Browse integrations →</Link><Link className="font-mono text-orange-400 underline" href="/use-cases">Explore webhook use cases →</Link></div>
           <p><Link className="text-xs text-orange-400 underline" href="/integrations#payload-formats">See the destination payload format</Link></p>
         </section>
         <section id="compare" className="space-y-4 border-t border-zinc-800/80 py-16">
