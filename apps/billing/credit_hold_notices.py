@@ -2,12 +2,13 @@
 
 import logging
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from apps.billing.models import CreditHoldExpiryNotice, CreditHoldNotificationHealth
 from apps.controlplane.models import AccountMembership
@@ -16,20 +17,91 @@ from apps.webhooks.models import Account
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 5
 MAX_BATCH = 10
+HEARTBEAT_LIFETIME = timedelta(minutes=3)
+PROVIDER_EVIDENCE_LIFETIME = timedelta(hours=24)
+# Resend deduplicates an exact key for 24 hours. Leave a full hour of safety
+# margin for a suspended worker, without inventing new attempt identities.
+MAX_RETRY_AGE = timedelta(hours=23)
+
+
+class MissingProviderReceipt(ValueError):
+    """An apparent successful response provided no trackable email receipt."""
+
+
+def _provider_identity():
+    sender = settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM
+    api_key = settings.RESEND_API_KEY
+    if not api_key or not sender:
+        return ""
+    # This is a keyed, domain-separated evidence MAC, not a password hash.
+    # Rotating either the integration or Django signing secret invalidates proof.
+    return salted_hmac(
+        "hookstride.credit-hold.notice-provider.v2",
+        api_key.encode() + b"\x00" + sender.encode(),
+        algorithm="sha256",
+    ).hexdigest()
 
 
 def notification_ready(now=None):
+    identity = _provider_identity()
+    if not identity:
+        return False
     now = now or timezone.now()
     return CreditHoldNotificationHealth.objects.filter(
-        pk=1, ready_at__gte=now - timedelta(minutes=3),
+        pk=1,
+        ready_at__gte=now - HEARTBEAT_LIFETIME,
+        provider_identity=identity,
+        provider_observed_at__gte=now - PROVIDER_EVIDENCE_LIFETIME,
+        provider_outage=False,
     ).exists()
 
 
+def _record_tick(started_at, *, identity, provider_outage=None):
+    # A slow older tick must neither clear a newer provider failure nor revoke
+    # a newer recovery. Only the tiny DB observation update takes a row lock.
+    if not identity or identity != _provider_identity():
+        return
+    with transaction.atomic():
+        health, _ = CreditHoldNotificationHealth.objects.select_for_update().get_or_create(
+            pk=1,
+            defaults={"ready_at": started_at},
+        )
+        changes = []
+        if health.ready_at < started_at:
+            health.ready_at = started_at
+            changes.append("ready_at")
+        if provider_outage is not None and (
+            health.provider_observed_at is None
+            or health.provider_observed_at < started_at
+            or (health.provider_observed_at == started_at and provider_outage)
+        ):
+            health.provider_observed_at = started_at
+            health.provider_outage = provider_outage
+            health.provider_identity = identity
+            changes.extend(("provider_observed_at", "provider_outage", "provider_identity"))
+        if changes:
+            health.save(update_fields=changes)
+
+
+def _systemic_provider_error(exc):
+    # A bad individual recipient must not stop fresh holds for the whole
+    # service. Transport failure, provider rate limits and rejected sender
+    # credentials, unlike request-level validation, are service-wide evidence.
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in (401, 403, 408, 429) or exc.response.status_code >= 500
+    return isinstance(exc, (httpx.RequestError, MissingProviderReceipt))
+
+
 def verified_owner(workspace):
-    owners = list(AccountMembership.objects.select_related("user").filter(
-        account_id=workspace, role=AccountMembership.Role.OWNER, is_active=True,
-        account__is_active=True, user__is_active=True,
-    )[:2])
+    owners = list(
+        AccountMembership.objects.select_related("user").filter(
+            account_id=workspace,
+            role=AccountMembership.Role.OWNER,
+            is_active=True,
+            account__is_active=True,
+            user__is_active=True,
+        )[:2]
+    )
     if len(owners) != 1:
         return None
     owner = owners[0].user
@@ -64,25 +136,44 @@ def _send(notice, owner):
         timeout=5,
     )
     response.raise_for_status()
+    try:
+        body = response.json()
+        if UUID(body.get("id", "")).int == 0:
+            raise ValueError("Blank receipt")
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise MissingProviderReceipt("Notice acceptance was not confirmed") from exc
 
 
 def dispatch_credit_hold_notices():
     now = timezone.now()
-    if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
+    identity = _provider_identity()
+    if not identity:
         return 0
-    CreditHoldNotificationHealth.objects.update_or_create(pk=1, defaults={"ready_at": now})
-    due = list(CreditHoldExpiryNotice.objects.filter(
-        sent_at__isnull=True, abandoned_at__isnull=True, next_attempt_at__lte=now,
-    ).order_by("next_attempt_at", "pk").values_list("pk", flat=True)[:MAX_BATCH])
+    due = list(
+        CreditHoldExpiryNotice.objects.filter(
+            sent_at__isnull=True,
+            abandoned_at__isnull=True,
+            next_attempt_at__lte=now,
+        )
+        .order_by("next_attempt_at", "pk")
+        .values_list("pk", flat=True)[:MAX_BATCH]
+    )
     sent = 0
+    systemic_failure = False
     for pk in due:
         token = uuid4()
         claimed = timezone.now()
         with transaction.atomic():
-            notice = CreditHoldExpiryNotice.objects.select_for_update().filter(
-                pk=pk, sent_at__isnull=True, abandoned_at__isnull=True,
-                next_attempt_at__lte=claimed,
-            ).first()
+            notice = (
+                CreditHoldExpiryNotice.objects.select_for_update()
+                .filter(
+                    pk=pk,
+                    sent_at__isnull=True,
+                    abandoned_at__isnull=True,
+                    next_attempt_at__lte=claimed,
+                )
+                .first()
+            )
             if notice is None:
                 continue
             # Do not email a removed owner after workspace erasure or transfer.
@@ -90,30 +181,60 @@ def dispatch_credit_hold_notices():
                 notice.abandoned_at = claimed
                 notice.save(update_fields=["abandoned_at"])
                 continue
-            if notice.attempts >= MAX_ATTEMPTS:
+            first_attempt_at = notice.first_attempt_at
+            if first_attempt_at is None and notice.attempts:
+                # Rows from the old worker have no original claim timestamp.
+                first_attempt_at = notice.bucket
+            if notice.attempts >= MAX_ATTEMPTS or (
+                first_attempt_at is not None and claimed >= first_attempt_at + MAX_RETRY_AGE
+            ):
                 notice.abandoned_at = claimed
                 notice.save(update_fields=["abandoned_at"])
                 logger.warning("A credit-hold expiry notice could not be delivered after retries")
                 continue
             notice.attempts += 1
+            notice.first_attempt_at = first_attempt_at or claimed
             notice.claim_token = token
             notice.next_attempt_at = claimed + timedelta(minutes=3)
-            notice.save(update_fields=["attempts", "claim_token", "next_attempt_at"])
+            notice.save(
+                update_fields=["attempts", "first_attempt_at", "claim_token", "next_attempt_at"],
+            )
         # Never keep a database transaction open while waiting for the provider.
         owner = verified_owner(notice.workspace_id)
-        if owner is None:
+        if owner is None or identity != _provider_identity():
             continue
         try:
             _send(notice, owner)
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError) as exc:
+            if _systemic_provider_error(exc):
+                systemic_failure = True
+                _record_tick(now, identity=identity, provider_outage=True)
+                logger.warning("Credit-hold notice provider unreachable; pending notices retained")
+                # Do not burn the attempt limits on other pending owner
+                # notifications in the same known service-wide outage.
+                break
             logger.warning("Credit-hold expiry notification delivery failed; will retry")
             continue
         sent += CreditHoldExpiryNotice.objects.filter(
-            pk=pk, claim_token=token, sent_at__isnull=True, abandoned_at__isnull=True,
+            pk=pk,
+            claim_token=token,
+            sent_at__isnull=True,
+            abandoned_at__isnull=True,
         ).update(sent_at=timezone.now(), claim_token=None)
     # Keep a limited operational history, independently from event receipts.
-    old = list(CreditHoldExpiryNotice.objects.filter(
-        bucket__lt=now - timedelta(days=90),
-    ).order_by("bucket").values_list("pk", flat=True)[:100])
+    old = list(
+        CreditHoldExpiryNotice.objects.filter(
+            bucket__lt=now - timedelta(days=90),
+        )
+        .order_by("bucket")
+        .values_list("pk", flat=True)[:100]
+    )
     CreditHoldExpiryNotice.objects.filter(pk__in=old).delete()
+    # An idle tick proves only that the worker ran, not that the provider has
+    # recovered. A future successful notice can reopen the local health fence.
+    _record_tick(
+        now,
+        identity=identity,
+        provider_outage=None if systemic_failure or not sent else False,
+    )
     return sent
