@@ -41,6 +41,22 @@ def test_readiness_gate_only_accepts_real_shape_of_canonical_go_v2():
                 gate.verify()
 
 
+def test_sanitized_response_is_accepted_without_proprietary_header_on_fixed_tls_origin():
+    with patch.object(gate.urllib.request, "build_opener") as opener:
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.status = 200
+        response.geturl.return_value = gate.URL
+        response.headers = {}
+        response.read.return_value = json.dumps(gate.SANITIZED).encode()
+        gate.verify()
+        for body, marker in ((gate.SANITIZED, "django"), (gate.EXPECTED, None),
+                             ({"status": "ok", "api_version": "v1"}, None)):
+            response.headers = {} if marker is None else {"X-Hookstride-Data-Plane": marker}
+            response.read.return_value = json.dumps(body).encode()
+            with pytest.raises(RuntimeError):
+                gate.verify()
+
+
 def test_readiness_gate_fails_closed_on_redirect_and_transport_error():
     with patch.object(gate.urllib.request, "build_opener") as opener:
         for exc in (urllib.error.HTTPError(gate.URL, 302, "", {}, None), urllib.error.URLError("fixture")):

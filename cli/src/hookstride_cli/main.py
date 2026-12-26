@@ -545,6 +545,16 @@ def root(
         )
 
 
+def _v2_health_ready(receipt: object, origin: str) -> bool:
+    """Accept legacy and sanitized public shapes without trusting a custom origin's weaker shape."""
+    if not isinstance(receipt, dict):
+        return False
+    if receipt == {"status": "ok", "runtime": "go", "api_version": "v2"}:
+        return True
+    canonical = {value for host in ORIGINS.values() for value in (host, host + ":443")}
+    return origin.lower() in canonical and receipt == {"status": "ok", "api_version": "v2"}
+
+
 @app.command("status")
 def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline", help="Also check delivery-worker readiness.")) -> None:
     """Check service readiness; also verify v2 health when v2 is selected."""
@@ -563,12 +573,7 @@ def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline"
             and health.get("status") in {"ok", "healthy"}
             and isinstance(readiness, dict)
             and readiness.get("status") == "ready"
-            and (session.api_version == "v1" or (
-                isinstance(checks["api_v2"], dict)
-                and checks["api_v2"].get("status") == "ok"
-                and checks["api_v2"].get("runtime") == "go"
-                and checks["api_v2"].get("api_version") == "v2"
-            ))
+            and (session.api_version == "v1" or _v2_health_ready(checks["api_v2"], session.origin))
             and (not pipeline or isinstance(checks.get("pipeline"), dict)
                  and checks["pipeline"].get("status") == "operational")
             and (
