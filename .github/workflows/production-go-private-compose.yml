@@ -26,6 +26,7 @@ on:
       - scripts/ops/production_forward_manifest.py
       - scripts/ops/test_production_forward_manifest.py
       - scripts/ci/rehearse-reviewed-forward-migration.sh
+      - scripts/ci/rehearse-reviewed-webhooks-forward.sh
       - apps/controlplane/go_production_config.py
       - apps/controlplane/go_production_refresh.py
       - apps/controlplane/management/commands/commission_go_fleet.py
@@ -265,6 +266,54 @@ jobs:
           export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
           export INITIAL_FREE_GO_BINARY="$RUNNER_TEMP/hookstride-go"
           uv run --frozen python manage.py shell -c 'from scripts.ci.rehearse_initial_free_workspace import run; run()'
+
+  rehearse-reviewed-webhooks-forward:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-bootstrap-fixture
+          POSTGRES_DB: hookstride_production_fixture
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_production_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:55432/hookstride_production_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bab9ce489390120bca35f9a77ac869ddfe8aed57
+          path: legacy-schema-proof
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a75f66a05a410fdc79b0314c575ebbb5d4a7671f
+          path: webhooks-schema-proof
+          sparse-checkout: apps/webhooks/migrations
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - name: Rehearse exact old schema and reviewed replacement controller
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          uv python install 3.14.6
+          bash scripts/ci/rehearse-reviewed-webhooks-forward.sh
 
   rehearse-exact-go-images:
     if: github.repository == 'quarj0/webhook-reliability-api'

@@ -68,3 +68,35 @@ permitted. The hosted isolated fixture applies only that exact node through
 the manifest, verifies old ORM inserts and a raw omitted-column insert, and
 requires ordinary automatic and wrong-source refusal. No compatibility node
 is added to this controller-only source branch.
+
+## Exact initial webhooks CHECK replacements
+
+The eligible ordinary operation set still does not include generic removal.
+Four immutable source nodes are pinned by both Git blob and SHA256, exact
+ordered operation sequence, model, constraint name and historical CHECK state:
+`0021_scoped_event_key_issuance`, `0024_polling_destination_transport`,
+`0025_scoped_project_key_issuance` and `0026_scoped_project_resource_keys`.
+Only the complete initial chain is accepted, under the same owner-reviewed
+manifest. The initial actual PostgreSQL `scopes IS NULL` and HTTP-only CHECK
+definitions must match the legacy catalog; apply holds the two exact tables
+under the existing lock timeout and advisory lease before checking again.
+After apply (and on recorded empty-plan inspection), verify the exact
+validated replacement CHECKs, old CHECK absence, enabled immutable scope
+and transport triggers, and canonical scope validator metadata/behavior.
+An unknown or partial chain, changed source/state/catalog, unexpected
+constraint, or missing/disabled trigger fails closed. No generic removal,
+reverse migration, new runtime privilege, scoped key or polling activation is
+authorized. The immutable `webhooks.0021_legacy_overlap_defaults` may add
+literal integer DB default zero to `UsageMonthly.go_events_ingested` only
+when its exact source hash, existing int zero application default, absent DB
+default and all other deconstructed field properties match.
+
+The dedicated GitHub-hosted PG18.7 rehearsal uses the exact old main source
+and eight independently reviewable #1308 migration blobs in separate
+disposable checkouts. It applies them through the real manifest command,
+proves old runtime legacy key/HTTP/usage behavior and no scoped issuance,
+tests the exact catalog and immutable CHECKs, and rejects deliberate prior
+CHECK and later disabled-trigger drift. These are synthetic test-only
+receipts; the eventual live active/candidate revision, exact protected owner
+manifest and actual compatibility evidence remain mandatory. No migration
+files are added to this controller-only branch.

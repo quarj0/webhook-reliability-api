@@ -173,3 +173,96 @@ def test_reviewed_legacy_ingress_default_has_exact_identity_and_no_other_field_c
     monkeypatch.setattr(command, "_source_sha256", lambda _: "0" * 64)
     with pytest.raises(CommandError, match="choices-only"):
         command._reviewed_state_forwards(fixture(before), migration)
+
+def test_reviewed_check_removal_is_not_a_general_operation(monkeypatch):
+    from apps.controlplane.management.commands import production_expand_schema as command
+    from scripts.ops.production_forward_manifest import EXACT_CHECK_REPLACEMENTS, validate
+
+    identity = ("webhooks", "0021_scoped_event_key_issuance")
+    blob, source, operations, model, name = EXACT_CHECK_REPLACEMENTS[identity]
+    manifest = reviewed_manifest(list(operations), source_sha256=source)
+    item = manifest["migrations"][0]
+    item.update(app=identity[0], name=identity[1], blob_sha=blob)
+    assert validate(manifest) == manifest
+    for key, wrong in (
+        ("app", "other"), ("name", "0021_other"), ("blob_sha", "a" * 40),
+        ("source_sha256", "b" * 64),
+        ("operations", ["RemoveConstraint", "RunPython"]),
+    ):
+        original = item[key]
+        item[key] = wrong
+        with pytest.raises(ValueError, match="CHECK replacement identity"):
+            validate(manifest)
+        item[key] = original
+
+    migration = migrations.Migration(identity[1], identity[0])
+    remove = migrations.RemoveConstraint(model, name)
+    migration.operations = [
+        remove, migrations.AddConstraint(
+            model, models.CheckConstraint(
+                condition=models.Q(scopes__isnull=True), name="replacement",
+            ),
+        ),
+        migrations.RunPython(migrations.RunPython.noop),
+    ]
+    monkeypatch.setattr(command, "_source_sha256", lambda _: source)
+
+    def state(condition):
+        state = ProjectState()
+        state.add_model(ModelState(
+            "webhooks", "APIKey", [
+                ("id", models.AutoField(primary_key=True)), ("scopes", models.JSONField(null=True)),
+            ],
+            options={"constraints": [models.CheckConstraint(name=name, condition=condition)]},
+        ))
+        return state
+
+    command._reviewed_check_replacement(state(models.Q(scopes__isnull=True)), migration, remove)
+    with pytest.raises(CommandError, match="prior state"):
+        command._reviewed_check_replacement(
+            state(models.Q(scopes__isnull=False)), migration, remove,
+        )
+    with pytest.raises(CommandError, match="identity"):
+        command._reviewed_check_replacement(
+            state(models.Q(scopes__isnull=True)), migration,
+            migrations.RemoveConstraint(model, "different"),
+        )
+    migration.name = "0021_other"
+    with pytest.raises(CommandError, match="identity"):
+        command._reviewed_check_replacement(state(models.Q(scopes__isnull=True)), migration, remove)
+
+
+def test_reviewed_legacy_usage_default_is_literal_zero_only(monkeypatch):
+    from apps.controlplane.management.commands import production_expand_schema as command
+
+    migration = migrations.Migration("0021_legacy_overlap_defaults", "webhooks")
+    monkeypatch.setattr(command, "_source_sha256", lambda _: command.LEGACY_USAGE_DEFAULT_SHA256)
+    old = models.PositiveBigIntegerField(default=0, editable=False)
+
+    def operation(**kwargs):
+        return migrations.AlterField(
+            "usagemonthly", "go_events_ingested",
+            models.PositiveBigIntegerField(**kwargs),
+        )
+
+    exact = operation(default=0, db_default=0, editable=False)
+    assert command._reviewed_legacy_usage_default(migration, exact, old)
+    for wrong in (
+        operation(default=0, db_default=1, editable=False),
+        operation(default=0, db_default=False, editable=False),
+        operation(default=1, db_default=0, editable=False),
+        operation(default=0, db_default=0, editable=False, null=True),
+    ):
+        assert not command._reviewed_legacy_usage_default(migration, wrong, old)
+    assert not command._reviewed_legacy_usage_default(
+        migration, exact, models.PositiveBigIntegerField(default=False, editable=False),
+    )
+    migration.name = "0021_other"
+    assert not command._reviewed_legacy_usage_default(migration, exact, old)
+
+def test_initial_check_replacements_require_one_exact_chain():
+    from apps.controlplane.management.commands import production_expand_schema as command
+
+    reviewed = {"migrations": [{"app": "webhooks", "name": "0021_scoped_event_key_issuance"}]}
+    with pytest.raises(CommandError, match="one exact chain"):
+        command._verify_initial_replacement_catalog(reviewed, applying=False)

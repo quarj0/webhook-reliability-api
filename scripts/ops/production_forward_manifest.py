@@ -25,6 +25,36 @@ OPERATIONS = frozenset({
 })
 
 
+# Only these immutable historical CHECK replacements are eligible. The ordinary
+# operation set still contains no arbitrary constraint removal.
+EXACT_CHECK_REPLACEMENTS = {
+    ("webhooks", "0021_scoped_event_key_issuance"): (
+        "852800cc81f6eedb767feb625e57c6b614bd654c",
+        "00c29c2fae9d84536d6d1d2424aba8f56833d01b0c244de594e7a2b1bd3ab9df",
+        ("RemoveConstraint", "AddConstraint", "RunPython"),
+        "apikey", "wh_api_key_legacy_scope_only",
+    ),
+    ("webhooks", "0024_polling_destination_transport"): (
+        "f0245a87243b9da40f9e8176dca9da7e6b0003f7",
+        "12201435027f86890051d6b496a6cbcec7869821f495904b694f5c995082eba1",
+        ("RemoveConstraint", "AddConstraint", "RunPython"),
+        "endpoint", "wh_endpoint_http_transport_only",
+    ),
+    ("webhooks", "0025_scoped_project_key_issuance"): (
+        "7866c4a62c44d3f57afeec722e4b0924c8b96f8e",
+        "70fc8e923e9ac7c268d86b2f8c894024eeb75bbb1248e1afa784c87058390707",
+        ("RunPython", "RemoveConstraint", "AddConstraint", "RunPython"),
+        "apikey", "wh_api_key_event_scopes_only",
+    ),
+    ("webhooks", "0026_scoped_project_resource_keys"): (
+        "ed31702a36520ebed6dbb2c99677f345b63b456a",
+        "d1b59f7dfb547dfb54567d4743cfa082e4c88d843bb4c98b19f3130e7c814bb0",
+        ("RunPython", "RemoveConstraint", "RunPython"),
+        "apikey", "wh_api_key_event_scopes_only",
+    ),
+}
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -76,8 +106,14 @@ def validate(value):
         seen.add(name)
         operations = item["operations"]
         require(type(operations) is list and len(operations) <= 128
-                and all(type(op) is str and op in OPERATIONS for op in operations),
+                and all(type(op) is str and (op in OPERATIONS or op == "RemoveConstraint")
+                        for op in operations),
                 "Unsupported reviewed migration operation")
+        if "RemoveConstraint" in operations:
+            exact = EXACT_CHECK_REPLACEMENTS.get(name)
+            require(exact is not None and (item["blob_sha"], item["source_sha256"],
+                    tuple(operations)) == exact[:3],
+                    "Unsupported reviewed CHECK replacement identity")
     require(len(canonical(value).encode()) <= MAX_BYTES,
             "Reviewed migration manifest exceeds size bound")
     return value
