@@ -19,7 +19,9 @@ import {
   X,
   ChevronDown,
   Search,
+  Trash2,
 } from "lucide-react";
+import { DashboardDate } from "../dashboard-date";
 import { useCurrentTime } from "./use-current-time";
 
 const AVAILABLE_SCOPES = [
@@ -435,9 +437,10 @@ export function ApiKeysSection({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<{
-    action: "rotate" | "revoke";
+    action: "rotate" | "revoke" | "delete";
     key: ApiKeyRecord;
   } | null>(null);
+  const [deleteName, setDeleteName] = useState("");
   const dismiss = () => {
     setRevealedSecret(null);
     setCopied(false);
@@ -558,13 +561,15 @@ export function ApiKeysSection({
   async function confirm() {
     if (!confirmation || busy) return;
     const { key, action } = confirmation;
-    if (key.status !== "active") return;
+    if (!apiKeys.some((row) => row.id === key.id && row.name === key.name)) return;
+    if (action === "delete" ? deleteName !== key.name : key.status !== "active") return;
     if (live) {
-      if (!live.canManage || (action === "rotate" && !canRotate(key))) return;
+      if (!live.canManage || (action === "delete" && !live.canDelete) || (action === "rotate" && !canRotate(key))) return;
       setBusy(true);
       setError("");
       try {
-        const result = await live.mutate(action, { key_id: key.id });
+        const result = await live.mutate(action, { key_id: key.id, ...(action === "delete" ? { confirmation_name: deleteName } : {}) });
+        if (action === "delete" && result !== null) throw new Error("Deletion could not be confirmed.");
         if (action === "rotate") {
           if (!result) throw new Error("No rotated credential was returned.");
           setRevealedSecret({
@@ -600,6 +605,9 @@ export function ApiKeysSection({
       });
       setCopied(false);
       setError("");
+    } else if (action === "delete") {
+      setApiKeys((prev) => prev.filter((k) => k.id !== key.id));
+      if (revealedSecret?.id === key.id) dismiss();
     } else {
       setApiKeys((prev) =>
         prev.map((k) => (k.id === key.id ? { ...k, status: "revoked" } : k)),
@@ -731,6 +739,7 @@ export function ApiKeysSection({
                     <div className="flex items-center gap-2 font-medium text-zinc-100">
                       <Key className="w-3.5 h-3.5 text-zinc-500" />
                       {k.name}
+                      <button type="button" aria-label={"Delete API key " + k.name} title="Delete API key" disabled={busy || (!!live && (!live.canManage || !live.canDelete))} className="rounded p-1 text-zinc-400 hover:text-rose-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400 disabled:opacity-40" onClick={() => { setError(""); setDeleteName(""); setConfirmation({action:"delete",key:k}); }}><Trash2 aria-hidden="true" className="w-3.5 h-3.5" /></button>
                     </div>
                     <div className="font-mono text-zinc-500 text-[11px] mt-1">
                       {live ? (
@@ -762,7 +771,7 @@ export function ApiKeysSection({
                   <td className="px-4 py-3 text-zinc-400 whitespace-nowrap">
                     {live && k.expiryKnown === false
                       ? "Not reported"
-                      : k.expiresAt || "No expiration"}
+                      : k.expiresAt === null ? "No expiration" : <DashboardDate value={k.expiresAt} fallback="Not reported" />}
                   </td>
                   <td className="px-4 py-3">
                     <span
@@ -940,16 +949,16 @@ export function ApiKeysSection({
             aria-label={
               confirmation.action === "rotate"
                 ? "Rotate API key"
-                : "Revoke API key"
+                : confirmation.action === "delete" ? "Delete API key" : "Revoke API key"
             }
             className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <h3 className="text-sm font-semibold text-zinc-100">
-              {confirmation.action === "rotate" ? "Rotate" : "Revoke"} &quot;
+              {confirmation.action === "rotate" ? "Rotate" : confirmation.action === "delete" ? "Delete" : "Revoke"} &quot;
               {confirmation.key.name}&quot;?
             </h3>
             <p className="text-xs text-zinc-400">
-              {live
+              {confirmation.action === "delete" ? (live ? "Permanently remove this credential from the project. Applications using an active key will lose access; delivery history and audit records are retained." : "Remove this preview key from this project. No live services are affected.") : live
                 ? confirmation.action === "rotate"
                   ? "Rotate this live credential. The old key may stop working immediately."
                   : "Revoke this live credential. Applications using it will lose access."
@@ -958,6 +967,7 @@ export function ApiKeysSection({
                     : "Permanently deactivate this preview key.") +
                   " No live services are affected."}
             </p>
+            {confirmation.action === "delete" && <label className="block text-xs text-zinc-400 space-y-1"><span>Type the key name to confirm deletion</span><input autoFocus aria-label="Confirm API key name" value={deleteName} onChange={e=>setDeleteName(e.target.value)} className={input} disabled={busy}/></label>}
             {error && (
               <p role="alert" className="text-xs text-rose-300">
                 {error}
@@ -975,16 +985,16 @@ export function ApiKeysSection({
               <button
                 type="button"
                 className={
-                  confirmation.action === "revoke"
+                  confirmation.action !== "rotate"
                     ? "rounded-lg bg-rose-600 px-3 py-2 text-xs text-white"
                     : primary
                 }
-                disabled={busy}
+                disabled={busy || (confirmation.action === "delete" && (deleteName !== confirmation.key.name || (!!live && (!live.canManage || !live.canDelete))))}
                 onClick={confirm}
               >
                 {confirmation.action === "rotate"
                   ? "Confirm Rotation"
-                  : "Confirm Revocation"}
+                  : confirmation.action === "delete" ? "Confirm Deletion" : "Confirm Revocation"}
               </button>
             </div>
           </div>

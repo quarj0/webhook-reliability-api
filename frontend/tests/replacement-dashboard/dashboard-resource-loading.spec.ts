@@ -219,13 +219,13 @@ test("verified profile metadata appears while account sessions load, and clears 
   try {
     await page.goto("/dashboard?mode=production&section=account");
     await expect(page.getByText("Google OAuth",{exact:true})).toBeVisible();
-    await expect(page.getByText("2026-11-01",{exact:true})).toBeVisible();
+    await expect(page.getByText("1 Nov 2026",{exact:true})).toBeVisible();
     await expect(page.getByText("Loading account sessions…",{exact:true})).toBeVisible();
     await expect(page.getByText("No active login sessions.",{exact:true})).toHaveCount(0);
     delayed.release();
     await expect(page.getByText("Account access unavailable.",{exact:false})).toBeVisible();
     await expect(page.getByText("Google OAuth",{exact:true})).toHaveCount(0);
-    await expect(page.getByText("2026-11-01",{exact:true})).toHaveCount(0);
+    await expect(page.getByText("1 Nov 2026",{exact:true})).toHaveCount(0);
   } finally {delayed.release();}
 });
 

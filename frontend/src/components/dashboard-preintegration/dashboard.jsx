@@ -1,4 +1,5 @@
 'use client';
+import { DashboardDate } from "../dashboard-date";
 
 import dynamic from 'next/dynamic';
 import { DashboardHeader } from './dashboard-header';
@@ -1527,7 +1528,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
                     <p className="text-zinc-400 mt-0.5">{att.note}</p>
                   </div>
                   <span className="font-mono text-[11px] text-zinc-500 shrink-0">
-                    {att.timestamp} ({att.durationMs}ms)
+                    <DashboardDate value={att.timestamp}/> ({att.durationMs}ms)
                   </span>
                 </div>
               ))}
@@ -3778,7 +3779,7 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                         Send Customer Test Event
                       </button>
                     </div>
-                    {portalTestReceipt && <div role="status" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 space-y-1 break-all"><p className="text-indigo-300 font-semibold">Last customer test · Simulated</p><p>{portalTestReceipt.eventType} · {portalTestReceipt.timestamp}</p><p className="font-mono text-zinc-400">{portalTestReceipt.receiver}</p><p className="text-zinc-500">{portalTestReceipt.id} — no network delivery</p></div>}
+                    {portalTestReceipt && <div role="status" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 space-y-1 break-all"><p className="text-indigo-300 font-semibold">Last customer test · Simulated</p><p>{portalTestReceipt.eventType} · <DashboardDate value={portalTestReceipt.timestamp}/></p><p className="font-mono text-zinc-400">{portalTestReceipt.receiver}</p><p className="text-zinc-500">{portalTestReceipt.id} — no network delivery</p></div>}
 
                     <div>
                       <label htmlFor="portal-merchant-url" className="text-zinc-400 block mb-1">Merchant Receiving URL</label>
@@ -4419,7 +4420,7 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                     {billingRecords.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">No payment history yet.</td></tr>}
                     {billingRecords.map((rec) => (
                       <tr key={rec.id}>
-                        <td className="py-3 px-4 font-mono text-zinc-400">{rec.date}</td>
+                        <td className="py-3 px-4 font-mono text-zinc-400"><DashboardDate value={rec.date}/></td>
                         <td className="py-3 px-4 text-zinc-200">{rec.description}</td>
                         <td className="py-3 px-4 font-mono text-[11px] text-zinc-500">
                           {rec.reference}

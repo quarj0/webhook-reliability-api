@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
+import { DashboardDate } from "../dashboard-date";
 
 import { useState } from "react";
 import { Check, Clock, CreditCard, ShieldAlert } from "lucide-react";
@@ -319,7 +320,7 @@ export function BillingSection({
             {billingRecords.map((rec) => (
               <tr key={rec.id}>
                 <td className="py-3 px-4 font-mono text-zinc-400">
-                  {rec.date}
+                  <DashboardDate value={rec.date}/>
                 </td>
                 <td className="py-3 px-4 text-zinc-200">{rec.description}</td>
                 <td className="py-3 px-4 font-mono text-[11px] text-zinc-500">

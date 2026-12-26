@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
+import { DashboardDate } from "../dashboard-date";
 import { creditHoldStatus, pollingStatus } from "@/lib/activity-read";
 import { accountProfileDisplay, publicAccountId } from "@/lib/account-profile";
 
@@ -275,7 +276,7 @@ export function LiveDashboardContent({
             <Metric label="Project plan" value={data.subscription.plan} />
             <Metric label="Subscription status" value={data.subscription.status} />
             {data.subscription.periodEnd && (
-              <Metric label="Period ends" value={new Date(data.subscription.periodEnd).toLocaleDateString()} />
+              <Metric label="Period ends" value={<DashboardDate value={data.subscription.periodEnd}/> } />
             )}
           </Grid>
         )}
@@ -379,7 +380,7 @@ export function LiveDashboardContent({
                       </td>
                       <td className="p-3">{text(item.destination_name)}</td>
                       <td className="p-3">{text(item.status)}</td>
-                      <td className="p-3">{text(item.created_at)}</td>
+                      <td className="p-3"><DashboardDate value={item.created_at}/></td>
                     </>
                   ) : (
                     <>
@@ -468,14 +469,26 @@ export function LiveKeys({ projectId, initial }) {
       available: availableScopes.includes(scope.id),
     }));
   async function mutate(action, payload) {
-    const result = await liveRequest(root, {
+    let result;
+    try { result = await liveRequest(root, {
       method: "POST",
       body: JSON.stringify({
         key_action: action,
         project_id: projectId,
         ...payload,
       }),
-    });
+    }); } catch (error) {
+      if (action === "delete" && [401,403,410].includes(error.status)) {
+        setSnapshot(null); setError("API key inventory is no longer authorized.");
+      }
+      throw error;
+    }
+    if (action === "delete") {
+      if (result !== null) throw new Error("Deletion could not be confirmed.");
+      // A verified scoped 204 is authoritative; a failed subsequent read must
+      // not resurrect the deleted row or enable further stale mutations.
+      setSnapshot(previous => ({...previous, keys: previous.keys.filter(key=>key.id!==payload.key_id), canManage:false, create:false, edit:false, remove:false}));
+    }
     // Keep the one-time secret available even if the post-mutation read fails.
     try {
       const next = await liveRequest(
@@ -483,9 +496,14 @@ export function LiveKeys({ projectId, initial }) {
           "?" +
           new URLSearchParams({ section: "security", project: projectId }),
       );
+      if (action === "delete" && (!Array.isArray(next?.keys) || next.keys.some(key=>key.id===payload.key_id))) throw new Error("Inventory refresh could not confirm removal.");
       setSnapshot(next);
       setError("");
-    } catch {
+    } catch (error) {
+      if (action === "delete" && [401,403,410].includes(error.status)) {
+        setSnapshot(null); setError("API key inventory is no longer authorized.");
+        return result;
+      }
       setError(
         "Change accepted, but the key inventory could not be refreshed. Reopen this section to refresh before another mutation.",
       );

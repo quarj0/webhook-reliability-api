@@ -1,4 +1,5 @@
 "use client";
+import { DashboardDate, formatDashboardDate } from "./dashboard-date";
 
 import toast from "react-hot-toast";
 import { Info } from "lucide-react";
@@ -149,7 +150,7 @@ function BillingManagerContent({
   const workspaceTeam = initial.workspace_team_change;
   const activeTeam = workspaceTeam?.active ?? (allowance?.effective_plan === "team");
   const teamPaidUntil = workspaceTeam?.paid_until
-    ? new Date(workspaceTeam.paid_until).toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" })
+    ? formatDashboardDate(workspaceTeam.paid_until)
     : null;
   const nextWorkspacePlan = workspaceTeam?.next_plan === "flex" ? "Flex" : "Free";
   const workspaceRenewalPanel = workspaceTeam?.active || workspaceTeam?.renewal_configured;
@@ -448,9 +449,7 @@ function BillingManagerContent({
             <tbody className="divide-y divide-zinc-800/70 text-xs">
               {paymentHistory.map(({ record: item, display }) => (
                 <tr key={item.reference}>
-                  <td className="py-3 px-4 font-mono text-zinc-400 whitespace-nowrap">{new Date(item.created_at).toLocaleDateString("en-GB", {
-                    day: "numeric", month: "short", year: "numeric",
-                  })}</td>
+                  <td className="py-3 px-4 font-mono text-zinc-400 whitespace-nowrap"><DashboardDate value={item.created_at}/></td>
                   <td className="py-3 px-4 text-zinc-200">{title(item.plan_code.replaceAll("_", " "))}</td>
                   <td className="py-3 px-4 font-mono text-[11px] text-zinc-400"><code>{item.reference}</code></td>
                   <td className="py-3 px-4 font-mono text-zinc-100 whitespace-nowrap">{display.label}</td>
@@ -549,7 +548,7 @@ function BillingManagerContent({
                     />
                   )}
                   {calendarAllowance && clock && (
-                    <p className="workspace-muted" title={new Date(clock.monthEnd).toLocaleString()}>
+                    <p className="workspace-muted" title={formatDashboardDate(new Date(clock.monthEnd).toISOString())}>
                       Resets {formatAllowanceCountdown(clock.monthEnd, clock.now)}
                     </p>
                   )}
@@ -559,7 +558,7 @@ function BillingManagerContent({
                         <p className="workspace-muted" key={period.start + ":" + index}>
                           {period.remaining == null ? "Unlimited" : period.remaining.toLocaleString() + " remaining"} ·{" "}
                           {clock ? (
-                            <span title={new Date(period.end).toLocaleString()}>
+                            <span title={formatDashboardDate(period.end)}>
                               {Date.parse(period.end) <= clock.now
                                 ? "Period ended"
                                 : "Period ends " + formatAllowanceCountdown(Date.parse(period.end), clock.now)}
@@ -615,7 +614,7 @@ function BillingManagerContent({
                 <p role="status">{renewalEnabled ? "On" : consentPending ? "Awaiting checkout verification" : "Off"}</p>
                 {renewalPending && <p role="status">A renewal payment is awaiting verification. New checkout is temporarily unavailable.</p>}
                 {renewalEnabled && subscription.current_period_end && (
-                  <p>Next renewal is due at the end of prepaid access: {new Date(subscription.current_period_end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC.</p>
+                  <p>Next renewal is due at the end of prepaid access: <DashboardDate value={subscription.current_period_end}/>.</p>
                 )}
                 {!renewalEnabled && !consentPending && !renewalPending && (
                   <p>{subscription.auto_renew_available

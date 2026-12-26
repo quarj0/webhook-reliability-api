@@ -1,4 +1,5 @@
 "use client";
+import { DashboardDate } from "../dashboard-date";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LiveAccountMfa } from "./live-account-mfa";
@@ -241,7 +242,7 @@ function Simulations({ workspace, project, studio }: {workspace: string; project
       rows.length ? <ul className="space-y-2">{rows.map(row => <li key={row.id} className="flex flex-wrap gap-3 text-xs">
         <span className="text-amber-300">Simulated</span>
         <span className="font-mono break-all">{row.id}</span>
-        <time dateTime={row.submitted_at}>{new Date(row.submitted_at).toLocaleString()}</time>
+        <DashboardDate value={row.submitted_at}/>
       </li>)}</ul> : <p className="text-xs text-zinc-400">No simulations in this window.</p>}
     {cursor && <button type="button" className={input} onClick={() => {
       setLoading(true); setAfter(cursor);

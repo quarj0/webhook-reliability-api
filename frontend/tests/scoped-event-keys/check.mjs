@@ -64,6 +64,13 @@ const fixture = createServer(async (req, res) => {
     const key={...keys[0],id:rotatedId}; keys=[key];
     return send(201,{api_key:mismatch ? {...key,scopes:null} : key,key:mismatch ? legacyKey : scopedKey});
   }
+  if (url.pathname.startsWith(root) && url.pathname.endsWith('/delete/') && req.method==='POST') {
+    const keyId=url.pathname.slice(root.length,-'/delete/'.length);
+    let raw=''; for await(const chunk of req) raw+=chunk;
+    writes.push({delete:keyId,body:JSON.parse(raw)});
+    if (!keys.some(k=>k.id===keyId)) return send(404,{});
+    keys=keys.filter(k=>k.id!==keyId);res.writeHead(204);res.end();return;
+  }
   return send(404,{});
 });
 const reserve = createServer().listen(0,'127.0.0.1');
@@ -155,5 +162,26 @@ try {
   catalogVersion=99;
   assert.equal((await scopeInventory()).catalog.scoped_issuance_available,false);
   assert.equal((await create({scopes:['usage:read']})).status,409);
-  console.log('Scoped key adapter: v1/v2 exact catalog, thirteen permissions, tenant/role/receipt and rotation.');
+  // Audited backend delete is a distinct POST, not ordinary revocation.
+  const expiredId='55555555-5555-5555-5555-555555555555';
+  keys=[{id,name:'Active fixture',is_active:true,revoked_at:null},
+    {id:rotatedId,name:'Revoked fixture',is_active:false,revoked_at:'2026-01-01T00:00:00Z'},
+    {id:expiredId,name:'Expired fixture',is_active:true,expires_at:'2026-01-01T00:00:00Z'}];
+  const remove=(key_id, confirmation_name, project_id=project)=>post({key_action:'delete',key_id,confirmation_name,project_id});
+  const before=writes.length;
+  role='viewer';assert.equal((await remove(id,'Active fixture')).status,403);
+  role='owner';assert.equal((await remove(id,'Wrong name')).status,400);
+  assert.equal((await remove(account,'Unknown key')).status,404);
+  assert.equal((await remove(id,'Active fixture',account)).status,404);
+  assert.equal(writes.length,before);
+  assert.equal((await scopeInventory()).remove,true);
+  for(const key of [...keys]){
+    const receipt=await remove(key.id,key.name);
+    assert.equal(receipt.status,204);
+    assert.equal(await receipt.text(),'');
+    assert.deepEqual(writes.at(-1),{delete:key.id,body:{}});
+    assert.equal((await scopeInventory()).keys.some(k=>k.id===key.id),false);
+  }
+  assert.equal((await scopeInventory()).keys.length,0);
+  console.log('Scoped key adapter: v1/v2 exact catalog, thirteen permissions, tenant/role/receipt, rotation and audited-delete boundary.');
 } finally { server.kill(); fixture.close(); }

@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useRef, useEffect, type FormEvent, type Dispatch, type SetStateAction } from 'react';
-import { Key, Plus, Copy, Check, RefreshCw, Ban, ShieldAlert, X, ChevronDown, Search } from 'lucide-react';
+import { Key, Plus, Copy, Check, RefreshCw, Ban, ShieldAlert, X, ChevronDown, Search, Trash2 } from 'lucide-react';
+
+import { DashboardDate } from "../dashboard-date";
 
 const AVAILABLE_SCOPES = [
   { id: 'webhooks:write', desc: 'Ingest and send webhook events' },
@@ -73,7 +75,8 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys }: 
   const [expiryOption, setExpiryOption] = useState<Expiry>('90d');
   const [customExpiry, setCustomExpiry] = useState('');
   const [error, setError] = useState('');
-  const [confirmation, setConfirmation] = useState<{ action: 'rotate' | 'revoke'; key: ApiKeyRecord } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ action: 'rotate' | 'revoke' | 'delete'; key: ApiKeyRecord } | null>(null);
+  const [deleteName,setDeleteName] = useState('');
   const dismiss = () => { setRevealedSecret(null); setCopied(false); setError(''); };
   function create(e: FormEvent) {
     e.preventDefault();
@@ -96,11 +99,15 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys }: 
   function confirm() {
     if (!confirmation) return;
     const { key, action } = confirmation;
-    if (key.status !== 'active') return;
+    if (!apiKeys.some(row=>row.id===key.id&&row.name===key.name)) return;
+    if (action==='delete' ? deleteName!==key.name : key.status!=='active') return;
     if (action === 'rotate') {
       const { fullKey, prefix, last4 } = generateMockApiKey(environment);
       setApiKeys(prev => prev.map(k => k.id === key.id ? { ...k, prefix, last4, rotatedAt: dateNow() } : k));
       setRevealedSecret({ id: key.id, label: key.name, fullKey, action: 'rotated' }); setCopied(false); setError('');
+    } else if (action==='delete') {
+      setApiKeys(prev=>prev.filter(k=>k.id!==key.id));
+      if(revealedSecret?.id===key.id)dismiss();
     } else {
       setApiKeys(prev => prev.map(k => k.id === key.id ? { ...k, status: 'revoked' } : k));
       if (revealedSecret?.id === key.id) dismiss();
@@ -127,7 +134,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys }: 
       <tbody className="divide-y divide-zinc-800/70 text-xs">{apiKeys.map(k => {
         const expired = k.expiresAt !== null && k.expiresAt < dateNow();
         const status = k.status === 'revoked' ? 'Revoked' : expired ? 'Expired' : 'Active';
-        return <tr key={k.id}><td className="px-4 py-3"><div className="flex items-center gap-2 font-medium text-zinc-100"><Key className="w-3.5 h-3.5 text-zinc-500"/>{k.name}</div><div className="font-mono text-zinc-500 text-[11px] mt-1">{k.prefix}••••{k.last4}</div></td><td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">{k.scopes.map(scope => <span key={scope} className="bg-indigo-500/10 text-indigo-300 px-2 py-1 rounded font-mono text-[11px]">{scope}</span>)}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{k.expiresAt || 'No expiration'}</td><td className="px-4 py-3"><span className={status === 'Active' ? 'text-emerald-300' : 'text-rose-300'}>{status}</span></td><td className="px-4 py-3">{status === 'Active' ? <div className="flex gap-2"><button type="button" className={secondary} onClick={() => setConfirmation({action:'rotate',key:k})}><RefreshCw className="w-3.5 h-3.5"/>Rotate</button><button type="button" className={secondary+' text-rose-300'} onClick={() => setConfirmation({action:'revoke',key:k})}><Ban className="w-3.5 h-3.5"/>Revoke</button></div> : <span className="text-zinc-500">Deactivated</span>}</td></tr>;
+        return <tr key={k.id}><td className="px-4 py-3"><div className="flex items-center gap-2 font-medium text-zinc-100"><Key className="w-3.5 h-3.5 text-zinc-500"/>{k.name}<button type="button" aria-label={"Delete API key "+k.name} title="Delete API key" className="rounded p-1 text-zinc-400 hover:text-rose-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" onClick={()=>{setError("");setDeleteName("");setConfirmation({action:"delete",key:k});}}><Trash2 aria-hidden="true" className="w-3.5 h-3.5"/></button></div><div className="font-mono text-zinc-500 text-[11px] mt-1">{k.prefix}••••{k.last4}</div></td><td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">{k.scopes.map(scope => <span key={scope} className="bg-indigo-500/10 text-indigo-300 px-2 py-1 rounded font-mono text-[11px]">{scope}</span>)}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{k.expiresAt===null?'No expiration':<DashboardDate value={k.expiresAt} fallback='Not reported'/>}</td><td className="px-4 py-3"><span className={status === 'Active' ? 'text-emerald-300' : 'text-rose-300'}>{status}</span></td><td className="px-4 py-3">{status === 'Active' ? <div className="flex gap-2"><button type="button" className={secondary} onClick={() => setConfirmation({action:'rotate',key:k})}><RefreshCw className="w-3.5 h-3.5"/>Rotate</button><button type="button" className={secondary+' text-rose-300'} onClick={() => setConfirmation({action:'revoke',key:k})}><Ban className="w-3.5 h-3.5"/>Revoke</button></div> : <span className="text-zinc-500">Deactivated</span>}</td></tr>;
       })}{!apiKeys.length && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">No API keys in this environment yet.</td></tr>}</tbody></table>
     </div>
     {isCreateOpen && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Create Scoped API Key" onSubmit={create} className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-5">
@@ -139,6 +146,6 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys }: 
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
       <div className="flex justify-end gap-2"><button type="button" className={secondary} onClick={() => setIsCreateOpen(false)}>Cancel</button><button type="submit" className={primary} disabled={!keyName.trim() || !selectedScopes.length}>Generate Secret Key</button></div>
     </form></div>}
-    {confirmation && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label={confirmation.action==='rotate'?'Rotate API key':'Revoke API key'} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">{confirmation.action==='rotate'?'Rotate':'Revoke'} &quot;{confirmation.key.name}&quot;?</h3><p className="text-xs text-zinc-400">{confirmation.action==='rotate'?'Replace the old preview credential and show a new one-time secret.':'Permanently deactivate this preview key.'} No live services are affected.</p><div className="flex justify-end gap-2"><button type="button" className={secondary} onClick={() => setConfirmation(null)}>Cancel</button><button type="button" className={confirmation.action==='revoke'?'rounded-lg bg-rose-600 px-3 py-2 text-xs text-white':primary} onClick={confirm}>{confirmation.action==='rotate'?'Confirm Rotation':'Confirm Revocation'}</button></div></div></div>}
+    {confirmation && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label={confirmation.action==='rotate'?'Rotate API key':confirmation.action==='delete'?'Delete API key':'Revoke API key'} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">{confirmation.action==='rotate'?'Rotate':confirmation.action==='delete'?'Delete':'Revoke'} &quot;{confirmation.key.name}&quot;?</h3><p className="text-xs text-zinc-400">{confirmation.action==='rotate'?'Replace the old preview credential and show a new one-time secret.':confirmation.action==='delete'?'Remove this preview key from this project.':'Permanently deactivate this preview key.'} No live services are affected.</p>{confirmation.action==="delete"&&<label className="block text-xs text-zinc-400 space-y-1"><span>Type the key name to confirm deletion</span><input autoFocus aria-label="Confirm API key name" className={input} value={deleteName} onChange={e=>setDeleteName(e.target.value)}/></label>}<div className="flex justify-end gap-2"><button type="button" className={secondary} onClick={() => setConfirmation(null)}>Cancel</button><button type="button" className={confirmation.action!=='rotate'?'rounded-lg bg-rose-600 px-3 py-2 text-xs text-white':primary} disabled={confirmation.action==='delete'&&deleteName!==confirmation.key.name} onClick={confirm}>{confirmation.action==='rotate'?'Confirm Rotation':confirmation.action==='delete'?'Confirm Deletion':'Confirm Revocation'}</button></div></div></div>}
   </div>;
 }

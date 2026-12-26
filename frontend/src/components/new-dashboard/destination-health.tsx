@@ -1,4 +1,5 @@
 "use client";
+import { DashboardDate } from "../dashboard-date";
 
 import { useState } from "react";
 import type { destinationHealth } from "@/lib/destination-health";
@@ -50,7 +51,7 @@ export function DestinationHealth({ project, destination }: { project: string; d
               "Consecutive failures": snapshot.failures ?? "—",
               "Dispatch concurrency": snapshot.concurrency ?? "—",
               ...Object.fromEntries(Object.entries(snapshot.times).map(([label, time]) =>
-                [label, new Date(time).toLocaleString()])),
+                [label, <DashboardDate key={label} value={time}/>])),
             }).map(([label, value]) => (
               <div key={label}>
                 <dt className="text-[10px] font-mono uppercase text-zinc-500">{label}</dt>

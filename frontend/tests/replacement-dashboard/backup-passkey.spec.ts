@@ -60,7 +60,7 @@ test("native backup passkey enrolls then verifies a replacement authenticator wi
   await page.getByRole("button",{name:"Add backup passkey"}).click();
   await page.getByLabel("Current authenticator or recovery code").fill("123456");
   await page.getByRole("button",{name:"Register backup passkey"}).click();
-  await expect(page.getByText("Backup passkey added 2026-12-21")).toBeVisible();
+  await expect(page.getByText("Backup passkey added 21 Dec 2026")).toBeVisible();
   expect(registered).toBe(true);
 
   await page.route("**/api/auth/mfa/status",route=>route.fulfill({json:{pending:true,enrollment_required:false}}));

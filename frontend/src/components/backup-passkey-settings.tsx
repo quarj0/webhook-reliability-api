@@ -1,4 +1,5 @@
 "use client";
+import { DashboardDate } from "./dashboard-date";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { backupPasskeyApi, backupPasskeyRequest, backupPasskeySupported } from "@/lib/backup-passkey-browser";
@@ -51,7 +52,7 @@ export function BackupPasskeySettings() {
     <p className="text-zinc-400">Use a backup passkey if you lose your authenticator and recovery codes. You will still have to sign in and verify a new authenticator. A backup passkey is not a normal sign-in method.</p>
     {keys.length === 0 && <p className="text-zinc-400">No backup passkeys registered.</p>}
     {keys.map(key=><div key={key.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 px-3 py-2">
-      <span className="text-zinc-300">Backup passkey added {key.created_at.slice(0,10)}</span>
+      <span className="text-zinc-300">Backup passkey added <DashboardDate value={key.created_at.slice(0,10)}/></span>
       <button className={button} type="button" disabled={busy || !!action} onClick={()=>{setAction({kind:"revoke",id:key.id});setCode("");setNotice("");}}>Revoke</button>
     </div>)}
     {keys.length<5 && <button className={button} type="button" disabled={busy || !!action || !backupPasskeySupported()}
