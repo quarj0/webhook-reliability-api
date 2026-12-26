@@ -206,7 +206,7 @@ _CREDIT_CONTEXT = re.compile(
 )
 _NON_CREDIT_EXPIRY = re.compile(
     r"\b(?:api keys?|tokens?|sessions?|signing secrets?|certificates?|"
-    r"retention|receipts?|events?|deliveries|held_for_credits|credit hold)\b"
+    r"retention|receipts?|held_for_credits|credit hold)\b"
 )
 _CREDIT_TERMS = (
     "**Only unused, active Flex prepaid credits carry forward** under their recorded "
@@ -237,15 +237,28 @@ def _credit_terms_question(text):
         r"\b(?:what happens to|what becomes of|where do)\b.{0,60}\b"
         r"(?:unused|leftover)\b", text,
     )
-    if not lifecycle or re.search(
+    if not lifecycle or _NON_CREDIT_EXPIRY.search(text) or re.search(
         r"\b(?:refunds?|chargebacks?|disputes?|payment references?|"
         r"held_for_credits|expired_for_credits|credit_hold_expires_at|credit hold)\b", text,
     ):
         return False
+    # Explain lifecycle policy, never take over authenticated balance queries or
+    # imperative purchase/renewal/cancellation requests from their guarded flows.
+    if re.search(
+        r"\b(?:cancel|deactivate|upgrade|downgrade|subscribe|verify payment|"
+        r"stop renewal|change renewal)\b|"
+        r"^(?:(?:please|can you|could you|would you)\s+)?"
+        r"(?:renew|buy|purchase|add credits)\b", text,
+    ):
+        return False
+    if re.search(r"\b(?:how many|show|check|read)\b", text) and re.search(
+        r"\b(?:my|our|current|remain(?:ing|s)?|left|do i have|do we have)\b", text,
+    ) and not re.search(r"\b(?:roll(?:s|ing)?[ -]*over|carry|expire|reset|renew)\b", text):
+        return False
     if _CREDIT_CONTEXT.search(text):
         return True
     return bool((_PLAN.search(text) or re.search(r"\bplans?\b", text))
-                and not _NON_CREDIT_EXPIRY.search(text))
+                and not re.search(r"\b(?:events?|deliveries)\b", text))
 
 
 def _credit_terms_followup(text):
@@ -264,7 +277,8 @@ def _pricing_question(text):
     personal = re.search(
         r"\b(?:my (?:current )?(?:bill|plan|payment|subscription|balance)|"
         r"actual charge|already charged|(?:do i|do we) have|"
-        r"(?:my|our) (?:unused |remaining |current )?credits?)\b", text,
+        r"(?:my|our) (?:unused |remaining |current )?credits?)\b|"
+        r"\b(?:how many|show|check|read)\b.{0,100}\b(?:remain(?:ing|s)?|left)\b", text,
     )
     plan_terms = _PLAN.search(text) and re.search(
         r"\b(?:how many|what|included)\b.{0,45}\b(?:credits?|allowance|plans?)\b", text,

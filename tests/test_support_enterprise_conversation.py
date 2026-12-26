@@ -128,6 +128,9 @@ def test_credit_terms_followups_and_reset():
     "How many remaining credits do I have?",
     "How many unused Team credits do I have?",
     "Show me unused credits in my workspace",
+    "How many unused Flex credits remain in my workspace?",
+    "Cancel renewal on my Team subscription",
+    "My credits are low; when does my Team API key expire?",
     "What is the Team event retention expiry?",
 ])
 def test_credit_terms_does_not_hijack_other_support_topics(question):
@@ -282,6 +285,42 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertFalse(SupportTicket.objects.exists())
         self.assertFalse(SupportEmailOutbox.objects.exists())
         model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer", side_effect=httpx.ReadTimeout("fixture"))
+    def test_rollover_does_not_intercept_current_balance_or_billing_actions(self, model):
+        from apps.controlplane.models import AccountMembership
+        from apps.webhooks.models import Account, Project
+
+        user = get_user_model().objects.get(username="enterprise@example.invalid")
+        account = Account.objects.create(name="Credit scope QA", slug="credit-scope-qa")
+        project = Project.objects.create(account=account, name="Scoped", slug="scoped")
+        AccountMembership.objects.create(user=user, account=account,
+                                         role=AccountMembership.Role.OWNER)
+        response, frames, answer = self.ask(
+            "How many unused Flex credits remain in my workspace?", auth=self.auth,
+            project_id=str(project.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("effective allowance", answer.lower())
+        self.assertNotIn("Only unused, active Flex", answer)
+        self.assertNotIn("action", frames)
+        response, frames, answer = self.ask(
+            "Cancel renewal on my Team subscription", auth=self.auth,
+            project_id=str(project.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Billing is read-only", answer)
+        self.assertNotIn("action", frames)
+        model.assert_not_called()
+
+        response, frames, answer = self.ask(
+            "My credits are low; when does my Team API key expire?", auth=self.auth,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Only unused, active Flex", answer)
+        self.assertNotIn("action", frames)
+        self.assertFalse(SupportTicket.objects.exists())
+        self.assertFalse(SupportEmailOutbox.objects.exists())
 
     @patch("apps.support.api.stream_answer")
     def test_guest_and_ambiguous_confirmation_never_queue_or_authorize_payment(self, model):
