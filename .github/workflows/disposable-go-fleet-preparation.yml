@@ -85,6 +85,22 @@ on:
       - tests/test_polling_*.py
       - deploy/go-staging/render-polling-*.sh
       - dataplane/**
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - .github/workflows/disposable-go-fleet-preparation.yml
+      - apps/destinations/security_posture.py
+      - apps/events/go_history.py
+      - apps/webhooks/security.py
+      - apps/webhooks/delivery_network.py
+      - apps/webhooks/log_redaction.py
+      - tests/test_delivery_security_posture.py
+      - tests/test_delivery_network.py
+      - tests/test_egress_security.py
+      - tests/test_history_credential_redaction.py
+      - tests/test_django_recovery_observations.py
+      - tests/test_polling_commissioned_lifecycle.py
+      - dataplane/**
 permissions:
   contents: read
 concurrency:
@@ -254,7 +270,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "security-posture.xml").findall(".//testcase")
-          assert len(cases) == 4 and all(len(case) == 0 for case in cases), "Security posture contract did not pass"
+          assert len(cases) == 9 and all(len(case) == 0 for case in cases), "Security posture contract did not pass"
           PYTEST
       - name: Verify scoped routing and native publishability on PostgreSQL
         env:
@@ -392,6 +408,7 @@ jobs:
             tests/test_saml_workspace_login.py::test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session \
             tests/test_delivery_security_posture.py::test_signed_saml_delivery_security_is_workspace_scoped \
             tests/test_go_studio_session_saml.py::test_signed_saml_native_studio_is_confined_to_workspace \
+            tests/test_delivery_security_posture.py::test_signed_saml_revocation_during_private_observation \
             tests/test_saml_testing_workspace_scope.py::test_signed_saml_exact_testing_workspace_and_no_production_or_global_escape \
             tests/test_saml_testing_workspace_scope.py::test_testing_rechecks_exact_contract_after_authentication_before_mutation \
             tests/test_workspace_transfer_invite_resend.py::WorkspaceTransferLockOrderTests::test_transfer_does_not_lock_unrelated_admin_user \
@@ -404,6 +421,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 25 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
+          assert len(cases) == 26 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
           assert any(case.get("name") == "test_sync_rolls_back_when_digest_belongs_to_another_project" for case in cases), "cross-project digest rollback fixture did not run"
+          assert any(case.get("name") == "test_signed_saml_revocation_during_private_observation" for case in cases), "late signed SAML revocation fixture did not run"
           PY

@@ -61,7 +61,7 @@ class SignedReceiver(BaseHTTPRequestHandler):
 
 
 @override_settings(
-    WEBHOOK_EGRESS_PROXY="",
+    WEBHOOK_EGRESS_LEGACY_DESTINATIONS=True,
     WEBHOOK_MAX_ATTEMPTS=1,
     WEBHOOK_REQUEST_TIMEOUT_SECONDS=5,
 )
@@ -74,6 +74,11 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         self.addCleanup(thread.join)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
+        # This runner-owned receiver acts as the explicit HTTP proxy; the
+        # production transport never opens a direct receiver connection.
+        proxy = override_settings(WEBHOOK_EGRESS_PROXY=f"http://127.0.0.1:{self.server.server_port}")
+        proxy.enable()
+        self.addCleanup(proxy.disable)
         account = Account.objects.create(name="Recovery fixture", slug="django-recovery")
         project = Project.objects.create(account=account, name="Project", slug="fixture")
         self.endpoint = Endpoint.objects.create(
