@@ -273,7 +273,11 @@ def is_credit_terms_balance_query(question, answer):
     return bool(
         answer and _CREDIT_TERMS in answer
         and re.search(r"\b(?:credits?|allowance|quota|balance)\b", text)
-        and re.search(r"\b(?:my|our|this workspace|selected workspace|do i have|do we have)\b", text)
+        and re.search(
+            r"\b(?:my|our|this workspace|selected workspace|do i have|do we have|"
+            r"current (?:credit )?(?:balance|allowance|credits?)|"
+            r"remaining (?:credits?|balance|allowance))\b", text,
+        )
         and re.search(r"\b(?:how many|how much|show|check|read|current)\b", text)
         and not re.search(r"\b(?:buy|purchase|cancel|upgrade|downgrade|subscribe|refund)\b", text)
     )

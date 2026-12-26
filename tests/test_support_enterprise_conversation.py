@@ -267,7 +267,8 @@ class EnterpriseSupportConversationTests(TestCase):
     def test_actual_rollover_and_renewal_questions_are_public_read_only(self, model):
         conv = None
         for q in (
-            "Paid plans (Team, Custom, Flex) carry forward any unused credits according to the plan's terms?",
+            "Paid plans (Team, Custom, Flex) carry forward any unused credits "
+            "according to the plan's terms?",
             "What about Team?",
             "And Custom?",
             "Does it expire?",
@@ -336,7 +337,15 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertIn("Unused Team allowance expires", answer)
         self.assertEqual(frames.get("action"), {"kind": "project_actions"})
         response, frames, answer = self.ask(
-            "How many credits do I have remaining after renewal?",
+            "Show current credit balance and when it expires", auth=self.auth,
+            project_id=str(project.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("effective allowance", answer.lower())
+        self.assertIn("Unused Team allowance expires", answer)
+        self.assertEqual(frames.get("action"), {"kind": "project_actions"})
+        response, frames, answer = self.ask(
+            "Check remaining credits and their renewal date",
         )
         self.assertEqual(response.status_code, 200)
         self.assertIn("I cannot verify your current workspace balance", answer)
