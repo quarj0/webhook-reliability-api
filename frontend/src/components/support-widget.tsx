@@ -1537,10 +1537,10 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
                   <textarea
                     id="hs-support-question"
                     value={question}
-                    rows={2}
+                    rows={1}
                     maxLength={1200}
                     disabled={savedProjectStatus !== "ready" || activeTicketState || activeAutoHandoff?.stage === "queuing"}
-                    placeholder="Ask about delivery, or say 'talk to an engineer'..."
+                    placeholder="Ask a question…"
                     onChange={(e) => setQuestion(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

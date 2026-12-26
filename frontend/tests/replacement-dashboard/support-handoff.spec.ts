@@ -305,6 +305,42 @@ for (const width of [320, 390, 1280]) {
       await expect(dialog.getByRole("button", { name: "Conversation history" })).toBeVisible();
       const overflow = await dialog.evaluate(node => node.scrollWidth - node.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);
+      // The live public widget must show one focus outline on the actual
+      // composer control, never a second outline around textarea + Send.
+      const input = dialog.getByLabel("Your support question");
+      const composer = dialog.locator(".hs-support-composer");
+      await input.click();
+      await expect(input).toBeFocused();
+      await expect(composer).toHaveCSS("outline-style", "none");
+      await expect(input).toHaveCSS("outline-style", "solid");
+      await expect(input).toHaveCSS("outline-width", "2px");
+      await expect(input).toHaveCSS("outline-offset", "-1px");
+      const ring = await input.evaluate(node => {
+        const css = getComputedStyle(node);
+        return { outline: css.outlineColor, border: css.borderTopColor, bg: css.backgroundColor };
+      });
+      expect(ring.outline).toBe(ring.border);
+      expect(ring.outline).not.toBe(ring.bg);
+      await expect(input).toHaveAttribute("placeholder", "Ask a question…");
+      const emptyOverflow = await input.evaluate(node => node.scrollHeight - node.clientHeight);
+      expect(emptyOverflow).toBeLessThanOrEqual(1);
+      if (width <= 390) {
+        await expect(input).toHaveCSS("font-size", "16px");
+        expect((await input.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        expect((await dialog.getByRole("button", { name: "Send question" }).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      }
+      await input.fill("Delivery question");
+      await dialog.locator(".hs-support-footer").screenshot({ path: `test-results/public-source-design/support-composer-input-${width}-${colorScheme}.png` });
+      // Keyboard Tab moves focus to Send, whose distinct focus indication
+      // must survive even though the non-interactive form has no outline.
+      await page.keyboard.press("Tab");
+      const send = dialog.getByRole("button", { name: "Send question" });
+      await expect(send).toBeFocused();
+      await expect(send).toHaveCSS("outline-style", "solid");
+      await expect(send).toHaveCSS("outline-width", "2px");
+      await expect(composer).toHaveCSS("outline-style", "none");
+      await dialog.locator(".hs-support-footer").screenshot({ path: `test-results/public-source-design/support-composer-send-${width}-${colorScheme}.png` });
+      await input.fill("");
       await page.getByRole("button", { name: "Close support" }).click();
       await page.getByRole("button", { name: "Open Hookstride Support" }).click();
       await expect(dialog.getByText(/How can I help you today/)).toHaveCount(1);
