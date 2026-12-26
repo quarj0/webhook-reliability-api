@@ -258,13 +258,13 @@ export default async function DocsPage() {
             <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">CLI &amp; interactive console</h2>
             <p className="text-xs leading-relaxed text-zinc-400">Manage projects, inspect deliveries and automate tasks from your terminal. For installation, credentials, command reference and compatibility, <Link href="/docs/cli" className="guide-link">read the dedicated CLI documentation →</Link>.</p>
             <div className="overflow-hidden rounded-xl border border-zinc-800 bg-[#111113]">
-              <div className="border-b border-zinc-800 bg-[#0c0c0e] px-4 py-2 font-mono text-[11px] text-zinc-400">API v2 CLI · authenticate with a Control token</div>
+              <div className="border-b border-zinc-800 bg-[#0c0c0e] px-4 py-2 font-mono text-[11px] text-zinc-400">Published CLI 1.0.0 · API v1 · authenticate with a Control token</div>
               <div className="space-y-3 p-4">
               <h3 className="guide-subheading">
                 Install
               </h3>
               <CodeBlock id="guide-cli-install" copyLabel="Copy CLI install command">
-                {'uv tool install "hookstride-cli>=2.0.0"'}
+                {'uv tool install "hookstride-cli==1.0.0"'}
               </CodeBlock>
               <h3 className="guide-subheading">
                 CLI: run a command
@@ -298,7 +298,7 @@ export default async function DocsPage() {
                 not a webhook API key. The CLI defaults to production;{" "}
                 <code>--env dev</code> selects development. The console
                 prompt shows <code>[production]</code> or{" "}
-                <code>[production:project-id]</code>. Use CLI 2.0.0 or newer for API v2. The version requirement prevents installing the legacy v1 client.
+                <code>[production:project-id]</code>. The published CLI 1.0.0 targets API v1. It cannot use the v2-only development API. CLI 2.0.0 is a source candidate, not a PyPI release. <Link href="/docs/cli#v2-candidate" className="guide-link">See the v2 development instructions</Link> or use the direct v2 HTTP API.
               </p>
               </div>
             </div>

@@ -300,18 +300,32 @@ test("CLI has dedicated documentation, accurate release boundaries, and reusable
   await page.setViewportSize({ width: 1366, height: 800 });
   await page.goto("/docs#cli-console");
   await expect(page.locator("#cli-console").getByRole("link", { name: /dedicated CLI documentation/ })).toHaveAttribute("href", "/docs/cli");
+  await expect(page.locator("#guide-cli-install")).toContainText("hookstride-cli==1.0.0");
+  await expect(page.locator("#cli-console")).toContainText("not a PyPI release");
   const guides = page.getByRole("navigation", { name: "Documentation sections" });
   await guides.getByRole("link", { name: "CLI & console", exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/cli$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hookstride CLI & interactive console");
   await expect(page.locator("#compatibility")).toContainText("CLI 2.0.0");
-  await expect(page.locator("#compatibility")).toContainText("Version 1.0.0 targets API v1");
-  await expect(page.locator("#send")).toContainText("256 KiB");
-  await expect(page.locator("#send")).toContainText("idempotency-key");
+  await expect(page.locator("#compatibility")).toContainText("CLI 1.0.0 · Published on PyPI · API v1");
+  await expect(page.locator("#compatibility")).toContainText("not published on PyPI");
+  await expect(page.locator("#cli-uv-install")).toContainText("hookstride-cli==1.0.0");
+  await expect(page.locator("#cli-pipx-install")).toContainText("hookstride-cli==1.0.0");
+  await expect(page.locator("#send")).toContainText("64 KiB");
+  await expect(page.locator("#cli-send-event")).not.toContainText("--idempotency-key");
+  await expect(page.locator("#cli-env-and-project")).not.toContainText("--env dev");
+  await expect(page.locator("#v2-candidate")).toContainText("not a PyPI release");
+  await expect(page.locator("#v2-candidate")).toContainText("256 KiB");
+  await expect(page.locator("#cli-v2-source")).toContainText("a1d85da3bffa83d8f0c546face59c94d5b8da442");
+  await expect(page.locator("#cli-v2-source")).toContainText("--env dev --json status");
+  await expect(page.locator("#cli-v2-send-event")).toContainText("--idempotency-key");
+  await expect(page.locator("#cli-v2-send-event")).toContainText("--env dev");
+  await expect(page.locator("#cli-v2-send-event")).not.toContainText("--env production");
+  await expect(page.locator("main")).not.toContainText("hookstride-cli>=2.0.0");
   await expect(page.locator("#cli-auth-bash")).toContainText("HOOKSTRIDE_CONTROL_TOKEN");
   await expect(page.locator("#cli-send-event")).toContainText("--wait --timeout 120");
   const nav = page.getByRole("navigation", { name: "On this page" });
-  for (const [label, anchor] of [["Installation","install"],["Send & inspect events","send"],["Confirmed actions","actions"],["Troubleshooting","troubleshooting"]]) {
+  for (const [label, anchor] of [["Installation","install"],["Send & inspect events","send"],["Confirmed actions","actions"],["API v2 source candidate","v2-candidate"],["Troubleshooting","troubleshooting"]]) {
     await nav.getByRole("link", { name: label, exact: true }).click();
     await expect(page).toHaveURL(new RegExp("#" + anchor + "$"));
     await expect(page.locator("#" + anchor)).toBeInViewport();
@@ -320,7 +334,12 @@ test("CLI has dedicated documentation, accurate release boundaries, and reusable
   await copy.click();
   await expect(copy).toHaveAttribute("data-copy-state", "copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe((await page.locator("#cli-uv-install").textContent())!.trim());
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("hookstride-cli==1.0.0");
   await expect(page.locator("main details")).toHaveCount(0);
+  await expect(page.locator("#troubleshooting").getByRole("link", { name: "Errors & limits" })).toHaveAttribute("href", "/docs/reference#errors");
+  await page.locator("#troubleshooting").getByRole("link", { name: "Errors & limits" }).click();
+  await expect(page).toHaveURL(/\/docs\/reference#errors$/);
+  await expect(page.locator("#errors")).toBeVisible();
 });
 
 test("SDK docs cover eight languages with setup, send, verify, and tests in narrow mobile themes", async ({ page }) => {
