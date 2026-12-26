@@ -29,7 +29,14 @@ ownership, 199 table-owned indexes, 102 implicit row/array types (no standalone
 types), 52 applied migration identities/digest, no unrelated user schemas
 or public routines/extensions/triggers/policies/Go roles and no database DDL
 event triggers, and one exact
-nonprivileged application owner. Unexpected objects or changed schema refuse.
+nonprivileged application owner. The actual owner-installed legacy security
+profile additionally requires the exact observed 27 named tables with RLS
+enabled, none FORCE, and zero policies; a bare archived migration fixture has
+zero RLS tables and is not accepted as the live reset scope. Neither inventory
+nor reset disables or changes RLS/roles/policies; the fixed atomic table drop
+removes only the owner-approved legacy application tables after the same
+catalog hash has been rechecked under lock. Unexpected objects, wrong RLS
+names (even with the same count), FORCE or added policies refuse.
 It reports stable logical catalog SHA (column order, definitions, constraints,
 indexes, ownership/ACLs) and owner OID without rows/credentials/signing keys.
 Privately review any explicit ACLs; existing protected backup-reader grants
@@ -124,7 +131,8 @@ or explicitly reconcile; never blindly restore old snapshot over new work.
 
 The synthetic actual test uses an isolated disposable PostgreSQL 18.7
 and archived 4552257 schema, not production: exact extra-table refusal,
-51-table RESTRICT transaction, same DB OID, original logical catalog and
+51-table RESTRICT transaction, same DB OID, exact observed RLS profiles and
+negative mismatched names/FORCE/policy cases, original logical catalog and
 full custom owner/ACL restoration. This is code proof only, not repeat or
 replacement of owner's existing backup/recovery proof, and not permission
 to execute actual cleanup, migrate, activate or deploy.
