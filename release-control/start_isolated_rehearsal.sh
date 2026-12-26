@@ -47,7 +47,9 @@ pid=
 finish() {
     if test -n "$pid"; then
         # Only the child started by this script; never the system Docker PID.
-        kill "$pid" 2>/dev/null || true
+        if jobs -pr | grep -Fxq -- "$pid"; then
+            kill "$pid" 2>/dev/null || true
+        fi
         wait "$pid" 2>/dev/null || true
     fi
     printf '%s\n' "Private rehearsal directories retained (no automatic deletion):" "$runtime" "$data"
@@ -55,6 +57,8 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+user=$(id -un)
+env -i PATH="$PATH" HOME="$HOME" USER="$user" LOGNAME="$user" \
 XDG_RUNTIME_DIR="$runtime/state" \
 DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR="$runtime/rootlesskit" \
 dockerd-rootless.sh --config-file "$runtime/daemon.json" --host "unix://$runtime/docker.sock" \
@@ -63,7 +67,7 @@ pid=$!
 ok=false
 for _ in $(seq 1 60); do
     kill -0 "$pid" 2>/dev/null || break
-    if DOCKER_CONFIG="$runtime/client" docker --host "unix://$runtime/docker.sock" info --format '{{json .}}' 2>/dev/null |
+    if env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="$runtime/client" docker --host "unix://$runtime/docker.sock" info --format '{{json .}}' 2>/dev/null |
        jq -e --arg data "$data" '
          .DockerRootDir==$data and .Driver=="overlay2" and
          ([.DriverStatus[]?|select(.[0]=="driver-type" and .[1]=="io.containerd.snapshotter.v1")]|length==0) and
@@ -76,7 +80,7 @@ for _ in $(seq 1 60); do
 done
 if test "$ok" != true; then
     echo "Separate rootless classic startup refused. No registry operation attempted." >&2
-    tail -n 25 "$runtime/daemon.log" >&2
+    printf '%s\n' "Review the private daemon log locally: $runtime/daemon.log" >&2
     exit 1
 fi
 echo "PASS: separate owner-private rootless classic daemon, no default context changes."

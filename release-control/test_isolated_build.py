@@ -70,6 +70,11 @@ def test_startup_wrapper_preflight_scope():
     assert 'runtime=$(mktemp -d "$XDG_RUNTIME_DIR/hookstride-bridge-XXXXXXXX")' in raw
     assert '"containerd-snapshotter":false' in raw and '"storage-driver":"overlay2"' in raw
     assert 'DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR="$runtime/rootlesskit"' in raw
+    assert 'env -i PATH="$PATH" HOME="$HOME" USER="$user" LOGNAME="$user"' in raw
+    assert 'env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="$runtime/client"' in raw
+    assert 'jobs -pr | grep -Fxq -- "$pid"' in raw
+    assert raw.index('jobs -pr | grep -Fxq -- "$pid"') < raw.index('kill "$pid"')
+    assert "tail -n" not in raw
     assert 'docker --host "unix://$runtime/docker.sock" info' in raw
     assert raw.index('if test "$mode" = verify-rootless-preflight-only') < raw.index(
         "uv run --no-sync --frozen"
