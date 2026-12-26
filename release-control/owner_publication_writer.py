@@ -6,7 +6,7 @@ image proof first, inside the isolated rootless daemon. No deployment grant.
 """
 
 import argparse
-import hashlib
+import fcntl
 import json
 import os
 import re
@@ -19,23 +19,15 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from global_publication_journal import open_enrolled, require_challenge, reserve
 from observe_private_registry import observe
-from owner_attestation import canonical
-from owner_rehearsal_gate import require, require_durable_ledger
+from owner_rehearsal_gate import require
 from prepare_retained_bridge_check import CONFIG, DATA
 from retained_bridge_release import CONTROL, CONTROL_REV, MARKER, PACKAGE, review_publication_plan
 
 BASE = "ghcr.io/quarj0/hookstride-production-django@sha256:8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d"
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 UID = "1000"
-JOURNAL = """CREATE TABLE publication_reservations (
-    nonce TEXT NOT NULL PRIMARY KEY,
-    config TEXT NOT NULL UNIQUE,
-    tag TEXT NOT NULL UNIQUE,
-    plan_hash TEXT NOT NULL,
-    reserved_at TEXT NOT NULL,
-    published_digest TEXT
-)"""
 
 
 def private_file(path, maximum=64 * 1024):
@@ -119,68 +111,86 @@ def check_daemon():
     return image[0]["RootFS"]["Layers"]
 
 
-def load_plan(directory, inventory, source, now):
+def load_plan(directory, inventory, source, now, pins, anchor_hash):
     from retained_bridge_release import parse
 
-    trust = parse(private_file(directory / "trust.json"))
-    require(
-        set(trust)
-        == {
-            "owner_key_hex",
-            "owner_pin",
-            "observer_key_hex",
-            "observer_pin",
-            "trusted_source",
-            "trusted_host_pin",
-            "trusted_challenge",
-        }
-    )
-    require(trust["trusted_source"] == source)
+    require(not os.path.lexists(directory / "trust.json"))
+    require(pins["trusted_source"] == source)
     owner = private_file(directory / "owner.json")
     observer = private_file(directory / "observer.json")
+    nonce = parse(owner)["nonce"]
     result = review_publication_plan(
         owner_raw=owner,
         owner_signature=private_file(directory / "owner.signature", 64),
         observer_raw=observer,
         observer_signature=private_file(directory / "observer.signature", 64),
-        owner_key=bytes.fromhex(trust["owner_key_hex"]),
-        owner_pin=trust["owner_pin"],
-        observer_key=bytes.fromhex(trust["observer_key_hex"]),
-        observer_pin=trust["observer_pin"],
+        owner_key=bytes.fromhex(pins["owner_key_hex"]),
+        owner_pin=pins["owner_pin"],
+        observer_key=bytes.fromhex(pins["observer_key_hex"]),
+        observer_pin=pins["observer_pin"],
+        host_key=bytes.fromhex(pins["host_key_hex"]),
+        host_key_pin=pins["host_key_pin"],
         trusted_source=source,
-        trusted_host_pin=trust["trusted_host_pin"],
+        trusted_host_pin=pins["trusted_host_pin"],
+        trusted_observer_actor=pins["observer_actor"],
+        trusted_enrollment_sha256=anchor_hash,
         trusted_inventory=inventory,
-        trusted_challenge=trust["trusted_challenge"],
+        trusted_challenge=nonce,
         now=now,
     )
     require(result["publication_authorized"] is False and result["deployment_authorized"] is False)
-    return result, trust["trusted_challenge"]
+    return result, nonce
 
 
-def reserve(db, nonce, plan, now):
-    require_durable_ledger(db)
-    db.execute("BEGIN IMMEDIATE")
-    try:
-        db.execute(JOURNAL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1))
-        rows = db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master").fetchall()
-        tables = [r for r in rows if r[0] == "table"]
-        require(len(rows) == 4 and len(tables) == 1 and tables[0][1] == "publication_reservations")
-        require("".join(tables[0][3].split()).lower() == "".join(JOURNAL.split()).lower())
-        require(all(r[0] in {"table", "index"} for r in rows))
-        db.execute(
-            "INSERT INTO publication_reservations VALUES(?,?,?,?,?,NULL)",
-            (
-                nonce,
-                plan["config"],
-                plan["new_tag"],
-                hashlib.sha256(canonical(plan)).hexdigest(),
-                now.isoformat(),
-            ),
-        )
-        db.commit()
-    except BaseException:
-        db.rollback()
-        raise
+def verify_retained_lock():
+    # FD 9 must be the canonical owner-private retained directory, and an
+    # actual exclusive kernel lock must be held through registry mutation.
+    outer = Path(DATA)
+    private_dir(outer)
+    opened = os.fstat(9)
+    current = outer.stat(follow_symlinks=False)
+    require(stat.S_ISDIR(opened.st_mode) and opened.st_uid == os.getuid())
+    require((opened.st_dev, opened.st_ino) == (current.st_dev, current.st_ino))
+    require(os.readlink("/proc/self/fd/9") == DATA)
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def reverify_retained_proof(source):
+    # Re-run exact protected base/config/layer/pre/postimage checks INSIDE
+    # the writer. No environment marker can stand in for this execution.
+    from prepare_retained_bridge_check import generate_check
+
+    root = Path(__file__).resolve().parents[1]
+    private_dir(root)
+    socket = os.environ["DOCKER_HOST"]
+    runtime = socket.removeprefix("unix://").removesuffix("/docker.sock")
+    script = generate_check(
+        (root / ".github/workflows/release2-legacy-bridge-publication.yml").read_bytes(),
+        source,
+        runtime,
+    )
+    result = subprocess.run(
+        ["bash", "-s", "--", "verify-retained-bridge-only", "historical-audit-remains-separate"],
+        input=script,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env={"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]},
+        pass_fds=(9,),
+        timeout=1800,
+        check=True,
+    )
+    evidence = []
+    for line in result.stdout.splitlines():
+        if line.startswith("{"):
+            record = json.loads(line)
+            if record.get("kind") == "verified-private-base-retained-bridge-only":
+                evidence.append(record)
+    require(len(evidence) == 1)
+    receipt = evidence[0]
+    require(receipt["bridge_config_id"] == CONFIG and receipt["execution"] == "owner-local")
+    require(receipt["published"] is False and receipt["deployment_authorized"] is False)
+    verify_retained_lock()
 
 
 def read_archive_config(path):
@@ -237,40 +247,26 @@ def owner_confirm(target):
 
 def publish(directory, source):
     private_dir(directory)
-    refs(source)
-    built_layers = check_daemon()
-    before = observe("quarj0", 2, MARKER)["inventory"]
-    plan, nonce = load_plan(directory, before, source, datetime.now(UTC))
-    require(plan["config"] == CONFIG and plan["package"] == PACKAGE)
-    target = f"{PACKAGE}:{plan['new_tag']}"
-    # Interactive owner approval, separate from the local build and signed
-    # plan. No stdin scripts, environment toggles, or implicit approval.
-    owner_confirm(target)
-    refs(source)
-    require(check_daemon() == built_layers)
-    require(observe("quarj0", 2, MARKER)["inventory"] == before)
-    plan2, nonce2 = load_plan(directory, before, source, datetime.now(UTC))
-    require(plan2 == plan and nonce2 == nonce)
-    journal = directory / "publication-reservations.sqlite"
-    try:
-        fd = os.open(journal, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
-        os.close(fd)
-    except FileExistsError:
-        pass
-    info = journal.stat(follow_symlinks=False)
-    require(journal.resolve(strict=True) == journal and stat.S_ISREG(info.st_mode))
-    require(
-        info.st_uid == os.getuid() and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600
-    )
-    require(
-        not set(os.listxattr(journal, follow_symlinks=False))
-        & {
-            "system.posix_acl_access",
-            "system.posix_acl_default",
-        }
-    )
-    with sqlite3.connect(journal) as db:
-        reserve(db, nonce, plan, datetime.now(UTC))
+    verify_retained_lock()
+    with open_enrolled() as (db, pins, anchor_hash):
+        require(source == pins["trusted_source"])
+        refs(source)
+        built_layers = check_daemon()
+        before = observe("quarj0", 2, MARKER)["inventory"]
+        plan, nonce = load_plan(directory, before, source, datetime.now(UTC), pins, anchor_hash)
+        require_challenge(db, anchor_hash, nonce, datetime.now(UTC))
+        require(plan["config"] == CONFIG and plan["package"] == PACKAGE)
+        target = f"{PACKAGE}:{plan['new_tag']}"
+        reverify_retained_proof(source)
+        verify_retained_lock()
+        owner_confirm(target)
+        refs(source)
+        require(check_daemon() == built_layers)
+        require(observe("quarj0", 2, MARKER)["inventory"] == before)
+        plan2, nonce2 = load_plan(directory, before, source, datetime.now(UTC), pins, anchor_hash)
+        require(plan2 == plan and nonce2 == nonce)
+        verify_retained_lock()
+        reserve(db, anchor_hash, nonce, plan, datetime.now(UTC))
         print(
             f"Reserved unique private bridge tag {plan['new_tag']}; if any uncertainty STOP, no retry."
         )
@@ -300,6 +296,7 @@ def publish(directory, source):
         "manifest": digest,
         "config": CONFIG,
         "roundtrip": proof,
+        "publication_enrollment_sha256": anchor_hash,
         "independent_observer_required": True,
         "deployment_authorized": False,
     }

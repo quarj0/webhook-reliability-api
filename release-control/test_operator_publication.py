@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
+import global_publication_journal as journal
 import observe_private_registry as registry
 import operator_signing as signing
 import owner_publication_writer as writer
@@ -84,8 +85,38 @@ def test_writer_launcher_order():
     )
 
 
-@pytest.mark.parametrize("failure", ["none", "push", "post"])
+def setup_authority(tmp_path, monkeypatch):
+    from test_retained_bridge_release import fixture
+
+    args = fixture()
+    path = tmp_path / "authority"
+    path.mkdir(mode=0o700)
+    monkeypatch.setattr(journal, "AUTHORITY", path)
+    pins = {
+        "owner_key_hex": args["owner_key"].hex(),
+        "owner_pin": args["owner_pin"],
+        "observer_key_hex": args["observer_key"].hex(),
+        "observer_pin": args["observer_pin"],
+        "host_key_hex": args["host_key"].hex(),
+        "host_key_pin": args["host_key_pin"],
+        "trusted_source": SOURCE,
+        "trusted_host_pin": args["trusted_host_pin"],
+        "observer_actor": "independent-reader",
+        "control_revision": plan.CONTROL_REV,
+        "config": writer.CONFIG,
+    }
+    anchor = journal.enroll(pins)
+    challenge = journal.issue_challenge(args["now"])
+    return path, anchor, challenge["challenge"]
+
+
+@pytest.mark.parametrize("failure", ["none", "before-push", "push", "post"])
 def test_writer_mock_once_and_uncertain_never_retry(tmp_path, monkeypatch, failure):
+    authority, anchor, nonce = setup_authority(tmp_path, monkeypatch)
+    plan1 = tmp_path / "plan1"
+    plan2 = tmp_path / "plan2"
+    plan1.mkdir(mode=0o700)
+    plan2.mkdir(mode=0o700)
     before = {
         "versions": [
             {"id": 1, "name": plan.PARTIAL_DIGEST, "tags": []},
@@ -94,6 +125,7 @@ def test_writer_mock_once_and_uncertain_never_retry(tmp_path, monkeypatch, failu
     }
     after = {"versions": before["versions"] + [{"id": 3, "name": DIGEST, "tags": [TAG]}]}
     calls = []
+    proof_calls = []
 
     def observe(_actor, count, _marker):
         if count == 3 and failure == "post":
@@ -102,12 +134,16 @@ def test_writer_mock_once_and_uncertain_never_retry(tmp_path, monkeypatch, failu
 
     def run(args, timeout=90):
         calls.append(args)
+        if args[:2] == ["docker", "tag"] and failure == "before-push":
+            raise subprocess.CalledProcessError(1, args)
         if args[:2] == ["docker", "push"]:
             if failure == "push":
                 raise subprocess.CalledProcessError(1, args)
             return f"{TAG}: digest: {DIGEST} size: 123\n".encode()
         return b""
 
+    monkeypatch.setattr(writer, "verify_retained_lock", lambda: None)
+    monkeypatch.setattr(writer, "reverify_retained_proof", lambda _: proof_calls.append(True))
     monkeypatch.setattr(writer, "refs", lambda _: None)
     monkeypatch.setattr(writer, "check_daemon", lambda: ["synthetic-layer"])
     monkeypatch.setattr(writer, "observe", observe)
@@ -115,25 +151,50 @@ def test_writer_mock_once_and_uncertain_never_retry(tmp_path, monkeypatch, failu
         writer,
         "load_plan",
         lambda *_: (
-            {"config": writer.CONFIG, "package": writer.PACKAGE, "new_tag": TAG},
-            "a" * 64,
+            {
+                "config": writer.CONFIG,
+                "package": writer.PACKAGE,
+                "new_tag": TAG,
+                "publication_enrollment_sha256": anchor,
+            },
+            nonce,
         ),
     )
     monkeypatch.setattr(writer, "owner_confirm", lambda _: None)
     monkeypatch.setattr(writer, "run", run)
     monkeypatch.setattr(writer, "verify_roundtrip", lambda *_: {"deployment_authorized": False})
     if failure == "none":
-        receipt = writer.publish(tmp_path, SOURCE)
+        receipt = writer.publish(plan1, SOURCE)
         assert receipt["manifest"] == DIGEST and receipt["deployment_authorized"] is False
     else:
         with pytest.raises((ValueError, subprocess.CalledProcessError)):
-            writer.publish(tmp_path, SOURCE)
-    with sqlite3.connect(tmp_path / "publication-reservations.sqlite") as db:
+            writer.publish(plan1, SOURCE)
+    with sqlite3.connect(authority / journal.LEDGER_NAME) as db:
         actual = db.execute("SELECT published_digest FROM publication_reservations").fetchone()[0]
         assert actual == (DIGEST if failure == "none" else None)
     with pytest.raises((sqlite3.IntegrityError, ValueError)):
-        writer.publish(tmp_path, SOURCE)
-    assert sum(c[:2] == ["docker", "push"] for c in calls) == 1
+        writer.publish(plan2, SOURCE)
+    # Fresh globally-issued challenge and changed tag still cannot reuse config.
+    from datetime import UTC, datetime
+
+    nonce2 = journal.issue_challenge(datetime.now(UTC))["challenge"]
+    monkeypatch.setattr(
+        writer,
+        "load_plan",
+        lambda *_: (
+            {
+                "config": writer.CONFIG,
+                "package": writer.PACKAGE,
+                "new_tag": TAG + "1",
+                "publication_enrollment_sha256": anchor,
+            },
+            nonce2,
+        ),
+    )
+    with pytest.raises((sqlite3.IntegrityError, ValueError)):
+        writer.publish(plan2, SOURCE)
+    assert sum(c[:2] == ["docker", "push"] for c in calls) == (0 if failure == "before-push" else 1)
+    assert proof_calls
 
 
 def test_independent_read_only_generated_proof():
@@ -181,8 +242,16 @@ def test_canonical_document_composer():
         hashlib.sha256(pub).hexdigest(),
         SOURCE,
         args["trusted_host_pin"],
-        {"inventory": args["trusted_inventory"], "anonymous_denied": True, "acl_verified": False},
+        {
+            "inventory": args["trusted_inventory"],
+            "actor": "independent-reader",
+            "anonymous_denied": True,
+            "acl_verified": False,
+        },
         datetime.now(UTC),
+        "independent-reader",
+        args["trusted_challenge"],
+        args["trusted_enrollment_sha256"],
     )
     assert doc["host_observation"] == host and doc["private_acl_reviewed"] is True
     with pytest.raises(InvalidSignature):
@@ -195,8 +264,166 @@ def test_canonical_document_composer():
             args["trusted_host_pin"],
             {
                 "inventory": args["trusted_inventory"],
+                "actor": "independent-reader",
                 "anonymous_denied": True,
                 "acl_verified": False,
             },
             datetime.now(UTC),
+            "independent-reader",
+            args["trusted_challenge"],
+            args["trusted_enrollment_sha256"],
         )
+
+
+def test_global_journal_missing_replaced_and_hardlink(tmp_path, monkeypatch):
+    import os
+
+    path = tmp_path / "authority"
+    path.mkdir(mode=0o700)
+    monkeypatch.setattr(journal, "AUTHORITY", path)
+    with pytest.raises((ValueError, OSError)), journal.open_enrolled():
+        pass
+    assert not list(path.iterdir())
+    # Set up an actual synthetic enrolled journal at a second fixture path.
+    parent = tmp_path / "fixture"
+    parent.mkdir(mode=0o700)
+    authority, _, _ = setup_authority(parent, monkeypatch)
+    ledger = authority / journal.LEDGER_NAME
+    extra = authority / "hardlink"
+    os.link(ledger, extra)
+    with pytest.raises(ValueError), journal.open_enrolled():
+        pass
+    extra.unlink()
+    replacement = authority / "copy"
+    replacement.write_bytes(ledger.read_bytes())
+    replacement.chmod(0o600)
+    os.replace(replacement, ledger)
+    with pytest.raises(ValueError), journal.open_enrolled():
+        pass
+
+
+def test_global_concurrency_rejects_second_authority_open(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    authority, _, _ = setup_authority(tmp_path, monkeypatch)
+    entered = Event()
+    release = Event()
+
+    def first():
+        with journal.open_enrolled():
+            entered.set()
+            assert release.wait(5)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(first)
+        assert entered.wait(5)
+        try:
+            with pytest.raises(BlockingIOError), journal.open_enrolled():
+                pass
+        finally:
+            release.set()
+        future.result()
+
+
+def test_plan_cannot_override_enrolled_trust(tmp_path):
+    (tmp_path / "trust.json").write_text('{"owner_key_hex":"forged"}')
+    with pytest.raises(ValueError):
+        writer.load_plan(tmp_path, {}, SOURCE, None, {}, "a" * 64)
+
+
+@pytest.mark.parametrize("mode", ["absent", "wrong", "valid"])
+def test_actual_fd_lock_rejects_forged_environment(tmp_path, mode):
+    import sys
+
+    expected = tmp_path / "expected"
+    expected.mkdir(mode=0o700)
+    wrong = tmp_path / "wrong"
+    wrong.mkdir(mode=0o700)
+    code = """import os, sys
+import owner_publication_writer as w
+w.DATA = sys.argv[1]
+mode = sys.argv[2]
+if mode != "absent":
+    fd = os.open(sys.argv[1] if mode == "valid" else sys.argv[3], os.O_RDONLY | os.O_DIRECTORY)
+    os.dup2(fd, 9)
+w.verify_retained_lock()
+"""
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", code, str(expected), mode, str(wrong)],
+        env={
+            "PATH": str(Path(sys.executable).parent) + ":/usr/bin:/bin",
+            "PYTHONPATH": str(ROOT),
+            "DOCKER_HOST": "unix:///run/user/1000/hookstride-bridge-FAKEfake/docker.sock",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (result.returncode == 0) == (mode == "valid"), result.stderr
+
+
+def test_direct_writer_requires_full_retained_reproof(tmp_path, monkeypatch):
+    authority, anchor, nonce = setup_authority(tmp_path, monkeypatch)
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir(mode=0o700)
+    calls = []
+    monkeypatch.setattr(writer, "verify_retained_lock", lambda: None)
+    monkeypatch.setattr(writer, "refs", lambda _: None)
+    monkeypatch.setattr(writer, "check_daemon", lambda: [])
+    monkeypatch.setattr(writer, "observe", lambda *_: {"inventory": {}})
+    monkeypatch.setattr(
+        writer,
+        "load_plan",
+        lambda *_: (
+            {
+                "config": writer.CONFIG,
+                "package": writer.PACKAGE,
+                "new_tag": TAG,
+                "publication_enrollment_sha256": anchor,
+            },
+            nonce,
+        ),
+    )
+
+    def failed(_):
+        raise ValueError("protected proof refused")
+
+    monkeypatch.setattr(writer, "reverify_retained_proof", failed)
+    monkeypatch.setattr(writer, "owner_confirm", lambda *_: calls.append("confirmed"))
+    monkeypatch.setattr(writer, "run", lambda *_: calls.append("registry write"))
+    with pytest.raises(ValueError):
+        writer.publish(plan_dir, SOURCE)
+    assert calls == []
+    with sqlite3.connect(authority / journal.LEDGER_NAME) as db:
+        assert db.execute("SELECT count(*) FROM publication_reservations").fetchone() == (0,)
+
+
+def test_independent_actor_and_store_refusals():
+    import prepare_independent_registry_observer as independent
+
+    raw = (ROOT.parent / ".github/workflows/release2-legacy-bridge-publication.yml").read_bytes()
+    common = (raw, SOURCE, "/run/user/1000/hookstride-bridge-AbCdEfGh")
+    with pytest.raises(ValueError):
+        independent.generate(
+            *common,
+            "/home/observer/.cache/hookstride-bridge-data-AbCdEfGh",
+            "quarj0",
+            DIGEST,
+            TAG,
+            "/tmp/archive",
+        )
+    with pytest.raises(ValueError):
+        independent.generate(
+            *common, writer.DATA, "independent-reader", DIGEST, TAG, "/tmp/archive"
+        )
+
+
+def test_global_anchor_tamper_refused(tmp_path, monkeypatch):
+    authority, _, _ = setup_authority(tmp_path, monkeypatch)
+    anchor = authority / journal.ANCHOR_NAME
+    payload = json.loads(anchor.read_bytes())
+    payload["pins"]["trusted_host_pin"] = "0" * 64
+    anchor.write_bytes(signing.canonical(payload))
+    with pytest.raises(ValueError), journal.open_enrolled():
+        pass

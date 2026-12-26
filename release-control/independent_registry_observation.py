@@ -29,6 +29,8 @@ def read(args):
 
 
 def report(actor, source, digest, tag, data):
+    require(actor.casefold() != "quarj0")
+    require(data != "/home/quarjo/.cache/hookstride-bridge-data-cDYhbg4O/store")
     require(DIGEST.fullmatch(digest) and re.fullmatch(r"owner-bridge-[0-9]{10}-[0-9]{18,30}", tag))
     require(re.fullmatch(r"[a-f0-9]{40}", source))
     require(
@@ -63,6 +65,7 @@ def report(actor, source, digest, tag, data):
             == expected
         )
     observed = observe(actor, 3, digest)
+    require(observed["actor"].casefold() == actor.casefold())
     records = observed["inventory"]["versions"]
     new = [v for v in records if v["tags"] == [tag] and v["name"] == digest]
     require(len(new) == 1)
@@ -76,6 +79,7 @@ def report(actor, source, digest, tag, data):
     return {
         "kind": "independent-registry-roundtrip-observation-review-only",
         "source_revision": source,
+        "observer_actor": observed["actor"],
         "control_revision": CONTROL_REV,
         "manifest": digest,
         "config": CONFIG,

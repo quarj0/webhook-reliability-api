@@ -22,6 +22,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 HASH = re.compile(r"[0-9a-f]{64}")
 OWNER_DOMAIN = b"Hookstride retained-bridge publication plan owner v1\x00"
 OBSERVER_DOMAIN = b"Hookstride retained-bridge publication plan observer v1\x00"
+HOST_DOMAIN = b"Hookstride historical serving observation v1\x00"
 
 
 def sha(raw):
@@ -163,7 +164,11 @@ def review_publication_plan(
     owner_pin,
     observer_key,
     observer_pin,
+    host_key,
+    host_key_pin,
     trusted_source,
+    trusted_observer_actor,
+    trusted_enrollment_sha256,
     trusted_host_pin,
     trusted_inventory,
     trusted_challenge,
@@ -176,9 +181,13 @@ def review_publication_plan(
     mutation, obtain separate explicit approval, and verify exact roundtrip.
     """
     require(
-        owner_pin != observer_pin
+        len({owner_pin, observer_pin, host_key_pin}) == 3
+        and len({owner_key, observer_key, host_key}) == 3
         and SHA.fullmatch(trusted_source)
         and HASH.fullmatch(trusted_host_pin)
+        and HASH.fullmatch(trusted_enrollment_sha256)
+        and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", trusted_observer_actor)
+        and trusted_observer_actor.casefold() != "quarj0"
     )
     owner = parse(owner_raw)
     observer = parse(observer_raw)
@@ -191,6 +200,11 @@ def review_publication_plan(
             "control_revision",
             "config",
             "host_observation",
+            "host_signature_hex",
+            "host_key_pin",
+            "observer_actor",
+            "nonce",
+            "publication_enrollment_sha256",
             "inventory_sha256",
             "anonymous_denied",
             "private_acl_reviewed",
@@ -200,6 +214,10 @@ def review_publication_plan(
         and observer["source_revision"] == trusted_source
         and observer["control_revision"] == CONTROL_REV
         and observer["config"] == CONFIG
+        and observer["host_key_pin"] == host_key_pin
+        and observer["observer_actor"] == trusted_observer_actor
+        and observer["nonce"] == trusted_challenge
+        and observer["publication_enrollment_sha256"] == trusted_enrollment_sha256
         and observer["inventory_sha256"] == inventory_hash
         and observer["anonymous_denied"] is True
         and observer["private_acl_reviewed"] is True
@@ -207,6 +225,14 @@ def review_publication_plan(
     fresh(observer["issued_at"], now, timedelta(minutes=15))
     history_hash = verify_host_observation(
         observer["host_observation"], trusted_source, trusted_host_pin, now
+    )
+    require(re.fullmatch(r"[a-f0-9]{128}", observer["host_signature_hex"]))
+    verify_signature(
+        observer["host_observation"]["evidence"],
+        bytes.fromhex(observer["host_signature_hex"]),
+        HOST_DOMAIN,
+        host_key,
+        host_key_pin,
     )
     verify_signature(observer, observer_signature, OBSERVER_DOMAIN, observer_key, observer_pin)
     require(
@@ -219,6 +245,7 @@ def review_publication_plan(
             "config",
             "package",
             "new_tag",
+            "publication_enrollment_sha256",
             "observer_sha256",
             "issued_at",
         }
@@ -227,6 +254,7 @@ def review_publication_plan(
         and owner["control_revision"] == CONTROL_REV
         and owner["config"] == CONFIG
         and owner["package"] == PACKAGE
+        and owner["publication_enrollment_sha256"] == trusted_enrollment_sha256
         and owner["nonce"] == trusted_challenge
         and HASH.fullmatch(owner["nonce"])
         and owner["observer_sha256"] == sha(canonical(observer))
@@ -241,6 +269,7 @@ def review_publication_plan(
         "new_tag": owner["new_tag"],
         "historical_observation_sha256": history_hash,
         "inventory_sha256": inventory_hash,
+        "publication_enrollment_sha256": trusted_enrollment_sha256,
         "publication_authorized": False,
         "deployment_authorized": False,
     }

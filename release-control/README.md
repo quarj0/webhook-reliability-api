@@ -399,7 +399,8 @@ operations only.
 4. Observer uses compose_publication_documents.py observer with the actual
    host evidence bundle/signature, independently pinned host public key
    and fingerprint, trusted host fingerprint, current reviewed source
-   revision and its actual authenticated package observation. The
+   revision, independently enrolled observer actor, fresh global
+   challenge and enrollment SHA256, and its actual authenticated package observation. The
    explicit confirmation is independently-reviewed-private-acl-and-host-proof.
    It checks host signature and exact fresh proof before producing
    canonical observer.json. Sign it locally as observer. Owner uses
@@ -408,25 +409,39 @@ operations only.
    originated by the trusted verifier (256-bit random, one use), then
    produces canonical owner.json with a unique owner-bridge tag. Sign
    locally as owner. These are review intents, not commands or admission.
-5. After reviewing the actual complete signed plan, owner creates a new
-   exact canonical private 0700 plan directory
-   /home/quarjo/.config/hookstride-release/<random>. The 0600 regular
-   trust.json (independently enrolled pins, not supplied by signed input)
-   has keys owner_key_hex, owner_pin, observer_key_hex, observer_pin,
-   trusted_source, trusted_host_pin, trusted_challenge. Place only
-   owner.json, owner.signature (raw detached signature), observer.json,
-   observer.signature there (no private keys). The writer re-fetches
-   authenticated refs and prior private inventory under existing owner
-   auth and validates both signed docs before and after its separate
-   interactive typed actual publication approval. It verifies exact
-   retained image config and protected pre/postimages inside the reviewed
-   exclusive classic-store launcher; does not rebuild. The local durable
-   private publication-reservations database reserves nonce/config/tag
-   before registry mutation. Any error after reservation is uncertain,
-   stop and independently read inventory; no retries, overwrites, deletion
-   or automatic cleanup. Only one unique tag in the dedicated private
-   bridge package; no use of public Actions, original production package
-   write access, or Docker default context.
+5. Before any plan, the owner separately enrolls the one global authority
+   in an already owner-private canonical 0700 directory
+   /home/quarjo/.config/hookstride-release/authority. The explicit
+   global_publication_journal.py --action enroll with
+   --confirm owner-reviewed-one-time-global-publication-enrollment
+   accepts a private canonical pins file containing separately verified
+   owner_key_hex/owner_pin, observer_key_hex/observer_pin,
+   host_key_hex/host_key_pin (all distinct), trusted_source,
+   trusted_host_pin, observer_actor (distinct actual reader account),
+   control_revision and config. It creates only NEW fixed anchor/journal
+   files, binds their inode/device and exact non-overwriting schema;
+   existing, missing or partial state must never be silently re-enrolled.
+   The anchor's public SHA256 is independently pinned by observer and
+   owner. A fresh verifier-approved issue-challenge operation records a
+   nonce in this same authority journal; both signed documents bind
+   this nonce and enrollment hash. Observer includes the actual host
+   signature hex, independently enrolled host key pin and actual
+   distinct reader actor; writer verifies all three signatures/pins
+   directly. A per-plan trust.json is expressly rejected, not trusted.
+   Plan directories contain only the canonical owner.json,
+   owner.signature, observer.json and observer.signature, each 0600
+   regular file. The writer holds one exclusive global authority lock,
+   uses SQLite mode=rw only and rechecks inode/device, schema and static
+   enrolled pins. Actual FD9 must identify and exclusively lock the
+   canonical retained private image store. The writer re-executes the
+   complete immutable base/config/layer/protected pre/postimage proof
+   itself under that lock before its separate interactive typed approval.
+   It atomically consumes the global verifier-issued challenge and
+   reserves unique nonce/config/tag before any registry mutation.
+   Copying plan directories, changing a challenge/tag, changing pins,
+   recreating a journal or bypassing launcher proof cannot silently
+   authorize a replay. If an error occurs after reservation, STOP;
+   independently inspect, no retry/overwrite/reset/deletion.
 6. The reviewer generates the actual launcher using
    prepare_retained_publication_launcher.py --launcher and exact pinned
    source archive (all release-control plus scripts/ops and immutable
@@ -447,7 +462,9 @@ operations only.
    package READ credentials. Its mode verify-independent-registry-only
    takes reviewed source, actual authenticated reader account, exact
    published manifest digest and unique owner tag, plus explicit
-   independent-read-only-registry-context-owner-approved. It pulls exact
+   independent-read-only-registry-context-owner-approved and
+   existing-old-base-read-authority-separately-verified (only if such
+   separate read authority genuinely already exists). It pulls exact
    immutable base and bridge, no rebuild/tag/push, repeats config/order,
    exact overlay payload and protected UID runtime checks, independently
    verifies registry roundtrip and exact prior/current version metadata,
@@ -457,3 +474,19 @@ operations only.
    ledger under their separately reviewed host authorization path. This
    draft does not install an admitting verifier, write R2 evidence, migrate
    DBs, switch traffic or grant access.
+
+
+Independent read-only observer must use an actually distinct authenticated
+reader actor (not quarj0 writer) and a different isolated data store; writer
+store and writer account are rejected. Existing independent full original
+roundtrip requires the exact historical base bytes as well as bridge.
+Do not broaden a bridge-only reader's registry access to the old production
+package. A reader with only the new bridge grant cannot yet execute the
+original full preimage path: hold the observer until separately approved
+existing old-base READ authority is established, or a reviewed equivalent
+verification reconstructs the exact base locally from cryptographically
+verified inherited bridge layer bytes and the pinned historical manifest/
+config without accessing the old private package. No live mutation or
+new old-package grant is authorized by this draft. The existing
+prepublication metadata/anonymous-denial observation needs only the
+dedicated bridge package reader.

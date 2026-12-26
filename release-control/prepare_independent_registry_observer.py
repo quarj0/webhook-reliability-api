@@ -16,6 +16,8 @@ from registry_roundtrip_observation import PACKAGE
 
 def generate(raw, source, runtime, data, actor, digest, tag, archive):
     require(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", actor))
+    require(actor.casefold() != "quarj0")
+    require(data != "/home/quarjo/.cache/hookstride-bridge-data-cDYhbg4O")
     require(re.fullmatch(r"sha256:[a-f0-9]{64}", digest))
     require(re.fullmatch(r"owner-bridge-[0-9]{10}-[0-9]{18,30}", tag))
     require(re.fullmatch(r"/tmp/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)?", archive))
@@ -61,7 +63,7 @@ def generate(raw, source, runtime, data, actor, digest, tag, archive):
         "Independent read-only registry and protected runtime proof; no admission.",
     )
     require("docker push" not in text and "docker build --network" not in text)
-    require("docker login ghcr.io --username quarj0" not in text or actor == "quarj0")
+    require("docker login ghcr.io --username quarj0" not in text)
     return text
 
 
@@ -71,7 +73,7 @@ def launcher(raw):
     text = text.replace(
         '[[ "$mode" = verify-rootless-preflight-only || "$mode" = verify-isolated-nonpublishing-build ]]',
         'test "$mode" = verify-independent-registry-only\n'
-        'test "$6" = independent-read-only-registry-context-owner-approved',
+        'test "$6" = independent-read-only-registry-context-owner-approved\ntest "$7" = existing-old-base-read-authority-separately-verified',
     )
     text = text.replace(
         """if test "$mode" = verify-rootless-preflight-only; then

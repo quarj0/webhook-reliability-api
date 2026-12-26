@@ -24,11 +24,28 @@ HOST_DOMAIN = b"Hookstride historical serving observation v1\x00"
 
 
 def observer_document(
-    bundle, host_signature, host_key, host_pin, source, host_fingerprint, inventory, now
+    bundle,
+    host_signature,
+    host_key,
+    host_pin,
+    source,
+    host_fingerprint,
+    inventory,
+    now,
+    observer_actor,
+    challenge,
+    enrollment_sha256,
 ):
     verify_host_observation(bundle, source, host_fingerprint, now)
     verify_signature(bundle["evidence"], host_signature, HOST_DOMAIN, host_key, host_pin)
-    require(set(inventory) == {"inventory", "anonymous_denied", "acl_verified"})
+    require(set(inventory) == {"inventory", "actor", "anonymous_denied", "acl_verified"})
+    require(inventory["actor"] == observer_actor and observer_actor.casefold() != "quarj0")
+    import re
+
+    require(
+        re.fullmatch(r"[a-f0-9]{64}", challenge)
+        and re.fullmatch(r"[a-f0-9]{64}", enrollment_sha256)
+    )
     require(inventory["anonymous_denied"] is True)
     # Access ACL requires separately observed owner/admin confirmation; API
     # explicitly does not assert this. CLI confirmation is required below.
@@ -39,6 +56,11 @@ def observer_document(
         "control_revision": CONTROL_REV,
         "config": CONFIG,
         "host_observation": bundle,
+        "host_signature_hex": host_signature.hex(),
+        "host_key_pin": host_pin,
+        "observer_actor": observer_actor,
+        "nonce": challenge,
+        "publication_enrollment_sha256": enrollment_sha256,
         "inventory_sha256": inventory_hash,
         "anonymous_denied": True,
         "private_acl_reviewed": True,
@@ -63,7 +85,7 @@ def owner_document(
     )
     import re
 
-    require(re.fullmatch(r"[a-f0-9]{64}", challenge))
+    require(re.fullmatch(r"[a-f0-9]{64}", challenge) and observer["nonce"] == challenge)
     fresh(observer["issued_at"], now, timedelta(minutes=15))
     return {
         "kind": "retained-bridge-publication-owner-review-v1",
@@ -74,6 +96,7 @@ def owner_document(
         "package": PACKAGE,
         "new_tag": f"owner-bridge-{int(now.timestamp())}-{secrets.randbelow(10**24):024d}",
         "observer_sha256": hashlib.sha256(observer_raw).hexdigest(),
+        "publication_enrollment_sha256": observer["publication_enrollment_sha256"],
         "issued_at": now.isoformat(),
     }
 
@@ -92,7 +115,16 @@ def main():
     o = sub.add_parser("observer")
     for arg in ("host-bundle", "host-signature", "inventory"):
         o.add_argument("--" + arg, type=Path, required=True)
-    for arg in ("host-key-hex", "host-key-pin", "host-fingerprint", "source", "confirm"):
+    for arg in (
+        "host-key-hex",
+        "host-key-pin",
+        "host-fingerprint",
+        "source",
+        "confirm",
+        "observer-actor",
+        "challenge",
+        "enrollment-sha256",
+    ):
         o.add_argument("--" + arg, required=True)
     a = sub.add_parser("owner")
     for arg in ("observer", "observer-signature"):
@@ -113,6 +145,9 @@ def main():
                 args.host_fingerprint,
                 json.loads(load(args.inventory), object_pairs_hook=unique_fields),
                 now,
+                args.observer_actor,
+                args.challenge,
+                args.enrollment_sha256,
             )
         else:
             require(args.confirm == "owner-reviewed-publication-plan-only")

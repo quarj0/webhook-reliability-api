@@ -59,7 +59,7 @@ def inventory(expected_actor, *, expected_count):
     require(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", expected_actor))
     require(expected_count in (2, 3))
     actor = run(["gh", "api", "user", "--jq", ".login"]).decode().strip()
-    require(actor.casefold() == expected_actor.casefold())
+    require(actor == expected_actor)
     doc = json.loads(run(["gh", "api", ENDPOINT]), object_pairs_hook=unique)
     require(
         doc["name"] == "hookstride-production-django-legacy-bridge"
@@ -147,11 +147,18 @@ def deny_anonymous(known_ref):
 
 
 def observe(actor, count, known_ref):
+    actual = run(["gh", "api", "user", "--jq", ".login"]).decode().strip()
+    require(actual == actor)
     before = inventory(actor, expected_count=count)
     require(any(v["name"] == known_ref or known_ref in v["tags"] for v in before["versions"]))
     require(deny_anonymous(known_ref))
     require(inventory(actor, expected_count=count) == before)
-    return {"inventory": before, "anonymous_denied": True, "acl_verified": False}
+    return {
+        "inventory": before,
+        "actor": actual,
+        "anonymous_denied": True,
+        "acl_verified": False,
+    }
 
 
 def main():
