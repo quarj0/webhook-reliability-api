@@ -198,7 +198,7 @@ def _plan_names(value):
 _CREDIT_LIFECYCLE = re.compile(
     r"\b(?:roll(?:s|ed|ing)?[ -]*over|rollover|carry|carries|carried|carrying|"
     r"expir(?:e[sd]?|ing|y|ation)|reset(?:s|ting)?|renew(?:s|ed|ing|al)?|"
-    r"unused|leftover|next (?:month|period|cycle))\b"
+    r"lose|lost|forfeit|next (?:month|period|cycle))\b"
 )
 _CREDIT_CONTEXT = re.compile(
     r"\b(?:credits?|allowance[s]?|quota[s]?|prepaid|packs?|paid plans?|"
@@ -222,6 +222,7 @@ _CREDIT_TERMS = (
     "There is no automatic carryover unless explicitly provided in the contract.\n\n"
     "Separately purchased Flex credits retain their own recorded eligibility and "
     "purchase terms, even alongside a Team or Custom plan where applicable. "
+    "Renewals require owner authorization and do not change recorded terms. "
     "Event retention is separate. Existing purchases keep their recorded terms. "
     "This is policy guidance, not a checkout or charge. Review your authenticated "
     "workspace billing for your actual balance and renewal terms. "
@@ -232,7 +233,11 @@ _CREDIT_TERMS = (
 def _credit_terms_question(text):
     # Recognize plan/credit lifecycle questions without treating a token, event
     # receipt, or 24-hour hold expiry as the billing-period reset.
-    if not _CREDIT_LIFECYCLE.search(text) or re.search(
+    lifecycle = _CREDIT_LIFECYCLE.search(text) or re.search(
+        r"\b(?:what happens to|what becomes of|where do)\b.{0,60}\b"
+        r"(?:unused|leftover)\b", text,
+    )
+    if not lifecycle or re.search(
         r"\b(?:refunds?|chargebacks?|disputes?|payment references?|"
         r"held_for_credits|expired_for_credits|credit_hold_expires_at|credit hold)\b", text,
     ):
@@ -258,7 +263,8 @@ def _pricing_question(text):
     # but refund, metering, exhausted-credit and charge disputes are separate.
     personal = re.search(
         r"\b(?:my (?:current )?(?:bill|plan|payment|subscription|balance)|"
-        r"actual charge|already charged)\b", text,
+        r"actual charge|already charged|(?:do i|do we) have|"
+        r"(?:my|our) (?:unused |remaining |current )?credits?)\b", text,
     )
     plan_terms = _PLAN.search(text) and re.search(
         r"\b(?:how many|what|included)\b.{0,45}\b(?:credits?|allowance|plans?)\b", text,

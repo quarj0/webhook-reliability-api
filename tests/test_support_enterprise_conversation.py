@@ -126,6 +126,8 @@ def test_credit_terms_followups_and_reset():
     "When does a held_for_credits receipt expire?",
     "Can I refund my unused Flex credits?",
     "How many remaining credits do I have?",
+    "How many unused Team credits do I have?",
+    "Show me unused credits in my workspace",
     "What is the Team event retention expiry?",
 ])
 def test_credit_terms_does_not_hijack_other_support_topics(question):
