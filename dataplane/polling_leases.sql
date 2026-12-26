@@ -3,8 +3,8 @@
 -- No public grants or automatic activation.
 
 -- Each claim locks the exact consumer under the existing authorization lock
--- order. Active leases exclude those positions; expired or old-epoch
--- unacknowledged items are available to another worker. Other groups progress
+-- order. Active leases exclude those positions; expired, revoked-credential
+-- or old-epoch unacknowledged items are available to another worker. Other groups progress
 -- independently. The window bounds holes and scans even for large streams.
 CREATE OR REPLACE FUNCTION hookstride_data.poll_runtime_lease_batch(
     key_digest bytea,target_project uuid,target_destination uuid,target_consumer uuid,
@@ -44,7 +44,8 @@ BEGIN
     DELETE FROM hookstride_data.polling_group_leases l
     WHERE l.project_id=target_project AND l.destination_id=target_destination
       AND l.consumer_id=target_consumer AND l.position<=acknowledged
-      AND (l.expires_at<=clock_timestamp() OR l.position<=acknowledged-256);
+      AND (l.acknowledged_at<=clock_timestamp()-interval '15 minutes'
+           OR l.position<=acknowledged-256);
 
     RETURN QUERY
     WITH candidates AS MATERIALIZED (
@@ -55,11 +56,15 @@ BEGIN
         LEFT JOIN hookstride_data.polling_group_leases l
           ON (l.project_id,l.destination_id,l.consumer_id,l.position)=
              (i.project_id,i.destination_id,target_consumer,i.position)
+        LEFT JOIN hookstride_data.polling_credentials previous
+          ON (previous.project_id,previous.destination_id,previous.consumer_id,previous.digest)=
+             (l.project_id,l.destination_id,l.consumer_id,l.credential_digest)
         WHERE i.project_id=target_project AND i.destination_id=target_destination
           AND i.position>acknowledged
           AND i.position<=acknowledged+LEAST(100,9223372036854775807-acknowledged)
           AND (l.position IS NULL OR (l.acknowledged_at IS NULL AND
-              (l.expires_at<=clock_timestamp() OR l.lease_epoch<>current_epoch)))
+              (l.expires_at<=clock_timestamp() OR l.lease_epoch<>current_epoch
+               OR previous.revoked_at IS NOT NULL OR previous.expires_at<=clock_timestamp())))
         ORDER BY i.position LIMIT batch_limit
     ), bounded AS (
         SELECT c.*,row_number() OVER(ORDER BY c.position) rn,
@@ -70,16 +75,22 @@ BEGIN
     ), claimed AS (
         INSERT INTO hookstride_data.polling_group_leases AS l(
             project_id,destination_id,consumer_id,position,lease_id,lease_epoch,
-            credential_digest,expires_at
+            credential_digest,expires_at,renew_until
         )
         SELECT target_project,target_destination,target_consumer,b.position,
-            claim_id,current_epoch,key_digest,claim_deadline
+            claim_id,current_epoch,key_digest,claim_deadline,claim_deadline+interval '4 minutes'
         FROM bounded b WHERE b.rn=1 OR b.bytes<=max_bytes
         ON CONFLICT(project_id,destination_id,consumer_id,position) DO UPDATE
             SET lease_id=EXCLUDED.lease_id,lease_epoch=EXCLUDED.lease_epoch,
-                credential_digest=EXCLUDED.credential_digest,expires_at=EXCLUDED.expires_at
+                credential_digest=EXCLUDED.credential_digest,expires_at=EXCLUDED.expires_at,
+                renew_until=EXCLUDED.renew_until
         WHERE l.acknowledged_at IS NULL AND
-            (l.expires_at<=clock_timestamp() OR l.lease_epoch<>current_epoch)
+            (l.expires_at<=clock_timestamp() OR l.lease_epoch<>current_epoch OR EXISTS (
+                SELECT FROM hookstride_data.polling_credentials previous
+                WHERE (previous.project_id,previous.destination_id,previous.consumer_id,previous.digest)=
+                      (l.project_id,l.destination_id,l.consumer_id,l.credential_digest)
+                  AND (previous.revoked_at IS NOT NULL OR previous.expires_at<=clock_timestamp())
+            ))
         RETURNING l.position,l.lease_id,l.expires_at
     ), advanced AS (
         UPDATE hookstride_data.polling_consumers c
@@ -130,12 +141,24 @@ BEGIN
     IF acknowledged<floor_position-1 THEN
         RAISE EXCEPTION USING ERRCODE='HSP01',MESSAGE='polling retention gap';
     END IF;
+    -- A lost successful HTTP response can be retried using this exact
+    -- committed receipt only. No new ack of an expired delivery is allowed.
+    IF EXISTS (SELECT FROM hookstride_data.polling_group_leases l
+         WHERE l.project_id=target_project AND l.destination_id=target_destination
+           AND l.consumer_id=target_consumer AND l.position=requested_position
+           AND l.lease_id=requested_lease AND l.lease_epoch=current_epoch
+           AND l.credential_digest=key_digest
+           AND l.acknowledged_at>clock_timestamp()-interval '15 minutes'
+           AND l.position>acknowledged-256) THEN
+        RETURN acknowledged;
+    END IF;
     UPDATE hookstride_data.polling_group_leases l
-    SET acknowledged_at=COALESCE(l.acknowledged_at,clock_timestamp())
+    SET acknowledged_at=clock_timestamp()
     WHERE l.project_id=target_project AND l.destination_id=target_destination
       AND l.consumer_id=target_consumer AND l.position=requested_position
       AND l.lease_id=requested_lease AND l.lease_epoch=current_epoch
-      AND l.credential_digest=key_digest AND l.expires_at>clock_timestamp();
+      AND l.credential_digest=key_digest AND l.expires_at>clock_timestamp()
+      AND l.acknowledged_at IS NULL;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE='HSP06',MESSAGE='stale or foreign polling lease';
     END IF;
@@ -156,21 +179,69 @@ BEGIN
     DELETE FROM hookstride_data.polling_group_leases l
     WHERE l.project_id=target_project AND l.destination_id=target_destination
       AND l.consumer_id=target_consumer AND l.position<=acknowledged
-      AND (l.expires_at<=clock_timestamp() OR l.position<=acknowledged-256);
+      AND (l.acknowledged_at<=clock_timestamp()-interval '15 minutes'
+           OR l.position<=acknowledged-256);
     RETURN acknowledged;
 END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint) FROM PUBLIC;
 
+-- Renew one exact delivery using the same group credential and live epoch.
+-- Other items in the batch keep their original deadline. The cap is fixed
+-- at claim; repeated heartbeats cannot hold a group's progress indefinitely.
+CREATE OR REPLACE FUNCTION hookstride_data.poll_runtime_lease_renew(
+    key_digest bytea,target_project uuid,target_destination uuid,target_consumer uuid,
+    requested_lease uuid,requested_position bigint
+) RETURNS timestamptz LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
+DECLARE
+    current_epoch uuid;
+    renewed_until timestamptz;
+BEGIN
+    IF requested_lease IS NULL OR requested_position IS NULL OR requested_position<1 THEN
+        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid polling lease renewal';
+    END IF;
+    PERFORM hookstride_data.assert_commissioned_polling_runtime(
+        key_digest,target_project,target_destination,target_consumer,'ack');
+    SELECT polling_lease_epoch INTO current_epoch FROM hookstride_data.projects WHERE id=target_project;
+    IF current_epoch IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE='HSP03',MESSAGE='invalid polling credential';
+    END IF;
+    UPDATE hookstride_data.polling_group_leases l
+    SET expires_at=GREATEST(l.expires_at,LEAST(
+            COALESCE(l.renew_until,l.expires_at+interval '4 minutes'),
+            clock_timestamp()+interval '60 seconds')),
+        renew_until=COALESCE(l.renew_until,l.expires_at+interval '4 minutes')
+    WHERE l.project_id=target_project AND l.destination_id=target_destination
+      AND l.consumer_id=target_consumer AND l.position=requested_position
+      AND l.lease_id=requested_lease AND l.lease_epoch=current_epoch
+      AND l.credential_digest=key_digest AND l.expires_at>clock_timestamp()
+      AND l.acknowledged_at IS NULL
+    RETURNING l.expires_at INTO renewed_until;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE='HSP06',MESSAGE='stale or foreign polling lease';
+    END IF;
+    RETURN renewed_until;
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.poll_runtime_lease_renew(bytea,uuid,uuid,uuid,uuid,bigint) FROM PUBLIC;
+
 -- Distinct lease receipt: old cursor readiness can never commission leases.
 CREATE OR REPLACE FUNCTION hookstride_data.polling_lease_runtime_ready(expected_target uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
-BEGIN
-    PERFORM hookstride_data.assert_polling_role_functions(ARRAY[
+DECLARE
+    renewal text := 'hookstride_data.poll_runtime_lease_renew(bytea,uuid,uuid,uuid,uuid,bigint)';
+    expected text[] := ARRAY[
         'hookstride_data.polling_lease_runtime_ready(uuid)',
         'hookstride_data.poll_runtime_lease_batch(bytea,uuid,uuid,uuid,integer,integer)',
         'hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint)'
-    ]);
+    ];
+BEGIN
+    -- Existing three-function roles continue to claim and ack during
+    -- mixed deployment; the optional fourth grant enables only renewal.
+    IF has_function_privilege(session_user,renewal,'EXECUTE') THEN
+        expected := array_append(expected,renewal);
+    END IF;
+    PERFORM hookstride_data.assert_polling_role_functions(expected);
     IF expected_target IS NULL OR NOT EXISTS (
         SELECT FROM hookstride_data.workspace_escrow_authority WHERE singleton AND id=expected_target
     ) THEN
