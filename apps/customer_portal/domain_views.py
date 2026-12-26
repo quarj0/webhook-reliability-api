@@ -23,8 +23,8 @@ class PortalDomainInput(Strict):
     def validate_hostname(self, value):
         try:
             return public_subdomain(value)
-        except ValueError as error:
-            raise serializers.ValidationError(str(error)) from None
+        except ValueError:
+            raise serializers.ValidationError("Use an eligible customer-owned public subdomain.") from None
 
 
 def _owner(project, token):

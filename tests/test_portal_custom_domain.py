@@ -155,6 +155,18 @@ class DomainTests(TestCase):
         }
         return APIClient().get(path, secure=True, **headers)
 
+    def test_invalid_hostname_does_not_disclose_validator_exception(self):
+        with patch(
+            "apps.customer_portal.domain_views.public_subdomain",
+            side_effect=ValueError("Synthetic internal hostname validation secret"),
+        ):
+            denied = self.request_domain()
+        self.assertEqual(denied.status_code, 400)
+        self.assertNotIn(b"Synthetic internal hostname validation secret", denied.content)
+        self.assertIn(b"eligible customer-owned public subdomain", denied.content)
+        self.assertFalse(PortalDomain.objects.filter(workspace=self.account).exists())
+        self.assertEqual(self.provider.created, 0)
+
     def test_team_included_normalization_limits_and_owner_authority(self):
         row = self.claim(HOST.upper())
         self.assertEqual(row.hostname, HOST)
