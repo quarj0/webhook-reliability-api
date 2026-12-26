@@ -17,7 +17,7 @@ from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthl
 from scripts.ci.rehearse_reviewed_go_forward import run as rehearse_go
 from scripts.ops.production_forward_manifest import canonical, validate
 
-OLD = "272e4b499123c555cee9d6888b84d8f4abd936ff"
+OLD = "d23d7661255f59ba750336366b9761283a4a6bad"
 PINS = {
     "apps/ingress/migrations/0011_dormant_testing_commissioning.py": (
         "36583bc94379408ecac2d375b25c0a6e98954a7c"
