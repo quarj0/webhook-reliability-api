@@ -228,6 +228,18 @@ jobs:
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.events','SELECT')")" = t
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.projects','UPDATE')")" = f
 
+      - name: Rehearse additive restricted timing/history and exact old/new API inventories
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          cat scripts/ci/rehearse-production-timing-v2-setup.sql \
+              dataplane/production_timing_history_v2_draft.sql \
+              scripts/ci/rehearse-production-timing-v2-assert.sql \
+            | docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_production_fixture
+
       - name: Verify restricted publisher session identity, scope, and grant idempotency
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -243,18 +255,6 @@ jobs:
             -d hookstride_production_fixture < scripts/ci/rehearse-production-api-acceptance.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-configuration.sql
-
-      - name: Rehearse additive restricted timing/history and exact old/new API inventories
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
-          cat scripts/ci/rehearse-production-timing-v2-setup.sql \
-              dataplane/production_timing_history_v2_draft.sql \
-              scripts/ci/rehearse-production-timing-v2-assert.sql \
-            | docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_production_fixture
 
       - name: Rehearse verified signup through initial Free restricted v2 HTTP
         env:
