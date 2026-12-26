@@ -66,7 +66,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
     }
     const requestedWorkspace = workspaceName.trim();
     if (step === "email" && signup && !requestedWorkspace) {
-      toast.error("Enter a workspace name.", { ariaProps: { role: "alert", "aria-live": "assertive" } });
+      toast.error("Enter a workspace name.");
       return;
     }
     submitting.current = true;
@@ -91,12 +91,12 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
       const data = (await response.json()) as StartResponse & VerifyResponse;
       if (!response.ok) {
         setRequiresMfa(Boolean(data.requires_legacy_mfa));
-        toast.error(data.detail || "Request failed.", { ariaProps: { role: "alert", "aria-live": "assertive" } });
+        toast.error(data.detail || "Request failed.");
         return;
       }
       if (step === "email") {
         if (!data.challenge) {
-          toast.error("The server did not create a verification challenge.", { ariaProps: { role: "alert", "aria-live": "assertive" } });
+          toast.error("The server did not create a verification challenge.");
           return;
         }
         setChallenge(data.challenge);
@@ -112,7 +112,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
         router.refresh();
       }
     } catch {
-      toast.error("Could not connect to the authentication service.", { ariaProps: { role: "alert", "aria-live": "assertive" } });
+      toast.error("Could not connect to the authentication service.");
     } finally {
       if (!verificationFinished.current) {
         submitting.current = false;

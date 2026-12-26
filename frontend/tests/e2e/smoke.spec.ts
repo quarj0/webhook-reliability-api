@@ -229,7 +229,7 @@ test("authentication errors are visible and do not reveal raw access tokens", as
     await route.fulfill({
       status: 503,
       contentType: "application/json",
-      body: JSON.stringify({ detail: "Authentication service unavailable." }),
+      body: JSON.stringify({ detail: "Authentication service unavailable.", token: "synthetic-token-must-not-render" }),
     });
   });
   await page.goto("/login");
@@ -237,7 +237,9 @@ test("authentication errors are visible and do not reveal raw access tokens", as
     .getByRole("textbox", { name: "Email address" })
     .fill("test@example.com");
   await page.getByRole("button", { name: /Send sign-in code/i }).click();
-  await expect(page.getByRole("alert").filter({hasText:"Authentication service unavailable."})).toBeVisible();
+  const alert = page.getByRole("alert").and(page.locator(".form-error")).filter({hasText:"Authentication service unavailable."});
+  await expect(alert).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("synthetic-token-must-not-render");
   await expect(page).not.toHaveURL(/\/dashboard/);
 });
 
