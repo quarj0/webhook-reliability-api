@@ -39,11 +39,14 @@ def test_retained_reverification_only():
         and 'test "$3" = owner-confirmed-isolated-store-exclusive' in launcher
     )
     assert CONFIG in check and "Exact historical image or bridge proof did not match" in check
-    assert "docker image save" in check and "docker run --rm --network=none --read-only" in check
+    assert (
+        "docker image save" in check
+        and "docker run --rm --pull=never --network=none --read-only" in check
+    )
     assert "verify-retained-bridge-only" in check
 
 
-def fixture():
+def fixture(native_change=None):
     now = datetime.now(UTC)
     owner, observer = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
     host_key = Ed25519PrivateKey.generate()
@@ -55,7 +58,7 @@ def fixture():
         "repository": r.CONTROL,
         "versions": [
             {"id": r.PARTIAL_ID, "name": r.PARTIAL_DIGEST, "tags": []},
-            {"id": 12345, "name": r.MARKER_DIGEST, "tags": [r.MARKER]},
+            {"id": 1847611226, "name": r.MARKER_DIGEST, "tags": [r.MARKER]},
         ],
     }
     host = {
@@ -94,6 +97,7 @@ def fixture():
         "host_signature_hex": host_key.sign(r.HOST_DOMAIN + canonical(host)).hex(),
         "host_key_pin": hashlib.sha256(key3).hexdigest(),
         "observer_actor": "independent-reader",
+        "native_verification": None,
         "nonce": "d" * 64,
         "publication_enrollment_sha256": "e" * 64,
         "inventory_sha256": r.sha(canonical(inventory)),
@@ -101,6 +105,78 @@ def fixture():
         "private_acl_reviewed": True,
         "issued_at": now.isoformat(),
     }
+    native_pins = None
+    control = r.CONTROL_REV
+    actor = "independent-reader"
+    if native_change is not None:
+        from native_private_observer import WORKFLOW
+
+        control = "f" * 40
+        actor = r.NATIVE_IDENTITY
+        native_pins = {
+            "repository_id": 12,
+            "workflow_id": 34,
+            "workflow_sha256": "9" * 64,
+            "tools_revision": "a" * 40,
+        }
+        evidence = {
+            "schema_version": 1,
+            "kind": "private-bridge-native-observation-v1",
+            "repository": r.CONTROL,
+            "control_revision": control,
+            "source_revision": SOURCE,
+            "tools_revision": native_pins["tools_revision"],
+            "workflow": WORKFLOW,
+            "run_id": 56,
+            "run_attempt": 1,
+            "mode": "metadata",
+            "inventory": inventory,
+            "anonymous_denied": True,
+            "acl_reviewed": False,
+            "observed_at": now.isoformat(),
+            "bridge_proof": None,
+            "deployment_authorized": False,
+        }
+        receipt = {
+            "kind": "authenticated-native-private-observer-verification-v1",
+            "repository": r.CONTROL,
+            "repository_id": 12,
+            "workflow": WORKFLOW,
+            "workflow_id": 34,
+            "workflow_sha256": native_pins["workflow_sha256"],
+            "run_id": 56,
+            "run_attempt": 1,
+            "job_id": 78,
+            "artifact_id": 90,
+            "artifact_sha256": "sha256:" + "b" * 64,
+            "job_log_sha256": "c" * 64,
+            "evidence_sha256": r.sha(canonical(evidence)),
+            "verified_evidence": evidence,
+            "authenticated_reader": "quarj0",
+            "native_observer_identity": actor,
+            "verified_at": now.isoformat(),
+            "manual_acl_review_required": True,
+            "independent_local_signature_required": True,
+            "publication_authorized": False,
+            "deployment_authorized": False,
+        }
+        if native_change == "wrong-workflow":
+            receipt["workflow_id"] = 35
+        elif native_change == "fake-digest":
+            receipt["evidence_sha256"] = "0" * 64
+        elif native_change == "wrong-actor":
+            receipt["native_observer_identity"] = "quarj0"
+        elif native_change == "old-control":
+            control = r.CONTROL_REV
+        elif native_change == "wrong-tools":
+            evidence["tools_revision"] = "b" * 40
+            receipt["evidence_sha256"] = r.sha(canonical(evidence))
+        elif native_change == "stale":
+            evidence["observed_at"] = (now - timedelta(minutes=16)).isoformat()
+            receipt["evidence_sha256"] = r.sha(canonical(evidence))
+        elif native_change == "fake-authority":
+            receipt["publication_authorized"] = True
+        obs.update(control_revision=control, observer_actor=actor, native_verification=receipt)
     auth = {
         "kind": "retained-bridge-publication-owner-review-v1",
         "nonce": "d" * 64,
@@ -113,6 +189,7 @@ def fixture():
         "publication_enrollment_sha256": "e" * 64,
         "issued_at": now.isoformat(),
     }
+    auth["control_revision"] = control
     return dict(
         owner_raw=canonical(auth),
         owner_signature=owner.sign(r.OWNER_DOMAIN + canonical(auth)),
@@ -124,7 +201,9 @@ def fixture():
         observer_pin=hashlib.sha256(key2).hexdigest(),
         host_key=key3,
         host_key_pin=hashlib.sha256(key3).hexdigest(),
-        trusted_observer_actor="independent-reader",
+        trusted_observer_actor=actor,
+        trusted_control_revision=control,
+        trusted_native_observer=native_pins,
         trusted_enrollment_sha256="e" * 64,
         trusted_source=SOURCE,
         trusted_host_pin="a" * 64,
@@ -188,3 +267,46 @@ def test_dual_signature_review_only(change):
     else:
         with pytest.raises((ValueError, InvalidSignature)):
             r.review_publication_plan(**args)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "none",
+        "wrong-workflow",
+        "fake-digest",
+        "wrong-actor",
+        "old-control",
+        "wrong-tools",
+        "stale",
+        "fake-authority",
+    ],
+)
+def test_native_receipt_signed_against_enrolled_pins(change):
+    args = fixture(change)
+    if change == "none":
+        receipt = r.review_publication_plan(**args)
+        assert receipt["publication_authorized"] is False
+    else:
+        with pytest.raises(ValueError):
+            r.review_publication_plan(**args)
+
+
+def test_native_metadata_export_launcher():
+    from prepare_retained_publication_launcher import metadata_check, metadata_launcher
+
+    launcher = metadata_launcher((ROOT / "start_isolated_rehearsal.sh").read_bytes())
+    check = metadata_check(
+        (ROOT.parent / ".github/workflows/release2-legacy-bridge-publication.yml").read_bytes(),
+        SOURCE,
+        RUNTIME,
+        "/home/quarjo/.config/hookstride-release/metadata01",
+        "/tmp/review-archive",
+        "/home/quarjo/.venv/bin/python",
+    )
+    for script in (launcher, check):
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+        assert "docker push" not in script and "owner_publication_writer.py" not in script
+    assert "--metadata-export" in launcher
+    assert "export_private_base_metadata.py" in check
+    assert "verify-retained-bridge-only" in check

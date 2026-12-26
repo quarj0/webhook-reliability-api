@@ -23,7 +23,7 @@ from global_publication_journal import open_enrolled, require_challenge, reserve
 from observe_private_registry import observe
 from owner_rehearsal_gate import require
 from prepare_retained_bridge_check import CONFIG, DATA
-from retained_bridge_release import CONTROL, CONTROL_REV, MARKER, PACKAGE, review_publication_plan
+from retained_bridge_release import CONTROL, MARKER, PACKAGE, review_publication_plan
 
 BASE = "ghcr.io/quarj0/hookstride-production-django@sha256:8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d"
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
@@ -74,9 +74,9 @@ def run(args, timeout=90):
     )
 
 
-def refs(source):
+def refs(source, control_revision):
     require(run(["gh", "api", "user", "--jq", ".login"]).decode().strip() == "quarj0")
-    for repo, expected in (("quarj0/webhook-reliability-api", source), (CONTROL, CONTROL_REV)):
+    for repo, expected in (("quarj0/webhook-reliability-api", source), (CONTROL, control_revision)):
         current = (
             run(["gh", "api", f"repos/{repo}/git/ref/heads/main", "--jq", ".object.sha"])
             .decode()
@@ -133,6 +133,8 @@ def load_plan(directory, inventory, source, now, pins, anchor_hash):
         trusted_source=source,
         trusted_host_pin=pins["trusted_host_pin"],
         trusted_observer_actor=pins["observer_actor"],
+        trusted_control_revision=pins["control_revision"],
+        trusted_native_observer=pins["native_observer"],
         trusted_enrollment_sha256=anchor_hash,
         trusted_inventory=inventory,
         trusted_challenge=nonce,
@@ -250,7 +252,7 @@ def publish(directory, source):
     verify_retained_lock()
     with open_enrolled() as (db, pins, anchor_hash):
         require(source == pins["trusted_source"])
-        refs(source)
+        refs(source, pins["control_revision"])
         built_layers = check_daemon()
         before = observe("quarj0", 2, MARKER)["inventory"]
         plan, nonce = load_plan(directory, before, source, datetime.now(UTC), pins, anchor_hash)
@@ -260,7 +262,7 @@ def publish(directory, source):
         reverify_retained_proof(source)
         verify_retained_lock()
         owner_confirm(target)
-        refs(source)
+        refs(source, pins["control_revision"])
         require(check_daemon() == built_layers)
         require(observe("quarj0", 2, MARKER)["inventory"] == before)
         plan2, nonce2 = load_plan(directory, before, source, datetime.now(UTC), pins, anchor_hash)
@@ -282,7 +284,7 @@ def publish(directory, source):
         )
         tagged = [v for v in after["versions"] if v["tags"] == [plan["new_tag"]]]
         require(len(tagged) == 1 and tagged[0]["name"] == digest)
-        refs(source)
+        refs(source, pins["control_revision"])
         changed = db.execute(
             "UPDATE publication_reservations SET published_digest=? WHERE nonce=? AND published_digest IS NULL",
             (digest, nonce),

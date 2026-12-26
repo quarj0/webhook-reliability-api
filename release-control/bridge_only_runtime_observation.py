@@ -105,6 +105,7 @@ def verify_runtime(digest, base_manifest, base_config, work):
                     [
                         "run",
                         "--rm",
+                        "--pull=never",
                         "--network=none",
                         "--read-only",
                         "--cap-drop=ALL",

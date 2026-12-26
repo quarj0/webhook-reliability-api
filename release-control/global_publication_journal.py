@@ -16,7 +16,7 @@ from pathlib import Path
 
 from owner_attestation import canonical
 from owner_rehearsal_gate import require, require_durable_ledger
-from retained_bridge_release import CONFIG, CONTROL_REV, parse
+from retained_bridge_release import CONFIG, parse, validate_observer_pins
 
 AUTHORITY = Path("/home/quarjo/.config/hookstride-release/authority")
 ANCHOR_NAME = "publication-enrollment.json"
@@ -50,6 +50,7 @@ PIN_FIELDS = {
     "trusted_source",
     "trusted_host_pin",
     "observer_actor",
+    "native_observer",
     "control_revision",
     "config",
 }
@@ -114,9 +115,10 @@ def validate_pins(pins):
     require(len(set(values)) == 3)
     require(re.fullmatch(r"[a-f0-9]{40}", pins["trusted_source"]))
     require(re.fullmatch(r"[a-f0-9]{64}", pins["trusted_host_pin"]))
-    require(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", pins["observer_actor"]))
-    require(pins["observer_actor"].casefold() != "quarj0")
-    require(pins["control_revision"] == CONTROL_REV and pins["config"] == CONFIG)
+    validate_observer_pins(
+        pins["observer_actor"], pins["control_revision"], pins["native_observer"]
+    )
+    require(pins["config"] == CONFIG)
 
 
 @contextmanager

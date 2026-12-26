@@ -102,6 +102,7 @@ def setup_authority(tmp_path, monkeypatch):
         "trusted_source": SOURCE,
         "trusted_host_pin": args["trusted_host_pin"],
         "observer_actor": "independent-reader",
+        "native_observer": None,
         "control_revision": plan.CONTROL_REV,
         "config": writer.CONFIG,
     }
@@ -144,7 +145,7 @@ def test_writer_mock_once_and_uncertain_never_retry(tmp_path, monkeypatch, failu
 
     monkeypatch.setattr(writer, "verify_retained_lock", lambda: None)
     monkeypatch.setattr(writer, "reverify_retained_proof", lambda _: proof_calls.append(True))
-    monkeypatch.setattr(writer, "refs", lambda _: None)
+    monkeypatch.setattr(writer, "refs", lambda *_: None)
     monkeypatch.setattr(writer, "check_daemon", lambda: ["synthetic-layer"])
     monkeypatch.setattr(writer, "observe", observe)
     monkeypatch.setattr(
@@ -369,7 +370,7 @@ def test_direct_writer_requires_full_retained_reproof(tmp_path, monkeypatch):
     plan_dir.mkdir(mode=0o700)
     calls = []
     monkeypatch.setattr(writer, "verify_retained_lock", lambda: None)
-    monkeypatch.setattr(writer, "refs", lambda _: None)
+    monkeypatch.setattr(writer, "refs", lambda *_: None)
     monkeypatch.setattr(writer, "check_daemon", lambda: [])
     monkeypatch.setattr(writer, "observe", lambda *_: {"inventory": {}})
     monkeypatch.setattr(

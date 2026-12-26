@@ -1,0 +1,26 @@
+name: Retained native observer adapter rehearsal
+on:
+  push:
+    branches: [review/native-bridge-publication-adapter]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/native-bridge-publication-adapter'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - name: Synthetic authority, native evidence and raw metadata exporter tests
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          PYTHONPATH=release-control:scripts/ops uv run --frozen pytest -q release-control/test_retained_bridge_release.py release-control/test_operator_publication.py release-control/test_isolated_build.py release-control/test_private_metadata_export.py release-control/test_native_private_observer.py release-control/test_bridge_only_reconstruction.py release-control/test_private_controller_observation.py
+      - name: Real disposable classic Docker reconstruction and UID runtime proof
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          PYTHONPATH=release-control:scripts/ops python3 -B release-control/rehearse_bridge_only_classic_load.py
