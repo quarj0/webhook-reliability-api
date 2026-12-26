@@ -99,6 +99,11 @@ func inboundMTLSTLSConfig(host string, pair tls.Certificate, roots *x509.CertPoo
 		len(pair.Certificate) == 0 || pair.PrivateKey == nil {
 		return nil, errMTLSInboundConfig
 	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil || leaf.VerifyHostname(host) != nil || time.Now().Before(leaf.NotBefore) ||
+		!time.Now().Before(leaf.NotAfter) {
+		return nil, errMTLSInboundConfig
+	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair},
 		ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert,
@@ -203,6 +208,38 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 		// caller-controlled text. Keep connection diagnostics private.
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
+	// Bind the real TLS server socket before publishing readiness. The presence
+	// pulse is informational and cannot authorize intake. A missing grant or
+	// old schema leaves status unverified without changing TLS authentication.
+	listener, err := net.Listen("tcp", listen)
+	if err != nil {
+		log.Fatal("isolated mutual TLS ingestion listener failed")
+	}
+	defer listener.Close()
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		log.Fatal(errMTLSInboundConfig)
+	}
+	presenceCtx, stopPresence := context.WithCancel(ctx)
+	defer stopPresence()
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			if time.Now().Before(leaf.NotAfter) {
+				pulse, cancel := context.WithTimeout(presenceCtx, 2*time.Second)
+				var recorded bool
+				_ = reader.QueryRow(pulse, `SELECT hookstride_data.record_mtls_listener_presence($1,$2,$3)`,
+					writeCfg.User, host, leaf.NotAfter).Scan(&recorded)
+				cancel()
+			}
+			select {
+			case <-presenceCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -212,7 +249,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 		_ = srv.Shutdown(shutdown)
 	}()
 	log.Print("isolated mutual TLS ingestion starting")
-	if err = srv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err = srv.ServeTLS(listener, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("isolated mutual TLS ingestion listener failed")
 	}
 	<-stopped

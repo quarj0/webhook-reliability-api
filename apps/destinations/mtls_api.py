@@ -35,6 +35,7 @@ from apps.destinations.mtls_credentials import (
     validate_client_identity,
 )
 from apps.destinations.mtls_entitlement import mtls_contract
+from apps.destinations.mtls_readiness import authority_deadline
 from apps.security.models import WorkspaceSAMLSession
 from apps.security.passwordless import require_secure_transport
 from apps.security.saml_identity import binding_is_current
@@ -174,6 +175,10 @@ def _scope(request, project_id, destination_id, *, write):
     return project, endpoint, mtls_contract(project)
 
 
+def _activation_available(project, contract):
+    return authority_deadline(project, contract, direction="outbound") is not None
+
+
 def _status(endpoint, credential, contract):
     state = "not_configured"
     if credential is not None:
@@ -189,13 +194,26 @@ def _status(endpoint, credential, contract):
             state = "expired"
         else:
             state = "prepared"
+    now = timezone.now()
+    authority = authority_deadline(endpoint.project, contract, direction="outbound", now=now)
+    projection = (
+        min(credential.projection_verified_until, authority, credential.valid_until)
+        if state == "prepared" and endpoint.is_active and credential.required_at and authority
+        and credential.projection_verified_generation == credential.generation
+        and credential.projection_verified_until and credential.projection_verified_until > now
+        else None
+    )
     data = {
         "entitled": contract is not None,
         "state": state,
         # Sticky requirement is not evidence of successful delivery.
         "required": bool(credential and credential.required_at),
-        "activation_available": False,
-        "delivery_authentication_enforced": False,
+        "activation_available": authority is not None,
+        "activation_pending": bool(
+            credential and credential.activation_requested_at and not credential.required_at
+        ),
+        "delivery_authentication_enforced": projection is not None,
+        "projection_verified_until": projection,
         "fingerprint": credential.certificate_fingerprint if credential else None,
         "valid_until": credential.valid_until if credential else None,
         "updated_at": credential.updated_at if credential else None,
@@ -260,6 +278,38 @@ class DestinationMTLSPreparationView(ControlPlaneAuthenticatedView):
             metadata={"generation": str(generation)},
         )
         return _status(endpoint, credential, entitled)
+
+    @extend_schema(request=None, responses={202: dict})
+    @transaction.atomic
+    def post(self, request, project_id, destination_id):
+        project, endpoint, entitled = _scope(request, project_id, destination_id, write=True)
+        if request.data:
+            raise serializers.ValidationError("No request body is accepted.")
+        if entitled is None:
+            raise PermissionDenied("An approved Enterprise mTLS entitlement is required.")
+        if endpoint.is_active:
+            raise serializers.ValidationError("Pause the destination before requiring mTLS.")
+        now = timezone.now()
+        credential = EndpointMTLSCredential.objects.select_for_update().filter(
+            endpoint=endpoint, enterprise_contract_id=entitled.pk,
+            revoked_at__isnull=True, receiver_url_digest=receiver_url_digest(endpoint.url),
+            valid_from__lte=now, valid_until__gt=now,
+        ).first()
+        if credential is None:
+            raise serializers.ValidationError("Prepare a valid client identity first.")
+        if not credential.required_at and not credential.activation_requested_at:
+            if not _activation_available(project, entitled):
+                raise MTLSPreparationUnavailable("Trusted delivery authority is not yet ready.")
+            credential.activation_requested_at = now
+            credential.save(update_fields=["activation_requested_at"])
+            WorkspaceAuditEvent.objects.create(
+                account_id=project.account_id, actor=request.user,
+                action="mtls.activation.requested", subject=str(endpoint.pk),
+                metadata={"generation": str(credential.generation)},
+            )
+        result = _status(endpoint, credential, entitled)
+        result.status_code = 202 if not credential.required_at else 200
+        return result
 
     @extend_schema(request=None, responses={200: dict})
     @transaction.atomic

@@ -25,6 +25,7 @@ from apps.destinations.models import InboundMTLSCredential
 from apps.destinations.mtls_api import mtls_project_scope
 from apps.destinations.mtls_credentials import CERTIFICATE_LIMIT, _certificates, _extension
 from apps.destinations.mtls_entitlement import mtls_contract
+from apps.destinations.mtls_readiness import authority_deadline, listener_readback
 
 MAX_ACTIVE = 10
 PRIVATE = {"Cache-Control": "private, no-store"}
@@ -95,6 +96,10 @@ class InboundMTLSStatus(serializers.Serializer):
     environment = serializers.CharField()
     entitled = serializers.BooleanField()
     runtime_available = serializers.BooleanField()
+    binding_publication_available = serializers.BooleanField()
+    authority_verified_until = serializers.DateTimeField(allow_null=True)
+    listener_hostname = serializers.CharField(allow_null=True)
+    listener_verified_until = serializers.DateTimeField(allow_null=True)
     credentials = InboundMTLSMetadata(many=True)
 
 
@@ -102,6 +107,10 @@ class InboundMTLSIssueResult(serializers.Serializer):
     credential = InboundMTLSMetadata()
     token = serializers.CharField()
     runtime_available = serializers.BooleanField()
+    binding_publication_available = serializers.BooleanField()
+    authority_verified_until = serializers.DateTimeField(allow_null=True)
+    listener_hostname = serializers.CharField(allow_null=True)
+    listener_verified_until = serializers.DateTimeField(allow_null=True)
 
 
 def _credential_rows(project, *, lock=False):
@@ -120,12 +129,19 @@ class InboundMTLSCredentialsView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project = mtls_project_scope(request, project_id, write=False)
         rows = _credential_rows(project).order_by("-created_at")[:100]
+        contract = mtls_contract(project)
+        authority = authority_deadline(project, contract, direction="inbound")
+        hostname, listener_expiry = listener_readback(project, contract)
         return Response(
             {
                 "project_id": project.pk,
                 "environment": project.environment,
-                "entitled": mtls_contract(project) is not None,
-                "runtime_available": False,
+                "entitled": contract is not None,
+                "runtime_available": listener_expiry is not None,
+                "listener_hostname": hostname,
+                "listener_verified_until": listener_expiry,
+                "binding_publication_available": authority is not None,
+                "authority_verified_until": authority,
                 "credentials": InboundMTLSMetadata(rows, many=True).data,
             },
             headers=PRIVATE,
@@ -183,11 +199,17 @@ class InboundMTLSCredentialsView(ControlPlaneAuthenticatedView):
             subject=str(credential.pk),
             metadata={"generation": str(credential.generation)},
         )
+        authority = authority_deadline(project, grant, direction="inbound")
+        hostname, listener_expiry = listener_readback(project, grant)
         return Response(
             {
                 "credential": InboundMTLSMetadata(credential).data,
                 "token": raw,
-                "runtime_available": False,
+                "runtime_available": listener_expiry is not None,
+                "listener_hostname": hostname,
+                "listener_verified_until": listener_expiry,
+                "binding_publication_available": authority is not None,
+                "authority_verified_until": authority,
             },
             status=201,
             headers=PRIVATE,

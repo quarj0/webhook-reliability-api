@@ -131,3 +131,50 @@ means the current projection is present, not that a receiver accepted a TLS clie
 certificate. Complete the disposable signed delivery, receiver identity, retry and
 revocation acceptance separately; do not infer success from a conventional HTTP health
 check or from Django credential preparation alone.
+
+### Customer-requested required transport (development)
+
+After infrastructure has been independently commissioned and the normal
+fleet owner observes current exact outbound authority, the existing
+destination mTLS metadata advertises `activation_available`. No individual
+workspace feature switch is needed. An eligible MFA-verified administrator
+pauses the exact destination, uploads a valid matching identity, and sends
+an empty POST to its existing control-plane mTLS resource. HTTP 202 means
+the request is pending, **not** that a TLS handshake was verified.
+
+The pending request is stored on the credential, and PostgreSQL rejects
+resume or receiver URL changes even through older destination writers. The
+normal trusted fleet cycle retries only the actual current generation after
+its previous transaction commits. At most four pending requests are started
+per workspace cycle, with a two-second launch budget and short database
+statement/lock limits. Attempts are durably ordered least-recently attempted
+first, so a receiver that stays draining cannot starve later eligible
+requests. The Go marker is committed before Django
+acknowledges `required_at`; a failed or ambiguous receipt cannot permit signed-
+only operation. After acknowledgement, the customer can explicitly resume
+and validate an actual receiver handshake; this does not weaken revocation,
+expiry or rotation behavior.
+
+Cancellation is deliberately unavailable once the request is persisted because
+a lost Go acknowledgement is indistinguishable from a committed sticky fence.
+If a certificate expires or is revoked while pending, keep the destination
+paused and upload a replacement identity when eligible. If the plan expires,
+renew the contract and prepare a current certificate, or retire the paused
+destination and explicitly create a distinct receiver if permitted by plan.
+Unused destinations can use the existing deletion workflow; preserve
+destinations with delivery history in paused state. Never clear a potentially
+committed Go tombstone or reuse its destination identity for plain delivery.
+This adds no live DNS, trust roots, role grant, billing contract or deployment.
+
+### Customer API projection readback
+
+After the existing verified fleet publication commits, a bounded readback records
+only the exact workspace/project/current commercial agreement, handoff epoch,
+credential generation and the shortest verified expiry. The destination's
+`delivery_authentication_enforced` and `projection_verified_until` report this
+current, active, generation-matched Go projection, not proof that an individual
+receiver accepted a TLS handshake. A paused, expired, replaced, revoked or
+unverified projection cannot report enforcement. The source API also rejects
+activation readiness from a prior contract or handoff, even while the old receipt
+has not yet expired. No ciphertext, key, fingerprint, role or connection string
+is exported by the readback; no extra customer enable switch is required.

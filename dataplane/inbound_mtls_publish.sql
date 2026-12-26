@@ -207,3 +207,46 @@ $function$;
 REVOKE ALL ON FUNCTION hookstride_data.revoke_missing_inbound_mtls_bindings(
     uuid,uuid,bytea[]
 ) FROM PUBLIC;
+
+-- Short-lived evidence that the exact dedicated service has bound its TLS
+-- listener. This is telemetry only: ingestion still independently verifies
+-- the certificate, bearer and current project/workspace authority.
+CREATE TABLE IF NOT EXISTS hookstride_data.mtls_listener_presence (
+    listener_login oid NOT NULL,
+    writer_login oid NOT NULL,
+    hostname text NOT NULL,
+    expires_at timestamptz NOT NULL CHECK (isfinite(expires_at)),
+    PRIMARY KEY(listener_login,writer_login)
+);
+REVOKE ALL ON TABLE hookstride_data.mtls_listener_presence FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.record_mtls_listener_presence(
+    writer_name text, listener_host text, certificate_expiry timestamptz
+) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $function$
+DECLARE
+    listener oid := to_regrole(session_user)::oid;
+    writer oid;
+BEGIN
+    IF writer_name IS NULL OR length(writer_name)>63 OR listener_host IS NULL
+        OR length(listener_host)>253
+        OR listener_host !~ '^mtls(-dev)?\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+        OR certificate_expiry IS NULL OR NOT isfinite(certificate_expiry)
+        OR certificate_expiry<=statement_timestamp() THEN RETURN false; END IF;
+    SELECT oid INTO writer FROM pg_roles WHERE rolname=writer_name;
+    IF writer IS NULL OR writer=listener OR NOT EXISTS (
+        SELECT 1 FROM hookstride_data.mtls_runtime_authority a
+        JOIN hookstride_data.projects p ON p.id=a.project_id
+        JOIN hookstride_data.workspace_intake_projects w ON w.project_id=p.id
+        WHERE a.listener_login=listener AND a.ingress_writer_login=writer
+            AND a.workspace_id=w.workspace_id AND a.inbound_enabled
+            AND a.expires_at>statement_timestamp() AND p.active
+            AND p.environment='production' AND p.config_expires_at>statement_timestamp()
+    ) THEN RETURN false; END IF;
+    INSERT INTO hookstride_data.mtls_listener_presence(listener_login,writer_login,hostname,expires_at)
+    VALUES(listener,writer,listener_host,LEAST(certificate_expiry,statement_timestamp()+interval '90 seconds'))
+    ON CONFLICT(listener_login,writer_login) DO UPDATE
+    SET hostname=EXCLUDED.hostname,expires_at=EXCLUDED.expires_at;
+    RETURN true;
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.record_mtls_listener_presence(text,text,timestamptz) FROM PUBLIC;

@@ -4,6 +4,7 @@ import base64
 import json
 import os
 from datetime import timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 from cryptography import x509
@@ -120,6 +121,211 @@ class DestinationMTLSPreparationTests(TestCase):
 
     def grant(self):
         return enterprise_contract(self.account)
+
+    def test_delivery_readback_requires_current_contract_handoff_and_generation(self):
+        contract = self.grant()
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        result = self.client.put(self.url(), identity(), format="json", secure=True)
+        self.assertEqual(result.status_code, 200)
+        now = timezone.now()
+        credential = EndpointMTLSCredential.objects.get(endpoint=self.endpoint)
+        credential.required_at = now
+        credential.projection_verified_generation = credential.generation
+        credential.projection_verified_until = now + timedelta(minutes=1)
+        credential.save(update_fields=[
+            "required_at", "projection_verified_generation", "projection_verified_until",
+        ])
+        runtime = ProjectMTLSEntitlement.objects.create(
+            project=self.project, account=self.account, environment=self.project.environment,
+            expires_at=contract.valid_until,
+            outbound_verified_until=now + timedelta(minutes=2),
+            inbound_verified_until=now + timedelta(minutes=2),
+            verified_contract_id=contract.pk,
+            verified_handoff_epoch=self.project.django_admission_epoch,
+        )
+
+        def status():
+            response = self.client.get(self.url(), secure=True)
+            self.assertEqual(response.status_code, 200)
+            return response.data
+
+        def inbound_status():
+            response = self.client.get(
+                f"/control/v2/projects/{self.project.pk}/mtls/inbound/", secure=True,
+            )
+            self.assertEqual(response.status_code, 200)
+            return response.data
+
+        self.assertTrue(status()["delivery_authentication_enforced"])
+        # Bound authority is not a proof of external DNS, TCP passthrough or TLS.
+        self.assertTrue(inbound_status()["binding_publication_available"])
+        self.assertFalse(inbound_status()["runtime_available"])
+        runtime.listener_hostname = "mtls-dev.example.com"
+        runtime.listener_verified_until = now + timedelta(seconds=30)
+        runtime.save(update_fields=["listener_hostname", "listener_verified_until"])
+        self.assertTrue(inbound_status()["runtime_available"])
+        self.assertEqual(inbound_status()["listener_hostname"], "mtls-dev.example.com")
+        runtime.listener_verified_until = now - timedelta(seconds=1)
+        runtime.save(update_fields=["listener_verified_until"])
+        self.assertFalse(inbound_status()["runtime_available"])
+        runtime.verified_handoff_epoch = uuid4()
+        runtime.save(update_fields=["verified_handoff_epoch"])
+        self.assertFalse(status()["activation_available"])
+        self.assertFalse(status()["delivery_authentication_enforced"])
+        self.assertFalse(inbound_status()["binding_publication_available"])
+        runtime.verified_handoff_epoch = self.project.django_admission_epoch
+        runtime.verified_contract_id = uuid4()
+        runtime.save(update_fields=["verified_handoff_epoch", "verified_contract_id"])
+        self.assertFalse(status()["activation_available"])
+        runtime.verified_contract_id = contract.pk
+        runtime.save(update_fields=["verified_contract_id"])
+        credential.projection_verified_generation = uuid4()
+        credential.save(update_fields=["projection_verified_generation"])
+        self.assertFalse(status()["delivery_authentication_enforced"])
+        self.assertTrue(status()["activation_available"])
+        credential.projection_verified_generation = credential.generation
+        credential.projection_verified_until = now - timedelta(seconds=1)
+        credential.save(update_fields=[
+            "projection_verified_generation", "projection_verified_until",
+        ])
+        self.assertFalse(status()["delivery_authentication_enforced"])
+
+    def test_self_service_request_requires_verified_scope_and_paused_destination(self):
+        contract = self.grant()
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code,
+            400,
+        )
+        self.endpoint.is_active = False
+        self.endpoint.save(update_fields=["is_active"])
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code,
+            503,
+        )
+        # A trusted fixture exercises status without contacting or granting a
+        # real runtime. Exact workspace, environment and expiry still apply.
+        ProjectMTLSEntitlement.objects.create(
+            project=self.project, account=self.account, environment=self.project.environment,
+            expires_at=contract.valid_until,
+            outbound_verified_until=timezone.now()+timedelta(minutes=2),
+            verified_contract_id=contract.pk,
+            verified_handoff_epoch=self.project.django_admission_epoch,
+        )
+        self.authenticate(self.developer)
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code,
+            403,
+        )
+        self.authenticate(self.admin)
+        self.assertEqual(
+            self.client.post(
+                self.url(self.other_project, self.other_endpoint), {}, format="json", secure=True,
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url(), {"generation": str(uuid4())}, format="json", secure=True,
+            ).status_code,
+            400,
+        )
+        response = self.client.post(self.url(), {}, format="json", secure=True)
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertTrue(response.data["activation_pending"])
+        self.assertFalse(response.data["required"])
+        self.assertFalse(response.data["delivery_authentication_enforced"])
+        credential = EndpointMTLSCredential.objects.get(endpoint=self.endpoint)
+        requested_at = credential.activation_requested_at
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code,
+            202,
+        )
+        credential.refresh_from_db()
+        self.assertEqual(credential.activation_requested_at, requested_at)
+        # The shared endpoint serializer guards control, console and scoped
+        # project/resource key updates, independently of caller identity.
+        from rest_framework.exceptions import ValidationError
+
+        from apps.webhooks.serializers import EndpointSerializer
+        serializer = EndpointSerializer(self.endpoint, data={"is_active": True}, partial=True)
+        serializer.is_valid(raise_exception=True)
+        with self.assertRaises(ValidationError):
+            serializer.save()
+        self.assertFalse(Endpoint.objects.get(pk=self.endpoint.pk).is_active)
+        self.assertEqual(self.client.delete(self.url(), secure=True).status_code, 200)
+        credential.refresh_from_db()
+        self.assertEqual(credential.activation_requested_at, requested_at)
+        self.assertIsNone(credential.required_at)
+        self.assertTrue(self.client.get(self.url(), secure=True).data["activation_pending"])
+        old_generation = credential.generation
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code, 200,
+        )
+        credential.refresh_from_db()
+        self.assertNotEqual(credential.generation, old_generation)
+        self.assertEqual(credential.activation_requested_at, requested_at)
+        self.assertIsNone(credential.required_at)
+        contract.valid_until = timezone.now() - timedelta(seconds=1)
+        contract.save(update_fields=["valid_until"])
+        self.assertFalse(self.client.get(self.url(), secure=True).data["activation_available"])
+        self.assertEqual(
+            self.client.post(self.url(), {}, format="json", secure=True).status_code, 403,
+        )
+        self.assertFalse(Endpoint.objects.get(pk=self.endpoint.pk).is_active)
+        retired_id = self.endpoint.pk
+        self.endpoint.delete()
+        distinct = Endpoint.objects.create(
+            project=self.project, name="Replacement", url="https://replacement.example.com",
+        )
+        self.assertNotEqual(retired_id, distinct.pk)
+        self.assertFalse(EndpointMTLSCredential.objects.filter(endpoint=distinct).exists())
+
+
+    def test_pending_retry_queue_is_bounded_and_does_not_starve_untouched_receivers(self):
+        from apps.destinations.mtls_activation import _attempt_pending_requests
+
+        agreement = self.grant()
+        now = timezone.now()
+        candidates = []
+        for index in range(6):
+            endpoint = Endpoint.objects.create(
+                project=self.project, name=f"Pending {index}",
+                url=f"https://example.com/{index}", is_active=False,
+            )
+            self.assertEqual(
+                self.client.put(self.url(endpoint=endpoint), identity(), format="json", secure=True)
+                .status_code, 200,
+            )
+            credential = EndpointMTLSCredential.objects.get(endpoint=endpoint)
+            credential.activation_requested_at = now + timedelta(seconds=index)
+            credential.save(update_fields=["activation_requested_at"])
+            candidates.append(endpoint.pk)
+        attempted = []
+        def unavailable(_command, _target, _publisher, opts):
+            attempted.append(opts["destination"])
+            raise CommandError("fixture receiver still draining")
+        with patch(
+            "apps.destinations.mtls_activation.Command._prepare", autospec=True,
+            side_effect=unavailable,
+        ):
+            _attempt_pending_requests(None, self.account.pk, "fixture", now=timezone.now())
+            self.assertEqual(attempted, candidates[:4])
+            attempted.clear()
+            _attempt_pending_requests(None, self.account.pk, "fixture", now=timezone.now())
+            self.assertEqual(attempted[:2], candidates[-2:])
+        self.assertEqual(
+            EndpointMTLSCredential.objects.filter(
+                endpoint_id__in=candidates, enterprise_contract=agreement,
+                required_at__isnull=True, activation_last_attempt_at__isnull=False,
+            ).count(), 6,
+        )
 
     def test_prepare_rotate_revoke_and_redact(self):
         self.grant()

@@ -5,15 +5,19 @@ import hashlib
 import json
 import os
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from queue import Queue
 from uuid import uuid4
 
 import psycopg
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.core.management.base import CommandError
+from django.db import DatabaseError, IntegrityError, connection, connections, transaction
 from django.utils import timezone
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -32,6 +36,7 @@ from apps.destinations.models import (
     InboundMTLSCredential,
     ProjectMTLSEntitlement,
 )
+from apps.destinations.mtls_activation import _reconcile_verified_workspace
 from apps.destinations.mtls_credentials import (
     encrypt_client_identity,
     receiver_url_digest,
@@ -146,6 +151,7 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         cursor.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(worker_role)))
         for name, signature in (
             (worker_role, "verify_mtls_delivery_claim(uuid,uuid,uuid,uuid,uuid,uuid,bytea)"),
+            (auth_role, "record_mtls_listener_presence(text,text,timestamptz)"),
             (
                 worker_role,
                 "lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)",
@@ -267,11 +273,89 @@ def test_mtls_scoped_fleet_projection_and_revoke(
             "UPDATE hookstride_data.destinations SET active=false WHERE project_id=%s AND id=%s",
             (project.pk, endpoint.pk),
         )
-        command._prepare(target, role, options)
+        # A customer request is durable while Go is paused but not yet
+        # drained. A stale snapshot must never acknowledge another generation.
+        if connection.vendor == "postgresql":
+            # The real UPDATE starts while POST's endpoint row lock is held.
+            # Its trigger must see the newly committed request even though
+            # the statement began before that request was visible.
+            started = Queue()
+            def racing_resume():
+                try:
+                    with transaction.atomic(), connection.cursor() as cursor:
+                        cursor.execute("SET LOCAL lock_timeout = '4s'")
+                        cursor.execute("SELECT pg_backend_pid()")
+                        started.put(cursor.fetchone()[0])
+                        cursor.execute(
+                            "UPDATE webhooks_endpoint SET is_active=true WHERE id=%s",
+                            (endpoint.pk,),
+                        )
+                except IntegrityError:
+                    return False
+                finally:
+                    connections.close_all()
+                return True
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                with transaction.atomic():
+                    Endpoint.objects.select_for_update().get(pk=endpoint.pk)
+                    cred.activation_requested_at = timezone.now()
+                    cred.save(update_fields=["activation_requested_at"])
+                    resume = executor.submit(racing_resume)
+                    pid = started.get(timeout=3)
+                    deadline = time.monotonic() + 2
+                    blocked = False
+                    while time.monotonic() < deadline:
+                        with connection.cursor() as cursor:
+                            cursor.execute("SELECT pg_stat_clear_snapshot()")
+                            cursor.execute(
+                                "SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s", (pid,),
+                            )
+                            row = cursor.fetchone()
+                        if row == ("Lock",):
+                            blocked = True
+                            break
+                        time.sleep(0.02)
+                    assert blocked
+                assert resume.result(timeout=5) is False
+            assert not Endpoint.objects.get(pk=endpoint.pk).is_active
+        else:
+            cred.activation_requested_at = timezone.now()
+            cred.save(update_fields=["activation_requested_at"])
+        with pytest.raises(CommandError, match="pending credential request changed"):
+            command._prepare(target, role, {**options, "requested_generation": uuid4()})
+        if connection.vendor == "postgresql":
+            with pytest.raises(IntegrityError), transaction.atomic():
+                Endpoint.objects.filter(pk=endpoint.pk).update(is_active=True)
+            with pytest.raises(IntegrityError), transaction.atomic():
+                Endpoint.objects.filter(pk=endpoint.pk).update(url="https://other.example.org")
+            # Legacy direct SQL has no alternate scope or transport escape.
+            with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE webhooks_endpoint SET project_id=%s WHERE id=%s",
+                    (other.pk, endpoint.pk),
+                )
+            with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE webhooks_endpoint SET transport='polling' WHERE id=%s", (endpoint.pk,),
+                )
+        _reconcile_verified_workspace(target, project.account_id, role)
         command._prepare(target, role, {**options, "destination": None, "inbound": True})
         cred.refresh_from_db()
         grant = ProjectMTLSEntitlement.objects.get(project=project)
         assert cred.required_at and grant.runtime_inbound and grant.runtime_outbound
+        assert grant.outbound_verified_until > timezone.now()
+        assert cred.activation_last_attempt_at is not None
+        if connection.vendor == "postgresql":
+            with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE webhooks_endpoint SET project_id=%s WHERE id=%s",
+                    (other.pk, endpoint.pk),
+                )
+            with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE webhooks_endpoint SET transport='polling' WHERE id=%s", (endpoint.pk,),
+                )
         assert target.execute(
             "SELECT mtls_required,octet_length(config) FROM "
             "hookstride_data.destination_delivery "
@@ -340,6 +424,41 @@ def test_mtls_scoped_fleet_projection_and_revoke(
             "generation": generation,
         }
         assert checked_projection(target, **projection)
+        _reconcile_verified_workspace(target, project.account_id, role)
+        cred.refresh_from_db()
+        runtime = ProjectMTLSEntitlement.objects.get(project=project)
+        assert runtime.verified_contract_id == contract.pk
+        assert runtime.verified_handoff_epoch == project.django_admission_epoch
+        assert runtime.inbound_verified_until > timezone.now()
+        assert runtime.listener_verified_until is None
+        assert not target.execute(
+            "SELECT has_function_privilege(%s,"
+            "'hookstride_data.record_mtls_listener_presence(text,text,timestamptz)','EXECUTE')",
+            (worker_role,),
+        ).fetchone()[0]
+        # Use a real PostgreSQL session identity, not the source owner role.
+        with target.transaction(), target.cursor() as pulse:
+            pulse.execute(sql.SQL("SET LOCAL SESSION AUTHORIZATION {}").format(
+                sql.Identifier(auth_role),
+            ))
+            args = (worker_role, "mtls-dev.example.com", timezone.now() + timedelta(hours=1))
+            assert pulse.execute(
+                "SELECT hookstride_data.record_mtls_listener_presence(%s,%s,%s)",
+                (role, args[1], args[2]),
+            ).fetchone() == (False,)
+            assert pulse.execute(
+                "SELECT hookstride_data.record_mtls_listener_presence(%s,%s,%s)",
+                (worker_role, "unsigned.example.com", args[2]),
+            ).fetchone() == (False,)
+            assert pulse.execute(
+                "SELECT hookstride_data.record_mtls_listener_presence(%s,%s,%s)", args,
+            ).fetchone() == (True,)
+        _reconcile_verified_workspace(target, project.account_id, role)
+        runtime.refresh_from_db()
+        assert runtime.listener_hostname == "mtls-dev.example.com"
+        assert timezone.now() < runtime.listener_verified_until <= runtime.inbound_verified_until
+        assert cred.projection_verified_generation == generation
+        assert timezone.now() < cred.projection_verified_until <= runtime.outbound_verified_until
         assert not checked_projection(target, **{**projection, "workspace": other.account_id})
         assert not checked_projection(target, **{**projection, "project": other.pk})
         assert not checked_projection(target, **{**projection, "destination": normal.pk})
@@ -387,6 +506,11 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         # A missing globally configured listener role suspends acceptance, but
         # once readiness returns the still-authorized token is restored.
         publish(snapshot(), listener=None)
+        _reconcile_verified_workspace(target, project.account_id, role)
+        runtime.refresh_from_db()
+        assert runtime.inbound_verified_until is None
+        assert runtime.listener_verified_until is None
+        assert runtime.outbound_verified_until > timezone.now()
         assert target.execute(
             "SELECT inbound_enabled FROM hookstride_data.mtls_runtime_authority "
             "WHERE project_id=%s",
@@ -414,6 +538,12 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         assert revoked.mtls.inbound_runtime and not revoked.mtls.inbound
         publish(revoked)
         assert not checked_projection(target, **projection)
+        _reconcile_verified_workspace(target, project.account_id, role)
+        cred.refresh_from_db()
+        runtime.refresh_from_db()
+        assert cred.projection_verified_generation is None
+        assert cred.projection_verified_until is None
+        assert runtime.inbound_verified_until is None and runtime.outbound_verified_until is None
         assert target.execute(
             "SELECT inbound_enabled,outbound_enabled,expires_at<=now() "
             "FROM hookstride_data.mtls_runtime_authority WHERE project_id=%s",

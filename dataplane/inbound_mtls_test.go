@@ -162,3 +162,17 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 		t.Fatalf("unexpected downstream admissions: %d", store.calls.Load())
 	}
 }
+
+func TestInboundMTLSListenerRejectsWrongServerIdentity(t *testing.T) {
+	ca, signer := inboundTestCA(t)
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	serverPair := inboundTestLeaf(t, ca, signer, true, 91)
+	if _, err := inboundMTLSTLSConfig("mtls-dev.other.example.com", serverPair, roots); err == nil {
+		t.Fatal("server certificate must verify exact configured SNI")
+	}
+	clientPair := inboundTestLeaf(t, ca, signer, false, 92)
+	if _, err := inboundMTLSTLSConfig(inboundFixtureHost, clientPair, roots); err == nil {
+		t.Fatal("client-only certificate must not identify the listener")
+	}
+}
