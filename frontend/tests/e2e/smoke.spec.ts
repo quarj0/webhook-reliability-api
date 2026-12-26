@@ -237,7 +237,7 @@ test("authentication errors are visible and do not reveal raw access tokens", as
     .getByRole("textbox", { name: "Email address" })
     .fill("test@example.com");
   await page.getByRole("button", { name: /Send sign-in code/i }).click();
-  await expect(page.getByRole("alert")).toContainText("Authentication service unavailable.");
+  await expect(page.getByRole("alert").filter({hasText:"Authentication service unavailable."})).toBeVisible();
   await expect(page).not.toHaveURL(/\/dashboard/);
 });
 
@@ -830,11 +830,17 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
     await expect(element, selector + " should be visible").toBeVisible();
     return element.evaluate((node) => {
       const channels = (value: string): number[] => {
-        const match = value.match(
-          /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/,
-        );
-        if (!match) throw new Error("Cannot parse browser color: " + value);
-        return match.slice(1, 4).map(Number);
+        if (!CSS.supports("color", value)) throw new Error("Invalid browser color: " + value);
+        // Browser CSS color serialization may be Lab/OKLCH rather than rgb().
+        // A default sRGB canvas resolves every supported computed color to the
+        // same numeric sRGB channels used by the WCAG luminance function.
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext("2d", {colorSpace:"srgb"});
+        if (!context) throw new Error("No color conversion canvas");
+        context.fillStyle = value;
+        context.fillRect(0,0,1,1);
+        return Array.from(context.getImageData(0,0,1,1).data.slice(0,3));
       };
       const luminance = (value: number[]) => {
         const rgb = value

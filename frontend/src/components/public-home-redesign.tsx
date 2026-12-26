@@ -182,6 +182,7 @@ export default function HookstrideHomePage() {
               </div>
               <button
                 type="button"
+                aria-label={copied ? "Code copied" : "Copy code"}
                 onClick={handleCopy}
                 className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-300 hover:bg-zinc-800 cursor-pointer"
               >
