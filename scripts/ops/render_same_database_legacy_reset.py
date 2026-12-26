@@ -91,6 +91,38 @@ webhooks_deliveryattempt_id_seq
 webhooks_usagemonthly_id_seq
 """.strip().split()
 )
+# Exact live legacy security profile observed by the owner before reset.
+# These tables have ENABLE ROW LEVEL SECURITY, no FORCE, and no policies.
+# Do not change their flags; the reset checks this complete name set twice.
+RLS_TABLES = (
+    "auth_group",
+    "auth_group_permissions",
+    "auth_permission",
+    "auth_user",
+    "auth_user_groups",
+    "auth_user_user_permissions",
+    "controlplane_accountmembership",
+    "controlplane_controltoken",
+    "controlplane_externalconsumeridentity",
+    "controlplane_projectsubscription",
+    "controlplane_subscriptionevent",
+    "django_admin_log",
+    "django_content_type",
+    "django_migrations",
+    "django_session",
+    "ingress_eventroute",
+    "ingress_incomingdelivery",
+    "ingress_incomingmessage",
+    "ingress_incomingsource",
+    "ingress_referencebinding",
+    "webhooks_account",
+    "webhooks_apikey",
+    "webhooks_deliveryattempt",
+    "webhooks_endpoint",
+    "webhooks_event",
+    "webhooks_project",
+    "webhooks_usagemonthly",
+)
 HASH = re.compile(r"[a-f0-9]{64}")
 CONFIRM = "owner-approved-reset-only-exact-hookstride-test-tables-after-restored-backup"
 FENCE = "owner-verified-all-old-ingress-writers-and-restarts-fenced"
@@ -178,9 +210,12 @@ SCOPE = """
     END IF;
     SELECT count(*) INTO policies FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c
       ON c.oid=p.polrelid WHERE c.relnamespace='public'::regnamespace;
-    SELECT count(*) INTO row_security_tables FROM pg_catalog.pg_class
-      WHERE relnamespace='public'::regnamespace AND relkind='r'
-        AND (relrowsecurity OR relforcerowsecurity);
+    SELECT count(*) FILTER (WHERE relrowsecurity OR relforcerowsecurity),
+           count(*) FILTER (WHERE relforcerowsecurity),
+           coalesce(array_agg(relname::text ORDER BY relname::text COLLATE "C")
+             FILTER (WHERE relrowsecurity AND NOT relforcerowsecurity),ARRAY[]::text[])
+      INTO row_security_tables, forced_rls_tables, enabled_rls_tables
+      FROM pg_catalog.pg_class WHERE relnamespace='public'::regnamespace AND relkind='r';
     SELECT count(*) INTO defaults_acl FROM pg_catalog.pg_default_acl
       WHERE defaclnamespace='public'::regnamespace;
     SELECT count(*) INTO explicit_relation_acl FROM pg_catalog.pg_class
@@ -200,7 +235,8 @@ SCOPE = """
       AND bound_sequence_count=19 AND table_owner_count=1 AND other_schemas=0
       AND public_routines=0 AND public_types=102 AND expected_implicit_types=102
       AND extra_extensions=0 AND event_triggers=0 AND user_triggers=0
-      AND policies=0 AND row_security_tables=0
+      AND policies=0 AND row_security_tables=27 AND forced_rls_tables=0
+      AND enabled_rls_tables=expected_rls_tables
       AND migration_count=52 AND migration_sha=expected_migration_sha AND go_roles=0
       AND EXISTS (SELECT FROM pg_catalog.pg_roles WHERE oid=app_owner
                    AND NOT (rolsuper OR rolcreatedb OR rolcreaterole
@@ -266,6 +302,8 @@ def render(
     require(mode in {"inventory", "reset"})
     names = ",".join('public."' + t + '"' for t in TABLES)
     require(len(TABLES) == 51 and len(SEQUENCES) == 19)
+    require(len(RLS_TABLES) == 27 and tuple(sorted(set(RLS_TABLES))) == RLS_TABLES
+            and set(RLS_TABLES) <= set(TABLES))
     require(tuple(sorted(TABLES)) == TABLES and tuple(sorted(SEQUENCES)) == SEQUENCES)
     reset = mode == "reset"
     if reset:
@@ -288,6 +326,7 @@ DO $guard$
 DECLARE
     expected_tables text[] := {array(TABLES)};
     expected_sequences text[] := {array(SEQUENCES)};
+    expected_rls_tables text[] := {array(RLS_TABLES)};
     expected_migration_sha text := '{MIGRATION_SHA}';
     found_tables text[]; found_sequences text[];
     actual_database_oid oid; database_owner oid; app_owner bigint; cluster_pin text;
@@ -295,7 +334,7 @@ DECLARE
     bound_sequence_count bigint; table_owner_count bigint; other_schemas bigint;
     public_routines bigint; public_types bigint; expected_implicit_types bigint;
     extra_extensions bigint; event_triggers bigint; user_triggers bigint; policies bigint;
-    row_security_tables bigint;
+    row_security_tables bigint; forced_rls_tables bigint; enabled_rls_tables text[];
     defaults_acl bigint; explicit_relation_acl bigint; migration_count bigint; migration_sha text;
     go_roles bigint; scope_ok boolean; catalog_sha text;
     other_sessions bigint; prepared_xacts bigint; subscriptions bigint; logical_slots bigint;
@@ -313,6 +352,8 @@ BEGIN
       'public_types',public_types,'expected_implicit_types',expected_implicit_types,
       'extra_extensions',extra_extensions,'event_triggers',event_triggers,'user_triggers',user_triggers,
       'policies',policies,'row_security_tables',row_security_tables,
+      'forced_rls_tables',forced_rls_tables,'exact_rls_profile_matches',
+        enabled_rls_tables=expected_rls_tables AND forced_rls_tables=0,
       'default_acl_count',defaults_acl,'explicit_relation_acl_count',explicit_relation_acl,
       'go_roles',go_roles,'other_client_sessions',other_sessions,
       'prepared_xacts',prepared_xacts,'subscriptions',subscriptions,'logical_slots',logical_slots,
