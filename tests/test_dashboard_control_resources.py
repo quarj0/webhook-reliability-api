@@ -469,6 +469,27 @@ class DashboardResourceContractTests(TestCase):
             **route, "event_pattern": "order.created", "source_default": True,
         }, format="json").status_code, 400)
 
+    def test_source_creation_rechecks_expiry_after_workspace_lock(self):
+        from apps.ingress.control_api import _lock_source_admission_project
+
+        def lock_and_expire(project):
+            result = _lock_source_admission_project(project)
+            ControlToken.objects.filter(user=self.owner).update(
+                expires_at=timezone.now() - timedelta(seconds=1),
+            )
+            return result
+
+        with patch(
+            "apps.ingress.control_api._lock_source_admission_project", side_effect=lock_and_expire,
+        ):
+            response = self.client.post(self.url("incoming/sources/"), {
+                "name": "Expired", "provider": "custom", "routing": "rules",
+                "default_destination": str(self.endpoint.pk),
+            }, format="json")
+        self.assertEqual(response.status_code, 401)
+        self.assertFalse(IncomingSource.objects.filter(project=self.production).exists())
+        self.assertFalse(EventRoute.objects.filter(source__project=self.production).exists())
+
     def test_workspace_team_permissions_and_invitation_lifecycle(self):
         grant_test_team(self.account, self.production)
         team_url = f"/control/v1/workspaces/{self.account.pk}/team/"

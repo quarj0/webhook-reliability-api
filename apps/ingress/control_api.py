@@ -54,7 +54,7 @@ from apps.ingress.reference_store import (
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.source_volume import source_volume_24h
 from apps.ingress.verification import valid_event_pattern, valid_match_path
-from apps.webhooks.models import Endpoint, Project
+from apps.webhooks.models import Account, Endpoint, Project
 
 _ingress_edge = httpx.Client(timeout=1.0, follow_redirects=False, trust_env=False)
 
@@ -221,6 +221,19 @@ def _project(request, project_id, *, write=False):
     if write:
         require_role(member, AccountMembership.Role.DEVELOPER)
     return project
+
+
+def _lock_source_admission_project(project):
+    get_object_or_404(
+        Account.objects.select_for_update(no_key=True), pk=project.account_id, is_active=True,
+    )
+    current = get_object_or_404(
+        Project.objects.select_for_update(no_key=True), pk=project.pk,
+        account_id=project.account_id, environment=project.environment, is_active=True,
+    )
+    if current.django_admission_epoch != project.django_admission_epoch:
+        raise ValidationError("Project admission authority changed; retry the request.")
+    return current
 
 
 def _managed_ingress_reachable(origin):
@@ -597,7 +610,9 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             and not serializer.validated_data.get("signing_secret")
         ) and (endpoint is not None or not (native_provider or data["provider"] == "shopify"))
         with transaction.atomic():
-            lock_ingress_capacity(project)
+            from apps.ingress.source_lifecycle import _authorize_locked
+
+            project = _lock_source_admission_project(project)
             if endpoint is not None:
                 endpoint = get_object_or_404(
                     Endpoint.objects.select_for_update(of=("self",)),
@@ -611,6 +626,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                     raise ValidationError({
                         "provider": "Shopify delivery is not ready for this project.",
                     })
+            _authorize_locked(request, project)
             source = IncomingSource.objects.create(
                 project=project,
                 signing_secret=secret,
@@ -676,7 +692,9 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
                 project, source.provider, secret, origin=shopify_ingest_origin(project),
             )
         with transaction.atomic():
-            locked = lock_ingress_capacity(project)
+            from apps.ingress.source_lifecycle import _authorize_locked
+
+            project = _lock_source_admission_project(project)
             if native_provider:
                 _lock_native_project(project)
             if source.provider == "shopify":
@@ -687,20 +705,14 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
                 _lock_shopify_credentials(
                     project, secret, origin=shopify_ingest_origin(project), exclude=source.pk,
                 )
-            if locked or native_provider:
-                source = get_object_or_404(
-                    IncomingSource.objects.select_for_update(), pk=source.pk, project=project,
-                )
-                if not source.is_active:
-                    require_ingress_slot(project, "source")
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(), pk=source.pk, project=project,
+            )
+            _authorize_locked(request, project)
             source.signing_secret = secret
             # A registered native connection awaiting its first scoped route remains inert.
-            source.is_active = not (native_provider or source.provider == "shopify") or (
-                EventRoute.objects.filter(
-                    source=source, endpoint__project=project,
-                    endpoint__is_active=True, is_active=True,
-                ).exists()
-            )
+            if not (native_provider or source.provider == "shopify"):
+                source.is_active = True
             source.save(update_fields=["signing_secret", "is_active", "updated_at"])
         return Response({"updated": True})
 
@@ -757,7 +769,9 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
             raise ValidationError({"match_path": "Go-managed sources currently match event types."})
         try:
             with transaction.atomic():
-                lock_ingress_capacity(project)
+                from apps.ingress.source_lifecycle import _authorize_locked
+
+                project = _lock_source_admission_project(project)
                 source = get_object_or_404(
                     IncomingSource.objects.select_for_update(), pk=source.pk,
                     project=project, routing="rules",
@@ -766,6 +780,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                     Endpoint.objects.select_for_update(of=("self",)), pk=endpoint.pk,
                     project=project, is_active=True,
                 )
+                _authorize_locked(request, project)
                 if not data["source_default"]:
                     require_ingress_slot(project, "route")
                 if data["conditions"]:
@@ -848,7 +863,9 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
         )
         try:
             with transaction.atomic():
-                lock_ingress_capacity(project)
+                from apps.ingress.source_lifecycle import _authorize_locked
+
+                project = _lock_source_admission_project(project)
                 source_id = get_object_or_404(routes.only("source_id")).source_id
                 source = get_object_or_404(
                     IncomingSource.objects.select_for_update(), pk=source_id, project=project,
@@ -856,6 +873,7 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                 route = get_object_or_404(
                     routes.select_for_update(of=("self",)), source_id=source_id,
                 )
+                _authorize_locked(request, project)
                 if not route.condition_pattern and not source.uses_go:
                     from django.http import Http404
 
