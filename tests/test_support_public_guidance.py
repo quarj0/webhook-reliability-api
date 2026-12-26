@@ -120,3 +120,20 @@ def test_uuid_is_not_an_http_status_and_sdk_context_resets_on_technical_task():
     assert not result or "legacy API v1" not in result[0]
     assert not capability_question("Can you fix the destination URL?")
     assert explicit_action_request("Can you do it for me?")
+
+
+def test_held_intake_receipt_wins_over_destination_word_and_timing_is_not_status():
+    answer, references = resolve_public_guide(
+        "My destination hasn't received the event; HTTP 202 held_for_credits",
+    )
+    assert "Do not re-POST an already-held event" in answer
+    assert "receiver acknowledged" not in answer
+    assert references[0]["url"] == "/billing-policy"
+    answer, _ = resolve_public_guide("My receiver returned HTTP 503 after 300 seconds")
+    assert "HTTP 503" in answer
+    assert "HTTP 300" not in answer
+    answer, _ = resolve_public_guide(
+        "My receiver returned HTTP 503; I also have a 202 held_for_credits receipt",
+    )
+    assert "Do not re-POST" in answer
+    assert "receiver response is separate" in answer

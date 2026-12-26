@@ -1107,9 +1107,10 @@ class SupportAPITests(TestCase):
         body = b"".join(response.streaming_content).decode()
         self.assertIn("API keys", body)
         self.assertIn("event: done", body)
-        self.assertTrue(model.called)
-        references = model.call_args.kwargs["references"]
-        self.assertIn("Project API keys", {item["title"] for item in references})
+        model.assert_not_called()
+        self.assertIn("one-time modal", body)
+        self.assertIn("/docs#authentication", body)
+        self.assertNotIn("event: action", body)
         self.assertFalse(ControlToken.objects.filter(user=self.user).count() > 1)
 
     @patch("apps.support.api.stream_answer")

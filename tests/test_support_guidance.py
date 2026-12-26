@@ -208,7 +208,7 @@ def test_release_guidance_covers_current_metering_and_entitlements():
         assert fact in answer
     assert is_safe_answer(answer)
     assert "64 KiB" in SYSTEM_PROMPT
-    assert "https://hookstride.com/docs/cli" in CLI_HELP
+    assert "https://hookstride.com/docs#cli-console" in CLI_HELP
     assert is_safe_answer(CLI_HELP)
     for question, expected_title, expected_url, fact in (
         ("What is held_for_credits?", "Credit exhaustion and held receipts",
@@ -230,7 +230,7 @@ def test_release_guidance_covers_current_metering_and_entitlements():
         ("Where do I find SDK registry releases?", "SDK releases and browser JavaScript",
          "/docs#language-sdks", "A source preview is not a registry release"),
         ("How can I use the CLI?", "Command-line interface (CLI)",
-         "/docs/cli", "v2"),
+         "/docs#cli-console", "v2"),
     ):
         sources = retrieve(question)
         assert sources[0]["title"] == expected_title

@@ -790,6 +790,29 @@ class EnterpriseSupportConversationTests(TestCase):
         model.assert_not_called()
 
 
+    @patch("apps.support.api.stream_answer")
+    def test_held_receipt_beats_incidental_destination_and_status_ignores_duration(self, model):
+        response, frames, answer = self.ask(
+            "My destination hasn't received the event; HTTP 202 held_for_credits",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Do not re-POST an already-held event", answer)
+        self.assertNotIn("receiver acknowledged", answer)
+        self.assertEqual(frames["start"]["references"][0]["url"], "/billing-policy")
+        self.assertNotIn("action", frames)
+        response, _, answer = self.ask("My receiver returned HTTP 503 after 300 seconds")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("HTTP 503", answer)
+        self.assertNotIn("HTTP 300", answer)
+        response, _, answer = self.ask(
+            "My receiver returned HTTP 503; I also have a 202 held_for_credits receipt",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Do not re-POST", answer)
+        self.assertIn("receiver response is separate", answer)
+        model.assert_not_called()
+
+
 @pytest.mark.parametrize(("message", "expected"), [
     ("I need someone to ask", True),
     ("I need someone to ask about billing.", True),

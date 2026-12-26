@@ -243,7 +243,7 @@ with `uv tool install hookstride-cli` or `pipx install hookstride-cli`
 (Python 3.11 or newer). Check the installed version with
 `hookstride --version`, upgrade with `uv tool upgrade hookstride-cli` and
 inspect `hookstride --help`. The current v2 API documentation is at
-https://hookstride.com/docs/cli; match the installed CLI version against that
+https://hookstride.com/docs#cli-console; match the installed CLI version against that
 guide. Do not invent the version of a published release or promise that an
 unpublished version can be installed from a registry.
 
@@ -347,7 +347,7 @@ error type. A 409 means the same key conflicts with a prior submission.
 
 ## CLI installation and event testing
 Install the official CLI using its documented version and installation command
-at https://hookstride.com/docs/cli. Use the hidden terminal prompt with a
+at https://hookstride.com/docs#cli-console. Use the hidden terminal prompt with a
 Control API token for account management. A real `events send DESTINATION_UUID
 --wait` uses a separate project delivery API key. The installed v2 CLI supports
 `--idempotency-key` for idempotent submissions; check your installed command

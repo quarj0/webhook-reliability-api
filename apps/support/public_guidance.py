@@ -18,12 +18,14 @@ _MUTATION = (
     r"invite|refund|purchase|approve)"
 )
 _REQUEST = re.compile(
-    r"^\s*(?:(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?"
+    r"^\s*(?:(?:please\s+)?(?:can(?:not|[\'’]t)?|could(?:n[\'’]t)?|would|will)"
+    r"\s+you\s+(?:please\s+)?"
     r"|(?:please\s+)?(?:help me|i need you to)\s+(?:to\s+)?|(?:please\s+)?)"
     + _MUTATION + r"\b", re.I,
 )
 _DELEGATED = re.compile(
-    r"^\s*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|please\s+)"
+    r"^\s*(?:(?:can(?:not|[\'’]t)?|could(?:n[\'’]t)?|would|will)\s+you"
+    r"\s+(?:please\s+)?|please\s+)"
     r"(?:do|handle)\s+(?:it|that)(?:\s+for\s+me)?[?.!\s]*$", re.I,
 )
 _CAPABILITY = re.compile(
@@ -49,6 +51,28 @@ _RETRY = re.compile(r"\b(?:retr(?:y|ies|ied|ying)|backoff|retry-after)\b", re.I)
 _HTTP_CODE = re.compile(r"(?<![a-z0-9_-])([1-5]\d{2})(?![a-z0-9_-])", re.I)
 _UUID = re.compile(r"\b[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b", re.I)
 _RECEIVER_STRONG = re.compile(r"\b(?:receivers?|destinations?|downstream|consumer)\b", re.I)
+_STATUS_LIST = (
+    r"[1-5]\d{2}(?![a-z0-9_-])"
+    r"(?:\s*(?:/|,|or|and)\s*(?:http\s+)?[1-5]\d{2}(?![a-z0-9_-]))*"
+)
+_STATUS_PREFIX = re.compile(
+    r"\b(?:http(?:\s+status(?:\s+code)?)?|status(?:\s+code)?|"
+    r"response(?:\s+code)?|return(?:s|ed|ing)?|get(?:ting)?|got|gave|"
+    r"gives?|error|failed with)\s*[:=]?\s*(?:is\s+|was\s+|a\s+|an\s+|of\s+)?"
+    r"(?P<codes>" + _STATUS_LIST + r")", re.I,
+)
+_STATUS_POSTFIX = re.compile(
+    r"(?<![a-z0-9_-])(?P<codes>" + _STATUS_LIST
+    + r")\s+(?:http\s+)?(?:status(?:\s+code)?|response|error)\b", re.I,
+)
+_HELD_MARKER = re.compile(
+    r"\b(?:held_for_credits|expired_for_credits|credit_hold_expires_at)\b|"
+    r"\b202\b.{0,45}\bheld\b|\bheld\b.{0,45}\b202\b", re.I,
+)
+_RECEIVER_REPORTED = re.compile(
+    r"\b(?:receiver|destination|consumer)\b.{0,35}"
+    r"\b(?:return(?:s|ed|ing)?|respond(?:s|ed|ing)?|gave|gives?)\b", re.I,
+)
 _FRAMEWORK = re.compile(
     r"\b(?:django|fastapi|express|node(?:\.js)?|python|java|typescript|javascript|"
     r"rust|ruby|php|laravel|golang|spring|nestjs|csharp|framework|sdk)\b", re.I,
@@ -102,7 +126,7 @@ def _routing_reply(text):
             "configure its documented verification, and create " + targets + " "
             "for your applications in the same project. Add incoming routing rules "
             "that match the desired event type or supported condition; configure "
-            "both destinations as matches if they should each receive it. "
+            "each intended match to deliver to one or several destinations. "
             "The gateway verifies supported incoming notifications, then sends "
             "signed deliveries to the matching destinations. Basic routing, "
             "trusted-reference bindings and advanced conditions follow the "
@@ -188,11 +212,11 @@ def _replay_reply(text):
 
 def _credentials_reply():
     return _reply(
-        "**Project API key:** use its appropriate scope (such as `events:write` "
+        "**Project API key** — use its appropriate scope (such as `events:write` "
         "to send an event) from your application's server against the event API.\n\n"
-        "**Control API token:** a separate management credential for authorized "
+        "**Control API token** — a separate management credential for authorized "
         "workspace/project administration, not an event-delivery key.\n\n"
-        "**Destination signing secret:** use it at the receiver to verify "
+        "**Destination signing secret** — use it at the receiver to verify "
         "Hookstride's signature over the exact raw body. Keep all credentials "
         "private and manage or rotate them through the appropriate secure controls. "
         + _link("Authentication and API key scopes", "/docs#authentication"),
@@ -224,7 +248,7 @@ def _credential_location_reply(text):
             ("Authentication", "/docs#authentication"),
         )
     return _reply(
-        "Sign in and select the correct project, then open API Keys. A project "
+        "Sign in and select the correct project, then open API keys. A project "
         "delivery key is shown in its one-time modal when generated; existing "
         "keys show masked identifiers and metadata. If a key is lost, an authorized "
         "replacement/rotation is needed and the application's configuration must "
@@ -310,15 +334,28 @@ def resolve_status_guidance(question):
     ):
         return None
     clean = _UUID.sub(" ", text)
-    clean = re.sub(r"\b\d+\s*(?:credits?|events?|kib|bytes?)\b", " ", clean)
-    status_context = bool(re.search(
-        r"\b(?:http|status|code|response|return(?:s|ed|ing)?|get(?:ting)?|got|"
-        r"gave|error|failed with)\b", clean,
+    clean = re.sub(
+        r"\b\d+\s*(?:credits?|events?|kib|bytes?|milliseconds?|ms|seconds?|"
+        r"minutes?|hours?|days?)\b", " ", clean,
+    )
+    # Extract only status-adjacent tokens (or an explicit list of codes).
+    # Timings, UUID components and other incidental quantities are not codes.
+    codes = tuple(dict.fromkeys(
+        int(code)
+        for pattern in (_STATUS_PREFIX, _STATUS_POSTFIX)
+        for match in pattern.finditer(clean)
+        for code in _HTTP_CODE.findall(match["codes"])
     ))
-    # A bare number in a URL, UUID, credit quantity or payload isn't HTTP.
-    if not status_context:
-        return None
-    codes = tuple(dict.fromkeys(int(code) for code in _HTTP_CODE.findall(clean)))
+    if _HELD_MARKER.search(clean):
+        answer = held_receipt_answer(question)
+        if answer:
+            if _RECEIVER_REPORTED.search(clean) and any(code != 202 for code in codes):
+                answer += (
+                    "\n\nA receiver response is separate from the 202 held intake receipt. "
+                    "If you also see a receiver status, verify that it belongs to the same "
+                    "event ID and attempt before judging delivery."
+                )
+            return _reply(answer, ("Billing and Refund Policy", "/billing-policy"))
     if not codes:
         return None
     intake = bool(_INTAKE.search(clean))
@@ -329,8 +366,7 @@ def resolve_status_guidance(question):
         return _ambiguous_status_reply(codes)
     if receiver:
         return _receiver_status_reply(codes)
-    held = 202 in codes and re.search(r"\b(?:held|hold|held_for_credits)\b", clean)
-    if (intake or held) and any(code in (202, 429, 503) for code in codes):
+    if intake and any(code in (202, 429, 503) for code in codes):
         return _reply(
             held_receipt_answer("What do 202, 429 and 503 intake responses mean?"),
             ("Billing and Refund Policy", "/billing-policy"),

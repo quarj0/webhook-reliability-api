@@ -171,7 +171,7 @@ _ALLOWED_SITE = re.compile(r"^https://hookstride\.com(?:/|$)", re.I)
 _ALLOWED_REFERENCES = frozenset({
     "/integrations", "/docs#quickstart", "/docs#language-sdks",
     "/docs#authentication", "/docs#receive-webhooks", "/docs#credit-metering",
-    "/docs#delivery-recovery", "/docs#inbound-routing",
+    "/docs#delivery-recovery", "/docs#inbound-routing", "/docs#cli-console",
     "/docs#sdk-python", "/docs#sdk-node", "/docs#sdk-go", "/docs#sdk-php",
     "/docs#sdk-java", "/docs#sdk-rust", "/docs#sdk-ruby", "/docs#sdk-cpp",
     "/docs/sdks#sdk-python", "/docs/sdks#sdk-node", "/docs/sdks#sdk-go",

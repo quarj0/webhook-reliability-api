@@ -700,12 +700,13 @@ class SupportChatView(APIView):
             )
             if direct:
                 followup = None
-        from apps.support.billing_context import verified_read_reply
+        from apps.support.billing_context import is_current_billing_query, verified_read_reply
         billing_read = (
             verified_read_reply(diagnostic_intent_text(question), project, request.user)
             if (
                 not blocked and not summary_mode and not followup and not price_answer
                 and not direct and request.user.is_authenticated
+                and (not policy_answer or is_current_billing_query(question))
             ) else None
         )
         intent = billing_read or (

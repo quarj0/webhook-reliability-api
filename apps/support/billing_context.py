@@ -7,6 +7,22 @@ from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project
 
 
+def is_current_billing_query(question):
+    """Distinguish a workspace balance read from a general metering question."""
+    text = question.casefold()
+    if re.search(
+        r"\b(?:remain(?:ing|s)?|left|balance|current\s+(?:plan|allowance|usage|credits?))\b",
+        text,
+    ):
+        return True
+    return bool(
+        re.search(r"\b(?:my|our|selected|this (?:project|workspace|account))\b", text)
+        and re.search(r"\b(?:usage|used|allowance|payment history|plan|subscription)\b", text)
+        and not re.search(r"\b(?:how does|how much does|what does|costs?|charged|metering)\b", text)
+    )
+
+
+
 def verified_read_reply(question, project, user):
     text = question.casefold()
     billing = bool(

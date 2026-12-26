@@ -17,7 +17,7 @@ CLI_HELP = (
     "Hookstride has an official command-line interface. Install it with "
     "`uv tool install hookstride-cli` (Python 3.11+). Check your installed "
     "version with `hookstride --version` and commands with `hookstride --help`. "
-    "See the [CLI guide](https://hookstride.com/docs/cli) for API version "
+    "See the [CLI guide](https://hookstride.com/docs#cli-console) for API version "
     "compatibility and installation options.\n\n"
     "Open the interactive console with `hookstride --env production console`. "
     "Use an environment-matching **Control API token**, entered privately with "
@@ -208,7 +208,7 @@ def declines_or_describes_handoff(question):
     return bool(
         _HANDOFF_LANGUAGE.search(question)
         and (_DECLINE.search(question) or _HOW_TO.search(question)
-             or re.search(r"[‘“][^’”]+[’”]", question))
+             or re.search(r'(?:["“][^"”]+["”]|[‘][^’]+[’]|\'[^\']+\')', question))
     )
 
 
