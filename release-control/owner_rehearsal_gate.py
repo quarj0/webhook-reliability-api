@@ -83,6 +83,18 @@ def require_durable_ledger(db):
     info = os.stat(filename)
     require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid())
     require(info.st_mode & 0o077 == 0)
+    parent = os.path.dirname(filename)
+    parent_info = os.stat(parent)
+    require(stat.S_ISDIR(parent_info.st_mode) and parent_info.st_uid == os.getuid())
+    require(parent_info.st_mode & 0o077 == 0)
+    for path in (filename, parent):
+        require(
+            not set(os.listxattr(path, follow_symlinks=False))
+            & {
+                "system.posix_acl_access",
+                "system.posix_acl_default",
+            }
+        )
     require(
         db.execute("PRAGMA journal_mode").fetchone()[0].lower()
         in {
@@ -93,6 +105,43 @@ def require_durable_ledger(db):
         }
     )
     require(db.execute("PRAGMA synchronous").fetchone()[0] in {2, 3})
+
+
+LEDGER_SCHEMA = """CREATE TABLE owner_rehearsal_consumption (
+    nonce TEXT NOT NULL PRIMARY KEY,
+    manifest TEXT NOT NULL UNIQUE,
+    observation_sha256 TEXT NOT NULL,
+    consumed_at TEXT NOT NULL
+)"""
+
+
+def require_ledger_schema(db):
+    # The verifier owns a dedicated database. Never trust an existing table
+    # created with weaker constraints or a trigger that discards insertions.
+    rows = db.execute(
+        "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"
+    ).fetchall()
+    tables = [row for row in rows if row[0] == "table"]
+    require(
+        len(tables) == 1
+        and tables[0][1:3]
+        == (
+            "owner_rehearsal_consumption",
+            "owner_rehearsal_consumption",
+        )
+    )
+    require("".join(tables[0][3].split()).lower() == "".join(LEDGER_SCHEMA.split()).lower())
+    require(len(rows) == 3 and all(row[0] in {"table", "index"} for row in rows))
+    indexes = db.execute("PRAGMA index_list('owner_rehearsal_consumption')").fetchall()
+    require(len(indexes) == 2)
+    columns = {}
+    for _, name, unique, origin, partial in indexes:
+        require(unique == 1 and partial == 0 and origin in {"pk", "u"})
+        require(re.fullmatch(r"sqlite_autoindex_owner_rehearsal_consumption_[12]", name))
+        info = db.execute(f"PRAGMA index_info('{name}')").fetchall()
+        require(len(info) == 1 and origin not in columns)
+        columns[origin] = info[0][2]
+    require(columns == {"pk": "nonce", "u": "manifest"})
 
 
 def fresh(instant, now, limit):
@@ -206,14 +255,8 @@ def consume_review_evidence(
     require_durable_ledger(db)
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS owner_rehearsal_consumption (
-                nonce TEXT PRIMARY KEY,
-                manifest TEXT NOT NULL UNIQUE,
-                observation_sha256 TEXT NOT NULL,
-                consumed_at TEXT NOT NULL
-            )"""
-        )
+        db.execute(LEDGER_SCHEMA.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1))
+        require_ledger_schema(db)
         db.execute(
             """INSERT INTO owner_rehearsal_consumption
                (nonce, manifest, observation_sha256, consumed_at)

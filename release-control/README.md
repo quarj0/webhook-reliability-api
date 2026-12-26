@@ -276,3 +276,75 @@ authorization and reviewed controller gate. This helper does not enroll
 a key, issue an admission receipt, touch registry or DB state, or publish
 the bridge. If historical evidence expires or actual serving identity
 differs, stop; no timestamp manipulation or unsafe fallback.
+
+## Retained-image publication plan (no writer installed)
+
+The owner completed the full local classic-store bridge verification,
+including protected base/postimage runtime checks, and retained its
+exclusive isolated disk data directory
+/home/quarjo/.cache/hookstride-bridge-data-cDYhbg4O. The exact verified
+config is sha256:42c760e9a034b81af7d979005b0138ece26820f7069c0c9fff84afaf4396f52c.
+Never substitute a rebuild or a tag. The separately reviewed
+prepare_retained_bridge_check.py derives only the pinned isolated
+launcher and exact original postimage verification. It refuses the
+previous runtime socket or an active old PID, exclusively locks the
+retained owner-private directory, requires explicit owner confirmation
+that no other daemon or process is using the store, starts only a new
+private daemon/runtime, and verifies the exact existing image ID. It
+renders the reviewed recipe and repeats exact base/config/layer and
+protected pre/postimage checks without rebuilding the image or pushing.
+No default context or service change. Do not use a stale or altered
+retained store; dedicated advisory lock is not a universal Docker lock,
+so exclusivity is an owner prerequisite. Stop on any ambiguity, preserve
+the local evidence.
+
+The publication-plan verifier is pure review-only. It binds:
+- independently enrolled distinct owner and observer Ed25519 public key
+  fingerprints and a trusted private verifier-owned random challenge;
+- fresh verified trusted-host historical/serving observation, current
+  reviewed source main, private release-control repo SHA and exact
+  historical base/receipt checksum/driver/route identity;
+- exact retained bridge config and externally authenticated private
+  package version inventory: original untagged partial version and
+  successful scratch marker unchanged, no other versions/tags, no
+  public Actions access, separately verified ACL and anonymous denial;
+- unique owner-bridge-tag and owner-signed explicit review intent over
+  the signed independent observer observation. The resulting review plan
+  explicitly says publication_authorized=false and deployment_authorized=false.
+
+Minimum safe actual sequence, each separately approved:
+1. Verify fresh trusted-host historical/current serving evidence and
+   independently enroll public key fingerprints (private owner signing key
+   remains on workstation, operator-observer key remains on independently
+   controlled trusted verifier). Never copy or print private keys or R2
+   credentials. Store current desired-runtime receipt pin separately.
+2. Independently authenticate current private package metadata/ACL and
+   confirm exclusive mutation. Reopen the exact retained isolated store and
+   verify the immutable config/recipe/7+2 layers and protected runtime
+   checks again. Generate a fresh unique owner-bridge tag and signed
+   review plan. No automatic repository workflow or public Actions grant.
+3. Actual writer is not implemented or activated by this draft; only
+   after separate explicit approval and exact fresh review, a narrowly
+   scoped writer must recheck both prior versions and exact refs/config
+   immediately before tagging/pushing only that retained config to the
+   single new private tag; no deletion/overwrite, never use mutable
+   latest tags. On uncertain completion, stop and independently inspect;
+   never blindly retry. This uses the existing reviewed roundtrip recipe,
+   not fabricated GitHub run evidence.
+4. A different trusted isolated classic observer, with approved READ
+   registry access (not the production daemon), must pull immutable
+   manifest/config/layers by exact digest, compare the previously verified
+   retained config, exact inherited 7+2 ordered layer descriptors and diff
+   IDs, exact runtime configuration and protected pre/postimages, confirm
+   prior versions remain unchanged plus exactly one new tag, and prove
+   anonymous pull denied. It must independently re-audit the fresh
+   historical receipt/serving pin and current exact desired runtime
+   receipt; sign only that observed evidence. Do not echo publisher claims.
+5. One-time ledger requires private canonical owner-only parent directory
+   and database file without ACLs, safe durable SQLite mode and exact
+   dedicated schema (nonce NOT NULL primary key, manifest UNIQUE, no
+   trigger or extra schema objects). Under reviewed host writer lock,
+   consume exact signed challenge once only after independently observed
+   proof. This remains rehearsal bookkeeping, not installed in the
+   controller. Actual immutable-image restore rehearsal, migration,
+   bridge route and later authority transfer require their own approvals.
