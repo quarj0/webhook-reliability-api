@@ -32,7 +32,10 @@ The retained Go gateway still requires the exact fixed topology, gateway script,
 psycopg/libpq versions, CA and live `--check`. Its source database binding compares
 only canonical direct PostgreSQL URIs: exact effective database, credentials,
 host/port, explicitly verified TLS mode and CA, no route aliases or unknown or
-duplicate parameters. Equivalent percent encoding/query ordering is accepted;
+duplicate parameters. Lowercase direct scheme is required; ambient PGPORT,
+service, source-address, startup-option and client TLS override values are
+checked to prevent a different effective target. Equivalent percent
+encoding/query ordering is accepted;
 actual libpq parsing and negative identity/scope/TLS cases are tested. No password
 or user change is authorized by this comparison.
 

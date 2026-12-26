@@ -288,6 +288,18 @@ class DirectGatewayBindingTests(unittest.TestCase):
             with self.subTest(changed=changed):
                 self.assertFalse(same_direct_tls_database(DIRECT_DSN, changed))
 
+    def test_ambient_port_routing_or_startup_defaults_are_not_equivalent(self):
+        self.assertTrue(same_direct_tls_database(DIRECT_DSN, EQUIVALENT_DSN,
+                                                right_env={"PGPORT": "5432"}))
+        for env in ({"PGPORT": "6432"}, {"PGSERVICE": "fixture"},
+                    {"PGOPTIONS": "-c role=foreign"}, {"PGHOSTADDR": "127.0.0.1"},
+                    {"PGSSLCERT": "/other/client.crt"}):
+            with self.subTest(env=env):
+                self.assertFalse(same_direct_tls_database(DIRECT_DSN, EQUIVALENT_DSN,
+                                                         right_env=env))
+                self.assertFalse(same_direct_tls_database(DIRECT_DSN, EQUIVALENT_DSN,
+                                                         left_env=env))
+
     def test_identical_unsafe_uris_are_not_treated_as_compatible(self):
         for invalid in (
             DIRECT_DSN + "&sslmode=verify-full", DIRECT_DSN + "&sslrootcert=/other",
@@ -296,6 +308,7 @@ class DirectGatewayBindingTests(unittest.TestCase):
             DIRECT_DSN + "&options=-c%20role%3Dother",
             DIRECT_DSN + "&application_name=extra",
             DIRECT_DSN + "#", DIRECT_DSN + "%", DIRECT_DSN + "%ZZ",
+            DIRECT_DSN.replace("postgresql://", "POSTGRESQL://"),
             DIRECT_DSN.replace("p%40ss", "p%00ss"),
             DIRECT_DSN.replace("p%40ss", "p%FFss"),
             DIRECT_DSN.replace("control:", "control%2F:"),
@@ -387,6 +400,12 @@ class RetainedInfrastructureTests(unittest.TestCase):
         self.objects["candidate"]["Config"]["Env"] = [
             "DATABASE_URL=" + EQUIVALENT_DSN.replace("hook%73tride", "foreign"),
         ]
+        with self.assertRaisesRegex(ValueError, "database binding changed"):
+            self.host.verify_retained(self.plan)
+        self.engine.stop.assert_not_called()
+
+    def test_refuses_ambient_retained_database_routing(self):
+        self.objects["candidate"]["Config"]["Env"].append("PGPORT=6432")
         with self.assertRaisesRegex(ValueError, "database binding changed"):
             self.host.verify_retained(self.plan)
         self.engine.stop.assert_not_called()

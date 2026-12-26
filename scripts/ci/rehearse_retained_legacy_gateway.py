@@ -2,8 +2,10 @@
 import asyncio
 import hashlib
 import importlib.util
+import os
 import pathlib
 import sys
+from unittest.mock import patch
 
 import psycopg
 
@@ -52,6 +54,17 @@ def restricted_queries(port, ca):
     return args
 
 
+def ambient_port_is_effective(args):
+    # Real libpq defaults inherit PGPORT when the URI/kwargs omit the port.
+    port = args["port"]
+    with (
+        patch.dict(os.environ, {"PGPORT": str(port)}),
+        psycopg.connect(**{k: v for k, v in args.items() if k != "port"}) as conn,
+    ):
+        assert conn.pgconn.ssl_in_use
+        assert conn.execute(PUBLISHER_SESSION_PROOF_SQL).fetchone() == EXPECTED_SESSION
+
+
 def masquerade_is_not_publisher(args):
     with psycopg.connect(**{**args, "user": "legacy_gateway_masquerade",
                             "password": "disposable-gateway-masquerade",
@@ -79,6 +92,12 @@ async def exercise(module, ca, pg_port):
     port = server.sockets[0].getsockname()[1]
     try:
         args = await asyncio.to_thread(restricted_queries, port, ca)
+        for _ in range(100):
+            if gateway.active == 0:
+                break
+            await asyncio.sleep(0.02)
+        assert gateway.active == 0
+        await asyncio.to_thread(ambient_port_is_effective, args)
         for _ in range(100):
             if gateway.active == 0:
                 break
@@ -122,6 +141,15 @@ def libpq_representation_proof():
         opts["host"] = opts["host"].lower()
         opts["port"] = opts.get("port", "5432")
     assert a == b
+    upper = left.replace("postgresql://", "POSTGRESQL://")
+    assert not same_direct_tls_database(left, upper)
+    try:
+        psycopg.conninfo.conninfo_to_dict(upper)
+    except psycopg.ProgrammingError:
+        pass
+    else:
+        raise AssertionError("libpq unexpectedly accepted uppercase URI scheme")
+    assert not same_direct_tls_database(left, right, right_env={"PGPORT": "6432"})
     print("PASS equivalent direct TLS URI matches actual libpq parsing")
 
 

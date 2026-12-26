@@ -36,6 +36,7 @@ def _direct_tls_database_uri(value):
     than treating them as equivalent. Percent escapes are decoded once.
     """
     require(type(value) is str and 0 < len(value) <= 8192
+            and value.startswith(("postgresql://", "postgres://"))
             and all(33 <= ord(ch) <= 126 for ch in value)
             and "#" not in value and "\\" not in value
             and not re.search(r"%(?![0-9A-Fa-f]{2})", value),
@@ -90,10 +91,24 @@ def _direct_tls_database_uri(value):
             query["sslmode"], query["sslrootcert"])
 
 
-def same_direct_tls_database(left, right):
+def _direct_tls_defaults_safe(env):
+    # An omitted URI port inherits PGPORT in libpq; do not silently equate
+    # that with the gateway's explicit default. Other ambient routing,
+    # startup role, or client TLS transport overrides cannot certify a
+    # direct source binding either. URI credentials are explicit.
+    env = {} if env is None else env
+    return env.get("PGPORT", "") in ("", "5432") and not any(env.get(key) for key in (
+        "PGSERVICE", "PGSERVICEFILE", "PGSYSCONFDIR", "PGOPTIONS", "PGHOSTADDR",
+        "PGTARGETSESSIONATTRS", "PGLOADBALANCEHOSTS", "PGSSLCERT", "PGSSLKEY",
+        "PGSSLCRL", "PGSSLCRLDIR", "PGSSLNEGOTIATION", "PGGSSENCMODE", "PGREQUIREPEER",
+    ))
+
+
+def same_direct_tls_database(left, right, *, left_env=None, right_env=None):
     """Equal effective scope and credentials, allowing only URI representation."""
     try:
-        return _direct_tls_database_uri(left) == _direct_tls_database_uri(right)
+        return (_direct_tls_defaults_safe(left_env) and _direct_tls_defaults_safe(right_env)
+                and _direct_tls_database_uri(left) == _direct_tls_database_uri(right))
     except (ValueError, UnicodeError, TypeError):
         return False
 
@@ -455,7 +470,8 @@ class GoRetainedInfrastructure:
         api = self.engine.inspect(plan["new_slot"])
         env = dict(entry.split("=", 1) for entry in config["Env"])
         api_env = dict(entry.split("=", 1) for entry in api["Config"]["Env"])
-        require(same_direct_tls_database(env.get("DATABASE_URL"), api_env.get("DATABASE_URL"))
+        require(same_direct_tls_database(env.get("DATABASE_URL"), api_env.get("DATABASE_URL"),
+                                         left_env=env, right_env=api_env)
                 and env.get("DATABASE_GATEWAY_BIND_HOST") == "10.240.246.4",
                 "Retained gateway database binding changed")
         mounts = obj["Mounts"]
