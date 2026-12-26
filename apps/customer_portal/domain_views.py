@@ -24,7 +24,9 @@ class PortalDomainInput(Strict):
         try:
             return public_subdomain(value)
         except ValueError:
-            raise serializers.ValidationError("Use an eligible customer-owned public subdomain.") from None
+            raise serializers.ValidationError(
+                "Use an eligible customer-owned public subdomain."
+            ) from None
 
 
 def _owner(project, token):
