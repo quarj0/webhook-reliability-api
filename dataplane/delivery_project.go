@@ -75,6 +75,9 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		return
 	}
 
+	if fleet && !(postgresStore{pool}).dispatchPolicyReady(startup) {
+		log.Fatal("commissioned destination dispatch policy schema is unavailable")
+	}
 	if epoch != "" {
 		if err := (postgresStore{pool}).checkDeliveryAuthority(startup, projects, fleet); err != nil {
 			log.Fatal(err)
@@ -92,7 +95,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	}
 
 	extendedRecovery := os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
-	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
+	if extendedRecovery && !fleet && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
 	}
 	client := deliveryReceiverClient(proxy, parallelism)
@@ -106,6 +109,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		commissionedReplay:      goReplay,
 		limitDestination:        os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination:     os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
+		managedDispatchPolicy:   fleet,
 		extendedRecovery:        extendedRecovery,
 		terminalNotices:         true,
 		observeHTTP:             configuredDeliveryHTTPObserver(),

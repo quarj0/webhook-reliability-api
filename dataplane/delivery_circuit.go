@@ -32,39 +32,57 @@ func (s postgresStore) acquireCircuit(ctx context.Context, project string, job d
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	permit, wait, err := acquireCircuitForLease(ctx, tx, project, job, time.Time{})
+	if err != nil || (permit == nil && wait == 0) {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return permit, nil
+}
+
+// The managed dispatch path atomically reserves this probe with pacing and
+// concurrency state in one transaction. The caller owns the live outbox lease.
+func acquireCircuitForLease(ctx context.Context, tx pgx.Tx, project string, job deliveryJob, expires time.Time) (*circuitPermit, time.Duration, error) {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO hookstride_data.destination_circuits(project_id, destination_id)
 		VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, project, job.destination); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	permit := &circuitPermit{project: project, destination: job.destination}
-	var open, cooling, probing bool
+	var open bool
+	var retryUS int64
+	var now time.Time
 	if err := tx.QueryRow(ctx, `
-		SELECT generation, open_until IS NOT NULL,
-		       COALESCE(open_until > clock_timestamp(), false),
-		       COALESCE(probe_until > clock_timestamp(), false)
+		SELECT generation, open_until IS NOT NULL, clock_timestamp(),
+		       COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM
+		           (GREATEST(open_until,probe_until) - clock_timestamp())) * 1000000)), 0)::bigint
 		FROM hookstride_data.destination_circuits
 		WHERE project_id=$1::uuid AND destination_id=$2::uuid FOR UPDATE`,
-		project, job.destination).Scan(&permit.generation, &open, &cooling, &probing); err != nil {
-		return nil, err
+		project, job.destination).Scan(&permit.generation, &open, &now, &retryUS); err != nil {
+		return nil, 0, err
 	}
-	if cooling || probing {
-		return nil, tx.Commit(ctx)
+	if retryUS > 0 {
+		return nil, time.Duration(retryUS) * time.Microsecond, nil
 	}
-	// Validate current ownership after locking the circuit row. The probe
-	// uses the job's lease deadline, not an independent timer.
-	var expires time.Time
-	err = tx.QueryRow(ctx, `
-		SELECT available_at FROM hookstride_data.delivery_outbox
-		WHERE event_id=$1::uuid AND lease_token=$2::uuid
-		  AND scope_project=$3::uuid AND scope_destination=$4::uuid
-		  AND available_at > clock_timestamp()+$5::interval`,
-		job.id, job.lease, project, job.destination, deliveryHTTPTimeout+deliveryDBTimeout+time.Second).Scan(&expires)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
+	if expires.IsZero() {
+		// The legacy caller does not lock the lease as part of a unified
+		// reservation. Check its live ownership only after the circuit lock.
+		err := tx.QueryRow(ctx, `
+			SELECT available_at FROM hookstride_data.delivery_outbox
+			WHERE event_id=$1::uuid AND lease_token=$2::uuid
+			  AND scope_project=$3::uuid AND scope_destination=$4::uuid
+			  AND available_at > clock_timestamp()+$5::interval`,
+			job.id, job.lease, project, job.destination, deliveryHTTPTimeout+deliveryDBTimeout+time.Second).Scan(&expires)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, 0, nil
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+	} else if !expires.After(now.Add(deliveryHTTPTimeout + deliveryDBTimeout + time.Second)) {
+		return nil, 0, nil
 	}
 	if open {
 		permit.probe = job.lease
@@ -73,13 +91,10 @@ func (s postgresStore) acquireCircuit(ctx context.Context, project string, job d
 			SET probe_token=$3::uuid, probe_until=$4::timestamptz
 			WHERE project_id=$1::uuid AND destination_id=$2::uuid`,
 			project, job.destination, job.lease, expires); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	return permit, nil
+	return permit, 0, nil
 }
 
 // Only actual receiver failures count. Configuration, proxy infrastructure,

@@ -15,7 +15,7 @@ from apps.security import saml_scope
 from apps.security.models import WorkspaceSAMLBinding, WorkspaceSAMLConfiguration
 from apps.security.saml_identity import subject_digest
 from apps.security.saml_login import _issue_scoped_token
-from apps.webhooks.models import Event
+from apps.webhooks.models import Endpoint, Event
 from tests.test_saml_workspace_login import _complete, _start_and_sign, configured  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -180,3 +180,25 @@ def test_workspace_mutation_rechecks_contract_after_authentication(
     original_name = workspace.name
     workspace.refresh_from_db()
     assert workspace.is_active and workspace.name == original_name
+
+def test_signed_enterprise_delivery_policy_stays_inside_workspace(configured, tmp_path):  # noqa: F811
+    _, _, project, foreign, *_ = configured
+    for entry in (project, foreign):
+        entry.django_admission_epoch = uuid4()
+        entry.save(update_fields=["django_admission_epoch"])
+    endpoint = Endpoint.objects.create(project=project, name="Own", url="https://example.com")
+    opposite = Endpoint.objects.create(project=foreign, name="Foreign", url="https://example.net")
+    root = f"/control/v2/projects/{project.pk}/destinations/{endpoint.pk}/delivery-policy/"
+    cross = f"/control/v2/projects/{foreign.pk}/destinations/{opposite.pk}/delivery-policy/"
+    client = _signed_client(configured, tmp_path)
+    current = client.get(root, secure=True)
+    assert current.status_code == 200, current.content
+    data = {
+        "version": 1, "concurrency": None,
+        "rate": {"requests": 1, "period_seconds": 1, "burst": 1},
+    }
+    saved = client.put(root, data, format="json", secure=True, HTTP_IF_MATCH=current["ETag"])
+    assert saved.status_code == 202, saved.content
+    assert client.get(cross, secure=True).status_code == 403
+    wrong = client.put(cross, data, format="json", secure=True, HTTP_IF_MATCH=current["ETag"])
+    assert wrong.status_code == 403

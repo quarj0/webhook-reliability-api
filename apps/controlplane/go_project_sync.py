@@ -16,7 +16,7 @@ from apps.controlplane.go_inbound_sync import seal_managed_source_projection, sy
 from apps.controlplane.go_mtls_sync import MTLSConfiguration, mtls_snapshot
 from apps.controlplane.models import ProjectSubscription
 from apps.destinations.capabilities import go_destination_payload_available
-from apps.destinations.models import EndpointMTLSCredential
+from apps.destinations.models import DestinationDispatchPolicy, EndpointMTLSCredential
 from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
@@ -33,6 +33,7 @@ class IntakeConfiguration:
     polling_destinations: tuple[tuple[UUID, str], ...] = ()
     delivery: tuple[tuple[UUID, bytes], ...] = ()
     delivery_replay_policies: dict[UUID, bytes] = field(default_factory=dict)
+    dispatch_policies: tuple = ()
     inbound: tuple[tuple[UUID, bytes], ...] = ()
     inbound_revisions: dict[UUID, datetime] = field(default_factory=dict)
     trusted_reference_ids: frozenset[UUID] = frozenset()
@@ -145,6 +146,22 @@ def read_locked_configuration(
         return IntakeConfiguration(disabled_reason="Polling requires a commissioned fleet.")
     destinations = destinations.filter(transport=Endpoint.Transport.HTTP)
     destination_names = tuple(destinations.values_list("id", "name"))
+    dispatch_policies = ()
+    if fleet and project.django_admission_epoch:
+        from rest_framework.exceptions import ValidationError as APIPolicyError
+
+        from apps.destinations.dispatch_policy import parse_dispatch_policy
+
+        rows = DestinationDispatchPolicy.objects.filter(
+            endpoint__in=destinations,
+        ).order_by("endpoint_id").values_list("endpoint_id", "revision", "desired")
+        try:
+            dispatch_policies = tuple(
+                (destination_id, revision, parse_dispatch_policy(desired))
+                for destination_id, revision, desired in rows
+            )
+        except APIPolicyError:
+            return IntakeConfiguration(disabled_reason="A destination dispatch policy is invalid.")
     if delivery_key is None:
         return IntakeConfiguration(
             limit=limit,
@@ -235,6 +252,7 @@ def read_locked_configuration(
         polling_destinations=polling_destinations,
         delivery=delivery,
         delivery_replay_policies=replay_policies,
+        dispatch_policies=dispatch_policies,
         inbound=inbound,
         inbound_revisions=revisions,
         trusted_reference_ids=frozenset(trusted_reference_ids),

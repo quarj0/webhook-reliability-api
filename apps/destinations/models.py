@@ -119,3 +119,23 @@ class InboundMTLSCredential(models.Model):
                 name="mtls_inbound_certificate_expiry",
             ),
         ]
+
+
+class DestinationDispatchPolicy(models.Model):
+    """Desired Go dispatch policy; a saved row is not an application receipt."""
+
+    endpoint = models.OneToOneField(
+        Endpoint, primary_key=True, on_delete=models.CASCADE, related_name="dispatch_policy",
+    )
+    revision = models.PositiveBigIntegerField()
+    desired = models.JSONField()
+    applied_revision = models.PositiveBigIntegerField(null=True, editable=False)
+    applied_handoff = models.UUIDField(null=True, editable=False)
+    applied_policy = models.JSONField(null=True, editable=False)
+    applied_until = models.DateTimeField(null=True, editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=models.Q(revision__gt=0), name="dispatch_policy_positive_revision",
+        )]

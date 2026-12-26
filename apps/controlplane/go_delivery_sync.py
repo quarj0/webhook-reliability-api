@@ -149,3 +149,90 @@ def sync_destination_delivery(
              AND octet_length(config) > 0""",
         (project_id, [destination_id for destination_id, _ in configs] + list(preserve_required)),
     )
+
+
+def sync_destination_dispatch_policies(cursor, project_id, handoff, policies):
+    # The outer fleet publisher has already serialized and verified this exact
+    # project, current workspace and handoff epoch in its target transaction.
+    for destination_id, revision, policy in policies:
+        concurrency, rate = policy["concurrency"] or {}, policy["rate"] or {}
+        cursor.execute(
+            """INSERT INTO hookstride_data.destination_delivery_policies AS old
+                   (project_id,destination_id,handoff_epoch,revision,mode,max_concurrency,requests,period_seconds,burst)
+               SELECT p.id,d.id,%s,%s,%s,%s,%s,%s,%s
+               FROM hookstride_data.projects p
+               JOIN hookstride_data.destinations d ON d.project_id=p.id
+               WHERE p.id=%s AND p.delivery_authority_handoff_epoch=%s AND p.active
+                 AND d.id=%s AND d.active AND d.transport='http'
+               ON CONFLICT(project_id,destination_id) DO UPDATE SET
+                 handoff_epoch=excluded.handoff_epoch,revision=excluded.revision,mode=excluded.mode,
+                 max_concurrency=excluded.max_concurrency,requests=excluded.requests,
+                 period_seconds=excluded.period_seconds,burst=excluded.burst,applied_at=clock_timestamp()
+               WHERE old.handoff_epoch<>excluded.handoff_epoch OR old.revision<excluded.revision""",
+            (
+                handoff, revision, concurrency.get("mode"), concurrency.get("max"),
+                rate.get("requests"),
+                rate.get("period_seconds"), rate.get("burst"), project_id, handoff, destination_id,
+            ),
+        )
+        if cursor.rowcount == 0:
+            cursor.execute(
+                """SELECT 1 FROM hookstride_data.destination_delivery_policies
+                   WHERE project_id=%s AND destination_id=%s AND handoff_epoch=%s
+                     AND revision=%s
+                     AND (mode,max_concurrency,requests,period_seconds,burst)
+                         IS NOT DISTINCT FROM
+                             (%s::text,%s::integer,%s::integer,%s::integer,%s::integer)""",
+                (
+                    project_id, destination_id, handoff, revision, concurrency.get("mode"),
+                    concurrency.get("max"), rate.get("requests"), rate.get("period_seconds"),
+                    rate.get("burst"),
+                ),
+            )
+            if cursor.fetchone() is None:
+                raise RuntimeError(
+                    "Destination dispatch policy projection lost its scope or revision."
+                )
+
+
+def read_dispatch_projection_receipts(cursor, project_id, handoff, policies):
+    wanted = {destination_id: (revision, desired) for destination_id, revision, desired in policies}
+    if not wanted:
+        return ()
+    cursor.execute(
+        """SELECT q.destination_id,q.revision,LEAST(p.config_expires_at,m.expires_at)
+           FROM hookstride_data.destination_delivery_policies q
+           JOIN hookstride_data.projects p ON p.id=q.project_id
+           JOIN hookstride_data.destination_delivery m USING(project_id,destination_id)
+           WHERE q.project_id=%s AND p.active AND q.handoff_epoch=%s
+             AND p.delivery_authority_handoff_epoch=q.handoff_epoch
+             AND LEAST(p.config_expires_at,m.expires_at)>clock_timestamp()
+             AND q.destination_id=ANY(%s::uuid[])""",
+        (project_id, handoff, list(wanted)),
+    )
+    return tuple(
+        (project_id, destination_id, handoff, revision, wanted[destination_id][1], deadline)
+        for destination_id, revision, deadline in cursor.fetchall()
+        if wanted[destination_id][0] == revision
+    )
+
+
+def record_dispatch_projection_receipts(receipts):
+    from django.db.models import Q
+
+    from apps.destinations.models import DestinationDispatchPolicy
+
+    for project, destination, handoff, revision, desired, deadline in receipts:
+        # A newer source edit can be pending while the previously published
+        # effective policy remains visible. Never replace a newer receipt.
+        DestinationDispatchPolicy.objects.filter(
+            endpoint_id=destination, endpoint__project_id=project, endpoint__is_active=True,
+            endpoint__project__django_admission_epoch=handoff, revision__gte=revision,
+        ).filter(
+            Q(applied_revision__isnull=True) | Q(applied_handoff__isnull=True)
+            | ~Q(applied_handoff=handoff) | Q(applied_revision__lt=revision)
+            | Q(applied_revision=revision, applied_until__lt=deadline)
+        ).update(
+            applied_revision=revision, applied_handoff=handoff, applied_policy=desired,
+            applied_until=deadline,
+        )
