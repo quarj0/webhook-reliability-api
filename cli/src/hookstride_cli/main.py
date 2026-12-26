@@ -333,7 +333,7 @@ def _request(
             ):
                 raise CLIError("Unexpected event acceptance response.")
         return data
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise CLIError("API returned a non-JSON response.") from exc
 
 
@@ -1130,6 +1130,8 @@ def events_send(
                 polled = _request(session, session.route(f"/api/v2/events/{event_id}/"), auth_token=token)
                 if not _valid_event_result(polled, session.api_version) or _uuid(polled["id"]) != event_id:
                     raise CLIError("Unexpected event status response.")
+                if data["status"] not in hold_statuses and polled["status"] in hold_statuses:
+                    raise CLIError("Unexpected credit hold after funded acceptance.")
                 if (
                     data["status"] in hold_statuses and polled["status"] in hold_statuses
                     and _hold_deadline(data.get("credit_hold_expires_at"))

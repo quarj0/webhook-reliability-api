@@ -44,7 +44,7 @@ def server(tmp_path_factory):
             pass
 
         def reply(self, code, data):
-            encoded = json.dumps(data).encode()
+            encoded = data if isinstance(data, bytes) else json.dumps(data).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(encoded)))
@@ -390,4 +390,41 @@ def test_v1_malformed_poll_keeps_last_verified_funded_receipt(server, tmp_path, 
     assert receipt["accepted"] and receipt["poll_failed"] and receipt["id"] == EVENT
     assert receipt["status"] == "pending" and "credit_hold_expires_at" not in receipt
     assert receipt["idempotency_key"] == calls[0]["key"]
+    assert [x["method"] for x in calls] == ["POST", "GET"]
+
+
+def test_deep_malformed_2xx_response_keeps_generated_key(server, tmp_path):
+    _, _, calls, _, mode = server
+    calls.clear()
+    raw = b'{"id":"' + EVENT.encode() + b'","status":"pending","nested":' + b'[' * 100_000 + b'0' + b']' * 100_000 + b'}'
+    try:
+        json.loads(raw)
+    except RecursionError:
+        pass
+    else:
+        pytest.skip("This interpreter decodes the deeply nested response without recursion failure")
+    mode["post_override"] = (201, raw)
+    try:
+        result = run(server, tmp_path, "--project", PROJECT, "--json", "events", "send", DEST, "--wait")
+    finally:
+        mode["post_override"] = None
+    assert result.returncode == 1 and result.stdout == ""
+    assert len(calls) == 1 and calls[0]["method"] == "POST"
+    assert calls[0]["key"] in result.stderr and "Traceback" not in result.stderr
+
+
+def test_v2_funded_event_cannot_be_reclassified_as_held_by_a_poll(server, tmp_path):
+    _, _, calls, _, mode = server
+    calls.clear()
+    mode["post_override"] = (201, {"id": EVENT, "status": "pending"})
+    mode["poll_override"] = {"id": EVENT, "status": "held_for_credits", "credit_hold_expires_at": EXPIRES}
+    try:
+        result = run(server, tmp_path, "--api-version", "v2", "--project", PROJECT, "--json",
+                     "events", "send", DEST, "--wait")
+    finally:
+        mode.update(post_override=None, poll_override=None)
+    assert result.returncode == 1 and "Unexpected credit hold after funded acceptance" in result.stderr
+    receipt = json.loads(result.stdout)
+    assert receipt["accepted"] and receipt["poll_failed"] and receipt["id"] == EVENT
+    assert receipt["status"] == "pending" and receipt["idempotency_key"] == calls[0]["key"]
     assert [x["method"] for x in calls] == ["POST", "GET"]

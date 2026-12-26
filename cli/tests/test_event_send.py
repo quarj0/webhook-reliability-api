@@ -344,3 +344,24 @@ def test_invalid_or_oversized_v2_payload_never_reaches_transport(monkeypatch, tm
     result = runner.invoke(cli.app, ["--api-version", "v2", "--project", PROJECT, "events", "send", DESTINATION,
                                     "--payload-file", str(path)])
     assert result.exit_code != 0
+
+
+def test_json_decoder_recursion_error_keeps_retry_hint(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    original = httpx.Client
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(201, json={"id": EVENT, "status": "pending"})
+
+    def malformed(*_args, **_kwargs):
+        raise RecursionError("fixture decoder limit")
+
+    monkeypatch.setattr(httpx.Response, "json", malformed)
+    monkeypatch.setattr(cli.httpx, "Client",
+                        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    result = runner.invoke(cli.app, ["--project", PROJECT, "--json", "events", "send", DESTINATION])
+    assert result.exit_code != 0 and len(requests) == 1
+    assert requests[0].headers["Idempotency-Key"] in str(result.exception)
+    assert "fixture decoder limit" not in str(result.exception)
