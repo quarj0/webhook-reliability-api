@@ -24,6 +24,13 @@ on:
       - 'pyproject.toml'
       - '.github/workflows/reviewed-billing-alert-composition.yml'
 
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - 'apps/alerts/recovery_tasks.py'
+      - 'tests/test_recovery_alerts.py'
+      - '.github/workflows/reviewed-billing-alert-composition.yml'
+
 permissions:
   contents: read
 

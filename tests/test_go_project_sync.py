@@ -1,5 +1,4 @@
 import base64
-import hashlib
 import json
 import os
 import socket
@@ -1382,8 +1381,9 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     project.django_admission_epoch = uuid4()
     project.save(update_fields=["django_admission_epoch"])
     assert client.post(path, payload, format="json").status_code == 400
-    origin_hash = hashlib.sha256(settings.GO_INBOUND_ORIGIN.encode()).hexdigest()
-    cache.delete("go-native-setup:" + origin_hash)
+    cache.delete(control_api._ingress_probe_cache_key(
+        "go-native-setup", settings.GO_INBOUND_ORIGIN,
+    ))
     headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,standard_webhooks,unknown"
     assert client.get(path).json()["native_setup_providers"] == [
         "checkout", "standard_webhooks", "sumsub",
@@ -1900,3 +1900,50 @@ def test_managed_default_forwarding_seals_over_102_source_connections(
         aad = f"hookstride:go-inbound:v1:{project.pk}:{source.pk}".encode("ascii")
         decoded = json.loads(AESGCM(key).decrypt(body[:12], body[12:], aad))
         assert decoded["routes"] == [{"event_pattern": "*", "destination": str(endpoint.pk)}]
+
+def test_sanitized_production_ingress_requires_private_capability(settings, monkeypatch):
+    settings.GO_DASHBOARD_ORIGIN = "http://hookstride-prod-managed-go-api-abc1234:8088"
+    origin = "https://api.hookstride.com"
+    capability = control_api._managed_ingress_capabilities
+    public_headers = {
+        "X-Hookstride-Managed-Ingress": "1",
+        "X-Hookstride-API-Release": "abc1234",
+        "X-Hookstride-Native-Setup": "checkout,sumsub",
+    }
+    direct_headers = {
+        "X-Hookstride-Data-Plane": "go",
+        "X-Hookstride-Managed-Ingress": "1",
+        "X-Hookstride-Native-Setup": "checkout",
+    }
+    calls = []
+
+    def private(request):
+        calls.append(request)
+        assert request.method == "POST" and not request.content
+        expected = settings.GO_DASHBOARD_ORIGIN + control_api._UNASSIGNED_SOURCE_PATH
+        assert str(request.url) == expected
+        return httpx.Response(404, headers=direct_headers)
+
+    with httpx.Client(transport=httpx.MockTransport(private)) as client:
+        monkeypatch.setattr(control_api, "_ingress_edge", client)
+        response = httpx.Response(404, headers=public_headers)
+        assert capability(response, origin) == {"checkout"}
+        assert len(calls) == 1
+        assert capability(response, "https://foreign.example") is None
+        stale = httpx.Response(404, headers={
+            **public_headers, "X-Hookstride-API-Release": "aaaaaaa",
+        })
+        assert capability(stale, origin) is None
+        duplicate = httpx.Response(404, headers=[
+            *public_headers.items(), ("X-Hookstride-API-Release", "abc1234"),
+        ])
+        assert capability(duplicate, origin) is None
+        assert len(calls) == 1
+        direct_headers["X-Hookstride-Data-Plane"] = "django"
+        assert capability(response, origin) is None
+        assert len(calls) == 2
+        cache_key = control_api._ingress_probe_cache_key("go-native-setup", origin)
+        settings.GO_DASHBOARD_ORIGIN = "http://hookstride-prod-managed-go-api-bbb4444:8088"
+        assert control_api._ingress_probe_cache_key("go-native-setup", origin) != cache_key
+        assert capability(response, origin) is None
+        assert len(calls) == 2
