@@ -37,7 +37,7 @@ from . import go_diagnostics
 from .desk import StaffOpsView, choice, page
 from .fleet_queue import fleet_queue_page
 from .go_allowance import workspace_go_allowance
-from .models import OpsGoWorkspaceHoldRequest
+from .models import OpsGoDestinationHoldRequest, OpsGoWorkspaceHoldRequest
 from .queue_inventory import queue_inventory
 from .redesign_billing import flagged_refunds, review_projection, with_latest_review
 
@@ -97,15 +97,30 @@ class OpsWorkspacesView(StaffOpsView):
                 .only("id", "name", "account_id")
                 .order_by("pk")[:31]
             )
+            destination_changes = OpsGoDestinationHoldRequest.objects.filter(
+                destination_id=OuterRef("pk"),
+            )
             destinations = list(
                 Endpoint.objects.filter(
                     project__account=account,
                     project__environment=Project.Environment.PRODUCTION,
                 )
-                .annotate(ops_hold_version=Subquery(
-                    DjangoDeliveryHold.objects.filter(endpoint_id=OuterRef("pk")).values("pk")[:1],
-                ))
-                .only("id", "name", "transport", "is_active")
+                .annotate(
+                    ops_hold_version=Subquery(
+                        DjangoDeliveryHold.objects.filter(endpoint_id=OuterRef("pk"))
+                        .values("pk")[:1],
+                    ),
+                    latest_go_hold_id=Subquery(
+                        destination_changes.filter(fence_confirmed_at__isnull=False)
+                        .order_by("-fence_version").values("pk")[:1],
+                    ),
+                    go_hold_pending=Exists(
+                        destination_changes.filter(fence_confirmed_at__isnull=True),
+                    ),
+                )
+                .select_related("project")
+                .only("id", "name", "transport", "is_active", "project_id",
+                      "project__is_active", "project__django_admission_epoch")
                 .order_by("pk")[:31]
             )
             owners = (
@@ -169,22 +184,56 @@ class OpsWorkspacesView(StaffOpsView):
                     "projects": [redact_stored_text(project.name) for project in projects[:30]],
                     "projects_truncated": len(projects) > 30,
                     "destinations_truncated": len(destinations) > 30,
-                    "destinations": [
-                        {
-                            "id": str(endpoint.pk),
-                            "label": redact_stored_text(endpoint.name),
-                            "transport": endpoint.transport,
-                            "status": (
-                                "active" if endpoint.is_active and endpoint.ops_hold_version is None
-                                else "paused"
-                            ),
-                            "opsHoldVersion": endpoint.ops_hold_version,
-                        }
-                        for endpoint in destinations[:30]
-                    ],
+                    "destinations": _destination_hold_projection(account, destinations[:30]),
                 }
             )
         return Response({"workspaces": result, "next_page": next_page})
+
+
+def _destination_hold_projection(workspace, destinations):
+    # Only the last confirmed operation identifies the Go fence. A pending
+    # request is not a pause or release, and it blocks a new resume request.
+    latest = OpsGoDestinationHoldRequest.objects.in_bulk([
+        endpoint.latest_go_hold_id for endpoint in destinations if endpoint.latest_go_hold_id
+    ])
+    allocation = None
+    if any(endpoint.project.django_admission_epoch for endpoint in destinations):
+        now = timezone.now().astimezone(UTC)
+        allocation = WorkspaceGoAllocation.objects.filter(
+            workspace=workspace, month=now.date().replace(day=1), consumed__isnull=True,
+            refund_seal_requested_at__isnull=True, target_id__isnull=False, expires_at__gt=now,
+        ).first()
+    rows = []
+    for endpoint in destinations:
+        held = endpoint.ops_hold_version is not None
+        version = endpoint.ops_hold_version
+        if endpoint.project.django_admission_epoch:
+            operation = latest.get(endpoint.latest_go_hold_id)
+            # Never expose a Django version for a Go-authoritative project.
+            version = None
+            held = (
+                operation is not None and operation.workspace_id == workspace.pk
+                and operation.project_id == endpoint.project_id
+                and operation.action == OpsGoDestinationHoldRequest.Action.PAUSE
+            )
+            if (
+                held and not endpoint.go_hold_pending and workspace.is_active
+                and endpoint.project.is_active and endpoint.transport == Endpoint.Transport.HTTP
+                and allocation is not None and str(endpoint.project_id) in allocation.project_ids
+                and operation.allocation_id == allocation.pk
+                and operation.allocation_epoch == allocation.epoch
+                and operation.target_id == allocation.target_id
+                and operation.handoff_epoch == endpoint.project.django_admission_epoch
+            ):
+                version = operation.fence_version
+        rows.append({
+            "id": str(endpoint.pk),
+            "label": redact_stored_text(endpoint.name),
+            "transport": endpoint.transport,
+            "status": "active" if endpoint.is_active and not held else "paused",
+            "opsHoldVersion": version,
+        })
+    return rows
 
 
 def _workspace_metering(accounts):
