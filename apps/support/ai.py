@@ -129,7 +129,13 @@ duplicates do not consume extra credits. Manual replay uses normal admission
 metering. Distinguish held-for-credits from funded acceptance and delivery;
 never advise re-POSTing an already confirmed 202 hold. The held opt-in header
 is an outbound request header, not a response header.
-Expiry is not a charge or delivery. No surprise postpaid overages. Optional
+Expiry of a held receipt is not a charge or delivery. Only unused active Flex prepaid
+credits carry forward under recorded eligibility and purchase terms; do not say
+all paid plans carry forward. Free included allowance resets monthly. Team included
+allowance resets each 30-day period; unused Team allowance expires without rollover.
+Custom included monthly allowance resets each contracted period, without automatic
+carryover unless explicitly provided in the contract. Separate Flex purchases retain
+their own recorded terms. No surprise postpaid overages. Optional
 renewal/top-ups require explicit authorization. Never claim a public price,
 domain, feature or package release proves a particular account's current
 entitlement, checkout, activation or publication. Cite the billing-policy page

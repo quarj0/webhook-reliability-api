@@ -126,14 +126,16 @@ def _schedule():
     packs = ", ".join(f"{units:,}/{_currency(cents)}" for units, cents in FLEX.items())
     parts = [
         f"- **Free:** $0/month, {free['included_units']:,} credits; "
-        f"{free['retention_days']}-day retention.",
+        f"{free['retention_days']}-day retention. Unused allowance does not carry over.",
         f"- **Flex:** prepaid packs {packs}; {flex['retention_days']}-day retention. "
-        "Unused active credits carry forward.",
+        "Only eligible unused active prepaid credits carry forward.",
         f"- **Team:** {_currency(team['base_cents'])}/30 days includes "
-        f"{team['included_units']:,} credits and {team['retention_days']}-day retention.",
+        f"{team['included_units']:,} credits and {team['retention_days']}-day retention. "
+        "Unused period allowance expires; no rollover.",
         f"- **Custom:** from {_currency(custom['base_cents'])}/month includes "
         f"{custom['included_units']:,} credits. Configure projects, retention and "
-        "shared delivery capacity.",
+        "shared delivery capacity. Included monthly allowance resets each contracted "
+        "period; no automatic carryover unless explicitly contracted.",
     ]
     for plan in ("team", "custom"):
         bands = _CATALOG[f"{plan}_bands"]
@@ -193,12 +195,102 @@ def _plan_names(value):
     return {"custom" if item == "enterprise" else item for item in _PLAN.findall(value)}
 
 
+_CREDIT_LIFECYCLE = re.compile(
+    r"\b(?:roll(?:s|ed|ing)?[ -]*over|rollover|carry|carries|carried|carrying|"
+    r"expir(?:e[sd]?|ing|y|ation)|reset(?:s|ting)?|renew(?:s|ed|ing|al)?|"
+    r"lose|lost|forfeit|next (?:(?:billing|paid|calendar) )?(?:month|period|cycle))\b"
+)
+_CREDIT_CONTEXT = re.compile(
+    r"\b(?:credits?|allowance[s]?|quota[s]?|prepaid|packs?|paid plans?|"
+    r"billing|subscriptions?|paid period|balance[s]?)\b"
+)
+_NON_CREDIT_EXPIRY = re.compile(
+    r"\b(?:api keys?|tokens?|sessions?|signing secrets?|certificates?|"
+    r"retention|receipts?|held_for_credits|credit hold)\b"
+)
+_CREDIT_TERMS = (
+    "**Only unused, active Flex prepaid credits carry forward** under their recorded "
+    "purchase terms. This is not a general paid-plan benefit.\n"
+    "- **Free:** the included allowance resets each calendar month; unused credits "
+    "do not carry over.\n"
+    "- **Flex:** eligible unused prepaid credits remain available while active; "
+    "buy packs as needed, with no automatic renewal.\n"
+    "- **Team:** the included allowance resets each 30-day paid period. "
+    "Unused Team allowance expires at the end of that paid period; it does not roll over. "
+    "Optional renewal does not roll unused allowance into the next period.\n"
+    "- **Custom:** the included monthly allowance resets each contracted period. "
+    "There is no automatic carryover unless explicitly provided in the contract.\n\n"
+    "Separately purchased Flex credits retain their own recorded eligibility and "
+    "purchase terms, even alongside a Team or Custom plan where applicable. "
+    "Renewals require owner authorization and do not change recorded terms. "
+    "Event retention is separate. Existing purchases keep their recorded terms. "
+    "This is policy guidance, not a checkout or charge. Review your authenticated "
+    "workspace billing for your actual balance and renewal terms. "
+    "[Billing and Refund Policy](https://hookstride.com/billing-policy)."
+)
+
+
+def _credit_terms_question(text):
+    # Recognize plan/credit lifecycle questions without treating a token, event
+    # receipt, or 24-hour hold expiry as the billing-period reset.
+    lifecycle = _CREDIT_LIFECYCLE.search(text) or re.search(
+        r"\b(?:what happens to|what becomes of|where do)\b.{0,60}\b"
+        r"(?:unused|leftover)\b", text,
+    )
+    if not lifecycle or _NON_CREDIT_EXPIRY.search(text) or re.search(
+        r"\b(?:refunds?|chargebacks?|disputes?|payment references?|"
+        r"held_for_credits|expired_for_credits|credit_hold_expires_at|credit hold)\b", text,
+    ):
+        return False
+    # Explain lifecycle policy, never take over authenticated balance queries or
+    # imperative purchase/renewal/cancellation requests from their guarded flows.
+    if re.search(
+        r"\b(?:cancel|deactivate|upgrade|downgrade|subscribe|verify payment|"
+        r"stop renewal|change renewal)\b|"
+        r"^(?:(?:please|can you|could you|would you)\s+)?"
+        r"(?:renew|buy|purchase|add credits)\b", text,
+    ):
+        return False
+    if _CREDIT_CONTEXT.search(text):
+        return True
+    return bool((_PLAN.search(text) or re.search(r"\bplans?\b", text))
+                and not re.search(r"\b(?:events?|deliveries)\b", text))
+
+
+def _credit_terms_followup(text):
+    # Only a bounded active pricing/credit context can disambiguate pronouns.
+    return bool(re.fullmatch(
+        r"(?:and |but )?(?:does|do|will|can) (?:it|they|these|those|"
+        r"credits|the credits|unused credits) (?:expire|reset|renew|roll[ -]?over|"
+        r"carry (?:over|forward)|last (?:into|until) next (?:month|period))"
+        r"(?: automatically)?[?.! ]*", text,
+    ))
+
+
+def is_credit_terms_balance_query(question, answer):
+    """Allow only a genuine current-balance read alongside deterministic lifecycle policy."""
+    text = question.casefold().strip()
+    return bool(
+        answer and _CREDIT_TERMS in answer
+        and re.search(r"\b(?:credits?|allowance|quota|balance)\b", text)
+        and re.search(
+            r"\b(?:my|our|this workspace|selected workspace|do i have|do we have|"
+            r"current (?:credit )?(?:balance|allowance|credits?)|"
+            r"remaining (?:credits?|balance|allowance))\b", text,
+        )
+        and re.search(r"\b(?:how many|how much|show|check|read|current)\b", text)
+        and not re.search(r"\b(?:buy|purchase|cancel|upgrade|downgrade|subscribe|refund)\b", text)
+    )
+
+
 def _pricing_question(text):
     # Price comparisons must take precedence over generic usage-policy answers,
     # but refund, metering, exhausted-credit and charge disputes are separate.
     personal = re.search(
         r"\b(?:my (?:current )?(?:bill|plan|payment|subscription|balance)|"
-        r"actual charge|already charged)\b", text,
+        r"actual charge|already charged|(?:do i|do we) have|"
+        r"(?:my|our) (?:unused |remaining |current )?credits?)\b|"
+        r"\b(?:how many|show|check|read)\b.{0,100}\b(?:remain(?:ing|s)?|left)\b", text,
     )
     plan_terms = _PLAN.search(text) and re.search(
         r"\b(?:how many|what|included)\b.{0,45}\b(?:credits?|allowance|plans?)\b", text,
@@ -209,11 +301,14 @@ def _pricing_question(text):
 
 
 def _pricing_context(questions):
-    active, quantity, plans = False, None, set()
+    active, quantity, plans, terms = False, None, set(), False
     for question in questions[-4:]:
         text = question.casefold().strip()
-        if _pricing_question(text):
-            active = True
+        if _credit_terms_question(text) or (active and _credit_terms_followup(text)):
+            active, terms = True, True
+            plans = _plan_names(text) or plans
+        elif _pricing_question(text):
+            active, terms = True, False
             quantity = _quantity(text)
             plans = _plan_names(text)
         elif active and _SHORT_PLAN.fullmatch(text):
@@ -230,18 +325,24 @@ def _pricing_context(questions):
         else:
             # Unrelated, negated or ambiguous requests clear pricing context;
             # this context never authorizes a ticket or a payment.
-            active, quantity, plans = False, None, set()
-    return active, quantity, plans
+            active, quantity, plans, terms = False, None, set(), False
+    return active, quantity, plans, terms
 
 
 def release_price_answer(question, previous_user_question="", *, prior_questions=None):
     text = question.casefold().strip()
     prior = previous_user_question.casefold().strip()
-    prior_active, prior_quantity, prior_plans = _pricing_context(
+    prior_active, prior_quantity, prior_plans, prior_terms = _pricing_context(
         [prior] if prior_questions is None else prior_questions,
     )
     plans = _plan_names(text)
     quantity = _quantity(text)
+    terms_requested = (_credit_terms_question(text) or
+                       (prior_active and _credit_terms_followup(text)) or
+                       (prior_active and prior_terms and _SHORT_PLAN.fullmatch(text)))
+    if terms_requested and not (_PRICE.search(text) and _pricing_question(text)):
+        return _CREDIT_TERMS
+    terms_note = "\n\n" + _CREDIT_TERMS if terms_requested else ""
     if _pricing_question(text):
         if not quantity and re.search(r"\b(?:ghs|cedis|eur|euros)\b", text):
             quantity = prior_quantity if prior_active else None
@@ -249,15 +350,6 @@ def release_price_answer(question, previous_user_question="", *, prior_questions
                 plans = prior_plans
     elif prior_active and _SHORT_PLAN.fullmatch(text):
         quantity = prior_quantity
-    elif prior_active and re.fullmatch(
-        r"(?:and |but )?(?:does|do|will) (?:it|they|credits|the credits) expire[?.! ]*", text,
-    ):
-        return (
-            "Flex credits are prepaid; unused active credits carry forward under their "
-            "recorded purchase terms. Free resets monthly. Team and Custom are paid "
-            "period allowances; event retention is separate from credit expiry."
-            + _CHECKOUT
-        )
     elif prior_active and re.fullmatch(
         r"(?:and |what about |how about |for )(?:a|one) million[?.! ]*", text,
     ):
@@ -274,7 +366,7 @@ def release_price_answer(question, previous_user_question="", *, prior_questions
         # Avoid guessing a quantity from a malformed/compound numeric request.
         if _CREDIT_VOLUME.search(text):
             return "Which single credit quantity would you like me to estimate?" + _CHECKOUT
-        return _schedule() + _exhaustion_note(text) + _CHECKOUT
+        return _schedule() + _exhaustion_note(text) + terms_note + _CHECKOUT
     units, is_events = quantity
     if is_events:
         return (
@@ -329,7 +421,7 @@ def release_price_answer(question, previous_user_question="", *, prior_questions
         else:
             period = "per 30-day period" if plan == "team" else "per month, base configuration"
         lines.append(f"- **{label}:** {value} {period}.")
-    return "\n".join(lines) + _exhaustion_note(text) + _CHECKOUT
+    return "\n".join(lines) + _exhaustion_note(text) + terms_note + _CHECKOUT
 
 
 def pricing_request_summary(question):

@@ -123,6 +123,16 @@ Some accounts require an additional authenticator verification step. For lost
 MFA access or account-recovery problems, create a support ticket; the support
 assistant cannot bypass verification or disable account protections.
 
+## Is Hookstride right for my application?
+Hookstride is useful when an application needs dependable signed webhook delivery,
+retry and recovery, routing across destinations, and delivery history without
+building and operating all of those systems independently. Accepted events can be
+retried according to delivery policy; successful receiver processing is not guaranteed.
+A single simple low-risk integration or an existing mature queue, signing, monitoring
+and recovery platform may not need Hookstride. Explain the tradeoff and ask whether
+the user sends application events, receives provider notifications, or is improving
+an existing system; do not pressure users to adopt or promise guaranteed outcomes.
+
 ## Projects and account data
 Select the correct workspace and project when reviewing events or usage.
 Account-specific assistance is available only to signed-in members with
@@ -136,9 +146,13 @@ credentials, request bodies, private logs, or customer records.
 The pricing page explains Free, Flex, Team and Custom. Use the authenticated
 workspace billing view for the owner’s effective entitlement, purchased terms,
 payment status, balances and checkout amount. Existing purchases keep their
-recorded metering terms. Free has a monthly allowance; Flex uses prepaid packs
-and unused active credits carry forward; Team and Custom use paid access
-periods. There are no surprise postpaid overages. Optional renewal or top-ups,
+recorded metering terms. Free included allowance resets each calendar month; unused
+Free allowance does not carry over. Only unused active Flex prepaid credits carry
+forward under recorded eligibility and purchase terms. Team included allowance
+resets each 30-day paid period; unused Team allowance expires and does not roll
+over. Custom included monthly allowance resets each contracted period without
+automatic carryover unless explicitly provided in the contract. Separately purchased
+Flex credits retain their own recorded terms even alongside an eligible paid plan. There are no surprise postpaid overages. Optional renewal or top-ups,
 where offered, require the workspace owner's express authorization; do not
 promise automatic replenishment. Already-funded events continue delivery and
 eligible credit-held events follow the rules in the Billing and Refund Policy.
@@ -221,8 +235,11 @@ accepted destination; a distinct verified inbound notification meters once
 regardless of its matching destinations. Existing purchases retain their
 recorded event-based terms. Workspace production balances are shared across
 eligible projects; a project’s accepted-event count is not its own independent
-credit balance. Free resets monthly; Team and Custom use their recorded paid
-period; Flex eligible credits carry forward. Testing uses separate accounting;
+credit balance. Free included allowance resets monthly. Only unused active Flex
+prepaid credits carry forward under their recorded terms. Unused Team included
+allowance expires each 30-day paid period; Custom included monthly allowance resets
+at the contracted period without automatic carryover unless explicitly contracted.
+Testing uses separate accounting;
 do not infer its balance from Production.
 
 ## Troubleshooting and human assistance
@@ -239,17 +256,20 @@ without a reviewed opt-in.
 
 ## Command-line interface (CLI)
 Hookstride provides the official command-line tool, hookstride-cli. Install
-with `uv tool install hookstride-cli` or `pipx install hookstride-cli`
-(Python 3.11 or newer). Check the installed version with
+with `uv tool install hookstride-cli==1.0.0` or `pipx install hookstride-cli==1.0.0`
+(Python 3.11 or newer). PyPI currently publishes 1.0.0, targeting API v1.
+CLI 2.0.0 is a source candidate, not a PyPI release. Refer to the official
+CLI guide for actual published releases and compatibility. Check the installed version with
 `hookstride --version`, upgrade with `uv tool upgrade hookstride-cli` and
-inspect `hookstride --help`. The current v2 API documentation is at
+inspect `hookstride --help`. The CLI documentation is at
 https://hookstride.com/docs#cli-console; match the installed CLI version against that
 guide. Do not invent the version of a published release or promise that an
 unpublished version can be installed from a registry.
 
 For a production account, use `hookstride --env production console` or
-`hookstride --env production projects list`. Use `--env dev` only with
-credentials issued for development. CLI workflows include listing projects and
+`hookstride --env production projects list`. The installed CLI 1.0.0 cannot
+use the v2-only development API. Use an environment-compatible client and
+matching credentials; `--env dev` changes the origin, not the API version. CLI workflows include listing projects and
 destinations, key metadata, delivery history, metrics, incoming routing, usage
 and billing. Use installed help for commands supported by your version. Never
 request authentication credentials through chat.
@@ -349,11 +369,13 @@ error type. A 409 means the same key conflicts with a prior submission.
 Install the official CLI using its documented version and installation command
 at https://hookstride.com/docs#cli-console. Use the hidden terminal prompt with a
 Control API token for account management. A real `events send DESTINATION_UUID
---wait` uses a separate project delivery API key. The installed v2 CLI supports
-`--idempotency-key` for idempotent submissions; check your installed command
-help. `--wait` polls an event ID; a poll timeout is not a failed submission
+--wait` uses a separate project delivery API key. The published CLI 1.0.0 accepts JSON object files up to 64 KiB and does not
+support `--idempotency-key`. A verified v2 source candidate supports that
+option and 256 KiB payload files; check installed command help. Do not tell
+customers to install an unpublished version from PyPI. `--wait` polls an event ID; a poll timeout is not a failed submission
 or cancellation. Check the returned event ID before retrying an uncertain
-send; reuse the original stable key and payload to avoid duplicate admission.
+send. In a v2-capable client, reuse the original stable key and payload. In
+1.0.0, reconcile the event history before deciding whether to send again.
 Use disposable receivers you control and avoid real customer payloads in
 tests. The event detail and status filters provide delivery diagnostics.
 Do not paste credentials, recovery codes or private payloads in Support.

@@ -24,6 +24,7 @@ from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, sse, status_for_project
 from apps.support.assisted_actions import diagnostic_hint
 from apps.support.conversation_assistance import verified_identifier_reply, verified_reply
+from apps.support.intents import canned_answer
 from apps.support.knowledge import retrieve
 from apps.support.mail import support_mail_payload
 from apps.support.models import (
@@ -924,7 +925,10 @@ class SupportAPITests(TestCase):
                 )
                 self.assertEqual(response.status_code, 200)
                 body = b"".join(response.streaming_content).decode()
-                self.assertIn("uv tool install hookstride-cli", body)
+                self.assertIn("uv tool install hookstride-cli==1.0.0", body)
+                self.assertIn("not a PyPI release", body)
+                self.assertIn("does not accept", body)
+                self.assertNotIn("hookstride-cli>=2.0.0", body)
                 self.assertIn("hookstride --env production console", body)
                 self.assertIn("--env production", body)
                 self.assertIn("Control API token", body)
@@ -934,6 +938,13 @@ class SupportAPITests(TestCase):
             for item in retrieve("How can I use the Hookstride CLI?")
         ))
         model.assert_not_called()
+
+    def test_cli_development_forwarding_does_not_assume_published_v2_client(self):
+        guidance = canned_answer("How do I test webhooks locally?")
+        self.assertIn("1.0.0 cannot use the v2-only development API", guidance)
+        self.assertIn("do not install an unpublished version from PyPI", guidance)
+        self.assertIn("uv run --locked --project cli hookstride --env dev listen", guidance)
+        self.assertNotIn("hookstride-cli>=2.0.0", guidance)
 
     @patch("apps.support.api.stream_answer")
     def test_cli_command_line_and_terminal_questions_are_safe(self, model):
@@ -951,7 +962,10 @@ class SupportAPITests(TestCase):
                 )
                 self.assertEqual(response.status_code, 200)
                 body = b"".join(response.streaming_content).decode()
-                self.assertIn("uv tool install hookstride-cli", body)
+                self.assertIn("uv tool install hookstride-cli==1.0.0", body)
+                self.assertIn("not a PyPI release", body)
+                self.assertIn("does not accept", body)
+                self.assertNotIn("hookstride-cli>=2.0.0", body)
                 self.assertIn("hookstride --env production console", body)
                 self.assertIn("Control API token", body)
                 self.assertNotIn("unverified", body.lower())

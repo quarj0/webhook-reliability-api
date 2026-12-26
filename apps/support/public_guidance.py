@@ -9,7 +9,12 @@ import re
 
 from .diagnostics import is_diagnostics_question, requested_event_id
 from .intents import held_receipt_answer
-from .knowledge import documented_faq_reply, product_overview_reply, product_sdk_reply
+from .knowledge import (
+    documented_faq_reply,
+    product_fit_reply,
+    product_overview_reply,
+    product_sdk_reply,
+)
 
 _DOC = "https://hookstride.com"
 _MUTATION = (
@@ -405,10 +410,19 @@ def resolve_public_guide(question, prior_user_questions=(), *, allow_ambiguous=F
         r"(?:check|inspect|debug|review|diagnose|investigate)\b", text,
     ):
         return None  # Scoped diagnostic authority belongs to the existing read path.
+    prior = prior_user_questions[-1] if prior_user_questions else ""
+    fit_anchor = ""
+    for earlier in prior_user_questions[-4:]:
+        if product_overview_reply(earlier) or product_fit_reply(earlier):
+            fit_anchor = earlier
+        elif not fit_anchor or not product_fit_reply(earlier, fit_anchor):
+            fit_anchor = ""
+    fit = product_fit_reply(question, fit_anchor)
+    if fit:
+        return fit
     overview = product_overview_reply(question)
     if overview:
         return overview
-    prior = prior_user_questions[-1] if prior_user_questions else ""
     sdk = product_sdk_reply(question, _recent_sdk_anchor(prior_user_questions))
     if sdk:
         return sdk

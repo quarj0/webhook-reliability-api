@@ -58,6 +58,8 @@ def test_snapshot_parity_when_canonical_billing_candidate_is_composed():
     ("What are the prices of all your plans, and what happens if I use more than included?",
      "", ["$35.00", "202 hold", "429/503"]),
     ("What about Team?", SECOND, ["$57.50"]),
+    ("What is the price of Team and do unused credits roll over?", "",
+     ["$35.00", "Unused Team allowance expires", "no automatic carryover"]),
     ("Does it expire?", "What about Flex pricing?", ["carry forward", "paid period"]),
     ("Quote custom 3 million credits, 15 projects, 120-day retention, 100 deliveries/s",
      "", ["$212.50"]),
@@ -79,6 +81,60 @@ def test_deterministic_price_and_context(question, prior, expected):
 ])
 def test_flex_covering_pack_estimate_matches_public_calculator(credits, amount):
     assert flex_estimate_cents(credits) == amount
+
+
+@pytest.mark.parametrize("question", [
+    "Do paid plans (Team, Custom, Flex) carry forward any unused credits according to their terms?",
+    "Do all paid plans roll over unused credits?",
+    "What happens to leftover Team credits at renewal?",
+    "Do Custom credits expire at the end of my contract period?",
+    "Can I carry my Free allowance into next month?",
+    "Do Flex credits expire or roll over?",
+    "If I have Team and separately purchased Flex packs, which carry over?",
+    "Does Team renew automatically and keep the balance?",
+    "Will unused credits move to my next billing cycle?",
+])
+def test_credit_lifecycle_is_explicit_not_generic_paid_carryover(question):
+    answer = release_price_answer(question)
+    assert answer and is_safe_answer(answer)
+    for phrase in (
+        "Only unused, active Flex prepaid credits carry forward",
+        "Free:** the included allowance resets each calendar month",
+        "Unused Team allowance expires at the end of that paid period; it does not roll over",
+        "Custom:** the included monthly allowance resets each contracted period",
+        "no automatic carryover unless explicitly provided in the contract",
+        "Separately purchased Flex credits retain their own recorded eligibility",
+        "not a checkout or charge",
+    ):
+        assert phrase in answer
+
+
+def test_credit_terms_followups_and_reset():
+    prior = ["What are your plans?", "Do unused credits roll over?", "What about Team?"]
+    answer = release_price_answer("How about Custom?", prior_questions=prior)
+    assert "no automatic carryover unless explicitly provided in the contract" in answer
+    assert "Only unused, active Flex" in release_price_answer(
+        "Do they carry forward?", prior_questions=["What is Flex pricing?"],
+    )
+    assert release_price_answer(
+        "Does it expire?", prior_questions=prior + ["How do I verify HMAC?"],
+    ) is None
+
+
+@pytest.mark.parametrize("question", [
+    "Does my Team API key expire?",
+    "When does a held_for_credits receipt expire?",
+    "Can I refund my unused Flex credits?",
+    "How many remaining credits do I have?",
+    "How many unused Team credits do I have?",
+    "Show me unused credits in my workspace",
+    "How many unused Flex credits remain in my workspace?",
+    "Cancel renewal on my Team subscription",
+    "My credits are low; when does my Team API key expire?",
+    "What is the Team event retention expiry?",
+])
+def test_credit_terms_does_not_hijack_other_support_topics(question):
+    assert release_price_answer(question) is None
 
 
 def test_three_turn_pricing_context_and_unrelated_reset():
@@ -206,6 +262,121 @@ class EnterpriseSupportConversationTests(TestCase):
         response, _, _ = self.ask("What happens now?", conv, self.auth)
         self.assertEqual(response.status_code, 409)
         model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_actual_rollover_and_renewal_questions_are_public_read_only(self, model):
+        conv = None
+        for q in (
+            "Paid plans (Team, Custom, Flex) carry forward any unused credits "
+            "according to the plan's terms?",
+            "What about Team?",
+            "And Custom?",
+            "Does it expire?",
+            "Which credits carry forward if I have separate Flex packs with Team?",
+        ):
+            response, frames, answer = self.ask(q, conv, self.auth)
+            self.assertEqual(response.status_code, 200)
+            conv = frames["start"]["conversation"]
+            self.assertIn("Only unused, active Flex prepaid credits carry forward", answer)
+            self.assertIn("does not roll over", answer)
+            self.assertIn("unless explicitly provided in the contract", answer)
+            self.assertIn({"title": "Billing and Refund Policy", "url": "/billing-policy"},
+                          frames["start"]["references"])
+            self.assertNotIn("action", frames)
+        self.assertFalse(SupportTicket.objects.exists())
+        self.assertFalse(SupportEmailOutbox.objects.exists())
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_product_fit_natural_questions_help_without_sales_pressure(self, model):
+        conv = None
+        for q in (
+            "Do I really need hookstride?",
+            "Why use it vs building myself?",
+            "Is it overkill?",
+            "When should I use Hookstride?",
+            "What problem does Hookstride solve?",
+        ):
+            response, frames, answer = self.ask(q, conv)
+            self.assertEqual(response.status_code, 200)
+            conv = frames["start"]["conversation"]
+            self.assertIn("Not necessarily", answer, q)
+            self.assertIn("When you may not need it", answer)
+            self.assertIn("not a guarantee", answer)
+            self.assertIn("Are you sending", answer)
+            self.assertIn({"title": "How Hookstride works", "url": "/how-it-works"},
+                          frames["start"]["references"])
+            self.assertNotIn("action", frames)
+        model.assert_not_called()
+        self.assertFalse(SupportTicket.objects.exists())
+
+    @patch("apps.support.api.stream_answer", side_effect=httpx.ReadTimeout("fixture"))
+    def test_rollover_does_not_intercept_current_balance_or_billing_actions(self, model):
+        from apps.controlplane.models import AccountMembership, UserMFA
+        from apps.webhooks.models import Account, Project
+
+        user = get_user_model().objects.get(username="enterprise@example.invalid")
+        UserMFA.objects.create(
+            user=user, encrypted_secret="synthetic-only", confirmed_at=timezone.now(),
+        )
+        _, owner_token = ControlToken.issue(
+            user=user, name="Verified owner fixture",
+            expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=True,
+        )
+        auth = {"HTTP_AUTHORIZATION": "Bearer " + owner_token}
+        account = Account.objects.create(name="Credit scope QA", slug="credit-scope-qa")
+        project = Project.objects.create(account=account, name="Scoped", slug="scoped")
+        AccountMembership.objects.create(user=user, account=account,
+                                         role=AccountMembership.Role.OWNER)
+        response, frames, answer = self.ask(
+            "How many unused Flex credits remain in my workspace?", auth=auth,
+            project_id=str(project.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("effective allowance", answer.lower())
+        self.assertNotIn("Only unused, active Flex", answer)
+        self.assertEqual(frames.get("action"), {"kind": "project_actions"})
+        response, frames, answer = self.ask(
+            "How many unused Team credits do I have left, and do they expire at renewal?",
+            auth=auth, project_id=str(project.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("effective allowance", answer.lower())
+        self.assertIn("Unused Team allowance expires", answer)
+        self.assertEqual(frames.get("action"), {"kind": "project_actions"})
+        response, frames, answer = self.ask(
+            "Show current credit balance and when it expires", auth=auth,
+            project_id=str(project.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("effective allowance", answer.lower())
+        self.assertIn("Unused Team allowance expires", answer)
+        self.assertEqual(frames.get("action"), {"kind": "project_actions"})
+        response, frames, answer = self.ask(
+            "Check remaining credits and their renewal date",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("I cannot verify your current workspace balance", answer)
+        self.assertIn("Unused Team allowance expires", answer)
+        self.assertNotIn("action", frames)
+        response, frames, answer = self.ask(
+            "Cancel renewal on my Team subscription", auth=auth,
+            project_id=str(project.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Billing is read-only", answer)
+        self.assertNotIn("action", frames)
+        model.assert_not_called()
+
+        response, frames, answer = self.ask(
+            "My credits are low; when does my Team API key expire?", auth=auth,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Only unused, active Flex", answer)
+        self.assertNotIn("action", frames)
+        self.assertFalse(SupportTicket.objects.exists())
+        self.assertFalse(SupportEmailOutbox.objects.exists())
 
     @patch("apps.support.api.stream_answer")
     def test_guest_and_ambiguous_confirmation_never_queue_or_authorize_payment(self, model):

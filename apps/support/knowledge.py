@@ -126,6 +126,60 @@ def product_overview_reply(question):
     return sources[0]["excerpt"], sources
 
 
+_PRODUCT_FIT = re.compile(
+    r"\b(?:do (?:i|we) (?:really )?need|why (?:should (?:i|we) )?use|"
+    r"when (?:should|would) (?:i|we) use|(?:is|would) (?:it|hookstride) (?:be )?overkill|"
+    r"what problem(?:s)? does (?:it|hookstride) solve|"
+    r"worth (?:using|it)|build(?:ing)? (?:it|this|webhooks?) (?:myself|ourselves|in.house))\b",
+    re.I,
+)
+
+
+def product_fit_reply(question, previous_question=""):
+    """Helpful, honest adoption guidance rather than a sales pitch."""
+    text = question.casefold()
+    if not _PRODUCT_FIT.search(text) or re.search(
+        r"\b(?:my (?:event|account|workspace|project|subscription|balance)|"
+        r"payment|refund|price|pricing|quota|credits?|fail(?:ed|ing|ure)|error|"
+        r"api key|token|secret|signature|mfa|status code)\b", text,
+    ):
+        return None
+    # An explicit product name needs no history. Resolve a short 'it' only
+    # from a recent product introduction, not an unrelated scoped task.
+    named = bool(re.search(r"\bhookstride\b", text))
+    context = is_overview_question(previous_question) or bool(
+        re.search(r"\bhookstride\b", previous_question, re.I)
+        and _PRODUCT_FIT.search(previous_question)
+    ) or bool(re.search(
+        r"\bwhy (?:should (?:i|we) )?use (?:it|this)\b.{0,60}\bbuild(?:ing)?\b",
+        previous_question, re.I,
+    ))
+    self_build = bool(re.search(
+        r"\bwhy (?:should (?:i|we) )?use (?:it|this)\b.{0,60}\bbuild(?:ing)?\b",
+        text,
+    ))
+    if not (named or context or self_build):
+        return None
+    return (
+        "Not necessarily. **Hookstride is useful when webhook reliability and "
+        "visibility matter**, especially if you send or receive notifications "
+        "across multiple systems. It handles signed delivery, retries, routing, "
+        "delivery history and replay so your application does not have to build "
+        "and operate every queue and recovery mechanism itself.\n\n"
+        "For example, if a payment provider sends a verified notification and your "
+        "receiver is temporarily unavailable, Hookstride can retain the accepted "
+        "event and retry delivery under its delivery policy, with attempt details "
+        "for investigation. It is not a guarantee that every receiver will succeed.\n\n"
+        "**When you may not need it:** one simple low-risk integration, or an "
+        "application that already has dependable queueing, signing, retry, "
+        "monitoring and recovery mechanisms.\n\n"
+        "Are you sending your own application events, receiving events from other "
+        "providers, or trying to improve an existing webhook system?",
+        [{"title": "How Hookstride works", "url": "/how-it-works", "excerpt": ""},
+         {"title": "Delivery recovery", "url": "/docs#delivery-recovery", "excerpt": ""}],
+    )
+
+
 _SDK = "SDK releases and browser JavaScript"
 _SDK_TERM = re.compile(r"\b(?:sdks?|software development kits?)\b", re.I)
 _SDK_QUESTION = re.compile(
