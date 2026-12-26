@@ -72,6 +72,8 @@ func TestRecoveryNoticeScopeTransitionsAndRollback(t *testing.T) {
  if page.Project!=owner.project || page.HighWater!=2 || len(page.Results)!=2 ||
   page.Results[0].Sequence!=1 || page.Results[0].Kind!="circuit_opened" ||
   page.Results[1].Sequence!=2 || page.Results[1].Kind!="circuit_closed" ||
+  page.Results[0].Generation==nil || *page.Results[0].Generation!=1 ||
+  page.Results[1].Generation==nil || *page.Results[1].Generation!=2 ||
   page.Results[0].Destination!=owner.endpoints[0] || page.Results[1].Destination!=owner.endpoints[0]{
   t.Fatalf("unexpected scoped notices: %+v",page)
  }
@@ -115,7 +117,8 @@ func TestRecoveryNoticeTerminalFailureOnce(t *testing.T) {
 	if err != nil || newJob == nil {
 		t.Fatalf("replacement claim: %v", err)
 	}
-	result := deliveryResult{outcome: "failed", terminalNotice: true}
+	terminalCode := 503
+	result := deliveryResult{outcome: "failed", status: &terminalCode, terminalNotice: true}
 	if ok, err := store.finishDelivery(ctx, *job, result); err != nil || ok {
 		t.Fatalf("superseded lease recorded a terminal failure: %v", err)
 	}
@@ -127,7 +130,50 @@ func TestRecoveryNoticeTerminalFailureOnce(t *testing.T) {
 		t.Fatalf("unexpected terminal notice page: %+v %v", page, err)
 	}
 	notice := page.Results[0]
-	if notice.Kind != "terminal_failure" || notice.EventID == nil || *notice.EventID != id {
+	if notice.Kind != "terminal_failure" || notice.EventID == nil || *notice.EventID != id || notice.Generation != nil ||
+		notice.HTTPStatus == nil || *notice.HTTPStatus != 503 {
 		t.Fatalf("wrong terminal event identity: %+v", notice)
+	}
+}
+
+func TestRecoveryNoticeIssueDoesNotReusePriorHTTPOrCrossProject(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	owner := seedTenant(t, ctx, pool, 20)
+	foreign := seedTenant(t, ctx, pool, 20)
+	store := postgresStore{pool}
+	digest := sha256.Sum256([]byte(owner.project))
+	if _, err := pool.Exec(ctx, "INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest) VALUES($1::uuid,$2)", owner.project, digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	scope := destinationScope{owner.project, owner.endpoints[0]}
+	id := seedDelivery(t, ctx, store, owner)
+	job, err := store.claimDelivery(ctx, scope, deliveryLease)
+	if err != nil || job == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	code := 503
+	if ok, err := store.finishDelivery(ctx, *job, deliveryResult{outcome: "retry", status: &code}); err != nil || !ok {
+		t.Fatalf("retry: %v", err)
+	}
+	makeDue(t, ctx, pool, id)
+	job, err = store.claimDelivery(ctx, scope, deliveryLease)
+	if err != nil || job == nil {
+		t.Fatalf("claim replacement: %v", err)
+	}
+	if ok, err := store.finishDelivery(ctx, *job, deliveryResult{outcome: "failed", terminalNotice: true}); err != nil || !ok {
+		t.Fatalf("failure: %v", err)
+	}
+	page, err := store.recoveryNotices(ctx, digest, 0)
+	if err != nil || len(page.Results) != 1 || page.Results[0].HTTPStatus != nil {
+		t.Fatalf("transport failure inherited stale HTTP: %+v %v", page, err)
+	}
+	foreignID := seedDelivery(t, ctx, store, foreign)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := appendDeliveryNotice(ctx, tx, owner.project, owner.endpoints[0], nil, "terminal_failure", &foreignID); err == nil {
+		t.Fatal("foreign event accepted into issue receipt")
 	}
 }

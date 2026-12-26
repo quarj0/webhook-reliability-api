@@ -161,6 +161,49 @@ $migration$;
 CREATE UNIQUE INDEX IF NOT EXISTS recovery_notice_terminal_event_idx
     ON hookstride_data.recovery_notices(project_id,event_id) WHERE event_id IS NOT NULL;
 
+-- Capture the immutable terminal HTTP issue in the same transaction as the
+-- event result/notice. Delivery logins cannot read attempts or write this
+-- column, and need no new column privilege. Historical notices stay unknown.
+ALTER TABLE hookstride_data.recovery_notices
+    ADD COLUMN IF NOT EXISTS terminal_http_status smallint;
+DO $alert_issue$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid='hookstride_data.recovery_notices'::regclass
+          AND conname='recovery_notice_http_issue_scope') THEN
+        ALTER TABLE hookstride_data.recovery_notices
+            ADD CONSTRAINT recovery_notice_http_issue_scope CHECK (
+                terminal_http_status IS NULL OR
+                (kind='terminal_failure' AND terminal_http_status BETWEEN 300 AND 599)
+            );
+    END IF;
+END;
+$alert_issue$;
+CREATE OR REPLACE FUNCTION hookstride_data.capture_recovery_notice_issue()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $alert_issue$
+BEGIN
+    NEW.terminal_http_status := NULL;
+    IF NEW.kind='terminal_failure' THEN
+        SELECT CASE WHEN a.outcome='failed' AND a.http_status BETWEEN 300 AND 599
+                    THEN a.http_status ELSE NULL END
+          INTO NEW.terminal_http_status
+          FROM hookstride_data.events e
+          JOIN hookstride_data.delivery_attempts a ON a.event_id=e.id
+         WHERE e.id=NEW.event_id AND e.project_id=NEW.project_id
+           AND e.destination_id=NEW.destination_id AND e.status='failed'
+         ORDER BY a.attempt_number DESC LIMIT 1;
+        IF NOT FOUND THEN
+            RAISE insufficient_privilege USING MESSAGE='Terminal notice scope unavailable';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$alert_issue$;
+REVOKE ALL ON FUNCTION hookstride_data.capture_recovery_notice_issue() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER recovery_notices_terminal_status_capture
+BEFORE INSERT ON hookstride_data.recovery_notices
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.capture_recovery_notice_issue();
+
 -- Keep replay state on the original metered event and retain it only as long
 -- as that event. No new billable event is created.
 ALTER TABLE hookstride_data.events
