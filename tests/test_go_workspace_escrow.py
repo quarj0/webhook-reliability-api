@@ -160,9 +160,12 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
                     workspace_id=self.owner.pk, project_ids=grant.project_ids, epoch=grant.pk,
                 )
         finally:
-            Project.objects.filter(
+            testing_projects = Project.objects.filter(
                 account=self.owner, environment=Project.Environment.TESTING,
-            ).delete()
+            )
+            Event.objects.filter(endpoint__project__in=testing_projects).delete()
+            Endpoint.objects.filter(project__in=testing_projects).delete()
+            testing_projects.delete()
             if had_legacy_constraint:
                 with connection.cursor() as cursor:
                     cursor.execute(
