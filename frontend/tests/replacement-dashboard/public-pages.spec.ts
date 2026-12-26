@@ -46,6 +46,10 @@ test("source homepage direct navigation and docs remain reachable", async ({ pag
   await page.setViewportSize({width:1366,height:768});
   await page.goto("/",{waitUntil:"domcontentloaded"});
   await expect(page.getByRole("heading",{level:1})).toContainText("for both directions");
+  await page.getByRole("button",{name:"Hookstride CLI",exact:true}).click();
+  await expect(page.locator('pre[aria-label="Webhook code example"]')).toContainText("hookstride-cli==1.0.0");
+  await expect(page.locator('pre[aria-label="Webhook code example"]')).not.toContainText("--idempotency-key");
+  await expect(page.locator('pre[aria-label="Webhook code example"]')).not.toContainText("hookstride listen");
   const footer=page.getByRole("navigation",{name:"Footer navigation"});
   await expect(footer.getByRole("link",{name:"Security model",exact:true})).toHaveCount(0);
   await expect(footer.getByRole("link",{name:"Developer tools",exact:true})).toHaveAttribute("href","/tools");

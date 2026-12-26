@@ -27,10 +27,11 @@ curl -X POST 'https://api.hookstride.com/api/v2/events/' \\
     "event_type": "order.paid",
     "payload": { "order_id": "1042", "amount": 4900, "currency": "usd" }
   }'`,
-  cli: `# Listen locally (separate terminal)
-hookstride listen 8000 --path /webhooks
+  cli: `# Published CLI 1.0.0 (API v1, current production API)
+uv tool install 'hookstride-cli==1.0.0'
+hookstride --version
 
-# Send a signed event with your configured credentials
+# With your configured credentials and project selection
 hookstride --env production events send DESTINATION_UUID \\
   --type order.paid --payload-file ./order.json --wait`,
   verify: `import { createHmac, timingSafeEqual } from "node:crypto";
@@ -201,7 +202,7 @@ export default function HookstrideHomePage() {
               </span>
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                CLI local forwarding
+                CLI &amp; console
               </span>
             </div>
           </div>
@@ -338,7 +339,7 @@ export default function HookstrideHomePage() {
             {
               icon: Terminal,
               title: "Developer-First Tooling",
-              desc: "Project-scoped hashed API keys with one-time secret reveal, rotation, CLI JSON output, and local webhook forwarding.",
+              desc: "Project-scoped hashed API keys with one-time secret reveal, rotation, CLI JSON output, and terminal automation.",
             },
           ].map((pillar) => {
             const Icon = pillar.icon;
