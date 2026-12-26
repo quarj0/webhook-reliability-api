@@ -900,7 +900,6 @@ export function SupportWidget() {
           <header className="hs-support-header">
             <div>
               <strong>Hookstride Support</strong>
-              <span>AI and human support</span>
             </div>
             <div className="hs-support-header-actions">
               {humanTicket === null && !showTicket && !showDestination && !showActions && (
@@ -1295,7 +1294,7 @@ export function SupportWidget() {
                   rows={2}
                   maxLength={1200}
                   disabled={savedProjectStatus !== "ready"}
-                  placeholder="Ask anything…"
+                  placeholder="Ask us a question…"
                   onChange={(e) => setQuestion(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {

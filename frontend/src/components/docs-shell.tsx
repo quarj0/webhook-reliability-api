@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ThemeToggle, useHookstrideTheme } from "@/components/theme-toggle";
+
 import type { ReactNode } from "react";
 import catalog from "@/data/api-catalog.json";
 
@@ -68,7 +68,13 @@ export function DocsShell({
   reference?: boolean;
 }) {
   const [navOpen, setNavOpen] = useState(false);
-  const { theme } = useHookstrideTheme();
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setTheme(query.matches ? "dark" : "light");
+    void Promise.resolve().then(update); query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setNavOpen(false);
@@ -322,7 +328,6 @@ export function DocsShell({
               <Link className="topbar-link" href="/dashboard">
                 Dashboard <span aria-hidden="true">↗</span>
               </Link>
-              <ThemeToggle className="icon-btn" />
             </div>
           </header>
           {children}
