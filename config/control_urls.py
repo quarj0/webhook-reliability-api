@@ -31,6 +31,7 @@ def control_urlpatterns():
         name="control-v2-incoming-binding-detail",
     ))
     routes.append(path("control/v2/project-api/", include("apps.api_keys.project_urls")))
+    routes.append(path("control/v2/", include("apps.billing.commercial_offer_urls")))
     routes.append(path("control/v2/", include("apps.destinations.polling_urls")))
     routes.append(path("control/v2/", include("apps.controlplane.urls")))
     return routes
