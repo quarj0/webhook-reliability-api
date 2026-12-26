@@ -263,7 +263,11 @@ test("support Markdown renders safely without script execution or external links
             "- Check the receiver\n- Inspect delivery history\n\n" +
             "[Public guide](/docs) [Integrations](/integrations) [Status](/status) " +
             "[Pricing](/#pricing) [Unsafe](javascript:alert(1)) " +
-            "[External](https://evil.example/path)\n\n" +
+            "[External](https://evil.example/path) " +
+            "[Encoded slash](https://hookstride.com/%2f%2fevil.example) " +
+            "[Encoded backslash](/docs/%5cevil.example) " +
+            "[Encoded control](/docs/%0ajavascript) " +
+            "[Safe guide](/docs/cli?topic=send%26receive#install)\n\n" +
             "| Feature | Supported |\n| --- | --- |\n" +
             "| Incoming webhook verification | **Stripe, Paystack, GitHub and custom HMAC** |\n" +
             "| Unsafe markup | <svg onload=alert(1)> |\n\n" +
@@ -304,6 +308,12 @@ test("support Markdown renders safely without script execution or external links
   await expect(answer.getByRole("link", { name: "Pricing" })).toHaveAttribute(
     "href",
     "/#pricing",
+  );
+  await expect(answer.getByRole("link", { name: "Encoded slash" })).toHaveCount(0);
+  await expect(answer.getByRole("link", { name: "Encoded backslash" })).toHaveCount(0);
+  await expect(answer.getByRole("link", { name: "Encoded control" })).toHaveCount(0);
+  await expect(answer.getByRole("link", { name: "Safe guide" })).toHaveAttribute(
+    "href", "/docs/cli?topic=send%26receive#install",
   );
   const table = answer.getByRole("table");
   await expect(table.getByRole("columnheader")).toContainText([
