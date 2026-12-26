@@ -9,6 +9,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import subprocess
 import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from owner_attestation import canonical
 from owner_rehearsal_gate import require, require_durable_ledger
-from retained_bridge_release import CONFIG, CONTROL_REV, parse
+from retained_bridge_release import CONFIG, parse, validate_observer_pins
 
 AUTHORITY = Path("/home/quarjo/.config/hookstride-release/authority")
 ANCHOR_NAME = "publication-enrollment.json"
@@ -50,6 +51,7 @@ PIN_FIELDS = {
     "trusted_source",
     "trusted_host_pin",
     "observer_actor",
+    "native_observer",
     "control_revision",
     "config",
 }
@@ -114,9 +116,10 @@ def validate_pins(pins):
     require(len(set(values)) == 3)
     require(re.fullmatch(r"[a-f0-9]{40}", pins["trusted_source"]))
     require(re.fullmatch(r"[a-f0-9]{64}", pins["trusted_host_pin"]))
-    require(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", pins["observer_actor"]))
-    require(pins["observer_actor"].casefold() != "quarj0")
-    require(pins["control_revision"] == CONTROL_REV and pins["config"] == CONFIG)
+    validate_observer_pins(
+        pins["observer_actor"], pins["control_revision"], pins["native_observer"]
+    )
+    require(pins["config"] == CONFIG)
 
 
 @contextmanager
@@ -146,12 +149,59 @@ def validate_schema(db, anchor_hash):
     )
 
 
+def verify_installed_native_workflow(pins, github):
+    """Authenticated pre-enrollment check only; no private repo write/dispatch."""
+    import base64
+
+    from native_private_observer import REPO, SOURCE_REPO, WORKFLOW
+
+    native = pins["native_observer"]
+    control = pins["control_revision"]
+    source = pins["trusted_source"]
+    root = "/repos/" + REPO
+    public = "/repos/" + SOURCE_REPO
+    require(github.doc("/user")["login"] == "quarj0")
+    for endpoint, expected_name, private, expected_revision in (
+        (root, REPO, True, control),
+        (public, SOURCE_REPO, False, source),
+    ):
+        repo = github.doc(endpoint)
+        require(repo["full_name"] == expected_name and repo["private"] is private)
+        require(repo["fork"] is False and repo["default_branch"] == "main")
+        if private:
+            require(repo["id"] == native["repository_id"] and type(repo["id"]) is int)
+        require(github.doc(endpoint + "/git/ref/heads/main")["object"]["sha"] == expected_revision)
+    require(
+        github.doc(public + "/commits/" + native["tools_revision"])["sha"]
+        == native["tools_revision"]
+    )
+    remote = github.doc(root + "/contents/" + WORKFLOW + "?ref=" + control)
+    require(
+        remote["type"] == "file" and remote["path"] == WORKFLOW and remote["encoding"] == "base64"
+    )
+    raw = base64.b64decode("".join(remote["content"].split()), validate=True)
+    template = (
+        Path(__file__).resolve().parent / "templates/private-bridge-observer.yml"
+    ).read_bytes()
+    require(raw == template and sha(raw) == native["workflow_sha256"])
+    require(("TOOLS_SHA: " + native["tools_revision"]).encode() in raw)
+    workflow = github.doc(root + "/actions/workflows/private-bridge-observer.yml")
+    require(workflow["path"] == WORKFLOW and workflow["state"] == "active")
+    require(type(workflow["id"]) is int and workflow["id"] == native["workflow_id"])
+    require(github.doc(root + "/git/ref/heads/main")["object"]["sha"] == control)
+    require(github.doc(public + "/git/ref/heads/main")["object"]["sha"] == source)
+
+
 def enroll(pins):
     validate_pins(pins)
     with locked_authority():
         anchor_path = AUTHORITY / ANCHOR_NAME
         ledger = AUTHORITY / LEDGER_NAME
         require(not os.path.lexists(anchor_path) and not os.path.lexists(ledger))
+        if pins["native_observer"] is not None:
+            from native_private_observer import GitHub
+
+            verify_installed_native_workflow(pins, GitHub())
         # Both files are created only by explicit enrollment, never by writer.
         fd = os.open(ledger, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
         os.close(fd)
@@ -265,7 +315,7 @@ def main():
         else:
             require(a.confirm == "verifier-approved-fresh-publication-challenge")
             print(json.dumps(issue_challenge(datetime.now(UTC)), sort_keys=True))
-    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, subprocess.SubprocessError):
         print(
             "Global publication authority refused; never recreate/reset after uncertainty.",
             file=sys.stderr,

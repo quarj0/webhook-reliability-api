@@ -90,6 +90,105 @@ def verify_package_inventory(inventory):
     return sha(canonical(inventory))
 
 
+NATIVE_IDENTITY = "github-actions:" + CONTROL
+
+
+def validate_observer_pins(actor, control, native):
+    require(SHA.fullmatch(control))
+    if actor == NATIVE_IDENTITY:
+        require(control != CONTROL_REV and isinstance(native, dict))
+        require(
+            set(native) == {"repository_id", "workflow_id", "workflow_sha256", "tools_revision"}
+        )
+        require(
+            all(type(native[k]) is int and native[k] > 0 for k in ("repository_id", "workflow_id"))
+        )
+        require(
+            HASH.fullmatch(native["workflow_sha256"]) and SHA.fullmatch(native["tools_revision"])
+        )
+    else:
+        require(native is None and control == CONTROL_REV)
+        require(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", actor))
+        require(actor.casefold() != "quarj0")
+
+
+def verify_native_receipt(receipt, source, control, native, now):
+    # Authenticated native verifier result must be obtained by the independent
+    # observer and covered by its enrolled detached signature. The writer
+    # independently validates all exact pins, evidence hash and freshness.
+    from native_private_observer import WORKFLOW, utc, validate_evidence
+
+    validate_observer_pins(NATIVE_IDENTITY, control, native)
+    require(isinstance(receipt, dict))
+    require(
+        set(receipt)
+        == {
+            "kind",
+            "repository",
+            "repository_id",
+            "workflow",
+            "workflow_id",
+            "workflow_sha256",
+            "run_id",
+            "run_attempt",
+            "job_id",
+            "artifact_id",
+            "artifact_sha256",
+            "job_log_sha256",
+            "evidence_sha256",
+            "verified_evidence",
+            "authenticated_reader",
+            "native_observer_identity",
+            "verified_at",
+            "manual_acl_review_required",
+            "independent_local_signature_required",
+            "publication_authorized",
+            "deployment_authorized",
+        }
+    )
+    require(receipt["kind"] == "authenticated-native-private-observer-verification-v1")
+    require(receipt["repository"] == CONTROL and receipt["workflow"] == WORKFLOW)
+    for key in ("repository_id", "workflow_id", "workflow_sha256"):
+        require(receipt[key] == native[key] and type(receipt[key]) is type(native[key]))
+    require(
+        all(
+            type(receipt[k]) is int and receipt[k] > 0
+            for k in ("run_id", "run_attempt", "job_id", "artifact_id")
+        )
+    )
+    require(re.fullmatch(r"sha256:[a-f0-9]{64}", receipt["artifact_sha256"]))
+    require(HASH.fullmatch(receipt["job_log_sha256"]))
+    require(
+        receipt["authenticated_reader"] == "quarj0"
+        and receipt["native_observer_identity"] == NATIVE_IDENTITY
+    )
+    require(
+        receipt["manual_acl_review_required"] is True
+        and receipt["independent_local_signature_required"] is True
+    )
+    require(
+        receipt["publication_authorized"] is False and receipt["deployment_authorized"] is False
+    )
+    fresh(receipt["verified_at"], now, timedelta(minutes=15))
+    evidence = receipt["verified_evidence"]
+    raw = canonical(evidence)
+    require(receipt["evidence_sha256"] == sha(raw))
+    fresh(evidence["observed_at"], now, timedelta(minutes=15))
+    verified_at = utc(receipt["verified_at"])
+    validate_evidence(
+        raw,
+        run=receipt["run_id"],
+        attempt=receipt["run_attempt"],
+        source=source,
+        control=control,
+        tools=native["tools_revision"],
+        mode="metadata",
+        begin=verified_at - timedelta(minutes=15),
+        end=verified_at,
+    )
+    return evidence["inventory"]
+
+
 def verify_host_observation(bundle, source, trusted_host_pin, now):
     require(set(bundle) == {"evidence", "evidence_sha256"})
     evidence = bundle["evidence"]
@@ -168,6 +267,8 @@ def review_publication_plan(
     host_key_pin,
     trusted_source,
     trusted_observer_actor,
+    trusted_control_revision=CONTROL_REV,
+    trusted_native_observer=None,
     trusted_enrollment_sha256,
     trusted_host_pin,
     trusted_inventory,
@@ -186,8 +287,9 @@ def review_publication_plan(
         and SHA.fullmatch(trusted_source)
         and HASH.fullmatch(trusted_host_pin)
         and HASH.fullmatch(trusted_enrollment_sha256)
-        and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", trusted_observer_actor)
-        and trusted_observer_actor.casefold() != "quarj0"
+    )
+    validate_observer_pins(
+        trusted_observer_actor, trusted_control_revision, trusted_native_observer
     )
     owner = parse(owner_raw)
     observer = parse(observer_raw)
@@ -203,6 +305,7 @@ def review_publication_plan(
             "host_signature_hex",
             "host_key_pin",
             "observer_actor",
+            "native_verification",
             "nonce",
             "publication_enrollment_sha256",
             "inventory_sha256",
@@ -212,7 +315,7 @@ def review_publication_plan(
         }
         and observer["kind"] == "retained-bridge-publication-observer-v1"
         and observer["source_revision"] == trusted_source
-        and observer["control_revision"] == CONTROL_REV
+        and observer["control_revision"] == trusted_control_revision
         and observer["config"] == CONFIG
         and observer["host_key_pin"] == host_key_pin
         and observer["observer_actor"] == trusted_observer_actor
@@ -222,6 +325,17 @@ def review_publication_plan(
         and observer["anonymous_denied"] is True
         and observer["private_acl_reviewed"] is True
     )
+    if trusted_native_observer is None:
+        require(observer["native_verification"] is None)
+    else:
+        native_inventory = verify_native_receipt(
+            observer["native_verification"],
+            trusted_source,
+            trusted_control_revision,
+            trusted_native_observer,
+            now,
+        )
+        require(verify_package_inventory(native_inventory) == inventory_hash)
     fresh(observer["issued_at"], now, timedelta(minutes=15))
     history_hash = verify_host_observation(
         observer["host_observation"], trusted_source, trusted_host_pin, now
@@ -251,7 +365,7 @@ def review_publication_plan(
         }
         and owner["kind"] == "retained-bridge-publication-owner-review-v1"
         and owner["source_revision"] == trusted_source
-        and owner["control_revision"] == CONTROL_REV
+        and owner["control_revision"] == trusted_control_revision
         and owner["config"] == CONFIG
         and owner["package"] == PACKAGE
         and owner["publication_enrollment_sha256"] == trusted_enrollment_sha256

@@ -40,7 +40,7 @@ jobs:
       MODE: ${{ inputs.confirm }}
       BRIDGE_DIGEST: ${{ inputs.bridge_manifest }}
       BRIDGE_TAG: ${{ inputs.bridge_tag }}
-      TOOLS_SHA: 8eaf6491ca92c803454da68494d2bd6a7f56eba6
+      TOOLS_SHA: cc05c7ad13460f947ef8c2f36cb8de9e20862634
       TOOL_DIR: ${{ runner.temp }}/hookstride-private-observer-tools
       METADATA_DIR: ${{ runner.temp }}/hookstride-private-observer-metadata
       DOCKER_CONFIG: ${{ runner.temp }}/hookstride-private-observer-registry

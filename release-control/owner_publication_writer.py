@@ -23,7 +23,7 @@ from global_publication_journal import open_enrolled, require_challenge, reserve
 from observe_private_registry import observe
 from owner_rehearsal_gate import require
 from prepare_retained_bridge_check import CONFIG, DATA
-from retained_bridge_release import CONTROL, CONTROL_REV, MARKER, PACKAGE, review_publication_plan
+from retained_bridge_release import CONTROL, MARKER, PACKAGE, review_publication_plan
 
 BASE = "ghcr.io/quarj0/hookstride-production-django@sha256:8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d"
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
@@ -74,9 +74,9 @@ def run(args, timeout=90):
     )
 
 
-def refs(source):
+def refs(source, control_revision):
     require(run(["gh", "api", "user", "--jq", ".login"]).decode().strip() == "quarj0")
-    for repo, expected in (("quarj0/webhook-reliability-api", source), (CONTROL, CONTROL_REV)):
+    for repo, expected in (("quarj0/webhook-reliability-api", source), (CONTROL, control_revision)):
         current = (
             run(["gh", "api", f"repos/{repo}/git/ref/heads/main", "--jq", ".object.sha"])
             .decode()
@@ -111,6 +111,37 @@ def check_daemon():
     return image[0]["RootFS"]["Layers"]
 
 
+def recheck_native_observer(signed_receipt, pins, inventory, github):
+    """An observer signature is not a substitute for actual native GH evidence."""
+    from native_private_observer import verify
+    from retained_bridge_release import verify_native_receipt, verify_package_inventory
+
+    native = pins["native_observer"]
+    require(native is not None)
+    actual = verify(
+        github,
+        run=signed_receipt["run_id"],
+        attempt=signed_receipt["run_attempt"],
+        job=signed_receipt["job_id"],
+        artifact=signed_receipt["artifact_id"],
+        source=pins["trusted_source"],
+        control=pins["control_revision"],
+        tools=native["tools_revision"],
+        workflow_sha256=native["workflow_sha256"],
+        actor="quarj0",
+        mode="metadata",
+        now=datetime.now(UTC),
+    )
+    require(
+        {k: v for k, v in actual.items() if k != "verified_at"}
+        == {k: v for k, v in signed_receipt.items() if k != "verified_at"}
+    )
+    observed = verify_native_receipt(
+        actual, pins["trusted_source"], pins["control_revision"], native, datetime.now(UTC)
+    )
+    require(verify_package_inventory(observed) == verify_package_inventory(inventory))
+
+
 def load_plan(directory, inventory, source, now, pins, anchor_hash):
     from retained_bridge_release import parse
 
@@ -119,7 +150,7 @@ def load_plan(directory, inventory, source, now, pins, anchor_hash):
     owner = private_file(directory / "owner.json")
     observer = private_file(directory / "observer.json")
     nonce = parse(owner)["nonce"]
-    result = review_publication_plan(
+    kwargs = dict(
         owner_raw=owner,
         owner_signature=private_file(directory / "owner.signature", 64),
         observer_raw=observer,
@@ -133,11 +164,25 @@ def load_plan(directory, inventory, source, now, pins, anchor_hash):
         trusted_source=source,
         trusted_host_pin=pins["trusted_host_pin"],
         trusted_observer_actor=pins["observer_actor"],
+        trusted_control_revision=pins["control_revision"],
+        trusted_native_observer=pins["native_observer"],
         trusted_enrollment_sha256=anchor_hash,
         trusted_inventory=inventory,
         trusted_challenge=nonce,
         now=now,
     )
+    result = review_publication_plan(**kwargs)
+    if pins["native_observer"] is not None:
+        from native_private_observer import GitHub
+
+        recheck_native_observer(parse(observer)["native_verification"], pins, inventory, GitHub())
+        refs(source, pins["control_revision"])
+        require(observe("quarj0", 2, MARKER)["inventory"] == inventory)
+        # Recheck all signed documents after potentially slow authenticated
+        # reads, not at the pre-network time. The writer calls load_plan
+        # before typed approval and again immediately before reservation.
+        kwargs["now"] = datetime.now(UTC)
+        result = review_publication_plan(**kwargs)
     require(result["publication_authorized"] is False and result["deployment_authorized"] is False)
     return result, nonce
 
@@ -250,7 +295,7 @@ def publish(directory, source):
     verify_retained_lock()
     with open_enrolled() as (db, pins, anchor_hash):
         require(source == pins["trusted_source"])
-        refs(source)
+        refs(source, pins["control_revision"])
         built_layers = check_daemon()
         before = observe("quarj0", 2, MARKER)["inventory"]
         plan, nonce = load_plan(directory, before, source, datetime.now(UTC), pins, anchor_hash)
@@ -260,7 +305,7 @@ def publish(directory, source):
         reverify_retained_proof(source)
         verify_retained_lock()
         owner_confirm(target)
-        refs(source)
+        refs(source, pins["control_revision"])
         require(check_daemon() == built_layers)
         require(observe("quarj0", 2, MARKER)["inventory"] == before)
         plan2, nonce2 = load_plan(directory, before, source, datetime.now(UTC), pins, anchor_hash)
@@ -282,7 +327,7 @@ def publish(directory, source):
         )
         tagged = [v for v in after["versions"] if v["tags"] == [plan["new_tag"]]]
         require(len(tagged) == 1 and tagged[0]["name"] == digest)
-        refs(source)
+        refs(source, pins["control_revision"])
         changed = db.execute(
             "UPDATE publication_reservations SET published_digest=? WHERE nonce=? AND published_digest IS NULL",
             (digest, nonce),

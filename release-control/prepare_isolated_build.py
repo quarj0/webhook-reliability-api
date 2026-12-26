@@ -146,10 +146,15 @@ verify_daemon"""
         marker
         + """
 echo "Checking isolated non-root runtime before overlay build."
-docker run --rm --network=none --read-only --cap-drop=ALL \
+docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges --user=10001:10001 --entrypoint=python "$BASE" \
   -IB -c 'import os; assert os.getuid() == 10001; print("PASS: isolated non-root runtime")'
 """,
+    )
+    require(build.count('"docker", "run", "--rm", "--network=none"') == 1)
+    build = build.replace(
+        '"docker", "run", "--rm", "--network=none"',
+        '"docker", "run", "--rm", "--pull=never", "--network=none"',
     )
     require("docker push" not in build and 'python3 -B -E -s "$audit"' not in build)
     return build
