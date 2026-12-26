@@ -464,6 +464,40 @@ class EnterpriseSupportConversationTests(TestCase):
         model.assert_not_called()
 
 
+    @patch("apps.support.api.stream_answer", side_effect=httpx.ReadTimeout("fixture"))
+    def test_live_held_status_comparison_and_followup_never_repost(self, model):
+        from apps.support.api import stored_text_has_credentials
+
+        conv = None
+        for question in (
+            "What happens when I get 202 held rather than 429 or 503?",
+            "Should I retry it now?",
+            "What is held_for_credits?",
+            "What does a 503 from /api/v2/events/ mean?",
+            "What is X-Hookstride-Accept-Held-Events?",
+        ):
+            response, frames, answer = self.ask(question, conv)
+            self.assertEqual(response.status_code, 200, question)
+            self.assertNotIn("action", frames)
+            for fact in (
+                "Do not re-POST an already-held event", "credit_hold_expires_at",
+                "/api/v2/events/{id}/", "events:read", "expired_for_credits",
+                "X-Hookstride-Accept-Held-Events: 1", "request header",
+                "not a response header", "503", "unconfirmed", "429",
+                "original idempotency key", "201", "legacy 402",
+            ):
+                self.assertIn(fact, answer, question)
+            self.assertFalse(stored_text_has_credentials(answer))
+            self.assertEqual(
+                [item["url"] for item in frames["start"]["references"]],
+                ["/docs#credit-metering", "/billing-policy"],
+            )
+            conv = frames["start"]["conversation"]
+        self.assertFalse(SupportTicket.objects.exists())
+        self.assertFalse(SupportEmailOutbox.objects.exists())
+        model.assert_not_called()
+
+
 @pytest.mark.parametrize(("message", "expected"), [
     ("I need someone to ask", True),
     ("I need someone to ask about billing.", True),

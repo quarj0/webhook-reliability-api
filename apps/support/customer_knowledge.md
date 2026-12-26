@@ -135,16 +135,21 @@ or sensitive account security controls.
 
 ## Credit exhaustion and held receipts
 Already-funded events continue according to their normal delivery and safety
-rules. Under the eligible bounded hold contract, v2 callers send
-`X-Hookstride-Accept-Held-Events: 1` to negotiate an HTTP 202 receipt with
+rules. Under the eligible bounded hold contract, outbound v2 callers send
+`X-Hookstride-Accept-Held-Events: 1` as a request header, not a response
+header, to negotiate an HTTP 202 receipt with
 status `held_for_credits` and `credit_hold_expires_at`. The hold is at most
 24 hours, subject to limits; 202 is neither funded nor delivered. Verified
 inbound callbacks use their provider contract. Replenishing eligible credits
 before the deadline funds the original admission once, retaining its event
-ID and route. An expired hold is not delivered or charged and cannot be
+ID and route. Do not resubmit an already-held event; use its original
+ID and a project key with events:read to poll GET /api/v2/events/{id}/.
+An expired hold is not delivered or charged and cannot be
 revived by a later purchase. A full hold buffer returns HTTP 429 and
 Retry-After; a busy or uncertain admission may return HTTP 503. Respect
-retry guidance, reuse the same key and payload and inspect accepted IDs.
+retry guidance and use the original key and payload only for an unaccepted
+or uncertain submission; inspect accepted IDs first. A confirmed 202 hold
+is not an uncertain admission and should not be submitted again.
 Do not tell customers that a hold or paid top-up was completed without
 verified evidence. No automatic overage or guaranteed retention is implied.
 
