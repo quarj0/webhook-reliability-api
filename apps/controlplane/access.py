@@ -14,6 +14,14 @@ ROLE_LEVEL = {
 }
 
 
+def workspace_project_inventory(account_ids, environment):
+    """Active projects visible through already-authorized active memberships."""
+    return Project.objects.filter(
+        account_id__in=account_ids, account__is_active=True,
+        is_active=True, environment=environment,
+    )
+
+
 def get_project_membership(user, project_id) -> tuple[Project, AccountMembership]:
     project = get_object_or_404(
         Project.objects.select_related("account").prefetch_related("subscription"),

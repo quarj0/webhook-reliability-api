@@ -17,7 +17,14 @@ from apps.controlplane.models import (
     UserMFA,
     WorkspaceInvitation,
 )
-from apps.ingress.models import EventRoute, IncomingSource, ReferenceBinding
+from apps.ingress.models import (
+    EventRoute,
+    IncomingSource,
+    ReferenceBinding,
+)
+from apps.ingress.models import (
+    TestingWorkspaceProject as SandboxProject,
+)
 from apps.webhooks.models import Account, Endpoint, Project
 from config.billing_catalog import catalog_defaults
 from tests.project_fixtures import grant_test_team
@@ -492,6 +499,33 @@ class DashboardResourceContractTests(TestCase):
             ).status_code,
             404,
         )
+
+    def test_team_reports_only_scoped_production_access_and_current_members_mfa(self):
+        SandboxProject.objects.create(account=self.account, name="Isolated Testing")
+        Project.objects.create(
+            account=self.account, slug="inactive", name="Inactive", is_active=False,
+        )
+        foreign = f"/control/v2/workspaces/{self.other.pk}/team/"
+        path = f"/control/v2/workspaces/{self.account.pk}/team/"
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response.data["production_project_access"], {
+            "model": "workspace_membership", "project_count": 2,
+        })
+        inventory = self.client.get("/control/v2/projects/?environment=production")
+        self.assertEqual(inventory.status_code, 200, inventory.data)
+        self.assertEqual({project["id"] for project in inventory.data}, {
+            str(self.production.pk), str(self.staging.pk),
+        })
+        self.assertEqual(response.data["current_member"], {
+            "membership_id": str(AccountMembership.objects.get(user=self.owner).pk),
+            "authenticator_enabled": True,
+        })
+        self.assertTrue(all("authenticator_enabled" not in row for row in response.data["members"]))
+        self.assertEqual(self.client.get(foreign).status_code, 404)
+        self.as_user(self.viewer)
+        self.assertEqual(self.client.get(path).status_code, 403)
 
     def test_team_owner_protected_and_member_change_is_audited(self):
         self.assertEqual(

@@ -14,6 +14,7 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, Th
 from rest_framework.response import Response
 
 from apps.billing.workspace_entitlements import can_invite, lock_workspace, require_team_invitations
+from apps.controlplane.access import workspace_project_inventory
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -22,9 +23,10 @@ from apps.controlplane.models import (
     WorkspaceAuditEvent,
     WorkspaceInvitation,
 )
-from apps.security.mfa import check_code
+from apps.security.mfa import check_code, has_mfa
 from apps.security.passwordless import accept_invitation, email_address, send_invitation
 from apps.security.saml_scope import lock_testing_saml_scope
+from apps.webhooks.models import Project
 
 
 class InviteSerializer(serializers.Serializer):
@@ -124,6 +126,20 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
                 "account": {"id": str(member.account_id), "name": member.account.name},
                 "role": member.role,
                 "can_invite": can_invite(member.account_id),
+                # Active workspace members can read the same Production
+                # inventory; mutations still require individual role checks.
+                "production_project_access": {
+                    "model": "workspace_membership",
+                    "project_count": workspace_project_inventory(
+                        (member.account_id,), Project.Environment.PRODUCTION,
+                    ).count(),
+                },
+                # MFA enrollment belongs to the authenticated person; it
+                # is not a roster-wide security report.
+                "current_member": {
+                    "membership_id": str(member.pk),
+                    "authenticator_enabled": has_mfa(request.user),
+                },
                 "members": [
                     {
                         "id": str(item.pk),
@@ -142,7 +158,8 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
                     }
                     for item in invitations
                 ],
-            }
+            },
+            headers={"Cache-Control": "private, no-store"},
         )
 
     @extend_schema(request=InviteSerializer, responses={201: dict})

@@ -8,7 +8,11 @@ from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.access import (
+    get_project_membership,
+    require_role,
+    workspace_project_inventory,
+)
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.controlplane.serializers import (
@@ -47,8 +51,8 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             memberships = memberships.filter(account_id=saml_account_id)
         role_map = {str(item.account_id): item.role for item in memberships}
         projects = (
-            Project.objects.select_related("account", "subscription")
-            .filter(account_id__in=role_map, is_active=True, environment=environment)
+            workspace_project_inventory(role_map, environment)
+            .select_related("account", "subscription")
             .order_by("account__name", "name")
         )
         return Response(
