@@ -83,4 +83,11 @@ test("source decoder accepts more than 102 connections but preserves scope and i
   expect(inventory({...value,sources:[...sources,sources[0]]},workspace,project)).toBeNull();
   expect(inventory({...value,sources:[...sources.slice(1),{...sources[0],project_id:workspace}]},workspace,project)).toBeNull();
   expect(inventory({...value,sources:Array(1025).fill(sources[0])},workspace,project)).toBeNull();
+  const policy={unlimited:true,commercial_limit:null,default_forwarding:true,simulation_only:true};
+  const dest={...base,id:destination,name:"Shared receiver",url:"https://receiver.invalid",signing_protocol:"legacy"};
+  const routes=sources.map((row,i)=>({...base,id:"10000000-0000-0000-0000-"+String(i+1).padStart(12,"0"),source_id:row.id,destination_id:destination,event_pattern:"*",conditions:{},payload_format:"envelope",field_map:{},is_source_default:true}));
+  const full={...value,connection_count_policy:policy,destinations:[dest],routes};
+  expect(inventory(full,workspace,project)?.routes).toHaveLength(105);
+  expect(inventory({...full,connection_count_policy:undefined},workspace,project)).toBeNull();
+  expect(inventory({...full,routes:[...routes.slice(1),{...routes[0],source_id:routes[1].source_id}]},workspace,project)).toBeNull();
 });

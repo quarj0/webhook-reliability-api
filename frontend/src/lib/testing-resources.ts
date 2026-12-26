@@ -7,10 +7,10 @@ export type Kind="sources"|"destinations"|"routes"|"keys";
 export const kinds:Kind[]=["sources","destinations","routes","keys"];
 export type Resource={id:string;project_id:string;environment:"testing";name?:string;updated_at?:string;is_active?:boolean;
   provider?:string;url?:string;signing_protocol?:"legacy"|"standard";source_id?:string;destination_id?:string;event_pattern?:string;
-  conditions?:Record<string,unknown>;payload_format?:string;field_map?:Record<string,unknown>;masked_key?:string;
+  conditions?:Record<string,unknown>;payload_format?:string;field_map?:Record<string,unknown>;is_source_default?:boolean;masked_key?:string;
   scopes?:string[];expires_at?:string;revoked_at?:string|null};
 export type Inventory={project_id:string;account_id:string;environment:"testing";providers:string[];key_scopes:string[];
-  can_manage:boolean;can_manage_keys:boolean;sources:Resource[];destinations:Resource[];routes:Resource[];keys:Resource[]};
+  can_manage:boolean;can_manage_keys:boolean;connection_count_policy?:{unlimited:true;commercial_limit:null;default_forwarding:true;simulation_only:true};sources:Resource[];destinations:Resource[];routes:Resource[];keys:Resource[]};
 const scopeOptions=["events:read","events:write"];
 export function resource(v:unknown,project:string,kind:Kind):Resource|null{
   if(!record(v)||!testingId(v.id)||v.project_id!==project||v.environment!=="testing")return null;
@@ -30,25 +30,35 @@ export function resource(v:unknown,project:string,kind:Kind):Resource|null{
   if(kind==="destinations")return str(v.url,2048)&&["legacy","standard"].includes(String(v.signing_protocol))?
     {...state,url:v.url,signing_protocol:v.signing_protocol as "legacy"|"standard"}:null;
   if(!testingId(v.source_id)||!testingId(v.destination_id)||!str(v.event_pattern,160)||
-    !record(v.conditions)||!["envelope","raw","mapped"].includes(String(v.payload_format))||!record(v.field_map))return null;
+    !record(v.conditions)||!["envelope","raw","mapped"].includes(String(v.payload_format))||!record(v.field_map)||
+    (v.is_source_default!==undefined&&typeof v.is_source_default!=="boolean")||
+    (v.is_source_default===true&&(v.event_pattern!=="*"||Object.keys(v.conditions).length||v.payload_format!=="envelope"||Object.keys(v.field_map).length)))return null;
   return {...state,source_id:v.source_id,destination_id:v.destination_id,event_pattern:v.event_pattern,
-    conditions:v.conditions,payload_format:String(v.payload_format),field_map:v.field_map};
+    conditions:v.conditions,payload_format:String(v.payload_format),field_map:v.field_map,
+    is_source_default:v.is_source_default===true};
 }
 export function inventory(v:unknown,workspace:string,project:string):Inventory|null{
   if(!record(v)||v.project_id!==project||v.account_id!==workspace||v.environment!=="testing"||
     !Array.isArray(v.providers)||v.providers.length>250||v.providers.some(p=>!str(p,40))||
     !Array.isArray(v.key_scopes)||v.key_scopes.some(s=>!scopeOptions.includes(s))||
     typeof v.can_manage!=="boolean"||typeof v.can_manage_keys!=="boolean")return null;
+  const policy=record(v.connection_count_policy)&&v.connection_count_policy.unlimited===true&&
+    v.connection_count_policy.commercial_limit===null&&v.connection_count_policy.default_forwarding===true&&
+    v.connection_count_policy.simulation_only===true;
   const sets:Record<Kind,Resource[]>={sources:[],destinations:[],routes:[],keys:[]};
   for(const kind of kinds){
-    const rows=v[kind];if(!Array.isArray(rows)||rows.length>(kind==="sources"?1024:kind==="routes"?100:25))return null;
+    const rows=v[kind];if(!Array.isArray(rows)||rows.length>(kind==="sources"?1024:kind==="routes"?(policy?1124:100):25))return null;
     const parsed=rows.map(row=>resource(row,project,kind));
     if(parsed.some(row=>!row)||new Set(parsed.map(row=>row?.id)).size!==parsed.length)return null;
     sets[kind]=parsed as Resource[];
   }
-  if(sets.routes.some(route=>!sets.sources.some(s=>s.id===route.source_id)||!sets.destinations.some(d=>d.id===route.destination_id)))return null;
+  const defaults=sets.routes.filter(route=>route.is_source_default);
+  if((defaults.length&&!policy)||new Set(defaults.map(route=>route.source_id)).size!==defaults.length||
+    sets.routes.length-defaults.length>100||
+    sets.routes.some(route=>!sets.sources.some(s=>s.id===route.source_id)||!sets.destinations.some(d=>d.id===route.destination_id)))return null;
   return {project_id:project,account_id:workspace,environment:"testing",providers:v.providers,key_scopes:v.key_scopes,
-    can_manage:v.can_manage,can_manage_keys:v.can_manage_keys,...sets};
+    can_manage:v.can_manage,can_manage_keys:v.can_manage_keys,...sets,
+    ...(policy?{connection_count_policy:{unlimited:true,commercial_limit:null,default_forwarding:true,simulation_only:true}}:{})};
 }
 export type RecoveryKind="retry"|"manual"|"auto_recovery"|"auto_sweep";
 export const recoveryKinds:RecoveryKind[]=["retry","manual","auto_recovery","auto_sweep"];

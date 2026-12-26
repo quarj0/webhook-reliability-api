@@ -33,8 +33,18 @@ function initial(kind:Kind,inv:Inventory,row?:Resource):Fields{
   if(kind==="routes")return {source_id:row?.source_id??inv.sources[0]?.id??"",destination_id:row?.destination_id??inv.destinations[0]?.id??"",event_pattern:row?.event_pattern??"*",conditions:JSON.stringify(row?.conditions??{},null,2),payload_format:row?.payload_format??"envelope",field_map:JSON.stringify(row?.field_map??{},null,2),is_active:row?.is_active??true};
   return {name:"",expires_days:"90",read:false,write:true};
 }
-function payload(kind:Kind,fields:Fields){
-  if(kind==="routes")return {...fields,conditions:JSON.parse(String(fields.conditions)),field_map:fields.payload_format==="mapped"?JSON.parse(String(fields.field_map)):{}};
+function payload(kind:Kind,fields:Fields,inv:Inventory,row?:Resource){
+  if(kind==="routes"){
+    const conditions=JSON.parse(String(fields.conditions));
+    const fieldMap=fields.payload_format==="mapped"?JSON.parse(String(fields.field_map)):{};
+    const plain=fields.event_pattern==="*"&&record(conditions)&&!Object.keys(conditions).length&&
+      fields.payload_format==="envelope"&&record(fieldMap)&&!Object.keys(fieldMap).length;
+    const defaultForwarding=plain&&(row
+      ? row.is_source_default===true&&row.source_id===fields.source_id&&row.destination_id===fields.destination_id
+      : !inv.routes.some(route=>route.source_id===fields.source_id&&route.is_source_default));
+    return {...fields,conditions,field_map:fieldMap,...(inv.connection_count_policy
+      ? {source_default:defaultForwarding}: {})};
+  }
   if(kind==="keys")return {name:fields.name,expires_days:Number(fields.expires_days),scopes:[...(fields.read?["events:read"]:[]),...(fields.write?["events:write"]:[])]};
   return fields;
 }
@@ -73,8 +83,8 @@ function ResourcePanel({scope,kind,inv,refresh}:{scope:Scope;kind:Kind;inv:Inven
     }catch(error){if(alive.current&&!unauthorized(error))setNotice("Testing resource change could not be confirmed. Refresh before retrying.");}
     finally{pending.current=false;if(alive.current)setBusy(false);}
   }
-  function submit(event:FormEvent){event.preventDefault();try{void change(editing?"edit":"create",payload(kind,fields),editing??undefined);}catch{setNotice("Provide valid JSON conditions and field mappings.");}}
-  const toggle=(row:Resource)=>void change("edit",payload(kind,{...initial(kind,inv,row),is_active:!row.is_active}),row);
+  function submit(event:FormEvent){event.preventDefault();try{void change(editing?"edit":"create",payload(kind,fields,inv,editing??undefined),editing??undefined);}catch{setNotice("Provide valid JSON conditions and field mappings.");}}
+  const toggle=(row:Resource)=>void change("edit",payload(kind,{...initial(kind,inv,row),is_active:!row.is_active},inv,row),row);
   const text=(field:string,label:string,type="text")=><label className="block space-y-1 text-xs text-zinc-400">{label}<input required type={type} className={input} value={String(fields[field]??"")} onChange={e=>set(field,e.target.value)} disabled={busy||!!secret}/></label>;
   const select=(field:string,label:string,options:{id:string;label:string}[])=><label className="block space-y-1 text-xs text-zinc-400">{label}<select required className={input} value={String(fields[field]??"")} onChange={e=>set(field,e.target.value)} disabled={busy||!!secret}>{options.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}</select></label>;
   return <section className={card} aria-label={"Testing "+title[kind]}>
@@ -85,7 +95,7 @@ function ResourcePanel({scope,kind,inv,refresh}:{scope:Scope;kind:Kind;inv:Inven
       <h3 className="font-medium text-sm">{labelFor(row,kind,inv)}</h3>
       {kind==="sources"&&<p className="text-xs text-zinc-400">{row.provider} · Simulation only</p>}
       {kind==="destinations"&&<p className="text-xs break-all text-zinc-400">{row.url} · {row.signing_protocol==="standard"?"Standard Webhooks":"HMAC"}</p>}
-      {kind==="routes"&&<p className="text-xs text-zinc-400">{row.payload_format} · {row.conditions&&Object.keys(row.conditions).length?"Conditional":"Unconditional"}</p>}
+      {kind==="routes"&&<p className="text-xs text-zinc-400">{row.payload_format} · {row.is_source_default?"Default forwarding":row.conditions&&Object.keys(row.conditions).length?"Conditional":"Unconditional"}</p>}
       {kind==="keys"?<><p className="font-mono text-xs text-zinc-400">{row.masked_key}</p><p className="text-xs">{row.scopes?.join(", ")} · {row.revoked_at?"Revoked":new Date(row.expires_at??0)<=new Date()?"Expired":"Active"}</p></>:<p className="text-xs">{row.is_active?"Active":"Paused"}</p>}
       {canManage&&<div className="flex flex-wrap gap-2">
         {kind!=="keys"&&<><button className={button} disabled={busy||!!secret} onClick={()=>{setEditing(row);setFields(initial(kind,inv,row));}}>Edit {labelFor(row,kind,inv)}</button><button className={button} disabled={busy||!!secret} onClick={()=>toggle(row)}>{row.is_active?"Pause":"Resume"}</button></>}
@@ -100,6 +110,7 @@ function ResourcePanel({scope,kind,inv,refresh}:{scope:Scope;kind:Kind;inv:Inven
       <button type="button" className={primary} disabled={busy||!!secret} onClick={()=>void change(confirm.action,{confirm_id:confirm.row.id,...(confirm.action==="rotate"&&kind==="destinations"?{signing_protocol:rotateProtocol}:{})},confirm.row)}>Confirm</button>
     </div>}
     {canManage&&<form onSubmit={submit} className="space-y-3 max-w-xl">
+      {kind==="routes"&&inv.connection_count_policy&&!editing&&<p className="text-xs text-zinc-400">A source’s first unfiltered envelope path uses default forwarding, not a custom routing rule. Testing never sends live traffic.</p>}
       {kind!=="routes"&&text("name",kind==="keys"?"Key name":"Resource name")}
       {kind==="sources"&&select("provider","Provider",inv.providers.map(id=>({id,label:id})))}
       {kind==="destinations"&&<>{text("url","Receiver URL","url")}{editing?<p className="text-xs text-zinc-400">Signing protocol: {editing.signing_protocol}. Rotate to replace the secret.</p>:select("signing_protocol","Signing protocol",[{id:"legacy",label:"HMAC"},{id:"standard",label:"Standard Webhooks"}])}</>}

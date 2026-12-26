@@ -71,9 +71,12 @@ function sourceRow(value:unknown){
 function routeRow(value:unknown){
   if(!record(value)||!uuid(value.id)||!uuid(value.source)||!uuid(value.endpoint)||!pattern(value.event_pattern)||
      !conditions(value.conditions)||typeof value.is_active!=="boolean"||!revision(value.source_revision)||
-     typeof value.match_path!=="string"||typeof value.match_value!=="string")return null;
+     typeof value.match_path!=="string"||typeof value.match_value!=="string"||
+     (value.is_source_default!==undefined&&typeof value.is_source_default!=="boolean")||
+     (value.is_source_default===true&&(value.event_pattern!=="*"||Object.keys(value.conditions as Row).length||value.match_path||value.match_value)))return null;
   return {id:value.id,source:value.source,endpoint:value.endpoint,event_pattern:value.event_pattern,conditions:value.conditions,
-    is_active:value.is_active,source_revision:value.source_revision,legacy_selector:!!(value.match_path||value.match_value)};
+    is_active:value.is_active,source_revision:value.source_revision,legacy_selector:!!(value.match_path||value.match_value),
+    is_source_default:value.is_source_default===true};
 }
 function destinationRow(value:unknown){
   if(!record(value)||!uuid(value.id)||typeof value.name!=="string"||typeof value.is_active!=="boolean")return null;
@@ -93,7 +96,12 @@ async function inventory(token:string,root:string){
   const rr=record(route.data)?rows(route.data.routes,routeRow):null;
   if(!ss||!rr||new Set(ss.map(x=>x.id)).size!==ss.length||new Set(rr.map(x=>x.id)).size!==rr.length||
      rr.some(x=>!ss.some(s=>s.id===x.source&&s.routing==="rules")))return {error:fail(502)};
-  return {sources:ss,routes:rr};
+  const policy=record(sources.data)&&record(sources.data.connection_count_policy)
+    ? sources.data.connection_count_policy:null;
+  const defaultForwarding=policy?.unlimited===true&&policy.commercial_limit===null&&policy.default_forwarding===true;
+  const defaults=rr.filter(route=>route.is_source_default);
+  if((defaults.length&&!defaultForwarding)||new Set(defaults.map(route=>route.source)).size!==defaults.length)return {error:fail(502)};
+  return {sources:ss,routes:rr,defaultForwarding};
 }
 function publication(value:unknown, sourceId:string){
   if(!record(value)||value.id!==sourceId||!revision(value.revision)||typeof value.is_active!=="boolean"||
@@ -140,7 +148,7 @@ export async function POST(request:NextRequest){
   }catch{return fail(400);}
   if(!record(body)||!uuid(body.project_id)||!["create","edit","delete","preview","publication","source_state","source_toggle","source_delete"].includes(String(body.action)))return fail(400);
   const action=String(body.action),common=["action","project_id"];
-  const keys=action==="create"?[...common,"source_id","destination_id","event_pattern","conditions"]:
+  const keys=action==="create"?[...common,"source_id","destination_id","event_pattern","conditions",...(Object.hasOwn(body,"source_default")?["source_default"]:[])]:
     action==="edit"?[...common,"route_id","expected_revision","event_pattern","conditions","is_active"]:
     action==="delete"?[...common,"route_id","expected_revision"]:
     action==="preview"?[...common,"source_id","event_type","payload_json"]:
@@ -148,7 +156,8 @@ export async function POST(request:NextRequest){
     action==="source_toggle"?[...common,"source_id","is_active"]:[...common,"source_id"];
   if(!exact(body,keys))return fail(400);
   if((action==="create"||action==="edit")&&(!pattern(body.event_pattern)||!conditions(body.conditions)))return fail(400);
-  if(action==="create"&&(!uuid(body.source_id)||!uuid(body.destination_id)))return fail(400);
+  if(action==="create"&&(!uuid(body.source_id)||!uuid(body.destination_id)||
+    (Object.hasOwn(body,"source_default")&&typeof body.source_default!=="boolean")))return fail(400);
   if((action==="edit"||action==="delete")&&(!uuid(body.route_id)||!revision(body.expected_revision)))return fail(400);
   if(action==="edit"&&typeof body.is_active!=="boolean")return fail(400);
   if((action==="preview"||action==="publication"||action.startsWith("source_"))&&!uuid(body.source_id))return fail(400);
@@ -211,12 +220,16 @@ export async function POST(request:NextRequest){
     if(!source.is_active)return fail(409);
     path=root!+"incoming/sources/"+source.id+"/routing-preview/";
   }else if(action==="create"){
-    if(!source.is_active||(Object.keys(body.conditions as Row).length&&!source.advanced_conditions))return fail(403);
+    const sourceDefault=body.source_default===true;
+    if(sourceDefault&&(!data.defaultForwarding||body.event_pattern!=="*"||
+      Object.keys(body.conditions as Row).length||data.routes!.some(item=>item.source===source.id&&item.is_source_default)))return fail(400);
+    if((!source.is_active&&!sourceDefault)||(Object.keys(body.conditions as Row).length&&!source.advanced_conditions))return fail(403);
     const d=await read(token!,root!+"destinations/"+body.destination_id+"/");
     if(d.status!==200)return fail(d.status);
     const endpoint=destinationRow(d.data);
     if(!endpoint||endpoint.id!==body.destination_id||!endpoint.is_active)return fail(409);
-    payload={source:source.id,endpoint:body.destination_id,event_pattern:body.event_pattern,conditions:body.conditions};
+    payload={source:source.id,endpoint:body.destination_id,event_pattern:body.event_pattern,conditions:body.conditions,
+      ...(sourceDefault?{source_default:true}:{})};
   }else{
     path+=route!.id+"/";
     method=action==="edit"?"PATCH":"DELETE";
