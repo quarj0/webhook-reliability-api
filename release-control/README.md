@@ -169,10 +169,15 @@ and anonymous denial. Both independently configured key fingerprints must
 differ. Caller must obtain evidence on trusted isolated read-only context;
 never construct expected values by echoing supplied JSON.
 
-Strict bounded duplicate-key rejecting JSON parsing, signature/pin/time
-validation, and a SQLite exclusive transaction prevent repeated challenge
-or manifest consumption (including a concurrency race). Caller must use
-a durable verifier-owned DB, trusted externally enrolled challenge/key/host
+The public gate consumes only bounded canonical raw JSON bytes (64 KiB
+per document), rejecting duplicate keys, excessive nesting, numeric values
+including nonfinite extensions, and noncanonical encodings before any
+signature verification. A SQLite transaction with unique nonce and manifest
+constraints prevents repeated consumption (including concurrent attempts
+and a fresh challenge for the same manifest). It refuses memory DBs, attached
+databases, noncanonical/non-owner-private files, unsafe journaling and
+synchronous below FULL. Caller must use durable verifier-owned local storage
+(the code cannot prove filesystem durability), trusted externally enrolled challenge/key/host
 pins, authenticated independent registry/host/history observation and existing
 reviewed host writer lock. This is a review-only protocol, not installed in
 the deployment controller; no signer, credentials, trusted observation

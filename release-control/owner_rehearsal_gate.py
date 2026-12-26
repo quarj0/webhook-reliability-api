@@ -7,7 +7,9 @@ immutable registry/host/history proof. No production caller or key is enrolled.
 
 import hashlib
 import json
+import os
 import re
+import stat
 from datetime import UTC, datetime, timedelta
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -40,11 +42,57 @@ def unique_fields(pairs):
     return result
 
 
+def reject_number(_value):
+    # This version has no numeric fields. In particular reject nonfinite
+    # literals and exponent overflow instead of accepting Python extensions.
+    raise ValueError("Unexpected numeric evidence value")
+
+
 def parse(raw):
-    require(isinstance(raw, bytes) and 0 < len(raw) <= 64 * 1024)
-    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    require(type(raw) is bytes and 0 < len(raw) <= 64 * 1024)
+    try:
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique_fields,
+            parse_constant=reject_number,
+            parse_float=reject_number,
+            parse_int=reject_number,
+        )
+    except RecursionError as exc:
+        raise ValueError("Evidence nesting too deep") from exc
     require(isinstance(value, dict))
+    pending = [(value, 0)]
+    while pending:
+        item, depth = pending.pop()
+        require(depth <= 12)
+        if isinstance(item, dict):
+            pending.extend((child, depth + 1) for child in item.values())
+        elif isinstance(item, list):
+            pending.extend((child, depth + 1) for child in item)
+    require(raw == canonical(value))
     return value
+
+
+def require_durable_ledger(db):
+    require(not db.in_transaction)
+    databases = db.execute("PRAGMA database_list").fetchall()
+    require(len(databases) == 1 and databases[0][1] == "main")
+    filename = databases[0][2]
+    require(isinstance(filename, str) and os.path.isabs(filename))
+    require(os.path.realpath(filename) == filename)
+    info = os.stat(filename)
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid())
+    require(info.st_mode & 0o077 == 0)
+    require(
+        db.execute("PRAGMA journal_mode").fetchone()[0].lower()
+        in {
+            "delete",
+            "truncate",
+            "persist",
+            "wal",
+        }
+    )
+    require(db.execute("PRAGMA synchronous").fetchone()[0] in {2, 3})
 
 
 def fresh(instant, now, limit):
@@ -82,9 +130,15 @@ def consume_review_evidence(
     `trusted_expected` is locally configured from verified current refs, desired
     runtime receipt, host identity and independent actual registry observation,
     not taken from owner/observer JSON. The caller must use an exclusive trusted
-    host writer lock and durable SQLite file on trusted storage. Returned data
+    host writer lock and durable SQLite file on trusted local storage (not
+    tmpfs/network storage). SQLite mode and file checks are enforced but
+    cannot prove physical storage/fsync behavior. Returned data
     is only rehearsal bookkeeping; no admission receipt or deployment grant.
     """
+    # The public evidence boundary only accepts bounded canonical raw bytes.
+    authorization = parse(authorization)
+    owner_document = parse(owner_document)
+    observation = parse(observation)
     require(owner_pin != observer_pin)
     require(
         set(authorization) == {"kind", "nonce", "owner_document_sha256", "issued_at"}
@@ -149,7 +203,7 @@ def consume_review_evidence(
     require(DIGEST.fullmatch(verified["manifest"]))
     # Side effects occur ONLY after exact independent verification. SQLite
     # serializes concurrent consumption, never overwrites an existing nonce.
-    require(not db.in_transaction)
+    require_durable_ledger(db)
     db.execute("BEGIN IMMEDIATE")
     try:
         db.execute(
