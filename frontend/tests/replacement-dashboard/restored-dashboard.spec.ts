@@ -528,7 +528,80 @@ for (const [name, viewport, mobile] of [
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/api/**',async route=>{requests.push(route.request().url());await route.abort();});
     await page.route('**/api/dashboard/account?page=1', route => route.fulfill({json:accountFixture()}));
-    await page.route('**/api/dashboard/live', route => route.fulfill({json:{user:accountFixture().user,projects:[],memberships:[]}}));
+    const workspaceId = '22222222-2222-4222-8222-222222222222';
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const workspace = {account_id:workspaceId,account_name:'Fixture Workspace',role:'owner',can_create_project:true};
+    const project = {id:projectId,account_id:workspaceId,account_name:workspace.account_name,
+      name:'Production acceptance',slug:'production-acceptance',environment:'production',role:'owner',is_active:true};
+    const allowance = {effective_plan:'team',event_quota:250000,events_used:0,events_remaining:250000};
+    let provisioned = false;
+    let provisionRequests = 0;
+    const scopedReads = new Set<string>();
+    await page.route('**/api/dashboard/live**', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const section = url.searchParams.get('section');
+      if (request.method()==='POST') {
+        expect(section).toBeNull();
+        expect(request.postDataJSON()).toEqual({account_id:workspaceId,name:project.name});
+        expect(provisioned).toBe(false);
+        provisionRequests++;
+        provisioned = true;
+        return route.fulfill({status:201,json:project});
+      }
+      expect(request.method()).toBe('GET');
+      if (!section) return route.fulfill({json:{user:accountFixture().user,
+        memberships:[workspace],capabilities:{create:true,deletion:true},
+        projects:provisioned?[project]:[]}});
+      expect(provisioned).toBe(true);
+      expect(url.searchParams.get('project')).toBe(projectId);
+      scopedReads.add(section);
+      switch(section) {
+        case 'overview':return route.fulfill({json:{usage:{allowance},metrics:null}});
+        case 'billing':return route.fulfill({json:{allowance}});
+        case 'logs':return route.fulfill({json:{results:[],count:0,hasNext:false,hasPrevious:false}});
+        case 'destinations':return route.fulfill({json:{results:[],count:0,hasNext:false,hasPrevious:false,capabilities:{}}});
+        case 'sources':case 'routing':return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
+        case 'replay-capabilities':return route.fulfill({json:{project:projectId,capabilities:{manual_available:true,available:false,max_batch:25}}});
+        case 'recovery-settings':return route.fulfill({status:503,json:{detail:'No recovery policy fixture'}});
+        case 'throughput':{
+          expect(url.searchParams.get('window')).toBe('24h');
+          const end = Date.parse('2026-12-17T12:00:00Z'), start = end-24*60*60*1000;
+          return route.fulfill({json:{project:projectId,window:'24h',
+            start:new Date(start).toISOString(),end:new Date(end).toISOString(),
+            buckets:Array.from({length:6},(_,index)=>({start:new Date(start+index*14400000).toISOString(),
+              delivered:0,retried:0,failed:0}))}});
+        }
+        case 'security':return route.fulfill({json:{keys:[],catalog:null,canManage:true,create:false,edit:false,remove:false,inboundMtls:false}});
+        case 'security-posture':return route.fulfill({json:{project_id:projectId,environment:'production',policy_version:1,
+          public_destination_policy:'required',diagnostic_redaction_policy:'required',runtime_verification:'not_attested',observed_at:null}});
+        default:requests.push(request.url());return route.abort();
+      }
+    });
+    await page.route('**/api/dashboard/delivery-stream**', route => {
+      expect(route.request().method()).toBe('GET');
+      expect(new URL(route.request().url()).searchParams.get('project')).toBe(projectId);
+      return route.fulfill({status:204});
+    });
+    await page.route('**/api/dashboard/routing**', route => {
+      expect(route.request().method()).toBe('GET');
+      const query = new URL(route.request().url()).searchParams;
+      expect(query.get('project')).toBe(projectId);
+      expect([...query.keys()].every(key=>['project','page','sourcePage','routePage'].includes(key))).toBe(true);
+      return route.fulfill({json:{sources:[],routes:[],destinations:[],page:1,hasNext:false,hasPrevious:false,
+        sourcePage:1,routePage:1,sourceHasNext:false,sourceHasPrevious:false,routeHasNext:false,routeHasPrevious:false,
+        capabilities:{create:false,edit:false,remove:false,preview:false}}});
+    });
+    await page.route('**/api/public-source-catalog', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({json:{sources:[{slug:'stripe',display_name:'Stripe',category:'payments',
+        scheme:'hmac',signature_header:'Stripe-Signature'}]}});
+    });
+    await page.route('**/api/control/workspaces/'+workspaceId+'/team', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({json:{id:workspaceId,role:'owner',canInvite:true,
+        members:[{id:'33333333-3333-4333-8333-333333333333',email:'fixture@example.invalid',role:'owner'}],invitations:[]}});
+    });
     await page.route('**/api/account/authenticator', route => {
       expect(route.request().method()).toBe('GET');
       return route.fulfill({json:{enabled:false,can_enable:true}});
@@ -540,6 +613,8 @@ for (const [name, viewport, mobile] of [
     await page.getByRole('button',{name:'New Project',exact:true}).click();
     await page.getByPlaceholder('e.g. Checkout Core EU').fill('Production acceptance');
     await page.getByRole('button',{name:'Provision Project'}).click();
+    await expect(page.getByRole('heading',{name:project.name,exact:true})).toBeVisible();
+    expect(provisionRequests).toBe(1);
     for(const [nav,heading] of screens){
       await navigate(page,nav,mobile);
       await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
@@ -548,8 +623,24 @@ for (const [name, viewport, mobile] of [
     }
     expect(errors).toEqual([]);
     expect(requests).toEqual([]);
+    expect(scopedReads.has('overview')).toBe(true);
+    expect(scopedReads.has('security')).toBe(true);
+    expect(provisionRequests).toBe(1);
   });
 }
+
+test('Production project creation remains disabled without an authorized workspace', async ({page})=>{
+  let writes = 0;
+  await page.route('**/api/dashboard/live**', route => {
+    if(route.request().method()!=='GET') {writes++;return route.abort();}
+    return route.fulfill({json:{user:accountFixture().user,memberships:[],projects:[],capabilities:{create:false}}});
+  });
+  await page.goto('/dashboard?mode=production&section=projects');
+  await expect(page.getByRole('heading',{name:'Workspace Projects (0)'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'New Project',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Create Your First Project'})).toBeDisabled();
+  expect(writes).toBe(0);
+});
 
 test('invalid credit quantities do not create billing records and valid local purchases are isolated', async ({page})=>{
   await page.setViewportSize({width:1366,height:768});
