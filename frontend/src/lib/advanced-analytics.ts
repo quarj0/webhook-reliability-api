@@ -108,7 +108,8 @@ function parseResources(value: unknown, groups: number, total: number): Analytic
     if (!metrics) return null;
     ids.add(item.id); rows.push({ id: item.id, ...metrics });
   }
-  return rows.reduce((n, row) => n + row.events.accepted, 0) <= total ? rows : null;
+  const accepted = rows.reduce((n, row) => n + row.events.accepted, 0);
+  return accepted <= total && (groups > 100 || accepted === total) ? rows : null;
 }
 
 export function parseAdvancedAnalytics(value: unknown, project: string, window: AnalyticsWindow): AnalyticsSnapshot | null {
@@ -126,9 +127,11 @@ export function parseAdvancedAnalytics(value: unknown, project: string, window: 
       coverage.resource_limit !== 100 || !count(coverage.source_unattributed_events) || !count(coverage.destination_groups) || !count(coverage.source_groups) ||
       coverage.source_unattributed_events > current.events.accepted) return null;
   const start = Date.parse(current.start), requested = Date.parse(coverage.requested_start);
-  if (start < requested || start >= captured || coverage.current_complete_by_retention !== (start === requested) ||
-      coverage.previous_complete_by_retention !== (previous !== null) ||
+  const cutoff = captured - coverage.retention_days * 86400000;
+  if (start !== Math.max(requested, cutoff) || start >= captured || coverage.current_complete_by_retention !== (start === requested) ||
+      coverage.previous_complete_by_retention !== (previous !== null) || (previous !== null) !== (requested - duration >= cutoff) ||
       (previous && (Date.parse(previous.end) !== requested || Date.parse(previous.start) !== requested - duration))) return null;
+  if (current.events.accepted + (previous?.events.accepted ?? 0) > 550000 || current.attempts.total + (previous?.attempts.total ?? 0) > 2000000) return null;
   const destinations = parseResources(value.destinations, coverage.destination_groups, current.events.accepted);
   const sources = parseResources(value.sources, coverage.source_groups, current.events.accepted - coverage.source_unattributed_events);
   if (!destinations || !sources || !Array.isArray(value.retry_trend) || value.retry_trend.length < 1 || value.retry_trend.length > buckets ||

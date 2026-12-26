@@ -23,15 +23,48 @@ const record = (v: unknown): v is Row => !!v && typeof v === "object" && !Array.
 const reply = (data: unknown, status = 200) => NextResponse.json(data, { status, headers });
 const failure = (status: number) => reply({ detail: status === 401 ? "Session expired. Sign in again." : status === 403 ? "Permission denied." : status === 404 || status === 410 ? "Resource unavailable." : status === 405 ? "This backend operation is not available." : "Backend request failed." }, [400, 401, 403, 404, 405, 409, 410, 429].includes(status) ? status : 503);
 
-async function read(token: string, path: string, signal?: AbortSignal, timeoutMs = 5000) {
+async function read(token: string, path: string, signal?: AbortSignal) {
   try {
-    const timeout = AbortSignal.timeout(timeoutMs);
+    const timeout = AbortSignal.timeout(5000);
     const response = await djangoFetch(path, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, token);
     return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
       pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
         ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
   } catch { return { status: 503, data: null }; }
 }
+// Advanced resource groups have a larger but explicitly bounded payload and
+// query budget. Do not change ordinary dashboard reads or relay arbitrary JSON.
+async function readAdvancedAnalytics(token: string, path: string, signal: AbortSignal) {
+  const maxBytes = 4 * 1024 * 1024;
+  try {
+    const response = await djangoFetch(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) }, token);
+    const declared = response.headers.get("content-length");
+    if ((declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) || !response.body) {
+      await response.body?.cancel();
+      return { status: 503, data: null };
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let total = 0, raw = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) { await reader.cancel(); return { status: 503, data: null }; }
+        raw += decoder.decode(value, { stream: true });
+      }
+      raw += decoder.decode();
+      return { status: response.status, data: JSON.parse(raw) as unknown };
+    } catch {
+      await reader.cancel().catch(() => undefined);
+      return { status: response.ok ? 503 : response.status, data: null };
+    } finally {
+      reader.releaseLock();
+    }
+  } catch { return { status: 503, data: null }; }
+}
+
 function productionProjects(value: unknown): Row[] | null {
   if (!Array.isArray(value) || !value.every(p => record(p) &&
     typeof p.id === "string" && uuid.test(p.id) && typeof p.account_id === "string" &&
@@ -83,8 +116,8 @@ export async function GET(request: NextRequest) {
     if (!projects) return failure(502);
     const selected = projects.find(p => p.id === projectId);
     if (!selected) return failure(404);
-    if (!["owner", "admin", "developer", "viewer"].includes(String(selected.role))) return failure(403);
-    const result = await read(token, "/control/v2/projects/" + projectId + "/advanced-analytics/?window=" + window, request.signal, 20000);
+    if (!["owner", "admin", "developer", "contributor", "viewer"].includes(String(selected.role))) return failure(403);
+    const result = await readAdvancedAnalytics(token, "/control/v2/projects/" + projectId + "/advanced-analytics/?window=" + window, request.signal);
     if (result.status === 403 && record(result.data) && result.data.code === "PLAN_FEATURE_REQUIRED")
       return reply({ detail: "Advanced analytics is included with Team and Custom.", code: "PLAN_FEATURE_REQUIRED" }, 403);
     if (result.status === 503 && record(result.data) && result.data.code === "ANALYTICS_WINDOW_TOO_LARGE")

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { analyticsPlanDenied, parseAnalyticsInventory, type AnalyticsInventory, type AnalyticsProject } from '@/lib/analytics-projects';
+import { parseAnalyticsInventory, type AnalyticsInventory, type AnalyticsProject } from '@/lib/analytics-projects';
 import { analyticsWindows, parseAdvancedAnalytics, type AnalyticsSnapshot, type AnalyticsWindow } from '@/lib/advanced-analytics';
 import { AnalyticsReport } from './analytics-report';
 
@@ -32,6 +32,10 @@ function useInventory(generation: number) {
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
+      // Strict-mode cleanup or immediate navigation can cancel before a query
+      // begins. Do not submit a redundant expensive read for an abandoned scope.
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
       try {
         const result = await requestAnalytics(new URLSearchParams(), controller);
         if (controller.signal.aborted) return;
@@ -49,13 +53,15 @@ function useInventory(generation: number) {
 
 type ReportState = { key: string; data?: AnalyticsSnapshot; message?: string; denied?: boolean };
 function useAnalytics(scope: string, project: AnalyticsProject, window: AnalyticsWindow, generation: number) {
-  const enabled = !analyticsPlanDenied(project);
   const key = JSON.stringify([scope, project.id, project.accountId, project.role, project.plan, project.included, window, generation]);
   const [state, setState] = useState<ReportState>();
   useEffect(() => {
-    if (!enabled) return;
     const controller = new AbortController();
     void (async () => {
+      // Strict-mode cleanup or immediate navigation can cancel before a query
+      // begins. Do not submit a redundant expensive read for an abandoned scope.
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
       try {
         const result = await requestAnalytics(new URLSearchParams({ section: 'advanced-analytics', project: project.id, window }), controller);
         if (controller.signal.aborted) return;
@@ -75,9 +81,10 @@ function useAnalytics(scope: string, project: AnalyticsProject, window: Analytic
       }
     })();
     return () => controller.abort();
-  }, [key, enabled, project.id, window]);
-  return !enabled ? { key, denied: true, message: 'Advanced analytics is included with Team and Custom.' } :
-    state?.key === key ? state : undefined;
+  }, [key, project.id, window]);
+  // Commercial plan inventory is advisory, including for approved Custom
+  // agreements. Only a fresh scoped endpoint response establishes entitlement.
+  return state?.key === key ? state : undefined;
 }
 
 function ProjectAnalytics({ inventory, project, onSelect, onRefresh }: {

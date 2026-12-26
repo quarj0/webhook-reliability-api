@@ -34,14 +34,14 @@ export function analyticsSnapshot(project = analyticsProject, window = '7d', emp
 }
 const send = (response, status, value, headers={}) => { response.writeHead(status, headers); response.end(JSON.stringify(value)); };
 export function analyticsFixture(request, response) {
-  const match = /^Bearer whrctl_fixture_analytics_(team|free|flex|custom|denied|legacy|foreign|testing|malformed|wrongscope|unavailable|bounded|viewer|norole|empty)$/.exec(request.headers.authorization ?? '');
+  const match = /^Bearer whrctl_fixture_analytics_(team|free|flex|custom|customfree|denied|legacy|foreign|testing|malformed|wrongscope|unavailable|bounded|viewer|contributor|norole|empty|oversized|streamoversized)$/.exec(request.headers.authorization ?? '');
   if (!match) return false;
   const scenario = match[1], url = new URL(request.url, 'https://fixture.invalid');
-  const plan = ['free','flex','custom'].includes(scenario) ? scenario : 'team';
+  const plan = scenario === 'customfree' ? 'free' : ['free','flex','custom'].includes(scenario) ? scenario : 'team';
   if (request.method === 'GET' && url.pathname === '/control/v2/me/') { send(response, 200, { user, memberships: [{ account_id: analyticsWorkspace, account_name: 'Verified workspace', role: 'owner' }] }); return true; }
   if (request.method === 'GET' && request.url === '/control/v2/projects/?environment=hookstride_invalid_environment') { send(response, scenario === 'legacy' ? 200 : 400, { environment: ['Invalid environment'] }); return true; }
   if (request.method === 'GET' && request.url === '/control/v2/projects/?environment=production') {
-    const projects = [analyticsProject, analyticsOtherProject].map((id, i) => ({ id, account_id: analyticsWorkspace, account_name: 'Verified workspace', name: i === 0 ? 'Measured project' : 'Second project', slug: `project-${i}`, environment: scenario === 'testing' ? 'testing' : 'production', role: scenario === 'norole' ? 'unknown' : scenario === 'viewer' ? 'viewer' : 'owner', is_active: true,
+    const projects = [analyticsProject, analyticsOtherProject].map((id, i) => ({ id, account_id: analyticsWorkspace, account_name: 'Verified workspace', name: i === 0 ? 'Measured project' : 'Second project', slug: `project-${i}`, environment: scenario === 'testing' ? 'testing' : 'production', role: scenario === 'norole' ? 'unknown' : scenario === 'viewer' ? 'viewer' : scenario === 'contributor' ? 'contributor' : 'owner', is_active: true,
       workspace_plan_features: { version: 1, plan, included: { advanced_analytics: plan === 'team' || plan === 'custom' } } }));
     send(response, 200, scenario === 'foreign' ? [] : projects); return true;
   }
@@ -50,6 +50,8 @@ export function analyticsFixture(request, response) {
   if (request.method === 'GET' && analytics) {
     if (['free', 'flex', 'denied'].includes(scenario)) { send(response, 403, { code: 'PLAN_FEATURE_REQUIRED', detail: 'not entitled' }); return true; }
     if (scenario === 'unavailable') { send(response, 503, { detail: 'unavailable' }); return true; }
+    if (scenario === 'oversized') { response.writeHead(200, {'Content-Length': String(5 * 1024 * 1024)}); response.end('x'.repeat(5 * 1024 * 1024)); return true; }
+    if (scenario === 'streamoversized') { response.writeHead(200); for(let i=0;i<5;i++) response.write('x'.repeat(1024 * 1024)); response.end(); return true; }
     if (scenario === 'bounded') { send(response, 503, { code: 'ANALYTICS_WINDOW_TOO_LARGE', detail: 'choose smaller' }); return true; }
     const project = analytics[1], range = url.searchParams.get('window');
     if (!Object.hasOwn(windows, range)) { send(response, 400, { detail: 'bad range' }); return true; }

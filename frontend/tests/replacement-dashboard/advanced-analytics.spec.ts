@@ -32,6 +32,10 @@ test('validates exact measured receipts, retained ranges and no arbitrary payloa
     {...data,current:{...data.current,failures:[{kind:'untrusted error body',count:1}]}},
     {...data,coverage:{...data.coverage,previous_complete_by_retention:false}},
     {...data,coverage:{...data.coverage,source_unattributed_events:5}},
+    {...data,coverage:{...data.coverage,source_unattributed_events:1}},
+    {...data,coverage:{...data.coverage,destination_groups:0},destinations:[]},
+    {...data,coverage:{...data.coverage,retention_days:7}},
+    {...data,coverage:{...data.coverage,source_groups:0},sources:[]},
     {...data,destinations:[{...data.destinations[0],secret:'not-allowed'}]},
     {...data,coverage:{...data.coverage,destination_groups:2},destinations:[data.destinations[0],data.destinations[0]]},
     {...data,retry_trend:[{...data.retry_trend[0],retries:9},...data.retry_trend.slice(1)]},
@@ -52,7 +56,7 @@ test('real BFF rejects anonymous, unsupported parameters, denied plans and cross
   expect((await request.get(url())).status()).toBe(401);
   for (const bad of [url(analyticsProject,'2d'),url()+'&window=7d',url()+'&environment=testing',url()+'&project='+analyticsOtherProject])
     expect((await request.get(bad,{headers:headers('team')})).status()).toBe(400);
-  for (const [scenario,status] of [['free',403],['flex',403],['denied',403],['legacy',409],['foreign',404],['testing',503],['norole',403],['malformed',503],['wrongscope',503],['unavailable',503],['bounded',503]] as const) {
+  for (const [scenario,status] of [['free',403],['flex',403],['denied',403],['legacy',409],['foreign',404],['testing',503],['norole',403],['malformed',503],['wrongscope',503],['unavailable',503],['bounded',503],['oversized',503],['streamoversized',503]] as const) {
     const response = await request.get(url(),{headers:headers(scenario)});
     expect(response.status(),scenario).toBe(status);
     expect(response.headers()['cache-control']).toContain('no-store');
@@ -60,7 +64,7 @@ test('real BFF rejects anonymous, unsupported parameters, denied plans and cross
     if (['free','flex','denied'].includes(scenario)) expect(body.code).toBe('PLAN_FEATURE_REQUIRED');
     if (scenario === 'bounded') expect(body.code).toBe('ANALYTICS_WINDOW_TOO_LARGE');
   }
-  for (const scenario of ['team','custom','viewer']) {
+  for (const scenario of ['team','custom','customfree','viewer','contributor']) {
     const response = await request.get(url(),{headers:headers(scenario)});
     expect(response.status(),scenario).toBe(200);
     expect(await response.json()).toEqual(analyticsSnapshot());
@@ -112,7 +116,7 @@ for (const scenario of ['free','flex','denied','bounded','unavailable'] as const
       scenario==='bounded' ? 'This range exceeds the available exact analytics query limit. Choose a shorter range.' : 'Analytics could not be loaded for this time range. Try again.';
     await expect(page.getByText(message,{exact:true})).toBeVisible();
     await expect(page.getByTestId('analytics-report')).toHaveCount(0);
-    if (scenario==='free'||scenario==='flex') expect(requests).toBe(0);
+    expect(requests).toBe(1); // authoritative server, never advisory plan-only denial
   });
 }
 
@@ -141,4 +145,12 @@ test('an in-flight prior project response cannot replace the newly selected proj
     await expect(page.getByRole('table',{name:'Current latency distribution'})).not.toContainText('320 ms');
     await expect(page.getByLabel('Project',{exact:true})).toHaveValue(analyticsOtherProject);
   } finally { releaseFirst?.(); }
+});
+
+
+test('approved Custom access is not pre-denied by an advisory Free catalog', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:cookie('customfree'),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.goto('/dashboard/analytics');
+  await expect(page.getByTestId('analytics-report')).toBeVisible();
+  await expect(page.getByRole('table',{name:'Current latency distribution'})).toContainText('320 ms');
 });

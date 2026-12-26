@@ -1,7 +1,7 @@
 import { publicAccountId } from './account-profile';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const roles = new Set(['owner', 'admin', 'developer', 'viewer']);
+const roles = new Set(['owner', 'admin', 'developer', 'contributor', 'viewer']);
 const plans = new Set(['free', 'flex', 'team', 'custom']);
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -49,6 +49,3 @@ export function parseAnalyticsInventory(value: unknown): AnalyticsInventory | nu
   return { actor, projects };
 }
 
-export function analyticsPlanDenied(project: AnalyticsProject) {
-  return project.plan === 'free' || project.plan === 'flex';
-}
