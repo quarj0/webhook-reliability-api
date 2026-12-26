@@ -6,14 +6,25 @@ from decimal import Decimal
 from threading import Barrier
 from unittest import skipUnless
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.billing.custom_periods import active_custom_period, legacy_event_purchase_allowed
-from apps.billing.models import CustomCheckoutPolicy, CustomCheckoutQuote, CustomWorkspacePeriod
+from apps.billing.custom_periods import (
+    active_custom_period,
+    legacy_event_purchase_allowed,
+    paid_period_state,
+    pending_custom_period,
+)
+from apps.billing.models import (
+    CustomCheckoutPolicy,
+    CustomCheckoutQuote,
+    CustomWorkspacePeriod,
+    WorkspaceGoAllocation,
+)
 from apps.billing.pricing_preview_api import pricing_catalog_revision
 from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.renewal import checkout_integration_identity
@@ -132,10 +143,20 @@ class CustomCheckoutAuthorityTests(TestCase):
     @patch(RUNTIME, return_value=True)
     @patch(INITIALIZE, side_effect=initialize)
     @patch(RATE)
-    def test_exact_quote_consent_one_initialize_and_verified_capacity(
+    def test_exact_quote_consent_one_initialize_and_verified_pending_capacity(
         self, rate, provider, runtime
     ):
         rate.return_value = RateObservation(Decimal("10"), self.now)
+        free_allocation = WorkspaceGoAllocation.objects.create(
+            workspace_id=self.project.account_id,
+            target_id=uuid4(),
+            epoch=1,
+            month=self.now.date().replace(day=1),
+            source=WorkspaceGoAllocation.Source.FREE,
+            expires_at=self.now + timedelta(days=10),
+            units=50_000,
+            project_ids=[str(self.project.pk)],
+        )
         token = self.preview()
         first = self.quote(token)
         self.assertEqual(first.status_code, 201, first.data)
@@ -161,16 +182,30 @@ class CustomCheckoutAuthorityTests(TestCase):
         charge = BillingRecord.objects.get()
         self.assertFalse(CustomWorkspacePeriod.objects.exists())
         self.assertEqual(charge.status, BillingRecord.Status.UNVERIFIED)
+        # A temporarily lost runtime readiness witness cannot start the clock,
+        # but verified funding must remain an exact paid pending receipt.
+        runtime.return_value = False
         with patch(VERIFY, return_value=self.provider_verification(charge)):
             self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
             self.assertEqual(_reconcile_verified_payment(charge.external_id), "already")
-        period = active_custom_period(self.project.account_id)
+        period = pending_custom_period(self.project.account_id)
         self.assertIsNotNone(period)
+        self.assertIsNone(active_custom_period(self.project.account_id))
         self.assertEqual(period.credit_units, 3_000_000)
         self.assertEqual(period.project_limit, 15)
         self.assertEqual(period.retention_days, 120)
         self.assertEqual(period.delivery_capacity_per_second, 100)
-        self.assertEqual(period.ends_at - period.starts_at, timedelta(days=30))
+        self.assertIsNone(period.starts_at)
+        self.assertIsNone(period.ends_at)
+        self.assertIsNone(period.contract_id)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CustomWorkspacePeriod.objects.filter(pk=period.pk).update(credit_units=9_000_000)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CustomWorkspacePeriod.objects.filter(pk=period.pk).update(starts_at=timezone.now())
+        self.assertEqual(period.activation_deadline - period.verified_at, timedelta(minutes=15))
+        self.assertEqual(
+            paid_period_state(period, now=period.activation_deadline), "activation_review_required"
+        )
         self.assertEqual(period.payload_policy, "payload-64kib-v1")
         self.assertEqual(period.record_id, charge.pk)
         self.assertEqual(CustomWorkspacePeriod.objects.count(), 1)
@@ -178,6 +213,21 @@ class CustomCheckoutAuthorityTests(TestCase):
         read = self.client.get(self.prefix + "custom/period/", secure=True)
         self.assertEqual(read.status_code, 200, read.data)
         self.assertEqual(read.data["credit_units"], 3_000_000)
+        self.assertFalse(read.data["active"])
+        self.assertEqual(read.data["status"], "paid_pending_activation")
+        self.assertIsNone(read.data["starts_at"])
+        detail = self.client.get(
+            self.prefix + f"payment-intents/{initial.data['id']}/",
+            secure=True,
+        )
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(detail.data["status"], "paid_pending_activation")
+        free_allocation.refresh_from_db()
+        self.assertIsNone(free_allocation.consumed)
+        self.assertIsNone(free_allocation.refund_seal_requested_at)
+        self.assertEqual(free_allocation.units, 50_000)
+        self.project.subscription.refresh_from_db()
+        self.assertNotEqual(self.project.subscription.plan_code, "custom")
 
     @patch(RUNTIME, return_value=True)
     @patch(INITIALIZE, side_effect=initialize)
@@ -255,7 +305,7 @@ class CustomCheckoutAuthorityTests(TestCase):
 
         with patch(VERIFY, side_effect=provider_refund):
             self.assertEqual(reconcile(), "pending")
-            self.assertIsNotNone(active_custom_period(self.project.account_id))
+            self.assertIsNotNone(pending_custom_period(self.project.account_id))
             refund_status = "processed"
             self.assertEqual(reconcile(), "processed")
             self.assertEqual(reconcile(), "already")
@@ -263,6 +313,7 @@ class CustomCheckoutAuthorityTests(TestCase):
         charge.refresh_from_db()
         self.assertIsNotNone(period.revoked_at)
         self.assertEqual(charge.status, BillingRecord.Status.REFUNDED)
+        self.assertIsNone(pending_custom_period(self.project.account_id))
         self.assertIsNone(active_custom_period(self.project.account_id))
         self.assertFalse(legacy_event_purchase_allowed(self.project.account_id))
         refund = BillingRefund.objects.get()
@@ -397,4 +448,5 @@ class ConcurrentCustomAuthorityTests(TransactionTestCase):
             replies = [f.result(timeout=15) for f in (pool.submit(verify), pool.submit(verify))]
         self.assertEqual(sorted(replies), ["already", "succeeded"])
         self.assertEqual(CustomWorkspacePeriod.objects.count(), 1)
-        self.assertEqual(active_custom_period(self.project.account_id).record_id, charge.pk)
+        self.assertEqual(pending_custom_period(self.project.account_id).record_id, charge.pk)
+        self.assertIsNone(active_custom_period(self.project.account_id))

@@ -15,12 +15,45 @@ def install_guards(apps, editor):
             IF TG_OP = 'DELETE' THEN
                 RAISE EXCEPTION USING ERRCODE='23514', MESSAGE='Custom policy is immutable';
             END IF;
+            IF TG_OP = 'INSERT' THEN
+                IF NEW.contract_id IS NOT NULL OR NEW.starts_at IS NOT NULL
+                   OR NEW.ends_at IS NOT NULL OR NEW.activation_digest <> ''
+                   OR NEW.activation_review_at IS NOT NULL OR NEW.revoked_at IS NOT NULL
+                   OR NEW.activation_deadline IS DISTINCT FROM
+                       NEW.verified_at + interval '15 minutes'
+                THEN RAISE EXCEPTION USING ERRCODE='23514',
+                    MESSAGE='New Custom period must be pending';
+                END IF;
+                RETURN NEW;
+            END IF;
             IF TG_TABLE_NAME = 'billing_customcheckoutquote' THEN
                 IF to_jsonb(OLD) - ARRAY['intent_id', 'owner_id'] <>
                    to_jsonb(NEW) - ARRAY['intent_id', 'owner_id']
                    OR (OLD.intent_id IS NOT NULL AND NEW.intent_id IS DISTINCT FROM OLD.intent_id)
                    OR (NEW.owner_id IS NOT NULL AND NEW.owner_id IS DISTINCT FROM OLD.owner_id)
                 THEN RAISE EXCEPTION USING ERRCODE='23514', MESSAGE='Custom quote is immutable';
+                END IF;
+            ELSIF TG_TABLE_NAME = 'billing_customworkspaceperiod' THEN
+                IF to_jsonb(OLD) - ARRAY['contract_id','starts_at','ends_at',
+                    'activation_digest','activation_review_at','revoked_at'] <>
+                   to_jsonb(NEW) - ARRAY['contract_id','starts_at','ends_at',
+                    'activation_digest','activation_review_at','revoked_at']
+                   OR (OLD.revoked_at IS NOT NULL
+                       AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+                   OR (OLD.activation_review_at IS NOT NULL
+                       AND NEW.activation_review_at IS DISTINCT FROM OLD.activation_review_at)
+                   OR (OLD.starts_at IS NOT NULL AND (
+                       NEW.starts_at IS DISTINCT FROM OLD.starts_at
+                       OR NEW.ends_at IS DISTINCT FROM OLD.ends_at
+                       OR NEW.contract_id IS DISTINCT FROM OLD.contract_id
+                       OR NEW.activation_digest IS DISTINCT FROM OLD.activation_digest))
+                   OR (OLD.starts_at IS NULL AND NEW.starts_at IS NOT NULL AND (
+                       OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NOT NULL
+                       OR OLD.activation_review_at IS NOT NULL
+                       OR NEW.activation_review_at IS NOT NULL
+                       OR NEW.ends_at IS DISTINCT FROM NEW.starts_at + interval '30 days'
+                       OR NEW.activation_digest !~ '^[a-f0-9]{64}$'))
+                THEN RAISE EXCEPTION USING ERRCODE='23514', MESSAGE='Custom period is immutable';
                 END IF;
             ELSE
                 IF to_jsonb(OLD) - 'revoked_at' <> to_jsonb(NEW) - 'revoked_at'
@@ -39,7 +72,7 @@ def install_guards(apps, editor):
             BEFORE UPDATE ON billing_customcheckoutquote
             FOR EACH ROW EXECUTE FUNCTION hookstride_custom_authority_immutable();
         CREATE TRIGGER wh_custom_period_immutable
-            BEFORE UPDATE ON billing_customworkspaceperiod
+            BEFORE INSERT OR UPDATE ON billing_customworkspaceperiod
             FOR EACH ROW EXECUTE FUNCTION hookstride_custom_authority_immutable();
     """)
 
@@ -195,8 +228,11 @@ class Migration(migrations.Migration):
                         default=uuid.uuid4, editable=False, primary_key=True, serialize=False
                     ),
                 ),
-                ("starts_at", models.DateTimeField()),
-                ("ends_at", models.DateTimeField()),
+                ("starts_at", models.DateTimeField(null=True)),
+                ("ends_at", models.DateTimeField(null=True)),
+                ("activation_digest", models.CharField(blank=True, max_length=64)),
+                ("activation_deadline", models.DateTimeField()),
+                ("activation_review_at", models.DateTimeField(null=True)),
                 ("credit_units", models.PositiveBigIntegerField()),
                 ("project_limit", models.PositiveSmallIntegerField()),
                 ("retention_days", models.PositiveSmallIntegerField()),
@@ -209,6 +245,7 @@ class Migration(migrations.Migration):
                     "contract",
                     models.OneToOneField(
                         on_delete=django.db.models.deletion.CASCADE,
+                        null=True,
                         to="billing.workspaceenterprisecontract",
                     ),
                 ),
@@ -248,10 +285,33 @@ class Migration(migrations.Migration):
                                 payload_policy="payload-64kib-v1",
                             )
                             & models.Q(provider_paid_at__lte=models.F("verified_at"))
-                            & models.Q(verified_at=models.F("starts_at"))
-                            & models.Q(starts_at__lt=models.F("ends_at"))
+                            & models.Q(verified_at__lt=models.F("activation_deadline"))
+                            & (
+                                models.Q(
+                                    contract__isnull=True,
+                                    starts_at__isnull=True,
+                                    ends_at__isnull=True,
+                                    activation_digest="",
+                                )
+                                | (
+                                    models.Q(
+                                        contract__isnull=False,
+                                        starts_at__isnull=False,
+                                        ends_at__isnull=False,
+                                        starts_at__gte=models.F("verified_at"),
+                                        starts_at__lte=models.F("activation_deadline"),
+                                        starts_at__lt=models.F("ends_at"),
+                                    )
+                                    & ~models.Q(activation_digest="")
+                                )
+                            )
                         ),
                         name="custom_period_exact_bounds",
+                    ),
+                    models.UniqueConstraint(
+                        fields=["workspace"],
+                        condition=models.Q(starts_at__isnull=True, revoked_at__isnull=True),
+                        name="one_pending_custom_period",
                     ),
                 ]
             },

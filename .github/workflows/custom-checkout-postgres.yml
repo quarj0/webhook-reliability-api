@@ -80,7 +80,7 @@ jobs:
           from xml.etree import ElementTree
           cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
           required = {
-              "test_exact_quote_consent_one_initialize_and_verified_capacity",
+              "test_exact_quote_consent_one_initialize_and_verified_pending_capacity",
               "test_missing_runtime_or_revoked_policy_cannot_fetch_rate_or_initialize",
               "test_late_verified_payment_does_not_grant_capacity",
               "test_database_guards_preserve_approved_policy_and_quote",

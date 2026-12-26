@@ -26,7 +26,7 @@ from .custom_checkout import (
     priced_amount,
     terms_for,
 )
-from .custom_periods import active_custom_period
+from .custom_periods import active_custom_period, paid_period_state, pending_custom_period
 from .models import BillingCheckoutIntent, CustomCheckoutQuote
 from .payment_intents_api import (
     CheckoutIntentReceipt,
@@ -368,16 +368,22 @@ class CustomPaidPeriodView(PaymentIntentBase):
     def get(self, request, project_id):
         with transaction.atomic():
             project = locked_billing_owner(request.user, request.auth, project_id)
-            period = active_custom_period(project.account_id)
+            period = active_custom_period(project.account_id) or pending_custom_period(
+                project.account_id
+            )
             if period is None:
-                return Response({"active": False, "plan": "custom"})
+                return Response({"active": False, "plan": "custom", "status": "inactive"})
+            state = paid_period_state(period)
             return Response(
                 {
-                    "active": True,
+                    "active": state == "succeeded",
+                    "status": "active" if state == "succeeded" else state,
                     "plan": "custom",
                     "period_id": str(period.pk),
                     "starts_at": period.starts_at,
                     "ends_at": period.ends_at,
+                    "verified_at": period.verified_at,
+                    "activation_deadline": period.activation_deadline,
                     "credit_units": period.credit_units,
                     "workspace_projects": period.project_limit,
                     "retention_days": period.retention_days,

@@ -34,7 +34,7 @@ from apps.billing.purchase_terms import (
     is_billing_provider_reference,
     snapshot_plan,
 )
-from apps.billing.renewal import checkout_integration_identity, clear_renewal
+from apps.billing.renewal import checkout_integration_identity
 from apps.billing.usd_fx import FX_NAME
 from apps.billing.usd_pricing import MAX_GATEWAY_AMOUNT_MINOR
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
@@ -47,7 +47,7 @@ from apps.controlplane.models import (
 
 HASH = re.compile(r"[a-f0-9]{64}")
 WINDOW = timedelta(minutes=10)
-PERIOD = timedelta(days=30)
+ACTIVATION_REVIEW_WINDOW = timedelta(minutes=15)
 
 
 def digest(data):
@@ -179,11 +179,18 @@ def eligible_workspace(project, now):
             ProjectSubscription.Provider.MANUAL,
         )
         or active_custom_period(workspace_id, now=now)
+        or CustomWorkspacePeriod.objects.filter(
+            workspace_id=workspace_id,
+            starts_at__isnull=True,
+            revoked_at__isnull=True,
+        ).exists()
         or active_paid_subscriptions(workspace_id, now=now).filter(plan_code="team").exists()
         or WorkspaceGoAllocation.objects.filter(
             workspace_id=workspace_id,
             consumed__isnull=True,
-        ).exists()
+        )
+        .exclude(source=WorkspaceGoAllocation.Source.FREE)
+        .exists()
     ):
         return False
     prior_flex = ProjectSubscription.objects.filter(
@@ -275,7 +282,7 @@ def custom_intent_link_eligible(intent):
 
 
 def settle_custom_payment(record, payment):
-    """Caller holds the verified charge lock; grant once in the same DB transaction."""
+    """Caller holds the charge lock; record funding once, without activating capacity."""
     quote = anchor(record)
     if quote is None:
         return "conflict"
@@ -335,33 +342,16 @@ def settle_custom_payment(record, payment):
             role=AccountMembership.Role.OWNER,
         ).exists()
         or not eligible_workspace(project, now)
-        or not checkout_runtime_ready(project, policy, quote.selection)
     ):
         return "conflict"
-    subscription = ProjectSubscription.objects.select_for_update().get(pk=record.subscription_id)
-    # A prior expired self-service period can be superseded only after the
-    # independently verified runtime gate has reconciled its exact old escrow.
-    WorkspaceEnterpriseContract.objects.filter(
-        workspace_id=quote.workspace_id,
-        status=WorkspaceEnterpriseContract.Status.APPROVED,
-        valid_until__lte=now,
-    ).update(status=WorkspaceEnterpriseContract.Status.SUPERSEDED, status_changed_at=now)
-    ends = now + PERIOD
-    contract = WorkspaceEnterpriseContract.objects.create(
-        workspace_id=quote.workspace_id,
-        reference=f"self-service-custom:{quote.pk}",
-        valid_from=now,
-        valid_until=ends,
-        approved_at=now,
-    )
+    # Verified funding is not target activation. Retain the existing Free
+    # authority and funded delivery until the runtime independently prepares,
+    # fences and reconciles that exact grant. The paid clock is still stopped.
     selection = quote.selection
-    period = CustomWorkspacePeriod.objects.create(
+    CustomWorkspacePeriod.objects.create(
         workspace_id=quote.workspace_id,
         quote=quote,
         record=record,
-        contract=contract,
-        starts_at=now,
-        ends_at=ends,
         credit_units=selection["capacity_units"],
         project_limit=selection["workspace_projects"],
         retention_days=selection["retention_days"],
@@ -369,25 +359,10 @@ def settle_custom_payment(record, payment):
         payload_policy=selection["credit_unit_policy_id"],
         provider_paid_at=paid_at,
         verified_at=now,
+        activation_deadline=now + ACTIVATION_REVIEW_WINDOW,
     )
-    clear_renewal(subscription)
-    subscription.plan_code = "custom"
-    subscription.provider = ProjectSubscription.Provider.DIRECT
-    subscription.status = ProjectSubscription.Status.ACTIVE
-    subscription.current_period_end = ends
-    subscription.metadata = {**subscription.metadata, "custom_period_id": str(period.pk)}
-    subscription.save(
-        update_fields=[
-            "plan_code",
-            "provider",
-            "status",
-            "current_period_end",
-            "metadata",
-            "updated_at",
-        ]
-    )
-    # Do not inflate a legacy project quota; the exact paid-period runtime
-    # authority, not a Free/Team calendar fallback, consumes Custom units.
+    # No legacy subscription/quota/contract mutation here. The exact runtime
+    # preparation/seal authority alone may activate this verified purchase.
     record.status = BillingRecord.Status.SUCCEEDED
     record.save(update_fields=["status"])
     return "succeeded"

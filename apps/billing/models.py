@@ -345,15 +345,20 @@ class CustomCheckoutQuote(models.Model):
 
 
 class CustomWorkspacePeriod(models.Model):
-    """Verified one-time purchase, exact immutable workspace capacity for 30 days."""
+    """Verified purchase; the 30-day capacity clock starts only at activation."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
     quote = models.OneToOneField(CustomCheckoutQuote, on_delete=models.CASCADE)
     record = models.OneToOneField("controlplane.BillingRecord", on_delete=models.CASCADE)
-    contract = models.OneToOneField(WorkspaceEnterpriseContract, on_delete=models.CASCADE)
-    starts_at = models.DateTimeField()
-    ends_at = models.DateTimeField()
+    contract = models.OneToOneField(
+        WorkspaceEnterpriseContract, on_delete=models.CASCADE, null=True,
+    )
+    starts_at = models.DateTimeField(null=True)
+    ends_at = models.DateTimeField(null=True)
+    activation_digest = models.CharField(max_length=64, blank=True)
+    activation_deadline = models.DateTimeField()
+    activation_review_at = models.DateTimeField(null=True)
     credit_units = models.PositiveBigIntegerField()
     project_limit = models.PositiveSmallIntegerField()
     retention_days = models.PositiveSmallIntegerField()
@@ -374,9 +379,25 @@ class CustomWorkspacePeriod(models.Model):
                              delivery_capacity_per_second__lte=200,
                              payload_policy="payload-64kib-v1")
                     & models.Q(provider_paid_at__lte=models.F("verified_at"))
-                    & models.Q(verified_at=models.F("starts_at"))
-                    & models.Q(starts_at__lt=models.F("ends_at"))
+                    & models.Q(verified_at__lt=models.F("activation_deadline"))
+                    & (
+                        models.Q(contract__isnull=True, starts_at__isnull=True,
+                                 ends_at__isnull=True, activation_digest="")
+                        | (
+                            models.Q(contract__isnull=False, starts_at__isnull=False,
+                                     ends_at__isnull=False,
+                                     starts_at__gte=models.F("verified_at"),
+                                     starts_at__lte=models.F("activation_deadline"),
+                                     starts_at__lt=models.F("ends_at"))
+                            & ~models.Q(activation_digest="")
+                        )
+                    )
                 ),
                 name="custom_period_exact_bounds",
+            ),
+            models.UniqueConstraint(
+                fields=["workspace"],
+                condition=models.Q(starts_at__isnull=True, revoked_at__isnull=True),
+                name="one_pending_custom_period",
             ),
         ]

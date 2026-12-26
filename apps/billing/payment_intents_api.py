@@ -89,6 +89,8 @@ class CheckoutIntentReceipt(serializers.Serializer):
             BillingRecord.Status.ABANDONED,
             BillingRecord.Status.REFUNDED,
             "review_required",
+            "paid_pending_activation",
+            "activation_review_required",
         ),
     )
     plan_code = serializers.ChoiceField(choices=("flex", "team", "custom"))
@@ -203,6 +205,10 @@ def _receipt(intent, identity=None):
     record = intent.charge
     state = record.customer_status
     authorization_url = None
+    if record.plan_code == "custom" and state == BillingRecord.Status.SUCCEEDED:
+        from apps.billing.custom_periods import custom_paid_receipt_status
+
+        state = custom_paid_receipt_status(record)
     if state == "unverified":
         if record.checkout_absent_at is not None and identity == intent.integration_identity:
             state = "expired"

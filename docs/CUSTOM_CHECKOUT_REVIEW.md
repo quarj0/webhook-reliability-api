@@ -32,8 +32,18 @@ before independent tax, currency, price and runtime verification.
 
 The quote reserves no credits and the payment intent grants no credits. Only
 an exact server-verified original provider payment within the accepted window
-can create the immutable period, approved contract and successful charge in
-one transaction. A processed refund revokes this exact authority and requires
+can create the immutable funded pending period and successful charge in one
+transaction. No contract, paid duration, subscription change or grant is
+created at payment verification. The receipt reads paid_pending_activation.
+Existing Free intake remains intact until actual runtime preparation and a
+durable transition request; abandoned or failed payment does not seal Free.
+The internal runtime must prove exact target preparation, fence and reconcile
+the existing grant, then commit one approved contract and immutable 30-day
+start/end and activation digest. Neither customer-visible active status nor
+target admission may be invented from a source payment alone. A 15-minute
+internal activation-review threshold marks failure for reconciliation/refund
+review; there is no automatic refund, recurring charge or unverified clock
+restart. A processed refund revokes this exact authority and requires
 reconciliation; it never guesses spent credits. Existing Team/Flex purchases
 and written agreements retain their original terms. No automatic Custom renewal
 or postpaid overage. A later purchase requires prior exact period/grant
@@ -42,10 +52,13 @@ settlement and no overlapping funding.
 **Required independent runtime dependency:** the actual reviewed implementation
 of apps.billing.custom_runtime.checkout_runtime_ready(project, policy, selection)
 must validate persisted, independently verified, exact source/target and capacity
-proofs and previously sealed allocations before authorizing payment. The
+proofs, existing grant identity and safe handoff capability before
+authorizing payment. The previously active Free grant is not sealed merely
+because the customer begins checkout. The
 missing implementation is deliberately false, not a feature toggle. The
-CustomWorkspacePeriod record is the period authority and may never fall through
-to a legacy calendar-month Free/Team/Flex ledger. The separate runtime work must
+CustomWorkspacePeriod record is immutable funding evidence; until the exact
+runtime activation proves the transition, it is not a grant. It may never be
+counted as a legacy calendar-month Free/Team/Flex balance. The separate runtime work must
 use distinct paid-period allocations, exact credit units, immutable retained
 period terms and effective delivery capacity, and prove refund/expiry
 sealing without discarding funded delivery. No review on this stack alone
