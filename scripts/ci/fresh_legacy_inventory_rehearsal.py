@@ -16,7 +16,7 @@ assert "127.0.0.1:" in os.environ["DATABASE_URL"]
 assert "/r2_legacy_inventory_fixture?" in os.environ["DATABASE_URL"]
 
 django.setup()
-from apps.webhooks.models import Account, Endpoint, Event, Project
+from apps.webhooks.models import Account, Endpoint, Event, Project  # noqa: E402
 
 path = (
     Path(os.environ["GITHUB_WORKSPACE"])
@@ -61,5 +61,6 @@ with redis.Redis.from_url(settings.CELERY_BROKER_URL, decode_responses=False) as
     )
     assert not report["authorizes_cutover"]
 print(
-    "PASS: actual archived 4552257 schema, TLS PostgreSQL, disposable Redis and positive funded/queue refusal"
+    "PASS: actual archived 4552257 schema, TLS PostgreSQL, disposable Redis, "
+    "positive funded/queue refusal"
 )

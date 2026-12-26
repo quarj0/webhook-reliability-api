@@ -21,7 +21,8 @@ GO_ROLES = (
 # Exact deployed 4552257 models. Unknown/new statuses fail conservatively.
 COUNTS = {
     "active_accounts": "SELECT count(*) FROM webhooks_account WHERE is_active",
-    "active_nonstaff_users": "SELECT count(*) FROM auth_user WHERE is_active AND NOT (is_staff OR is_superuser)",
+    "active_nonstaff_users": """SELECT count(*) FROM auth_user
+        WHERE is_active AND NOT (is_staff OR is_superuser)""",
     "active_memberships": "SELECT count(*) FROM controlplane_accountmembership WHERE is_active",
     "active_projects": "SELECT count(*) FROM webhooks_project WHERE is_active",
     "active_api_keys": """SELECT count(*) FROM webhooks_apikey
@@ -54,7 +55,8 @@ COUNTS = {
     "failed_or_abandoned_charge_rows": """SELECT count(*) FROM controlplane_billingrecord
         WHERE status IN ('failed','abandoned')""",
     "refunds_requiring_review": """SELECT count(*) FROM controlplane_billingrefund
-        WHERE status <> 'processed' OR NOT reconciled OR requires_review OR NOT entitlement_adjusted""",
+        WHERE status <> 'processed' OR NOT reconciled
+        OR requires_review OR NOT entitlement_adjusted""",
     "alert_outbox_pending_or_leased": """SELECT count(*) FROM alerts_failurealertoutbox
         WHERE status NOT IN ('sent','suppressed','exhausted')
         OR lease_id IS NOT NULL OR lease_until IS NOT NULL""",
@@ -71,7 +73,8 @@ COUNTS = {
              OR c.relname LIKE '%credithold%' OR c.relname LIKE '%credit_hold%'
              OR c.relname LIKE '%workspacegoallocation%')""",
     "other_database_sessions": """SELECT count(*) FROM pg_stat_activity
-        WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend'""",
+        WHERE datname=current_database() AND pid<>pg_backend_pid()
+        AND backend_type='client backend'""",
 }
 REVIEW_COUNTS = (
     "active_accounts",
@@ -281,9 +284,10 @@ def main():
 
         django.setup()
         import redis
-        from config.celery import app
         from django.conf import settings
         from django.db import connection, transaction
+
+        from config.celery import app
 
         counts, db_pin, role = inventory_db(
             connection, transaction.atomic, args.expected_database
