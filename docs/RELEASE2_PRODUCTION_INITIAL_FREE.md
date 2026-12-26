@@ -39,7 +39,11 @@ the exact existing binding without changing its grant/counters. Existing
 paid/current refresh paths are unchanged; the ordinary app/scheduler never
 uses a recurring administrator or schema-owner Go connection.
 
-The same production refresh command recognizes only eligible pristine Free
+The configured production worker role also fails closed for pending legacy
+Django admission; it cannot create history before first Go authority. The
+fresh production runbook retires public v1 event/ingest URLs and keeps existing
+billing reservations paused until reviewed paid activation. Existing ordinary
+legacy configuration is unchanged. The same production refresh command recognizes only eligible pristine Free
 uncommissioned workspaces. Existing readiness metrics must not substitute
 for actual customer event acceptance. New clean signup activates on the
 production periodic refresh; a configuration failure remains unavailable

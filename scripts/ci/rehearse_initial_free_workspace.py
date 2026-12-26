@@ -21,13 +21,16 @@ from django.test import override_settings
 from django.utils import timezone
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from rest_framework.exceptions import ValidationError
+from rest_framework.test import APIClient
 
 from apps.billing.go_escrow import GoEscrowConflict, reserve_remaining_free
 from apps.billing.models import WorkspaceGoAllocation
+from apps.billing.renewal import reserve_checkout
 from apps.controlplane.go_production_config import stage_commissioned_configuration
 from apps.controlplane.go_production_initial_free import activate_initial_free
 from apps.controlplane.go_production_refresh import refresh_commissioned_workspace
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, BillingRecord
 from apps.security.passwordless import consume_code, issue_code, verified_user
 from apps.webhooks.models import APIKey, Endpoint, Event, Project
 
@@ -87,6 +90,29 @@ def run():
     with override_settings(CONTROL_DEFAULT_EVENT_QUOTA=1000,WEBHOOK_SIGNING_KEYS=signing_keys,
                            WEBHOOK_SIGNING_ACTIVE_KEY_ID="k1",GO_DASHBOARD_READ_TOKEN=""):
         project,endpoint,key=signup("new")
+        # Fresh candidate production role must not permit legacy event history
+        # before automatic initial authority, even through an existing v1 mount.
+        with (
+            patch.dict(os.environ,{"HOOKSTRIDE_GO_FLEET_WORKER_LOGIN":"hookstride_prod_go_worker"}),
+            override_settings(ALLOWED_HOSTS=["testserver"],
+                              HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=True),
+        ):
+            denied=APIClient().post(
+                "/api/v1/events/",{"endpoint":str(endpoint.pk),"event_type":"fixture.legacy",
+                                    "payload":{}},
+                format="json",secure=True,HTTP_AUTHORIZATION="Bearer "+key,
+            )
+            assert denied.status_code==503 and "provisioning" in str(denied.data["detail"])
+            assert not Event.objects.filter(endpoint__project=project).exists()
+            user=AccountMembership.objects.get(account_id=project.account_id,role="owner").user
+            try:
+                reserve_checkout(project,user,reference="whr_synthetic_fresh",
+                                 plan_code="flex",plan={})
+            except ValidationError:
+                pass
+            else:
+                raise AssertionError("Fresh paused billing made an actual checkout reservation")
+            assert not BillingRecord.objects.filter(subscription__project=project).exists()
         foreign,foreign_endpoint,_=signup("historical")
         # Any historical legacy event blocks automatic initial ownership,
         # even if its monthly usage row is zero/missing.
