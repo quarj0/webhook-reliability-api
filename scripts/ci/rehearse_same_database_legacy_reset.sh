@@ -56,6 +56,21 @@ if "${psql[@]}" -d hookstride -f "$FIXTURE_TMP/reset.sql" >"$FIXTURE_TMP/refusal
 test "$("${psql[@]}" -d hookstride -Atc 'SELECT count(*) FROM public.webhooks_account')" = 1
 test "$("${psql[@]}" -d hookstride -Atc "SELECT to_regclass('public.unrelated_fixture') IS NOT NULL")" = t
 "${psql[@]}" -d hookstride -q -c 'DROP TABLE public.unrelated_fixture'
+# Database-level DDL event trigger is out of the table/object list; must refuse.
+"${psql[@]}" -d hookstride -q <<'SQL'
+CREATE FUNCTION pg_catalog.synthetic_event_trigger() RETURNS event_trigger LANGUAGE plpgsql
+AS $$ BEGIN RETURN; END $$;
+CREATE EVENT TRIGGER synthetic_event_trigger ON ddl_command_start
+EXECUTE FUNCTION pg_catalog.synthetic_event_trigger();
+SQL
+if "${psql[@]}" -d hookstride -f "$FIXTURE_TMP/reset.sql" >"$FIXTURE_TMP/event-refusal.log" 2>&1; then
+    echo 'ERROR event trigger reset accepted'; exit 1
+fi
+test "$("${psql[@]}" -d hookstride -Atc 'SELECT count(*) FROM public.webhooks_account')" = 1
+"${psql[@]}" -d hookstride -q <<'SQL'
+DROP EVENT TRIGGER synthetic_event_trigger;
+DROP FUNCTION pg_catalog.synthetic_event_trigger();
+SQL
 "${psql[@]}" -d hookstride -f "$FIXTURE_TMP/reset.sql" >"$FIXTURE_TMP/reset.log" 2>&1 || { cat "$FIXTURE_TMP/reset.log"; exit 1; }
 grep HOOKSTRIDE_TEST_SCHEMA_RESET_ONLY "$FIXTURE_TMP/reset.log"
 test "$("${psql[@]}" -d hookstride -Atc "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace")" = 0

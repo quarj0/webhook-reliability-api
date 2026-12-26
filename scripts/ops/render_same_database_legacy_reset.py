@@ -168,6 +168,7 @@ SCOPE = """
       );
     SELECT count(*) INTO extra_extensions FROM pg_catalog.pg_extension
       WHERE extname<>'plpgsql';
+    SELECT count(*) INTO event_triggers FROM pg_catalog.pg_event_trigger;
     SELECT count(*) INTO user_triggers FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c
       ON c.oid=t.tgrelid WHERE c.relnamespace='public'::regnamespace AND NOT t.tgisinternal;
     IF EXISTS (SELECT FROM pg_catalog.pg_constraint q JOIN pg_catalog.pg_class c
@@ -198,10 +199,12 @@ SCOPE = """
       AND other_relations=0 AND owned_index_count=199 AND total_index_count=199
       AND bound_sequence_count=19 AND table_owner_count=1 AND other_schemas=0
       AND public_routines=0 AND public_types=102 AND expected_implicit_types=102
-      AND extra_extensions=0 AND user_triggers=0 AND policies=0 AND row_security_tables=0
+      AND extra_extensions=0 AND event_triggers=0 AND user_triggers=0
+      AND policies=0 AND row_security_tables=0
       AND migration_count=52 AND migration_sha=expected_migration_sha AND go_roles=0
       AND EXISTS (SELECT FROM pg_catalog.pg_roles WHERE oid=app_owner
-                   AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls));
+                   AND NOT (rolsuper OR rolcreatedb OR rolcreaterole
+                            OR rolbypassrls OR rolreplication));
 
     -- Exact metadata fingerprint; no customer rows, keys or ACL contents output.
     SELECT encode(sha256(convert_to(jsonb_build_object(
@@ -291,7 +294,8 @@ DECLARE
     other_relations bigint; owned_index_count bigint; total_index_count bigint;
     bound_sequence_count bigint; table_owner_count bigint; other_schemas bigint;
     public_routines bigint; public_types bigint; expected_implicit_types bigint;
-    extra_extensions bigint; user_triggers bigint; policies bigint; row_security_tables bigint;
+    extra_extensions bigint; event_triggers bigint; user_triggers bigint; policies bigint;
+    row_security_tables bigint;
     defaults_acl bigint; explicit_relation_acl bigint; migration_count bigint; migration_sha text;
     go_roles bigint; scope_ok boolean; catalog_sha text;
     other_sessions bigint; prepared_xacts bigint; subscriptions bigint; logical_slots bigint;
@@ -307,7 +311,7 @@ BEGIN
       'migration_sha256',migration_sha,'other_user_schemas',other_schemas,
       'other_relations',other_relations,'public_routines',public_routines,
       'public_types',public_types,'expected_implicit_types',expected_implicit_types,
-      'extra_extensions',extra_extensions,'user_triggers',user_triggers,
+      'extra_extensions',extra_extensions,'event_triggers',event_triggers,'user_triggers',user_triggers,
       'policies',policies,'row_security_tables',row_security_tables,
       'default_acl_count',defaults_acl,'explicit_relation_acl_count',explicit_relation_acl,
       'go_roles',go_roles,'other_client_sessions',other_sessions,

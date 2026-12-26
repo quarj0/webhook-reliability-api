@@ -27,7 +27,8 @@ exact archived 4552257 Django migration graph, not a prefix wildcard.
 The shared renderer guard verifies physical exact tables/sequences, sequence
 ownership, 199 table-owned indexes, 102 implicit row/array types (no standalone
 types), 52 applied migration identities/digest, no unrelated user schemas
-or public routines/extensions/triggers/policies/Go roles, and one exact
+or public routines/extensions/triggers/policies/Go roles and no database DDL
+event triggers, and one exact
 nonprivileged application owner. Unexpected objects or changed schema refuse.
 It reports stable logical catalog SHA (column order, definitions, constraints,
 indexes, ownership/ACLs) and owner OID without rows/credentials/signing keys.
