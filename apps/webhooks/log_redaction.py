@@ -14,6 +14,9 @@ from .security import public_destination_address, public_destination_host
 
 REDACTED = "[REDACTED]"
 OMITTED = "[Non-JSON response omitted for credential safety]"
+# Diagnostics never need to scan more than the maximum admitted payload.
+# Refuse oversized text whole rather than leak a clipped credential prefix.
+MAX_DIAGNOSTIC_SOURCE_CHARS = 256 * 1024
 SENSITIVE_NAMES = {
     "authorization",
     "proxy_authorization",
@@ -178,8 +181,11 @@ SAFE_PATH_SEGMENTS = {
 
 
 def safe_url(raw: str) -> str:
+    value = str(raw)
+    if len(value) > 8192:
+        return REDACTED
     try:
-        parts = urlsplit(str(raw))
+        parts = urlsplit(value)
         if parts.scheme not in {"http", "https"} or not parts.hostname:
             return "[Invalid URL]"
         host = parts.hostname
@@ -211,13 +217,31 @@ _IPV6_LITERAL = re.compile(
     r"(?<![A-Za-z0-9_:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
     r"(?:%[A-Za-z0-9_.-]{1,64})?(?![0-9A-Fa-f:])"
 )
-_INTERNAL_NAME_LITERAL = re.compile(
-    r"(?i)\b(?:[a-z0-9-]+\.)*(?:localhost|(?:[a-z0-9-]+\.)"
-    r"(?:local|internal|home\.arpa|test|invalid))\b"
-)
+# A maximal host-like token is visited exactly once. Do not repeatedly retry
+# overlapping labels or resolve diagnostic destinations.
+_HOSTLIKE_TOKEN = re.compile(r"[A-Za-z0-9.-]+")
+
+
+def _redact_internal_hostname(match):
+    original = match.group(0)
+    labels = original.lower().split(".")
+    for index, label in enumerate(labels):
+        # Keep bare local host guidance protected; hyphens are word
+        # boundaries in the previous policy, so do not reveal partial names.
+        if "localhost" in label.split("-"):
+            return REDACTED
+        first = label.split("-", 1)[0]
+        if index and labels[index - 1] and first in {"local", "internal", "test", "invalid"}:
+            return REDACTED
+        if index and labels[index - 1] == "home" and first == "arpa":
+            return REDACTED
+    return original
 
 
 def _redact_network_literals(raw: str) -> str:
+    if len(raw) > MAX_DIAGNOSTIC_SOURCE_CHARS:
+        return "[TRUNCATED]"
+
     def checked(match):
         literal = match.group(0)
         try:
@@ -228,15 +252,24 @@ def _redact_network_literals(raw: str) -> str:
 
     raw = _IPV4_LITERAL.sub(checked, raw)
     raw = _IPV6_LITERAL.sub(checked, raw)
-    return _INTERNAL_NAME_LITERAL.sub(REDACTED, raw)
+    return _HOSTLIKE_TOKEN.sub(_redact_internal_hostname, raw)
 
 
 def safe_text(value: object, *, limit: int = 1024) -> str:
     raw = str(value or "")
+    if len(raw) > MAX_DIAGNOSTIC_SOURCE_CHARS:
+        return "[TRUNCATED]"
     raw = URL_PATTERN.sub(lambda m: safe_url(m.group(0)), raw)
     raw = CREDENTIAL_PATTERN.sub(REDACTED, raw)
     raw = _redact_network_literals(raw)
     return bounded(raw, limit)
+
+
+def _safe_diagnostic_key(key) -> str:
+    raw = str(key)
+    if len(raw) > MAX_DIAGNOSTIC_SOURCE_CHARS:
+        return "[TRUNCATED]"
+    return _redact_network_literals(HOOKSTRIDE_CREDENTIAL_PATTERN.sub(REDACTED, raw))[:100]
 
 
 def safe_value(value: object, *, depth: int = 0):
@@ -244,11 +277,9 @@ def safe_value(value: object, *, depth: int = 0):
         return "[TRUNCATED]"
     if isinstance(value, dict):
         return {
-            _redact_network_literals(
-                HOOKSTRIDE_CREDENTIAL_PATTERN.sub(REDACTED, str(key))
-            )[:100]: (
+            _safe_diagnostic_key(key): (
                 REDACTED
-                if sensitive_key(str(key))
+                if len(str(key)) > MAX_DIAGNOSTIC_SOURCE_CHARS or sensitive_key(str(key))
                 else safe_value(item, depth=depth + 1)
             )
             for key, item in list(value.items())[:100]
@@ -286,7 +317,10 @@ def safe_payload_preview(value: object) -> str | None:
 
 
 def _diagnostic_header_value(name, value):
-    raw = str(value).strip()
+    raw = str(value)
+    if len(raw) > 1024:
+        return REDACTED
+    raw = raw.strip()
     if name in {"content-type", "accept"}:
         media = raw.split(";", 1)[0].strip().lower()
         return media if media in _SAFE_MEDIA_TYPES else REDACTED
@@ -321,6 +355,8 @@ def safe_body(value: object, *, limit: int = 8192) -> str:
     """Capture only redacted JSON or an explicitly safe, trivial text response."""
     if value is None or value == b"" or value == "":
         return ""
+    if isinstance(value, (str, bytes)) and len(value) > MAX_DIAGNOSTIC_SOURCE_CHARS:
+        return "[TRUNCATED]"
     if isinstance(value, bytes):
         value = value.decode("utf-8", errors="replace")
     if isinstance(value, (dict, list)):

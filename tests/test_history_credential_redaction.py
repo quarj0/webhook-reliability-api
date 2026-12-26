@@ -1,5 +1,6 @@
 """Production-safe credential redaction regressions for Go history keys."""
 import json
+from time import monotonic
 
 from apps.webhooks.log_redaction import (
     REDACTED,
@@ -111,3 +112,29 @@ def test_opaque_headers_and_internal_addresses_never_enter_diagnostics():
         assert address not in safe_text(f"connection to {address} denied")
     assert "10.0.0.5" not in safe_text("connection to 10.0.0.5:5432 denied")
     assert safe_url("https://example.com/hook") == "https://example.com/hook"
+
+
+def test_internal_hostname_redaction_is_linear_on_valid_large_payload():
+    # 32 KiB public dotted text previously retried overlapping prefixes
+    # at every label boundary under the delivery row lock.
+    public = "a." * 16000 + "com"
+    start = monotonic()
+    assert safe_text(public, limit=len(public) + 1) == public
+    assert "TRUNCATED" in safe_body({"message": public}, limit=8192)
+    near_max = "a." * 130000 + "com"
+    assert "TRUNCATED" in safe_text(near_max, limit=8192)
+    assert "TRUNCATED" in safe_body({"message": near_max}, limit=8192)
+    assert monotonic() - start < 3, "Hostname redaction scaled superlinearly"
+    oversized = "private.internal." + "x" * (256 * 1024)
+    assert safe_text(oversized) == "[TRUNCATED]"
+    assert safe_body(oversized) == "[TRUNCATED]"
+    assert safe_value({oversized: "fixture"}) == {"[TRUNCATED]": REDACTED}
+    # A blocked suffix anywhere in this maximal token remains conservative.
+    assert safe_text("a." * 16000 + "internal", limit=128) == REDACTED
+    for name in ("database.internal", "sub.home.arpa", "localhost",
+                 "private.test", "metadata.invalid", "foo.internal-escape",
+                 "a.local.example.com"):
+        assert name not in safe_text("connection to " + name + " refused")
+    assert safe_text("A regular test and example.com are public.") == (
+        "A regular test and example.com are public."
+    )
