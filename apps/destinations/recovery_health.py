@@ -12,6 +12,7 @@ from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.events import go_history
+from apps.events.observation import observation_serving
 from apps.webhooks.models import Endpoint
 
 _STATES = frozenset({
@@ -60,6 +61,7 @@ def validate_snapshot(value, project_id, destination_id):
             result[field] = item
         if (count == 0) != (result["earliest_queue_availability_at"] is None):
             raise ValueError
+        result.update(observation_serving(result["observed_at"]))
         return result
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         raise go_history.GoHistoryUnavailable from None

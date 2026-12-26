@@ -20,6 +20,8 @@ type deliveryMetricsStore interface {
 }
 
 type deliveryMetricsSnapshot struct {
+	ObservedAt time.Time `json:"observed_at"`
+	observationServing
 	Project  string                 `json:"project"`
 	Window   deliveryMetricsWindow  `json:"window"`
 	Events   deliveryMetricsEvents  `json:"events"`
@@ -112,6 +114,8 @@ func (a api) deliveryMetrics(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	snapshot.ObservedAt = snapshot.Window.End
+	snapshot.observationServing = observationServed(snapshot.ObservedAt, time.Now())
 	writeJSON(w, http.StatusOK, snapshot)
 }
 

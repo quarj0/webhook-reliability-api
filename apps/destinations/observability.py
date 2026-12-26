@@ -18,6 +18,7 @@ from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.destinations.recovery_health import _STATES
 from apps.events import go_history
+from apps.events.observation import observation_serving
 from apps.webhooks.models import DeliveryAttempt, Endpoint, Event, Project
 
 _MAX_DESTINATIONS = 50
@@ -137,7 +138,7 @@ def _validate_observations(value, project, ids, recovery):
                 )
             results.append(result)
         return {
-            "project": str(project.pk), "observed_at": observed,
+            "project": str(project.pk), **observation_serving(observed),
             "recovery_available": recovery, "results": results,
         }
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):

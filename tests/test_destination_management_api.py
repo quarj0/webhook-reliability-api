@@ -431,9 +431,10 @@ class DestinationManagementAPITests(TestCase):
             "earliest_queue_availability_at": "2026-11-29T00:02:00Z",
             "consecutive_failures": 5, "dispatch_concurrency": 1,
         }
-        self.assertEqual(
-            validate_snapshot(snapshot, self.project.pk, self.destination.pk), snapshot
-        )
+        validated = validate_snapshot(snapshot, self.project.pk, self.destination.pk)
+        self.assertEqual({key: validated[key] for key in snapshot}, snapshot)
+        self.assertIsNotNone(validated["served_at"])
+        self.assertGreater(validated["observation_age_ms"], 0)
         for field, value in (
             ("circuit_state", []),
             ("queued_count", 10001),

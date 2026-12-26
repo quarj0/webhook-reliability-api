@@ -45,10 +45,17 @@ func TestPrivateHistoryV2ExactDashboardScope(t *testing.T) {
 	var page eventListPage
 	if err := json.Unmarshal(list.Body.Bytes(), &page); err != nil || page.Count != 1 ||
 		!strings.Contains(string(page.Results), own) || strings.Contains(string(page.Results), foreign) ||
-		!strings.Contains(string(page.Results), "payload_preview") {
+		!strings.Contains(string(page.Results), "payload_preview") || page.ObservedAt == nil || page.ServedAt.Before(*page.ObservedAt) || page.ObservationAgeMS == nil {
 		t.Fatalf("private list scope wrong: %s", list.Body.String())
 	}
-	request(token, owner.project, privateHistoryV2Base+"events/"+own+"/", 200, true)
+	detail := request(token, owner.project, privateHistoryV2Base+"events/"+own+"/", 200, true)
+	var item struct {
+		ObservedAt time.Time `json:"observed_at"`
+	}
+	served, err := time.Parse(time.RFC3339Nano, detail.Header().Get("X-Hookstride-Served-At"))
+	if json.Unmarshal(detail.Body.Bytes(), &item) != nil || item.ObservedAt.IsZero() || err != nil || served.Before(item.ObservedAt) {
+		t.Fatalf("detail did not preserve actual observation/serve evidence: %s %v", detail.Body.String(), err)
+	}
 	request(token, owner.project, privateHistoryV2Base+"events/"+foreign+"/", 404, true)
 	request(token, owner.project, privateHistoryV2Base+"delivery-metrics/?days=1", 200, true)
 	request(owner.key, owner.project, privateHistoryV2Base+"delivery-metrics/?days=1", 401, true)

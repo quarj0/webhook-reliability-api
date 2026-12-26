@@ -75,7 +75,7 @@ func TestDashboardDeliveryThroughputWindowsAndScope(t *testing.T) {
 		{"7d", [3]int64{2, 1, 2}}, {"30d", [3]int64{3, 1, 2}},
 	} {
 		got := request(token, tenant.project, path+"?window="+fixture.window, 200)
-		if got.Project != tenant.project || got.Window != fixture.window || len(got.Buckets) != throughputWindows[fixture.window].buckets {
+		if got.Project != tenant.project || got.Window != fixture.window || len(got.Buckets) != throughputWindows[fixture.window].buckets || !got.ObservedAt.Equal(got.End) || got.ServedAt.Before(got.ObservedAt) || got.ObservationAgeMS == nil {
 			t.Fatalf("wrong chart %+v", got)
 		}
 		var totals [3]int64

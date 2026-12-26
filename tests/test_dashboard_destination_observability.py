@@ -55,6 +55,9 @@ class DestinationObservabilityTests(TestCase):
                 "destination": [str(self.first.pk), str(self.second.pk)],
             })
         self.assertEqual(response.status_code, 200, response.data)
+        self.assertIsNotNone(response.data["observed_at"])
+        self.assertIsNotNone(response.data["served_at"])
+        self.assertGreaterEqual(response.data["observation_age_ms"], 0)
         rows = {row["destination"]: row for row in response.data["results"]}
         self.assertEqual(rows[str(self.first.pk)]["total"], 3)
         self.assertEqual(rows[str(self.first.pk)]["terminal_success_rate"], 50)

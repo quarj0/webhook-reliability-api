@@ -29,6 +29,8 @@ type eventListOptions struct {
 }
 
 type eventListPage struct {
+	ObservedAt *time.Time `json:"observed_at"`
+	observationServing
 	Count    int64           `json:"count"`
 	Next     *string         `json:"next"`
 	Previous *string         `json:"previous"`
@@ -73,6 +75,11 @@ func (a api) listEvents(w http.ResponseWriter, r *http.Request) {
 	if options.offset > 0 {
 		page.Previous = eventPageLink(r.URL, options.limit, max(0, options.offset-options.limit))
 	}
+	var observed time.Time
+	if page.ObservedAt != nil {
+		observed = *page.ObservedAt
+	}
+	page.observationServing = observationServed(observed, time.Now())
 	writeJSON(w, http.StatusOK, page)
 }
 
@@ -176,7 +183,7 @@ func queryEventList(ctx context.Context, db eventDetailQuerier, digest [32]byte,
 	err := db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
 		options.endpoint, options.origin, options.search, options.eventID, options.httpStatus,
 		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey, options.projectExport, options.dashboardPreview,
-	).Scan(&page.Count, &page.Results)
+	).Scan(&page.Count, &page.Results, &page.ObservedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return eventListPage{}, errAuthorization
 	}

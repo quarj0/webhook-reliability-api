@@ -15,6 +15,7 @@ from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.events import go_history
+from apps.events.observation import observation_serving
 from apps.webhooks.models import Event, Project
 
 # Match the existing dashboard's Testing chart exactly.
@@ -93,6 +94,7 @@ def validate_throughput(data, project, window):
         return {
             "project": str(project.pk), "window": window,
             "start": data["start"], "end": data["end"], "buckets": rows,
+            **observation_serving(data["end"], explicit=data.get("observed_at")),
         }
     except (KeyError, TypeError, ValueError, OverflowError):
         raise go_history.GoHistoryUnavailable from None

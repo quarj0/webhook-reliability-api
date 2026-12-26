@@ -15,6 +15,17 @@ on:
       - tests/test_go_key_scope_projection.py
       - apps/controlplane/go_inbound_sync.py
       - apps/events/history_revision.py
+      - apps/events/observation.py
+      - apps/events/api_views.py
+      - tests/test_console_resources.py
+      - apps/events/throughput.py
+      - apps/events/go_history.py
+      - apps/webhooks/metrics.py
+      - apps/destinations/recovery_health.py
+      - tests/test_control_delivery_window_metrics.py
+      - tests/test_dashboard_delivery_throughput.py
+      - tests/test_dashboard_destination_observability.py
+      - tests/test_delivery_window_metrics.py
       - tests/test_delivery_history_revision.py
       - apps/ingress/route_conditions.py
       - apps/ingress/route_lifecycle.py
@@ -168,7 +179,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DestinationRecoveryHealthScopeAndBound|ObservationFreshnessNeverFabricatesUnknownAge|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -200,6 +211,8 @@ jobs:
               "TestPrivateHistoryV2ExactDashboardScope",
               "TestPrivateHistoryV2SharesAliasCapacity",
               "TestDestinationObservabilityBatchScopeAndRecovery",
+              "TestDestinationRecoveryHealthScopeAndBound",
+              "TestObservationFreshnessNeverFabricatesUnknownAge",
               "TestDashboardReplayPrivateCommissionedScopeAndMetering",
               "TestInboundMTLSBoundTransactionRechecksGrant",
               "TestInboundMTLSRealTLSDatabaseBoundary",
@@ -217,6 +230,28 @@ jobs:
           assert expected <= passed, "A required PostgreSQL test did not pass"
           assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
           PY
+      - name: Verify scoped delivery observation freshness on PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q --junitxml="$RUNNER_TEMP/observation-freshness.xml" \
+            tests/test_control_delivery_window_metrics.py tests/test_dashboard_delivery_throughput.py \
+            tests/test_dashboard_destination_observability.py tests/test_delivery_window_metrics.py \
+            tests/test_destination_management_api.py::DestinationManagementAPITests::test_recovery_health_is_project_scoped_and_pause_takes_precedence \
+            tests/test_destination_management_api.py::DestinationManagementAPITests::test_recovery_health_rejects_inconsistent_or_malformed_observations \
+            tests/test_console_resources.py::ConsoleResourcesTests::test_events_are_filtered_scoped_paginated_and_detail_has_attempts \
+            tests/test_console_resources.py::ConsoleResourcesTests::test_go_inspector_observation_preserves_stale_timestamp_and_unknown_legacy
+          uv run python - <<'PYTEST'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "observation-freshness.xml").findall(".//testcase")
+          assert len(cases) == 27 and all(len(case) == 0 for case in cases), "Observation freshness fixtures did not pass"
+          PYTEST
       - name: Verify project delivery security posture and Testing isolation on PostgreSQL
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}

@@ -12,6 +12,8 @@ from django.db.models import Avg, Count, DurationField, ExpressionWrapper, F, Mi
 from django.db.models.functions import Coalesce, TruncDay, TruncHour
 from django.utils import timezone
 
+from apps.events.observation import observation_serving
+
 from .delivery_failure import SIGNING_KEY_UNAVAILABLE
 from .delivery_state import due_pending, interrupted
 from .models import DeliveryAttempt, Event
@@ -135,8 +137,10 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
     )
     end_to_end_p95_ms = round(elapsed.total_seconds() * 1000, 2) if elapsed is not None else None
     terminal = counts["delivered"] + counts["failed"]
+    queue = _queue_snapshot(project=project, now=now)
     return {
         "project": str(project.pk),
+        **observation_serving(now),
         "window": {
             "days": days,
             "start": since,
@@ -171,7 +175,7 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
                 if attempt_stats["mean_duration_ms"] is not None else None
             ),
         },
-        "queue": _queue_snapshot(project=project, now=now),
+        "queue": queue,
         "notes": {
             "event_cohort": "Events accepted during the rolling UTC window.",
             "attempt_scope": "Attempts for the selected event cohort, including retries.",

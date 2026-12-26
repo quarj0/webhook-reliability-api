@@ -41,6 +41,7 @@ func TestDestinationRecoveryHealthScopeAndBound(t *testing.T) {
 	}
 	id:=owner.endpoints[0]
 	initial:=request(token,owner.project,id,200)
+	if initial.ObservationAgeMS==nil || initial.ServedAt.Before(initial.ObservedAt) {t.Fatalf("missing real freshness: %+v",initial)}
 	if initial.CircuitState!="not_observed" || initial.QueuedCount!=0 || initial.DispatchConcurrency!=nil || initial.EarliestQueueAvailability!=nil || !initial.Active {t.Fatalf("fabricated initial health: %+v",initial)}
 	request(owner.key,owner.project,id,401)
 	request(token,other.project,id,401)

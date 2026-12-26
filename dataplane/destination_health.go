@@ -17,6 +17,7 @@ type destinationHealthStore interface {
 }
 
 type destinationHealthSnapshot struct {
+	observationServing
 	Project string `json:"project"`
 	Destination string `json:"destination"`
 	ObservedAt time.Time `json:"observed_at"`
@@ -44,6 +45,7 @@ func (a api) destinationHealth(w http.ResponseWriter,r *http.Request) {
 	snapshot,err:=a.destinationHealthReader.destinationHealth(ctx,digest,id)
 	if errors.Is(err,errDestination) {writeError(w,http.StatusNotFound,"destination not found");return}
 	if err!=nil {writeStoreError(w,err);return}
+	snapshot.observationServing=observationServed(snapshot.ObservedAt,time.Now())
 	writeJSON(w,http.StatusOK,snapshot)
 }
 
