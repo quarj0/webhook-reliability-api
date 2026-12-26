@@ -13,7 +13,6 @@ from django.utils import timezone
 from apps.operator_dashboard.fleet_aggregate import read_django, validate_go
 from apps.operator_dashboard.go_diagnostics import HistoryUnavailable
 from apps.webhooks.models import Account, Endpoint, Event, Project
-
 from tests.test_operator_dashboard import access_assertion as imported_access_fixture
 
 access_assertion = imported_access_fixture
