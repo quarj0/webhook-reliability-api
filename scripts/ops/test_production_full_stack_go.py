@@ -1,17 +1,26 @@
 """Exercise exact Go ingress selection and retirement with a fake Engine."""
 import copy
+import hashlib
+import io
+import tarfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from production_full_stack_docker import GO_PROJECT, clone_request, ingress_name, ingress_request
 from production_full_stack_go import (
     DB_BRIDGE,
     EGRESS_BRIDGE,
+    PROXY_CONFIG_PATH,
+    PROXY_CONFIG_SHA,
     PROXY_UPLINK,
     WORKER_FLAGS,
     GoIngressLifecycle,
     GoRetainedInfrastructure,
     GoWorkerLifecycle,
+    _proxy_layer_semantics,
+    default_snakeoil_drift,
+    prove_proxy_snakeoil,
+    same_direct_tls_database,
 )
 from production_full_stack_transaction import INGRESS_ROLES
 
@@ -31,7 +40,9 @@ def profile(role, identity, revision):
             "Hostname": name, "User": "65532:65532",
             "Entrypoint": ["/hookstride-data-plane"],
             "Cmd": ["serve-production-ingress" if role == "go-api" else "serve-probes"],
-            "Env": ["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://hookstride-production-go-egress:3128"],
+            "Env": [
+                "HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://hookstride-production-go-egress:3128",
+            ],
             "Labels": {"org.opencontainers.image.revision": revision,
                        "com.docker.compose.project": GO_PROJECT,
                        "com.docker.compose.service": role, "traefik.enable": "false"},
@@ -252,6 +263,136 @@ class GoWorkerTests(unittest.TestCase):
             self.host.verify_worker(self.plan, "old")
 
 
+DIRECT_DSN = (
+    "postgresql://control:p%40ss@db.example.com:5432/hookstride"
+    "?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+)
+EQUIVALENT_DSN = (
+    "postgresql://%63ontrol:p%40ss@DB.EXAMPLE.COM/hook%73tride"
+    "?sslrootcert=%2frun%2fhookstride-db%2fca.crt&sslmode=verify%2Dfull"
+)
+
+
+class DirectGatewayBindingTests(unittest.TestCase):
+    def test_only_equivalent_uri_representation_is_accepted(self):
+        self.assertTrue(same_direct_tls_database(DIRECT_DSN, EQUIVALENT_DSN))
+        self.assertTrue(same_direct_tls_database(DIRECT_DSN, DIRECT_DSN))
+        self.assertTrue(same_direct_tls_database(
+            DIRECT_DSN.replace("p%40ss", "p:ss"),
+            EQUIVALENT_DSN.replace("p%40ss", "p%3Ass"),
+        ))
+
+    def test_different_identity_scope_or_tls_is_refused(self):
+        for changed in (
+            DIRECT_DSN.replace("control:", "another:"),
+            DIRECT_DSN.replace("p%40ss", "other"),
+            DIRECT_DSN.replace("db.example.com", "foreign.example.com"),
+            DIRECT_DSN.replace(":5432", ":5433"),
+            DIRECT_DSN.replace("/hookstride?", "/foreign?"),
+            DIRECT_DSN.replace("verify-full", "require"),
+            DIRECT_DSN.replace("ca.crt", "other.crt"),
+            DIRECT_DSN.replace("postgresql://", "postgres://"),
+        ):
+            with self.subTest(changed=changed):
+                self.assertFalse(same_direct_tls_database(DIRECT_DSN, changed))
+
+    def test_ambient_port_routing_or_startup_defaults_are_not_equivalent(self):
+        self.assertTrue(same_direct_tls_database(DIRECT_DSN, EQUIVALENT_DSN,
+                                                right_env={"PGPORT": "5432"}))
+        for env in ({"PGPORT": "6432"}, {"PGSERVICE": "fixture"},
+                    {"PGOPTIONS": "-c role=foreign"}, {"PGHOSTADDR": "127.0.0.1"},
+                    {"PGSSLCERT": "/other/client.crt"}):
+            with self.subTest(env=env):
+                self.assertFalse(same_direct_tls_database(DIRECT_DSN, EQUIVALENT_DSN,
+                                                         right_env=env))
+                self.assertFalse(same_direct_tls_database(DIRECT_DSN, EQUIVALENT_DSN,
+                                                         left_env=env))
+
+    def test_identical_unsafe_uris_are_not_treated_as_compatible(self):
+        for invalid in (
+            DIRECT_DSN + "&sslmode=verify-full", DIRECT_DSN + "&sslrootcert=/other",
+            DIRECT_DSN + "&hostaddr=127.0.0.1", DIRECT_DSN + "&host=foreign",
+            DIRECT_DSN + "&user=other", DIRECT_DSN + "&service=foo",
+            DIRECT_DSN + "&options=-c%20role%3Dother",
+            DIRECT_DSN + "&application_name=extra",
+            DIRECT_DSN + "#", DIRECT_DSN + "%", DIRECT_DSN + "%ZZ",
+            DIRECT_DSN.replace("postgresql://", "POSTGRESQL://"),
+            DIRECT_DSN.replace("p%40ss", "p%00ss"),
+            DIRECT_DSN.replace("p%40ss", "p%FFss"),
+            DIRECT_DSN.replace("control:", "control%2F:"),
+            DIRECT_DSN.replace("/hookstride?", "/hook%2Fstride?"),
+            DIRECT_DSN.replace("db.example.com", "db.example.com,other"),
+            DIRECT_DSN.replace("db.example.com", "%2Ftmp%2Fsocket"),
+            DIRECT_DSN.replace(":5432", ":"),
+            DIRECT_DSN.replace(":5432", ":05432"),
+            DIRECT_DSN.replace(":5432", ":65536"),
+            DIRECT_DSN.replace("db.example.com", "127.1"),
+            " " + DIRECT_DSN, DIRECT_DSN.replace("db.example.com", "db.\nexample.com"),
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(same_direct_tls_database(invalid, invalid))
+
+
+def config_layer(content, *, timestamp=1, mode=0o644, extra=None):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as archive:
+        for name in ("etc", "etc/squid"):
+            member = tarfile.TarInfo(name)
+            member.type = tarfile.DIRTYPE
+            member.mode = 0o755
+            member.mtime = timestamp
+            archive.addfile(member)
+        member = tarfile.TarInfo(PROXY_CONFIG_PATH)
+        member.mode = mode
+        member.size = len(content)
+        member.mtime = timestamp
+        archive.addfile(member, io.BytesIO(content))
+        if extra:
+            member = tarfile.TarInfo(extra)
+            member.size = 1
+            archive.addfile(member, io.BytesIO(b"x"))
+    raw = out.getvalue()
+    return raw, "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+class ProxyTimestampProofTests(unittest.TestCase):
+    def test_only_timestamps_may_differ(self):
+        a = config_layer(b"same config", timestamp=1)
+        b = config_layer(b"same config", timestamp=2)
+        self.assertNotEqual(a[1], b[1])
+        self.assertEqual(_proxy_layer_semantics(*a), _proxy_layer_semantics(*b))
+        changed = config_layer(b"other config", timestamp=2)
+        self.assertNotEqual(_proxy_layer_semantics(*a), _proxy_layer_semantics(*changed))
+        chmod = config_layer(b"same config", mode=0o666)
+        self.assertNotEqual(_proxy_layer_semantics(*a), _proxy_layer_semantics(*chmod))
+        with self.assertRaisesRegex(ValueError, "digest changed"):
+            _proxy_layer_semantics(a[0], b[1])
+        with self.assertRaisesRegex(ValueError, "Unexpected proxy config layer member"):
+            _proxy_layer_semantics(*config_layer(b"same config", extra="usr/bin/executable"))
+
+    def test_only_exact_base_generated_artifacts_allowed(self):
+        alias = "/etc/ssl/certs/02546518.0"
+        changes = ["C /etc", "C /etc/ssl", "C /etc/ssl/certs", "A " + alias,
+                   "A /etc/ssl/certs/ssl-cert-snakeoil.pem", "C /etc/ssl/private",
+                   "A /etc/ssl/private/ssl-cert-snakeoil.key"]
+        self.assertEqual(default_snakeoil_drift(changes), alias)
+        self.assertIsNone(default_snakeoil_drift(["C /var/log/squid"]))
+        for invalid in (changes[:-1], changes + ["C /etc/ssl/certs/ca-certificates.crt"],
+                        changes + ["C /usr/sbin/squid"], changes + ["A " + alias]):
+            with self.assertRaisesRegex(ValueError, "configuration changed"):
+                default_snakeoil_drift(invalid)
+        docker = Mock()
+        docker.side_effect = [(PROXY_CONFIG_SHA + "  /etc/squid/squid.conf\n").encode(), b""]
+        prove_proxy_snakeoil(docker, "proxy", {"Config": {"Entrypoint": ["/entrypoint.sh"]}}, alias)
+        self.assertEqual(docker.call_args_list[-1].args[0][-2:], ["/entrypoint.sh", alias])
+        self.assertIn("stat -c", docker.call_args_list[-1].args[0][-4])
+        self.assertNotIn("cat \"$key\"", docker.call_args_list[-1].args[0][-4])
+        docker.side_effect = [b"wrong  /etc/squid/squid.conf\n"]
+        with self.assertRaisesRegex(ValueError, "CONNECT-only"):
+            prove_proxy_snakeoil(docker, "proxy", {"Config": {"Entrypoint": ["/entrypoint.sh"]}},
+                                 alias)
+
+
 class RetainedInfrastructureTests(unittest.TestCase):
     def setUp(self):
         self.gateway, self.proxy = "3" * 64, "4" * 64
@@ -266,7 +407,7 @@ class RetainedInfrastructureTests(unittest.TestCase):
         gateway["Config"]["Labels"]["com.docker.compose.service"] = "database-gateway"
         gateway["Config"].update(
             Cmd=["python", "deploy/egress/database_gateway.py"],
-            Env=["DATABASE_URL=fixture", "DATABASE_GATEWAY_BIND_HOST=10.240.246.4"],
+            Env=["DATABASE_URL=" + DIRECT_DSN, "DATABASE_GATEWAY_BIND_HOST=10.240.246.4"],
         )
         gateway["NetworkSettings"]["Networks"] = {
             DB_BRIDGE: {"IPAddress": "10.240.246.4",
@@ -284,6 +425,7 @@ class RetainedInfrastructureTests(unittest.TestCase):
         for obj in (gateway, proxy):
             obj["State"]["Health"] = {"Status": "healthy"}
         candidate = copy.deepcopy(gateway)
+        candidate["Config"]["Env"] = ["DATABASE_URL=" + EQUIVALENT_DSN]
         self.objects = {self.gateway: gateway, self.proxy: proxy, "candidate": candidate}
         self.engine.inspect.side_effect = self.objects.__getitem__
         self.engine.network.side_effect = lambda name: {
@@ -317,6 +459,47 @@ class RetainedInfrastructureTests(unittest.TestCase):
         self.assertTrue(self.host.verify_retained(self.plan))
         self.assertTrue(all(call.args[0][0] in {"ps", "exec", "diff"}
                             for call in self.docker.call_args_list))
+        self.engine.stop.assert_not_called()
+        self.docker.assert_any_call([
+            "exec", self.gateway, "python", "deploy/egress/database_gateway.py", "--check",
+        ], 20)
+
+    def test_timestamp_fallback_is_used_by_retained_adapter_and_live_config_checked(self):
+        def images(identity):
+            image = copy.deepcopy(self.image)
+            if identity == self.plan["images"]["go_egress"]:
+                image["RootFS"]["Layers"] = ["different"]
+            return image
+
+        self.engine.image.side_effect = images
+        original = self.docker.side_effect
+
+        def docker(args, timeout):
+            if args[:3] == ["exec", self.proxy, "sha256sum"]:
+                return (PROXY_CONFIG_SHA + "  /etc/squid/squid.conf\n").encode()
+            return original(args, timeout)
+
+        self.docker.side_effect = docker
+        with patch("production_full_stack_go.retained_proxy_compatible",
+                   return_value=True) as proof:
+            self.assertTrue(self.host.verify_retained(self.plan))
+            proof.assert_called_once()
+        self.docker.assert_any_call(["exec", self.proxy, "sha256sum",
+                                     "/etc/squid/squid.conf"], 15)
+        self.engine.stop.assert_not_called()
+
+    def test_refuses_different_retained_database_scope(self):
+        self.objects["candidate"]["Config"]["Env"] = [
+            "DATABASE_URL=" + EQUIVALENT_DSN.replace("hook%73tride", "foreign"),
+        ]
+        with self.assertRaisesRegex(ValueError, "database binding changed"):
+            self.host.verify_retained(self.plan)
+        self.engine.stop.assert_not_called()
+
+    def test_refuses_ambient_retained_database_routing(self):
+        self.objects["candidate"]["Config"]["Env"].append("PGPORT=6432")
+        with self.assertRaisesRegex(ValueError, "database binding changed"):
+            self.host.verify_retained(self.plan)
         self.engine.stop.assert_not_called()
 
     def test_refuses_duplicate_gateway_or_changed_address(self):
