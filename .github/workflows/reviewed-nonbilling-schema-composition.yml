@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 0a3682898ad266b5c094f4f7ee6daae41b9ad4f3
+          ref: 272e4b499123c555cee9d6888b84d8f4abd936ff
           path: old-runtime-proof
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
@@ -61,7 +61,7 @@ jobs:
           export NONBILLING_CANDIDATE="$PWD"
           export GO_TIMING_PROOF="$PWD"
           export GO_POSTURE_PROOF="$PWD"
-          test "$(git -C old-runtime-proof rev-parse HEAD)" = 0a3682898ad266b5c094f4f7ee6daae41b9ad4f3
+          test "$(git -C old-runtime-proof rev-parse HEAD)" = 272e4b499123c555cee9d6888b84d8f4abd936ff
           cp scripts/ci/rehearse_nonbilling_schema_composition.py old-runtime-proof/scripts/ci/
           cd old-runtime-proof
           uv sync --frozen --all-groups

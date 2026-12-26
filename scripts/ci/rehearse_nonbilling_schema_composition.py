@@ -8,7 +8,7 @@ from io import StringIO
 from pathlib import Path
 
 from django.core.management import call_command
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.db.migrations.executor import MigrationExecutor
 from psycopg import sql
 
@@ -17,7 +17,7 @@ from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthl
 from scripts.ci.rehearse_reviewed_go_forward import run as rehearse_go
 from scripts.ops.production_forward_manifest import canonical, validate
 
-OLD = "0a3682898ad266b5c094f4f7ee6daae41b9ad4f3"
+OLD = "272e4b499123c555cee9d6888b84d8f4abd936ff"
 PINS = {
     "apps/ingress/migrations/0011_dormant_testing_commissioning.py": (
         "36583bc94379408ecac2d375b25c0a6e98954a7c"
@@ -83,6 +83,20 @@ PINS = {
         "02919b23b188b882e82fe63afe17253dd27bc4fc"
     ),
 }
+TESTING_TABLES = (
+    "ingress_testingcommissioningbinding",
+    "ingress_testingcommissioningintent",
+    "ingress_testingcommissioningoutbox",
+    "ingress_testingsimulationreceipt",
+    "ingress_testingworkspaceproject",
+    "ingress_testingworkspacesimulation",
+    "ingress_testingworkspaceapikey",
+    "ingress_testingworkspacedestination",
+    "ingress_testingworkspacesimulationdelivery",
+    "ingress_testingworkspacesource",
+    "ingress_testingworkspaceroute",
+    "ingress_testingworkspacesimulationattempt",
+)
 RLS = (
     "auth_group",
     "auth_group_permissions",
@@ -154,6 +168,12 @@ def run():
         cursor.execute("SELECT current_database(),session_user")
         require(cursor.fetchone() == ("hookstride_production_fixture", "ci"),
                 "Unexpected disposable fixture database")
+        cursor.execute("""SELECT count(*) FROM pg_default_acl d
+            CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+            WHERE d.defaclrole=current_user::regrole::oid AND d.defaclobjtype='r'
+              AND d.defaclnamespace IN (0,'public'::regnamespace::oid)
+              AND a.grantee<>current_user::regrole::oid""")
+        require(cursor.fetchone()==(0,), "Fixture has unreviewed table default grants")
         for table in RLS:
             cursor.execute(sql.SQL("ALTER TABLE public.{} ENABLE ROW LEVEL SECURITY").format(
                 sql.Identifier(table)))
@@ -215,9 +235,36 @@ def run():
         cursor.execute("CREATE ROLE hookstride_ci_rls_reader NOSUPERUSER NOBYPASSRLS NOLOGIN")
         cursor.execute("GRANT USAGE ON SCHEMA public TO hookstride_ci_rls_reader")
         cursor.execute("GRANT SELECT ON public.webhooks_project TO hookstride_ci_rls_reader")
+        cursor.execute("""SELECT c.relname,
+            NOT EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+                       WHERE a.grantee<>c.relowner)
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relkind='r' AND c.relname=ANY(%s)
+            ORDER BY c.relname""", [list(TESTING_TABLES)])
+        require(cursor.fetchall()==[(table,True) for table in sorted(TESTING_TABLES)],
+                "New dormant Testing table ACL is not owner-only")
+        cursor.execute("""SELECT count(*) FROM pg_roles r CROSS JOIN pg_class c
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE r.rolname IN ('hookstride_ci_rls_reader','hookstride_prod_go_api',
+              'hookstride_prod_go_worker','hookstride_prod_go_publisher','hookstride_prod_go_legacy')
+              AND n.nspname='public' AND c.relname=ANY(%s)
+              AND (has_table_privilege(r.oid,c.oid,
+                  'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))""",
+            [list(TESTING_TABLES)])
+        require(cursor.fetchone()==(0,), "Dormant Testing exposed to untrusted runtime role")
         cursor.execute("SET SESSION AUTHORIZATION hookstride_ci_rls_reader")
         cursor.execute("SELECT count(*) FROM public.webhooks_project")
         require(cursor.fetchone() == (0,), "Explicit SELECT bypassed RLS")
+        for table in TESTING_TABLES:
+            try:
+                cursor.execute(sql.SQL("SELECT count(*) FROM public.{}").format(
+                    sql.Identifier(table)))
+            except DatabaseError as exc:
+                require(getattr(exc.__cause__, "sqlstate", None)=="42501",
+                        "Unexpected Testing ACL failure")
+            else:
+                raise RuntimeError("Distinct nonowner can read dormant Testing table")
         cursor.execute("RESET SESSION AUTHORIZATION")
         cursor.execute("REVOKE SELECT ON public.webhooks_project FROM hookstride_ci_rls_reader")
         cursor.execute("REVOKE USAGE ON SCHEMA public FROM hookstride_ci_rls_reader")
