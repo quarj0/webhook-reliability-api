@@ -334,6 +334,9 @@ def _reconcile_verified_payment(reference):
     The provider check is deliberately outside the DB transaction. The row
     locks make a callback, manual verification and webhook safe to race.
     """
+    from apps.billing.custom_checkout import anchor as custom_charge_anchor
+    from apps.billing.custom_checkout import settle_custom_payment
+
     record = (
         BillingRecord.objects.filter(
             provider=BillingRecord.Provider.DIRECT, external_id=reference
@@ -352,6 +355,8 @@ def _reconcile_verified_payment(reference):
     if not payment_intent_integration_matches(reference, record.pk, identity):
         return "conflict"
     if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
+        return "conflict"
+    if record.plan_code == "custom" and custom_charge_anchor(record) is None:
         return "conflict"
     try:
         payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
@@ -373,6 +378,8 @@ def _reconcile_verified_payment(reference):
         if not payment_intent_integration_matches(reference, record.pk, identity):
             return "conflict"
         if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
+            return "conflict"
+        if record.plan_code == "custom" and custom_charge_anchor(record) is None:
             return "conflict"
         if not isinstance(payment, dict):
             return "mismatch"
@@ -449,6 +456,8 @@ def _reconcile_verified_payment(reference):
             record, payment,
         ):
             return "conflict"
+        if record.plan_code == "custom":
+            return settle_custom_payment(record, payment)
         from apps.alerts.credits import PLAN_CODE, settle_credit_pack
         if record.plan_code == PLAN_CODE:
             lock_workspace(record.subscription.project.account_id)
@@ -462,6 +471,10 @@ def _reconcile_verified_payment(reference):
             return "mismatch"
 
         lock_workspace(record.subscription.project.account_id)
+        from apps.billing.custom_periods import legacy_event_purchase_allowed
+
+        if not legacy_event_purchase_allowed(record.subscription.project.account_id):
+            return "conflict"
         subscription = ProjectSubscription.objects.select_for_update().get(
             pk=record.subscription_id
         )

@@ -2,7 +2,7 @@ name: CodeQL Advanced
 
 on:
   push:
-    branches: [main, backend-dev, frontend-dev, review/backend-codeql-inventory-parity-20261226, review/backend-go-security-bounds-20261226]
+    branches: [main, backend-dev, frontend-dev, review/backend-codeql-inventory-parity-20261226, review/backend-go-security-bounds-20261226, review/dev-custom-checkout-authority-20261226]
   pull_request:
     branches: [main, backend-dev, frontend-dev, review/backend-codeql-inventory-parity-20261226]
   workflow_dispatch:

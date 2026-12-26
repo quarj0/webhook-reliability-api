@@ -89,9 +89,11 @@ class CheckoutIntentReceipt(serializers.Serializer):
             BillingRecord.Status.ABANDONED,
             BillingRecord.Status.REFUNDED,
             "review_required",
+            "paid_pending_activation",
+            "activation_review_required",
         ),
     )
-    plan_code = serializers.ChoiceField(choices=("flex", "team"))
+    plan_code = serializers.ChoiceField(choices=("flex", "team", "custom"))
     amount_minor = serializers.IntegerField(min_value=100)
     currency = serializers.CharField(min_length=3, max_length=3)
     authorization_url = serializers.URLField(allow_null=True)
@@ -203,14 +205,27 @@ def _receipt(intent, identity=None):
     record = intent.charge
     state = record.customer_status
     authorization_url = None
+    if record.plan_code == "custom" and state == BillingRecord.Status.SUCCEEDED:
+        from apps.billing.custom_periods import custom_paid_receipt_status
+
+        state = custom_paid_receipt_status(record)
     if state == "unverified":
         if record.checkout_absent_at is not None and identity == intent.integration_identity:
             state = "expired"
         elif not identity or identity != intent.integration_identity:
             state = "unconfirmed"
         elif intent.state == BillingCheckoutIntent.State.READY:
-            state = "requires_payment"
-            authorization_url = intent.authorization_url
+            if record.plan_code == "custom":
+                from apps.billing.custom_checkout import custom_intent_link_eligible
+
+                if custom_intent_link_eligible(intent):
+                    state = "requires_payment"
+                    authorization_url = intent.authorization_url
+                else:
+                    state = "unconfirmed"
+            else:
+                state = "requires_payment"
+                authorization_url = intent.authorization_url
         elif (
             intent.state == BillingCheckoutIntent.State.INITIALIZING
             and intent.created_at + INITIALIZATION_WINDOW > timezone.now()
