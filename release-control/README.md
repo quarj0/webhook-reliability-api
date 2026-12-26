@@ -112,3 +112,69 @@ trusted observer, bound all raw inputs, and durably consume explicit,
 one-time operator authorization under its existing reviewed host writer
 lock. Read-only repetition never grants admission or permits a replayed
 publication, receipt write, or routing action.
+
+## Isolated classic-store, nonpublishing rehearsal
+
+The owner's ordinary Docker 29.10.2 daemon uses containerd's snapshotter.
+Do not change or restart it, modify its global configuration, or hide its
+existing containers. Docker's [image store guide](https://docs.docker.com/engine/storage/containerd/)
+explains the different storage identities. The bridge proof requires the
+original reviewed Docker v2 manifest, exact saved config ID, seven inherited
+layer descriptors/diff IDs and two verified immutable overlay layers. Never
+assert that a containerd manifest ID is the Docker classic config ID.
+
+Use an independently reviewed disposable classic-store VM, or a separate
+rootless daemon on the owner's workstation only if prerequisite tooling is
+already available. See Docker's [rootless daemon guidance](https://docs.docker.com/engine/security/rootless/tips/).
+Do not install or modify workstation services, create a default context or
+touch the production host from this procedure. The isolated-build generator
+requires a canonical directory under /run/user/<uid>/hookstride-bridge-<random>,
+owned by the non-root owner with mode 0700; the daemon must use its own
+docker.sock and data directory, rootless security mode, and classic
+overlay2/fuse-overlayfs/vfs driver (no containerd snapshotter). Same explicit
+socket is propagated to the scrubbed build, never the ordinary default daemon.
+
+Owner only, after tool and exclusive isolated-daemon review: arrange a
+temporary directory with mktemp under the existing XDG_RUNTIME_DIR, private
+rootless state dir, dedicated data/exec/pid paths, daemon config
+features.containerd-snapshotter=false and explicit local Unix socket.
+Use dockerd-rootless.sh directly, with separate XDG_RUNTIME_DIR and private
+rootlesskit state, never setup/install the service or change default Docker.
+A disposable VM is the alternative if rootless prerequisites are unavailable.
+This is a reviewed proposal; actual daemon startup compatibility has not
+been rehearsed here, and must be verified before authenticating/pulling.
+
+Generate with prepare_isolated_build.py, the immutable original workflow,
+current reviewed source main SHA (25f6d0bb22737de1e80a4734d886847d7d3a0076 at
+the time of review), and --isolated-root exact dedicated directory. Run only
+with verify-isolated-build-only and historical-audit-remains-separate.
+Historical R2 reader credentials must not be copied to the workstation.
+The generator retains the original exact immutable base/config/layer and
+local postimage verification, but intentionally does not claim a historical
+audit or run it on the workstation. This is not a registry write, signed
+publication, or host admission. A trusted separate authorized read-only
+observer must run the original fresh historical receipt audit and restore
+proof before any actual bridge publication/admission. No production
+credential or provider access from this review.
+
+## One-use owner-local rehearsal bookkeeping (offline prototype)
+
+owner_rehearsal_gate.py extends the original attestation proof with a separate
+owner-signed 15-minute one-time nonce authorization and a distinct independently
+enrolled observer Ed25519 key. The signed observer binds independently obtained
+publication observation, exact current public source/private controller pins,
+desired runtime receipt, exact currently serving historical revision/manifest/
+ordered diff IDs, trusted host fingerprint, historical and ACL observations,
+and anonymous denial. Both independently configured key fingerprints must
+differ. Caller must obtain evidence on trusted isolated read-only context;
+never construct expected values by echoing supplied JSON.
+
+Strict bounded duplicate-key rejecting JSON parsing, signature/pin/time
+validation, and a SQLite exclusive transaction prevent repeated challenge
+or manifest consumption (including a concurrency race). Caller must use
+a durable verifier-owned DB, trusted externally enrolled challenge/key/host
+pins, authenticated independent registry/host/history observation and existing
+reviewed host writer lock. This is a review-only protocol, not installed in
+the deployment controller; no signer, credentials, trusted observation
+collector or production ledger is enrolled here. The result expressly
+states deployment_authorized=false. No R2 receipt write or routing action.

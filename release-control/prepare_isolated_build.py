@@ -1,0 +1,98 @@
+"""Generate a nonpublishing build on a separately started classic rootless daemon."""
+# ruff: noqa: E501 -- fixed reviewed shell command strings
+
+import argparse
+import re
+import shlex
+import sys
+from pathlib import Path
+
+from prepare_owner_local_build import generate as generate_build
+from prepare_owner_local_build import require
+
+
+def generate(raw, revised, root):
+    # No user-controlled shell, symlink or remote socket. Runtime ownership
+    # and daemon identity are checked again by the generated script.
+    require(re.fullmatch(r"/run/user/[0-9]+/hookstride-bridge-[a-zA-Z0-9]{8,32}", root))
+    uid = root.split("/")[3]
+    require(uid != "0")
+    build = generate_build(raw, revised)
+    original = 'test -z "$' + '{DOCKER_HOST:-}"\ntest "$(docker context show)" = default'
+    check = (
+        f"""test "$(id -u)" = {uid}
+test -z "$"""
+        + """{DOCKER_HOST:-}"
+test -z "$"""
+        + f"""{{DOCKER_CONTEXT:-}}"
+ISOLATED_ROOT={shlex.quote(root)}
+test "$(readlink -f "$ISOLATED_ROOT")" = "$ISOLATED_ROOT"
+test "$(stat -c '%u:%a' "$ISOLATED_ROOT")" = "{uid}:700"
+test -S "$ISOLATED_ROOT/docker.sock"
+test "$(stat -c '%u' "$ISOLATED_ROOT/docker.sock")" = {uid}
+export DOCKER_HOST="unix://$ISOLATED_ROOT/docker.sock"
+verify_daemon() {{
+    docker info --format '{{{{json .}}}}' | jq -e --arg data "$ISOLATED_ROOT/data" '
+        .DockerRootDir == $data and
+        (.Driver == "overlay2" or .Driver == "fuse-overlayfs" or .Driver == "vfs") and
+        ([.DriverStatus[]? | select(.[0]=="driver-type" and .[1]=="io.containerd.snapshotter.v1")]|length==0) and
+        ([.SecurityOptions[]? | select(.=="name=rootless")]|length==1)' >/dev/null
+}}
+verify_daemon"""
+    )
+    require(build.count(original) == 1)
+    build = build.replace(original, check)
+    require(build.count('RECIPE_HELPER="$RECIPE_HELPER" GIT_CONFIG_NOSYSTEM=1') == 1)
+    build = build.replace(
+        'RECIPE_HELPER="$RECIPE_HELPER" GIT_CONFIG_NOSYSTEM=1',
+        'RECIPE_HELPER="$RECIPE_HELPER" DOCKER_HOST="$DOCKER_HOST" ISOLATED_ROOT="$ISOLATED_ROOT" GIT_CONFIG_NOSYSTEM=1',
+    )
+    # The scrubbed environment invokes the same explicit socket; revalidate
+    # before pulling any authenticated private base.
+    marker = 'test "$(gh api user --jq .login)" = quarj0\nexport PYTHONNOUSERSITE=1'
+    require(build.count(marker) == 1)
+    build = build.replace(marker, marker + "\n" + check[check.index("verify_daemon()") :])
+    # A workstation must not receive privileged production R2 credentials.
+    # This is ONLY an exact immutable base/postimage local rehearsal, not
+    # historical evidence. The independent verifier must audit on its own
+    # approved read-only context before any publication/admission.
+    start = build.index('audit="$workdir/audit/scripts/ops/production_legacy_receipt_audit.py"')
+    end = build.index("\nAUDIT\n", start) + len("\nAUDIT\n")
+    build = (
+        build[:start]
+        + 'echo "Historical audit remains separately required; local build only."\n'
+        + build[end:]
+    )
+    build = build.replace(
+        'test "$' + '{1:-}" = verify-local-build-only',
+        'test "$' + '{1:-}" = verify-isolated-build-only',
+    ).replace(
+        'test "$' + '{2:-}" = authorize-historical-read-audit-only',
+        'test "$' + '{2:-}" = historical-audit-remains-separate',
+    )
+    # Keep registry credential storage isolated and avoid native helper
+    # auto-detection in a previously empty config.
+    needle = 'install -d -m0700 "$DOCKER_CONFIG"'
+    require(build.count(needle) == 1)
+    build = build.replace(
+        needle,
+        needle
+        + '\numask 077\nprintf \'%s\\n\' \'{"auths":{"ghcr.io":{}}}\' > "$DOCKER_CONFIG/config.json"',
+    )
+    require("docker push" not in build and 'python3 -B -E -s "$audit"' not in build)
+    return build
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("reviewed_workflow", type=Path)
+    p.add_argument("--reviewed-source-revision", required=True)
+    p.add_argument("--isolated-root", required=True)
+    a = p.parse_args()
+    sys.stdout.write(
+        generate(a.reviewed_workflow.read_bytes(), a.reviewed_source_revision, a.isolated_root)
+    )
+
+
+if __name__ == "__main__":
+    main()
