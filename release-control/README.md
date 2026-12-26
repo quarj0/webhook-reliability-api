@@ -104,3 +104,11 @@ The attestation prototype admits only review evidence, never deployment.
 It does not replace the 14-day historical freshness or exact source checks.
 Actual signing key enrollment, verifier installation, owner-local runtime
 publication and any R2 receipt write remain distinct owner-approved gates.
+
+The 24-hour freshness check is not a one-time-use or replay ledger.
+Repeated identical verification returns review evidence only. A future
+admission verifier must install an independently enrolled owner key and
+trusted observer, bound all raw inputs, and durably consume explicit,
+one-time operator authorization under its existing reviewed host writer
+lock. Read-only repetition never grants admission or permits a replayed
+publication, receipt write, or routing action.

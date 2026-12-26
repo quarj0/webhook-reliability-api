@@ -29,6 +29,8 @@ def test_owner_marker_only_and_private_scope():
     assert 'repository.full_name == "quarj0/hookstride-private-release-control"' in out
     assert '[[ "$status" = 401 || "$status" = 403 ]]' in out
     assert "env -i" in out and "GITHUB_RUN_ID" not in out
+    assert "curl -q --proto '=https'" in out
+    assert out.index("env -i") < out.index("gh api user --jq .login")
     for args in (
         (raw + b"\n", SRC, CTRL, INIT, ""),
         (raw, "main", CTRL, INIT, ""),
@@ -47,6 +49,14 @@ def test_local_build_cannot_publish_or_fabricate_hosted_evidence():
     assert "production_legacy_receipt_audit.py" in out
     assert "8ae4c5f1f382a887689892888721d96af7b8c301dd3cd905badbe0c19b4c5812" in out
     assert "env -i" in out and "docker push" not in out
+    assert "clone --no-checkout --filter=blob:none" in out
+    assert 'helper="$RECIPE_HELPER/scripts/ci/legacy_bridge"' in out
+    assert 'helper="$PWD/scripts/ci/legacy_bridge"' not in out
+    assert "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null" in out
+    assert 'gitclean -C "$workdir/recipe" archive' in out
+    assert 'gitclean -C "$workdir/recipe" checkout' in out
+    assert "PYTHONNOUSERSITE=1" in out
+    assert out.index("set +x") < out.index("production_legacy_receipt_audit.py")
     assert "GITHUB_RUN_ID" not in out and "GITHUB_RUN_ATTEMPT" not in out
     assert '"execution": "owner-local"' in out
     assert "deployment_authorized" in out
