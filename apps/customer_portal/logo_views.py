@@ -93,8 +93,10 @@ class MerchantLogoView(MerchantView):
         require_paid_branding(project)
         try:
             canonical, width, height = canonical_logo(request.data)
-        except InvalidLogo as exc:
-            raise serializers.ValidationError({"logo": str(exc)}) from None
+        except InvalidLogo:
+            raise serializers.ValidationError({
+                "logo": "Use a valid 8-bit RGB or RGBA PNG up to 512 × 512 pixels."
+            }) from None
         # Merchant already locks the account, serializing logo replacements
         # across projects with ordinary commercial plan updates.
         # Check entitlement again after bounded decoding.

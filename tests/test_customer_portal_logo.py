@@ -140,6 +140,19 @@ class PortalLogoTests(TestCase):
             content_type=content_type,
         )
 
+    def test_decoder_error_never_exposes_internal_exception(self):
+        original = self.upload().data["logo_revision"]
+        with patch(
+            "apps.customer_portal.logo_views.canonical_logo",
+            side_effect=InvalidLogo("Synthetic internal decoder secret; traceback fixture"),
+        ):
+            denied = self.upload(image_bytes("red"))
+        self.assertEqual(denied.status_code, 400)
+        self.assertNotIn(b"Synthetic internal decoder secret", denied.content)
+        self.assertNotIn(b"traceback fixture", denied.content)
+        self.assertIn(b"valid 8-bit RGB or RGBA PNG", denied.content)
+        self.assertEqual(PortalLogo.objects.get().revision, UUID(original))
+
     def test_upload_replace_delete_and_authenticated_versioned_reads(self):
         original = image_bytes(
             (0, 128, 255, 128),
