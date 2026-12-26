@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import httpx
 from django.http import QueryDict
 
 from apps.ingress.control_api import IncomingSourcesView
@@ -124,7 +125,7 @@ def test_native_setup_probe_cache_shares_provider_readiness_not_project_authorit
             django_admission_epoch=uuid4() if commissioned else None,
         )
 
-    response = SimpleNamespace(status_code=404, headers={
+    response = httpx.Response(404, headers={
         "X-Hookstride-Data-Plane": "go", "X-Hookstride-Managed-Ingress": "1",
         "X-Hookstride-Native-Setup": "checkout,sumsub,gitbucket,medusa_cloud",
     })
