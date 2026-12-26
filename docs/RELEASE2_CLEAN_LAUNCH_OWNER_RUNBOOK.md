@@ -20,7 +20,7 @@ guessed names. Stop on any mismatch; no force-kill or automatic restore.
 ```sh
 umask 077
 python3 scripts/ops/verify_production_candidate.py "$RUN_ID" --kind runtime
-systemctl stop hookstride-api-rollout.timer
+systemctl disable --now hookstride-api-rollout.timer
 systemctl is-active hookstride-api-rollout.service # must be inactive, do not kill
 test ! -e /root/.config/hookstride/pending-managed-rollout
 test ! -e /root/.config/hookstride/pending-full-stack-rollout.json
@@ -31,7 +31,7 @@ Verify receipt exact current main revision and the three immutable
 4552257 runtime, not latest main. Record exact old API, worker, beat,
 delivery-recovery and all extra old candidate container IDs using Docker inspect
 metadata **without environment output**. Record the owner read-only quiescence
-and Paystack history evidence. Stop Coolify deployment/restart triggers for
+and Paystack history evidence. Persistently disable Coolify deployment/restart triggers for
 those exact old services; never stop PostgreSQL itself.
 
 ```sh
@@ -44,14 +44,14 @@ docker run -d --name "hookstride-prod-fresh-maintenance-${REV:0:7}" \
 Create a root-owned 0600 JSON inventory: `old_active` maps `api`, `worker`,
 `beat`, `delivery-recovery` to immutable 64-hex IDs; `old_other` lists every
 other old candidate ID. Include `quiescence_receipt_sha256` and
-`provider_receipt_sha256` from the actual owner receipts. The plan schema is
+`provider_receipt_sha256` from the actual owner receipts, exact immutable PostgreSQL container ID as `postgres_container_id` and actual admin cluster fingerprint as `database_cluster_pin_sha256`. The plan schema is
 the explicit `FIELDS` in `production_fresh_cutover.py`; calculate canonical
 inventory SHA-256 via `inventory_hash` from owner_route and route plan SHA via
 `route_plan_hash` from production_fresh_routes. The provisional maintenance
 plan may use the last genuine tested backup receipt, since fencing alone
 does not permit a reset. Fields `new_target`, `empty_schema_proof_sha256`,
 `restricted_runtime_proof_sha256` **must initially be null**, not fabricated.
-Use the same existing database name and OID for both sides. Hash exact plan
+Use the same existing database name and OID for both sides. `database_server_pin` is the old read-only TLS authenticated host/port SHA from the owner inventory (not the separately checked admin cluster pin). Hash exact plan
 using `fingerprint` in production_fresh_cutover. Keep the journal in root's
 0600-only directory (0700 on parent). Define the owner route command:
 
@@ -214,8 +214,7 @@ and fix forward. Do not restart old image against fresh schema.
 
 ## Recovery
 
-Before irreversible reset, fenced old writers can be recovered from verified
-unchanged old DB. Once reset may have started, independently restore **exact
+Before a reset journal exists, if the final archive fails, remain in maintenance. If old API was stopped, start only its exact private API for read-only identity/health verification (no background or new writer). Use the same provisional plan and `routectl --phase authorize-old-before-reset`, which refuses any existing journal, verifies exact old runtime and new writer fence. Start only old singleton peers and `routectl --phase open-old`. Once reset may have started, independently restore **exact
 final old encrypted backup**, same DB/schema/owner/ACL under both fences while
 old runtime stays stopped; obtain explicit owner restore authorization. Use
 `--phase restore-old-fenced`, then `--phase authorize-old --approve-restored-backup-sha256 "$BACKUP_SHA"`

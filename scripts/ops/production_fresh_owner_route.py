@@ -19,7 +19,7 @@ from production_fresh_cutover import DEFERRED, Journal, fingerprint, validate
 from production_fresh_initial_go import read_private_json
 from production_fresh_routes import CALLBACK, FreshRoutes
 from production_full_stack_docker import DockerEngine
-from production_full_stack_drain import GO_PROJECT
+from production_full_stack_drain import GO_PROJECT, require_cleanly_stopped
 from production_full_stack_go import ingress_profile, worker_profile
 from production_full_stack_host import RuntimeProductionHost
 from production_full_stack_preflight import PROJECT
@@ -51,6 +51,8 @@ def validate_inventory(plan, value):
             "old_other",
             "quiescence_receipt_sha256",
             "provider_receipt_sha256",
+            "postgres_container_id",
+            "database_cluster_pin_sha256",
         }
         and inventory_hash(value) == plan["legacy_quiescence_proof_sha256"],
         "Exact owner quiescence inventory required",
@@ -65,7 +67,8 @@ def validate_inventory(plan, value):
         all(type(v) is str and ID.fullmatch(v) for v in ids) and len(ids) == len(set(ids)),
         "Duplicate or invalid old writer IDs",
     )
-    for name in ("quiescence_receipt_sha256", "provider_receipt_sha256"):
+    for name in ("quiescence_receipt_sha256", "provider_receipt_sha256",
+                 "postgres_container_id", "database_cluster_pin_sha256"):
         require(
             type(value[name]) is str and ID.fullmatch(value[name]), "Exact owner receipt required"
         )
@@ -78,6 +81,18 @@ class OwnerRouteObserver:
         self.inventory = validate_inventory(plan, inventory)
         self.app = DockerEngine(PROJECT)
         self.go = DockerEngine(GO_PROJECT)
+
+    def cluster_matches(self):
+        # Same owner-verified PostgreSQL container/admin context as the fixed
+        # reset renderer, read-only and without granting pg_control access to app.
+        identity=self.inventory["postgres_container_id"]
+        query=("SELECT (SELECT oid FROM pg_database WHERE datname=current_database())"
+               " || ':' || encode(sha256(convert_to(system_identifier::text,'UTF8')),'hex')"
+               " FROM pg_catalog.pg_control_system() WHERE NOT pg_is_in_recovery();")
+        cmd='exec psql -X -w -At -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d hookstride'
+        result=_docker(["exec","-i",identity,"sh","-ec",cmd+" -c \"$1\"","sh",query])
+        expected=str(self.plan["old_database_oid"])+":"+self.inventory["database_cluster_pin_sha256"]
+        return result.decode().strip()==expected
 
     def _bound(self, plan):
         require(plan == self.plan, "Owner observation identity changed")
@@ -96,11 +111,13 @@ class OwnerRouteObserver:
 
     @staticmethod
     def _stopped(obj):
-        return obj is None or (
-            obj["State"]["Running"] is False
-            and obj["State"].get("Restarting") is False
-            and obj["HostConfig"]["RestartPolicy"]["Name"] == "no"
-        )
+        if obj is None:
+            return True
+        try:
+            require_cleanly_stopped(obj)
+            return obj["State"].get("Dead") is False and obj["State"].get("Restarting") is False
+        except ValueError:
+            return False
 
     def _old_ids(self):
         return [*self.inventory["old_active"].values(), *self.inventory["old_other"]]
@@ -158,7 +175,10 @@ class OwnerRouteObserver:
         for origin in (False, True):
             for path in ("/api/v2/health/", CALLBACK, "/control/v2/me/"):
                 args = [
-                    "curl",
+                    "/usr/bin/curl",
+                    "-q",
+                    "--noproxy",
+                    "*",
                     "--silent",
                     "--show-error",
                     "--max-time",
@@ -172,7 +192,9 @@ class OwnerRouteObserver:
                     args += ["--resolve", HOST + ":443:127.0.0.1"]
                 args += ["https://" + HOST + path]
                 proc = subprocess.run(
-                    args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, check=False
+                    args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
+                    check=False,
+                    env={"PATH":"/usr/bin:/bin","HOME":"/root"},
                 )
                 values = proc.stdout.decode().splitlines()
                 if (
@@ -187,7 +209,7 @@ class OwnerRouteObserver:
     def _database(self, side):
         slot = self.plan[side + "_slot"]
         script = (
-            "import json,os; from django.db import connection,transaction; "
+            "import hashlib,json,os; from django.db import connection,transaction; "
             "from django.conf import settings; "
             "from apps.controlplane.models import BillingRecord; "
             "\nwith transaction.atomic(), connection.cursor() as c:\n"
@@ -196,7 +218,14 @@ class OwnerRouteObserver:
             'WHERE datname=current_database())")\n'
             " database,oid=c.fetchone()\n"
             " billing_count=BillingRecord.objects.count()\n"
-            "print(json.dumps({'database':database,'oid':oid,'billing_count':billing_count,"
+            " info=connection.connection.info\n"
+            " if not connection.connection.pgconn.ssl_in_use or "
+            "info.get_parameters().get(\"sslmode\")!=\"verify-full\":\n"
+            "  raise RuntimeError(\"TLS required\")\n"
+            " server=hashlib.sha256(json.dumps([info.host,info.port],"
+            "separators=(\",\",\":\")).encode()).hexdigest()\n"
+            "print(json.dumps({'database':database,'oid':oid,"
+            "'billing_count':billing_count,'server':server,"
             "'paused':getattr(settings,'HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED',False),"
             "'legacy':getattr(settings,'LEGACY_WEBHOOK_API_ENABLED',True),"
             "'target':os.getenv('HOOKSTRIDE_GO_FLEET_TARGET_ID','')}))"
@@ -208,7 +237,8 @@ class OwnerRouteObserver:
         )
         require(
             value["database"] == self.plan[side + "_database"]
-            and value["oid"] == self.plan[side + "_database_oid"],
+            and value["oid"] == self.plan[side + "_database_oid"]
+            and value["server"] == self.plan["database_server_pin"],
             "Same database identity drift",
         )
         return value
@@ -281,6 +311,16 @@ class OwnerRouteObserver:
             and all(not self.app.containers(role) for role in DJANGO_ROLES)
             and self.api_slots() <= {self.plan["new_slot"]}
         )
+
+    def new_background_fenced(self):
+        for engine,roles in ((self.app,DJANGO_ROLES),(self.go,("go-worker",))):
+            for role in roles:
+                if engine.containers(role):
+                    return False
+                for item in engine.containers(role,running=False):
+                    if not self._stopped(engine.find_exact(item["Id"])):
+                        return False
+        return self._stopped(self._lookup(self._name("go-worker")))
 
     def api_slots(self):
         names = _docker(["ps", "--format", "{{.Names}}"]).decode().splitlines()
@@ -363,6 +403,7 @@ def main():
             "authorize-new",
             "restore-old-fenced",
             "authorize-old",
+            "authorize-old-before-reset",
             "open-new",
             "open-old",
             "refence-new",
@@ -381,6 +422,9 @@ def main():
         ),
         "Ordinary rollout timer and service must be inactive",
     )
+    timer = subprocess.run(["systemctl","is-enabled","hookstride-api-rollout.timer"],
+                           stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=False)
+    require(timer.stdout.strip() == b"disabled", "Ordinary rollout timer must remain disabled")
     require(
         not any(
             os.path.lexists(Path("/root/.config/hookstride") / name)
@@ -389,9 +433,9 @@ def main():
         "Ordinary rollout recovery pending",
     )
     with writer_lease(PRODUCTION_ROUTE, PRODUCTION_LOCK) as lease:
-        routes = FreshRoutes(
-            PRODUCTION_ROUTE, lease, plan, journal, OwnerRouteObserver(plan, inventory)
-        )
+        observer=OwnerRouteObserver(plan,inventory)
+        require(observer.cluster_matches(), "Actual PostgreSQL cluster/OID drift")
+        routes = FreshRoutes(PRODUCTION_ROUTE, lease, plan, journal, observer)
         record = journal.read() if journal.exists() else None
         require(
             record is None or record["plan"] == plan or args.phase == "bind-reset-result",
@@ -435,6 +479,8 @@ def main():
             journal.bind_reset_result(record["plan"], plan)
         elif args.phase == "stage-new":
             journal.ensure_durable(plan, "schema-reset")
+            require(routes.observer.old_writers_stopped()
+                    and routes.observer.new_background_fenced(),"Background writer fence missing")
             routes.switch_new_route_while_fenced()
             journal.advance(plan, "schema-reset", "new-route-fenced")
         elif args.phase == "authorize-new":
@@ -442,6 +488,7 @@ def main():
             require(
                 routes.current() == "new-fenced"
                 and routes.observer.old_writers_stopped()
+                and routes.observer.new_background_fenced()
                 and routes.observer.private_ready(plan, "new")
                 and routes.observer.callback_isolated(plan, CALLBACK),
                 "New authority preparation refused",
@@ -467,6 +514,18 @@ def main():
                 "Old route restoration not authorized",
             )
             routes.restore_old_route_while_fenced()
+        elif args.phase == "authorize-old-before-reset":
+            require(state is None and routes.current() == "old-fenced",
+                    "Pre-reset rollback only before any reset journal exists")
+            require(all(plan[key] is None for key in DEFERRED),"Expected provisional plan")
+            require(routes.observer.new_writers_fenced(plan)
+                    and routes.observer.private_ready(plan,"old"),
+                    "Exact unchanged old private runtime refused")
+            require(routes.observer.maintenance_observed(plan,CALLBACK,"30"),
+                    "Old maintenance fence missing")
+            journal.begin(plan)
+            journal.advance(plan,"prepared","rollback-authorized")
+            journal.ensure_durable(plan,"rollback-authorized")
         elif args.phase == "authorize-old":
             require(
                 state
