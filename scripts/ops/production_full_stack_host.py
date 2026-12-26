@@ -31,6 +31,7 @@ from production_deploy_private import (
     stage_private,
 )
 from production_deploy_shadow import HOST_HOME, RuntimeShadowHost
+from production_forward_manifest import load_host_manifest
 from production_full_stack_docker import MANAGED, DockerEngine, verify_peer
 from production_full_stack_drain import (
     GO_PROJECT,
@@ -104,6 +105,8 @@ BEAT_PROBE = (
 )
 HOST_FILES = frozenset({
     "scripts/ops/production_full_stack_host.py",
+    "scripts/ops/production_forward_manifest.py",
+    "scripts/ops/test_production_forward_manifest.py",
     "scripts/ops/production_full_stack_docker.py",
     "scripts/ops/production_full_stack_go.py",
     "scripts/ops/production_full_stack_preflight.py",
@@ -764,9 +767,18 @@ def prepare_runtime(host, active, candidate, migrations):
     require(fresh(), "Runtime receipt changed before staging")
     before_ready = None
     if migrations:
+        reviewed = load_host_manifest(
+            HOST_HOME / "reviewed-forward-migration.json",
+            HOST_HOME / "reviewed-forward-migration-proof.json",
+            active=active, candidate=candidate, allowed_migrations=migrations,
+            tree_loader=lambda: _revision_tree(host.github, candidate["revision"]),
+        )
+
         def before_ready():
-            expand_candidate_schema(active, candidate, slot, fresh=fresh,
-                                    allowed_migrations=migrations, private_network=private)
+            expand_candidate_schema(
+                active, candidate, slot, fresh=fresh, allowed_migrations=migrations,
+                private_network=private, reviewed_manifest=reviewed,
+            )
     stage_private(active, candidate, slot, private_network=private, before_ready=before_ready)
     require(compatible(active, candidate, slot, private_network=private),
             "Runtime schema parity failed")

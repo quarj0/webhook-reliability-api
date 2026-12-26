@@ -12,6 +12,7 @@ from pathlib import Path
 from discover_production_candidate import SHA
 from production_candidate_admission import IMAGE
 from production_deploy_shadow import NETWORKS, _active_revision
+from production_forward_manifest import canonical, manifest_digest
 
 DOCKER = ["/usr/bin/docker", "--host", "unix:///var/run/docker.sock"]
 NAME = re.compile(r"hookstride-prod-private-candidate-([a-f0-9]{7})")
@@ -311,7 +312,7 @@ def compatible(active, candidate, slot, *, private_network=None):
     return True
 
 
-def _expansion_report(data, database, *, applied):
+def _expansion_report(data, database, *, applied, reviewed_manifest=None):
     report = json.loads(data)
     if (
         not isinstance(report, dict)
@@ -327,17 +328,17 @@ def _expansion_report(data, database, *, applied):
                        for value in item)
         ):
             raise ValueError("Unexpected migration identity")
-    payload = json.dumps(
-        {"database": database, "migrations": report["migrations"]},
-        sort_keys=True, separators=(",", ":"),
-    )
+    value = {"database": database, "migrations": report["migrations"]}
+    if reviewed_manifest is not None:
+        value["reviewed_manifest_sha256"] = manifest_digest(reviewed_manifest)
+    payload = canonical(value)
     if report["plan_sha256"] != hashlib.sha256(payload.encode()).hexdigest():
         raise ValueError("Schema expansion plan fingerprint mismatch")
     return report
 
 
 def expand_candidate_schema(active, candidate, slot, *, fresh, allowed_migrations,
-                            private_network=None):
+                            private_network=None, reviewed_manifest=None):
     """Execute only a verified additive plan under the caller's writer lock."""
     network_args = _runtime_kwargs(private_network)
     ready_args = {"runtime": True} if private_network is not None else {}
@@ -362,7 +363,13 @@ def expand_candidate_schema(active, candidate, slot, *, fresh, allowed_migration
         raise ValueError("Unexpected production database identity")
     args = ["exec", slot, "python", "manage.py", "production_expand_schema",
             "--expected-database", database, "--no-color"]
-    report = _expansion_report(_docker(args, 45), database, applied=False)
+    if reviewed_manifest is not None:
+        if reviewed_manifest["database"] != database:
+            raise ValueError("Reviewed migration database identity differs")
+        args += ["--reviewed-forward-manifest", canonical(reviewed_manifest)]
+    report = _expansion_report(
+        _docker(args, 45), database, applied=False, reviewed_manifest=reviewed_manifest,
+    )
     if not {tuple(item) for item in report["migrations"]} <= allowed_migrations:
         raise ValueError("Pending schema expansion includes unapproved migration files")
     if report["migrations"]:
@@ -370,11 +377,13 @@ def expand_candidate_schema(active, candidate, slot, *, fresh, allowed_migration
             raise RuntimeError("Candidate changed before schema write")
         applied = _expansion_report(
             _docker([*args, "--apply-plan", report["plan_sha256"]], 180),
-            database, applied=True,
+            database, applied=True, reviewed_manifest=reviewed_manifest,
         )
         if applied["migrations"] != report["migrations"]:
             raise RuntimeError("Applied schema plan differs from inspected plan")
-    if _expansion_report(_docker(args, 45), database, applied=False)["migrations"]:
+    if _expansion_report(
+        _docker(args, 45), database, applied=False, reviewed_manifest=reviewed_manifest,
+    )["migrations"]:
         raise RuntimeError("Pending migrations remain after schema expansion")
     _ready(active["slot"], **ready_args)
     _docker(["exec", active["slot"], "python", "manage.py", "migrate",

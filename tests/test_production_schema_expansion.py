@@ -3,6 +3,7 @@ from unittest.mock import Mock
 import pytest
 from django.core.management.base import CommandError
 from django.db import migrations, models
+from django.db.migrations.state import ModelState, ProjectState
 
 from apps.controlplane.management.commands.production_expand_schema import (
     expansion_plan,
@@ -61,3 +62,72 @@ def test_rejects_non_atomic_and_backward_migrations():
     for kwargs in ({"atomic": False}, {"backwards": True}):
         with pytest.raises(CommandError):
             expansion_plan(executor_for(operation, **kwargs))
+
+
+def reviewed_manifest(operations, *, source_sha256="c" * 64):
+    return {
+        "schema_version": 1, "old_revision": "a" * 40, "candidate_revision": "b" * 40,
+        "database": "prod", "compatibility_proof_sha256": "d" * 64,
+        "migrations": [{
+            "app": "controlplane", "name": "9999_expand_fixture", "blob_sha": "e" * 40,
+            "source_sha256": source_sha256, "operations": operations,
+        }],
+    }
+
+
+def test_reviewed_plan_is_exact_source_and_operation_bound(monkeypatch):
+    from apps.controlplane.management.commands import production_expand_schema as command
+
+    operation = migrations.RunPython(migrations.RunPython.noop)
+    executor = executor_for(operation)
+    executor._create_project_state.return_value = ProjectState()
+    manifest = reviewed_manifest(["RunPython"])
+    monkeypatch.setattr(command, "_source_sha256", lambda _: "c" * 64)
+    with pytest.raises(CommandError):
+        expansion_plan(executor)
+    _, _, result = expansion_plan(executor, manifest)
+    assert result == [["controlplane", "9999_expand_fixture"]]
+    assert fingerprint("prod", result, manifest) != fingerprint("prod", result)
+    with pytest.raises(CommandError, match="source or operations"):
+        expansion_plan(executor, reviewed_manifest(["RunPython"], source_sha256="f" * 64))
+    with pytest.raises(CommandError, match="source or operations"):
+        expansion_plan(executor, reviewed_manifest(["CreateModel"]))
+    manifest["migrations"][0]["name"] = "9999_wrong"
+    with pytest.raises(CommandError, match="differs"):
+        expansion_plan(executor, manifest)
+
+
+def test_reviewed_alter_field_must_be_choices_only(monkeypatch):
+    from apps.controlplane.management.commands import production_expand_schema as command
+
+    before = models.CharField(max_length=20, choices=[("old", "Old")])
+    changed = models.CharField(max_length=20, choices=[("old", "Old"), ("new", "New")])
+
+    def fixture(field):
+        state = ProjectState()
+        state.add_model(ModelState(
+            "controlplane", "ProjectSubscription",
+            [("id", models.AutoField(primary_key=True)), ("fixture", before.clone())],
+        ))
+        executor = executor_for(migrations.AlterField("projectsubscription", "fixture", field))
+        executor._create_project_state.return_value = state
+        return executor
+
+    monkeypatch.setattr(command, "_source_sha256", lambda _: "c" * 64)
+    assert expansion_plan(fixture(changed), reviewed_manifest(["AlterField"]))[2]
+    with pytest.raises(CommandError, match="choices-only"):
+        expansion_plan(
+            fixture(models.CharField(max_length=50)), reviewed_manifest(["AlterField"]),
+        )
+
+
+def test_reviewed_empty_plan_requires_recorded_migrations():
+    executor = Mock()
+    executor.loader.graph.leaf_nodes.return_value = []
+    executor.migration_plan.return_value = []
+    executor.loader.applied_migrations = {}
+    manifest = reviewed_manifest([])
+    with pytest.raises(CommandError, match="history"):
+        expansion_plan(executor, manifest)
+    executor.loader.applied_migrations = {("controlplane", "9999_expand_fixture"): object()}
+    assert expansion_plan(executor, manifest)[2] == []

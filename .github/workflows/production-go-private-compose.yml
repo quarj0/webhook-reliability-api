@@ -23,6 +23,9 @@ on:
       - scripts/ops/verify_production_candidate.py
       - dataplane/**
       - apps/controlplane/management/commands/production_expand_schema.py
+      - scripts/ops/production_forward_manifest.py
+      - scripts/ops/test_production_forward_manifest.py
+      - scripts/ci/rehearse-reviewed-forward-migration.sh
       - apps/controlplane/go_production_config.py
       - apps/controlplane/go_production_refresh.py
       - apps/controlplane/management/commands/commission_go_fleet.py
@@ -204,6 +207,15 @@ jobs:
               assert c.fetchone() == ("YES",)
           '
           if uv run --frozen python manage.py production_expand_schema --expected-database wrong_database; then exit 1; fi
+
+      - name: Rehearse exact reviewed forward migration authority
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          python3 -B -m unittest discover -s scripts/ops -p 'test_production_forward_manifest.py' -v
+          bash scripts/ci/rehearse-reviewed-forward-migration.sh
 
       - name: Rehearse fresh bootstrap and refusal of wrong database, pin and rerun
         env:

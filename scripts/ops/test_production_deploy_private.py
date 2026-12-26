@@ -14,6 +14,7 @@ from production_deploy_private import (
     stage_private,
 )
 from production_deploy_shadow import DOMAIN, NETWORKS
+from production_forward_manifest import canonical, manifest_digest
 
 HOST_CONFIG = {
     "RestartPolicy": {"Name": "unless-stopped"}, "ReadonlyRootfs": True,
@@ -246,6 +247,37 @@ class PrivateRuntimeTests(unittest.TestCase):
             "--apply-plan", json.loads(report(migrations))["plan_sha256"],
         ])
         self.assertEqual(ready.call_count, 2)
+
+    @patch("production_deploy_private._ready")
+    @patch("production_deploy_private._active_revision", side_effect=["old", "new", "new"])
+    @patch("production_deploy_private._docker")
+    def test_reviewed_manifest_is_bound_to_inspection_apply_and_final_check(
+        self, docker, revision, ready,
+    ):
+        migrations = [["controlplane", "9999_fixture"]]
+        manifest = {"database": "fixture", "synthetic_review": True}
+
+        def report(items, applied=False):
+            payload = {"database": "fixture", "migrations": items}
+            fingerprint = manifest_digest(manifest)
+            digest = hashlib.sha256(canonical({
+                **payload, "reviewed_manifest_sha256": fingerprint,
+            }).encode()).hexdigest()
+            return json.dumps({**payload, "plan_sha256": digest, "applied": applied}).encode()
+
+        docker.side_effect = [
+            b"", b"fixture", report(migrations), report(migrations, True), report([]), b"",
+        ]
+        expand_candidate_schema(
+            {"slot": "old", "revision": "old"}, {"revision": "new"}, "new",
+            fresh=lambda: True, allowed_migrations={("controlplane", "9999_fixture")},
+            reviewed_manifest=manifest,
+        )
+        calls = [call.args[0] for call in docker.call_args_list]
+        for args in (calls[2], calls[3], calls[4]):
+            idx = args.index("--reviewed-forward-manifest")
+            self.assertEqual(args[idx + 1], canonical(manifest))
+        self.assertEqual(calls[3][-1], json.loads(report(migrations))["plan_sha256"])
 
     @patch("production_deploy_private._ready")
     @patch("production_deploy_private._active_revision", side_effect=["old", "new"])
