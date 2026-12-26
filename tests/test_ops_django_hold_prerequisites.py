@@ -127,3 +127,45 @@ def test_schema_publication_fence_blocks_shared_scope_until_commit(scope_kind):
     account.refresh_from_db()
     endpoint.refresh_from_db()
     assert account.is_active and endpoint.is_active
+
+
+@pytest.mark.django_db(transaction=True)
+def test_schema_rollback_waits_for_concurrent_hold_then_refuses_removal():
+    require_disposable_postgres()
+    account = Account.objects.create(name="Concurrent", slug="concurrent")
+    entered = ThreadEvent()
+    worker_pid = []
+
+    def reverse():
+        close_old_connections()
+        try:
+            connection.ensure_connection()
+            worker_pid.append(connection.connection.info.backend_pid)
+            entered.set()
+            with pytest.raises(RuntimeError, match="while Ops delivery holds exist"):
+                MigrationExecutor(connection).migrate(OLD)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with transaction.atomic():
+            hold = DjangoDeliveryHold.objects.create(workspace=account)
+            pending = executor.submit(reverse)
+            assert entered.wait(5)
+            deadline = monotonic() + 5
+            with connection.cursor() as cursor:
+                while True:
+                    cursor.execute(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid=%s "
+                        "AND relation='webhooks_djangodeliveryhold'::regclass "
+                        "AND mode='AccessExclusiveLock' AND NOT granted)",
+                        worker_pid,
+                    )
+                    if cursor.fetchone()[0]:
+                        break
+                    assert not pending.done(), "rollback crossed the uncommitted hold"
+                    assert monotonic() < deadline, "rollback did not wait for hold publication"
+                    sleep(0.01)
+        pending.result(timeout=5)
+    assert DjangoDeliveryHold.objects.filter(pk=hold.pk).exists()
+    hold.delete()  # Disposable fixture only.

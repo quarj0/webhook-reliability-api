@@ -63,6 +63,12 @@ def install_hold_fence(apps, schema_editor):
 def remove_hold_fence(apps, schema_editor):
     # Never rollback away a pending/active fence record. Explicitly reconcile
     # the hold through its authoritative runtime before any schema removal.
+    if schema_editor.connection.vendor == "postgresql":
+        # Serialize the empty check against all concurrent hold writes, and
+        # retain the lock until the atomic reverse drops the table.
+        if not schema_editor.connection.in_atomic_block:
+            raise RuntimeError("Ops hold rollback requires an atomic migration.")
+        schema_editor.execute("LOCK TABLE webhooks_djangodeliveryhold IN ACCESS EXCLUSIVE MODE")
     hold = apps.get_model("webhooks", "DjangoDeliveryHold")
     if hold.objects.using(schema_editor.connection.alias).exists():
         raise RuntimeError("Cannot roll back while Ops delivery holds exist.")

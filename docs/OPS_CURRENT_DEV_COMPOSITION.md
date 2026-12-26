@@ -23,7 +23,7 @@ missing; no operational readiness is claimed.
 Disposable PostgreSQL tests exercise upgrade from exact 0026, legacy writer
 compatibility, no-op independent disable and revision reset refusal, empty
 rollback/reapplication, exact scope constraint, and actual shared lock waiting on
-a publishing transaction. Rollback refuses to remove the schema while any hold record exists. The test
+a publishing transaction. Rollback locks the table before checking emptiness and refuses removal while any hold record exists. The test
 exercises that refusal, then an empty synthetic rollback. Real holds require
 separate authoritative release/reconciliation; never drop an active fence.
 
