@@ -158,6 +158,7 @@ TRUSTED_PROXY_CIDRS = [
 
 MIDDLEWARE = [
     "apps.security.client_ip.TrustedClientIPMiddleware",
+    "apps.customer_portal.domain_edge.PortalEdgeBoundary",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -456,6 +457,9 @@ WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS"
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+# Customer portal hosting infrastructure; not workspace feature flags.
+HOOKSTRIDE_PORTAL_DOMAIN_TARGET = os.getenv("HOOKSTRIDE_PORTAL_DOMAIN_TARGET", "")
+HOOKSTRIDE_PORTAL_EDGE_HMAC_KEY = os.getenv("HOOKSTRIDE_PORTAL_EDGE_HMAC_KEY", "")
 HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED = env_bool(
     "HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED", False,
 )
