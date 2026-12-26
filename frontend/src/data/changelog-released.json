@@ -1,0 +1,62 @@
+[
+  {
+    "id": "2026-12-13-compact-support",
+    "date": "2026-12-13",
+    "category": "Improvement",
+    "title": "Support is easier to reach",
+    "summary": "An unobtrusive floating support launcher gives you quicker access to help without leaving the product page.",
+    "highlights": [
+      "Open or close the support conversation from the page you are using.",
+      "Use suggested questions to get started, or visit the support page for more help."
+    ],
+    "links": [
+      {
+        "label": "Get support",
+        "href": "/support"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-13-developer-guides",
+    "date": "2026-12-13",
+    "category": "Documentation",
+    "title": "Expanded developer guides and API reference",
+    "summary": "Find more practical examples for building integrations, inspecting delivery attempts and recovering failed events.",
+    "highlights": [
+      "Follow sending, receiving and signature-verification examples.",
+      "Explore routing and payload-format guidance for supported sources and destinations.",
+      "Distinguish an accepted event from a successful delivery, and learn how to retry or replay safely."
+    ],
+    "links": [
+      {
+        "label": "Developer documentation",
+        "href": "/docs"
+      },
+      {
+        "label": "API reference",
+        "href": "/docs/reference"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-13-plan-comparison",
+    "date": "2026-12-13",
+    "category": "Billing",
+    "title": "Clearer plan and usage comparison",
+    "summary": "Plan cards now make event allowances, retention and resource limits easier to compare before choosing Free, Flex or Team.",
+    "highlights": [
+      "Review the included allowance and plan limits side by side.",
+      "See display-currency guidance and billing terms before starting a purchase."
+    ],
+    "links": [
+      {
+        "label": "View plans",
+        "href": "/#pricing"
+      },
+      {
+        "label": "Billing policy",
+        "href": "/billing-policy"
+      }
+    ]
+  }
+]

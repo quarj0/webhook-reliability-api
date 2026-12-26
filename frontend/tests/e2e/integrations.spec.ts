@@ -8,16 +8,16 @@ test("public integration guide accurately presents available providers and limit
     page.getByRole("heading", { name: "Webhook integrations and event routing" }),
   ).toBeVisible();
 
-  const providerTable = page.getByRole("table");
-  await expect(providerTable.getByRole("row", { name: /Shopify/ })).toContainText("HMAC-SHA256 (Base64)");
+  const providerTable = page.getByRole("list", { name: "Webhook providers" });
+  await expect(providerTable.getByRole("article", { name: /Shopify/ })).toContainText("HMAC-SHA256 (Base64)");
   for (const name of ["Stripe", "GitHub", "Paystack", "Shopify", "Custom HMAC"]) {
-    await expect(providerTable.getByRole("rowheader", { name })).toBeVisible();
+    await expect(providerTable.getByRole("heading", { name, exact: true })).toBeVisible();
   }
   await expect(
-    providerTable.getByRole("row", { name: /Paystack/ }),
+    providerTable.getByRole("article", { name: /Paystack/ }),
   ).toContainText("whsec_");
   await expect(
-    providerTable.getByRole("row", { name: /Paystack/ }),
+    providerTable.getByRole("article", { name: /Paystack/ }),
   ).toContainText("Legacy");
   await expect(
     page.getByRole("heading", { name: "Route a provider's webhooks" }),
@@ -31,7 +31,7 @@ test("public integration guide accurately presents available providers and limit
     ),
   ).toBeVisible();
   await expect(
-    providerTable.getByRole("row", { name: /Custom HMAC/ }),
+    providerTable.getByRole("article", { name: /Custom HMAC/ }),
   ).toContainText("Timestamped HMAC-SHA256");
   await expect(
     page.getByText(/Connect your own applications and services using Custom HMAC/i),

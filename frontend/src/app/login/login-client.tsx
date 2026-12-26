@@ -7,7 +7,6 @@ import { pastedVerification } from "@/lib/pasted-verification";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
-import { ThemeToggle } from "@/components/theme-toggle";
 import {
   signInDestination,
   supportTicketDestination,
@@ -162,7 +161,6 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
           </span>{" "}
           Hookstride
         </Link>
-        <ThemeToggle className="auth-theme-toggle" />
       </div>
       <main className="auth-layout">
         <section className="auth-intro">
@@ -199,6 +197,14 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                 ? `Check ${email.trim()} for a verification code to continue creating your workspace.`
                 : `If you have an account with Hookstride, you'll receive a verification email at ${email.trim()}.`}
             </p>
+          )}
+          {step === "email" && googleEnabled && (
+            <>
+              <a className="oauth-button" href={googleHref}>
+                {signup ? "Create account with Google" : "Continue with Google"}
+              </a>
+              <div className="auth-divider">or continue with email</div>
+            </>
           )}
           <form onSubmit={submit}>
             {step === "email" ? (
@@ -295,14 +301,6 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
               <span aria-hidden="true">→</span>
             </button>
           </form>
-          {step === "email" && googleEnabled && (
-            <>
-              <div className="auth-divider">or</div>
-              <a className="oauth-button" href={googleHref}>
-                {signup ? "Create account with Google" : "Continue with Google"}
-              </a>
-            </>
-          )}
           {signup && step === "email" && (
             <p className="auth-switch">
               {googleEnabled

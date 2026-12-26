@@ -1,0 +1,40 @@
+{
+  "catalog_snapshot": "Public Hookstride development source catalog retrieved 2026-12-25; source slugs describe metadata, not entitlements.",
+  "simple_icons_version": "16.41.0",
+  "simple_icons_integrity": "sha512-29nOUWjDlGmcPn2IOPbYRsvDDPnQgtI3WHv2Fm/BD4eVe8rtdf+h07v4rAEco0B/jx9H3vsFjPbKZzrbzs/xbQ==",
+  "assets": {
+    "github": {
+      "kind": "simple-icons",
+      "file": "github.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/github.svg",
+      "brand_source": "https://github.com/logos",
+      "guidelines": "https://github.com/logos",
+      "hex": "181717",
+      "sha256": "476ba7aa67b86da7d6e7567b08a4bf0eb1a2fd28da5fc243f8ee39a2f1ea6773"
+    },
+    "paystack": {
+      "kind": "official-source-logo",
+      "file": "paystack.svg",
+      "source": "https://github.com/PaystackHQ/nigerialogos/blob/de4a691f3c24e8a9cb3438e3c2d1f99ad5eef955/public/logos/paystack/paystack.svg",
+      "sha256": "a288a39e40e7a4b6d0c0a89fd53161a9511dbd8d140876ae8a7e71434a266e78"
+    },
+    "shopify": {
+      "kind": "simple-icons",
+      "file": "shopify.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/shopify.svg",
+      "brand_source": "https://www.shopify.com/brand-assets",
+      "guidelines": "https://www.shopify.com/brand-assets",
+      "hex": "7AB55C",
+      "sha256": "73b7faee1aa8969eba999c3d6622ece507a6415039592185e85ce7bb6244ddc2"
+    },
+    "stripe": {
+      "kind": "simple-icons",
+      "file": "stripe.svg",
+      "source": "https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/stripe.svg",
+      "brand_source": "https://stripe.com/newsroom/information",
+      "guidelines": null,
+      "hex": "635BFF",
+      "sha256": "7576775bf9915b696bbb9162268f5c56147d2b4221a76ac6a9ca92835239b7e9"
+    }
+  }
+}

@@ -1,0 +1,220 @@
+.public-shell .changelog-page {
+  --changelog-surface: #111114;
+  --changelog-line: #2a2a2e;
+  --changelog-fg: #f4f4f5;
+  --changelog-muted: #b0b0ba;
+  --changelog-accent: #ff9b79;
+  --changelog-pill: #30201c;
+  width: 100%;
+  min-width: 0;
+  padding-block: clamp(40px, 7vw, 88px) 64px;
+  color: var(--changelog-fg);
+}
+
+@media (prefers-color-scheme: light) {
+  .public-shell .changelog-page {
+    --changelog-surface: #fff;
+    --changelog-line: #d6d0ca;
+    --changelog-fg: #172532;
+    --changelog-muted: #52616a;
+    --changelog-accent: #9b452f;
+    --changelog-pill: #fbe8de;
+  }
+}
+
+.changelog-page :is(h1, h2, h3, p, a, li) {
+  overflow-wrap: anywhere;
+}
+
+.changelog-page .changelog-hero {
+  max-width: 780px;
+  margin-bottom: clamp(36px, 6vw, 70px);
+}
+
+.changelog-page .changelog-eyebrow,
+.changelog-page .changelog-preview-marker {
+  color: var(--changelog-accent);
+  font: 600 .75rem/1.6 ui-monospace, monospace;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  margin-bottom: 12px;
+}
+
+.changelog-page .changelog-hero h1 {
+  font-size: clamp(2rem, 6vw, 3.75rem);
+  line-height: 1.08;
+  letter-spacing: -.045em;
+  font-weight: 650;
+  color: var(--changelog-fg);
+  margin: 0 0 20px;
+}
+
+.changelog-page .changelog-hero > p:not(.changelog-eyebrow),
+.changelog-page .changelog-section-heading > p:not(.changelog-preview-marker),
+.changelog-page .changelog-note p {
+  color: var(--changelog-muted);
+  line-height: 1.65;
+  max-width: 66ch;
+}
+
+.changelog-page .changelog-hero > p:not(.changelog-eyebrow) { font-size: 1.1rem; }
+
+.changelog-page :is(.changelog-hero-links, .changelog-links) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 24px;
+  row-gap: 4px;
+  margin-top: 14px;
+}
+
+.changelog-page :is(.changelog-hero-links, .changelog-links, .changelog-note) a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: .9rem;
+  font-weight: 600;
+  color: var(--changelog-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.changelog-page a:focus-visible {
+  outline: 2px solid var(--changelog-accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.changelog-page .changelog-section {
+  margin-bottom: 54px;
+  min-width: 0;
+}
+
+.changelog-page .changelog-section-heading { margin-bottom: 28px; }
+.changelog-page :is(.changelog-section-heading, .changelog-note) h2 {
+  color: var(--changelog-fg);
+  font-size: clamp(1.3rem, 3vw, 1.65rem);
+  font-weight: 650;
+  line-height: 1.25;
+  margin-bottom: 8px;
+}
+
+.changelog-page .changelog-timeline {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.changelog-page .changelog-row {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 24px;
+  position: relative;
+  padding-bottom: 24px;
+  min-width: 0;
+}
+
+.changelog-page .changelog-row:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 195px;
+  top: 30px;
+  bottom: -30px;
+  border-left: 1px solid var(--changelog-line);
+}
+
+.changelog-page .changelog-date {
+  position: relative;
+  color: var(--changelog-muted);
+  font: 500 .85rem/1.6 ui-monospace, monospace;
+  padding-top: 24px;
+}
+
+.changelog-page .changelog-date::after {
+  content: "";
+  position: absolute;
+  top: 30px;
+  right: -10px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--changelog-accent);
+}
+
+.changelog-page .changelog-entry,
+.changelog-page .changelog-note {
+  background: var(--changelog-surface);
+  border: 1px solid var(--changelog-line);
+  border-radius: 14px;
+  padding: clamp(16px, 3vw, 30px);
+  min-width: 0;
+  scroll-margin-top: 90px;
+}
+
+.changelog-page .changelog-entry-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.changelog-page .changelog-category {
+  display: inline-flex;
+  background: var(--changelog-pill);
+  color: var(--changelog-accent);
+  font-size: .75rem;
+  font-weight: 650;
+  line-height: 1.4;
+  padding: 5px 10px;
+  border-radius: 999px;
+}
+
+.changelog-page .changelog-permalink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--changelog-line);
+  border-radius: 8px;
+  color: var(--changelog-accent);
+  font: 600 1rem/1 ui-monospace, monospace;
+}
+
+.changelog-page .changelog-entry h3 {
+  color: var(--changelog-fg);
+  font-size: clamp(1.25rem, 2.6vw, 1.55rem);
+  line-height: 1.3;
+  font-weight: 650;
+  margin-bottom: 12px;
+}
+
+.changelog-page .changelog-summary,
+.changelog-page .changelog-highlights,
+.changelog-page .changelog-empty {
+  color: var(--changelog-muted);
+  line-height: 1.7;
+}
+
+.changelog-page .changelog-highlights {
+  list-style: disc;
+  margin: 16px 0 0;
+  padding-left: 22px;
+}
+
+.changelog-page .changelog-highlights li { margin-bottom: 8px; }
+.changelog-page .changelog-highlights li::marker { color: var(--changelog-accent); }
+
+@media (max-width: 680px) {
+  .changelog-page .changelog-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding-bottom: 30px;
+  }
+  .changelog-page .changelog-row::before,
+  .changelog-page .changelog-date::after { display: none; }
+  .changelog-page .changelog-date { padding-top: 0; }
+}
