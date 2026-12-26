@@ -228,7 +228,7 @@ def test_release_guidance_covers_current_metering_and_entitlements():
         ("How much does Custom cost?", "Plans, subscribing and making payments",
          "/#pricing", "$100"),
         ("Where do I find SDK registry releases?", "SDK releases and browser JavaScript",
-         "/docs/sdks", "A source preview is not a registry release"),
+         "/docs#language-sdks", "A source preview is not a registry release"),
         ("How can I use the CLI?", "Command-line interface (CLI)",
          "/docs/cli", "v2"),
     ):

@@ -503,7 +503,7 @@ class EnterpriseSupportConversationTests(TestCase):
             self.assertFalse(stored_text_has_credentials(answer))
             self.assertEqual(
                 [item["url"] for item in frames["start"]["references"]],
-                ["/docs#credit-metering", "/billing-policy"],
+                ["/billing-policy"],
             )
             conv = frames["start"]["conversation"]
         self.assertFalse(SupportTicket.objects.exists())
@@ -586,17 +586,17 @@ class EnterpriseSupportConversationTests(TestCase):
                 "Do you have sdk and which languages?",
                 ("Python", "JavaScript/TypeScript", "Go", "PHP", "Java", "Rust",
                  "Ruby", "C++", "v0.1.0", "legacy API v1", "source installation"),
-                "/docs/sdks",
+                "/docs#language-sdks",
             ),
             (
                 "How do I install Python?",
                 ("python -m pip install ./sdk/python", "Python SDK guide", "v2-only"),
-                "/docs/sdks#sdk-python",
+                "/docs#sdk-python",
             ),
             (
                 "Is the npm SDK published?",
                 ("JavaScript/TypeScript installation", "source installation", "v2-only"),
-                "/docs/sdks#sdk-node",
+                "/docs#sdk-node",
             ),
             (
                 "What does routing do?",
@@ -711,6 +711,82 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertEqual(frames["action"]["kind"], "select_project")
         self.assertNotIn("I have replayed", answer)
         self.assertFalse(SupportTicket.objects.exists())
+        model.assert_not_called()
+
+
+    @override_settings(SUPPORT_AI_API_KEY="")
+    @patch("apps.support.api.stream_answer")
+    def test_deterministic_history_and_mixed_topics_work_without_model_key(self, model):
+        conv = None
+        for question, facts, expected_ref in (
+            ("Do you have SDKs and which languages?", ("Python",), "/docs#language-sdks"),
+            ("How do I use Python?", ("Python SDK guide",), "/docs#sdk-python"),
+            ("How should I handle a 202 held receipt in the Python SDK?",
+             ("Do not re-POST", "original event ID"), "/billing-policy"),
+            ("Can I replay a failed event and how many credits does it cost?",
+             ("Manual replay", "Existing purchases"), "/billing-policy"),
+            ("How many credits to route a notification to two destinations?",
+             ("distinct inbound notification", "Existing purchases"), "/billing-policy"),
+            ("Why do I get a 429?", ("Which endpoint",), "/billing-policy"),
+            ("My endpoint is returning 503", ("receiver/server-side failure",),
+             "/docs#delivery-recovery"),
+            ("Where is my signing secret?", ("one-time modal", "cannot reveal"),
+             "/docs#receive-webhooks"),
+            ("What are the pricing plans?", ("$35.00",), "/pricing"),
+        ):
+            response, frames, answer = self.ask(question, conv, auth=self.auth)
+            self.assertEqual(response.status_code, 200, question)
+            self.assertNotIn("action", frames, question)
+            for fact in facts:
+                self.assertIn(fact, answer, question)
+            self.assertIn(expected_ref, [ref["url"] for ref in frames["start"]["references"]])
+            conv = frames["start"]["conversation"]
+        self.assertEqual(self.ask("What is my balance?", conv)[0].status_code, 403)
+        self.assertFalse(SupportTicket.objects.exists())
+        model.assert_not_called()
+
+    @override_settings(SUPPORT_AI_API_KEY="")
+    @patch("apps.support.api.stream_answer")
+    def test_delegated_setup_and_deictic_request_preserve_reviewed_actions(self, model):
+        response, prior, _ = self.ask("How do I configure a destination?", auth=self.auth)
+        self.assertEqual(response.status_code, 200)
+        for question in (
+            "Can you do it for me?",
+            "Could you set up a destination for me?",
+            "Can you fix the destination URL?",
+        ):
+            response, frames, answer = self.ask(
+                question, prior["start"]["conversation"], self.auth,
+            )
+            self.assertEqual(response.status_code, 200, question)
+            self.assertEqual(frames["action"]["kind"], "select_project", question)
+            self.assertNotIn("I have created", answer)
+        self.assertFalse(SupportTicket.objects.exists())
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    @patch("apps.support.api.status_for_project")
+    def test_event_uuid_does_not_become_receiver_code_or_escape_project_scope(self, read, model):
+        from apps.controlplane.models import AccountMembership
+        from apps.webhooks.models import Account, Project
+
+        user = get_user_model().objects.get(username="enterprise@example.invalid")
+        account = Account.objects.create(name="My scoped QA", slug="my-scoped-qa")
+        project = Project.objects.create(account=account, name="Scoped", slug="scoped")
+        AccountMembership.objects.create(user=user, account=account,
+                                         role=AccountMembership.Role.VIEWER)
+        event_id = "123e4567-e89b-12d3-a456-426614174000"
+        read.return_value = {"recent_event": None}
+        response, _, answer = self.ask(
+            "Why did my receiver fail on event " + event_id + "?", auth=self.auth,
+            project_id=str(project.pk),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("No matching delivery event was found", answer)
+        self.assertNotIn("HTTP 123", answer)
+        self.assertNotIn("HTTP 456", answer)
+        self.assertEqual(str(read.call_args.args[1]), event_id)
+        self.assertEqual(read.call_args.args[0], project)
         model.assert_not_called()
 
 

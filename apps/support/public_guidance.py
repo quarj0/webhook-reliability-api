@@ -7,22 +7,28 @@ Generic matches are deliberately insufficient to establish account state.
 
 import re
 
+from .diagnostics import is_diagnostics_question, requested_event_id
 from .intents import held_receipt_answer
 from .knowledge import documented_faq_reply, product_overview_reply, product_sdk_reply
 
 _DOC = "https://hookstride.com"
 _MUTATION = (
     r"(?:create|add|delete|remove|replay|redeliver|resend|send|rotate|revoke|"
-    r"change|update|configure|activate|enable|disable|invite|refund|purchase|approve)"
+    r"change|update|configure|set\s+up|fix|edit|modify|activate|enable|disable|"
+    r"invite|refund|purchase|approve)"
 )
 _REQUEST = re.compile(
     r"^\s*(?:(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?"
     r"|(?:please\s+)?(?:help me|i need you to)\s+(?:to\s+)?|(?:please\s+)?)"
     + _MUTATION + r"\b", re.I,
 )
+_DELEGATED = re.compile(
+    r"^\s*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|please\s+)"
+    r"(?:do|handle)\s+(?:it|that)(?:\s+for\s+me)?[?.!\s]*$", re.I,
+)
 _CAPABILITY = re.compile(
     r"^\s*(?:please\s+)?(?:how|what|which|when|where|why|can|could|may|should|"
-    r"do|does|is|are|will|would|explain|tell me|describe)\b", re.I,
+    r"do|does|is|are|will|would|explain|tell me|describe|show me how)\b", re.I,
 )
 _TECHNICAL = re.compile(
     r"\b(?:webhooks?|events?|notifications?|sources?|destinations?|"
@@ -40,7 +46,9 @@ _ROUTE = re.compile(
 )
 _REPLAY = re.compile(r"\b(?:replay(?:ing|ed|s)?|redeliver(?:y|ing)?|resend)\b", re.I)
 _RETRY = re.compile(r"\b(?:retr(?:y|ies|ied|ying)|backoff|retry-after)\b", re.I)
-_HTTP_CODE = re.compile(r"(?<!\d)([1-5]\d{2})(?!\d)")
+_HTTP_CODE = re.compile(r"(?<![a-z0-9_-])([1-5]\d{2})(?![a-z0-9_-])", re.I)
+_UUID = re.compile(r"\b[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b", re.I)
+_RECEIVER_STRONG = re.compile(r"\b(?:receivers?|destinations?|downstream|consumer)\b", re.I)
 _FRAMEWORK = re.compile(
     r"\b(?:django|fastapi|express|node(?:\.js)?|python|java|typescript|javascript|"
     r"rust|ruby|php|laravel|golang|spring|nestjs|csharp|framework|sdk)\b", re.I,
@@ -54,11 +62,11 @@ _SECRET_REQUEST = re.compile(
 
 def capability_question(question):
     """A capability/how-to question is not consent to mutate a resource."""
-    return bool(_CAPABILITY.search(question)) and not bool(_REQUEST.search(question))
+    return bool(_CAPABILITY.search(question)) and not explicit_action_request(question)
 
 
 def explicit_action_request(question):
-    return bool(_REQUEST.search(question))
+    return bool(_REQUEST.search(question) or _DELEGATED.search(question))
 
 
 def _reply(text, *references):
@@ -78,7 +86,7 @@ def _routing_reply(text):
     ) and not re.search(r"\b(?:incoming|inbound|provider|receive)\b", text)
     if fanout:
         answer = (
-            "For outgoing fan-out, use `POST /api/v2/events/fanout/` to submit "
+            "In a v2-enabled environment, use `POST /api/v2/events/fanout/` to submit "
             "one logical event to several destinations from the same project. "
             "Use a project delivery API key with the required event scope "
             "and a stable idempotency key. Each accepted outbound destination "
@@ -192,6 +200,64 @@ def _credentials_reply():
     )
 
 
+
+def _credential_location_reply(text):
+    if re.search(r"\b(?:signing|destination|webhook)\s+secret\b", text):
+        return _reply(
+            "Sign in, open the correct project's **Destinations**, and select "
+            "the receiving destination. Its signing secret is shown in the "
+            "one-time modal when first issued or rotated; support cannot reveal "
+            "the existing value. If it is lost, an authorized rotation creates a "
+            "new secret and invalidates the old one, so update your receiver's "
+            "verification configuration at the same time. Do not paste it here. "
+            + _link("Receiver signature verification", "/docs#receive-webhooks"),
+            ("Receiver verification", "/docs#receive-webhooks"),
+        )
+    if re.search(r"\bcontrol (?:api )?token\b", text):
+        return _reply(
+            "The dashboard's Control token management flow issues an authorized "
+            "management credential. Its value appears once when generated; only "
+            "masked metadata is shown later. If lost, use the protected token "
+            "management flow to issue a replacement and revoke an affected token "
+            "when appropriate. Support cannot reveal or change this value. "
+            + _link("Authentication", "/docs#authentication"),
+            ("Authentication", "/docs#authentication"),
+        )
+    return _reply(
+        "Sign in and select the correct project, then open API Keys. A project "
+        "delivery key is shown in its one-time modal when generated; existing "
+        "keys show masked identifiers and metadata. If a key is lost, an authorized "
+        "replacement/rotation is needed and the application's configuration must "
+        "be updated. I cannot show your actual key or make that change here. "
+        + _link("Authentication and API key scopes", "/docs#authentication"),
+        ("Authentication and API key scopes", "/docs#authentication"),
+    )
+
+
+def _ambiguous_status_reply(codes):
+    if set(codes) & {429, 503}:
+        note = (
+            "These are different stages. On Hookstride intake, 429 can mean quota/rate/hold "
+            "capacity and 503 "
+            "can mean busy or unconfirmed admission; on the receiver, these codes "
+            "usually describe rate limiting or a server failure."
+        )
+    else:
+        note = (
+            "An API intake status describes admission; a destination's response "
+            "describes the receiver's own HTTP handling."
+        )
+    return _reply(
+        note + " Which endpoint returned the code: the Hookstride event API or "
+        "your receiving destination? If you have an event ID, keep the original "
+        "receipt and idempotency key. "
+        + _link("Delivery and intake guidance", "/billing-policy"),
+        ("Credit metering and intake", "/billing-policy"),
+        ("Delivery recovery", "/docs#delivery-recovery"),
+    )
+
+
+
 def _send_receive_reply(text):
     receive = re.search(r"\b(?:receive|receiving|incoming|inbound|provider callback)\b", text)
     send = re.search(r"\b(?:send|sending|publish|outgoing|outbound|submit)\b", text)
@@ -209,7 +275,8 @@ def _send_receive_reply(text):
         statement = (
             "To send a webhook from your backend, create a project destination "
             "with the target HTTPS URL. Use a project API key scoped for "
-            "`events:write`, call `POST /api/v2/events/` with a destination "
+            "`events:write`; in a v2-enabled environment, call `POST /api/v2/events/` with a "
+            "destination "
             "UUID, event type and JSON payload, and reuse a stable idempotency key "
             "for the same logical event. Check the event receipt and Delivery "
             "Inspector; an acceptance receipt is not receiver completion."
@@ -228,6 +295,50 @@ def _send_receive_reply(text):
         statement + " Keep API keys and signing secrets out of browser and chat. "
         + _link(title, path), (title, path),
     )
+
+
+def resolve_status_guidance(question):
+    """Classify explicit HTTP status evidence, not incidental numeric IDs."""
+    text = question.casefold().strip()
+    if explicit_action_request(text) or _SECRET_REQUEST.search(text):
+        return None
+    if requested_event_id(question) and is_diagnostics_question(question):
+        return None
+    if re.search(
+        r"^\s*(?:(?:can|could|would) you (?:please )?)?"
+        r"(?:check|inspect|debug|review|diagnose|investigate)\b", text,
+    ):
+        return None
+    clean = _UUID.sub(" ", text)
+    clean = re.sub(r"\b\d+\s*(?:credits?|events?|kib|bytes?)\b", " ", clean)
+    status_context = bool(re.search(
+        r"\b(?:http|status|code|response|return(?:s|ed|ing)?|get(?:ting)?|got|"
+        r"gave|error|failed with)\b", clean,
+    ))
+    # A bare number in a URL, UUID, credit quantity or payload isn't HTTP.
+    if not status_context:
+        return None
+    codes = tuple(dict.fromkeys(int(code) for code in _HTTP_CODE.findall(clean)))
+    if not codes:
+        return None
+    intake = bool(_INTAKE.search(clean))
+    receiver = bool(_RECEIVER.search(clean))
+    if "/api/v2/events/" in clean and not _RECEIVER_STRONG.search(clean):
+        receiver = False  # 'endpoint' alone does not override explicit intake path.
+    if receiver and intake:
+        return _ambiguous_status_reply(codes)
+    if receiver:
+        return _receiver_status_reply(codes)
+    held = 202 in codes and re.search(r"\b(?:held|hold|held_for_credits)\b", clean)
+    if (intake or held) and any(code in (202, 429, 503) for code in codes):
+        return _reply(
+            held_receipt_answer("What do 202, 429 and 503 intake responses mean?"),
+            ("Billing and Refund Policy", "/billing-policy"),
+        )
+    if not intake and not re.search(r"\b(?:credits?|payload|price|quota)\b", clean):
+        return _ambiguous_status_reply(codes)
+    return None
+
 
 
 def _recent_sdk_anchor(questions):
@@ -268,32 +379,13 @@ def resolve_public_guide(question, prior_user_questions=(), *, allow_ambiguous=F
 
     inquiry = capability_question(text)
     technical = bool(_TECHNICAL.search(text))
-    codes = tuple(dict.fromkeys(int(code) for code in _HTTP_CODE.findall(text)))
-    receiver, intake = bool(_RECEIVER.search(text)), bool(_INTAKE.search(text))
+    status = resolve_status_guidance(question)
+    if status:
+        return status
+    if is_diagnostics_question(question) and requested_event_id(question):
+        return None  # A specific event requires an authorized project read.
+    intake = bool(_INTAKE.search(text))
 
-    # Explicit status/cause questions have precedence over generic retries or
-    # routing. Do not treat a receiver's status as an intake status.
-    if codes and receiver and intake and inquiry:
-        return _reply(
-            "A receiver's HTTP status and Hookstride intake status describe different "
-            "stages. Intake confirms or rejects admission; the receiver's code is "
-            "recorded in delivery attempts. Which endpoint returned the status, "
-            "the Hookstride event API or your destination? "
-            + _link("Delivery and intake guidance", "/docs#credit-metering"),
-            ("Credit metering and intake", "/docs#credit-metering"),
-            ("Delivery recovery", "/docs#delivery-recovery"),
-        )
-    status_context = bool(re.search(
-        r"\b(?:http|status|code|response|returns?|returned|got|gave)\b", text,
-    ))
-    if codes and receiver and (inquiry or status_context):
-        return _receiver_status_reply(codes)
-    if (codes and intake and (inquiry or status_context)
-            and any(code in (202, 429, 503) for code in codes)):
-        return _reply(
-            held_receipt_answer("What do 202, 429 and 503 intake responses mean?"),
-            ("Credit metering and continuity", "/docs#credit-metering"),
-        )
     if inquiry and _REPLAY.search(text) and (
         technical or _RETRY.search(text)
         or re.search(r"\b(?:manual|auto[- ]?|automatic) ?replay", text)
@@ -304,11 +396,18 @@ def resolve_public_guide(question, prior_user_questions=(), *, allow_ambiguous=F
         technical or re.search(r"\b(?:routing|fan[- ]?out|reference bindings?)\b", text)
     ):
         return _routing_reply(text)
-    if inquiry and re.search(r"\b(?:key|keys|credential|credentials|token|secret)\b", text):
-        if re.search(r"\b(?:difference|distinguish|which|what|versus|vs\.?)\b", text) and (
-            re.search(r"\b(?:project|control|signing|delivery|api)\b", text)
-        ):
-            return _credentials_reply()
+    credential_topic = (
+        inquiry and re.search(r"\b(?:key|keys|credential|credentials|token|secret)\b", text)
+        and re.search(r"\b(?:project|control|signing|delivery|api|destination|webhook)\b", text)
+    )
+    if credential_topic and re.search(
+        r"\b(?:difference|distinguish|which|what|versus|vs\.?)\b", text,
+    ):
+        return _credentials_reply()
+    if credential_topic and re.search(
+        r"\b(?:where|find|locate|rotate|generate|revoke|lost|replace)\b", text,
+    ):
+        return _credential_location_reply(text)
     if inquiry and _RETRY.search(text) and technical and not intake:
         known_retry = documented_faq_reply("How do automatic retries work?")
         if known_retry:
@@ -336,13 +435,32 @@ def resolve_public_guide(question, prior_user_questions=(), *, allow_ambiguous=F
         return _send_receive_reply(text)
     # Very short ambiguous support questions should elicit one useful
     # clarification, never fabricate a feature or a live project answer.
-    if allow_ambiguous and not prior and re.fullmatch(
-                    r"(?:how (?:do|can) i use it|help with (?:the )?integration|"
-                    r"how (?:do|can) i start)[?.!\s]*", text):
+    vague_integration = (
+        re.search(r"\b(?:integrate|integration|connect|set up|setup|start)\b", text)
+        and re.search(r"\b(?:hookstride|webhooks?|apps?|applications?)\b", text)
+        and not re.search(r"\b(?:fail|failed|failing|error|billing|payment|account)\b", text)
+    )
+    if allow_ambiguous and not prior and (vague_integration or re.fullmatch(
+        r"(?:how (?:do|can) i use it|help with (?:the )?integration|"
+        r"how (?:do|can) i start)[?.!\s]*", text,
+    )):
         return _reply(
             "Are you trying to send your own events or receive webhooks from a "
             "provider? Tell me the language or provider you're using and I can "
             "point you to the right guide. " + _link("Quickstart", "/docs#quickstart"),
             ("Quickstart", "/docs#quickstart"),
+        )
+    if (allow_ambiguous and technical and not is_diagnostics_question(question)
+        and not re.search(r"\b(?:diagnos\w*|troubleshoot\w*)\b", text)
+        and re.search(
+            r"\b(?:not working|doesn.t work|fail(?:ed|ing|ure)?|error|stuck|timeout)\b", text,
+        )):
+        return _reply(
+            "Let's narrow that down. Is the failure when Hookstride accepts the "
+            "event, or when your destination receives it? Check Delivery Inspector "
+            "for the attempt status and share the non-secret event ID or HTTP "
+            "status, without credentials or raw payloads. "
+            + _link("Delivery recovery", "/docs#delivery-recovery"),
+            ("Delivery recovery", "/docs#delivery-recovery"),
         )
     return None

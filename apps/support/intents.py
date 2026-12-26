@@ -83,7 +83,8 @@ def _asks_about_event_metering(value):
         r"(?:event\s+)?credits?|usage)\b", text,
     )
     event_context = re.search(
-        r"\b(?:events?|deliver(?:y|ies|ed)?|success(?:ful|fully)?|"
+        r"\b(?:events?|notifications?|destinations?|replay|deliver(?:y|ies|ed)?|"
+        r"success(?:ful|fully)?|"
         r"fail(?:ed|ure|ures)?|accepted|count(?:ed|s|ing)?|"
         r"consum(?:e|es|ed|ption)|bill(?:ed|ing)?|"
         r"charg(?:e|es|ed|ing)|policy|remain(?:ing)?|"
@@ -149,7 +150,7 @@ def held_receipt_answer(question, previous_user_question=""):
         "to opt into held admission on eligible single and fan-out sends, not a "
         "response header. Incoming verified callbacks follow their provider contract. "
         "Already-funded events continue their normal delivery. "
-        "[Credit metering and continuity](https://hookstride.com/docs#credit-metering)."
+        "[Billing and Refund Policy](https://hookstride.com/billing-policy)."
     )
 
 
@@ -211,7 +212,7 @@ def declines_or_describes_handoff(question):
     )
 
 
-def direct_support_answer(question):
+def direct_support_answer(question, *, safety_only=False):
     """Return reviewed read-only guidance and its precise public references."""
     text = question.casefold().strip()
     if declines_or_describes_handoff(question):
@@ -240,6 +241,8 @@ def direct_support_answer(question):
             "owner can review available credit purchases and terms in workspace billing.",
             [{"title": "Pricing", "url": "/pricing", "excerpt": ""}],
         )
+    if safety_only:
+        return None
     size = re.findall(r"(?<![\d.,-])([0-9]{1,8}(?:\.[0-9]{1,3})?)\s*(kib|bytes?)\b", text)
     if (size and re.search(r"\b(?:credits?|metering|bill(?:ed|ing)?|cost|charge[sd]?)\b", text)
             and re.search(r"\b(?:event|payload|notification|webhook)s?\b", text)):

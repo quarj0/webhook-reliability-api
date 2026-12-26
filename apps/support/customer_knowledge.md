@@ -435,11 +435,11 @@ Go, PHP, Java, Rust, Ruby and C++**.
 - The documented Python, JavaScript/TypeScript, PHP, Java, Rust, Ruby and C++
   clients use source installation/build of the documented legacy transport.
   A source preview is not a registry release.
-- For a v2-only environment, use the [HTTP v2 quickstart](https://hookstride.com/docs#quickstart)
+- For a v2-only environment, use the [HTTP quickstart](https://hookstride.com/docs#quickstart)
   until a compatible client release is documented. Changing the base URL
   does not change the API version compiled into an SDK.
 
-The [Language SDK guide](https://hookstride.com/docs/sdks) has installation
+The [Language SDK guide](https://hookstride.com/docs#language-sdks) has installation
 instructions and examples by language, plus signature verification and
 compatibility. The CLI is a separate terminal application, not the Python SDK.
 For browsers, mobile apps and embedded devices, call your own server instead

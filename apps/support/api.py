@@ -85,7 +85,7 @@ from .policy import (
     is_safe_generated_answer,
     normalize,
 )
-from .public_guidance import resolve_public_guide
+from .public_guidance import resolve_public_guide, resolve_status_guidance
 from .release_pricing import pricing_request_summary, release_price_answer
 from .tasks import enqueue_notifications, new_notification, reply_notification_body
 
@@ -618,15 +618,6 @@ class SupportChatView(APIView):
         # consume human_handoff SSE and must not accidentally file a ticket.
         if explicit_human and data.get("handoff_request_id"):
             return _human_handoff(request, data)
-        public_guide = (
-            resolve_public_guide(data["message"])
-            if not is_private_question(data["message"]) else None
-        )
-        if not settings.SUPPORT_AI_API_KEY and not explicit_human and not public_guide:
-            return Response(
-                {"detail": "AI support is not configured. Please contact Hookstride support."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
         # Public requests share a trusted backend egress IP behind a Worker.
         # The global ceiling stays finite; per-conversation caps limit individuals.
         bucket(request, purpose="chat", limit=60 if request.user.is_authenticated else 120)
@@ -656,8 +647,13 @@ class SupportChatView(APIView):
         question = data["message"]
         blocked = is_private_question(question)
         summary_mode = not blocked and is_summary_request(question)
+        scoped_event_request = bool(
+            (data.get("event_id") or requested_event_id(question))
+            and is_diagnostics_question(question)
+        )
         direct = (
-            (direct_support_answer(question) or public_guide)
+            (direct_support_answer(question, safety_only=True)
+             or (None if scoped_event_request else resolve_status_guidance(question)))
             if not blocked and not summary_mode and not explicit_human else None
         )
         followup = None if blocked or summary_mode or direct else followup_kind(question)
@@ -666,30 +662,44 @@ class SupportChatView(APIView):
             .order_by("-created_at").values_list("content", flat=True)[:4]
         )
         earlier_user = prior_user_questions[0] if prior_user_questions else ""
-        if not direct and not blocked and not summary_mode and not explicit_human:
+        earlier_answer = (
+            conv.messages.filter(role=SupportMessage.Role.ASSISTANT)
+            .order_by("-created_at").values_list("content", flat=True).first() or ""
+        )
+        held_policy = (
+            held_receipt_answer(question, earlier_user)
+            if not blocked and not summary_mode and not explicit_human and not direct
+            and not scoped_event_request else None
+        )
+        if (not direct and not held_policy and not blocked and not summary_mode
+                and not explicit_human and not scoped_event_request):
+            direct = direct_support_answer(question)
+            if direct:
+                followup = None
+        price_answer = (
+            release_price_answer(
+                question, earlier_user, prior_questions=list(reversed(prior_user_questions)),
+            )
+            if not blocked and not summary_mode and not explicit_human and not direct
+            and not scoped_event_request else None
+        )
+        if price_answer and held_policy:
+            price_answer += "\n\n" + held_policy
+        policy_answer = held_policy or (
+            usage_policy_answer(question, earlier_user)
+            if not blocked and not summary_mode and not price_answer and not direct
+            and not scoped_event_request else None
+        )
+        # Canonical credit/held/pricing rules and explicit status evidence
+        # take precedence over a broad public topic such as SDK or routing.
+        if not direct and not blocked and not summary_mode and not explicit_human and not (
+            price_answer or policy_answer or scoped_event_request
+        ):
             direct = resolve_public_guide(
                 question, list(reversed(prior_user_questions)), allow_ambiguous=True,
             )
             if direct:
                 followup = None
-        earlier_answer = (
-            conv.messages.filter(role=SupportMessage.Role.ASSISTANT)
-            .order_by("-created_at").values_list("content", flat=True).first() or ""
-        )
-        price_answer = (
-            release_price_answer(
-                question, earlier_user, prior_questions=list(reversed(prior_user_questions)),
-            )
-            if not blocked and not summary_mode and not explicit_human and not direct else None
-        )
-        held_policy = (
-            held_receipt_answer(question, earlier_user)
-            if not blocked and not summary_mode and not price_answer and not direct else None
-        )
-        policy_answer = held_policy or (
-            usage_policy_answer(question, earlier_user)
-            if not blocked and not summary_mode and not price_answer and not direct else None
-        )
         from apps.support.billing_context import verified_read_reply
         billing_read = (
             verified_read_reply(diagnostic_intent_text(question), project, request.user)
@@ -721,19 +731,23 @@ class SupportChatView(APIView):
                     None if followup else canned_answer(question)
                 )
             )
+        explicit_event_id = requested_event_id(question)
+        diagnostic_continuation = bool(
+            explicit_event_id and (is_diagnostics_question(earlier_user)
+                                   or resolve_status_guidance(earlier_user))
+        )
         safe_diagnostics = (
             not blocked and not intent and not summary_mode
-            and is_diagnostics_question(question)
+            and (is_diagnostics_question(question) or diagnostic_continuation)
         )
         source_list = (
             direct[1] if direct else
-            [{"title": "Pricing", "url": "/pricing", "excerpt": ""}]
+            ([{"title": "Pricing", "url": "/pricing", "excerpt": ""}]
+             + ([{"title": "Billing and Refund Policy", "url": "/billing-policy", "excerpt": ""}]
+                if held_policy else []))
             if price_answer else
-            ([{"title": "Credit metering and continuity",
-               "url": "/docs#credit-metering", "excerpt": ""}]
-             if held_policy else [])
-            + [{"title": "Billing and Refund Policy",
-                "url": "/billing-policy", "excerpt": ""}]
+            [{"title": "Billing and Refund Policy",
+              "url": "/billing-policy", "excerpt": ""}]
             if policy_answer else
             [{"title": "Delivery recovery", "url": "/docs#delivery-recovery", "excerpt": ""}]
             if safe_diagnostics and not friendly else
@@ -747,7 +761,7 @@ class SupportChatView(APIView):
                 diagnostic_project, diagnostic_reply = infer_diagnostic_project(
                     request.user, question
                 )
-            event_id = data.get("event_id") or requested_event_id(question)
+            event_id = data.get("event_id") or explicit_event_id
             if (
                 diagnostic_project is not None and not event_id
                 and needs_specific_event_id(question)
@@ -824,6 +838,15 @@ class SupportChatView(APIView):
                     result = "We've only just started this conversation."
                 elif not source_list and not summary_mode:
                     result = UNVERIFIED_REPLY
+                elif not settings.SUPPORT_AI_API_KEY:
+                    # Deterministic guidance and authorized scoped reads work even
+                    # without inference. Never contact an unconfigured provider.
+                    guide = None if summary_mode else outage_reviewed_reply(source_list, question)
+                    result = (
+                        "Here is verified general guidance:\n\n" + guide
+                        + "\n\nIf you are still blocked, ask me to help open a support request."
+                        if guide else UNVERIFIED_REPLY
+                    )
                 else:
                     # Never forward model deltas as they arrive. A bad answer
                     # cannot be retracted after a streamed token is disclosed.
