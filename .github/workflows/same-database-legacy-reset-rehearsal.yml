@@ -1,0 +1,46 @@
+name: Same existing database legacy reset rehearsal
+on:
+  push:
+    branches: [review/same-database-legacy-reset]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/same-database-legacy-reset'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: fixture_bootstrap
+          POSTGRES_PASSWORD: synthetic-only-bootstrap
+          POSTGRES_DB: hookstride
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U fixture_bootstrap -d hookstride"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv sync --frozen --all-groups
+      - name: Exact allowlist pure renderer tests
+        run: PYTHONPATH=scripts/ops uv run --frozen pytest -q scripts/ops/test_render_same_database_legacy_reset.py
+      - name: Real same-database exact old legacy reset and owner ACL rollback
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          FIXTURE_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$FIXTURE_PORT" =~ ^[0-9]+$ && "$FIXTURE_PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          legacy=4552257e5bde3a27531fddf874589ad0f4b36532
+          mkdir "$RUNNER_TEMP/legacy" "$RUNNER_TEMP/reset-fixture"
+          git archive "$legacy" apps config manage.py | tar -x -C "$RUNNER_TEMP/legacy"
+          SAME_DB_SYNTHETIC=1 FIXTURE_HOST=127.0.0.1 REVIEW_ROOT="$GITHUB_WORKSPACE" LEGACY_ROOT="$RUNNER_TEMP/legacy" FIXTURE_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" FIXTURE_TMP="$RUNNER_TEMP/reset-fixture" bash scripts/ci/rehearse_same_database_legacy_reset.sh
