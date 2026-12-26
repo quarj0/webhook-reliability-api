@@ -58,3 +58,13 @@ rollback safety without actual mixed-version evidence.
 
 The disposable test's synthetic manifest and proof are solely fixtures and
 must never be used on production.
+
+The separately audited immutable `ingress.0012_legacy_overlap_defaults` node
+may add literal `db_default=False` to `IncomingSource.go_managed` only where
+the old BooleanField already has application `default=False`, no DB default,
+and every other field property stays identical. Its exact SHA256 is pinned in
+the command as well as the owner manifest. No generic default changes are
+permitted. The hosted isolated fixture applies only that exact node through
+the manifest, verifies old ORM inserts and a raw omitted-column insert, and
+requires ordinary automatic and wrong-source refusal. No compatibility node
+is added to this controller-only source branch.

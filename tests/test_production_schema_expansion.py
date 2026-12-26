@@ -131,3 +131,45 @@ def test_reviewed_empty_plan_requires_recorded_migrations():
         expansion_plan(executor, manifest)
     executor.loader.applied_migrations = {("controlplane", "9999_expand_fixture"): object()}
     assert expansion_plan(executor, manifest)[2] == []
+
+def test_reviewed_legacy_ingress_default_has_exact_identity_and_no_other_field_change(monkeypatch):
+    from apps.controlplane.management.commands import production_expand_schema as command
+
+    expected = "527dc76d5e148fc6ae71780f4c9c13dd811ae634203bd1ff168f4dc047074326"
+    migration = migrations.Migration("0012_legacy_overlap_defaults", "ingress")
+    before = models.BooleanField(default=False)
+    exact = migrations.AlterField(
+        "incomingsource", "go_managed", models.BooleanField(default=False, db_default=False),
+    )
+    monkeypatch.setattr(command, "_source_sha256", lambda _: expected)
+
+    def fixture(field):
+        state = ProjectState()
+        state.add_model(ModelState("ingress", "IncomingSource", [
+            ("id", models.AutoField(primary_key=True)), ("go_managed", field.clone()),
+        ]))
+        return state
+
+    migration.operations = [exact]
+    command._reviewed_state_forwards(fixture(before), migration)
+    for field in (
+        models.BooleanField(default=False, db_default=True),
+        models.BooleanField(default=True, db_default=False),
+        models.BooleanField(default=False, db_default=False, null=True),
+        models.BooleanField(default=False, db_default=False, unique=True),
+    ):
+        migration.operations = [migrations.AlterField("incomingsource", "go_managed", field)]
+        with pytest.raises(CommandError, match="choices-only"):
+            command._reviewed_state_forwards(fixture(before), migration)
+    migration.operations = [exact]
+    with pytest.raises(CommandError, match="choices-only"):
+        command._reviewed_state_forwards(
+            fixture(models.BooleanField(default=False, db_default=True)), migration,
+        )
+    migration.name = "0012_other"
+    with pytest.raises(CommandError, match="choices-only"):
+        command._reviewed_state_forwards(fixture(before), migration)
+    migration.name = "0012_legacy_overlap_defaults"
+    monkeypatch.setattr(command, "_source_sha256", lambda _: "0" * 64)
+    with pytest.raises(CommandError, match="choices-only"):
+        command._reviewed_state_forwards(fixture(before), migration)

@@ -40,6 +40,23 @@ def _source_sha256(migration):
         raise CommandError("Reviewed migration source identity unavailable.") from exc
 
 
+def _reviewed_legacy_source_default(migration, operation, before):
+    """Only the exact historical compatibility node may add this DB default."""
+    if ((migration.app_label, migration.name) !=
+            ("ingress", "0012_legacy_overlap_defaults")
+            or _source_sha256(migration) != "527dc76d5e148fc6ae71780f4c9c13dd811ae634203bd1ff168f4dc047074326"
+            or (operation.model_name_lower, operation.name) != ("incomingsource", "go_managed")
+            or type(before) is not models.BooleanField
+            or type(operation.field) is not models.BooleanField
+            or before.default is not False or operation.field.default is not False
+            or before.has_db_default() or operation.field.db_default is not False):
+        return False
+    _, before_path, before_args, before_kwargs = before.deconstruct()
+    _, after_path, after_args, after_kwargs = operation.field.deconstruct()
+    after_kwargs.pop("db_default")
+    return (before_path, before_args, before_kwargs) == (after_path, after_args, after_kwargs)
+
+
 def _reviewed_state_forwards(state, migration):
     """Keep even explicit reviews away from arbitrary field type rewrites."""
     for operation in migration.operations:
@@ -51,8 +68,11 @@ def _reviewed_state_forwards(state, migration):
             _, new_path, new_args, new_kwargs = operation.field.deconstruct()
             old_kwargs.pop("choices", None)
             new_kwargs.pop("choices", None)
-            if (old_path, old_args, old_kwargs) != (new_path, new_args, new_kwargs):
-                raise CommandError("Reviewed AlterField must be choices-only.")
+            if ((old_path, old_args, old_kwargs) != (new_path, new_args, new_kwargs)
+                    and not _reviewed_legacy_source_default(migration, operation, before)):
+                raise CommandError(
+                    "Reviewed AlterField must be choices-only or the exact legacy source default."
+                )
         if (
             type(operation) is migrations.AddConstraint
             and type(operation.constraint) not in {models.CheckConstraint, models.UniqueConstraint}
