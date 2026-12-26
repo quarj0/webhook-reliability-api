@@ -38,7 +38,7 @@ func TestIntakeLatencyUnderTenantLoad(t *testing.T) {
 	t.Cleanup(reader.Close)
 	const submissions, concurrency = 100_000, 48
 	tenants := []testTenant{seedTenant(t, ctx, pool, submissions/2), seedTenant(t, ctx, pool, submissions/2)}
-	server := httptest.NewServer(api{writes: newGroupedIntake(postgresStore{writer}), reads: postgresStore{reader}}.routes())
+	server := httptest.NewServer(api{publicV2API: true, writes: newGroupedIntake(postgresStore{writer}), reads: postgresStore{reader}}.routes())
 	t.Cleanup(server.Close)
 	client := server.Client()
 	client.Timeout = 5 * time.Second
@@ -58,7 +58,7 @@ func TestIntakeLatencyUnderTenantLoad(t *testing.T) {
 			case <-stopHistory:
 				return
 			case <-ticker.C:
-				status, _, err := call(client, server.URL, "GET", "/api/v1/events/?status=pending&limit=25", tenants[0].key, "", nil)
+				status, _, err := call(client, server.URL, "GET", "/api/v2/events/?status=pending&limit=25", tenants[0].key, "", nil)
 				if err != nil || status != http.StatusOK {
 					t.Errorf("history read: status %d, error %v", status, err)
 					return
@@ -71,7 +71,7 @@ func TestIntakeLatencyUnderTenantLoad(t *testing.T) {
 			for i := worker; i < submissions; i += concurrency {
 				tenant := tenants[i%len(tenants)]
 				body := fmt.Appendf(nil, `{"endpoint":%q,"event_type":"benchmark.outbound","payload":{"n":%d}}`, tenant.endpoints[0], i)
-				req, err := http.NewRequest("POST", server.URL+"/api/v1/events/", bytes.NewReader(body))
+				req, err := http.NewRequest("POST", server.URL+"/api/v2/events/", bytes.NewReader(body))
 				if err != nil {
 					t.Error(err)
 					return

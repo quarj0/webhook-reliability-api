@@ -53,6 +53,6 @@ jobs:
           import sys
           from xml.etree import ElementTree
           report = ElementTree.parse(sys.argv[1])
-          assert len(report.findall(".//testcase")) == 21
+          assert len(report.findall(".//testcase")) == 22
           assert not report.findall(".//skipped")
           PY

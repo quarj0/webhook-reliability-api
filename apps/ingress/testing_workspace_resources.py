@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import extend_schema
@@ -284,14 +285,16 @@ def _authorize(request, workspace_id, project_id, kind=None, *, write=False):
     return _project(workspace, project_id), role
 
 
+def _active_filter(kind, now):
+    if kind == "keys":
+        return Q(revoked_at__isnull=True, expires_at__gt=now)
+    return Q(is_active=True)
+
+
 def _active_slot(project, kind):
     limits = plan_resource_limits(*CAPACITY[kind])
     limit = limits[effective_resource_plan(project.account_id)]
-    rows = MODELS[kind].objects.filter(project=project)
-    if kind == "keys":
-        rows = rows.filter(revoked_at__isnull=True, expires_at__gt=timezone.now())
-    else:
-        rows = rows.filter(is_active=True)
+    rows = MODELS[kind].objects.filter(project=project).filter(_active_filter(kind, timezone.now()))
     return limit is None or rows.count() < limit
 
 
@@ -309,9 +312,23 @@ class TestingResourceInventoryView(TestingResourceView):
             "can_manage": role in SIMULATORS,
             "can_manage_keys": role in MANAGERS,
         }
+        # Report exactly the effective capacity plan and predicates used for
+        # admission, scoped to this Testing project; never count Production.
+        plan = effective_resource_plan(project.account_id)
+        now = timezone.now()
+        capacity = {}
         for kind, model in MODELS.items():
-            rows = model.objects.filter(project=project).order_by("id")[: LIMITS[kind]]
+            scoped = model.objects.filter(project=project)
+            rows = scoped.order_by("id")[: LIMITS[kind]]
             result[kind] = [_metadata(row, kind) for row in rows]
+            capacity[kind] = {
+                **scoped.aggregate(
+                    total=Count("pk"), active=Count("pk", filter=_active_filter(kind, now)),
+                ),
+                "active_limit": plan_resource_limits(*CAPACITY[kind])[plan],
+                "inventory_limit": LIMITS[kind],
+            }
+        result["resource_capacity"] = {"plan": plan, "resources": capacity}
         return Response(result)
 
 
