@@ -179,6 +179,12 @@ def _project(request, project_id, *, write=False):
 _UNASSIGNED_SOURCE_PATH = "/ingest/v2/00000000-0000-0000-0000-000000000000/"
 
 
+def _ingress_probe_cache_key(namespace, origin):
+    return namespace + ":v2:" + sha256(
+        (origin + "\x00" + settings.GO_DASHBOARD_ORIGIN).encode()
+    ).hexdigest()
+
+
 def _managed_ingress_capabilities(response, origin):
     """Return public capabilities only when the edge and runtime are bound."""
     if (response.status_code != 404
@@ -209,9 +215,7 @@ def _managed_ingress_capabilities(response, origin):
 
 
 def _managed_ingress_reachable(origin):
-    key = "go-ingress-edge:v2:" + sha256(
-        (origin + "\x00" + settings.GO_DASHBOARD_ORIGIN).encode()
-    ).hexdigest()
+    key = _ingress_probe_cache_key("go-ingress-edge", origin)
     cached = cache.get(key)
     if cached is not None:
         return cached
@@ -279,9 +283,7 @@ def _native_setup(project, origin):
     ):
         return "", ()
     base = urlsplit(origin)._replace(path="").geturl()
-    cache_key = "go-native-setup:v2:" + sha256(
-        (base + "\x00" + settings.GO_DASHBOARD_ORIGIN).encode()
-    ).hexdigest()
+    cache_key = _ingress_probe_cache_key("go-native-setup", base)
     providers = cache.get(cache_key)
     if providers is None:
         providers = ()

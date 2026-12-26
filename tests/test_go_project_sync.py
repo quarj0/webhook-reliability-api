@@ -1410,8 +1410,9 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     project.django_admission_epoch = uuid4()
     project.save(update_fields=["django_admission_epoch"])
     assert client.post(path, payload, format="json").status_code == 400
-    origin_hash = hashlib.sha256(settings.GO_INBOUND_ORIGIN.encode()).hexdigest()
-    cache.delete("go-native-setup:" + origin_hash)
+    cache.delete(control_api._ingress_probe_cache_key(
+        "go-native-setup", settings.GO_INBOUND_ORIGIN,
+    ))
     headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,unknown"
     assert client.get(path).json()["native_setup_providers"] == ["checkout", "sumsub"]
     assert client_for(viewer).post(path, payload, format="json").status_code == 403
@@ -1495,5 +1496,10 @@ def test_sanitized_production_ingress_requires_private_capability(settings, monk
         assert capability(duplicate, origin) is None
         assert len(calls) == 1
         direct_headers["X-Hookstride-Data-Plane"] = "django"
+        assert capability(response, origin) is None
+        assert len(calls) == 2
+        cache_key = control_api._ingress_probe_cache_key("go-native-setup", origin)
+        settings.GO_DASHBOARD_ORIGIN = "http://hookstride-prod-managed-go-api-bbb4444:8088"
+        assert control_api._ingress_probe_cache_key("go-native-setup", origin) != cache_key
         assert capability(response, origin) is None
         assert len(calls) == 2
