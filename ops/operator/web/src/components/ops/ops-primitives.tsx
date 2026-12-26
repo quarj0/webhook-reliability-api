@@ -81,7 +81,7 @@ export const VIEW_META: Record<OpsView, { title: string; endpoint: string }> = {
   overview: { title: "Platform overview", endpoint: "GET /api/overview" },
   delivery: {
     title: "Delivery & polling diagnostics",
-    endpoint: "GET /api/overview (aggregate only)",
+    endpoint: "GET /api/delivery · legacy runtime",
   },
   workspaces: {
     title: "Workspaces & tenants",

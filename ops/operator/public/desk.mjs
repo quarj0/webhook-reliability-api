@@ -233,6 +233,10 @@ function renderTicket(t) {
       if (!body.reply || !body.note) { feedback.textContent = "Explain the channel change in a public reply."; return; }
     }
     if (body.reply && !body.note) { feedback.textContent = "Enter a customer reply first."; return; }
+    if (t.in_app && body.reply && (["release","transfer"].includes(body.assignment) ||
+        (!t.assigned_to_me && !(body.assignment === "claim" && !t.assigned_to)))) {
+      feedback.textContent = "Claim this support ticket before replying."; return;
+    }
     if ((body.reply || body.status !== t.status) && !window.confirm("This update will notify the customer by email. Continue?")) return;
     saving = true;
     for (const field of form.elements) field.disabled = true;

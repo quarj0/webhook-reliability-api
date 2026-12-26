@@ -359,7 +359,8 @@ def test_concurrent_customer_and_operator_ticket_updates_commit_once(access_asse
             if index % 2:
                 response = browser.post(
                     f"/internal/operator/tickets/{ticket.pk}/",
-                    {"version": version, "note": f"Staff reply {index}", "reply": True},
+                    {"version": version, "assignment": "claim",
+                     "note": f"Staff reply {index}", "reply": True},
                     content_type="application/json",
                     headers={"X-Hookstride-Operator-Assertion": assertion},
                 )
@@ -987,3 +988,145 @@ def test_ops_desk_rate_limit_outage_fails_closed(client, access_assertion, monke
                            content_type="application/json").status_code == 200
         ticket.refresh_from_db()
         assert ticket.assigned_to_id == staff.pk
+
+
+@pytest.mark.django_db
+def test_in_app_ops_reply_claim_version_and_legacy_assigned_write_fence(
+    client, settings, access_assertion,
+):
+    from apps.controlplane.models import ControlToken
+
+    staff = get_user_model().objects.create_user(
+        username="owner-operator", email=EMAIL, is_staff=True,
+    )
+    other = get_user_model().objects.create_user(
+        username="other-operator", email="other-operator@example.test", is_staff=True,
+    )
+    settings.HOOKSTRIDE_OPS_OPERATOR_EMAILS = {staff.email, other.email}
+    owner_header = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    other_header = {"X-Hookstride-Operator-Assertion": access_assertion(email=other.email)}
+    _, token = ControlToken.issue(
+        user=staff, name="Legacy operator", expires_at=timezone.now() + timedelta(hours=1),
+    )
+    legacy_header = {"Authorization": "Bearer " + token}
+    ticket = SupportTicket.objects.create(
+        in_app=True, email="customer@example.test", subject="In-app request",
+        description="Synthetic.", category="technical",
+    )
+    url = f"/internal/operator/tickets/{ticket.pk}/"
+    legacy = f"/control/v1/support/admin/tickets/{ticket.pk}/"
+    version = client.get(url, headers=owner_header).json()["updated_at"]
+    payload = {"version": version, "note": "One response", "reply": True}
+
+    def post(data, headers=owner_header):
+        return client.post(url, data, headers=headers, content_type="application/json")
+
+    assert post(payload).status_code == 403
+    assert ticket.notes.count() == 0
+    # Combined exact claim+reply is still supported by the legacy Ops UI.
+    assert post({**payload, "assignment": "claim"}).status_code == 200
+    assert post({**payload, "assignment": "claim"}).status_code == 409
+    ticket.refresh_from_db()
+    assert ticket.assigned_to_id == staff.pk
+    version = ticket.updated_at.isoformat()
+    payload["version"] = version
+    assert post(payload, other_header).status_code == 403
+    assert post({**payload, "assignment": "release"}).status_code == 403
+    assert post({**payload, "assignment": "transfer", "assignee_id": other.pk}).status_code == 403
+    assert client.get(legacy, headers=legacy_header).status_code == 200
+    deny = client.post(legacy, {"note": "Bypass", "reply": True},
+                       headers=legacy_header, content_type="application/json")
+    assert deny.status_code == 403
+    assert deny.json()["detail"] == "Use the claimed ticket in the operator support desk."
+    assert ticket.notes.count() == 1
+    assert ticket.notifications.filter(kind="reply").count() == 1
+    # Production's manual, unassigned v1 support channel remains available.
+    manual = SupportTicket.objects.create(
+        in_app=True, email="customer@example.test", subject="Manual request",
+        description="Synthetic.", category="technical",
+    )
+    response = client.post(f"/control/v1/support/admin/tickets/{manual.pk}/",
+                           {"note": "Manual reply", "reply": True},
+                           headers=legacy_header, content_type="application/json")
+    assert response.status_code == 200
+    assert manual.notes.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_legacy_go_delivery_bridge_queue_scope_and_bounded_report(
+    client, settings, access_assertion, monkeypatch,
+):
+    from uuid import uuid4
+
+    from apps.webhooks.models import DeliveryAttempt
+
+    route = "/internal/operator/delivery/"
+    assertion = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    assert client.get(route).status_code == 403
+    assert client.get(route, headers=assertion).status_code == 403  # Not staff.
+    get_user_model().objects.create_user(username="diagnostic-operator", email=EMAIL, is_staff=True)
+    account = Account.objects.create(name="Sensitive customer name", slug="diagnostic")
+    legacy = Project.objects.create(account=account, name="Legacy phone", slug="legacy")
+    go = Project.objects.create(account=account, name="Go handoff", slug="go")
+    pilot = Project.objects.create(account=account, name="Go pilot", slug="pilot")
+    settings.GO_DASHBOARD_PROJECT_ID = str(pilot.pk)
+    now = timezone.now()
+
+    def fixture(project, state, **kwargs):
+        endpoint = Endpoint.objects.create(
+            project=project, name="private receiver", url="https://private.example.test",
+        )
+        return Event.objects.create(
+            endpoint=endpoint, event_type="private.event", payload={"secret": "raw-private-body"},
+            status=state, **kwargs,
+        )
+
+    failed = fixture(legacy, Event.Status.FAILED, attempt_count=2, last_error="private raw error")
+    DeliveryAttempt.objects.create(
+        event=failed, attempt_number=2, status_code=503,
+        request_headers={"Authorization": "secret-token"}, response_body="private raw response",
+    )
+    fixture(legacy, Event.Status.PENDING, next_attempt_at=now - timedelta(seconds=1))
+    fixture(legacy, Event.Status.PENDING, next_attempt_at=now + timedelta(hours=1))
+    fixture(legacy, Event.Status.DELIVERING)
+    old = fixture(legacy, Event.Status.FAILED)
+    Event.objects.filter(pk=old.pk).update(created_at=now - timedelta(days=40))
+    for project in (go, pilot):
+        fixture(project, Event.Status.PENDING)
+        fixture(project, Event.Status.FAILED)
+    # Existing historical Django rows may remain after Go handoff.
+    Project.objects.filter(pk=go.pk).update(django_admission_epoch=uuid4())
+
+    response = client.get(route + "?days=7&page=1", headers=assertion)
+    assert response.status_code == 200, response.content
+    assert "no-store" in response["Cache-Control"]
+    report = response.json()
+    assert report["coverage"] == "legacy_django_production_excluding_go_handoffs"
+    assert report["go"] == {"available": False, "report": None}
+    assert report["queue"]["due"] == 1 and report["queue"]["scheduled"] == 1
+    assert report["queue"]["delivering"] == 1 and report["queue"]["expired"] == 1
+    assert report["failed_count"] == 1 and report["next_page"] is None
+    assert report["failed_deliveries"] == [{
+        "eventId": str(failed.pk), "workspaceId": str(account.pk), "projectId": str(legacy.pk),
+        "destinationId": str(failed.endpoint_id), "attempts": 2, "httpStatus": 503,
+        "failedAt": report["failed_deliveries"][0]["failedAt"],
+        "failure": "The receiver reported a server failure.",
+    }]
+    assert report["failed_deliveries"][0]["failedAt"]
+    for secret in (
+        "Sensitive customer name", "private receiver", "raw-private-body", "private.event",
+        "private.example.test", "secret-token", "private raw response", "private raw error",
+    ):
+        assert secret not in response.content.decode()
+    assert client.get(route + "?days=1&days=7", headers=assertion).status_code == 400
+    assert client.get(route + "?project=anything", headers=assertion).status_code == 400
+    assert client.get(route + "?page=1001", headers=assertion).status_code == 400
+    assert client.post(route, headers=assertion).status_code == 405
+    monkeypatch.setattr("apps.operator_dashboard.legacy_delivery._LIMIT", 2)
+    fixture(legacy, Event.Status.FAILED)
+    fixture(legacy, Event.Status.FAILED)
+    report = client.get(route, headers=assertion).json()
+    assert report["queue"] is None and report["queue_lower_bound"] == 3
+    assert report["failed_count"] is None and report["failed_count_lower_bound"] == 3
+    settings.GO_DASHBOARD_PROJECT_ID = "not-a-target"
+    assert client.get(route, headers=assertion).status_code == 503

@@ -880,6 +880,11 @@ class StaffTicketDetailView(APIView):
             ticket = lock_staff_ticket(ticket.pk)
             if ticket is None:
                 raise PermissionDenied("Ticket unavailable.")
+            # Once an in-app ticket has an assigned operator, unversioned legacy
+            # staff writes must not bypass that claim. Preserve the historical
+            # unassigned manual v1 support path (no automatic receipt exists yet).
+            if ticket.in_app and ticket.assigned_to_id is not None:
+                raise PermissionDenied("Use the claimed ticket in the operator support desk.")
             if conflicting_handover(ticket, data.get("status")):
                 return Response({"detail": "Another active ticket handles this chat."}, status=409)
             if "status" in data and ticket.status != data["status"]:

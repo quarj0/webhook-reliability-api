@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname,resolve,sep } from 'node:path';
 import worker from '../../worker.mjs';
-import { sampleReport } from './sample-report.mjs';
+import { sampleLegacyDelivery, sampleReport } from './sample-report.mjs';
 const root=resolve('out');
 let denied=false,requests=[];
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
@@ -21,6 +21,7 @@ globalThis.fetch=async (target,init)=>{
   if(init?.headers?.['X-Hookstride-Operator-Assertion']!=='fixture-operator-assertion')throw Error('Missing fixture assertion');
   if(denied)return new Response(null,{status:403});
   if(url.pathname==='/internal/operator/overview/'){if(url.searchParams.get('scope')==='health')return Response.json({authorized:true}); return Response.json(sampleReport(Number(url.searchParams.get('days')||7)))};
+  if(url.pathname==='/internal/operator/delivery/')return Response.json(sampleLegacyDelivery(Number(url.searchParams.get('days')||7)));
   if(url.pathname==='/internal/operator/tickets/')return Response.json({tickets:[],next_page:null});
   return Response.json({});
 };

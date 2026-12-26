@@ -2,6 +2,7 @@
 import React from 'react';
 import { numFmt,ghsFmt,timeFmt } from './ops-format';
 import { KpiCard,Panel,StatusPill,VIEW_META } from './ops-primitives';
+import { OpsLegacyDeliverySection } from './ops-legacy-delivery-section';
 import { OpsOverviewSection } from './ops-overview-section';
 import { OpsSidebar } from './ops-sidebar';
 import { OpsSystemSection } from './ops-system-section';
@@ -49,13 +50,7 @@ export function HookstrideOpsDashboard({environmentLabel='Production'}: {environ
           <div className="grid gap-4 lg:grid-cols-2"><UnavailablePanel title="Growth" description="Awaiting verified report."/><UnavailablePanel title="Billing snapshot" description="Awaiting verified report."/></div>
         </>)}
         {view==='delivery' && <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <KpiCard label="Ready now" value={number(snapshot?.delivery.queue.due)} meta="Django queue only"/>
-            <KpiCard label="Scheduled retry" value={number(snapshot?.delivery.queue.scheduled)} meta="Django queue only"/>
-            <KpiCard label="In progress" value={number(snapshot?.delivery.queue.delivering)} meta="Django queue only"/>
-            <KpiCard label="Failed / DLQ" value="—" meta="Fleet diagnostics not connected"/>
-          </div>
-          <UnavailablePanel title="Failed deliveries (read-only diagnostics)" columns={['Event','Workspace','Destination','Error','State','Actions']} description="Fleet-wide diagnostic records are not connected. Use the live staff console for its existing project-scoped diagnostic views." legacy/>
+          {status==='denied'?<UnavailablePanel title="Failed deliveries (read-only diagnostics)" description="Operator access not verified."/>:<OpsLegacyDeliverySection key={days} days={days}/>}
           <UnavailablePanel title="Durable polling streams" columns={['Workspace / Project','Consumer group','Backlog','Oldest unack','Retention floor','Health']} description="Consumer group telemetry is not connected."/>
         </>}
         {view==='workspaces'&&<UnavailablePanel title="Workspaces & tenants" columns={['Workspace','Plan','Events','Quota','Status','Actions']} description="Workspace inventory and new administrative actions are not connected. Existing authorized customer and project tools remain available in the live staff console." legacy/>}

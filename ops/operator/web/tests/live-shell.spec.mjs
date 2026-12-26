@@ -31,6 +31,14 @@ test('new navigation renders only verified legacy aggregates and honest unavaila
   await expect(page.getByText('Incident reporting and publication are not connected.')).toBeVisible();
   await navigate('Delivery & Polling');
   await expect(page.getByText('Consumer group telemetry is not connected.')).toBeVisible();
+  await expect(page.getByText('The receiver reported a server failure.')).toBeVisible();
+  await expect(page.getByText(/Go fleet diagnostics are unavailable/)).toBeVisible();
+  await expect(page.getByRole('button',{name:/Pause|Replay|Resume/})).toHaveCount(0);
+  await request.get('/__fixture__/deny');
+  await page.getByRole('button',{name:'Refresh diagnostics'}).click();
+  await expect(page.getByText(/Operator access not verified/)).toBeVisible();
+  await expect(page.getByText('The receiver reported a server failure.')).toHaveCount(0);
+  await request.get('/__fixture__/reset');
   await navigate('Overview');
   await request.get('/__fixture__/deny');
   await page.getByRole('button',{name:'Refresh',exact:true}).click();
