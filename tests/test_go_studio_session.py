@@ -3,6 +3,9 @@ import json
 import time
 from datetime import timedelta
 from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event as ThreadEvent
+from threading import Thread
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -15,7 +18,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken
-from apps.destinations.go_studio_session import CONTRACT, QUICK_WORKFLOW
+from apps.destinations.go_studio_session import CONTRACT, QUICK_WORKFLOW, _exchange
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
 
 # Fixed test-only signer; production never uses test defaults.
@@ -119,55 +122,90 @@ class GoStudioSessionTests(TestCase):
         return httpx.Response(
             200 if action == "capability" else 201,
             headers={"X-Hookstride-Data-Plane": "go"},
-            json=reply,
+            stream=httpx.ByteStream(json.dumps(reply).encode()),
         )
 
     def mock_go(self):
         return patch(
             "apps.destinations.go_studio_session._client",
-            httpx.Client(transport=httpx.MockTransport(self.go)),
+            side_effect=lambda: httpx.AsyncClient(transport=httpx.MockTransport(self.go)),
         )
 
     def test_private_deadline_denies_slow_headers_and_trickled_dispatch_body(self):
-        elapsed = [0.0]
+        # Real localhost socket with input fragments faster than the HTTPX
+        # per-read timeout. Only a total cancellation deadline can stop this.
         mode = ["headers"]
+        actions = []
+        disconnected = ThreadEvent()
+        scope = {
+            "project": str(self.project.pk), "workspace": str(self.workspace.pk),
+            "destination": str(self.destination.pk),
+            "handoff": str(self.project.django_admission_epoch),
+        }
+        event_id = self.event_id
 
-        class SlowReceipt(httpx.SyncByteStream):
-            def __init__(self, content):
-                self.content = content
+        class SlowPeer(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
 
-            def __iter__(self):
-                yield self.content[:12]
-                elapsed[0] += 3.1
-                yield self.content[12:]
-
-        def upstream(request):
-            reply = self.go(request)
-            if mode[0] == "headers":
-                elapsed[0] += 3.1
-                return reply
-            if self.calls[-1]["action"] == "dispatch":
-                return httpx.Response(
-                    reply.status_code, headers=reply.headers,
-                    stream=SlowReceipt(reply.content),
+            def do_POST(self):
+                command = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                action = command["action"]
+                actions.append(action)
+                value = {"contract": CONTRACT, **scope, "generation": 19}
+                status = b"200 OK"
+                if action != "capability":
+                    value.update(id=event_id, request_id=command["request_id"],
+                                 event_type=command["event_type"])
+                    status = b"201 Created"
+                body = json.dumps(value).encode()
+                headers = (
+                    b"HTTP/1.1 " + status + b"\r\nX-Hookstride-Data-Plane: go\r\n"
+                    + b"Content-Length: " + str(len(body)).encode() + b"\r\n"
+                    + b"Connection: close\r\n\r\n"
                 )
-            return reply
+                try:
+                    if mode[0] == "headers":
+                        fragments, tail = headers, body
+                    elif action == "dispatch":
+                        self.connection.sendall(headers)
+                        fragments, tail = body, b""
+                    else:
+                        self.connection.sendall(headers + body)
+                        return
+                    for byte in fragments:
+                        self.connection.sendall(bytes([byte]))
+                        time.sleep(0.04)
+                    self.connection.sendall(tail)
+                except OSError:
+                    disconnected.set()
 
-        with (
-            httpx.Client(transport=httpx.MockTransport(upstream)) as go,
-            patch("apps.destinations.go_studio_session._client", go),
-            patch("apps.destinations.go_studio_session.monotonic", side_effect=lambda: elapsed[0]),
-        ):
-            self.assertEqual(self.client.get(self.studio).status_code, 503)
-            mode[0] = "dispatch"
-            response = self.client.post(self.studio, self.draft, format="json")
-            self.assertEqual(response.status_code, 503)
-            self.assertIn("Retry the same test", response.data["detail"])
-        # A late result is uncertain, not a second automatic dispatch or an
-        # invented accepted receipt. No test transport writes local events.
-        self.assertEqual([call["action"] for call in self.calls], [
-            "capability", "capability", "dispatch",
-        ])
+        with ThreadingHTTPServer(("127.0.0.1", 0), SlowPeer) as peer:
+            thread = Thread(target=peer.serve_forever, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{peer.server_port}"
+                with (
+                    patch("apps.destinations.go_studio_session._origin", return_value=origin),
+                    patch("apps.destinations.go_studio_session._PRIVATE_TOTAL_TIMEOUT", 0.45),
+                ):
+                    started = time.monotonic()
+                    response = self.client.get(self.studio)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertLess(time.monotonic() - started, 2)
+                    self.assertTrue(disconnected.wait(2), "late header socket was not closed")
+                    disconnected.clear()
+                    mode[0] = "dispatch"
+                    started = time.monotonic()
+                    response = self.client.post(self.studio, self.draft, format="json")
+                    self.assertEqual(response.status_code, 503)
+                    self.assertLess(time.monotonic() - started, 2)
+                    self.assertIn("Retry the same test", response.data["detail"])
+                    self.assertTrue(disconnected.wait(2), "late body socket was not closed")
+            finally:
+                peer.shutdown()
+                thread.join(timeout=2)
+        self.assertEqual(actions, ["capability", "capability", "dispatch"])
         self.assertEqual(APIKey.objects.count(), 0)
         self.assertEqual(Event.objects.count(), 0)
 
@@ -188,15 +226,16 @@ class GoStudioSessionTests(TestCase):
             (lambda: self.token.revoke(), lambda: None, 401),
         ]
         for mutate, restore, expected in changes:
-            def upstream(request, mutate=mutate):
-                response = self.go(request)
-                mutate()
+            def revoke_after_exchange(*args, mutate=mutate):
+                response = _exchange(*args)
+                mutate()  # Keep every DB operation in this Django caller thread.
                 return response
 
             with (
                 self.subTest(expected=expected),
-                httpx.Client(transport=httpx.MockTransport(upstream)) as go,
-                patch("apps.destinations.go_studio_session._client", go),
+                self.mock_go(),
+                patch("apps.destinations.go_studio_session._exchange",
+                      side_effect=revoke_after_exchange),
             ):
                 denied = self.client.get(self.studio)
                 self.assertEqual(denied.status_code, expected, denied.data)

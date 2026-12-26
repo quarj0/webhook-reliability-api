@@ -5,11 +5,12 @@ import json
 import re
 import time
 from hashlib import sha256
-from time import monotonic
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import anyio
 import httpx
+from asgiref.sync import async_to_sync
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from django.conf import settings
 from django.db import transaction
@@ -32,11 +33,7 @@ from .go_test import TEST_STUDIO_WORKFLOW, GoTestInput, GoTestThrottle
 CONTRACT = "hookstride.dashboard-studio.v1"
 QUICK_WORKFLOW = "destination_quick_test_v1"
 _QUICK_PAYLOAD = '{"source":"destination_setup"}'
-_client = httpx.Client(
-    timeout=httpx.Timeout(2.5, connect=0.7),
-    follow_redirects=False,
-    trust_env=False,
-)
+_PRIVATE_TOTAL_TIMEOUT = 3.0
 _headers = {"Cache-Control": "private, no-store"}
 _fields = {"request_id", "workflow", "event_type", "payload_json"}
 _key_id = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -74,6 +71,44 @@ def _origin():
     return raw.rstrip("/")
 
 
+def _client():
+    # Each synchronous bridge invocation has its own asyncio loop/lifetime.
+    # Never reuse a pooled AsyncClient across those event loops.
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(2.5, connect=0.7),
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
+async def _exchange_async(url, headers, body):
+    # One cancellable task covers connection, fragmented headers/body and
+    # response/client context teardown. No detached worker or retry.
+    with anyio.fail_after(_PRIVATE_TOTAL_TIMEOUT):
+        async with _client() as client:
+            async with client.stream("POST", url, headers=headers, content=body) as reply:
+                if (reply.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
+                        or reply.headers.get_list("Content-Encoding") not in ([], ["identity"])):
+                    raise UnconfirmedStudioCommand
+                read = bytearray()
+                # A fixed private peer returns small JSON, not compressed responses.
+                # Raw chunks avoid buffering/decompressing unbounded content.
+                async for part in reply.aiter_raw():
+                    if len(read) + len(part) > 8192:
+                        raise UnconfirmedStudioCommand
+                    read.extend(part)
+                receipt = json.loads(read)
+                if not isinstance(receipt, dict):
+                    raise UnconfirmedStudioCommand
+                return reply.status_code, receipt
+
+
+def _exchange(url, headers, body):
+    # DB authorities remain locked in the synchronous Django caller. Only
+    # immutable URL/headers/bytes cross this joined async networking boundary.
+    return async_to_sync(_exchange_async)(url, headers, body)
+
+
 def _command(project, destination, *, generation=0, draft=None, quick=False):
     action = ("quick" if quick else "dispatch") if draft is not None else "capability"
     once = int(time.time())
@@ -106,53 +141,41 @@ def _command(project, destination, *, generation=0, draft=None, quick=False):
         key_id, signer = _signer()
         body = json.dumps(wire, separators=(",", ":"), ensure_ascii=True).encode("ascii")
         signature = base64.urlsafe_b64encode(signer.sign(body)).decode("ascii").rstrip("=")
-        deadline = monotonic() + 3
-        with _client.stream(
-            "POST",
+        status, receipt = _exchange(
             f"{origin}/internal/v2/dashboard/studio/{action}/",
-            headers={
+            {
                 "Content-Type": "application/json",
+                "Accept-Encoding": "identity",
                 "X-Hookstride-Studio-Key-Id": key_id,
                 "X-Hookstride-Studio-Signature": signature,
             },
-            content=body,
-        ) as reply:
-            if (reply.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
-                    or monotonic() > deadline):
-                raise UnconfirmedStudioCommand
-            read = bytearray()
-            for part in reply.iter_bytes():
-                if len(read) + len(part) > 8192 or monotonic() > deadline:
-                    raise UnconfirmedStudioCommand
-                read.extend(part)
-            receipt = json.loads(read)
-            if not isinstance(receipt, dict) or monotonic() > deadline:
-                raise UnconfirmedStudioCommand
-            if draft is not None and reply.status_code == 429:
-                return reply.status_code, {}
-            if (
-                draft is not None
-                and reply.status_code == 409
-                and receipt.get("code") == "IDEMPOTENCY_KEY_CONFLICT"
-            ):
-                return reply.status_code, {}
-            if (
-                reply.status_code not in ({200, 201} if draft is not None else {200})
-                or receipt.get("contract") != CONTRACT
-                or any(receipt.get(key) != value for key, value in scope.items())
-                or type(receipt.get("generation")) is not int
-                or not 0 < receipt["generation"] <= 2**63 - 1
-            ):
-                raise UnconfirmedStudioCommand
-            if draft is not None and (
-                receipt["generation"] != generation
-                or receipt.get("request_id") != wire["request_id"]
-                or receipt.get("event_type") != wire["event_type"]
-                or str(UUID(receipt["id"])) != receipt["id"]
-            ):
-                raise UnconfirmedStudioCommand
-            return reply.status_code, receipt
-    except httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError:
+            body,
+        )
+        if draft is not None and status == 429:
+            return status, {}
+        if (
+            draft is not None
+            and status == 409
+            and receipt.get("code") == "IDEMPOTENCY_KEY_CONFLICT"
+        ):
+            return status, {}
+        if (
+            status not in ({200, 201} if draft is not None else {200})
+            or receipt.get("contract") != CONTRACT
+            or any(receipt.get(key) != value for key, value in scope.items())
+            or type(receipt.get("generation")) is not int
+            or not 0 < receipt["generation"] <= 2**63 - 1
+        ):
+            raise UnconfirmedStudioCommand
+        if draft is not None and (
+            receipt["generation"] != generation
+            or receipt.get("request_id") != wire["request_id"]
+            or receipt.get("event_type") != wire["event_type"]
+            or str(UUID(receipt["id"])) != receipt["id"]
+        ):
+            raise UnconfirmedStudioCommand
+        return status, receipt
+    except TimeoutError, httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError:
         raise UnconfirmedStudioCommand from None
 
 

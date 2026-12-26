@@ -8,7 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from apps.destinations.go_studio_session import CONTRACT
+from apps.destinations.go_studio_session import CONTRACT, _exchange
 from apps.webhooks.models import Endpoint
 from tests import test_saml_workspace_login as saml_fixture
 from tests.test_go_studio_session import ENCODED_SEED, PUBLIC
@@ -64,16 +64,14 @@ def test_signed_saml_native_studio_is_confined_to_workspace(
         assert command["contract"] == CONTRACT
         assert request.url.host == "hookstride-go-dashboard"
         calls.append(command["action"])
-        if revoke_during_capability[0]:
-            assert command["action"] == "capability"
-            assert manager.delete(binding, secure=True).status_code == 204
         reply = {"contract": CONTRACT, **scope, "generation": 19}
         if command["action"] != "capability":
             assert command["generation"] == 19 and command["request_id"] == request_id
             reply.update(id=event_id, request_id=request_id, event_type=command["event_type"])
         return httpx.Response(
             200 if command["action"] == "capability" else 201,
-            headers={"X-Hookstride-Data-Plane": "go"}, json=reply,
+            headers={"X-Hookstride-Data-Plane": "go"},
+            stream=httpx.ByteStream(json.dumps(reply).encode()),
         )
 
     def paths(project, destination):
@@ -83,8 +81,20 @@ def test_signed_saml_native_studio_is_confined_to_workspace(
     own_studio, own_quick = paths(own, own_destination)
     foreign_studio, foreign_quick = paths(other, other_destination)
     _, wrong_destination = paths(own, other_destination)
-    with httpx.Client(transport=httpx.MockTransport(go)) as bridge:
-        monkeypatch.setattr("apps.destinations.go_studio_session._client", bridge)
+
+    def revoke_after_exchange(*args):
+        response = _exchange(*args)
+        if revoke_during_capability[0]:
+            assert calls[-1] == "capability"
+            assert manager.delete(binding, secure=True).status_code == 204
+        return response
+
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            "apps.destinations.go_studio_session._client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(go)),
+        )
+        patched.setattr("apps.destinations.go_studio_session._exchange", revoke_after_exchange)
         assert client.get(own_studio).status_code == 200
         assert client.post(own_studio, draft, format="json").status_code == 202
         assert client.get(own_quick).status_code == 200
