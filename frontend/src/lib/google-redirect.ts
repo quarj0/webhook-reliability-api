@@ -30,7 +30,7 @@ export function googleRedirectUri({
     origin = actual.origin;
   }
   const hosted = origin === GOOGLE_DEV_ORIGIN || origin === GOOGLE_PRODUCTION_ORIGIN;
-  if (!hosted && !isLocalGoogleOrigin(origin)) {
+  if (!hosted && (!isLocalGoogleOrigin(origin) || !isLocalGoogleOrigin(request.origin))) {
     throw new Error("Google callback requires a trusted site origin.");
   }
   const callback = new URL(explicitUri || "/api/auth/google/callback", origin);

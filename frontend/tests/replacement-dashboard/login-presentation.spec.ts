@@ -115,6 +115,10 @@ test("Google callback and API authority remain environment-specific", () => {
   expect(googleSignInEnabled(undefined)).toBe(true);
   expect(googleRedirectUri({ requestUrl: local })).toBe("http://127.0.0.1:3213/api/auth/google/callback");
   expect(() => googleRedirectUri({ requestUrl: "https://untrusted.invalid/api/auth/google/start" })).toThrow();
+  expect(() => googleRedirectUri({
+    siteOrigin: "http://127.0.0.1:3213",
+    requestUrl: "https://untrusted.invalid/api/auth/google/start",
+  })).toThrow();
   expect(googleRedirectUri({
     requestUrl: "http://localhost:3213/api/auth/google/start", requestHost: "127.0.0.1:3213",
   })).toBe("http://127.0.0.1:3213/api/auth/google/callback");
