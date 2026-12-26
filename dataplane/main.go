@@ -126,6 +126,9 @@ func main() {
 	}
 	metrics := openPool(startup, dsn, 2)
 	defer metrics.Close()
+	// A long exact analytics aggregation never consumes a Basic metrics slot.
+	analytics := openPool(startup, dsn, 1)
+	defer analytics.Close()
 
 	port := os.Getenv("HOOKSTRIDE_DATA_PLANE_PORT")
 	if port == "" {
@@ -243,6 +246,7 @@ func main() {
 			destinationHealthReader:        postgresStore{metrics},
 			destinationObservabilityReader: postgresStore{metrics},
 			throughputReader:               postgresStore{metrics},
+			analyticsReader:                postgresStore{analytics},
 			recoveryNoticeReader:           postgresStore{metrics},
 			dashboardReplayAuthorization:   dashboardReplayAuthorization,
 			ready: func(ctx context.Context) error {

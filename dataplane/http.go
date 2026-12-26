@@ -40,6 +40,7 @@ type api struct {
 	destinationHealthReader        destinationHealthStore
 	destinationObservabilityReader destinationObservabilityStore
 	throughputReader               throughputReader
+	analyticsReader                analyticsReader
 	recoveryNoticeReader           recoveryNoticeStore
 	admission                      *projectAdmission
 	ready                          func(context.Context) error
@@ -195,6 +196,8 @@ func (a api) routes() http.Handler {
 	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", metricsHistory)
 	registerPrivateHistoryV2(mux, "delivery-metrics/{$}", metricsHistory)
 	privateHistoryRoute("delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
+	// Advanced analytics is private-only; Django gates paid workspace access.
+	registerPrivateHistoryV2(mux, "advanced-analytics/{$}", bounded(make(chan struct{}, 1), a.advancedAnalytics))
 	// Private dashboard invalidation only; never register a public API alias.
 	privateHistoryRoute("delivery-history-revision/{$}", bounded(make(chan struct{}, 8), a.deliveryHistoryRevision))
 	// Project dashboard authority only, not a public customer API capability.
