@@ -185,7 +185,8 @@ done
 owner_password="$(openssl rand -hex 24)"
 docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
   -c "CREATE ROLE fixture_owner LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD '$owner_password'" \
-  -c 'GRANT CREATE ON DATABASE fixture TO fixture_owner' \
+  -c 'REVOKE CONNECT ON DATABASE fixture FROM PUBLIC' \
+  -c 'GRANT CONNECT, CREATE ON DATABASE fixture TO fixture_owner' \
   -c 'GRANT USAGE, CREATE ON SCHEMA public TO fixture_owner'
 owner_sql() {
   docker exec -e "PGPASSWORD=$owner_password" -i "$db" psql -X -h 127.0.0.1 \
@@ -246,11 +247,18 @@ if admin_sql < "$work/fleet-roles.sql"; then exit 1; fi
 if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
 admin_sql -c 'DROP ROLE hookstride_prod_go_api'
 admin_sql < "$work/fleet-roles.sql"
+[[ "$(admin_sql -Atc "SELECT has_database_privilege('hookstride_prod_go_api','fixture','CONNECT') AND has_database_privilege('hookstride_prod_go_worker','fixture','CONNECT') AND has_database_privilege('hookstride_prod_go_publisher','fixture','CONNECT') AND NOT has_database_privilege('hookstride_prod_go_legacy','fixture','CONNECT')")" == t ]]
 if admin_sql < "$work/fleet-roles.sql"; then exit 1; fi
 if admin_sql < "$work/fleet-owner.sql"; then exit 1; fi
 admin_sql -c 'GRANT SELECT ON public.webhooks_project TO hookstride_prod_go_api'
 if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
 admin_sql -c 'REVOKE SELECT ON public.webhooks_project FROM hookstride_prod_go_api'
+admin_sql -c 'GRANT CREATE ON DATABASE fixture TO hookstride_prod_go_api'
+if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
+admin_sql -c 'REVOKE CREATE ON DATABASE fixture FROM hookstride_prod_go_api'
+admin_sql -c 'GRANT CONNECT ON DATABASE fixture TO hookstride_prod_go_api WITH GRANT OPTION'
+if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
+admin_sql -c 'REVOKE GRANT OPTION FOR CONNECT ON DATABASE fixture FROM hookstride_prod_go_api'
 admin_sql -c 'GRANT fixture_owner TO hookstride_prod_go_api'
 if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
 admin_sql -c 'REVOKE fixture_owner FROM hookstride_prod_go_api'
@@ -262,6 +270,13 @@ owner_sql < "$work/fleet-owner.sql"
 if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
 [[ "$(owner_sql -Atc "SELECT NOT (rolcreaterole OR rolsuper) FROM pg_roles WHERE rolname = current_user")" == t ]]
 echo "PASS: split administrator/schema-owner bootstrap rejects partial roles and existing grants/memberships"
+# Use a real restricted publisher session with PUBLIC CONNECT revoked; the
+# worker and API logins below also authenticate over verified TLS.
+publisher_password="$(openssl rand -hex 24)"
+admin_sql -c "ALTER ROLE hookstride_prod_go_publisher PASSWORD '$publisher_password'"
+[[ "$(docker exec -e "PGPASSWORD=$publisher_password" -e PGHOST=fixture-db -e PGHOSTADDR=127.0.0.1 -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/tmp/hs-server.crt "$db" psql -X -w -U hookstride_prod_go_publisher -d fixture -Atc "SELECT current_user=session_user AND session_user='hookstride_prod_go_publisher' AND (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())")" == t ]]
+unset publisher_password
+echo "PASS: exact restricted publisher connects via TLS with PUBLIC CONNECT revoked"
 worker_password="$(openssl rand -hex 24)"
 docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
   -c "ALTER ROLE hookstride_prod_go_worker PASSWORD '$worker_password'"

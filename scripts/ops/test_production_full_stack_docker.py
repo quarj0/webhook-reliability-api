@@ -56,6 +56,16 @@ class CloneTests(unittest.TestCase):
         self.assertNotIn("Hostname", self.request)
         verify_peer(self.old, self.new, IMAGE, REV)
 
+    def test_dns_no_override_equivalent_but_explicit_change_refused(self):
+        self.old["HostConfig"]["Dns"] = []
+        self.new["HostConfig"]["Dns"] = None
+        verify_peer(self.old, self.new, IMAGE, REV)
+        self.old["HostConfig"]["Dns"] = ["192.0.2.53"]
+        with self.assertRaises(ValueError):
+            verify_peer(self.old, self.new, IMAGE, REV)
+        self.new["HostConfig"]["Dns"] = ["192.0.2.53"]
+        verify_peer(self.old, self.new, IMAGE, REV)
+
     def test_rejects_runtime_drift(self):
         self.new["HostConfig"]["Privileged"] = True
         with self.assertRaises(ValueError):

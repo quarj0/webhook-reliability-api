@@ -149,6 +149,8 @@ def _runtime_flags(profile):
     ):
         if profile.get(field):
             flags.append(f"--{option}={profile[field]}")
+    # Preserve explicit DNS resolvers and their order; omitted/empty means no override.
+    flags.extend(f"--dns={value}" for value in (profile.get("Dns") or []))
     # Equality of the entire HostConfig is checked before the candidate runs.
     # Settings without a matching flag stop the release instead of drifting.
     return flags
@@ -157,7 +159,11 @@ def _runtime_flags(profile):
 def _host_settings(profile):
     # Docker can report the default OOM policy as null after starting a
     # container and false before starting it. Both keep OOM killing enabled.
-    return {**profile, "OomKillDisable": profile.get("OomKillDisable") or False}
+    result = {**profile, "OomKillDisable": profile.get("OomKillDisable") or False}
+    # Docker CLI and Engine serialize an absent DNS override as null or [].
+    if result.get("Dns") is None or result["Dns"] == []:
+        result["Dns"] = []
+    return result
 
 
 GO_ORIGINS = {

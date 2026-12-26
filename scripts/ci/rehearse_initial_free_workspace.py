@@ -74,7 +74,7 @@ def signup(label):
     assert membership.role=="owner" and membership.is_active
     project=Project.objects.get(account=membership.account)
     endpoint=Endpoint.objects.create(project=project,name="Synthetic destination",
-                                    url="https://receiver.example.test/")
+                                    url="https://example.com/")
     _,raw_key=APIKey.issue(project=project,name="Synthetic API key")
     return project,endpoint,raw_key
 

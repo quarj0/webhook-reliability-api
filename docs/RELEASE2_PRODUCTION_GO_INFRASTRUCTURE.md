@@ -35,7 +35,10 @@ The production API and all Django workers remain unchanged during preparation.
   The split path requires PostgreSQL 16 or newer. Review both before execution.
   The first must run as the separate authenticated
   database administrator and creates only the four restricted logins with null
-  passwords and no object grants. The second must run as the authenticated
+  passwords. It grants CONNECT on the exact shared database to API, worker and
+  publisher only, so the runtime works when PUBLIC CONNECT has been revoked.
+  The legacy login remains inert and receives no CONNECT grant, and the first
+  transaction grants no schema or table privileges. The second must run as the authenticated
   schema owner, rejects partial, privileged or non-pristine login inventories,
   and installs the existing scoped grants and authority contract. The combined
   invocation remains available for the disposable rehearsal; production uses
@@ -58,6 +61,13 @@ The production API and all Django workers remain unchanged during preparation.
 - Inspect existing Docker subnets and reserve the two private bridges; create
   the external Go private bridge as an internal network. Verify its actual
   isolation on the host. Supply the verified database hostname, CA and network.
+  The existing production Traefik proxy must also join only that private
+  ingress bridge; it resolves generation-specific Go API names there.
+  Persist this external network attachment in the actual managed proxy
+  configuration so container replacement cannot disconnect v2 ingress.
+  Do not attach the proxy to the Go database, delivery, or upstream DB bridges.
+  Inspect the actual proxy Compose configuration before changing it; do not
+  edit generated deployment files or replace a healthy proxy blindly.
 - Render the private Compose configuration locally and pipe JSON directly to
   `python scripts/ci/check-go-production-compose.py`. Never log rendered secrets.
   Go API/worker DSNs must target the same database on port 5432, use

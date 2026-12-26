@@ -36,6 +36,8 @@ HOST_CONTROL = frozenset({
     "deploy/production/hookstride-api-rollout.service",
     "deploy/production/hookstride-api-rollout.timer",
     "docs/PRODUCTION_API_CUTOVER.md",
+    # Offline initial provisioning renderer; ordinary rollouts never execute it.
+    "deploy/go-production/render-fleet-bootstrap.sh",
 })
 # Exact non-runtime paths; do not exempt arbitrary workflows or root files.
 NON_RUNTIME = frozenset({"README.md", ".github/workflows/codeql.yml"})

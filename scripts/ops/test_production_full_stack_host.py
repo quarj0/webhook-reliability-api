@@ -333,6 +333,10 @@ class RuntimeEntryTests(unittest.TestCase):
                      "deploy/egress/squid.conf", "config/settings.py"):
             self.assertFalse(supported_runtime_paths({path, "README.md", "dataplane/main.go"}))
 
+    def test_offline_bootstrap_renderer_is_not_a_runtime_migration(self):
+        self.assertTrue(supported_runtime_paths({"deploy/go-production/render-fleet-bootstrap.sh"}))
+        self.assertFalse(supported_runtime_paths({"deploy/go-production/fleet-roles.sql"}))
+
     def test_shadow_runtime_never_prepares_or_applies(self):
         host = Mock()
         host.lock.return_value = nullcontext()
@@ -343,9 +347,11 @@ class RuntimeEntryTests(unittest.TestCase):
             patch("production_full_stack_host.discover_runtime_release", return_value=candidate),
             patch("production_full_stack_host.changed_paths", return_value={"dataplane/main.go"}),
             patch("production_full_stack_host.prepare_runtime") as prepare,
+            patch("production_full_stack_host.ensure_runtime_proxy_bridge") as bridge,
         ):
             self.assertEqual(run_runtime(host, None), "eligible-for-runtime-staging")
         prepare.assert_not_called()
+        bridge.assert_called_once_with(host.active.return_value, apply_changes=False)
 
 
 if __name__ == "__main__":

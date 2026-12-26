@@ -18,6 +18,9 @@ on:
       - scripts/ci/production_candidate.py
       - scripts/ops/production_candidate_admission.py
       - scripts/ops/production_go_forward_manifest.py
+      - scripts/ops/production_proxy_attachment.py
+      - scripts/ops/test_production_proxy_attachment.py
+      - scripts/ci/rehearse_production_proxy_attachment.py
       - scripts/ops/test_production_go_forward_manifest.py
       - scripts/ci/rehearse_reviewed_go_forward.py
       - apps/controlplane/management/commands/production_expand_go_schema.py
@@ -79,11 +82,24 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           python3 -m unittest discover -s scripts/ops -p 'test_production_go_forward_manifest.py' -v
+      - name: Verify exact proxy attachment repair and representative recreated Traefik
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -m unittest discover -s scripts/ops -p 'test_production_proxy_attachment.py' -v
+          PYTHONPATH=scripts/ops python3 scripts/ci/rehearse_production_proxy_attachment.py
       - name: Rehearse same-database reset coordinator and concrete owner route authority
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           python3 -m unittest discover -s scripts/ops -p 'test_production_fresh*.py' -v
+      - name: Rehearse exact controller DNS profile and offline bootstrap classification
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -B -m unittest discover -s scripts/ops -p 'test_production_deploy_private.py' -v
+          python3 -B -m unittest discover -s scripts/ops -p 'test_production_full_stack_docker.py' -v
+          python3 -B -m unittest discover -s scripts/ops -p 'test_production_full_stack_host.py' -v
       - name: Reject worker connection to a different database
         run: |
           set -euo pipefail

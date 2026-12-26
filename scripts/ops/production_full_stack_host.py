@@ -14,6 +14,7 @@ import sys
 import time
 
 import production_go_forward_manifest as go_forward
+import production_proxy_attachment as proxy_attachment
 from discover_production_candidate import discover_runtime_release, main_revision
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import (
@@ -42,6 +43,7 @@ from production_full_stack_drain import (
 )
 from production_full_stack_go import (
     DB_BRIDGE,
+    EGRESS_BRIDGE,
     GoIngressLifecycle,
     GoRetainedInfrastructure,
     GoWorkerLifecycle,
@@ -108,6 +110,8 @@ HOST_FILES = frozenset({
     "scripts/ops/production_full_stack_host.py",
     "scripts/ops/production_forward_manifest.py",
     "scripts/ops/production_go_forward_manifest.py",
+    "scripts/ops/production_proxy_attachment.py",
+    "scripts/ops/test_production_proxy_attachment.py",
     "scripts/ops/test_production_go_forward_manifest.py",
     "scripts/ops/test_production_forward_manifest.py",
     "scripts/ops/production_full_stack_docker.py",
@@ -973,10 +977,32 @@ def cleanup_retired_runtime(host, active):
             "Serving runtime changed during obsolete generation cleanup")
 
 
+def ensure_runtime_proxy_bridge(active, *, apply_changes):
+    """Called only beneath the existing runtime writer lock."""
+    engine = DockerEngine(GO_PROJECT)
+    api = _exact_go_service(engine, "go-api")
+    gateway = _exact_go_service(engine, "database-gateway")
+    private, database = runtime_networks(engine, api, gateway, active["revision"])
+    pin = proxy_attachment.read_pin(HOST_HOME / "production-proxy-private-bridge.json")
+    require(private == proxy_attachment.PRIVATE_NAME, "Unexpected private ingress bridge name")
+    forbidden = {database, DB_BRIDGE, EGRESS_BRIDGE, PROJECT + "_egress",
+                 PROJECT + "_backend"}
+    proxy_attachment.ensure(
+        pin, engine.network(private),
+        inspect_proxy=lambda: engine.inspect(proxy_attachment.PROXY_NAME),
+        inspect_network=lambda: engine.network(private),
+        connect=lambda network_id, container_id: _docker(
+            ["network", "connect", network_id, container_id], 15,
+        ),
+        forbidden=forbidden, apply=apply_changes,
+    )
+
+
 def run_runtime(host, github, *, apply_changes=False, explicit=None):
     with host.lock():
         host.reconcile(apply=False)
         active = host.active()
+        ensure_runtime_proxy_bridge(active, apply_changes=apply_changes)
         require(host.public_healthy(active["slot"]), "Current runtime unhealthy")
         if apply_changes:
             cleanup_retired_runtime(host, active)
