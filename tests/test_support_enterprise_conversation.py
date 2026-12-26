@@ -303,7 +303,7 @@ class EnterpriseSupportConversationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("effective allowance", answer.lower())
         self.assertNotIn("Only unused, active Flex", answer)
-        self.assertNotIn("action", frames)
+        self.assertEqual(frames.get("action"), {"kind": "project_actions"})
         response, frames, answer = self.ask(
             "Cancel renewal on my Team subscription", auth=self.auth,
             project_id=str(project.pk),
