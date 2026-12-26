@@ -284,6 +284,18 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(tampered.status_code, 401)
         self.assertEqual(IncomingMessage.objects.count(), 0)
 
+    def test_signed_invalid_payload_does_not_disclose_parser_exception(self):
+        from apps.ingress.verification import InvalidPayload
+
+        source = self.make_source()
+        with patch("apps.ingress.views.parse_message",
+                   side_effect=InvalidPayload("INTERNAL fixture secret")):
+            response = self.ingest(source, {"type": "order.created"})
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("payload", response.data)
+        self.assertNotIn("INTERNAL", str(response.data))
+        self.assertFalse(Event.objects.exists())
+
     def test_reusing_custom_id_with_different_payload_conflicts(self):
         source = self.make_source()
         a = self.ingest(source, {"id": "repeat", "type": "event.a"})
