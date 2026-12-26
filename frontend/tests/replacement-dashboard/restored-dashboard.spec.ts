@@ -154,10 +154,40 @@ for (const [name, viewport, mobile] of [
   });
 }
 
+const emptyWorkspaceId = '22222222-2222-4222-8222-222222222222';
+async function mockEmptyProductionInventory(
+  page: Page, user = () => accountFixture().user, accountName = 'Fixture Workspace',
+) {
+  await page.route('**/api/dashboard/live',route=>{
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({json:{user:user(),projects:[],
+      memberships:[{account_id:emptyWorkspaceId,account_name:accountName,role:'owner',can_create_project:true}],
+      capabilities:{create:true,deletion:true}}});
+  });
+  await page.route('**/api/control/workspaces/'+emptyWorkspaceId+'/team',route=>{
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({json:{id:emptyWorkspaceId,role:'owner',canInvite:true,members:[
+      {id:'33333333-3333-4333-8333-333333333333',email:user().email,role:'owner'}
+    ],invitations:[]}});
+  });
+}
+
 test('testing resources remain isolated by project and environment', async ({ page }) => {
   await page.setViewportSize({width:1366,height:768});
   const requests: string[] = [];
   await page.route('**/api/**', async route => { requests.push(route.request().url()); await route.abort(); });
+  await mockEmptyProductionInventory(page);
+  // The current live Sources screen can read the public provider catalog,
+  // even with no project. This is metadata-only and carries no session key.
+  let catalogReads=0;
+  await page.route('**/api/public-source-catalog', route=>{
+    expect(route.request().method()).toBe('GET');
+    expect(route.request().headers()['authorization']).toBeUndefined();
+    expect(route.request().headers()['cookie']).toBeUndefined();
+    catalogReads++;
+    return route.fulfill({json:{sources:[{slug:'stripe',display_name:'Stripe',category:'payments',
+      scheme:'hmac',signature_header:'Stripe-Signature'}]}});
+  });
   await page.goto('/dashboard');
   await navigate(page, 'Inbound Sources');
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (4)', exact:true})).toBeVisible();
@@ -174,11 +204,13 @@ test('testing resources remain isolated by project and environment', async ({ pa
   await navigate(page,'Test Webhook Studio');
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
+  expect(catalogReads).toBe(1);
   expect(requests).toEqual([]);
 });
 
 test('scoped API keys are created, revealed once, rotated and revoked; production starts empty', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
+  await mockEmptyProductionInventory(page);
   await page.goto('/dashboard');
   await navigate(page,'API Keys & Security');
   await page.getByRole('button',{name:'Create API Key'}).click();
@@ -207,6 +239,8 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await expect(secret).toHaveCount(0);
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByRole('heading', {name:'Create your first project to start routing webhooks'})).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await expect(secret).toHaveCount(0);
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(row).toContainText('Revoked');
 });
@@ -235,6 +269,42 @@ test('connection create edit and delete update scoped routing inventory', async 
 
 test('project deletion in Production cannot erase Testing projects, and both persist after reload', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
+  const workspaceId='22222222-2222-4222-8222-222222222222';
+  const projectId='11111111-1111-4111-8111-111111111111';
+  const project={id:projectId,name:'Production Only',slug:'production-only',account_id:workspaceId,account_name:'Fixture Workspace',environment:'production',role:'owner',is_active:true};
+  let exists=false;
+  const writes: Array<{method:string,body:unknown}>=[];
+  const unexpected:string[]=[];
+  // Backend state persists independently of the preview storage and survives
+  // page reloads, just like the current live project API.
+  await page.route('**/api/**',route=>{unexpected.push(route.request().url());return route.abort();});
+  await page.route('**/api/dashboard/live**',route=>{
+    const request=route.request(), query=new URL(request.url()).searchParams;
+    if(request.method()==='POST'){
+      const body=request.postDataJSON();
+      expect(body).toEqual({account_id:workspaceId,name:project.name});
+      expect(exists).toBe(false);
+      writes.push({method:'POST',body});exists=true;
+      return route.fulfill({status:201,json:project});
+    }
+    if(request.method()==='DELETE'){
+      const body=request.postDataJSON();
+      expect(body).toEqual({project_id:projectId,confirmation_name:project.name});
+      expect(exists).toBe(true);
+      writes.push({method:'DELETE',body});exists=false;
+      return route.fulfill({status:204,body:''});
+    }
+    expect(request.method()).toBe('GET');
+    if(query.has('section')){
+      expect(exists).toBe(true);
+      expect(query.get('section')).toBe('billing');
+      expect(query.get('project')).toBe(projectId);
+      return route.fulfill({json:{allowance:{effective_plan:'team',event_quota:250000,events_used:0,events_remaining:250000}}});
+    }
+    return route.fulfill({json:{user:accountFixture().user,
+      memberships:[{account_id:workspaceId,account_name:project.account_name,role:'owner',can_create_project:true}],
+      capabilities:{create:true,deletion:true},projects:exists?[project]:[]}});
+  });
   await page.goto('/dashboard');
   await navigate(page,'Projects');
   await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
@@ -242,31 +312,42 @@ test('project deletion in Production cannot erase Testing projects, and both per
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByRole('heading',{name:'No projects created in this workspace'})).toBeVisible();
   await page.getByRole('button',{name:'New Project',exact:true}).click();
-  await page.getByPlaceholder('e.g. Checkout Core EU').fill('Production Only');
+  await page.getByPlaceholder('e.g. Checkout Core EU').fill(project.name);
   await page.getByRole('button',{name:'Provision Project'}).click();
-  await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:project.name,exact:true})).toBeVisible();
+  expect(writes).toHaveLength(1);
   await page.getByRole('button',{name:'Testing',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toHaveCount(0);
-  await page.getByRole('button',{name:'Production',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
-  await page.reload();
-  await navigate(page,'Projects');
+  await expect(page.getByRole('heading',{name:project.name,exact:true})).toHaveCount(0);
   await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Production',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:project.name,exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading',{name:project.name,exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Testing',exact:true}).click();
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Subscription Ledger',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('heading',{name:project.name,exact:true})).toBeVisible();
   await page.getByTitle('Delete Production Only').click();
-  const confirmation=page.locator('form').filter({hasText:'production-only'});
-  await confirmation.locator('input').fill('production-only');
-  await confirmation.getByRole('button',{name:/delete project/i}).click();
+  const confirmation=page.locator('form').filter({has:page.getByRole('heading',{name:'Delete Project Permanently'})});
+  const submit=confirmation.getByRole('button',{name:/delete project/i});
+  await confirmation.locator('input').fill(project.slug);
+  await expect(submit).toBeDisabled();
+  expect(writes).toHaveLength(1);
+  await confirmation.locator('input').fill(project.name);
+  await submit.click();
   await expect(page.getByRole('heading',{name:'No projects created in this workspace'})).toBeVisible();
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Subscription Ledger',exact:true})).toBeVisible();
   await page.reload();
-  await navigate(page,'Projects');
   await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByRole('heading',{name:'No projects created in this workspace'})).toBeVisible();
+  expect(writes.map(row=>row.method)).toEqual(['POST','DELETE']);
+  expect(unexpected).toEqual([]);
+  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(projectId);
 });
 
 test('project configuration stays isolated across projects and environments after reload', async ({page}) => {
@@ -445,6 +526,7 @@ function accountFixture() {
 test('workspace stays separate while the signed-in profile and email follow the account', async ({page}) => {
   const data = accountFixture();
   data.capabilities.emailChange = true;
+  await mockEmptyProductionInventory(page,()=>data.user,'Production organization');
   await page.route('**/api/dashboard/account**', route => {
     if (route.request().method() === 'PATCH') {
       expect(route.request().postDataJSON()).toEqual({full_name:'Testing profile'});
@@ -487,7 +569,7 @@ test('workspace stays separate while the signed-in profile and email follow the 
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
   await navigate(page,'Workspace & Team');
-  await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Workspace');
+  await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Production organization');
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Testing organization');
   await page.reload();
@@ -509,7 +591,7 @@ test('quota usage is shared across projects but not environments', async ({page}
   await page.locator('aside select').first().selectOption('proj_billing_sync');
   await expect(usage).toHaveText(before);
   await page.getByRole('button',{name:'Production',exact:true}).click();
-  await expect(page.getByText('Usage allowance unavailable.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Usage data unavailable',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(usage).toHaveText(before);
 });
@@ -644,9 +726,11 @@ test('Production project creation remains disabled without an authorized workspa
 
 test('invalid credit quantities do not create billing records and valid local purchases are isolated', async ({page})=>{
   await page.setViewportSize({width:1366,height:768});
+  const requests:string[]=[];
+  await page.route('**/api/**',route=>{requests.push(route.request().url());return route.abort();});
   await page.goto('/dashboard');
-  await page.getByRole('button',{name:'Production',exact:true}).click();
   await navigate(page,'Billing & Quota');
+  await page.getByRole('button',{name:'Production',exact:true}).click();
   const amount=page.getByLabel('Custom Credit Amount',{exact:true});
   await amount.fill('4999');
   await expect(page.getByRole('button',{name:/Buy .* Flex Credits/})).toBeDisabled();
@@ -656,6 +740,7 @@ test('invalid credit quantities do not create billing records and valid local pu
   await expect(page.getByRole('row').filter({hasText:'Flex Prepaid Credit Pack'})).toBeVisible();
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('row').filter({hasText:'PREVIEW_FLEX_'})).toHaveCount(0);
+  expect(requests).toEqual([]);
 });
 
 
@@ -731,6 +816,7 @@ test('customer portal test receipt is persistent and only available in Testing',
 
 test('team invitations can be edited and canceled without affecting the other environment', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
+  await mockEmptyProductionInventory(page);
   await page.goto('/dashboard');
   await navigate(page,'Workspace & Team');
   const email='new-member@example.invalid';
@@ -920,20 +1006,45 @@ test('Disable TOTP requires a current factor and stays in Security',async({page}
   await page.getByLabel('Current authenticator or recovery code').fill('123456');
   await page.getByRole('button',{name:'Confirm turn off'}).click();
   await expect(page.getByRole('button',{name:'Enable TOTP Authenticator App'})).toBeVisible();
-  await expect(page).toHaveURL(/dashboard$/);
+  await expect(page).toHaveURL(/\/dashboard\?mode=testing&section=security$/);
 });
 
 test('hardening always identifies the production project and rejects mismatched evidence',async({page})=>{
-  const projects = ['First','Second'].map((name,i)=>({name,id:String(i+1),account_name:'Workspace'}));
-  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:accountFixture().user,memberships:[],projects}}));
-  await page.route('**/api/dashboard/live?section=security-posture**',route=>route.fulfill({json:{
-    project_id:'1',environment:'production',policy_version:1,public_destination_policy:'required',
-    diagnostic_redaction_policy:'required',runtime_verification:'not_attested',observed_at:null,
-  }}));
-  await page.goto('/dashboard');
-  await page.getByRole('button',{name:'Production',exact:true}).click();
-  await navigate(page,'API Keys & Security');
-  await expect(page.getByText('Required policy')).toHaveCount(2);
-  await page.getByLabel('Production project',{exact:true}).selectOption('2');
+  const first='11111111-1111-4111-8111-111111111111';
+  const second='44444444-4444-4444-8444-444444444444';
+  const projects=[{id:first,name:'First'},{id:second,name:'Second'}].map(project=>({
+    ...project,slug:project.name.toLowerCase(),account_id:emptyWorkspaceId,account_name:'Fixture Workspace',
+    environment:'production',role:'owner',is_active:true,
+  }));
+  const requested:string[]=[];
+  await page.route('**/api/dashboard/live**',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    expect(route.request().method()).toBe('GET');
+    const section=query.get('section'), project=query.get('project');
+    if(!section)return route.fulfill({json:{user:accountFixture().user,
+      memberships:[{account_id:emptyWorkspaceId,account_name:'Fixture Workspace',role:'owner'}],projects}});
+    expect([first,second]).toContain(project);
+    if(section==='security-posture'){
+      requested.push(project!);
+      // Deliberately return the first project's receipt for the second.
+      return route.fulfill({json:{project_id:first,environment:'production',policy_version:1,
+        public_destination_policy:'required',diagnostic_redaction_policy:'required',
+        runtime_verification:'not_attested',observed_at:null}});
+    }
+    if(section==='security')return route.fulfill({json:{keys:[],catalog:null,canManage:false,create:false}});
+    if(section==='billing')return route.fulfill({json:{allowance:{effective_plan:'free',event_quota:50000,events_remaining:50000}}});
+    // Initial Production navigation may read overview before Security opens.
+    if(section==='overview')return route.fulfill({json:{usage:{allowance:{effective_plan:'free',event_quota:50000}},metrics:null}});
+    if(section==='logs'||section==='destinations')return route.fulfill({json:{results:[],count:0,hasNext:false}});
+    if(section==='recovery-settings'||section==='throughput')return route.fulfill({status:503,json:{detail:'Fixture unavailable'}});
+    throw new Error('Unexpected scoped dashboard read: '+section);
+  });
+  await page.route('**/api/account/authenticator',route=>route.fulfill({json:{enabled:false,can_enable:true}}));
+  await page.goto('/dashboard?mode=production&section=security');
+  await expect(page.getByText('Required policy',{exact:true})).toHaveCount(2);
+  await expect.poll(()=>requested.includes(first)).toBe(true);
+  await page.locator('aside select').first().selectOption(second);
+  await expect.poll(()=>requested.at(-1)).toBe(second);
+  await expect(page.getByText('Required policy',{exact:true})).toHaveCount(0);
   await expect(page.getByText('Unavailable',{exact:true})).toHaveCount(2);
 });
