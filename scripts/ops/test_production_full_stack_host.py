@@ -333,6 +333,10 @@ class RuntimeEntryTests(unittest.TestCase):
                      "deploy/egress/squid.conf", "config/settings.py"):
             self.assertFalse(supported_runtime_paths({path, "README.md", "dataplane/main.go"}))
 
+    def test_offline_bootstrap_renderer_is_not_a_runtime_migration(self):
+        self.assertTrue(supported_runtime_paths({"deploy/go-production/render-fleet-bootstrap.sh"}))
+        self.assertFalse(supported_runtime_paths({"deploy/go-production/fleet-roles.sql"}))
+
     def test_shadow_runtime_never_prepares_or_applies(self):
         host = Mock()
         host.lock.return_value = nullcontext()
