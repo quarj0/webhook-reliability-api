@@ -1,0 +1,110 @@
+# INERT in the public source repo. Install only in the independently reviewed
+# private release-control repository. No runtime image publisher in this template.
+name: Private bridge package bootstrap and privacy check
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        required: true
+        type: choice
+        options: [inspect-bridge-package-only, initialize-release2-legacy-bridge-package-only]
+      reviewed_control_revision:
+        required: true
+        type: string
+      reviewed_source_revision:
+        required: true
+        type: string
+      marker_tag:
+        description: For inspection, an existing initialization tag (not a runtime tag)
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: private-bridge-bootstrap
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.repository == 'quarj0/hookstride-private-release-control' && github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_control_revision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The owner must configure this private repository's deployment environment
+    # protection before installing. It is not a substitute for manual approvals.
+    environment: bridge-package-bootstrap
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CONTROL_SHA: ${{ inputs.reviewed_control_revision }}
+      SOURCE_SHA: ${{ inputs.reviewed_source_revision }}
+      ACTION: ${{ inputs.confirm }}
+      MARKER_TAG: ${{ inputs.marker_tag }}
+      DOCKER_CONFIG: ${{ runner.temp }}/private-bridge-bootstrap-auth
+    steps:
+      - name: Check exact reviewed private controller and public source
+        run: |
+          set -Eeuo pipefail
+          [[ "$CONTROL_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$CONTROL_SHA" = "$GITHUB_SHA"
+          control=quarj0/hookstride-private-release-control
+          source=quarj0/webhook-reliability-api
+          test "$(gh api "repos/$control/git/ref/heads/main" --jq .object.sha)" = "$CONTROL_SHA"
+          test "$(gh api "repos/$source/git/ref/heads/main" --jq .object.sha)" = "$SOURCE_SHA"
+          gh api "repos/$control" | jq -e '.full_name == "quarj0/hookstride-private-release-control" and .private == true and .visibility == "private" and .fork == false' >/dev/null
+          gh api "repos/$source" | jq -e '.full_name == "quarj0/webhook-reliability-api" and .private == false and .visibility == "public"' >/dev/null
+      - name: Initialize only a scratch marker or inspect an existing marker
+        run: |
+          set -Eeuo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work" "$DOCKER_CONFIG"' EXIT
+          test ! -e "$DOCKER_CONFIG"
+          install -d -m0700 "$DOCKER_CONFIG"
+          endpoint=users/quarj0/packages/container/hookstride-production-django-legacy-bridge
+          package=ghcr.io/quarj0/hookstride-production-django-legacy-bridge
+          verify_metadata() {
+            gh api "$endpoint" | jq -e '.name == "hookstride-production-django-legacy-bridge" and .visibility == "private" and .repository.full_name == "quarj0/hookstride-private-release-control" and .repository.private == true' >/dev/null
+          }
+          if test "$ACTION" = initialize-release2-legacy-bridge-package-only; then
+            test -z "$MARKER_TAG"
+            if gh api --include "$endpoint" >"$work/response" 2>"$work/error"; then
+              echo "Package exists; refusing initialization"; exit 1
+            fi
+            grep -Eq '^HTTP/[^ ]+ 404([[:space:]]|$)' "$work/response"
+            mkdir "$work/context"
+            cat >"$work/context/Dockerfile" <<'DOCKERFILE'
+          FROM scratch
+          LABEL org.opencontainers.image.source="https://github.com/quarj0/hookstride-private-release-control"
+          LABEL io.hookstride.purpose="empty-package-initialization-not-deployable"
+          COPY marker /PACKAGE_INITIALIZATION_ONLY
+          DOCKERFILE
+            printf '%s\n' 'Non-runtime marker only.' >"$work/context/marker"
+            MARKER_TAG="initialize-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            [[ "$MARKER_TAG" =~ ^initialize-[0-9]+-[0-9]+$ ]]
+            printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+            docker build --network=none --pull=false --platform linux/amd64 --tag "$package:$MARKER_TAG" "$work/context"
+            docker push "$package:$MARKER_TAG"
+          elif test "$ACTION" = inspect-bridge-package-only; then
+            [[ "$MARKER_TAG" =~ ^initialize-[0-9]+-[0-9]+$ ]]
+            verify_metadata
+            printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          else
+            exit 1
+          fi
+          verify_metadata
+          docker buildx imagetools inspect "$package:$MARKER_TAG" >/dev/null
+          docker logout ghcr.io >/dev/null
+          # No credentials, proxy auth, redirected requests or cached Docker auth.
+          # Prove a known-existing marker is denied anonymously by GHCR.
+          auth_status=$(curl --silent --show-error --max-time 20 --noproxy '*' --output "$work/token" --write-out '%{http_code}' --get 'https://ghcr.io/token' --data-urlencode 'service=ghcr.io' --data-urlencode 'scope=repository:quarj0/hookstride-production-django-legacy-bridge:pull')
+          if test "$auth_status" = 200; then
+            anonymous_token=$(jq -er '.token | select(type == "string" and length > 0)' "$work/token")
+            status=$(curl --silent --show-error --max-time 20 --noproxy '*' --output "$work/response" --write-out '%{http_code}' --header "Authorization: Bearer $anonymous_token" --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' "https://ghcr.io/v2/quarj0/hookstride-production-django-legacy-bridge/manifests/$MARKER_TAG")
+            unset anonymous_token
+            [[ "$status" = 401 || "$status" = 403 ]]
+          else
+            [[ "$auth_status" = 401 || "$auth_status" = 403 ]]
+          fi
+          verify_metadata
+          echo "PASS: private linked marker exists; anonymous registry access denied"
+          echo "No runtime, inherited ACL audit, historical receipt renewal, or host permission established."
