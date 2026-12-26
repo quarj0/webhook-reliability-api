@@ -45,7 +45,10 @@ without requiring a sender configuration header. Their retries still deduplicate
 - If the buffer cannot accept the entire request, the service returns HTTP 429
   `CREDIT_HOLD_BUFFER_FULL` with Retry-After and no new receipt or event. A
   stale or uncommissioned accounting/runtime authority does not return 202.
-  Ordinary 429 quota rejection remains when a safe hold cannot be provided.
+  When the hold-only writer lane or its short capacity lock budget is busy,
+  the service returns HTTP 429 `CREDIT_HOLD_BUSY` and `Retry-After: 1`. The
+  event was not accepted; retry it with the same Idempotency-Key. Ordinary
+  quota rejection remains when a safe hold or compatible response is unavailable.
 - At the immutable deadline an unfunded item cannot be charged or dispatched.
   Its state becomes `expired_for_credits`, payload is scrubbed, and a compact
   receipt preserves exact deduplication and expiry metadata. It is not replayable.
@@ -70,8 +73,15 @@ within the database's checked hard ceilings after measured staging acceptance.
 These are not free emergency delivery units, new prices, or per-plan benefits.
 The global row is serialized **only for exhausted admission and hold transition**;
 funded ordinary admissions retain the existing grant accounting, plus an indexed
-workspace lookup for ready holds. Benchmark exhausted traffic and replenishment
-under representative load before production activation.
+workspace lookup for ready holds. A serving process allocates up to two
+nonwaiting hold writers from its actual writer pool; PostgreSQL's short
+reservation lock budget is only used by exhausted admission and does not
+change funding, expiry, or ordinary funded intake lock timeouts. This bounds
+hold contention but does not guarantee fairness under unbounded input.
+Verify the deployed admission profile, both skewed and evenly distributed
+load, funded tail/5xx, storage headroom, expiry scrub and notification backlog
+before automatically recording a ready runtime. The hard ceilings alone are
+not an accepted operating envelope.
 
 ## Safe deployment / rollback
 
@@ -109,3 +119,27 @@ under representative load before production activation.
 
 No held event can reserve a new ledger, generate a surprise payment, bypass a
 signed ingress verification, or reset capacity by creating another project.
+
+### Isolated admission pressure experiment
+
+The public API applies bounded per-credential authentication and canonical per-project local concurrency protection by default. This is overload protection, not a plan restriction or a fixed per-project billing/request rate. An independently configured shared rate/writer profile retains its existing behavior.
+
+`TestCreditHoldFundedIsolationLoad` is an opt-in, fresh disposable PostgreSQL laboratory fixture; it never targets a live URL. Set `HOOKSTRIDE_RUN_CREDIT_HOLD_PRESSURE=1`, `HOLD_PRESSURE_SKEW=1`, and `HOLD_PRESSURE_RECOVERY=1` and run only this test with the disposable loopback test database. For a comparison use a fresh database and `HOLD_PRESSURE_ADMISSION=unprotected`. The fixture measures all responses and accepted-response percentiles separately, records overload/retry status, checks every persisted hold and every funded debit/outbox against the acknowledgement counts, and checks recovery after pressure. No p99 promise is implied by a short local fixture.
+
+With PostgreSQL fsync, synchronous_commit, and full_page_writes on in a local nine-CPU fixture, 24 exhausted and four funded projects (48 funded requests/s) were offered mixed requests including fanout. At 320 and 460 exhausted requests/s the unprotected first-pass acceptance of funded requests was 55/96 and 26/96. The bounded admission profile admitted 96/96 at both rates; all 24 exhausted projects recovered and the ledger reconciled. Saturated workspaces may legitimately return a retryable capacity denial with no receipt.
+
+An independent, fixed-offered-rate canonical v2 intake experiment on the same class of fresh disposable database used 520 requests/s (five projects at 100/s, two at 10/s) for 30 seconds. Comparing bounded local admission budgets:
+
+| Per-project / global active slots | Acknowledged / offered | First-pass retryable 503 | Highest observed project p99 |
+| --- | ---: | ---: | ---: |
+| 4 / 32 | 13,904 / 15,600 | 1,696 | 1,779 ms |
+| 8 / 48 | 15,204 / 15,600 | 396 | 274 ms |
+| 12 / 64 | 15,448 / 15,600 | 152 | 206 ms |
+
+No accepted event was lost or duplicated and all acknowledged identities reconciled; however **none of these observed default-profile runs met a 100% first-pass admission gate at 520/s**. The 12/64 choice keeps work bounded with an unchanged 12-connection writer pool and no fixed request rate. It also admitted 96/96 funded requests during both exhausted-credit surge rates; funded p99 was 18.31 and 14.85 ms respectively. The same bounded profile admitted 96/96 quiet funded requests at every mixed surge rate with a separate entirely funded competing workload. The short runs, constrained WAL budget, and shared host are not production capacity or an SLA; storage checkpoints and concurrent pressure need longer intake and separate delivery tests on representative infrastructure. No live production configuration or deployment has changed.
+
+### Stable-key eventual acceptance under HTTPS load
+
+Run the explicit disposable-only experiment with `HOOKSTRIDE_STABLE_RETRY_HTTPS=1`, a loopback PostgreSQL test database named `hookstride_data_plane_test`, and `go test -run '^TestV2DefaultAdmissionStableRetryHTTPS$' -v -count=1` in `dataplane`. It uses the bounded 12/64 default, 12 writer and four reader connections, five 100/s and two 10/s project cohorts, verified HTTP/2 TLS at ingress, and a fixed 30-second first-offer schedule. A separate 16-worker bounded retry pipeline retries only explicit transient overload responses, honors Retry-After with bounded jitter/backoff, preserves the original body and idempotency key, and permits at most four retries. Recovered requests are submitted again at low rate to confirm the same ID, and all exact receipts, usage units, events and outbox entries reconcile. The fixture fails on missing or double-charged offers and reports first-pass and eventual metrics separately.
+
+December 23 isolated durable PostgreSQL run (fsync, synchronous_commit and full_page_writes on): 15,552/15,600 first-pass accepts; all 48 retryable responses recovered on the next attempt, for 15,600/15,600 unique eventual accepts, zero exhausted retries, zero transport/store failures, and exactly 15,600 charged events, receipts and outbox entries. Both quiet cohorts accepted 300/300 on the first pass. Worst cohort eventual p99 was 154 ms; for the small recovered-only cohorts the maximum measured p99 was 2,123 ms, including backoff. Total experiment including duplicate confirmation was 30.59 seconds. The 48 retryables are a different observed sample from the earlier 152 first-pass retryables. No production SLO or throughput claim, and no live deployment, is implied.

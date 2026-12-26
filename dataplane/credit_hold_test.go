@@ -250,8 +250,10 @@ func TestCreditHoldConcurrentWorkspaceCapacityAndDedup(t *testing.T) {
 	store := postgresStore{pool}
 	h := (api{publicV2API: true, writes: newGroupedIntake(store), reads: store}).routes()
 	type outcome struct {
-		code int
-		body string
+		code         int
+		body         string
+		tenant       testTenant
+		key, payload string
 	}
 	results := make(chan outcome, 24)
 	var wg sync.WaitGroup
@@ -266,13 +268,22 @@ func TestCreditHoldConcurrentWorkspaceCapacityAndDedup(t *testing.T) {
 			key := fmt.Sprintf("same%d", i/4)
 			body = fmt.Sprintf(`{"endpoint":"%s","event_type":"fixture.created","payload":{"id":%d}}`, tenant.endpoints[0], i/4)
 			rec := creditRequest(h, "POST", "/api/v2/events/", tenant.key, key, body)
-			results <- outcome{rec.Code, rec.Body.String()}
+			results <- outcome{rec.Code, rec.Body.String(), tenant, key, body}
 		})
 	}
 	wg.Wait()
 	close(results)
 	accepted, rejected := 0, 0
 	for result := range results {
+		if result.code == 429 && strings.Contains(result.body, "CREDIT_HOLD_BUSY") {
+			// Busy is not acceptance. Retry the same request after all
+			// contenders return so the durable five-item cap is still proven.
+			retry := creditRequest(h, "POST", "/api/v2/events/", result.tenant.key, result.key, result.payload)
+			result.code, result.body = retry.Code, retry.Body.String()
+			if strings.Contains(result.body, "CREDIT_HOLD_BUSY") {
+				t.Fatal("uncontended same-key retry still reported busy")
+			}
+		}
 		switch result.code {
 		case 202:
 			accepted++
@@ -287,6 +298,187 @@ func TestCreditHoldConcurrentWorkspaceCapacityAndDedup(t *testing.T) {
 		t.Fatalf("accepted=%d rejected=%d", accepted, rejected)
 	}
 	expectCreditCounts(t, ctx, pool, workspace, 0, 5, 0)
+}
+
+// Escape after a bounded interval if a regression reintroduces an unbounded
+// wait, so the actual HTTP handler fails its assertion rather than hanging CI.
+func lockCreditHoldCapacityForTest(t *testing.T, ctx context.Context, pool *pgxpool.Pool) func() {
+	t.Helper()
+	lock, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lock.Exec(ctx, "SELECT singleton FROM hookstride_data.credit_hold_runtime WHERE singleton FOR UPDATE"); err != nil {
+		_ = lock.Rollback(ctx)
+		t.Fatal(err)
+	}
+	var once sync.Once
+	release := func() { once.Do(func() { _ = lock.Rollback(ctx) }) }
+	timer := time.AfterFunc(2*time.Second, release)
+	t.Cleanup(func() { timer.Stop(); release() })
+	return release
+}
+
+func TestCreditHoldAdmissionPressureDoesNotAcceptOrBlockFundedWork(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	exhausted, funded := seedTenant(t, ctx, pool, 0), seedTenant(t, ctx, pool, 0)
+	exhaustedWorkspace := seedCreditHoldWorkspace(t, ctx, pool, 0, 10, exhausted)
+	fundedWorkspace := seedCreditHoldWorkspace(t, ctx, pool, 1, 10, funded)
+	store := postgresStore{pool}
+	h := (api{publicV2API: true, writes: newGroupedIntake(store), reads: store}).routes()
+	send := func(tenant testTenant, key string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf("{%q:%q,%q:%q,%q:{%q:%q}}", "endpoint", tenant.endpoints[0], "event_type", "fixture.lock", "payload", "private", "synthetic")
+		return creditRequest(h, "POST", "/api/v2/events/", tenant.key, key, body)
+	}
+	release := lockCreditHoldCapacityForTest(t, ctx, pool)
+	rejection := send(exhausted, "same-retry")
+	if rejection.Code != 429 || rejection.Header().Get("Retry-After") != "1" || !strings.Contains(rejection.Body.String(), "CREDIT_HOLD_BUSY") {
+		t.Fatalf("unexpected busy response %d %s", rejection.Code, rejection.Body.String())
+	}
+	expectCreditCounts(t, ctx, pool, exhaustedWorkspace, 0, 0, 0)
+	var holds, events, receipts int
+	if e := pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM hookstride_data.credit_holds WHERE workspace_id=$1),(SELECT count(*) FROM hookstride_data.events WHERE project_id=$2),(SELECT count(*) FROM hookstride_data.acceptance_receipts WHERE project_id=$2)", exhaustedWorkspace, exhausted.project).Scan(&holds, &events, &receipts); e != nil || holds != 0 || events != 0 || receipts != 0 {
+		t.Fatalf("busy persisted hold/event/receipt %d/%d/%d error=%v", holds, events, receipts, e)
+	}
+	if credited := send(funded, "ordinary-funded"); credited.Code != 201 {
+		t.Fatalf("funded path touched capacity: %d %s", credited.Code, credited.Body.String())
+	}
+	expectCreditCounts(t, ctx, pool, fundedWorkspace, 1, 0, 1)
+	_, err := pool.Exec(ctx, "SELECT singleton FROM hookstride_data.credit_hold_runtime WHERE singleton FOR UPDATE NOWAIT")
+	var sqlErr interface{ SQLState() string }
+	if !errors.As(err, &sqlErr) || sqlErr.SQLState() != "55P03" {
+		t.Fatalf("funded request did not finish while hold capacity was still locked: %v", err)
+	}
+	release()
+	accepted := creditEvent(t, send(exhausted, "same-retry"), 202)
+	replay := creditEvent(t, send(exhausted, "same-retry"), 200)
+	if accepted.ID != replay.ID || accepted.Status != heldCreditStatus || replay.Status != heldCreditStatus ||
+		accepted.CreditHoldExpiresAt == nil || replay.CreditHoldExpiresAt == nil || !accepted.CreditHoldExpiresAt.Equal(*replay.CreditHoldExpiresAt) {
+		t.Fatal("held retry mutated receipt")
+	}
+	expectCreditCounts(t, ctx, pool, exhaustedWorkspace, 0, 1, 0)
+}
+
+func TestCreditHoldWriterLaneBoundAndRelease(t *testing.T) {
+	for _, v := range []struct{ writers, slots int32 }{{1, 0}, {4, 1}, {12, 2}, {48, 2}} {
+		var lane creditHoldWriterLane
+		var releases []func()
+		for range v.slots {
+			release := lane.try(v.writers)
+			if release == nil {
+				t.Fatalf("unexpected busy before using %d slots", v.slots)
+			}
+			releases = append(releases, release)
+		}
+		if lane.try(v.writers) != nil {
+			t.Fatalf("accepted extra hold with %d writers", v.writers)
+		}
+		for _, release := range releases {
+			release()
+		}
+		if v.slots > 0 {
+			release := lane.try(v.writers)
+			if release == nil {
+				t.Fatal("lane was not returned after transaction")
+			}
+			release()
+		}
+	}
+}
+
+func TestCreditHoldWriterLaneBusyLeavesFundedAndDedupUntouched(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	exhausted, funded := seedTenant(t, ctx, pool, 0), seedTenant(t, ctx, pool, 0)
+	exhaustedWorkspace := seedCreditHoldWorkspace(t, ctx, pool, 0, 10, exhausted)
+	fundedWorkspace := seedCreditHoldWorkspace(t, ctx, pool, 1, 10, funded)
+	store := postgresStore{pool}
+	h := (api{publicV2API: true, writes: newGroupedIntake(store), reads: store}).routes()
+	send := func(tenant testTenant, key string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf("{%q:%q,%q:%q,%q:{%q:%q}}", "endpoint", tenant.endpoints[0], "event_type", "fixture.lane", "payload", "data", "synthetic")
+		return creditRequest(h, "POST", "/api/v2/events/", tenant.key, key, body)
+	}
+	first := creditEvent(t, send(exhausted, "first"), 202)
+	var permits []func()
+	releaseAll := func() {
+		for _, release := range permits {
+			release()
+		}
+		permits = nil
+	}
+	t.Cleanup(releaseAll)
+	for {
+		release := store.tryCreditHoldLane()
+		if release == nil {
+			break
+		}
+		permits = append(permits, release)
+	}
+	if len(permits) == 0 {
+		t.Fatal("test fixture has no exhausted hold slot")
+	}
+	source := inboundSource{ID: exhausted.endpoints[1], Project: exhausted.project, Provider: "custom", Secret: "local-legacy-fixture-secret",
+		Routes: []inboundRoute{{Pattern: "*", Destination: exhausted.endpoints[0]}}}
+	raw := `{"id":"legacy-fixture","type":"fixture.lane","payload":{"data":"synthetic"}}`
+	stamp := strconv.FormatInt(time.Now().Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(source.Secret))
+	mac.Write([]byte(stamp + "." + raw))
+	req := httptest.NewRequest(http.MethodPost, "/ingest/v1/"+source.ID+"/", strings.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Webhook-Timestamp", stamp)
+	req.Header.Set("X-Webhook-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	legacy := httptest.NewRecorder()
+	(api{sources: map[string]inboundSource{source.ID: source}, inbound: newGroupedIntake(store)}).routes().ServeHTTP(legacy, req)
+	if legacy.Code != 429 || legacy.Header().Get("Retry-After") != "60" || !strings.Contains(legacy.Body.String(), "EVENT_QUOTA_EXCEEDED") {
+		t.Fatalf("source without hold authority lost the legacy quota response: %d %s", legacy.Code, legacy.Body.String())
+	}
+	var inboundReceipts int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.inbound_receipts WHERE project_id=$1", exhausted.project).Scan(&inboundReceipts); err != nil || inboundReceipts != 0 {
+		t.Fatalf("legacy quota rejection persisted receipt count=%d error=%v", inboundReceipts, err)
+	}
+	before := send(exhausted, "busy")
+	if before.Code != 429 || !strings.Contains(before.Body.String(), "CREDIT_HOLD_BUSY") || before.Header().Get("Retry-After") != "1" {
+		t.Fatalf("saturated hold lane returned %d %s", before.Code, before.Body.String())
+	}
+	var exists bool
+	if e := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM hookstride_data.acceptance_receipts WHERE project_id=$1 AND idempotency_key='busy')", exhausted.project).Scan(&exists); e != nil || exists {
+		t.Fatalf("busy hold stored receipt %t %v", exists, e)
+	}
+	if again := creditEvent(t, send(exhausted, "first"), 200); again.ID != first.ID {
+		t.Fatal("lane hid existing accepted receipt")
+	}
+	if accepted := send(funded, "funded"); accepted.Code != 201 {
+		t.Fatalf("funded submit hit hold lane: %d", accepted.Code)
+	}
+	expectCreditCounts(t, ctx, pool, fundedWorkspace, 1, 0, 1)
+	expectCreditCounts(t, ctx, pool, exhaustedWorkspace, 0, 1, 0)
+	releaseAll()
+	creditEvent(t, send(exhausted, "busy"), 202)
+	expectCreditCounts(t, ctx, pool, exhaustedWorkspace, 0, 2, 0)
+}
+
+func TestCreditHoldSingletonBudgetDoesNotChangeCallingLockTimeout(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	tenant := seedTenant(t, ctx, pool, 0)
+	seedCreditHoldWorkspace(t, ctx, pool, 0, 5, tenant)
+	for _, want := range []string{"0", "2ms", "1s"} {
+		t.Run(want, func(t *testing.T) {
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if _, err = tx.Exec(ctx, "SELECT set_config('lock_timeout',$1,true)", want); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = reserveCreditHold(ctx, tx, tenant.project, 1, 1, nil, 0, ""); err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			if err = tx.QueryRow(ctx, "SHOW lock_timeout").Scan(&got); err != nil || got != want {
+				t.Fatalf("hold changed caller timeout from %s to %s error=%v", want, got, err)
+			}
+		})
+	}
 }
 
 func TestCreditHoldSignedInboundFanoutUnitsAndSnapshot(t *testing.T) {
@@ -330,6 +522,17 @@ func TestCreditHoldSignedInboundFanoutUnitsAndSnapshot(t *testing.T) {
 	if bad := send("incorrect"); bad.Code != 401 {
 		t.Fatalf("invalid signature %d %s", bad.Code, bad.Body.String())
 	}
+	release := lockCreditHoldCapacityForTest(t, ctx, pool)
+	busy := send(source.Secret)
+	if busy.Code != 429 || busy.Header().Get("Retry-After") != "1" || !strings.Contains(busy.Body.String(), "CREDIT_HOLD_BUSY") {
+		t.Fatalf("signed request had an ambiguous busy acknowledgment: %d %s", busy.Code, busy.Body.String())
+	}
+	var busyReceipts int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.inbound_receipts WHERE project_id=$1", tenant.project).Scan(&busyReceipts); err != nil || busyReceipts != 0 {
+		t.Fatalf("busy signed request recorded %d receipts, error=%v", busyReceipts, err)
+	}
+	expectCreditCounts(t, ctx, pool, workspace, 0, 0, 0)
+	release()
 	good := send(source.Secret)
 	if good.Code != 202 {
 		t.Fatalf("signed acceptance %d %s", good.Code, good.Body.String())

@@ -78,7 +78,13 @@ func (s postgresStore) acceptTransaction(ctx context.Context, key [32]byte, inpu
 	if err != nil {
 		return nil, false, err
 	}
-	defer tx.Rollback(ctx)
+	var releaseHold func()
+	defer func() {
+		_ = tx.Rollback(ctx)
+		if releaseHold != nil {
+			releaseHold()
+		}
+	}()
 	if err := verifyBoundMTLSMutation(ctx, tx, key); err != nil {
 		return nil, false, err
 	}
@@ -195,6 +201,11 @@ func (s postgresStore) acceptTransaction(ctx context.Context, key [32]byte, inpu
 	}
 	if !errors.Is(err, errQuota) || !input.AllowCreditHold || input.ReplayedFrom != "" || input.DestinationTest || input.DashboardReplay != nil {
 		return nil, false, err
+	}
+	// Do not queue a hold while retaining a shared writer connection.
+	releaseHold = s.tryCreditHoldLane()
+	if releaseHold == nil {
+		return nil, false, errCreditHoldBusy
 	}
 	accepted, err = holdOutbound(ctx, tx, project, items, input)
 	if err != nil {

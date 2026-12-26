@@ -312,3 +312,16 @@ func newRuntimeAdmission(ingress postgresStore, bounded bool) *projectAdmission 
 	}
 	return gate
 }
+
+
+// newDefaultRuntimeAdmission protects shared API capacity without a customer
+// feature flag or a fixed per-project request rate. Each mutation still resolves
+// and verifies its canonical project and scope; all queued work is bounded.
+func newDefaultRuntimeAdmission(ingress postgresStore) *projectAdmission {
+	// Bounded request slots allow eligible same-route writes to batch while
+	// the writer pool remains at its separately configured connection budget.
+	gate := newProjectAdmission(12, 64, ingress.resolveAdmissionProject)
+	gate.enableBoundedAuthWait(250*time.Millisecond, 8, 4)
+	gate.enableBoundedLocalWait()
+	return gate
+}

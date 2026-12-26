@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -107,7 +108,7 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
 		t.Cleanup(tr.CloseIdleConnections)
 		return &http.Client{Transport: tr, Timeout: 3 * time.Second}
 	}
-	send := func(client *http.Client, path, rawToken, endpoint, idem string, status int) {
+	send := func(client *http.Client, path, rawToken, endpoint, idem string, status int, allowHold ...bool) ([]byte, string) {
 		t.Helper()
 		body := fmt.Sprintf("{\"endpoint\":%q,\"event_type\":\"mtls.fixture\",\"payload\":{}}", endpoint)
 		req, err := http.NewRequest(http.MethodPost, server.URL+path, strings.NewReader(body))
@@ -118,22 +119,29 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+rawToken)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", idem)
+		if len(allowHold) > 0 && allowHold[0] {
+			req.Header.Set("X-Hookstride-Accept-Held-Events", "1")
+		}
 		resp, err := client.Do(req)
 		if status == 0 {
 			if err == nil {
 				resp.Body.Close()
 				t.Fatal("missing client certificate accepted")
 			}
-			return
+			return nil, ""
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
+		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
 		if resp.StatusCode != status {
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			t.Fatalf("got %d want %d: %s", resp.StatusCode, status, b)
 		}
+		return b, resp.Header.Get("Retry-After")
 	}
 	valid := newClient(clientPair)
 	const path = "/api/v2/events/"
@@ -144,6 +152,64 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
 	send(valid, "/api/v2/events/export/", token, tenant.endpoints[0], "read", 404)
 	send(valid, path, token, tenant.endpoints[0], "allowed", 201)
 	send(valid, path, token, tenant.endpoints[0], "allowed", 200)
+	// Commission a synthetic exhausted grant for the same scope after the
+	// ordinary funded path. Test the real bound TLS listener, not just a
+	// pre-populated trusted context, while its writer's lane is occupied.
+	mustExec("UPDATE hookstride_data.workspace_intake_grants SET allocated=1,allocation_id=gen_random_uuid(),allocation_epoch=1 WHERE workspace_id=$1", workspace)
+	mustExec("INSERT INTO hookstride_data.workspace_intake_grant_projects(allocation_id,project_id) SELECT allocation_id,$2 FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$1", workspace, tenant.project)
+	mustExec("UPDATE hookstride_data.credit_hold_runtime SET admission_contract_version=1,worker_until=clock_timestamp()+interval '2 minutes' WHERE singleton")
+	t.Cleanup(func() {
+		mustExec("UPDATE hookstride_data.credit_hold_runtime SET admission_contract_version=0,worker_until=NULL WHERE singleton")
+		// Advance the disposable fixture past its deadline and use the
+		// real expiry transition; the guard correctly forbids raw deletion
+		// of active acknowledged holds.
+		mustExec("UPDATE hookstride_data.credit_holds SET created_at=clock_timestamp()-interval '2 hours',expires_at=clock_timestamp()-interval '1 second' WHERE project_id=$1 AND state='held'", tenant.project)
+		mustExec("SELECT hookstride_data.expire_credit_hold(id) FROM hookstride_data.credit_holds WHERE project_id=$1 AND state='held'", tenant.project)
+		mustExec("DELETE FROM hookstride_data.acceptance_receipts WHERE project_id=$1 AND idempotency_key='mtls-busy'", tenant.project)
+		mustExec("DELETE FROM hookstride_data.events WHERE project_id=$1 AND status='expired_for_credits'", tenant.project)
+		mustExec("DELETE FROM hookstride_data.credit_holds WHERE project_id=$1 AND state='expired'", tenant.project)
+		mustExec("DELETE FROM hookstride_data.credit_hold_expiry_notices WHERE workspace_id=$1", workspace)
+	})
+	var permits []func()
+	releaseLane := func() {
+		for _, release := range permits {
+			release()
+		}
+		permits = nil
+	}
+	t.Cleanup(releaseLane)
+	for {
+		release := store.tryCreditHoldLane()
+		if release == nil {
+			break
+		}
+		permits = append(permits, release)
+	}
+	if len(permits) == 0 {
+		t.Fatal("test writer has no hold slots")
+	}
+	prior, priorDelay := send(valid, path, token, tenant.endpoints[0], "mtls-busy", 429)
+	if priorDelay != "60" || !strings.Contains(string(prior), "EVENT_QUOTA_EXCEEDED") {
+		t.Fatalf("old mTLS client lost its quota response: %s", prior)
+	}
+	busy, retry := send(valid, path, token, tenant.endpoints[0], "mtls-busy", 429, true)
+	if retry != "1" || !strings.Contains(string(busy), "CREDIT_HOLD_BUSY") {
+		t.Fatalf("busy mTLS submission acknowledged ambiguously: %s", busy)
+	}
+	var stored bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM hookstride_data.acceptance_receipts WHERE project_id=$1 AND idempotency_key='mtls-busy')", tenant.project).Scan(&stored); err != nil || stored {
+		t.Fatalf("busy mTLS submission left durable receipt: %t %v", stored, err)
+	}
+	releaseLane()
+	accepted, _ := send(valid, path, token, tenant.endpoints[0], "mtls-busy", 202, true)
+	repeated, _ := send(valid, path, token, tenant.endpoints[0], "mtls-busy", 200, true)
+	var first, dup event
+	if json.Unmarshal(accepted, &first) != nil || json.Unmarshal(repeated, &dup) != nil || !uuidPattern.MatchString(first.ID) ||
+		first.ID != dup.ID || first.Status != heldCreditStatus || dup.Status != heldCreditStatus ||
+		first.CreditHoldExpiresAt == nil || dup.CreditHoldExpiresAt == nil || !first.CreditHoldExpiresAt.Equal(*dup.CreditHoldExpiresAt) {
+		t.Fatal("bound TLS retry changed accepted hold receipt")
+	}
+
 	// Same TLS client with existing reusable connection must revalidate each request.
 	mustExec("UPDATE hookstride_data.inbound_mtls_keys SET revoked_at=now() WHERE external_digest=$1", external[:])
 	send(valid, path, token, tenant.endpoints[0], "revoked", 401)
@@ -151,7 +217,7 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT
         (SELECT count(*) FROM hookstride_data.events WHERE project_id IN($1::uuid,$2::uuid)),
         (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project IN($1::uuid,$2::uuid)),
-        (SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$3::uuid)`, tenant.project, foreign.project, workspace).Scan(&events, &outbox, &used); err != nil || events != 1 || outbox != 1 || used != 1 {
+        (SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$3::uuid)`, tenant.project, foreign.project, workspace).Scan(&events, &outbox, &used); err != nil || events != 2 || outbox != 1 || used != 1 {
 		t.Fatalf("denies or duplicate mutated durable accounting: %d/%d/%d %v", events, outbox, used, err)
 	}
 }
