@@ -126,6 +126,14 @@ class FleetAggregateTests(TestCase):
         }
         self.assertEqual(validate_go(record, target, 1)["history"]["accepted"], 1)
         with self.assertRaises(HistoryUnavailable):
+            validate_go({**record, "unexpected": "invalid receipt"}, target, 1)
+        malformed = {**record, "queue": {**record["queue"], "due": 0,
+                                         "oldest_due_seconds": "invalid"}}
+        with self.assertRaises(HistoryUnavailable):
+            validate_go(malformed, target, 1)
+        malformed["queue"]["oldest_due_seconds"] = None
+        self.assertEqual(validate_go(malformed, target, 1)["queue"]["due"], 0)
+        with self.assertRaises(HistoryUnavailable):
             validate_go(record, uuid4(), 1)
         record["history"]["accepted"] = 2
         with self.assertRaises(HistoryUnavailable):
@@ -248,6 +256,12 @@ class FleetFunctionTests(TransactionTestCase):
             )
             self.addCleanup(self.cleanup_negative_role)
             cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO hookstride_ops_fleet_negative")
+            cursor.execute(
+                "SELECT has_function_privilege(%s,%s,'EXECUTE')",
+                ["hookstride_ops_fleet_negative",
+                 "hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])"],
+            )
+            self.assertFalse(cursor.fetchone()[0])
             cursor.execute("SET SESSION AUTHORIZATION hookstride_ops_fleet_negative")
             try:
                 with self.assertRaises(DatabaseError):

@@ -96,7 +96,8 @@ def _queue(value, bound):
     if (
         counts["expired"] > counts["delivering"]
         or sum(counts[k] for k in ("due", "scheduled", "delivering")) > _LIMIT
-        or (age is None) != (counts["due"] == 0)
+        or (value["oldest_due_seconds"] is None) != (counts["due"] == 0)
+        or (counts["due"] > 0 and age is None)
     ):
         raise HistoryUnavailable
     return {**counts, "oldest_due_seconds": age}, None
@@ -105,7 +106,13 @@ def _queue(value, bound):
 def validate_go(row, target, days):
     try:
         if (
-            type(row["contractVersion"]) is not int
+            not isinstance(row, dict)
+            or set(row) != {
+                "contractVersion", "target", "days", "coverage", "asOf", "start",
+                "projects", "activeProductionOutsideCoverage", "history",
+                "historyLowerBound", "queue", "queueLowerBound",
+            }
+            or type(row["contractVersion"]) is not int
             or row["contractVersion"] != 2
             or row["target"] != str(target)
             or type(row["days"]) is not int
