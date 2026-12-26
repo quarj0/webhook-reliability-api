@@ -488,3 +488,12 @@
   outline: 2px solid var(--support-focus);
   outline-offset: -1px;
 }
+@media (max-width: 520px) {
+  /* 24px text line + two 10px pads + 2px border: no empty-field scroll. */
+  .hs-support[data-scope] .hs-support-composer textarea {
+    height: 46px;
+    min-height: 46px;
+    overflow-y: auto;
+  }
+  .hs-support[data-scope] .hs-support-composer button { height: 46px; }
+}
