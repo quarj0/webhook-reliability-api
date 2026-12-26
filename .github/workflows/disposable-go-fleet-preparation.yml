@@ -81,6 +81,22 @@ on:
       - tests/test_polling_*.py
       - deploy/go-staging/render-polling-*.sh
       - dataplane/**
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - .github/workflows/disposable-go-fleet-preparation.yml
+      - apps/destinations/security_posture.py
+      - apps/events/go_history.py
+      - apps/webhooks/security.py
+      - apps/webhooks/delivery_network.py
+      - apps/webhooks/log_redaction.py
+      - tests/test_delivery_security_posture.py
+      - tests/test_delivery_network.py
+      - tests/test_egress_security.py
+      - tests/test_history_credential_redaction.py
+      - tests/test_django_recovery_observations.py
+      - tests/test_polling_commissioned_lifecycle.py
+      - dataplane/**
 permissions:
   contents: read
 concurrency:
