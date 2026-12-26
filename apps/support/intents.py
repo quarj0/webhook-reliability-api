@@ -269,7 +269,7 @@ def direct_support_answer(question):
             answers.append(
                 "**Send an event:** Use the issuing project's API key with the "
                 "`events:write` scope from your backend against `POST /api/v2/events/`. "
-                "Supply it as the Bearer credential over HTTPS. A Control API token "
+                "Use bearer-token authentication over HTTPS. A Control API token "
                 "is for management operations, not event delivery; a destination's "
                 "signing secret is for receipt verification, not event submission. "
                 "Reuse the same idempotency key for a retry. "
