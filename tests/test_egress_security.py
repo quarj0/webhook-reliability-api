@@ -126,6 +126,9 @@ class SquidDestinationChecks(SimpleTestCase):
             "https://[fe80::1%25eth0]/", "https://database/", "https://sub.home.arpa/",
             "https://LOCALHOST./", "https://metadata.internal/", "https://127.1/",
             "https://0x7f.0.0.1/", "https://@example.com/", "https://example.com:0/",
+            "https://" + "0" * 63 + ".1/",
+            "https://0x" + "0" * 61 + ".1/",
+            "https://0X7F.0.0.1/",
         ):
             with self.subTest(url=url), self.assertRaises(ValidationError):
                 validate_public_webhook_url(url, resolve_dns=False)
