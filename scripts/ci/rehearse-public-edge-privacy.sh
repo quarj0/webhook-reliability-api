@@ -26,7 +26,7 @@ trap cleanup EXIT
 # Representative maintained Traefik patch release, not an assertion about the
 # production host's installed version. Record the actual resolved image digest.
 docker pull traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
-docker pull python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f2f55e7491539145e2978f7f97ce9144
+docker pull python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f6b2f55e7491539145e2978f7f97ce9144
 docker image inspect --format '{{json .RepoDigests}}' traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
 docker network create --internal "$network" >/dev/null
 python3 - "$work/route.json" <<'PY'
@@ -86,7 +86,7 @@ PY
 chmod 0444 "$work/backend.py" "$work/route.json"
 backend="$(docker run -d --network "$network" --network-alias fixture-backend \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  -v "$work/backend.py:/fixture.py:ro" python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f2f55e7491539145e2978f7f97ce9144 python -B /fixture.py)"
+  -v "$work/backend.py:/fixture.py:ro" python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f6b2f55e7491539145e2978f7f97ce9144 python -B /fixture.py)"
 proxy="$(docker run -d --network "$network" --network-alias fixture-proxy \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -v "$work/route.json:/route.json:ro" traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a \
