@@ -86,7 +86,11 @@ from .policy import (
     normalize,
 )
 from .public_guidance import resolve_public_guide, resolve_status_guidance
-from .release_pricing import pricing_request_summary, release_price_answer
+from .release_pricing import (
+    is_credit_terms_balance_query,
+    pricing_request_summary,
+    release_price_answer,
+)
 from .tasks import enqueue_notifications, new_notification, reply_notification_body
 
 logger = logging.getLogger(__name__)
@@ -701,14 +705,24 @@ class SupportChatView(APIView):
             if direct:
                 followup = None
         from apps.support.billing_context import is_current_billing_query, verified_read_reply
+        rollover_balance = is_credit_terms_balance_query(question, price_answer)
         billing_read = (
             verified_read_reply(diagnostic_intent_text(question), project, request.user)
             if (
-                not blocked and not summary_mode and not followup and not price_answer
+                not blocked and not summary_mode and not followup
+                and (not price_answer or rollover_balance)
                 and not direct and request.user.is_authenticated
                 and (not policy_answer or is_current_billing_query(question))
             ) else None
         )
+        if rollover_balance:
+            if billing_read:
+                billing_read = (billing_read[0] + "\n\n" + price_answer, billing_read[1])
+            else:
+                price_answer = (
+                    "I cannot verify your current workspace balance from this chat context. "
+                    "Sign in and select an authorized project to check it.\n\n" + price_answer
+                )
         intent = billing_read or (
             verified_identifier_reply(
                 question, earlier_user, project, request.user, earlier_answer, conv
@@ -745,7 +759,7 @@ class SupportChatView(APIView):
             direct[1] if direct else
             ([{"title": "Pricing", "url": "/pricing", "excerpt": ""}]
              + ([{"title": "Billing and Refund Policy", "url": "/billing-policy", "excerpt": ""}]
-                if held_policy else []))
+                if held_policy or '[Billing and Refund Policy]' in price_answer else []))
             if price_answer else
             [{"title": "Billing and Refund Policy",
               "url": "/billing-policy", "excerpt": ""}]
