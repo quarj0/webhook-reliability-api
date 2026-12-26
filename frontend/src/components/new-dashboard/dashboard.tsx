@@ -595,6 +595,8 @@ function EnvironmentDashboard({
     sourcePage,
     setSourcePage,
     SOURCES_PER_PAGE,
+    sourcePagination: liveResources.sourcePagination,
+    sourceLoading: live && !liveResources.sourcesConfirmed,
     transformInputJson,
     transformEnvelopeMode,
     transformTopicRename,

@@ -14,6 +14,7 @@ export function useDashboardDerived({
   logQuery, logSearchScope, currentPlanId, endpoints, isSandboxEnv, hasProjects,
   accountDeletedScreen, setEvents, sources, sourceQuery, sourceProviderFilter,
   sourceStatusFilter, sourceSortBy, sourcePage, setSourcePage, SOURCES_PER_PAGE,
+  sourcePagination, sourceLoading,
   transformInputJson, transformEnvelopeMode, transformTopicRename,
 }) {
   const [now, setNow] = useState(0);
@@ -165,6 +166,7 @@ export function useDashboardDerived({
 
   // Filtered, Sorted & Paginated Inbound Sources
   const filteredSources = useMemo(() => {
+    if(live&&sourcePagination)return sources;
     const q = sourceQuery.trim().toLowerCase();
     return sources
       .filter((src) => {
@@ -194,29 +196,34 @@ export function useDashboardDerived({
     sourceQuery,
     sourceProviderFilter,
     sourceStatusFilter,
-    sourceSortBy,
+    sourceSortBy, live, sourcePagination,
   ]);
 
   const totalSourcePages = Math.max(
     1,
-    Math.ceil(filteredSources.length / SOURCES_PER_PAGE),
+    Math.ceil((live&&sourcePagination?sourcePagination.count:filteredSources.length) / SOURCES_PER_PAGE),
   );
   useEffect(() => {
-    setSourcePage((prev) => Math.min(prev, totalSourcePages));
-  }, [setSourcePage, totalSourcePages]);
+    if(!sourceLoading)setSourcePage((prev) => Math.min(prev, totalSourcePages));
+  }, [setSourcePage, totalSourcePages, sourceLoading]);
   const paginatedSources = useMemo(() => {
+    if(live&&sourcePagination)return filteredSources;
     const safePage = Math.min(sourcePage, totalSourcePages);
     const start = (safePage - 1) * SOURCES_PER_PAGE;
     return filteredSources.slice(start, start + SOURCES_PER_PAGE);
-  }, [filteredSources, sourcePage, totalSourcePages, SOURCES_PER_PAGE]);
+  }, [filteredSources, sourcePage, totalSourcePages, SOURCES_PER_PAGE, live, sourcePagination]);
 
   const sourceProviderCounts = useMemo(() => {
+    if(live&&sourcePagination&&Object.keys(sourcePagination.providerCounts??{}).length){
+      const entries=Object.entries(sourcePagination.providerCounts);
+      return {All:entries.reduce((sum,[,count])=>sum+count,0),...sourcePagination.providerCounts};
+    }
     const counts = { All: sources.length };
     sources.forEach((s) => {
       counts[s.provider] = (counts[s.provider] || 0) + 1;
     });
     return counts;
-  }, [sources]);
+  }, [sources, live, sourcePagination]);
 
   // Computed Transformation Preview
   const transformedOutputPreview = useMemo(() => {

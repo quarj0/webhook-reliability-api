@@ -625,9 +625,17 @@ const primaryResource = Object.freeze({
 });
 const softExpiryMs = 30_000;
 
-async function readProjectPart(section, project, signal) {
+async function readProjectPart(section, project, signal, sourceSelection) {
+  const provider = sourceSelection?.provider === "All" ? "" :
+    [...Object.entries(providerNames), ...MANAGED_SOURCE_OPTIONS].find(([,label])=>label===sourceSelection?.provider)?.[0] ?? "";
   const get = (page) => liveRequest(root + "?" + new URLSearchParams({
     section: section === "usage" ? "billing" : section, project, ...(page ? { page: String(page) } : {}),
+    ...(section==="sources"&&sourceSelection?{
+      sourcePage:String(sourceSelection.page),sourceLimit:String(sourceSelection.limit),
+      sourceQuery:sourceSelection.q.trim().slice(0,300),sourceProvider:provider,
+      sourceStatus:sourceSelection.status==="All"?"":sourceSelection.status.toLowerCase(),
+      sourceSort:sourceSelection.sort,
+    }:{}),
   }), { signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) });
   const first = await get();
   if (section === "overview" && (!first || typeof first.usage !== "object" || first.usage === null))
@@ -702,9 +710,15 @@ function projectResourceDisplay(projectId, entries) {
       ? route.conditions.rules
       : [],
   }));
+  const pagination=ingress?.sourcePagination;
+  const sourcePagination=pagination&&Number.isSafeInteger(pagination.count)&&pagination.count>=0&&
+    Number.isSafeInteger(pagination.page)&&pagination.page>0&&Number.isSafeInteger(pagination.limit)&&pagination.limit>0
+    ? {...pagination,providerCounts:Object.fromEntries(Object.entries(pagination.providerCounts??{}).map(([slug,count])=>
+        [providerNames[slug]??MANAGED_SOURCE_OPTIONS.find(([key])=>key===slug)?.[1]??slug,count]))}:null;
   return {
     projectId,
     sources,
+    sourcePagination,
     destinations: rows,
     connections,
     events: (Array.isArray(logs?.results) ? logs.results : []).map((ev) =>
@@ -725,7 +739,8 @@ function projectResourceDisplay(projectId, entries) {
 // Only the mounted, authenticated scope can use these short-lived in-memory
 // reads. A project/account/workspace/role change aborts and discards the data;
 // nothing writes session/local storage or permits an operation at the backend.
-export function useLiveResources(enabled, projectId, nav, identity, durableIdentity) {
+export function useLiveResources(enabled, projectId, nav, identity, durableIdentity, sourceSelection) {
+  const sourceSelectionKey=JSON.stringify(sourceSelection??null);
   const scope = enabled && projectId && identity ? identity + ":" + projectId : "";
   const needed = resourceSets[nav] ?? quotaOnly;
   const primary = primaryResource[nav];
@@ -736,7 +751,7 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
 
   useEffect(() => {
     if (!scope) return;
-    const context = { scope, parts: {}, inflight: new Map(), version: 0, denied: false };
+    const context = { scope, parts: {}, inflight: new Map(), version: 0, denied: false, sourceSelectionKey: null };
     runtime.current = context;
     const clear = () => {
       context.inflight.forEach(request => request.abort());
@@ -761,7 +776,19 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
     const context = runtime.current;
     if (!context || context.scope !== scope || context.denied) return;
     const forced = context.version !== version;
+    const sourceChanged=context.sourceSelectionKey!==sourceSelectionKey;
     context.version = version;
+    if(sourceChanged){
+      context.inflight.get("sources")?.abort();
+      context.inflight.delete("sources");
+      const cached=context.parts.sources;
+      if(cached?.data&&!cached.data.sourcePagination){
+        // Older bounded inventory responses still use the existing local filters.
+        context.parts.sources={...cached,sourceSelectionKey};
+      }else delete context.parts.sources;
+      context.sourceSelectionKey=sourceSelectionKey;
+      setSnapshot({scope,entries:{...context.parts}});
+    }
     for (const [section, request] of context.inflight) {
       if (!needed.includes(section) || forced) {
         request.abort();
@@ -784,11 +811,12 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
       context.inflight.set(section, request);
       const ownsRequest = () => runtime.current === context && !context.denied &&
         context.inflight.get(section) === request && !request.signal.aborted;
-      void readProjectPart(section, projectId, request.signal).then(data => {
+      void readProjectPart(section, projectId, request.signal, sourceSelection).then(data => {
         if (!ownsRequest()) return;
         // A newer SSE catch-up can finish before the initial request.
         if (section === "logs" && context.parts.logs !== cached && context.parts.logs?.fromStream) return;
-        context.parts[section] = { data, fetchedAt: Date.now(), failed: false };
+        context.parts[section] = { data, fetchedAt: Date.now(), failed: false,
+          ...(section==="sources"?{sourceSelectionKey}:{}) };
         publish();
       }).catch(error => {
         if (!ownsRequest()) return;
@@ -803,13 +831,14 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
         }
         const unavailable = [403, 404, 410].includes(error?.status);
         context.parts[section] = { data: unavailable ? null : context.parts[section]?.data ?? null,
-          fetchedAt: Date.now(), failed: true, denied: unavailable };
+          fetchedAt: Date.now(), failed: true, denied: unavailable,
+          ...(section==="sources"?{sourceSelectionKey}:{}) };
         publish();
       }).finally(() => {
         if (context.inflight.get(section) === request) context.inflight.delete(section);
       });
     }
-  }, [scope, projectId, needed, version]);
+  }, [scope, projectId, needed, version, sourceSelectionKey, sourceSelection]);
 
   const discardHistory = useCallback(() => {
     const context = runtime.current;
@@ -836,7 +865,13 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
     setSnapshot({ scope, entries: {...context.parts} });
   }, [scope, projectId, discardHistory]);
 
-  const entries = snapshot?.scope === scope ? snapshot.entries : null;
+  const entries = useMemo(()=>{
+    if(snapshot?.scope!==scope)return null;
+    if(snapshot.entries.sources&&snapshot.entries.sources.sourceSelectionKey!==sourceSelectionKey){
+      const rest={...snapshot.entries};delete rest.sources;return rest;
+    }
+    return snapshot.entries;
+  },[snapshot,scope,sourceSelectionKey]);
   const data = useMemo(() => entries ? projectResourceDisplay(projectId, entries) : noResources, [projectId, entries]);
   const phase = (part) => !entries?.[part] ? "loading"
     : entries[part].data ? "ready" : "unavailable";

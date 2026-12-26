@@ -13,10 +13,10 @@ const field="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 tex
 const primary="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white hover:bg-indigo-500 disabled:opacity-50";
 const secondary="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 disabled:opacity-50";
 
-type Source={id:string;name:string;provider:string;routing:string;is_active:boolean;advanced_conditions:boolean;runtime:"django"|"go"};
+type Source={id:string;name:string;provider:string;routing:string;is_active:boolean;advanced_conditions:boolean;runtime:"django"|"go";has_source_default?:boolean};
 type Destination={id:string;name:string;is_active:boolean};
 type Route={id:string;source:string;endpoint:string;event_pattern:string;conditions:Record<string,unknown>;is_active:boolean;source_revision:string;legacy_selector:boolean;is_source_default?:boolean};
-type Inventory={sources:Source[];routes:Route[];destinations:Destination[];defaultForwarding?:boolean;page:number;hasNext:boolean;hasPrevious:boolean;capabilities:{create:boolean;edit:boolean;remove:boolean;preview:boolean}};
+type Inventory={sources:Source[];routes:Route[];destinations:Destination[];defaultForwarding?:boolean;page:number;hasNext:boolean;hasPrevious:boolean;sourcePage?:number;routePage?:number;sourceHasNext?:boolean;sourceHasPrevious?:boolean;routeHasNext?:boolean;routeHasPrevious?:boolean;capabilities:{create:boolean;edit:boolean;remove:boolean;preview:boolean}};
 type Form={id?:string;revision?:string;source:string;endpoint:string;pattern:string;conditionsText:string;active:boolean;sourceDefault?:boolean};
 type Publication={source:string;revision:string;state:string;acknowledged:boolean};
 
@@ -29,35 +29,36 @@ async function request<T>(url:string, options:RequestInit={}):Promise<T>{
 }
 const post=<T,>(project:string,data:Record<string,unknown>)=>request<T>(path,{method:"POST",body:JSON.stringify({project_id:project,...data})});
 function fetchContract(url:string,options?:RequestInit){return request(url,options);}
-async function readInventory(projectId:string,target:number,signal?:AbortSignal){
-  const data=await request<Inventory>(path+"?"+new URLSearchParams({project:projectId,page:String(target)}),{signal});
+async function readInventory(projectId:string,target:number,sourcePage:number,routePage:number,signal?:AbortSignal){
+  const data=await request<Inventory>(path+"?"+new URLSearchParams({project:projectId,page:String(target),sourcePage:String(sourcePage),routePage:String(routePage)}),{signal});
   if(!Array.isArray(data.routes)||!Array.isArray(data.sources)||!Array.isArray(data.destinations))throw new Error("Routing inventory unavailable.");
   return data;
 }
 
 export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="",onChanged}:{projectId:string;showPreview?:boolean;resourceRevision?:string;onChanged?:()=>void}){
   const [inventory,setInventory]=useState<Inventory|null>(null);
-  const [page,setPage]=useState(1),[busy,setBusy]=useState(false),[stale,setStale]=useState(false);
+  const [page,setPage]=useState(1),[sourcePage,setSourcePage]=useState(1),[routePage,setRoutePage]=useState(1);
+  const [busy,setBusy]=useState(false),[stale,setStale]=useState(false);
   const [error,setError]=useState(""),[notice,setNotice]=useState("");
   const [form,setForm]=useState<Form|null>(null),[remove,setRemove]=useState<Route|null>(null);
   const [pending,setPending]=useState<Publication|null>(null);
   const [contract,setContract]=useState<Destination|null>(null);
-  const load=useCallback(async(target=1,signal?:AbortSignal)=>{
-    const data=await readInventory(projectId,target,signal);
+  const load=useCallback(async(target=1,sourceTarget=1,routeTarget=1,signal?:AbortSignal)=>{
+    const data=await readInventory(projectId,target,sourceTarget,routeTarget,signal);
     if(signal?.aborted)return;
-    setInventory(data);setPage(target);setStale(false);
+    setInventory(data);setPage(target);setSourcePage(sourceTarget);setRoutePage(routeTarget);setStale(false);
   },[projectId]);
   useEffect(()=>{
     const controller=new AbortController();
-    readInventory(projectId,1,controller.signal).then(data=>{
-      if(!controller.signal.aborted){setInventory(data);setPage(1);setStale(false);}
+    readInventory(projectId,1,1,1,controller.signal).then(data=>{
+      if(!controller.signal.aborted){setInventory(data);setPage(1);setSourcePage(1);setRoutePage(1);setStale(false);}
     }).catch(e=>{if(!controller.signal.aborted){setError(e.message);setStale(true);}});
     return ()=>controller.abort();
   },[projectId,resourceRevision]);
-  async function changePage(next:number){
+  async function changePage(next:number,kind:"destination"|"source"|"route"="destination"){
     if(busy||next<1)return;
     setBusy(true);setError("");
-    try{await load(next);}catch(e){setError(e instanceof Error?e.message:"Destination inventory unavailable.");}
+    try{await load(kind==="destination"?next:page,kind==="source"?next:sourcePage,kind==="route"?next:routePage);}catch(e){setError(e instanceof Error?e.message:"Destination inventory unavailable.");}
     finally{setBusy(false);}
   }
   const sources=inventory?.sources.filter(source=>source.routing==="rules")??[];
@@ -65,7 +66,8 @@ export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="
   const endpoints=inventory?.destinations??[];
   const activeEndpoints=endpoints.filter(destination=>destination.is_active);
   const routes=inventory?.routes??[];
-  const hasDefault=(id:string)=>routes.some(route=>route.source===id&&route.is_source_default===true);
+  const hasDefault=(id:string)=>sources.some(source=>source.id===id&&source.has_source_default===true)||
+    routes.some(route=>route.source===id&&route.is_source_default===true);
   const selectableSources=sources.filter(source=>source.is_active||
     (inventory?.defaultForwarding===true&&!hasDefault(source.id)));
   const sourceName=(id:string)=>sources.find(item=>item.id===id)?.name??id;
@@ -111,7 +113,7 @@ export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="
       setPending(pub.acknowledged?null:pub);
       setNotice(pub.acknowledged?"Routing configuration saved and acknowledged.":"Saved. Waiting for the delivery runtime to acknowledge this exact revision.");
       setForm(null);setRemove(null);
-      try{await load(page);onChanged?.();}catch{setStale(true);setError("Configuration saved, but inventory refresh failed. Refresh before making another change.");}
+      try{await load(page,sourcePage,routePage);onChanged?.();}catch{setStale(true);setError("Configuration saved, but inventory refresh failed. Refresh before making another change.");}
     }catch(e){setError(e instanceof Error?e.message:"Routing operation failed.");}
     finally{setBusy(false);}
   }
@@ -145,7 +147,10 @@ export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="
         <td className="p-3">{route.is_active?"Enabled":"Paused"}</td><td className="p-3"><div className="flex gap-2">
         <button aria-label={"Edit connection "+route.event_pattern} title="Edit connection" className={secondary} disabled={busy||stale||!inventory.capabilities.edit||route.legacy_selector} onClick={()=>open(route)}><Pencil className="w-3.5 h-3.5"/></button>
         <button aria-label={"Delete connection "+route.event_pattern} title="Delete connection" className={secondary} disabled={busy||stale||!inventory.capabilities.remove} onClick={()=>{setError("");setRemove(route);}}><Trash2 className="w-3.5 h-3.5"/></button></div></td></tr>)}</tbody></table>{!routes.length&&<p className="p-5 text-center text-xs text-zinc-500">No connections configured.</p>}</div>}
-      <div className="p-3 flex flex-wrap items-center gap-2 text-xs text-zinc-400"><button className={secondary} disabled={busy||!inventory?.hasPrevious} onClick={()=>changePage(page-1)}>Prev</button>Destination page {page}<button className={secondary} disabled={busy||!inventory?.hasNext} onClick={()=>changePage(page+1)}>Next</button><span>Names outside this destination page are shown as IDs.</span></div>
+      <div className="p-3 flex flex-wrap items-center gap-2 text-xs text-zinc-400"><button className={secondary} disabled={busy||!inventory?.hasPrevious} onClick={()=>changePage(page-1)}>Prev</button>Destination page {page}<button className={secondary} disabled={busy||!inventory?.hasNext} onClick={()=>changePage(page+1)}>Next</button>
+        {inventory?.sourcePage!==undefined&&<><button className={secondary} disabled={busy||!inventory.sourceHasPrevious} onClick={()=>changePage(sourcePage-1,"source")}>Prev sources</button>Source page {sourcePage}<button className={secondary} disabled={busy||!inventory.sourceHasNext} onClick={()=>changePage(sourcePage+1,"source")}>Next sources</button></>}
+        {inventory?.routePage!==undefined&&<><button className={secondary} disabled={busy||!inventory.routeHasPrevious} onClick={()=>changePage(routePage-1,"route")}>Prev connections</button>Connection page {routePage}<button className={secondary} disabled={busy||!inventory.routeHasNext} onClick={()=>changePage(routePage+1,"route")}>Next connections</button></>}
+        <span>Names outside the current source or destination page are shown as IDs.</span></div>
       {notice&&<p role="status" className="p-3 text-xs text-zinc-300">{notice}</p>}
       {pending&&<p className="p-3 text-xs text-amber-300">The saved rule is pending runtime publication. Previously accepted events are not changed. <button className={secondary} disabled={busy} onClick={()=>setPending({...pending})}>Check publication</button></p>}
       {error&&!form&&!remove&&<p role="alert" className="p-3 text-xs text-rose-300">{error}</p>}

@@ -226,3 +226,41 @@ test("paused source can prepare an unfiltered default path without being activat
   await expect(add).toBeDisabled();
   expect(writes).toHaveLength(1);
 });
+
+
+test("large live source inventory uses existing source page controls instead of full inventory reads",async({page,context})=>{
+  await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const reads:number[]=[];
+  await page.route("**/api/dashboard/account?*",r=>r.fulfill({status:503,json:{detail:"Unavailable"}}));
+  await page.route("**/api/dashboard/live**",r=>{
+    const params=new URL(r.request().url()).searchParams,section=params.get("section");
+    if(section==="sources"){
+      const current=Number(params.get("sourcePage")??1),limit=Number(params.get("sourceLimit"));
+      expect(limit).toBe(12);reads.push(current);
+      const rows=Array.from({length:12},(_,index)=>{
+        const value=(current-1)*12+index+1;
+        return {id:"60000000-0000-0000-0000-"+String(value).padStart(12,"0"),
+          name:"Connected account "+value,provider:"custom",routing:"rules",is_active:true,
+          advanced_conditions:true,runtime:"go",connected_destinations:1,accepted_24h:2};
+      });
+      return r.fulfill({json:{sources:rows,routes:[],capabilities:{createSource:true,renameSource:true},
+        sourcePagination:{page:current,limit,count:1025,providerCounts:{custom:1025},sortApplied:"name"}}});
+    }
+    if(section==="destinations")return r.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
+    if(section==="logs")return r.fulfill({json:{results:[],count:0}});
+    if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:"free",events_remaining:100}},metrics:null,allowance:{effective_plan:"free",events_remaining:100}}});
+    return r.fulfill({json:{user:{id:1,email:"fixture@example.invalid"},capabilities:{},memberships:[{account_id:account,account_name:"Fixture Workspace",role:"owner"}],projects:[{id:project,account_id:account,account_name:"Fixture Workspace",name:"Live project",slug:"live-project",environment:"production",role:"owner",is_active:true}]}});
+  });
+  await page.goto("/dashboard");
+  const nav=page.locator("nav");
+  await nav.getByRole("button",{name:/^Projects/}).click();
+  await expect(page.getByRole("heading",{name:"Live project",exact:true})).toBeVisible();
+  await nav.getByRole("button",{name:/Inbound Sources/}).click();
+  await expect(page.getByText("Connected account 1",{exact:true})).toBeVisible();
+  await expect(page.getByText("Page 1 / 86",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Next",exact:true}).click();
+  await expect(page.getByText("Connected account 13",{exact:true})).toBeVisible();
+  await expect(page.getByText("Page 2 / 86",{exact:true})).toBeVisible();
+  await expect(page.getByText("Connected account 1",{exact:true})).toHaveCount(0);
+  expect(reads).toContain(2);
+});

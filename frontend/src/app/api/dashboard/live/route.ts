@@ -89,11 +89,13 @@ export async function GET(request: NextRequest) {
     return snapshot ? reply(snapshot) : failure(502);
   }
   if (section === "reference-routing") {
-    const page=query.get("page")??"1";
-    if(!projectId||!uuid.test(projectId)||!/^[1-9]\d{0,3}$/.test(page)||[...query.keys()].some(k=>!["section","project","page"].includes(k)||query.getAll(k).length!==1))return invalid();
+    const page=query.get("page")??"1",sourcePage=query.get("sourcePage")??"1";
+    if(!projectId||!uuid.test(projectId)||!/^[1-9]\d{0,3}$/.test(page)||
+       !/^[1-9]\d{0,3}$/.test(sourcePage)||Number(sourcePage)>1001||
+       [...query.keys()].some(k=>!["section","project","page","sourcePage"].includes(k)||query.getAll(k).length!==1))return invalid();
     const [gate, inventory] = await preflight();
     if (gate) return gate;
-    return referenceInventory(token,projectId,page,inventory);
+    return referenceInventory(token,projectId,page,inventory,Number(sourcePage));
   }
   if (section === "logs" || section === "event-detail") {
     if(!projectId||!uuid.test(projectId)||query.getAll("project").length!==1||query.getAll("section").length!==1)return invalid();
@@ -135,10 +137,16 @@ export async function GET(request: NextRequest) {
     return reply({ user, memberships, projects, capabilities: { create, deletion } });
   }
   const page = query.get("page");
-  if ((page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
+  const sourceSection=section==="sources"||section==="routing";
+  const sourceSelection=sourceSection?parseSourceSelection(query):null;
+  const allowedKeys=["section","project",...(page===null?[]:["page"]),
+    ...(sourceSection?["sourcePage","sourceLimit","sourceQuery","sourceProvider","sourceStatus","sourceSort","routePage"]:[])];
+  if ((sourceSection&&!sourceSelection)||
+      [...query.keys()].some(k=>!allowedKeys.includes(k)||query.getAll(k).length!==1)||
+      (page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
       !projectId || !uuid.test(projectId) || !section ||
       !["overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings", "replay-capabilities", "security-posture"].includes(section) ||
-      query.getAll("section").length !== 1 || query.getAll("project").length !== 1 || query.size !== (page === null ? 2 : 3))
+      query.getAll("section").length !== 1 || query.getAll("project").length !== 1)
     return invalid();
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
   const [gate, inventory] = await preflight();
@@ -205,7 +213,7 @@ export async function GET(request: NextRequest) {
     return reply({ keys: list, catalog: catalog.status === 200 ? scopeCatalogMetadata(catalog.data) : null, canManage, create, edit: !!edit, remove: !!remove, inboundMtls: mtls?.status === 200 && !!parseInboundMTLS(mtls.data, projectId) });
   }
   if (section === "sources" || section === "routing") {
-    return ingressInventory(token, root, projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role))), page ?? "1");
+    return ingressInventory(token, root, projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role))), page ?? "1", sourceSelection!);
   }
   if (section === "destinations") {
     const result = await read(token, root + "destinations/?page=" + (page ?? "1"));
@@ -594,6 +602,38 @@ async function destinationMutation(token: string, body: Row) {
 
 const providers = ["custom", "paystack", "github", "stripe", "shopify"];
 const managedIngestPath = "/ingest/v2/<source_id>/";
+type SourceSelection={page:number;limit:number;routePage:number;params:URLSearchParams};
+function parseSourceSelection(query:URLSearchParams):SourceSelection|null {
+  const page=query.get("sourcePage")??"1",size=query.get("sourceLimit")??"100",routePage=query.get("routePage")??"1";
+  if(![page,size,routePage].every(v=>/^[1-9]\d{0,4}$/.test(v))||
+    Number(size)>100||(Number(page)-1)*Number(size)>100000||(Number(routePage)-1)*100>100000)return null;
+  const q=query.get("sourceQuery")??"",provider=query.get("sourceProvider")??"",status=query.get("sourceStatus")??"",sort=query.get("sourceSort")??"name";
+  if(q.length>300||(provider&&!/^[a-z0-9_-]{1,20}$/.test(provider))||
+    (status&&!["active","paused"].includes(status))||!["name","routes","newest","volume"].includes(sort))return null;
+  return {page:Number(page),limit:Number(size),routePage:Number(routePage),params:new URLSearchParams({
+    limit:size,offset:String((Number(page)-1)*Number(size)),sort,
+    ...(q?{q}:{}),...(provider?{provider}:{}),...(status?{status}:{}),
+  })};
+}
+function sourcePageMetadata(value:Row,length:number,selection:SourceSelection){
+  const offset=(selection.page-1)*selection.limit;
+  if(typeof value.count!=="number"||!Number.isSafeInteger(value.count)||value.count<0||
+    value.limit!==selection.limit||value.offset!==offset||length>selection.limit||
+    length>Math.max(0,value.count-offset))return null;
+  const counts:Record<string,number>={};
+  if(value.provider_counts!==undefined){
+    if(!record(value.provider_counts)||Object.keys(value.provider_counts).length>250)return null;
+    for(const [provider,total] of Object.entries(value.provider_counts)){
+      if(!/^[a-z0-9_-]{1,20}$/.test(provider)||typeof total!=="number"||!Number.isSafeInteger(total)||total<0)return null;
+      counts[provider]=total;
+    }
+  }
+  return {page:selection.page,limit:selection.limit,count:value.count,providerCounts:counts,
+    sortApplied:["name","routes","newest","volume"].includes(String(value.sort_applied))?value.sort_applied:null};
+}
+function sourceLookup(root:string,id:unknown){
+  return root+"incoming/sources/?"+new URLSearchParams({source_id:String(id),q:String(id),limit:"1"});
+}
 function advertisedManagedProviders(inventory: Row) {
   return inventory.ingest_path === managedIngestPath ? managedSourceSetup(inventory.native_setup_providers) : [];
 }
@@ -625,9 +665,11 @@ function validRoute(v: unknown): v is Row {
   return record(v) && [v.id,v.source,v.endpoint].every(id=>typeof id === "string" && uuid.test(id)) &&
     typeof v.event_pattern === "string" && typeof v.is_active === "boolean";
 }
-async function ingressInventory(token:string, root:string, canManage:boolean, page:string) {
+async function ingressInventory(token:string, root:string, canManage:boolean, page:string, selection:SourceSelection) {
   const [sources, routes, destinations] = await Promise.all([
-    read(token,root+"incoming/sources/"),read(token,root+"incoming/routes/"),read(token,root+"destinations/?page="+page),
+    read(token,root+"incoming/sources/?"+selection.params),
+    read(token,root+"incoming/routes/?"+new URLSearchParams({limit:"100",offset:String((selection.routePage-1)*100)})),
+    read(token,root+"destinations/?page="+page),
   ]);
   if (sources.status !== 200) return failure(sources.status);
   if (routes.status !== 200) return failure(routes.status);
@@ -637,6 +679,13 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
       !record(b) || !Array.isArray(b.routes) || !b.routes.every(validRoute) ||
       !record(d) || !Array.isArray(d.results) || !d.results.every(validDestination) ||
       !(d.next === null || typeof d.next === "string") || !(d.previous === null || typeof d.previous === "string")) return failure(502);
+  if((a.project_id!==undefined&&a.project_id!==root.split("/")[4])||
+    (b.project_id!==undefined&&b.project_id!==root.split("/")[4]))return failure(502);
+  const sourcePagination=sourcePageMetadata(a,a.sources.length,selection);
+  const routeOffset=(selection.routePage-1)*100;
+  if(!sourcePagination||b.routes.length>100||
+    (b.count!==undefined&&(!Number.isSafeInteger(b.count)||typeof b.count!=="number"||b.count<0||
+    b.limit!==100||b.offset!==routeOffset||b.routes.length>Math.max(0,b.count-routeOffset))))return failure(502);
   const [createSource, createRoute, createConditions, renameSource] = await Promise.all([
     canManage && supportsMethod(token,root+"incoming/sources/","POST"),
     canManage && supportsMethod(token,root+"incoming/routes/","POST"),
@@ -650,6 +699,7 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
   const routeList = b.routes.map(route=>({id:route.id,source:route.source,endpoint:route.endpoint,
     event_pattern:route.event_pattern,is_active:route.is_active,conditions:route.conditions,match_path:route.match_path,match_value:route.match_value}));
   return reply({sources:sourceList,routes:routeList,destinations:d.results.map(destinationMetadata),
+    sourcePagination,routePagination:{page:selection.routePage,hasNext:typeof b.count==="number"&&b.count>routeOffset+b.routes.length,hasPrevious:selection.routePage>1},
     destinationPage:Number(page),hasNext:d.next!==null,hasPrevious:d.previous!==null,
     shopifyAvailable:!!secureOrigin(a.shopify_ingest_origin),
     nativeSetupProviders:createSource ? advertisedManagedProviders(a) : [],
@@ -712,9 +762,10 @@ async function ingressMutation(token:string, body:Row) {
   if(!project)return failure(404);
   if(!["owner","admin","developer"].includes(String(project.role)))return failure(403);
   const root="/control/v2/projects/"+projectId+"/";
-  const result=await read(token,root+"incoming/sources/");
+  const result=await read(token,action==="create_source"?root+"incoming/sources/?limit=1":sourceLookup(root,body.source_id));
   if(result.status!==200)return failure(result.status);
   if(!record(result.data)||!Array.isArray(result.data.sources)||!result.data.sources.every(validSource))return failure(502);
+  if(result.data.project_id!==undefined&&result.data.project_id!==projectId)return failure(502);
   const source=result.data.sources.find(v=>v.id===body.source_id);
   if(action!=="create_source"&&!source)return failure(404);
   if(managedCreate && !advertisedManagedProviders(result.data).includes(String(body.provider)))return failure(409);
@@ -965,12 +1016,12 @@ async function referenceAccess(token:string,projectId:string,scopedInventory?: A
   if(!project)return {error:failure(404)};
   return {root:"/control/v2/projects/"+projectId+"/",canManage:["owner","admin","developer"].includes(String(project.role))};
 }
-async function referenceInventory(token:string,projectId:string,page:string,inventory: Awaited<ReturnType<typeof read>>){
+async function referenceInventory(token:string,projectId:string,page:string,inventory: Awaited<ReturnType<typeof read>>,sourcePage:number){
   const access=await referenceAccess(token,projectId,inventory);
   if(access.error)return access.error;
   const root=access.root!;
   const [sourceResult,bindingResult,keyResult,destResult]=await Promise.all([
-    read(token,root+"incoming/sources/"),read(token,root+"incoming/bindings/"),
+    read(token,root+"incoming/sources/?"+new URLSearchParams({routing:"reference",limit:"100",offset:String((sourcePage-1)*100),sort:"name"})),read(token,root+"incoming/bindings/"),
     read(token,root+"incoming/registration-keys/"),read(token,root+"destinations/?page="+page)]);
   for(const result of [sourceResult,bindingResult,keyResult,destResult])if(result.status!==200)return failure(result.status);
   const a=sourceResult.data,b=bindingResult.data,k=keyResult.data,d=destResult.data;
@@ -979,17 +1030,22 @@ async function referenceInventory(token:string,projectId:string,page:string,inve
      !record(k)||!Array.isArray(k.keys)||!k.keys.every(validRegistrationKey)||
      !record(d)||!Array.isArray(d.results)||!d.results.every(validDestination)||
      !(d.next===null||typeof d.next==="string")||!(d.previous===null||typeof d.previous==="string"))return failure(502);
+  if(a.project_id!==undefined&&a.project_id!==projectId)return failure(502);
+  const selection={page:sourcePage,limit:100,routePage:1,params:new URLSearchParams()};
+  const sourcePagination=sourcePageMetadata(a,a.sources.length,selection);
+  if(!sourcePagination)return failure(502);
   const sources=a.sources.filter(src=>src.routing==="reference");
   const ids=new Set(sources.map(src=>src.id));
-  if(b.bindings.some(item=>!ids.has(item.source))||k.keys.some(item=>!ids.has(item.source)))return failure(502);
-  const active=k.keys.find(item=>item.is_active===true);
+  const bindings=b.bindings.filter(item=>ids.has(item.source));
+  const keys=k.keys.filter(item=>ids.has(item.source));
+  const active=keys.find(item=>item.is_active===true);
   const [createBinding,createKey,revoke]=await Promise.all([
     access.canManage&&supportsMethod(token,root+"incoming/bindings/","POST"),
     access.canManage&&supportsMethod(token,root+"incoming/registration-keys/","POST"),
     access.canManage&&!!active&&supportsMethod(token,root+"incoming/registration-keys/"+active.id+"/revoke/","POST")]);
-  return reply({sources:sources.map(src=>sourceMetadata(src,a.ingest_path)),
-    bindings:b.bindings.map(item=>({id:item.id,source:item.source,endpoint:item.endpoint,reference:item.reference})),
-    keys:k.keys.map(item=>({id:item.id,source:item.source,endpoint:item.endpoint,name:item.name,masked_key:item.masked_key,expires_at:item.expires_at,is_active:item.is_active})),
+  return reply({sources:sources.map(src=>sourceMetadata(src,a.ingest_path)),sourcePagination,
+    bindings:bindings.map(item=>({id:item.id,source:item.source,endpoint:item.endpoint,reference:item.reference})),
+    keys:keys.map(item=>({id:item.id,source:item.source,endpoint:item.endpoint,name:item.name,masked_key:item.masked_key,expires_at:item.expires_at,is_active:item.is_active})),
     bindingCapacity:b.capacity,keyCapacity:k.capacity,destinations:d.results.map(destinationMetadata),page:Number(page),
     hasNext:d.next!==null,hasPrevious:d.previous!==null,
     capabilities:{createBinding:!!createBinding,createKey:!!createKey,revoke:!!revoke}});
@@ -1011,19 +1067,23 @@ async function referenceMutation(token:string,body:Row){
   const access=await referenceAccess(token,projectId);
   if(access.error)return access.error;if(!access.canManage)return failure(403);
   const root=access.root!;
-  const sources=await read(token,root+"incoming/sources/");
-  if(sources.status!==200)return failure(sources.status);
-  if(!record(sources.data)||!Array.isArray(sources.data.sources)||!sources.data.sources.every(validSource))return failure(502);
   let path:string,payload:Row;
   if(action==="revoke"){
     const inventory=await read(token,root+"incoming/registration-keys/");
     if(inventory.status!==200)return failure(inventory.status);
     if(!record(inventory.data)||!Array.isArray(inventory.data.keys)||!inventory.data.keys.every(validRegistrationKey))return failure(502);
     const key=inventory.data.keys.find(k=>k.id===body.key_id);
-    if(!key||!sources.data.sources.some(src=>src.id===key.source&&src.routing==="reference"))return failure(404);
+    if(!key)return failure(404);
+    const sources=await read(token,sourceLookup(root,key.source));
+    if(sources.status!==200)return failure(sources.status);
+    if(!record(sources.data)||!Array.isArray(sources.data.sources)||!sources.data.sources.every(validSource))return failure(502);
+    if(!sources.data.sources.some(src=>src.id===key.source&&src.routing==="reference"))return failure(404);
     if(key.name!==body.confirmation_name||key.is_active!==true)return failure(409);
     path=root+"incoming/registration-keys/"+body.key_id+"/revoke/";payload={};
   }else{
+    const sources=await read(token,sourceLookup(root,body.source_id));
+    if(sources.status!==200)return failure(sources.status);
+    if(!record(sources.data)||!Array.isArray(sources.data.sources)||!sources.data.sources.every(validSource))return failure(502);
     if(!sources.data.sources.some(src=>src.id===body.source_id&&src.routing==="reference"&&src.is_active===true&&src.runtime!=="go"))return failure(409);
     const endpoint=await read(token,root+"destinations/"+body.destination_id+"/");
     if(endpoint.status!==200)return failure(endpoint.status);
