@@ -1,0 +1,93 @@
+"""Synthetic native observer context and exact metadata only."""
+
+import json
+
+import private_controller_observation as native
+import pytest
+
+CONTROL = "1" * 40
+SOURCE = "2" * 40
+TOOLS = "3" * 40
+
+
+def context(monkeypatch):
+    values = {
+        "RUNNER_ENVIRONMENT": "github-hosted",
+        "GITHUB_REPOSITORY": native.CONTROL,
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_SHA": CONTROL,
+        "GITHUB_WORKFLOW_SHA": CONTROL,
+        "GITHUB_WORKFLOW_REF": f"{native.CONTROL}/{native.WORKFLOW}@refs/heads/main",
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_ACTOR": "quarj0",
+        "GITHUB_TRIGGERING_ACTOR": "quarj0",
+        "GITHUB_JOB": "private-bridge-observer",
+        "GITHUB_RUN_ID": "123456789",
+        "GITHUB_RUN_ATTEMPT": "1",
+    }
+    for k, v in values.items():
+        monkeypatch.setenv(k, v)
+
+    def gh(path, paginate=False):
+        if path.endswith("/git/ref/heads/main"):
+            return json.dumps({"object": {"sha": CONTROL}}).encode()
+        if path.startswith("repos/"):
+            return json.dumps(
+                {"full_name": native.CONTROL, "private": True, "fork": False}
+            ).encode()
+        if path == native.ENDPOINT:
+            return json.dumps(
+                {
+                    "name": "hookstride-production-django-legacy-bridge",
+                    "visibility": "private",
+                    "repository": {"full_name": native.CONTROL, "private": True},
+                    "version_count": 2,
+                }
+            ).encode()
+        assert paginate
+        return json.dumps(
+            [
+                {
+                    "id": native.PARTIAL_ID,
+                    "name": native.PARTIAL_DIGEST,
+                    "metadata": {"container": {"tags": []}},
+                },
+                {
+                    "id": 1234,
+                    "name": native.MARKER_DIGEST,
+                    "metadata": {"container": {"tags": [native.MARKER]}},
+                },
+            ]
+        ).encode()
+
+    monkeypatch.setattr(native, "gh", gh)
+    monkeypatch.setattr(
+        native.subprocess,
+        "check_output",
+        lambda *_a, **_kw: f"{SOURCE}\trefs/heads/main\n".encode(),
+    )
+    monkeypatch.setattr(native, "deny_anonymous", lambda ref: ref == native.MARKER)
+
+
+@pytest.mark.parametrize("wrong", ["none", "repo", "event", "ref", "actor", "source", "job"])
+def test_native_read_only_metadata(monkeypatch, wrong):
+    context(monkeypatch)
+    if wrong == "repo":
+        monkeypatch.setenv("GITHUB_REPOSITORY", native.SOURCE)
+    elif wrong == "event":
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    elif wrong == "ref":
+        monkeypatch.setenv("GITHUB_REF", "refs/heads/dev")
+    elif wrong == "actor":
+        monkeypatch.setenv("GITHUB_TRIGGERING_ACTOR", "other")
+    elif wrong == "job":
+        monkeypatch.setenv("GITHUB_JOB", "unreviewed")
+    source = "4" * 40 if wrong == "source" else SOURCE
+    if wrong != "none":
+        with pytest.raises(ValueError):
+            native.observe("metadata", CONTROL, source, TOOLS, "", "", None, None)
+    else:
+        doc = native.observe("metadata", CONTROL, source, TOOLS, "", "", None, None)
+        assert doc["bridge_proof"] is None and doc["anonymous_denied"] is True
+        assert doc["acl_reviewed"] is False and doc["deployment_authorized"] is False
+        assert doc["run_id"] == 123456789
