@@ -1,0 +1,512 @@
+[
+  {
+    "slug": "adyen",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "airtable",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "alchemy",
+    "category": "platform",
+    "verified": true
+  },
+  {
+    "slug": "asana",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "attio",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "auth0",
+    "category": "identity",
+    "verified": true
+  },
+  {
+    "slug": "bigcommerce",
+    "category": "commerce",
+    "verified": true
+  },
+  {
+    "slug": "bitbucket",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "braintree",
+    "category": "payments",
+    "verified": false
+  },
+  {
+    "slug": "buildkite",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "cal_com",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "calendly",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "chargebee",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "checkout",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "circleci",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "clerk",
+    "category": "identity",
+    "verified": true
+  },
+  {
+    "slug": "clickup",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "cloudflare",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "cloudinary",
+    "category": "platform",
+    "verified": true
+  },
+  {
+    "slug": "coinbase_commerce",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "contentful",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "custom",
+    "category": "custom",
+    "verified": true
+  },
+  {
+    "slug": "customer_io",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "datadog",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "digitalocean",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "discord",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "docusign",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "dodo_payments",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "dropbox",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "dropbox_sign",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "elevenlabs",
+    "category": "platform",
+    "verified": true
+  },
+  {
+    "slug": "figma",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "flutterwave",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "freshdesk",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "front",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "gitbucket",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "gitea",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "github",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "gitlab",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "gocardless",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "grafana",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "helpscout",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "heroku",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "hubspot",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "intercom",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "jira",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "klaviyo",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "launchdarkly",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "lemon_squeezy",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "linear",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "loops",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "mailchimp",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "mailgun",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "medusa_cloud",
+    "category": "commerce",
+    "verified": true
+  },
+  {
+    "slug": "mercadopago",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "meta_graph",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "mollie",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "monday",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "mongodb_atlas",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "monnify",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "mux",
+    "category": "platform",
+    "verified": true
+  },
+  {
+    "slug": "netlify",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "notion",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "okta",
+    "category": "identity",
+    "verified": true
+  },
+  {
+    "slug": "openai",
+    "category": "platform",
+    "verified": true
+  },
+  {
+    "slug": "paddle",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "pagerduty",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "paypal",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "paystack",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "persona",
+    "category": "identity",
+    "verified": true
+  },
+  {
+    "slug": "plain",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "polar",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "postmark",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "razorpay",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "recurly",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "render",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "replicate",
+    "category": "platform",
+    "verified": true
+  },
+  {
+    "slug": "resend",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "salesforce",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "sanity",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "sendgrid",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "sentry",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "shopify",
+    "category": "commerce",
+    "verified": true
+  },
+  {
+    "slug": "slack",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "square",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "standard_webhooks",
+    "category": "platform",
+    "verified": true
+  },
+  {
+    "slug": "stripe",
+    "category": "payments",
+    "verified": true
+  },
+  {
+    "slug": "sumsub",
+    "category": "identity",
+    "verified": true
+  },
+  {
+    "slug": "supabase",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "tailscale",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "telegram",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "telnyx",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "trello",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "twilio",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "typeform",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "vercel",
+    "category": "developer",
+    "verified": true
+  },
+  {
+    "slug": "webflow",
+    "category": "productivity",
+    "verified": true
+  },
+  {
+    "slug": "whatsapp",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "woocommerce",
+    "category": "commerce",
+    "verified": true
+  },
+  {
+    "slug": "workos",
+    "category": "identity",
+    "verified": true
+  },
+  {
+    "slug": "zendesk",
+    "category": "messaging",
+    "verified": true
+  },
+  {
+    "slug": "zoom",
+    "category": "messaging",
+    "verified": true
+  }
+]

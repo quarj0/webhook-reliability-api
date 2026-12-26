@@ -36,10 +36,22 @@ export function safeSupportHref(raw: string): string | null {
         (path === "/" && parsed.hash === "#pricing")
       ) ||
       path.includes("//") ||
-      path.includes("..")
+      path.includes("..") ||
+      path.includes("\\") ||
+      /[\u0000-\u001f\u007f]/.test(path)
     )
       return null;
-    return parsed.pathname + parsed.search + parsed.hash;
+    // Decode only to validate; reconstruct each path, query and fragment
+    // component independently so no generated link can introduce a scheme,
+    // authority, separator, or an executable DOM URL.
+    const safePath = path.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+    const query = Array.from(parsed.searchParams.entries())
+      .map(([key, value]) => encodeURIComponent(key) + "=" + encodeURIComponent(value))
+      .join("&");
+    const fragment = parsed.hash
+      ? "#" + encodeURIComponent(decodeURIComponent(parsed.hash.slice(1)))
+      : "";
+    return safePath + (query ? "?" + query : "") + fragment;
   } catch {
     return null;
   }

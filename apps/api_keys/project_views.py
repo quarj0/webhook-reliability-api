@@ -89,7 +89,9 @@ class ProjectKeyDestinationView(ProjectResourceMixin, ControlPlaneAuthenticatedV
         endpoint = get_object_or_404(
             Endpoint, pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
         )
-        serializer = EndpointSerializer(endpoint, data=request.data, partial=True)
+        serializer = EndpointSerializer(
+            endpoint, data=request.data, partial=True, context={"request": request},
+        )
         serializer.is_valid(raise_exception=True)
         new_url = serializer.validated_data.get("url")
         if new_url is not None and new_url != endpoint.url:
@@ -212,6 +214,22 @@ class ProjectKeyAlertsView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
         preference.enabled = enabled
         preference.save(update_fields=["enabled", "updated_at"])
         return Response({"enabled": enabled})
+
+
+class ProjectKeyDetailView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
+    """Project metadata only; no user, account, membership or billing records."""
+
+    @extend_schema(responses={200: dict}, operation_id="project_key_detail")
+    def get(self, request, project_id):
+        project = resource_project(request, project_id)
+        return Response({
+            "id": str(project.pk),
+            "name": project.name,
+            "slug": project.slug,
+            "environment": project.environment,
+            "is_active": project.is_active,
+            "created_at": project.created_at,
+        })
 
 
 class ProjectKeyUsageView(ProjectResourceMixin, ControlPlaneAuthenticatedView):

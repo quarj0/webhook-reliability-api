@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.ingress.models import IncomingSource
 from apps.support.billing_context import verified_read_reply
+from apps.support.public_guidance import capability_question
 from apps.webhooks.models import Endpoint, Event, Project
 
 
@@ -411,7 +412,9 @@ def verified_reply(question, previous_user_question, project, user=None):
             return billing_reply
     earlier_topic = _topic(previous_user_question or "")
 
-    instructions = bool(re.search(r"\b(?:how|explain|documentation|instructions|guide)\b", text))
+    instructions = capability_question(question) or bool(re.search(
+        r"\b(?:how|explain|documentation|instructions|guide)\b", text,
+    ))
     if not instructions and re.search(r"\b(?:create|add|start)\b.{0,30}\bproject\b", text):
         return (
             "I can help create a project in a workspace you administer. "
@@ -430,8 +433,8 @@ def verified_reply(question, previous_user_question, project, user=None):
             return missing
         return (
             "Open Project assistance to choose the permitted action and review its exact effect. "
-            "Nothing changes until you confirm. Test events and replay each use one event unit; "
-            "keys and billing remain read-only.", "project_actions",
+            "Nothing changes until you confirm. Live test events and manual replay follow "
+            "normal admission metering; keys and billing remain read-only.", "project_actions",
         )
 
     if re.fullmatch(
@@ -446,7 +449,8 @@ def verified_reply(question, previous_user_question, project, user=None):
         r"(?:can|could|would) someone (?:look into|check|investigate) (?:this|it)|"
         r"(?:this|that) (?:isn\x27t|is not) helping)\b", text,
     ):
-        return ("Choose Contact a person to send a message to the support team.", "ticket")
+        return ("I can connect you with the support team. Confirm the ticket offer or "
+                "say **Talk to a person**.", "ticket")
 
     if re.search(
         r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,
@@ -455,9 +459,10 @@ def verified_reply(question, previous_user_question, project, user=None):
         r"get|start|how)\b", text,
     ):
         return (
-            "I can help you submit a refund or payment dispute ticket for "
-            "human review. Review the details before sending. I cannot issue "
-            "refunds or change billing from this chat.",
+            "I can help you submit a refund or payment dispute ticket for human review. "
+            "Use the ticket form to describe the dispute, or say "
+            "**Talk to a person** to request a human support conversation. "
+            "I cannot issue refunds or change billing from chat.",
             "ticket",
         )
 
@@ -542,7 +547,7 @@ def verified_reply(question, previous_user_question, project, user=None):
     ))
     if not topic and deictic:
         topic = earlier_topic
-    asks_for_instructions = bool(re.match(
+    asks_for_instructions = capability_question(question) or bool(re.match(
         r"^how\s+(?:do|can|should|would)\s+i\b", text,
     ))
     if topic and (_is_action_request(question) or deictic) and not asks_for_instructions:

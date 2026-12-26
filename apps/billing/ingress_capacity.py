@@ -10,11 +10,9 @@ def _limits(kind):
 
 
 def lock_ingress_capacity(project):
-    """Call inside a transaction, before project, source or route row locks."""
-    if any(value is not None for kind in ("source", "route") for value in _limits(kind).values()):
-        lock_workspace(project.account_id)
-        return True
-    return False
+    """Retain workspace serialization for source/route mutations on all plans."""
+    lock_workspace(project.account_id)
+    return True
 
 
 def ingress_capacity(project, kind):
@@ -29,7 +27,9 @@ def ingress_capacity(project, kind):
     if kind == "source":
         used = IncomingSource.objects.filter(project=project, is_active=True).count()
     else:
-        used = EventRoute.objects.filter(source__project=project, is_active=True).count()
+        used = EventRoute.objects.filter(
+            source__project=project, is_active=True, is_source_default=False,
+        ).count()
     return {"active": used, "limit": limit}
 
 

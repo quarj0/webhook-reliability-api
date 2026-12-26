@@ -114,6 +114,8 @@ class GuidanceTests(TestCase):
         answer = self.ask("How do I send outgoing events using Node.js?")
         self.assertEqual(answer.references[0]["title"], NODE)
         self.assertIn("Idempotency-Key", answer.content)
+        self.assertIn("/api/v2/events/", answer.content)
+        self.assertNotIn("/api/v1/events/", answer.content)
         self.assertEqual(answer.content.count("```"), 2)
         self.assertFalse(stored_text_has_credentials(answer.content))
 
@@ -194,3 +196,50 @@ def test_specific_store_questions_need_contextual_generation():
     assert direct_reviewed_reply(sources, question) is None
     assert direct_reviewed_reply(retrieve("How do I integrate my online store?"),
                                  "How do I integrate my online store?")
+
+
+def test_release_guidance_covers_current_metering_and_entitlements():
+    from apps.support.ai import SYSTEM_PROMPT
+    from apps.support.intents import CLI_HELP, usage_policy_answer
+
+    answer = usage_policy_answer("Does my allowance count failed events?")
+    for fact in ("64 KiB", "256 KiB", "24 hours", "Existing purchases",
+                 "same-event automatic recovery", "no automatic overage"):
+        assert fact in answer
+    assert is_safe_answer(answer)
+    assert "64 KiB" in SYSTEM_PROMPT
+    assert "https://hookstride.com/docs#cli-console" in CLI_HELP
+    assert is_safe_answer(CLI_HELP)
+    for question, expected_title, expected_url, fact in (
+        ("What is held_for_credits?", "Credit exhaustion and held receipts",
+         "/billing-policy", "credit_hold_expires_at"),
+        ("Is the white-label portal included?", "White-label portal, retention and capacity",
+         "/pricing", "customer-owned"),
+        ("What is custom retention?", "White-label portal, retention and capacity",
+         "/pricing", "360 days"),
+        ("Does Team include custom domain?", "White-label portal, retention and capacity",
+         "/pricing", "customer-owned"),
+        ("What happens when my credits run out?", "Credit exhaustion and held receipts",
+         "/billing-policy", "24 hours"),
+        ("What are the payload limits?", "Event allowance and billing measurement",
+         "/billing-policy", "256 KiB"),
+        ("What are the prices?", "Plans, subscribing and making payments",
+         "/#pricing", "50,000"),
+        ("How much does Custom cost?", "Plans, subscribing and making payments",
+         "/#pricing", "$100"),
+        ("Where do I find SDK registry releases?", "SDK releases and browser JavaScript",
+         "/docs#language-sdks", "A source preview is not a registry release"),
+        ("How can I use the CLI?", "Command-line interface (CLI)",
+         "/docs#cli-console", "v2"),
+    ):
+        sources = retrieve(question)
+        assert sources[0]["title"] == expected_title
+        assert sources[0]["url"] == expected_url
+        assert fact in sources[0]["excerpt"]
+        assert approved_references(sources)[0]["url"] == expected_url
+    plan = next(source for source in retrieve("Plans subscribing and making payments")
+                if source["title"] == "Plans, subscribing and making payments")
+    for fact in ("50,000", "$5", "$35", "$100", "250,000", "1,000,000",
+                 "90-day retention", "actual"):
+        assert fact in plan["excerpt"]
+    assert "100,000 accepted events" not in plan["excerpt"]

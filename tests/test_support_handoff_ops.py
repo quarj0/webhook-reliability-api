@@ -135,6 +135,20 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
     customer = customer_session(user)
     stranger = customer_session(other)
 
+    settings.SUPPORT_AI_API_KEY = "isolated-fixture"
+    # Start from an actual enterprise pricing conversation, then hand it over.
+    quote = post(client, CHAT, {
+        "message": "Can I get 1 million credits and what's the charge?",
+        "project_id": str(project.pk),
+    }, customer)
+    assert quote.status_code == 200
+    frames = b"".join(quote.streaming_content).decode().strip().split("\n\n")
+    assert "$62.00" in frames[1] or "$62.00" in "".join(frames)
+    token = next(json.loads(frame.split("\ndata: ", 1)[1])["conversation"]
+                 for frame in frames if frame.startswith("event: start\n"))
+    payload["conversation"] = token
+    payload["message"] = "I need someone to ask"
+
     assert post(client, CHAT, payload, {}).status_code == 403
     assert post(
         client, CHAT, {**payload, "project_id": str(denied_project.pk)}, customer
@@ -167,10 +181,19 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
     assert client.get(customer_thread, headers=stranger).status_code == 404
     inspection = client.get(op, headers=staff[0]).json()
     assert str(project.pk) in inspection["description"]
+    assert ticket.category == SupportTicket.Category.BILLING
+    assert "1,000,000 credits" in inspection["description"]
     assert "NEVER_SHARE_PAYLOAD" not in inspection["description"]
     assert "example.test/private" not in inspection["description"]
     assert inspection["conversation"] == []
     assert inspection["assigned_to"] is None
+
+    # An authorized operator must win an exact, versioned claim before reply.
+    unclaimed_reply = {
+        "version": inspection["updated_at"], "note": "Before claim", "reply": True,
+    }
+    assert post(client, op, unclaimed_reply, staff[0]).status_code == 403
+    assert ticket.notes.count() == 0
 
     claim = {
         "version": inspection["updated_at"],
@@ -205,6 +228,19 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
         "note": "We can help.",
         "reply": True,
     }
+    loser = staff[1 - winner_index]
+    assert post(client, op, reply, loser).status_code == 403
+    assert post(client, op, {**reply, "assignment": "release"}, winner).status_code == 403
+    assert post(client, op, {**reply, "assignment": "transfer",
+                           "assignee_id": (agent_a, agent_b)[1 - winner_index].pk},
+                winner).status_code == 403
+    legacy = f"/control/v2/support/admin/tickets/{ticket.pk}/"
+    legacy_auth = customer_session((agent_a, agent_b)[winner_index])
+    assert client.get(legacy, headers=legacy_auth).status_code == 200
+    denied = post(client, legacy, {"note": "Legacy bypass", "reply": True}, legacy_auth)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "Use the claimed ticket in the operator support desk."
+    assert ticket.notes.count() == 1
     assert post(client, op, reply, winner).status_code == 200
     assert post(client, op, reply, winner).status_code == 409
     thread = client.get(customer_thread, headers=customer)
@@ -215,6 +251,37 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
     assert thread.json()["transcript"] == []
     assert ticket.notes.count() == 2
     assert ticket.notifications.filter(kind="reply").count() == 1
+
+    # History erasure must not turn the automatic ticket into a legacy-write target.
+    erased = client.delete(CHAT, {"conversation": token, "project_id": str(project.pk)},
+                           content_type="application/json", headers=customer)
+    assert erased.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.conversation_id is None
+    denied = post(client, legacy, {"note": "Legacy bypass after erase", "reply": True},
+                  legacy_auth)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "Use the claimed ticket in the operator support desk."
+    assert ticket.notes.count() == 2
+
+    # A combined claim/reply race can emit exactly one customer-facing reply.
+    second = handoff_receipt(post(client, CHAT, {
+        "message": "Talk to a person", "handoff_request_id": str(uuid4()),
+        "project_id": str(project.pk),
+    }, customer))
+    second_ticket = SupportTicket.objects.get(pk=second["ticket_id"])
+    second_op = f"{QUEUE}{second_ticket.pk}/"
+    version = client.get(second_op, headers=staff[0]).json()["updated_at"]
+    combined = {"version": version, "assignment": "claim",
+                "note": "One operator response", "reply": True}
+    results = pair(
+        lambda index, browser: post(browser, second_op, combined, staff[index]).status_code
+    )
+    assert sorted(results) == [200, 409]
+    second_ticket.refresh_from_db()
+    assert second_ticket.assigned_to_id == (agent_a, agent_b)[results.index(200)].pk
+    assert second_ticket.notes.filter(is_public=True).count() == 1
+    assert second_ticket.notifications.filter(kind="reply").count() == 1
 
     membership.is_active = False
     membership.save(update_fields=["is_active"])

@@ -5,6 +5,7 @@ Eligible customers may choose a short-lived dashboard session without MFA.
 """
 
 import secrets
+from uuid import UUID
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -33,6 +34,8 @@ from apps.security.recovery_generation import api_challenge_current, bind_api_ch
 
 CHALLENGE_SECONDS = 600
 MAX_MFA_ATTEMPTS = 5
+SETTINGS_CHALLENGE_PREFIX = "mfa-settings."
+SETTINGS_CACHE_PREFIX = "control:mfa-settings-api:"
 
 
 class MFAStartSerializer(serializers.Serializer):
@@ -44,14 +47,24 @@ class MFACompleteSerializer(MFAStartSerializer):
 
 
 def _cache_key(challenge):
-    return "control:mfa-api:" + digest("control-mfa:" + challenge)
+    prefix = (SETTINGS_CACHE_PREFIX if challenge.startswith(SETTINGS_CHALLENGE_PREFIX)
+              else "control:mfa-api:")
+    return prefix + digest("control-mfa:" + challenge)
 
 
-def issue_api_challenge(user, *, login_method=None):
+def issue_api_challenge(user, *, login_method=None, settings_session=None):
     """Return bearer proof usable only for the MFA endpoints, never as an API token."""
     challenge = secrets.token_urlsafe(32)
+    principal = str(user.pk)
+    if settings_session is not None:
+        # A separate cache namespace means older images cannot mistake a
+        # settings challenge for a primary email/Google sign-in proof. Actor
+        # and session are stored together so partial cache eviction cannot
+        # silently drop the original-session restriction.
+        challenge = SETTINGS_CHALLENGE_PREFIX + challenge
+        principal = {"user": str(user.pk), "session": str(settings_session.pk)}
     key = _cache_key(challenge)
-    cache.set(key, str(user.pk), timeout=CHALLENGE_SECONDS)
+    cache.set(key, principal, timeout=CHALLENGE_SECONDS)
     bind_api_challenge(key, user, timeout=CHALLENGE_SECONDS)
     # Preserve old challenge records during rolling deploys. Metadata cannot
     # grant admission and is only read after the existing challenge checks.
@@ -60,13 +73,17 @@ def issue_api_challenge(user, *, login_method=None):
     return challenge
 
 
-def challenge_payload(user, *, login_method=None):
+def challenge_payload(user, *, login_method=None, settings_session=None):
     enrolling = not has_mfa(user)
     return {
         "requires_mfa": True,
         "enrollment_required": enrolling,
-        "can_skip_enrollment": enrolling and authenticator_optional(user),
-        "challenge": issue_api_challenge(user, login_method=login_method),
+        "can_skip_enrollment": (
+            settings_session is None and enrolling and authenticator_optional(user)
+        ),
+        "challenge": issue_api_challenge(
+            user, login_method=login_method, settings_session=settings_session,
+        ),
         "expires_in": CHALLENGE_SECONDS,
     }
 
@@ -88,9 +105,40 @@ def _store_preference(user):
     })
 
 
+def _challenge_principal(key):
+    record = cache.get(key)
+    if key.startswith(SETTINGS_CACHE_PREFIX):
+        if (not isinstance(record, dict) or set(record) != {"user", "session"}
+                or not isinstance(record["user"], str) or not isinstance(record["session"], str)):
+            return None, None
+        return record["user"], record["session"]
+    return (record, None) if isinstance(record, str) else (None, None)
+
+
+def _challenge_current(key, user, *, lock=False):
+    user_id, session_id = _challenge_principal(key)
+    if not user.is_active or user_id != str(user.pk) or not api_challenge_current(key, user):
+        return False
+    if not key.startswith(SETTINGS_CACHE_PREFIX):
+        return True
+    if session_id is None:
+        return False
+    try:
+        session_id = UUID(session_id)
+    except ValueError:
+        return False
+    sessions = ControlToken.objects.filter(
+        pk=session_id, user=user, name="Dashboard session", is_active=True,
+        revoked_at__isnull=True, expires_at__gt=timezone.now(),
+    )
+    if lock:
+        sessions = sessions.select_for_update()
+    return sessions.first() is not None
+
+
 def _challenge_user(challenge):
     key = _cache_key(challenge)
-    user_id = cache.get(key)
+    user_id, _ = _challenge_principal(key)
     if not user_id:
         raise ValidationError("MFA challenge is invalid or expired.")
     attempts_key = key + ":attempts"
@@ -98,7 +146,7 @@ def _challenge_user(challenge):
         cache.delete(key)
         raise ValidationError("Too many attempts. Sign in again.")
     user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
-    if user is None or not api_challenge_current(key, user):
+    if user is None or not _challenge_current(key, user):
         cache.delete(key)
         raise ValidationError("MFA challenge is invalid or expired.")
     return user, key, attempts_key
@@ -117,8 +165,7 @@ class MFAEnrollmentStartView(APIView):
         serializer.is_valid(raise_exception=True)
         user, key, _ = _challenge_user(serializer.validated_data["challenge"])
         user = get_user_model().objects.select_for_update().get(pk=user.pk)
-        if (not user.is_active or cache.get(key) != str(user.pk)
-                or not api_challenge_current(key, user)):
+        if not _challenge_current(key, user, lock=True):
             raise ValidationError("MFA challenge is invalid or expired.")
         if has_mfa(user):
             raise ValidationError(
@@ -149,8 +196,7 @@ class MFACompleteView(APIView):
         data = serializer.validated_data
         user, key, attempts_key = _challenge_user(data["challenge"])
         user = get_user_model().objects.select_for_update().get(pk=user.pk)
-        if (not user.is_active or cache.get(key) != str(user.pk)
-                or not api_challenge_current(key, user)):
+        if not _challenge_current(key, user, lock=True):
             raise ValidationError("MFA challenge is invalid or expired.")
         if (
             not cache.add(attempts_key, 1, timeout=CHALLENGE_SECONDS)
@@ -192,8 +238,8 @@ class MFAEnrollmentDeferView(APIView):
         user, key, attempts_key = _challenge_user(serializer.validated_data["challenge"])
         user = get_user_model().objects.select_for_update().get(pk=user.pk)
         if (
-            not user.is_active or cache.get(key) != str(user.pk)
-            or not api_challenge_current(key, user)
+            key.startswith(SETTINGS_CACHE_PREFIX)
+            or not _challenge_current(key, user, lock=True)
             or not authenticator_optional(user) or has_mfa(user)
         ):
             raise ValidationError("Authenticator setup cannot be skipped for this account.")
@@ -224,7 +270,9 @@ class MFASettingsStartView(ControlPlaneAuthenticatedView):
         ).first() if user is not None else None
         if session is None or has_mfa(user):
             raise ValidationError("Sign into the dashboard to start authenticator enrollment.")
-        return Response(challenge_payload(user, login_method=session.login_method))
+        return Response(challenge_payload(
+            user, login_method=session.login_method, settings_session=session,
+        ))
 
 
 class MFADisableInput(serializers.Serializer):
@@ -242,11 +290,12 @@ class MFASettingsDisableView(ControlPlaneAuthenticatedView):
         data = MFADisableInput(data=request.data)
         data.is_valid(raise_exception=True)
         user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
-        if (
-            not user.is_active or not authenticator_optional(user)
-            or request.auth.name != "Dashboard session" or not request.auth.mfa_verified_at
-            or not ControlToken.objects.filter(pk=request.auth.pk, is_active=True).exists()
-        ):
+        session = ControlToken.objects.select_for_update().filter(
+            pk=request.auth.pk, user=user, name="Dashboard session", is_active=True,
+            revoked_at__isnull=True, expires_at__gt=timezone.now(),
+            mfa_verified_at__isnull=False,
+        ).first()
+        if not user.is_active or not authenticator_optional(user) or session is None:
             raise ValidationError("Sign in with your authenticator before turning it off.")
         check_code(user, data.validated_data["code"])
         _store_preference(user)
