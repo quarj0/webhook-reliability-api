@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { BackupPasskeySettings } from "@/components/backup-passkey-settings";
 import { AuthenticatorSettings } from "@/components/authenticator-settings";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 import { DashboardMfaEnrollment } from "./dashboard-mfa-enrollment";
@@ -10,7 +11,10 @@ type Status = { enabled: boolean; can_enable?: boolean; can_disable: boolean; ca
 const endpoint = "/api/account/authenticator";
 const button = "rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-100 hover:bg-zinc-800 disabled:opacity-50";
 
-export function LiveAccountMfa({ onSessionChanged }: { onSessionChanged?: () => void } = {}) {
+export function LiveAccountMfa({ onSessionChanged, showBackupPasskeys = false }: {
+  onSessionChanged?: () => void;
+  showBackupPasskeys?: boolean;
+} = {}) {
   const label = useId();
   const flight = useRef(false);
   const [status, setStatus] = useState<Status | null>(null);
@@ -123,6 +127,7 @@ export function LiveAccountMfa({ onSessionChanged }: { onSessionChanged?: () => 
           {rotationError && <p role="alert" className="text-zinc-300">{rotationError}</p>}
         </form>
       )}
+      {showBackupPasskeys && status.enabled && <BackupPasskeySettings />}
       {notice && <p role="status" className="text-zinc-300">{notice}</p>}
       {codes.length > 0 && <OneTimeSecretModal secret={codes.join("\n")} title="Save your new recovery codes"
         description="These codes are shown once. Your previous recovery codes no longer work."

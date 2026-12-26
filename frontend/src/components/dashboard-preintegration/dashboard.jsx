@@ -4274,7 +4274,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs">
                   <h3 className="text-sm font-semibold text-zinc-100">Authentication & MFA</h3>
-                  <LiveAccountMfa />
+                  <LiveAccountMfa showBackupPasskeys />
                   <div className="flex items-center justify-between py-2">
                     <span className="text-zinc-300">Passwordless Email & Google OAuth</span>
                     <span className="font-mono text-emerald-400">Active</span>

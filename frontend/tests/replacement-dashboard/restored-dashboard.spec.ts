@@ -677,6 +677,8 @@ for (const mobile of [false, true]) test((mobile ? 'mobile ' : 'desktop ') + 'Se
   const secret = 'JBSWY3DPEHPK3PXP';
   await page.route('**/api/account/authenticator', route =>
     route.fulfill({json:{enabled,can_enable:!enabled,can_disable:false}}));
+  await page.route('**/api/account/authenticator/backup-passkeys', route =>
+    route.fulfill({json:{available:false,passkeys:[]}}));
   await page.route('**/api/auth/mfa/settings', route => {
     expect(route.request().postDataJSON()).toEqual({action:'enable'});
     return route.fulfill({json:{success:true}});
@@ -714,4 +716,32 @@ for (const mobile of [false, true]) test((mobile ? 'mobile ' : 'desktop ') + 'Se
   await expect(page).toHaveURL(url);
   expect(await page.evaluate(() => JSON.stringify(localStorage)+JSON.stringify(sessionStorage)))
     .not.toMatch(/JBSWY3DPEHPK3PXP|fixture-recovery/);
+});
+
+test('Security lists backup passkeys and requires confirmation to revoke one', async ({page}) => {
+  const id = 'ad807e22-20f0-48ef-9d47-f69011d1d094';
+  let revoked = false;
+  await page.route('**/api/account/authenticator', route =>
+    route.fulfill({json:{enabled:true,can_disable:false}}));
+  await page.route('**/api/account/authenticator/backup-passkeys', route => {
+    if (route.request().method() === 'GET') {
+      const passkeys = revoked ? [] : [{id,created_at:'2026-12-21T12:00:00Z',last_used_at:null}];
+      return route.fulfill({json:{available:true,passkeys}});
+    }
+    expect(route.request().postDataJSON()).toEqual({action:'revoke',id,code:'123456'});
+    revoked = true;
+    return route.fulfill({json:{revoked:true}});
+  });
+  await page.goto('/dashboard');
+  await navigate(page,'API Keys & Security');
+  const card = page.getByText('Backup passkey added 2026-12-21').locator('..');
+  await card.getByRole('button',{name:'Revoke',exact:true}).click();
+  const form = page.locator('form').filter({hasText:'Confirm removal of this backup credential'});
+  await form.getByRole('button',{name:'Cancel'}).click();
+  expect(revoked).toBe(false);
+  await card.getByRole('button',{name:'Revoke',exact:true}).click();
+  await form.getByLabel('Current authenticator or recovery code').fill('123456');
+  await form.getByRole('button',{name:'Confirm revoke'}).click();
+  await expect(page.getByText('No backup passkeys registered.')).toBeVisible();
+  await expect(card).toHaveCount(0);
 });

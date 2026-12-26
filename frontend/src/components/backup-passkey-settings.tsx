@@ -39,7 +39,7 @@ export function BackupPasskeySettings() {
         await backupPasskeyApi(endpoint,{action:"revoke",id:action.id,code:code.trim()});
         setNotice("Backup passkey revoked.");
       }
-      setAction(null);setVersion(v=>v+1);
+      setAction(null);setKeys(null);setVersion(v=>v+1);
     } catch {
       setNotice("Could not complete backup passkey operation. Verify a fresh authenticator code and try again.");
     } finally {setCode("");setBusy(false);flight.current=false;}
@@ -52,9 +52,9 @@ export function BackupPasskeySettings() {
     {keys.length === 0 && <p className="text-zinc-400">No backup passkeys registered.</p>}
     {keys.map(key=><div key={key.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 px-3 py-2">
       <span className="text-zinc-300">Backup passkey added {key.created_at.slice(0,10)}</span>
-      <button className={button} type="button" disabled={busy} onClick={()=>{setAction({kind:"revoke",id:key.id});setCode("");setNotice("");}}>Revoke</button>
+      <button className={button} type="button" disabled={busy || !!action} onClick={()=>{setAction({kind:"revoke",id:key.id});setCode("");setNotice("");}}>Revoke</button>
     </div>)}
-    {keys.length<5 && <button className={button} type="button" disabled={busy || !backupPasskeySupported()}
+    {keys.length<5 && <button className={button} type="button" disabled={busy || !!action || !backupPasskeySupported()}
       onClick={()=>{setAction({kind:"add"});setCode("");setNotice("");}}>Add backup passkey</button>}
     {!backupPasskeySupported() && <p className="text-zinc-400">This browser does not support backup passkey enrollment.</p>}
     {action && <form className="space-y-2" onSubmit={submit}>
