@@ -1,4 +1,5 @@
 "use client";
+import { DashboardDate } from "../dashboard-date";
 
 import { useEffect } from "react";
 import { RotateCcw, X } from "lucide-react";
@@ -118,7 +119,7 @@ export function EventInspectorDrawer({
 
         {hold && <div className="mx-4 mt-4 p-3 rounded-lg border border-zinc-800 text-xs text-zinc-300 space-y-1">
           <p>{hold.state === "held_for_credits" ? "Accepted and waiting for credits. No delivery has been attempted." : "Expired without delivery or charge. The payload was removed; the receipt is kept."}</p>
-          <p>{hold.state === "held_for_credits" ? "Expires" : "Expired"}: <time dateTime={hold.expiresAt}>{hold.expiresAt}</time></p>
+          <p>{hold.state === "held_for_credits" ? "Expires" : "Expired"}: <DashboardDate value={hold.expiresAt}/></p>
         </div>}
         {selectedEvent.transport === "polling" && selectedEvent.polling && (
           <div className="m-4 p-3 rounded-lg border border-zinc-800 text-xs text-zinc-300 space-y-1">
@@ -135,7 +136,7 @@ export function EventInspectorDrawer({
             <p>Source: {selectedEvent.inboundEvidence.source_name ?? selectedEvent.inboundEvidence.source_id ?? "Unavailable"}</p>
             {selectedEvent.inboundEvidence.provider && <p>Provider: {selectedEvent.inboundEvidence.provider}</p>}
             {selectedEvent.inboundEvidence.message_id && <p>Receipt: {selectedEvent.inboundEvidence.message_id}</p>}
-            {selectedEvent.inboundEvidence.received_at && <p>Received: {selectedEvent.inboundEvidence.received_at}</p>}
+            {selectedEvent.inboundEvidence.received_at && <p>Received: <DashboardDate value={selectedEvent.inboundEvidence.received_at}/></p>}
             {typeof selectedEvent.inboundEvidence.route_count==="number" && <p>Routes: {selectedEvent.inboundEvidence.route_count}</p>}
           </div>}
           {!hold && selectedEvent.transport !== "polling" && <>
@@ -191,7 +192,7 @@ export function EventInspectorDrawer({
                     <p className="text-zinc-400 mt-0.5">{att.note}</p>
                   </div>
                   <span className="font-mono text-[11px] text-zinc-500 shrink-0">
-                    {att.timestamp} · {live ? (typeof att.durationMs === "number" ? `Dispatch ${att.durationMs}ms` : typeof att.receiverMs === "number" ? `Receiver ${att.receiverMs}ms` : "Duration unavailable") : `${att.durationMs}ms`}
+                    <DashboardDate value={att.timestamp}/> · {live ? (typeof att.durationMs === "number" ? `Dispatch ${att.durationMs}ms` : typeof att.receiverMs === "number" ? `Receiver ${att.receiverMs}ms` : "Duration unavailable") : `${att.durationMs}ms`}
                   </span>
                 </div>
               ))}

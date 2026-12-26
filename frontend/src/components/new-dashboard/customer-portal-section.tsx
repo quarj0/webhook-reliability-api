@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
+import { DashboardDate } from "../dashboard-date";
 
 import { Globe, Layers, Palette, Send } from "lucide-react";
 import { FeaturePendingNotice } from "./ui-primitives";
@@ -215,7 +216,7 @@ export function CustomerPortalSection({
                   Last customer test · Simulated
                 </p>
                 <p>
-                  {portalTestReceipt.eventType} · {portalTestReceipt.timestamp}
+                  {portalTestReceipt.eventType} · <DashboardDate value={portalTestReceipt.timestamp}/>
                 </p>
                 <p className="font-mono text-zinc-400">
                   {portalTestReceipt.receiver}

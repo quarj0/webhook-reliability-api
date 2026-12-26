@@ -1,4 +1,5 @@
 'use client';
+import { DashboardDate } from '../dashboard-date';
 
 import { useRef, useState } from 'react';
 
@@ -8,7 +9,7 @@ type Credential = {id:string;prefix:string;allow_read:boolean;allow_ack:boolean;
 type Issued = {token:string;id:string;prefix:string};
 const button='px-2.5 py-1.5 rounded-lg border border-zinc-800 text-xs disabled:opacity-50';
 const ago=(seconds:number|null)=>seconds===null?"—":seconds<60?seconds+"s":seconds<3600?Math.floor(seconds/60)+"m":seconds<86400?Math.floor(seconds/3600)+"h":Math.floor(seconds/86400)+"d";
-const timestamp=(value:string|null)=>value===null?"Never":new Date(value).toLocaleString();
+const timestamp=(value:string|null)=>value===null?"Never":<DashboardDate value={value}/>;
 const field='w-full rounded-lg bg-[#09090b] border border-zinc-800 px-3 py-2 text-xs text-zinc-100';
 async function responseData(response:Response) {
   if (!response.ok) {
@@ -121,7 +122,7 @@ export function PollingDestinationCard({projectId,item,canEdit,onEdit,onToggle}:
         </div>}
         {credentials.map(k=><div key={k.id} className="border border-zinc-800 rounded-md p-2 space-y-1">
           <p className="font-mono">{k.prefix}</p>
-          <p className="text-zinc-400">{[k.allow_read?'Read events':null,k.allow_ack?'Acknowledge events':null].filter(Boolean).join(' · ')} · {k.revoked_at?'Revoked':new Date(k.expires_at)<=new Date()?'Expired':'Expires '+new Date(k.expires_at).toLocaleDateString()}</p>
+          <p className="text-zinc-400">{[k.allow_read?'Read events':null,k.allow_ack?'Acknowledge events':null].filter(Boolean).join(' · ')} · {k.revoked_at?'Revoked':new Date(k.expires_at)<=new Date()?'Expired':<>Expires <DashboardDate value={k.expires_at}/></>}</p>
           {!k.revoked_at&&canEdit&&<div className="flex gap-2 flex-wrap">
             <button type="button" className={button} disabled={busy||!active||new Date(k.expires_at)<=new Date()} onClick={()=>{if(window.confirm('Rotate and revoke this existing credential?'))issue(k.id);}}>Rotate</button>
             <button type="button" className={button} disabled={busy} onClick={()=>{if(window.confirm('Revoke this consumer credential?'))void run(async()=>{await mutate('revoke',{consumer:group.id,credential:k.id});setSecret(null);await loadCredentials(group);});}}>Revoke</button>

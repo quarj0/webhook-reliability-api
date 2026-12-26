@@ -1,4 +1,5 @@
 "use client";
+import { DashboardDate } from "../dashboard-date";
 
 import { useEffect,useRef,useState,type FormEvent } from "react";
 import { Copy, Check, ShieldCheck } from "lucide-react";
@@ -78,7 +79,7 @@ export function InboundMTLS({projectId}:{projectId:string}){
         <p className="text-xs text-zinc-100 font-medium">{credential.name} · {credential.revoked_at?"Revoked":new Date(credential.expires_at)<=new Date()?"Expired":"Prepared"}</p>
         <p className="font-mono text-xs text-zinc-400">{credential.masked_key}</p>
         <p className="text-xs break-all text-zinc-400">Certificate SHA-256: {credential.certificate_fingerprint}</p>
-        <p className="text-xs text-zinc-400">Expires {new Date(credential.expires_at).toLocaleString()}</p>
+        <p className="text-xs text-zinc-400">Expires <DashboardDate value={credential.expires_at}/></p>
         {!credential.revoked_at&&<div className="flex gap-2 justify-end">
           {confirmation===credential.id?<><button type="button" disabled={busy||!!secret} className={secondary} onClick={()=>setConfirmation(null)}>Cancel</button><button type="button" disabled={busy||!!secret} className={secondary} onClick={()=>void mutate("DELETE",undefined,credential.id)}>Confirm revocation</button></>:<button type="button" disabled={busy||!!secret} className={secondary} onClick={()=>revoke(credential)}>Revoke credential</button>}
         </div>}

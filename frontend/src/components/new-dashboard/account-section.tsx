@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 'use client';
+import { DashboardDate } from "../dashboard-date";
 
 import { Mail, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
@@ -70,7 +71,7 @@ export function AccountSection({
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-zinc-400">Member Since</span>
-                      <span className="font-mono text-zinc-300">{userAccount.createdAt}</span>
+                      <span className="font-mono text-zinc-300"><DashboardDate value={userAccount.createdAt}/></span>
                     </div>
                   </div>
                 </form>
@@ -206,7 +207,7 @@ export function AccountSection({
                           {sess.current && <StatusPill status="Active" />}
                         </div>
                         <p className="break-all font-mono text-[11px] text-zinc-500 mt-0.5">
-                          IP: {sess.ip} • {sess.lastActive}
+                          IP: {sess.ip} • {sess.lastActiveAt ? <DashboardDate value={sess.lastActiveAt} fallback="Unknown"/> : sess.lastActive}
                         </p>
                       </div>
                       {!sess.current && (

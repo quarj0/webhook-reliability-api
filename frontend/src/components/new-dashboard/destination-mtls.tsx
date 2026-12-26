@@ -1,4 +1,5 @@
 "use client";
+import { DashboardDate } from "../dashboard-date";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
@@ -99,7 +100,7 @@ export function DestinationMTLS({projectId, destinationId, destinationName, onCl
       {metadata && <>
         <p className="text-xs text-zinc-200">Status: {labels[metadata.state]}</p>
         {metadata.fingerprint && <p className="text-xs text-zinc-400">Certificate SHA-256: <code className="break-all">{metadata.fingerprint}</code></p>}
-        {metadata.valid_until && <p className="text-xs text-zinc-400">Expires {new Date(metadata.valid_until).toLocaleString()}</p>}
+        {metadata.valid_until && <p className="text-xs text-zinc-400">Expires <DashboardDate value={metadata.valid_until}/></p>}
         {!metadata.entitled && <p className="text-xs text-zinc-400">An approved custom contract is required to prepare or rotate a client certificate.</p>}
         {metadata.entitled && <form onSubmit={prepare} className="space-y-3">
           <label className="block space-y-1 text-xs text-zinc-400">PEM certificate chain

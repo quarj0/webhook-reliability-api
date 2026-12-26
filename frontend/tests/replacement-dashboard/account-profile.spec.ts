@@ -37,3 +37,13 @@ test("inventory summary includes only verified account profile metadata",()=>{
   expect(summary).toEqual({id,public_id:id,email:"fixture@example.invalid",first_name:"",last_name:"",date_joined:"2026-11-01T10:00:00.000Z",authentication_method:"google"});
   expect(publicAccountSummary({id:12,email:"fixture@example.invalid",date_joined:"not-a-date",authentication_method:"made-up"})).toMatchObject({id:null,public_id:null,date_joined:null,authentication_method:null});
 });
+
+
+test("dashboard date display distinguishes calendar, zoned instants and malformed/unknown values", async()=>{
+  const {formatDashboardDate}=await import("../../src/components/dashboard-date");
+  expect(formatDashboardDate("2026-12-21")).toBe("21 Dec 2026");
+  expect(formatDashboardDate("2026-12-21T23:30:00-05:00")).toBe("22 Dec 2026, 04:30:00 UTC");
+  expect(formatDashboardDate("2026-12-21T12:00:00.123456Z")).toBe("21 Dec 2026, 12:00:00 UTC");
+  for (const v of [null,undefined,"","invalid","2026-02-30","2026-12-21T25:00:00Z","2026-12-21T12:00:00"]) expect(formatDashboardDate(v)).toBe("—");
+  expect(formatDashboardDate("09:12:10")).toBe("09:12:10");
+});

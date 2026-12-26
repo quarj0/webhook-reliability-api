@@ -1,4 +1,5 @@
 "use client";
+import { DashboardDate } from "../dashboard-date";
 
 import { FormEvent, useEffect, useState } from "react";
 
@@ -54,10 +55,10 @@ export function WorkspaceSAMLDomain({ workspaceId }: { workspaceId: string }) {
       {(proof.status === "pending" || proof.status === "renewing") && <div className="grid gap-1 text-zinc-300 break-all">
         <p>TXT record name: <code>{proof.txt_name}</code></p>
         <p>TXT record value: <code>{proof.txt_value}</code></p>
-        <p>Proof expires: {proof.proof_expires_at}</p>
+        <p>Proof expires: <DashboardDate value={proof.proof_expires_at}/></p>
         <button className={button} disabled={busy} onClick={() => void update("POST")}>Verify DNS record</button>
       </div>}
-      {(proof.status === "verified" || proof.status === "renewing") && <p className="text-zinc-300">Verified until: {proof.verified_until}</p>}
+      {(proof.status === "verified" || proof.status === "renewing") && <p className="text-zinc-300">Verified until: <DashboardDate value={proof.verified_until}/></p>}
       {proof.status !== "unconfigured" && <button className="px-3 py-2 rounded-lg border border-rose-800/90 text-rose-300 disabled:opacity-50" disabled={busy}
         onClick={() => void update("DELETE")}>Remove domain discovery</button>}
     </>}

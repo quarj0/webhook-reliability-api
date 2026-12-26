@@ -501,7 +501,7 @@ test('authenticated account controls use scoped backend data in both environment
   await expect(page.getByText('IP: 1.1.1.1',{exact:false})).toBeVisible();
   await expect(page.getByText('IP: Not recorded',{exact:false}).first()).toBeVisible();
   await expect(page.getByText('Google OAuth',{exact:true})).toBeVisible();
-  await expect(page.getByText('2026-08-14',{exact:true})).toBeVisible();
+  await expect(page.getByText('14 Aug 2026',{exact:true})).toBeVisible();
   await expect(page.getByText('Current browser')).toBeVisible();
   await expect(page.getByText('Other browser')).toBeVisible();
   await expect(page.getByRole('button',{name:'Revoke Session'})).toHaveCount(1);
@@ -525,7 +525,7 @@ test('authenticated account controls use scoped backend data in both environment
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(name).toHaveValue('Updated Name');
   await expect(page.getByText('Google OAuth',{exact:true})).toBeVisible();
-  await expect(page.getByText('2026-08-14',{exact:true})).toBeVisible();
+  await expect(page.getByText('14 Aug 2026',{exact:true})).toBeVisible();
   await expect(page.getByText('Current browser')).toBeVisible();
   await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
   await expect(page.getByTestId('preview-email-code')).toHaveCount(0);

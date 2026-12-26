@@ -855,7 +855,7 @@ test('project resource counts reflect the actual environment inventory', async (
 
 test('session revocation excludes this browser and deletion requires exact email and acceptance',async({page})=>{
   const current = {id:'11111111-1111-4111-8111-111111111111',device:'This browser',current:true,ip:null,last_active:null};
-  const other = {...current,id:'22222222-2222-4222-8222-222222222222',device:'Second browser',current:false};
+  const other = {...current,id:'22222222-2222-4222-8222-222222222222',device:'Second browser',current:false,last_active:'2026-12-21T08:30:15Z'};
   let revoked = false;
   await page.route('**/api/dashboard/account**', route=>{
     if (route.request().method()==='POST') {
@@ -878,6 +878,8 @@ test('session revocation excludes this browser and deletion requires exact email
   await navigate(page,'Account Settings');
   await page.getByRole('button',{name:'Load more'}).click();
   await expect(page.getByText('Second browser')).toBeVisible();
+  await expect(page.locator('time[datetime="2026-12-21T08:30:15Z"]')).toHaveText('21 Dec 2026, 08:30:15 UTC');
+  await expect(page.locator('time[datetime="2026-10-01"]')).toHaveText('1 Oct 2026');
   await page.getByRole('button',{name:'Revoke Session'}).click();
   await expect(page.getByText('Active Login Sessions (1)')).toBeVisible();
   await expect(page.getByText('Second browser')).toHaveCount(0);
@@ -979,7 +981,7 @@ test('Security lists backup passkeys and requires confirmation to revoke one', a
   });
   await page.goto('/dashboard');
   await navigate(page,'API Keys & Security');
-  const card = page.getByText('Backup passkey added 2026-12-21').locator('..');
+  const card = page.getByText('Backup passkey added 21 Dec 2026').locator('..');
   await card.getByRole('button',{name:'Revoke',exact:true}).click();
   const form = page.locator('form').filter({hasText:'Confirm removal of this backup credential'});
   await form.getByRole('button',{name:'Cancel'}).click();
@@ -1047,4 +1049,83 @@ test('hardening always identifies the production project and rejects mismatched 
   await expect.poll(()=>requested.at(-1)).toBe(second);
   await expect(page.getByText('Required policy',{exact:true})).toHaveCount(0);
   await expect(page.getByText('Unavailable',{exact:true})).toHaveCount(2);
+});
+
+
+test('Testing preview key delete stays project-local and date-only expiration stays a calendar date', async ({page})=>{
+  const writes:string[]=[];
+  page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/api/dashboard/live'))writes.push(r.url());});
+  await page.goto('/dashboard?mode=testing&section=security');
+  const name='Primary Backend Worker';
+  const row=page.getByRole('row').filter({hasText:name});
+  await expect(row.locator('time')).toHaveText('2 May 2027');
+  await expect(row.locator('time')).toHaveAttribute('datetime','2027-05-02');
+  await page.getByRole('button',{name:'Delete API key '+name}).click();
+  const dialog=page.getByRole('dialog',{name:'Delete API key'});
+  await expect(dialog).toContainText('No live services are affected');
+  await expect(dialog.getByRole('button',{name:'Confirm Deletion'})).toBeDisabled();
+  await dialog.getByLabel('Confirm API key name').fill(name);
+  await dialog.getByRole('button',{name:'Confirm Deletion'}).click();
+  await expect(row).toHaveCount(0);
+  await page.reload();await expect(row).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+
+test('live API key trash requires exact name and deletes active, revoked and expired scoped credentials only on 204', async ({page}) => {
+  const workspaceId='22222222-2222-2222-2222-222222222222',projectId='11111111-1111-1111-1111-111111111111';
+  const ids=['33333333-3333-3333-3333-333333333333','44444444-4444-4444-4444-444444444444','55555555-5555-5555-5555-555555555555'];
+  const names=['Active fixture','Revoked fixture','Expired fixture'];
+  let keys=names.map((name,i)=>({id:ids[i],name,masked_key:'fixture…1234',scopes:null,is_active:i!==1,revoked_at:i===1?'2026-01-01T00:00:00Z':null,expires_at:i===2?'2026-01-01T00:00:00Z':'2099-01-01T00:00:00Z'}));
+  const writes:unknown[]=[]; let unavailable=false, denied=false, viewer=false;
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();writes.push(body);
+      if(denied)return route.fulfill({status:403,json:{detail:'Forbidden'}});
+      if(unavailable)return route.fulfill({status:503,json:{detail:'Deletion not confirmed'}});
+      const key=keys.find(k=>k.id===body.key_id);
+      if(body.key_action!=='delete'||body.project_id!==projectId||!key||body.confirmation_name!==key.name)return route.fulfill({status:400,json:{detail:'Invalid'}});
+      keys=keys.filter(k=>k.id!==key.id);return route.fulfill({status:204,body:''});
+    }
+    if(url.searchParams.get('section')==='security')return route.fulfill({json:{keys,canManage:!viewer,create:!viewer,remove:!viewer,catalog:{scopes:[]}}});
+    if(url.searchParams.has('section'))return route.fulfill({json:{}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:viewer?'viewer':'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:viewer?'viewer':'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard?mode=production&section=security');
+  const trash=(name:string)=>page.getByRole('button',{name:'Delete API key '+name,exact:true});
+  const row=(name:string)=>page.getByRole('row').filter({hasText:name});
+  await expect(row(names[0]).locator('time')).toHaveText('1 Jan 2099, 00:00:00 UTC');
+  await expect(row(names[0]).locator('time')).toHaveAttribute('datetime','2099-01-01T00:00:00Z');
+  await expect(row(names[2])).toContainText('Expired');
+  await expect(row(names[1])).toContainText('Revoked');
+  await trash(names[0]).click();
+  const dialog=page.getByRole('dialog',{name:'Delete API key'});
+  await expect(dialog).toContainText('Applications using an active key will lose access');
+  const confirm=dialog.getByRole('button',{name:'Confirm Deletion'});
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('Confirm API key name').fill('wrong');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  expect(writes).toHaveLength(0);
+  unavailable=true;
+  await trash(names[0]).click();await dialog.getByLabel('Confirm API key name').fill(names[0]);await confirm.click();
+  await expect(dialog.getByRole('alert')).toHaveText('Deletion not confirmed');
+  await expect(row(names[0])).toBeVisible();
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  unavailable=false;
+  for(const n of names){
+    await trash(n).click();await dialog.getByLabel('Confirm API key name').fill(n);await confirm.click();
+    await expect(row(n)).toHaveCount(0);
+  }
+  expect(writes).toEqual([0,0,1,2].map(i=>({key_action:'delete',project_id:projectId,key_id:ids[i],confirmation_name:names[i]})));
+  // Role denial invalidates access and removes stale inventory rather than reporting success.
+  keys=[{id:ids[0],name:names[0],masked_key:'fixture…1234',scopes:null,is_active:true,revoked_at:null,expires_at:'2099-01-01T00:00:00Z'}];
+  viewer=true;await page.reload();await expect(trash(names[0])).toBeDisabled();
+  viewer=false;await page.reload();await expect(trash(names[0])).toBeEnabled();
+  denied=true;await trash(names[0]).click();await dialog.getByLabel('Confirm API key name').fill(names[0]);await confirm.click();
+  await expect(page.getByText('API key inventory is no longer authorized.')).toBeVisible();
+  await expect(row(names[0])).toHaveCount(0);
+  expect(keys).toHaveLength(1);
+  expect(await page.evaluate(()=>JSON.stringify(localStorage)+JSON.stringify(sessionStorage))).not.toContain(ids[0]);
 });
