@@ -3,12 +3,15 @@
 The normal production path is unchanged for non-DDL app changes. Arbitrary
 SQL, changed historic files, Go authority/ownership migrations, role changes,
 new direct grants and generic overrides remain ineligible. This new controller
-has one **dormant** exact profile `dormant-timing-posture-v1`. It permits only
+uses a root-owner authority envelope distinct from candidate profile execution.
+The current reviewed candidate implements one **dormant** exact profile `dormant-timing-posture-v1`. It permits only
 the two independently reviewed newly added regular sources in exact order:
 `production_timing_history_v2_draft.sql` and
 `production_delivery_security_posture_draft.sql`. Their Git blob and SHA-256
-are pinned in the host and candidate code; a prefix, subset, edited file,
-different source or arbitrary SQL is refused. No API definer grant is added.
+are pinned in the current candidate command; the installed host verifies
+an independently root-protected ordered source list against the actual
+new candidate Git tree and exact reviewed command blob. A prefix, subset,
+edited file, different source or arbitrary SQL is refused by this candidate. No API definer grant is added.
 The timing invoker readiness helpers preserve the old 13-definer inventory;
 the new timing readiness remains false, and posture is not activated.
 
@@ -21,13 +24,18 @@ pair, full PG catalog compatibility and old-version writer/role checks. No new
 database or reset is needed. The owner must then provide root-owned regular
 0600 files in the existing controller configuration directory:
 
-* `reviewed-go-forward.json`: schema_version 1; profile; exact old and
-  candidate revisions, database and existing Go target UUID; exact ordered
-  file list (path/blob_sha/source_sha256); pre_catalog_sha256 and
+* `reviewed-go-forward.json`: schema_version 2; exact profile, role_profile,
+  fixed four runtime_roles, explicit sorted api_before/api_after signature
+  lists and semantic_contract_sha256 from reviewed candidate profile; exact
+  old and candidate revisions, database and existing Go target UUID; exact
+  ordered new production SQL file list (path/blob_sha/source_sha256) and
+  exact candidate_command path/blob_sha/source_sha256; pre_catalog_sha256,
   post_catalog_sha256; compatibility_proof_sha256 of actual reviewed proof.
-* `reviewed-go-forward-proof.json`: schema_version 1; same profile/revisions/
-  database/target and pre/post catalog hashes; files_sha256 of canonical
-  ordered file entries; one to sixteen unique actual reviewed rehearsal
+* `reviewed-go-forward-proof.json`: schema_version 2; same profile, role
+  profile, runtime roles, old/new signature list, semantic contract, candidate
+  command identity, revisions/database/target and pre/post catalog hashes;
+  files_sha256 of canonical ordered file entries; one to sixteen unique
+  actual reviewed rehearsal
   receipt SHA-256 identities. These bind evidence; a digest is not evidence.
 
 Do not use the synthetic fixture's manifest as owner evidence. Determine the
@@ -59,6 +67,17 @@ activate runtime capabilities or change the normal controller traffic switch.
 If after apply a runtime staging failure occurs, old writer compatibility is
 the prerequisite for safe restoration of the old route, not schema reversal.
 
+The host's envelope admits only newly added narrowly named production SQL
+files (no rewrites, path escape or arbitrary script) and binds exact reviewed
+candidate command bytes; the host never executes SQL itself or approves a
+profile. A later code-reviewed candidate may implement a new exact static
+profile with its own explicitly approved file order, semantic role inventory,
+actual compatibility proof and source checksum. Unknown profile or wrong
+bytes/inventory fails in the candidate before any SQL/lock; root's protected
+manifest cannot be supplied by the candidate. The host does not need a new
+installation for each such ordinary reviewed forward profile. This envelope
+is not general SQL permission and cannot expand the fixed runtime role set.
+
 The current profile is deliberately not a working timing/posture route.
 Future *reviewed* profile and adapter must supply actual Go worker/proxy/role
 proof and a complete explicit new readiness signature inventory (legacy 13
@@ -67,7 +86,8 @@ old runtime compatibility and exact scope, and not expose direct table grants.
 The current owner review must not be treated as authorization for any such
 future grant. No production command has been executed by this candidate.
 
-Native GitHub-hosted PostgreSQL fixture checks both exact immutable source
+Native GitHub-hosted PostgreSQL fixture checks unknown/partial/reordered
+profile and wrong source bytes refusal, both exact immutable source
 checkouts and real bootstrapped roles, actual catalog pre/post proof, atomic
 rollback on incorrect post hash, explicit same-name permissive RLS/view drift,
 sequence/schema privilege and API grant-option refusal, idempotent exact post

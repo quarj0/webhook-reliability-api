@@ -718,16 +718,17 @@ def runtime_networks(engine, old_api, gateway, revision):
 def supported_runtime_paths(paths, *, go_manifest=None):
     # Application Go code is eligible; schema, infrastructure, and ownership
     # protocol changes must still receive dedicated compatibility review.
+    requested = go_forward.forward_paths(paths)
     if go_manifest is not None:
         try:
             go_forward.validate(go_manifest)
         except ValueError:
             return False
-        if set(paths) & go_forward.PATHS != go_forward.PATHS:
+        if requested != {entry["path"] for entry in go_manifest["files"]}:
             return False
     remaining = set()
     for path in paths:
-        if path in go_forward.PATHS and go_manifest is not None:
+        if path in requested and go_manifest is not None:
             continue
         if path.startswith("dataplane/"):
             if not path.endswith((".go", "/go.mod", "/go.sum")) or any(
@@ -989,7 +990,7 @@ def run_runtime(host, github, *, apply_changes=False, explicit=None):
             require(explicit == revision, "Operator approval is not current main")
         paths = changed_paths(github, active["revision"], revision)
         go_manifest = None
-        if set(paths) & go_forward.PATHS:
+        if go_forward.forward_paths(paths):
             go_manifest = go_forward.load_host_manifest(
                 HOST_HOME / "reviewed-go-forward.json",
                 HOST_HOME / "reviewed-go-forward-proof.json",

@@ -1,15 +1,18 @@
 """Exact dormant additive Go schema. No route, runtime or new role grant."""
 
+import hashlib
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connection, transaction
 
 from scripts.ops.production_go_forward_manifest import (
+    ROLES,
     decode,
     digest,
     require,
     source_bytes,
+    validate,
 )
 
 API_ROLE = "hookstride_prod_go_api"
@@ -35,6 +38,43 @@ NEW_DEFINERS = (
     "hookstride_data.api_event_list_v2(bytea,text,text,text,text,text,text,integer,timestamptz,timestamptz,bigint,bigint,boolean,text,text)",
     "hookstride_data.api_delivery_security_posture(bytea,uuid,uuid)",
 )
+
+# Candidate-owned *code-reviewed* exact profile, separate from the host
+# authority envelope. A future reviewed candidate changes this allowlist;
+# unknown profile strings or source never gain an execution path.
+PROFILE = "dormant-timing-posture-v1"
+ROLE_PROFILE = "exact-restricted-runtime-v1"
+FILES = (
+    {
+        "path": "dataplane/production_timing_history_v2_draft.sql",
+        "blob_sha": "8e213a9d1a8d58f588265d336680633ae5fb42e7",
+        "source_sha256": "34f25796dea7da50f9497750d8284be1d0e77601be875658d1cae1cd4be6ae85",
+    },
+    {
+        "path": "dataplane/production_delivery_security_posture_draft.sql",
+        "blob_sha": "d8491ff4111a0e5d65bdb87af0d837590060f5c0",
+        "source_sha256": "f93ece127c97a1c2383d45ca650b99ab99ee927429fb26cde11f52d8bb957805",
+    },
+)
+
+
+def profile_contract():
+    return {
+        "profile": PROFILE, "role_profile": ROLE_PROFILE, "runtime_roles": ROLES,
+        "api_before": sorted(LEGACY), "api_after": sorted(LEGACY),
+        "files": list(FILES), "behavior": "dormant-no-new-definer-grants",
+    }
+
+
+def validate_profile(manifest):
+    validate(manifest)
+    contract = profile_contract()
+    require(all(manifest[key] == contract[key] for key in (
+        "profile", "role_profile", "runtime_roles", "api_before", "api_after", "files",
+    )) and manifest["semantic_contract_sha256"] == digest(contract),
+            "Candidate does not implement this exact reviewed Go forward profile")
+    return manifest
+
 
 # Stable semantic catalog, not row data, OIDs, credentials or tenant values.
 # Compare all objects in the Go schema; normalize the schema owner's name only
@@ -228,6 +268,7 @@ def verify_legacy_inventory(cursor):
 
 
 def inspect(cursor, manifest):
+    validate_profile(manifest)
     cursor.execute("SET LOCAL search_path=pg_catalog")
     cursor.execute("""SELECT current_database(),id::text,
         session_user=current_user AND current_user=pg_get_userbyid(
@@ -245,6 +286,12 @@ def inspect(cursor, manifest):
 
 
 def apply_exact(cursor, manifest, statements):
+    validate_profile(manifest)
+    require(type(statements) is list and len(statements)==len(FILES)
+            and all(type(statement) is str
+                    and hashlib.sha256(statement.encode()).hexdigest()==entry['source_sha256']
+                    for statement, entry in zip(statements, FILES, strict=True)),
+            "Exact candidate Go SQL bytes refused")
     # Called only inside one transaction. Serialize DDL and exact worker table
     # locks; a busy table fails closed via bounded timeout, never kills work.
     cursor.execute("SET LOCAL lock_timeout='3s'")
@@ -272,9 +319,10 @@ class Command(BaseCommand):
         from json import dumps
 
         try:
-            manifest = decode(options["manifest_json"])
-            statements = [source_bytes(Path(__file__).resolve().parents[4], entry)
-                          for entry in manifest["files"]]
+            manifest = validate_profile(decode(options["manifest_json"]))
+            root = Path(__file__).resolve().parents[4]
+            source_bytes(root, manifest["candidate_command"], command=True)
+            statements = [source_bytes(root, entry) for entry in manifest["files"]]
             connection.ensure_connection()
             require(connection.vendor == "postgresql" and connection.connection.pgconn.ssl_in_use
                     and connection.connection.info.dsn_parameters.get("sslmode") == "verify-full",

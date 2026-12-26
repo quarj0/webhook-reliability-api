@@ -1,4 +1,10 @@
-"""Host/candidate shared exact, owner-reviewed dormant Go DDL authority."""
+"""Root-owner authority envelope for exact, separately reviewed Go DDL.
+
+The installed host never interprets or executes SQL. It validates the protected
+owner envelope against current immutable source. The reviewed candidate's
+command must separately hard-pin the profile, exact files and semantic role
+inventory; the envelope is not a general-purpose SQL runner.
+"""
 import hashlib
 import json
 import os
@@ -10,22 +16,12 @@ SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 DATABASE = re.compile(r"[A-Za-z0-9_.-]{1,63}")
-PROFILE = "dormant-timing-posture-v1"
-# These two independently reviewed files, exact order, no arbitrary SQL or
-# optional subsets. This profile does not grant the new definer wrappers.
-FILES = (
-    {
-        "path": "dataplane/production_timing_history_v2_draft.sql",
-        "blob_sha": "8e213a9d1a8d58f588265d336680633ae5fb42e7",
-        "source_sha256": "34f25796dea7da50f9497750d8284be1d0e77601be875658d1cae1cd4be6ae85",
-    },
-    {
-        "path": "dataplane/production_delivery_security_posture_draft.sql",
-        "blob_sha": "d8491ff4111a0e5d65bdb87af0d837590060f5c0",
-        "source_sha256": "f93ece127c97a1c2383d45ca650b99ab99ee927429fb26cde11f52d8bb957805",
-    },
-)
-PATHS = frozenset(item["path"] for item in FILES)
+PROFILE_NAME = re.compile(r"[a-z][a-z0-9-]{2,80}-v[1-9][0-9]{0,2}")
+FORWARD_PATH = re.compile(r"dataplane/production_[a-z0-9_]{3,100}\.sql")
+SIGNATURE = re.compile(r"hookstride_data\.api_[a-z0-9_]{1,80}\([a-z0-9_,\[\] ]{0,160}\)")
+COMMAND_PATH = "apps/controlplane/management/commands/production_expand_go_schema.py"
+ROLES = ["hookstride_prod_go_api", "hookstride_prod_go_legacy",
+         "hookstride_prod_go_publisher", "hookstride_prod_go_worker"]
 
 
 def require(ok, message):
@@ -49,18 +45,36 @@ def _unique(pairs):
     return result
 
 
+def forward_paths(paths):
+    return {path for path in paths if FORWARD_PATH.fullmatch(path)}
+
+
+def _entry(item, *, command=False):
+    require(type(item) is dict and set(item) == {"path", "blob_sha", "source_sha256"},
+            "Invalid Go forward source entry")
+    require(type(item["path"]) is str and (
+        item["path"] == COMMAND_PATH if command else bool(FORWARD_PATH.fullmatch(item["path"]))
+    ) and type(item["blob_sha"]) is str and SHA.fullmatch(item["blob_sha"])
+      and type(item["source_sha256"]) is str and DIGEST.fullmatch(item["source_sha256"]),
+            "Invalid Go forward source path or digest")
+    return item
+
+
 def validate(value):
     require(type(value) is dict and set(value) == {
-        "schema_version", "profile", "old_revision", "candidate_revision", "database",
-        "target_id", "pre_catalog_sha256", "post_catalog_sha256", "compatibility_proof_sha256",
-        "files",
+        "schema_version", "profile", "role_profile", "runtime_roles",
+        "api_before", "api_after", "semantic_contract_sha256",
+        "old_revision", "candidate_revision", "database", "target_id",
+        "pre_catalog_sha256", "post_catalog_sha256", "compatibility_proof_sha256",
+        "files", "candidate_command",
     }, "Invalid Go forward manifest fields")
-    require(type(value["schema_version"]) is int and value["schema_version"] == 1
-            and value["profile"] == PROFILE, "Unreviewed Go forward profile")
+    require(type(value["schema_version"]) is int and value["schema_version"] == 2,
+            "Unsupported Go forward authority envelope")
     for key, pattern in (
+        ("profile", PROFILE_NAME), ("role_profile", PROFILE_NAME),
         ("old_revision", SHA), ("candidate_revision", SHA), ("database", DATABASE),
         ("target_id", UUID), ("pre_catalog_sha256", DIGEST), ("post_catalog_sha256", DIGEST),
-        ("compatibility_proof_sha256", DIGEST),
+        ("semantic_contract_sha256", DIGEST), ("compatibility_proof_sha256", DIGEST),
     ):
         require(type(value[key]) is str and pattern.fullmatch(value[key]),
                 "Invalid Go forward identity")
@@ -68,7 +82,19 @@ def validate(value):
             and value["pre_catalog_sha256"] != value["post_catalog_sha256"]
             and value["target_id"] != "00000000-0000-0000-0000-000000000000",
             "Distinct exact forward identities required")
-    require(value["files"] == list(FILES), "Unreviewed Go SQL file/order/source")
+    require(value["runtime_roles"] == ROLES, "Go runtime role inventory cannot be expanded")
+    for key in ("api_before", "api_after"):
+        signatures = value[key]
+        require(type(signatures) is list and 1 <= len(signatures) <= 64
+                and all(type(item) is str and SIGNATURE.fullmatch(item) for item in signatures)
+                and signatures == sorted(set(signatures)),
+                "Invalid explicit Go API signature inventory")
+    require(type(value["files"]) is list and 1 <= len(value["files"]) <= 8,
+            "Invalid bounded Go source list")
+    names = [_entry(item)["path"] for item in value["files"]]
+    require(len(set(names)) == len(names), "Duplicate Go forward SQL file")
+    _entry(value["candidate_command"], command=True)
+    require(len(canonical(value).encode()) <= MAX_BYTES, "Go envelope size refused")
     return value
 
 
@@ -91,34 +117,37 @@ def _private_bytes(path):
 
 
 def load_host_manifest(path, proof_path, *, active, candidate, changed, old_tree, tree):
-    """Root-only and exact source revision, no candidate self-approval."""
-    requested = set(changed) & PATHS
+    """Root-only exact reviewed source and command; never candidate self-approval."""
+    requested = forward_paths(changed)
     if not requested:
         return None
-    require(requested == PATHS, "Partial Go forward schema profile")
     value = decode(_private_bytes(path).decode())
     require(value["old_revision"] == active["revision"]
             and value["candidate_revision"] == candidate["revision"],
             "Go forward manifest revision mismatch")
+    require(requested == {entry["path"] for entry in value["files"]},
+            "Missing, partial or extra Go forward SQL profile")
     for entry in value["files"]:
         name = entry["path"]
         require(name not in old_tree and tree.get(name) == ("blob", "100644", entry["blob_sha"]),
                 "Go forward schema is not an exact newly added regular source")
+    command = value["candidate_command"]
+    require(tree.get(command["path"]) == ("blob", "100644", command["blob_sha"]),
+            "Reviewed Go forward candidate command changed")
     raw = _private_bytes(proof_path)
     require(hashlib.sha256(raw).hexdigest() == value["compatibility_proof_sha256"],
             "Go forward compatibility receipt changed")
     proof = json.loads(raw.decode(), object_pairs_hook=_unique)
-    require(type(proof) is dict and set(proof) == {
-        "schema_version", "profile", "old_revision", "candidate_revision", "database",
-        "target_id", "pre_catalog_sha256", "post_catalog_sha256", "files_sha256",
-        "rehearsal_receipts",
-    }, "Invalid Go forward proof")
-    require(type(proof["schema_version"]) is int and proof["schema_version"] == 1
-            and all(proof[key] == value[key] for key in (
-                "profile", "old_revision", "candidate_revision", "database", "target_id",
-                "pre_catalog_sha256", "post_catalog_sha256",
-            )) and proof["files_sha256"] == digest(value["files"]),
-            "Go forward proof scope mismatch")
+    keys = (
+        "schema_version", "profile", "role_profile", "runtime_roles",
+        "api_before", "api_after", "semantic_contract_sha256",
+        "old_revision", "candidate_revision", "database", "target_id",
+        "pre_catalog_sha256", "post_catalog_sha256", "candidate_command",
+    )
+    require(type(proof) is dict and set(proof) == set(keys) | {"files_sha256", "rehearsal_receipts"}
+            and all(proof[key] == value[key] for key in keys)
+            and proof["files_sha256"] == digest(value["files"]),
+            "Go forward proof scope/inventory/command mismatch")
     receipts = proof["rehearsal_receipts"]
     require(type(receipts) is list and 0 < len(receipts) <= 16
             and all(type(item) is str and DIGEST.fullmatch(item) for item in receipts)
@@ -126,8 +155,8 @@ def load_host_manifest(path, proof_path, *, active, candidate, changed, old_tree
     return value
 
 
-def source_bytes(root, entry):
-    require(entry in FILES, "Unreviewed Go SQL source")
+def source_bytes(root, entry, *, command=False):
+    _entry(entry, command=command)
     path = root / entry["path"]
     require(path.is_file() and not path.is_symlink(), "Go forward source is not regular")
     raw = path.read_bytes()
