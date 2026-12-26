@@ -155,10 +155,10 @@ def test_post_and_patch_send_token_in_header_only_and_do_not_follow_redirects(mo
 
     monkeypatch.setattr(cli.httpx, "Client",
                         lambda **opts: original(transport=httpx.MockTransport(handler), **opts))
-    session = cli.Session("production", None, None, True, True)
+    session = cli.Session("production", None, None, True, True, "v1")
     for method in ("POST", "PATCH"):
         assert cli._request(
-            session, "/control/v2/projects/", method=method, json_body={"name": "Test"}
+            session, "/control/v1/projects/", method=method, json_body={"name": "Test"}
         )["id"] == PROJECT
     assert [request.method for request in seen] == ["POST", "PATCH"]
     for request in seen:
@@ -175,9 +175,9 @@ def test_forbidden_write_responses_never_expose_backend_body(monkeypatch):
             403, json={"detail": "test_secret_do_not_echo"}
         )), **opts
     ))
-    session = cli.Session("production", None, None, True, True)
+    session = cli.Session("production", None, None, True, True, "v1")
     try:
-        cli._request(session, f"/control/v2/projects/{PROJECT}/",
+        cli._request(session, f"/control/v1/projects/{PROJECT}/",
                      method="PATCH", json_body={"name": "New"})
     except cli.CLIError as exc:
         assert "HTTP 403" in str(exc)

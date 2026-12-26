@@ -89,7 +89,10 @@ jobs:
           actions preview
           actions apply
           COMMANDS
+          HOOKSTRIDE_TEST_CLI_EXECUTABLE="$smoke_dir/bin/hookstride" uv run --locked --project cli pytest -c cli/pyproject.toml -q cli/tests/test_version_compatibility.py
           rm -rf -- "$smoke_dir"
+      - name: Verify installed upgrade from the published CLI 1.2.0
+        run: python cli/check_previous_release_upgrade.py dist
       - name: Verify source distribution installation
         run: |
           set -euo pipefail

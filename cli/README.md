@@ -2,11 +2,11 @@
 
 Send a webhook, see whether it arrived, and inspect delivery attempts without leaving your terminal. The official [Hookstride](https://hookstride.com) CLI also lets you manage projects and destinations, and preview supported changes before applying them.
 
-The CLI connects to production by default. You can check service readiness without signing in. For commands that access a workspace, you need a Hookstride account and the appropriate credential.
+CLI 1.3 selects API v2 by default for both production and development. Use an explicit `--api-version` for a compatible origin; `--api-url` changes the origin, not the chosen API version. You can check service readiness without signing in. For commands that access a workspace, you need a Hookstride account and the appropriate credential.
 
 ## Installation
 
-Requires Python 3.11 or later.
+Requires Python 3.11 or later. CLI 1.3 supports both API v1 and API v2. Both environments default to v2. If you are using CLI 1.2.0, production defaults to v1; explicitly select v2 for a verified v2 production origin. Check the installed version with hookstride --version. Override the selected version explicitly with `--api-version v1` or `--api-version v2` when your environment supports it. The CLI never switches versions in response to errors and never automatically resubmits an uncertain event.
 
 ```bash
 uv tool install hookstride-cli
@@ -23,9 +23,10 @@ Check your installation and API connectivity:
 ```bash
 hookstride --version
 hookstride status
+hookstride --env dev --api-version v2 status
 ```
 
-To upgrade an existing installation, use `uv tool upgrade hookstride-cli` or `pipx upgrade hookstride-cli`. To remove the CLI, use `uv tool uninstall hookstride-cli` or `pipx uninstall hookstride-cli`.
+To upgrade an existing installation to this release, use `uv tool upgrade hookstride-cli` or `pipx upgrade hookstride-cli`. To remove the CLI, use `uv tool uninstall hookstride-cli` or `pipx uninstall hookstride-cli`.
 
 ## Getting started
 
@@ -100,9 +101,13 @@ To submit your own JSON object, save it in a file:
 hookstride events send DESTINATION_UUID --type order.paid --payload-file order.json --wait
 ```
 
-Use `--payload-file` for a UTF-8 JSON object up to 64 KiB. The default event type is `webhook.test`; change it with `--type`. Without `--wait`, an accepted event is queued or durably held for credits, not necessarily delivered. A held receipt includes its expiry; replenish credits before that deadline. Expired held events are not delivered or charged. The CLI negotiates the held-event contract and creates a unique idempotency key unless you supply `--idempotency-key`. Retry an uncertain submission with the same key and unchanged data; HTTP 429 is non-acceptance. With `--wait`, a failure or timeout returns a nonzero exit code. A timeout doesn't cancel delivery. If an event ID was returned, inspect it with `events show` before sending again.
+Use `--payload-file` for a UTF-8 JSON object up to 64 KiB with API v1 or 256 KiB with API v2. The default event type is `webhook.test`; change it with `--type`. Without `--wait`, an accepted event is not necessarily delivered. With API v2 only, a new HTTP 202 may mean durably held for credits; the receipt includes its expiry. Expired held events are not delivered or charged. The CLI uses an idempotency key on both versions (generating one unless you supply `--idempotency-key`) and negotiates held-event receipts on API v2 only. Retry an uncertain submission only with the same selected API version, origin, idempotency key and unchanged data. In particular, an upgrade never authorizes switching an unresolved v1 submission to v2. HTTP 429 is non-acceptance; the CLI does not automatically retry or fall back to another version. With `--wait`, a failure or timeout returns a nonzero exit code. A timeout doesn't cancel delivery. If an event ID was returned, inspect it with `events show` before sending again.
 
-For non-interactive sends, inject `HOOKSTRIDE_PRODUCTION_API_KEY` from your secret manager. For `--env dev`, use `HOOKSTRIDE_DEV_API_KEY` for that environment.
+For non-interactive sends, inject `HOOKSTRIDE_PRODUCTION_API_KEY` from your secret manager. For `--env dev`, use `HOOKSTRIDE_DEV_API_KEY` for that environment. For a v2 development project and a disposable destination you control:
+
+```bash
+hookstride --env dev --api-version v2 --project PROJECT_UUID events send DESTINATION_UUID --type order.paid --payload-file order.json --idempotency-key order-12345 --wait
+```
 
 ## Delivery insights and exports
 
@@ -115,7 +120,7 @@ hookstride --json events export --status failed > failed-events.json
 
 - **Stats:** totals for the selected project, including events still pending.
 - **Metrics:** delivery results for a 1-, 7-, or 30-day UTC window, plus the current queue backlog.
-- **Status:** current API readiness; add `--pipeline` to include delivery-worker readiness. This isn't a historical uptime report.
+- **Status:** service readiness; when v2 is selected, also check canonical v2 health. The v1 status command retains the original public health and readiness checks and does not prove v2 availability. Add `--pipeline` for the existing worker readiness signal, not an end-to-end delivery or uptime guarantee. This isn't a historical uptime report.
 - **Export:** up to 200 matching events and their redacted attempts. Narrow your filters if the export is truncated. Treat exported event data as private.
 
 ## Confirmed actions
@@ -168,7 +173,7 @@ hookstride --project PROJECT_UUID --json events list --status failed
 hookstride --no-color destinations list
 ```
 
-Use `--json` for machine-readable output and check the exit code as well as the response. The CLI saves project selection separately for production and development. It does not write Control API tokens or project delivery keys to the settings file.
+Use `--json` for machine-readable output and check the exit code as well as the response. The CLI saves project selection separately for production and development. `hookstride --json config show` includes the selected API version. A console retains the API version chosen at startup for that environment and switches to the other environment’s default when you run `set env`. It does not write Control API tokens or project delivery keys to the settings file.
 
 Run `hookstride --help` for all commands or append `--help` to a command for its options.
 
@@ -182,7 +187,7 @@ Run `hookstride --help` for all commands or append `--help` to a command for its
 ## Resources
 
 - [Website](https://hookstride.com)
-- [Documentation](https://hookstride.com/docs)
+- [CLI documentation](https://hookstride.com/docs#cli-console)
 - [Service status](https://status.hookstride.com)
 - [Support](https://hookstride.com/support)
 

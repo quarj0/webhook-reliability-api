@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hookstride-cli"
-version = "1.0.0"
+version = "1.3.0"
 description = "Manage webhook delivery, monitor events, and automate Hookstride workflows from your terminal."
 readme = "README.md"
 keywords = ["webhooks", "hookstride", "cli", "developer-tools"]
@@ -30,7 +30,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://hookstride.com"
-Documentation = "https://hookstride.com/docs"
+Documentation = "https://hookstride.com/docs#cli-console"
 Support = "https://hookstride.com/support"
 "Service status" = "https://status.hookstride.com"
 
