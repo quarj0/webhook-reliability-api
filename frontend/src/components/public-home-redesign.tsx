@@ -28,7 +28,7 @@ curl -X POST 'https://api-dev.hookstride.com/api/v2/events/' \\
     "payload": { "order_id": "1042", "amount": 4900, "currency": "usd" }
   }'`,
   cli: `# Published CLI 1.2.0 (API v1 production, API v2 development)
-uv tool install 'hookstride-cli==1.2.0'
+uv tool install hookstride-cli
 hookstride --version
 
 # With your configured credentials and project selection

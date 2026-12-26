@@ -28,14 +28,14 @@ export default function CliDocsPage() {
         <p>Run <code>hookstride --version</code> to check your installed release.</p>
       </ClientGuideSection>
       <ClientGuideSection id="install" title="Installation">
-        <p>Python 3.11 or newer is required. Install the published 1.2.0 release with uv or pipx rather than adding it to your service’s runtime dependencies. These examples pin the currently published version for reproducibility.</p>
+        <p>Python 3.11 or newer is required. Install the published 1.2.0 release with uv or pipx rather than adding it to your service’s runtime dependencies. The install commands select the latest published release. For a reproducible build, optionally pin <code>hookstride-cli==1.2.0</code>.</p>
         <h3 className="guide-subheading">Install with uv</h3>
-        <CodeBlock id="cli-uv-install" copyLabel="Copy uv installation">{"uv tool install \"hookstride-cli==1.2.0\"\nhookstride --version\nhookstride status"}</CodeBlock>
+        <CodeBlock id="cli-uv-install" copyLabel="Copy uv installation">{"uv tool install hookstride-cli\nhookstride --version\nhookstride status"}</CodeBlock>
         <h3 className="guide-subheading">Alternative: pipx</h3>
-        <CodeBlock id="cli-pipx-install" copyLabel="Copy pipx installation">{"pipx install \"hookstride-cli==1.2.0\"\nhookstride --version"}</CodeBlock>
+        <CodeBlock id="cli-pipx-install" copyLabel="Copy pipx installation">{"pipx install hookstride-cli\nhookstride --version"}</CodeBlock>
         <h3 className="guide-subheading">Manage an installed release</h3>
-        <CodeBlock id="cli-upgrade" copyLabel="Copy uv upgrade command">{"uv tool upgrade hookstride-cli==1.2.0"}</CodeBlock>
-        <p>For a pipx installation, use <code>pipx install --force hookstride-cli==1.2.0</code>. To remove it, use <code>uv tool uninstall hookstride-cli</code> or <code>pipx uninstall hookstride-cli</code>. Review release notes before upgrading production automation.</p>
+        <CodeBlock id="cli-upgrade" copyLabel="Copy uv upgrade command">{"uv tool upgrade hookstride-cli"}</CodeBlock>
+        <p>For a pipx installation, use <code>pipx upgrade hookstride-cli</code>. To remove it, use <code>uv tool uninstall hookstride-cli</code> or <code>pipx uninstall hookstride-cli</code>. If you use pip in a Python virtual environment, run <code>pip install -U hookstride-cli</code>. Review release notes before upgrading production automation.</p>
       </ClientGuideSection>
       <ClientGuideSection id="authentication" title="Authentication and credentials">
         <div className="guide-grid">

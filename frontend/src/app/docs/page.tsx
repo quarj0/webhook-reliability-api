@@ -264,7 +264,7 @@ export default async function DocsPage() {
                 Install
               </h3>
               <CodeBlock id="guide-cli-install" copyLabel="Copy CLI install command">
-                {'uv tool install "hookstride-cli==1.2.0"'}
+                {'uv tool install hookstride-cli'}
               </CodeBlock>
               <h3 className="guide-subheading">
                 CLI: run a command
