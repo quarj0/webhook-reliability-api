@@ -1653,10 +1653,10 @@ function useScopedList(scope, field, seed) {
 
 const deliverySections = new Set([
   'overview', 'logs', 'dlq', 'destinations', 'projects', 'security',
-  'sources', 'support', 'test-studio',
+  'sources', 'test-studio',
 ]);
 const dashboardSections = new Set([
-  ...deliverySections, 'dlq', 'routing', 'portal', 'billing', 'account', 'workspace',
+  ...deliverySections, 'dlq', 'routing', 'portal', 'billing', 'account', 'workspace', 'support',
 ]);
 const ProductionDelivery = dynamic(
   () => import('../new-dashboard/dashboard').then(module => module.ProductionDelivery),
