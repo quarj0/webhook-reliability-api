@@ -31,7 +31,8 @@ def restricted_queries(port, ca):
     with psycopg.connect(**args) as conn:
         assert conn.pgconn.ssl_in_use
         assert conn.execute(PUBLISHER_SESSION_PROOF_SQL).fetchone() == EXPECTED_SESSION
-        assert conn.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone() == (True,)
+        ssl_row = conn.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone()
+        assert ssl_row == (True,)
         assert conn.execute("SELECT id FROM gateway_scope ORDER BY id").fetchall() == [(1,)]
         try:
             conn.execute("INSERT INTO gateway_scope VALUES (3, 'mine')")
@@ -118,7 +119,8 @@ def main():
     )
     for module in modules:
         asyncio.run(exercise(module, ca, port))
-        print(f"PASS {module.__name__}: restricted scoped SCRAM-PLUS TLS TCP, cap, denial and recovery")
+        print(f"PASS {module.__name__}: restricted scoped SCRAM-PLUS TLS TCP, "
+              "cap, denial and recovery")
 
 
 if __name__ == "__main__":

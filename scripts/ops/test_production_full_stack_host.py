@@ -52,9 +52,11 @@ class RetainedLegacyGatewayTests(unittest.TestCase):
         self.assertEqual(adapter._retained_live_api_slots(plan), {"old": "old", "new": "new"})
         states["new"] = False
         adapter.host.active.return_value = {"slot": "old", "revision": "a" * 40}
-        with patch("production_full_stack_host.os.path.lexists", return_value=False):
-            with self.assertRaisesRegex(ValueError, "journal authority"):
-                adapter._retained_live_api_slots(plan)
+        with (
+            patch("production_full_stack_host.os.path.lexists", return_value=False),
+            self.assertRaisesRegex(ValueError, "journal authority"),
+        ):
+            adapter._retained_live_api_slots(plan)
         with (
             patch("production_full_stack_host.os.path.lexists", side_effect=[True, False, False]),
             patch("production_full_stack_host.Journal") as journal,
@@ -62,10 +64,12 @@ class RetainedLegacyGatewayTests(unittest.TestCase):
             journal.return_value.read.return_value = {"state": "pending", "plan": plan}
             self.assertEqual(adapter._retained_live_api_slots(plan), {"old": "old"})
             journal.return_value.read.return_value = {"state": "committed", "plan": plan}
-            with patch("production_full_stack_host.os.path.lexists",
-                       side_effect=[True, False, False]):
-                with self.assertRaisesRegex(ValueError, "journal authority"):
-                    adapter._retained_live_api_slots(plan)
+            with (
+                patch("production_full_stack_host.os.path.lexists",
+                      side_effect=[True, False, False]),
+                self.assertRaisesRegex(ValueError, "journal authority"),
+            ):
+                adapter._retained_live_api_slots(plan)
         states.update(old=False, new=True)
         adapter.host.active.return_value = {"slot": "new", "revision": "b" * 40}
         with (

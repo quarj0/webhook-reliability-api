@@ -103,7 +103,8 @@ LEGACY_GATEWAY_TLS_PROBE = (
     "channel_binding='require',connect_timeout=8,autocommit=True,**extra) as connection:\n"
     "    assert connection.pgconn.ssl_in_use; "
     f"assert connection.execute({PUBLISHER_SESSION_PROOF_SQL!r}).fetchone()=="
-    "('hookstride_prod_go_publisher','hookstride_prod_go_publisher',False,False,False,False,False,False)"
+    "('hookstride_prod_go_publisher','hookstride_prod_go_publisher',"
+    "False,False,False,False,False,False)"
 )
 SIGNATURE = (
     "import hashlib,psycopg; from pathlib import Path; "
@@ -337,12 +338,15 @@ class FullStackHost:
         require((endpoint.get("IPAMConfig") or {}).get("IPv4Address") == "10.240.242.2",
                 "Worker fixed address not explicitly configured")
         _docker(["exec", worker["Id"], "python", "-B", "-c", ROUTE_PROBE])
-        gateway_signature = _docker(["exec", services[GATEWAY]["Id"], "python", "-B", "-c", SIGNATURE])
+        gateway_signature = _docker([
+            "exec", services[GATEWAY]["Id"], "python", "-B", "-c", SIGNATURE,
+        ])
         candidate_signature = _docker(["exec", slot, "python", "-B", "-c", SIGNATURE])
         legacy_peer = None
         if gateway_signature != candidate_signature and private_network is not None:
             active = self.host.active()
-            require(active["revision"] == old_revision, "Retained gateway active generation changed")
+            require(active["revision"] == old_revision,
+                    "Retained gateway active generation changed")
             legacy_peer = _docker(["exec", active["slot"], "python", "-B", "-c", SIGNATURE])
         require(retained_django_gateway_compatible(gateway_signature, candidate_signature,
                                                    legacy_peer=legacy_peer),
