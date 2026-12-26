@@ -18,7 +18,7 @@ from apps.controlplane.go_inbound_sync import (
 )
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.events.go_history import uses_go_history
-from apps.ingress.control_api import _project
+from apps.ingress.control_api import _project, route_inventory_page
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.source_lifecycle import _authorize_locked, _locked_source, _snapshot
@@ -190,8 +190,10 @@ class IncomingRouteLifecycleCollectionView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = _route_project(request, project_id)
-        routes = _routes(project).select_related("source")
-        return Response({"routes": [_route_dict(route) for route in routes]},
+        routes, pagination = route_inventory_page(
+            request, _routes(project).select_related("source"),
+        )
+        return Response({"routes": [_route_dict(route) for route in routes], **pagination},
                         headers={"Cache-Control": "private, no-store"})
 
     @extend_schema(request=RouteLifecycleCreateInput, responses={201: dict})

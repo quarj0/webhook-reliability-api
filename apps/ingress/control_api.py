@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q, TextField
+from django.db.models import Count, Exists, OuterRef, Q, TextField
 from django.db.models.functions import Cast, Lower
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -101,6 +101,8 @@ class SourceInput(serializers.Serializer):
 
 class SourceInventoryQuery(serializers.Serializer):
     q = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    source_id = serializers.UUIDField(required=False)
+    routing = serializers.ChoiceField(choices=IncomingSource.Routing.choices, required=False)
     provider = serializers.ChoiceField(
         choices=IncomingSource._meta.get_field("provider").choices, required=False,
     )
@@ -113,6 +115,37 @@ class SourceInventoryQuery(serializers.Serializer):
         if attrs["offset"] and "limit" not in attrs:
             raise ValidationError({"offset": "An offset requires a page limit."})
         return attrs
+
+
+class RouteInventoryQuery(serializers.Serializer):
+    source_id = serializers.UUIDField(required=False)
+    route_id = serializers.UUIDField(required=False)
+    limit = serializers.IntegerField(min_value=1, max_value=100, required=False)
+    offset = serializers.IntegerField(min_value=0, max_value=100000, default=0)
+
+    def validate(self, attrs):
+        if attrs["offset"] and "limit" not in attrs:
+            raise ValidationError({"offset": "An offset requires a page limit."})
+        return attrs
+
+
+def route_inventory_page(request, routes):
+    query = request.query_params
+    form = RouteInventoryQuery(data=query)
+    for field in form.fields:
+        if len(query.getlist(field)) > 1:
+            raise ValidationError({field: "Supply a single value."})
+    form.is_valid(raise_exception=True)
+    data = form.validated_data
+    for key, lookup in (("source_id", "source_id"), ("route_id", "pk")):
+        if key in data:
+            routes = routes.filter(**{lookup: data[key]})
+    count, limit, offset = routes.count(), data.get("limit"), data["offset"]
+    if count > 1024 and limit is None:
+        raise ValidationError("Use paginated route inventory or filter by source ID.")
+    ordered = routes.order_by("created_at", "pk")
+    rows = ordered[offset:offset + limit] if limit is not None else ordered
+    return rows, {"count": count, "limit": limit, "offset": offset}
 
 
 class SourceNameInput(serializers.Serializer):
@@ -463,8 +496,10 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         sources = IncomingSource.objects.filter(project=project)
-        if "provider" in data:
-            sources = sources.filter(provider=data["provider"])
+        if "source_id" in data:
+            sources = sources.filter(pk=data["source_id"])
+        if "routing" in data:
+            sources = sources.filter(routing=data["routing"])
         if "status" in data:
             sources = sources.filter(is_active=data["status"] == "active")
         if search := data.get("q"):
@@ -479,12 +514,24 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             sources = sources.filter(
                 Q(name__icontains=search) | Q(provider__icontains=search) | id_match
             )
+        provider_counts = {
+            row["provider"]: row["total"]
+            for row in sources.values("provider").annotate(total=Count("pk")).order_by()
+        }
+        if "provider" in data:
+            sources = sources.filter(provider=data["provider"])
         count = sources.count()
-        if count > 1024 and (data.get("limit") is None or data["sort"] == "volume"):
-            raise ValidationError(
-                "Use paginated name, newest or route ordering for large source inventories."
-            )
+        if count > 1024 and data.get("limit") is None:
+            raise ValidationError("Use paginated source inventory or filter by source ID.")
+        sort = data["sort"]
+        # Volume observations are bounded. Large filtered sets can still be
+        # browsed by name, with explicit disclosure that volume ordering is unavailable.
+        if count > 1024 and sort == "volume":
+            sort = "name"
         sources = sources.annotate(
+            has_source_default=Exists(EventRoute.objects.filter(
+                source_id=OuterRef("pk"), is_source_default=True,
+            )),
             connected_destinations=Count(
                 "routes__endpoint",
                 filter=Q(
@@ -502,7 +549,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         }
         offset, limit = data["offset"], data.get("limit")
         volume_metadata = {}
-        if data["sort"] == "volume":
+        if sort == "volume":
             # Filter by authorized project first. Unknown observations sort last
             # and are explicitly reported, never substituted with a zero.
             sources = list(sources.order_by(Lower("name"), "pk"))
@@ -527,7 +574,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             if limit is not None:
                 sources = sources[offset:offset + limit]
         else:
-            sources = sources.order_by(*ordering[data["sort"]])
+            sources = sources.order_by(*ordering[sort])
             if limit is not None:
                 sources = sources[offset:offset + limit]
             sources = list(sources)
@@ -545,11 +592,14 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                     {
                         **_source_dict(src, go_origin),
                         "connected_destinations": src.connected_destinations,
+                        "has_source_default": src.has_source_default,
                         "accepted_24h": volume.get(str(src.pk)),
                     }
                     for src in sources
                 ],
                 "count": count,
+                "provider_counts": provider_counts,
+                "sort_applied": sort,
                 **volume_metadata,
                 "limit": limit,
                 "offset": offset,
@@ -729,9 +779,13 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = _project(request, project_id)
+        routes, pagination = route_inventory_page(request, EventRoute.objects.filter(
+            source__project=project, endpoint__project=project,
+        ))
         return Response(
             {
                 "capacity": ingress_capacity(project, "route"),
+                **pagination,
                 "routes": [
                     {
                         "id": str(route.pk),
@@ -744,9 +798,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                         "is_active": route.is_active,
                         "is_source_default": route.is_source_default,
                     }
-                    for route in EventRoute.objects.filter(
-                        source__project=project, endpoint__project=project,
-                    )
+                    for route in routes
                 ]
             }
         )

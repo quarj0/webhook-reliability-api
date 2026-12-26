@@ -17,7 +17,10 @@ custom-rule slot, and removes the source-default classification. Historic rows
 retain their explicit count classification. A native source registered without a forwarding destination
 remains paused until a valid route is installed and the source is resumed.
 
-The API exposes source capacity as null plus an explicit unlimited policy marker.
+The API exposes the active connection count and a null capacity limit with an
+explicit unlimited policy marker. Source and route inventories offer bounded
+pages and exact source/route ID filters; large collections require pagination,
+not a resource-count admission limit.
 Billing capacity quotes also identify the source resource as unlimited, never
 infer this meaning for unrelated null limits, and remain non-payable planning
 evidence. Testing simulation retains its separate 1,024-record inventory safety

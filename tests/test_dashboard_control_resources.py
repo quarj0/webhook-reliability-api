@@ -471,6 +471,48 @@ class DashboardResourceContractTests(TestCase):
             **route, "event_pattern": "order.created", "source_default": True,
         }, format="json").status_code, 400)
 
+    def test_legal_large_source_inventory_paginates_and_keeps_exact_scope(self):
+        sources = [
+            IncomingSource(project=self.production, name=f"Source {index:04}", provider="custom",
+                           routing="rules", signing_secret="synthetic-metadata-only")
+            for index in range(1025)
+        ]
+        IncomingSource.objects.bulk_create(sources)
+        routes = [
+            EventRoute(source=source, endpoint=self.endpoint, event_pattern="*",
+                       is_source_default=True)
+            for source in sources
+        ]
+        EventRoute.objects.bulk_create(routes)
+        foreign = IncomingSource.objects.create(
+            project=self.staging, name="Other", provider="custom", routing="rules",
+            signing_secret="synthetic-foreign",
+        )
+        source_url = self.url("incoming/sources/")
+        route_url = self.url("incoming/routes/")
+        lifecycle_url = f"/control/v2/projects/{self.production.pk}/incoming/route-lifecycle/"
+        for path in (source_url, route_url, lifecycle_url):
+            self.assertEqual(self.client.get(path).status_code, 400)
+            page = self.client.get(path + "?limit=100&offset=1000")
+            self.assertEqual(page.status_code, 200, page.data)
+            self.assertEqual(page.data["count"], 1025)
+            key = "sources" if path == source_url else "routes"
+            self.assertEqual(len(page.data[key]), 25)
+            exact = self.client.get(path + f"?source_id={sources[-1].pk}&limit=1")
+            self.assertEqual(exact.status_code, 200, exact.data)
+            self.assertEqual(exact.data["count"], 1)
+            self.assertEqual(len(exact.data[key]), 1)
+            denied = self.client.get(path + f"?source_id={foreign.pk}&limit=1")
+            self.assertEqual(denied.data["count"], 0)
+        page = self.client.get(source_url + "?limit=100&offset=1000")
+        self.assertEqual(page.data["provider_counts"]["custom"], 1025)
+        self.assertTrue(page.data["sources"][0]["has_source_default"])
+        volume = self.client.get(source_url + "?limit=100&offset=1000&sort=volume")
+        self.assertEqual(volume.status_code, 200, volume.data)
+        self.assertEqual(volume.data["sort_applied"], "name")
+        exact = self.client.get(lifecycle_url + f"?route_id={routes[-1].pk}&limit=1")
+        self.assertEqual(exact.data["routes"][0]["id"], str(routes[-1].pk))
+
     def test_source_creation_rechecks_expiry_after_workspace_lock(self):
         from apps.ingress.control_api import _lock_source_admission_project
 
