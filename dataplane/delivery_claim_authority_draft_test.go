@@ -34,6 +34,9 @@ var deliveryClaimAuthorityDraftSQL string
 //go:embed delivery_retention_authority.sql
 var retentionSQL string
 
+//go:embed delivery_fair_indexes.sql
+var fairDeliveryFixtureIndexes string
+
 func claimFixtureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool, name string, publisher bool) *pgxpool.Pool {
 	t.Helper()
 	role := pgx.Identifier{name}.Sanitize()
@@ -615,6 +618,235 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if fleetCalls.Load() != 2 {
 		t.Fatalf("unexpected number of fleet receiver requests: %d", fleetCalls.Load())
 	}
+
+	t.Run("workspace_project_destination_fair_lanes", func(t *testing.T) {
+		var targetID string
+		if err := admin.QueryRow(ctx, "SELECT id::text FROM hookstride_data.workspace_escrow_authority WHERE singleton").Scan(&targetID); err != nil {
+			t.Fatal(err)
+		}
+		if fairFleetReady(ctx, fleetStore, targetID) {
+			t.Fatal("old fleet role unexpectedly advertised the additive capability")
+		}
+		workerRole := pgx.Identifier{newName}.Sanitize()
+		exec("GRANT EXECUTE ON FUNCTION hookstride_data.fair_delivery_scheduler_ready(uuid),hookstride_data.next_fair_delivery_scope(uuid,boolean) TO " + workerRole)
+		if fairFleetReady(ctx, fleetStore, targetID) {
+			t.Fatal("grant advertised a scheduler before the bounded lane indexes were ready")
+		}
+		exec(fairDeliveryFixtureIndexes, pgx.QueryExecModeSimpleProtocol)
+		if !fairFleetReady(ctx, fleetStore, targetID) || fairFleetReady(ctx, fleetStore, "11111111-1111-4111-8111-111111111111") ||
+			fairFleetReady(ctx, postgresStore{admin}, targetID) {
+			t.Fatal("scheduler readiness did not enforce actual worker and pinned database")
+		}
+		if _, err := fleetStore.db.Exec(ctx, "SELECT * FROM hookstride_data.delivery_fair_fleet_cursor"); !claimAuthoritySQLState(err, "42501") {
+			t.Fatalf("worker got direct scheduler state access: %v", err)
+		}
+
+		workspace := []string{
+			"00000001-0000-4000-8000-000000000001",
+			"00000001-0000-4000-8000-000000000002",
+			"00000001-0000-4000-8000-000000000003",
+		}
+		group := make(map[string]int)
+		var mixed destinationScope
+		var foreignProject string
+		for i, count := range []int{5, 1, 2} {
+			for j := range count {
+				project := seedTenant(t, ctx, admin, 50)
+				if i == 0 && j == 0 {
+					mixed = destinationScope{project.project, project.endpoints[0]}
+				}
+				events := store.accept
+				for idx, destination := range project.endpoints {
+					keyDigest := sha256.Sum256([]byte(project.key))
+					for k := range 4 {
+						accepted, _, err := events(ctx, keyDigest, acceptance{Deliveries: []delivery{
+							{destination, "scheduler.fixture", json.RawMessage(`{}`)},
+						}})
+						if err != nil || len(accepted) != 1 {
+							t.Fatalf("seed fair scope: %+v %v", accepted, err)
+						}
+						if i == 0 && j == 0 && idx == 0 && k == 0 {
+							exec("UPDATE hookstride_data.delivery_outbox SET completed_attempts=1 WHERE event_id=$1", accepted[0].ID)
+						}
+					}
+				}
+				exec("UPDATE hookstride_data.projects SET delivery_publisher_login=$1::regrole::oid WHERE id=$2", publisherName, project.project)
+				exec(commission, project.project, newName, oldName)
+				exec("UPDATE hookstride_data.projects SET config_expires_at=now()+interval '5 minutes' WHERE id=$1", project.project)
+				for _, destination := range project.endpoints {
+					if _, err := publisher.Exec(ctx, `INSERT INTO hookstride_data.destination_delivery
+						(project_id,destination_id,config,expires_at) VALUES ($1,$2,'fixture'::bytea,now()+interval '5 minutes')`, project.project, destination); err != nil {
+						t.Fatal(err)
+					}
+				}
+				exec("INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1,$2)", project.project, workspace[i])
+				group[project.project] = i
+			}
+		}
+		foreignProject = spare.project
+		exec("INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1,'00000001-0000-4000-8000-000000000004')", foreignProject)
+
+		type offer struct {
+			project, destination string
+			recovery             bool
+		}
+		pick := func() offer {
+			t.Helper()
+			var chosen offer
+			err := fleetStore.db.QueryRow(ctx, `SELECT project_id::text,destination_id::text,prefer_recovery
+				FROM hookstride_data.next_fair_delivery_scope($1,true)`, targetID).
+				Scan(&chosen.project, &chosen.destination, &chosen.recovery)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return chosen
+		}
+		seen := make(map[string]map[string]int)
+		lanes := []bool{}
+		for i := range 120 {
+			s := pick()
+			owner, ok := group[s.project]
+			if !ok || owner != i%3 {
+				t.Fatalf("workspace rotation or authority failed on offer %d: %+v (workspace %d)", i, s, owner)
+			}
+			if seen[s.project] == nil {
+				seen[s.project] = make(map[string]int)
+			}
+			seen[s.project][s.destination]++
+			if s.project == mixed.project && s.destination == mixed.destination {
+				lanes = append(lanes, s.recovery)
+			}
+		}
+		if len(seen) != len(group) || len(lanes) != 4 || lanes[0] || lanes[1] || lanes[2] || !lanes[3] {
+			t.Fatalf("rotation skipped a project or lane: %d/%d %v", len(seen), len(group), lanes)
+		}
+		// Simulate shared scheduling by competing worker connections. The
+		// result order need not match goroutine completion order; the turns
+		// must still divide evenly across workspaces.
+		type concurrentOffer struct {
+			project string
+			err     error
+		}
+		concurrent := make(chan concurrentOffer, 18)
+		for range 18 {
+			go func() {
+				var project string
+				err := fleetStore.db.QueryRow(ctx, `SELECT project_id::text
+				    FROM hookstride_data.next_fair_delivery_scope($1,true)`, targetID).Scan(&project)
+				concurrent <- concurrentOffer{project, err}
+			}()
+		}
+		turns := [3]int{}
+		for range 18 {
+			got := <-concurrent
+			owner, ok := group[got.project]
+			if !ok || got.err != nil {
+				t.Fatalf("concurrent offer lost its exact scope: %+v", got)
+			}
+			turns[owner]++
+		}
+		if turns != [3]int{6, 6, 6} {
+			t.Fatalf("concurrent workspaces received uneven offers: %v", turns)
+		}
+		for project, destinations := range seen {
+			if len(destinations) != 2 {
+				t.Fatalf("ready destination starved in project %s: %+v", project, destinations)
+			}
+		}
+		// A different destination has only fresh work: offer recovery and
+		// verify it borrows fresh without touching the mixed queue.
+		var freshOnly destinationScope
+		for destination := range seen[mixed.project] {
+			if destination != mixed.destination {
+				freshOnly = destinationScope{mixed.project, destination}
+			}
+		}
+		job, err := fleetStore.claimFairDelivery(ctx, freshOnly, deliveryLease, false, false, false, true)
+		if err != nil || job == nil || job.attempt != 1 || job.destination != freshOnly.destination {
+			t.Fatalf("idle recovery did not borrow fresh on the exact scope: %+v %v", job, err)
+		}
+		exec("UPDATE hookstride_data.destinations SET active=false WHERE project_id=$1 AND id=$2", freshOnly.project, freshOnly.destination)
+		for range 20 {
+			s := pick()
+			if s.project == freshOnly.project && s.destination == freshOnly.destination {
+				t.Fatalf("paused destination was offered: %+v", s)
+			}
+		}
+		var usageBefore int
+		if err := admin.QueryRow(ctx, "SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1", mixed.project).Scan(&usageBefore); err != nil {
+			t.Fatal(err)
+		}
+		for i, expectedAttempt := range []int{1, 1, 1, 2} {
+			job, err := fleetStore.claimFairDelivery(ctx, mixed, deliveryLease, false, false, false, false)
+			if err != nil || job == nil {
+				t.Fatalf("preferred class could not claim or borrow: %v", err)
+			}
+			// Three fresh deliveries, then borrow the already attempted fourth.
+			if job.destination != mixed.destination || job.attempt != expectedAttempt {
+				t.Fatalf("invalid fenced lane receipt at %d: %+v", i, job)
+			}
+			if wrote, err := fleetStore.finishDelivery(ctx, *job, deliveryResult{outcome: "delivered", commissioned: true}); !wrote || err != nil {
+				t.Fatalf("chosen scoped delivery did not acknowledge: %v %v", wrote, err)
+			}
+		}
+		var usageAfter int
+		if err := admin.QueryRow(ctx, "SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1", mixed.project).Scan(&usageAfter); err != nil || usageAfter != usageBefore {
+			t.Fatalf("fair scheduling changed accepted quota: %d→%d %v", usageBefore, usageAfter, err)
+		}
+
+		// Old commissioned projects may have valid due deliveries before intake
+		// mapping is commissioned. Keep those leases serviceable even while
+		// mapped work remains busy; do not invent a workspace or accept foreign
+		// projects as compatibility candidates.
+		unmapped := seedTenant(t, ctx, admin, 10)
+		exec("UPDATE hookstride_data.projects SET delivery_publisher_login=$1::regrole::oid WHERE id=$2", publisherName, unmapped.project)
+		exec(commission, unmapped.project, newName, oldName)
+		dueID := publishFleet(unmapped)
+		exec("DELETE FROM hookstride_data.workspace_intake_projects WHERE project_id=$1", foreignProject)
+		if !fairFleetReady(ctx, fleetStore, targetID) {
+			t.Fatal("unmapped delivery-authorized project disabled fair scheduler")
+		}
+		unmappedOffers := 0
+		mappedOffers := 0
+		for range 12 {
+			s := pick()
+			if s.project == unmapped.project {
+				if s.destination != unmapped.endpoints[0] {
+					t.Fatalf("unmapped project offered wrong scope: %+v", s)
+				}
+				unmappedOffers++
+			} else if _, ok := group[s.project]; ok {
+				mappedOffers++
+			} else {
+				t.Fatalf("unexpected or foreign project in compatibility lane: %+v", s)
+			}
+		}
+		if unmappedOffers != 6 || mappedOffers != 6 {
+			t.Fatalf("mixed mapped/unmapped work starved: %d/%d", mappedOffers, unmappedOffers)
+		}
+		job, err = fleetStore.claimFairDelivery(ctx, destinationScope{unmapped.project, unmapped.endpoints[0]}, deliveryLease, false, false, false, false)
+		if err != nil || job == nil || job.id != dueID {
+			t.Fatalf("unmapped authorized offer could not claim exact event: %+v %v", job, err)
+		}
+		if wrote, err := fleetStore.finishDelivery(ctx, *job, deliveryResult{outcome: "delivered", commissioned: true}); !wrote || err != nil {
+			t.Fatalf("unmapped delivery did not acknowledge: %v %v", wrote, err)
+		}
+		// A subsequent mapping must take effect without restarting this worker.
+		_ = seedDelivery(t, ctx, store, unmapped)
+		exec("INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1,$2)", unmapped.project, workspace[1])
+		group[unmapped.project] = 1
+		observed := false
+		for range 30 {
+			s := pick()
+			if _, ok := group[s.project]; !ok {
+				t.Fatalf("unexpected project after mapping transition: %+v", s)
+			}
+			observed = observed || s.project == unmapped.project
+		}
+		if !observed {
+			t.Fatal("project did not join workspace rotation after mapping")
+		}
+	})
 }
 
 func TestPaidClaimAuthorityBindsInactivePreparedGrant(t *testing.T) {
