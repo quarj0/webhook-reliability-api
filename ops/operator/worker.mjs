@@ -13,7 +13,7 @@ const NEXT_ASSET = /^\/_next\/static\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z
 import { NEXT_SCRIPT_HASHES } from "./web/.next/operator-csp.generated.mjs";
 const NEXT_CSP = "default-src 'none'; script-src 'self' " + NEXT_SCRIPT_HASHES.join(" ") + "; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit|support-reports|announcements)$");
+const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit|support-reports|announcements|commercial-settings)$");
 const TICKET_WRITE = new RegExp("^/api/tickets/" + UUID + "$");
 
 async function boundedBody(request) {
@@ -42,7 +42,7 @@ async function proxyDesk(request, url, assertion) {
   const headers = { "X-Hookstride-Operator-Assertion": assertion, Accept: "application/json" };
   let body;
   if (request.method === "POST") {
-    if (!TICKET_WRITE.test(url.pathname) && url.pathname !== "/api/announcements") return reply({ error: "method_not_allowed" }, 405);
+    if (!TICKET_WRITE.test(url.pathname) && url.pathname !== "/api/announcements" && url.pathname !== "/api/commercial-settings") return reply({ error: "method_not_allowed" }, 405);
     if (request.headers.get("Origin") !== url.origin ||
         request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
       return reply({ error: "invalid_origin_or_content_type" }, 403);
