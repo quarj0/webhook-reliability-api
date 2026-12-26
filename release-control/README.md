@@ -84,3 +84,36 @@ intentionally does not implement an accepting replacement or runtime push.
 When the original repo returns private, use the normal reviewed private
 workflow only after package linkage/explicit Actions access is reconciled
 under a separate review; keep all host, actual restore and dual-route gates.
+
+## One-off recovery of the known partial scratch initialization
+
+The second scratch push left exactly one private untagged provenance manifest:
+version ID 1847611225, digest
+sha256:80a9c2aa41d1f4b8e3731fe5dcc3352b3e1d9338eeb8786247cf236474888af8.
+It did not establish a usable marker. The original initializer correctly
+refuses any existing package. Never delete the version or retry initialization.
+
+Owner only: navigate to your GitHub profile Packages, select
+hookstride-production-django-legacy-bridge, select Connect repository and
+choose quarj0/hookstride-private-release-control (private). Before any marker
+recovery, inspect Package settings: keep private visibility; independently
+verify that only authorized private access exists and no public source
+repository Actions grant or inherited public access exists. Do not alter
+visibility or grant public repository access. See GitHub's
+[connecting packages guide](https://docs.github.com/en/packages/learn-github-packages/connecting-a-repository-to-a-package)
+and [granular access guide](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility).
+
+After review and explicit scratch-only authorization, run the pinned archived
+recovery script with four exact arguments: recover-exact-partial-scratch-marker-only,
+owner-reviewed-private-granular-access, reviewed source main SHA
+78ba77c7623fb81450b712bd817474b2a7e7926b, reviewed control main SHA
+65710642f8e2821c20c8d7652a41df6fb892ccb9. Owner must guarantee exclusive
+package mutation during this procedure; registry API does not offer a CAS
+lock. The script aborts for any different version/permissions/repo state,
+rechecks before push, uses one unique scratch tag and content, explicitly
+disables provenance/SBOM only for this non-runtime marker, requires one
+single-image manifest, independently compares digest/tag and exact versions
+before/after, and proves anonymous access denied. The existing untagged
+version remains. Any failure after push is uncertain write completion: stop
+and re-read metadata, never rerun or overwrite. This is not a runtime
+publication, deletion, permission grant or admission pathway.
