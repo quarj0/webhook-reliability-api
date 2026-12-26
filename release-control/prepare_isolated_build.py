@@ -136,6 +136,21 @@ verify_daemon"""
         needle
         + '\numask 077\nprintf \'%s\\n\' \'{"auths":{"ghcr.io":{}}}\' > "$DOCKER_CONFIG/config.json"',
     )
+    # The base has already passed its immutable registry/config/layer checks.
+    # Probe its protected non-root execution before spending time on the
+    # overlay build. Actual original pre/postimage verification remains intact.
+    marker = 'print("PASS: Serving manifest identity and hosted platform config independently reconciled")\nPY\n\n)'
+    require(build.count(marker) == 1)
+    build = build.replace(
+        marker,
+        marker
+        + """
+echo "Checking isolated non-root runtime before overlay build."
+docker run --rm --network=none --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges --user=10001:10001 --entrypoint=python "$BASE" \
+  -IB -c 'import os; assert os.getuid() == 10001; print("PASS: isolated non-root runtime")'
+""",
+    )
     require("docker push" not in build and 'python3 -B -E -s "$audit"' not in build)
     return build
 

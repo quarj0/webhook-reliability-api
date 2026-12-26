@@ -26,6 +26,12 @@ def test_classic_private_rootless_socket_and_separate_audit():
     assert 'ISOLATED_STORE="$ISOLATED_DATA/store"' in out
     assert out.count("verify_data_directory()") == 2
     assert "Local build guard failed at line" in out
+    assert out.index("Checking isolated non-root runtime") < out.index(
+        "docker build --network=none"
+    )
+    assert '--security-opt=no-new-privileges --user=10001:10001 --entrypoint=python "$BASE"' in out
+    assert "PASS: isolated non-root runtime" in out
+    assert "Exact historical image or bridge proof did not match" in out
     assert 'ISOLATED_DATA="$ISOLATED_DATA"' in out
     assert 'ISOLATED_STORE="$ISOLATED_STORE"' in out
     assert "8589934592" in out and "findmnt" in out
@@ -82,13 +88,25 @@ def test_startup_wrapper_preflight_scope():
     assert 'jobs -pr | grep -Fxq -- "$pid"' in raw
     assert raw.index('jobs -pr | grep -Fxq -- "$pid"') < raw.index('kill "$pid"')
     assert "tail -n" not in raw
+    assert 'user_bus="/run/user/$uid/bus"' in raw
+    assert 'test "$(stat -c %u "$user_bus")" = "$uid"' in raw
+    assert 'DBUS_SESSION_BUS_ADDRESS="$user_bus_address"' in raw
+    assert "systemctl --user is-active --quiet dbus.service" in raw
+    assert 'DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS' not in raw
     assert 'docker --host "unix://$runtime/docker.sock" info' in raw
     assert raw.index('if test "$mode" = verify-rootless-preflight-only') < raw.index(
         "uv run --no-sync --frozen"
     )
     assert '"$source_revision" --isolated-root "$runtime"' in raw
     assert '--isolated-data-root "$data"' in raw
-    for forbidden in ("docker context use", "systemctl", "sudo ", "docker push", "rm -rf"):
+    for forbidden in (
+        "docker context use",
+        "systemctl --user enable",
+        "systemctl start",
+        "sudo ",
+        "docker push",
+        "rm -rf",
+    ):
         assert forbidden not in raw
 
 

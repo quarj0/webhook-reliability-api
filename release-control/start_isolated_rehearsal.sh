@@ -12,9 +12,21 @@ test "$XDG_RUNTIME_DIR" = "/run/user/$uid"
 test "$(stat -c '%u:%a' "$XDG_RUNTIME_DIR")" = "$uid:700"
 test -z "${DOCKER_HOST:-}"
 test -z "${DOCKER_CONTEXT:-}"
-for c in dockerd-rootless.sh rootlesskit newuidmap newgidmap docker jq findmnt uv; do
+for c in dockerd-rootless.sh rootlesskit newuidmap newgidmap docker jq findmnt uv systemctl; do
     command -v "$c" >/dev/null
 done
+# Rootless runc needs the real owner's user-systemd bus for delegated scopes.
+# Never inherit an arbitrary bus address or fall back to the system bus.
+user=$(id -un)
+user_bus="/run/user/$uid/bus"
+test -S "$user_bus"
+test "$(readlink -f "$user_bus")" = "$user_bus"
+test "$(stat -c %u "$user_bus")" = "$uid"
+user_bus_address="unix:path=$user_bus"
+env -i PATH="$PATH" HOME="$HOME" USER="$user" LOGNAME="$user" \
+XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="$user_bus_address" \
+systemctl --user is-active --quiet dbus.service
+echo "PASS: owner user-session D-Bus active; no system service changed."
 for ids in /etc/subuid /etc/subgid; do
     awk -F: -v u="$(id -un)" -v i="$uid" '
       $1==u || $1==i {n+=$3} END {exit !(n>=65536)}
@@ -78,9 +90,8 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-user=$(id -un)
 env -i PATH="$PATH" HOME="$HOME" USER="$user" LOGNAME="$user" \
-XDG_RUNTIME_DIR="$runtime/state" \
+XDG_RUNTIME_DIR="$runtime/state" DBUS_SESSION_BUS_ADDRESS="$user_bus_address" \
 DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR="$runtime/rootlesskit" \
 dockerd-rootless.sh --config-file "$runtime/daemon.json" --host "unix://$runtime/docker.sock" \
   >"$runtime/daemon.log" 2>&1 &

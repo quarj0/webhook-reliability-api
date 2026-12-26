@@ -210,3 +210,23 @@ without access/default POSIX ACLs. The daemon's exact DockerRootDir must
 match the nested store. The build rechecks these guards before credentials
 and again inside the scrubbed environment. If any guard fails, only a line
 number is emitted (no shell tracing or secret values); do not rerun blindly.
+
+The first isolated local build verified the exact base and recipe and built
+a bridge config, but rootless runc could not start its non-root Python
+postimage check because applying the systemd scope was denied. This is not
+a completed build verification. Rootless cgroup v2 relies on the owner's
+user-systemd D-Bus session (see Docker's
+[troubleshooting guide](https://docs.docker.com/engine/security/rootless/troubleshoot/)
+and [runc cgroup v2 guide](https://github.com/opencontainers/runc/blob/main/docs/cgroup-v2.md)).
+The wrapper now requires a same-owner canonical /run/user/<uid>/bus socket
+and a read-only successful systemctl --user is-active check; it passes only
+that explicit user-bus address into the scrubbed rootless daemon environment.
+No ambient bus/proxy/credential env, service enabling, system daemon changes,
+sudo, cgroup driver changes or security-control relaxation. If the bus isn't
+available, stop; do not silently fall back. Once the immutable base manifest
+and layer/config proof passes, an additional no-network, read-only,
+no-new-privileges, cap-dropped execution probe as UID 10001 checks the
+isolated runtime before rebuilding the overlay. The original full pre/postimage
+verification remains unchanged. No runtime test actual execution is claimed
+by the offline CI; the owner must separately verify this on the isolated
+daemon. No image publication or deployment authority.
