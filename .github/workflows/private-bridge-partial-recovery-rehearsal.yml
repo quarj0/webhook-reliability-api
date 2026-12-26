@@ -1,0 +1,23 @@
+name: Private bridge partial recovery offline rehearsal
+on:
+  push:
+    branches: [review/private-bridge-partial-recovery]
+permissions:
+  contents: read
+jobs:
+  fake-registry:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/private-bridge-partial-recovery'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          enable-cache: false
+      - name: Validate syntax and fake registry only
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          bash -n release-control/recover_partial_marker.sh
+          uv run --frozen pytest -q release-control/test_partial_marker.py
