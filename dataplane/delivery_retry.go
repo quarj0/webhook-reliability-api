@@ -57,7 +57,12 @@ func retryableHTTPStatus(status int) bool {
 func requestedDelay(value string, now time.Time) time.Duration {
 	value = strings.TrimSpace(value)
 	if seconds, err := strconv.ParseUint(value, 10, 64); err == nil {
-		return time.Duration(min(seconds, uint64(maxDeliveryRetryAfter/time.Second))) * time.Second
+		// Guard the unsigned value before conversion; a malicious Retry-After
+		// cannot wrap a signed duration or shorten an otherwise eligible retry.
+		if seconds >= uint64(maxDeliveryRetryAfter/time.Second) {
+			return maxDeliveryRetryAfter
+		}
+		return time.Duration(seconds) * time.Second
 	}
 	if date, err := http.ParseTime(value); err == nil {
 		return min(date.Sub(now), maxDeliveryRetryAfter)
