@@ -40,11 +40,14 @@ def _source_sha256(migration):
         raise CommandError("Reviewed migration source identity unavailable.") from exc
 
 
+LEGACY_SOURCE_DEFAULT_SHA256 = "527dc76d5e148fc6ae71780f4c9c13dd811ae634203bd1ff168f4dc047074326"
+
+
 def _reviewed_legacy_source_default(migration, operation, before):
     """Only the exact historical compatibility node may add this DB default."""
     if ((migration.app_label, migration.name) !=
             ("ingress", "0012_legacy_overlap_defaults")
-            or _source_sha256(migration) != "527dc76d5e148fc6ae71780f4c9c13dd811ae634203bd1ff168f4dc047074326"
+            or _source_sha256(migration) != LEGACY_SOURCE_DEFAULT_SHA256
             or (operation.model_name_lower, operation.name) != ("incomingsource", "go_managed")
             or type(before) is not models.BooleanField
             or type(operation.field) is not models.BooleanField
