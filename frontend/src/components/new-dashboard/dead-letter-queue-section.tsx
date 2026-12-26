@@ -100,7 +100,7 @@ export function DeadLetterQueueSection({
                           </div>
                         </td>
                         <td className="py-3 px-4 text-zinc-400">
-                          {ev.attempts[ev.attempts.length - 1]?.note}
+                          {ev.attempts.at(-1)?.note || (typeof ev.httpCode === "number" ? "HTTP "+ev.httpCode : "—")}
                         </td>
                         <td className="py-3 px-4 text-right">
                           <button
@@ -121,7 +121,7 @@ export function DeadLetterQueueSection({
                   {dlqEvents.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-12 text-center text-zinc-500">
-                        {live ? (liveResources.loading ? 'Loading delivery history…' : liveResources.eventCount === null ? 'Delivery history unavailable.' : 'No failed or retrying events in the loaded history.') : 'Dead Letter Queue is empty — all accepted events have been delivered.'}
+                        {live ? (liveResources.historyPhase === "loading" ? <div role="status" aria-label="Loading delivery history" className="h-4 rounded bg-zinc-800 motion-safe:animate-pulse"/> : liveResources.eventCount === null ? 'Delivery history unavailable.' : 'No failed or retrying events in the loaded history.') : 'Dead Letter Queue is empty — all accepted events have been delivered.'}
                       </td>
                     </tr>
                   )}

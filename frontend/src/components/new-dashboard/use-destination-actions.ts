@@ -18,7 +18,7 @@ export function useDestinationActions({
   const canDestination = (action) =>
     !live ||
     (!liveDestinationBusy &&
-      !liveResources.loading &&
+      liveResources.destinationPhase === "ready" &&
       liveResources.destinationCapabilities?.[action] === true);
   async function mutateDestination(action, payload) {
     if (!live || destinationWriteRef.current || !activeProjectId)

@@ -6,7 +6,7 @@ import { useRef } from "react";
 import { CheckCircle2, FolderKanban, LogOut, Plus, X } from "lucide-react";
 import { DashboardHeader } from "../dashboard-preintegration/dashboard-header";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
-import dynamic from "next/dynamic";
+
 import { pageTitles } from "./dashboard-navigation";
 import { DashboardSidebar } from "./dashboard-sidebar";
 import { DeliveryOverviewSection } from "./delivery-overview-section";
@@ -34,11 +34,6 @@ import { replayReadinessMessage } from "@/lib/dashboard-manual-replay";
 import { FLEX_PACKS } from "@/lib/billing-catalog";
 
 type DashboardViewProps = { dashboard: Record<string, unknown> };
-
-const DashboardSupport = dynamic(() => import("./dashboard-support-section").then(module => module.DashboardSupportSection), {
-  ssr: false,
-  loading: () => <p role="status" className="text-xs text-zinc-400">Loading account support…</p>,
-});
 
 export function DashboardView({ dashboard }: DashboardViewProps) {
   // A paid delivery can be accepted even when its HTTP confirmation is lost.
@@ -390,7 +385,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         live={live || Boolean(testing)}
         inventoryPhase={testing ? (testing.status === "ready" ? "ready" : testing.status === "loading" ? "loading" : "unavailable") : liveInventory.status === "ready" ? "ready" : liveInventory.status === "loading" ? "loading" : "unavailable"}
         allowance={testing ? null : allowance}
-        allowancePhase={testing || !activeProjectId ? "unavailable" : liveResources.usagePhase}
+        allowancePhase={live && liveInventory.status === "loading" ? "loading" : testing || !activeProjectId ? "unavailable" : liveResources.usagePhase}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
@@ -436,12 +431,20 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
               <div
                 role="status"
                 aria-label={liveInventory.status === "loading" ? "Loading workspace and projects" : "Workspace unavailable"}
-                className="rounded-xl border border-zinc-800 p-5"
+                className={liveInventory.status === "loading" ? "contents" : "rounded-xl border border-zinc-800 p-5"}
               >
                 {liveInventory.status === "loading" ? (
-                  <div aria-hidden="true" className="space-y-3 animate-pulse">
-                    <div className="h-3 w-48 rounded bg-zinc-800" />
-                    <div className="h-2.5 w-4/5 rounded bg-zinc-800/70" />
+                  <div aria-hidden="true" className="space-y-6 motion-safe:animate-pulse">
+                    <div className={activeNav==="overview" ? "grid grid-cols-2 xl:grid-cols-4 gap-4" : "flex justify-between"}>
+                      {Array.from({length:activeNav==="overview"?4:2},(_,i)=>
+                        <div key={i} className={activeNav==="overview" ? "h-28 rounded-xl border border-zinc-800 bg-[#111113]" : "h-9 w-1/4 rounded-lg bg-zinc-900"}/>)}
+                    </div>
+                    <div className="rounded-xl border border-zinc-800 bg-[#111113] divide-y divide-zinc-800">
+                      {Array.from({length:6},(_,i)=><div key={i} className="flex justify-between p-5">
+                        <div className="h-3 w-1/3 rounded bg-zinc-800"/>
+                        <div className="h-3 w-1/6 rounded bg-zinc-800"/>
+                      </div>)}
+                    </div>
                   </div>
                 ) : (
                   <p className="text-sm text-zinc-300">
@@ -488,7 +491,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
           {authenticated && activeNav === "support" && liveInventory.status === "ready" &&
-            <DashboardSupport accountId={userAccount.id} />}
+            <SupportSection key={userAccount.id} live activeEnvironment={activeEnvironment} />}
           {testing && activeNav === "alerts" && <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-2">
             <h2 className="text-sm font-semibold text-zinc-100">Alerts in Testing</h2>
             <p className="text-xs text-zinc-400">Testing does not send notifications. No Production recipients or delivery issues are copied here.</p>
@@ -560,6 +563,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 disabled={
                   live &&
                   ![
+                    "support",
                     "alerts",
                     "overview",
                     "projects",
@@ -603,6 +607,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     onSelectEvent={setSelectedEventId}
                     onNavigate={setActiveNav}
                     isSandboxEnv={isSandboxEnv}
+                    metricsLoading={live && liveResources.firstRead}
                     liveMetrics={
                       live
                         ? (liveResources.overview?.metrics ?? null)
@@ -614,7 +619,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
                 {live && !showNoProjectEmptyState && ["logs", "dlq"].includes(activeNav) &&
-                  !liveResources.loading && liveResources.projectId === activeProjectId &&
+                  liveResources.replaySettled && liveResources.projectId === activeProjectId &&
                   (() => {
                     const message = replayReadinessMessage(
                       liveResources.replayCapabilities,
@@ -768,7 +773,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
 
                 {/* Destination inventory and replay policies */}
                 {!showNoProjectEmptyState && activeNav === "destinations" && live && liveResources.destinationPhase === "loading" && (
-                  <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-300">Loading project data…</p>
+                  <div role="status" aria-label="Loading destinations" className="h-52 rounded-xl border border-zinc-800 bg-[#111113] motion-safe:animate-pulse"/>
                 )}
                 {!showNoProjectEmptyState && activeNav === "destinations" && (!live || liveResources.destinationPhase === "ready") && (
                   <DestinationsSection
@@ -844,7 +849,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
 
                 {/* Delivery issues and alert channels */}
                 {!showNoProjectEmptyState && activeNav === "alerts" && (live ? (
-                  <ProductionAlerts key={activeProjectId} project={activeProjectId}
+                  <ProductionAlerts endpoints={endpoints} key={activeProjectId} project={activeProjectId}
                     owner={liveInventory.projects.find(p => p.id === activeProjectId)?.role === "owner"} />
                 ) : (
                   <AlertsSection

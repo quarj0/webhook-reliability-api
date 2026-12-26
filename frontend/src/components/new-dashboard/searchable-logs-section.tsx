@@ -44,7 +44,7 @@ export interface SearchableLogsSectionProps {
   setLogDestinationFilter: (s: string) => void;
   endpoints: LogEndpointOption[];
   filteredEvents: SearchableEvent[];
-  liveSearchState?: {page:number;count:number|null;hasNext:boolean;hasPrevious:boolean;notice:string|null}|null;
+  liveSearchState?: {loading?:boolean;page:number;count:number|null;hasNext:boolean;hasPrevious:boolean;notice:string|null}|null;
   onLogPage?: (page:number)=>void;
   totalEventsCount: number | string;
   historyDays: number | string;
@@ -468,7 +468,9 @@ export function SearchableLogsSection({
               {filteredEvents.length === 0 && !liveSearchState?.notice && (
                 <tr>
                   <td colSpan={5} className="py-12 text-center text-zinc-500">
-                    No log entries match your current query and facet filters.
+                    {liveSearchState?.loading
+                      ? <div role="status" aria-label="Loading deliveries" className="h-5 rounded bg-zinc-800 motion-safe:animate-pulse"/>
+                      : live && liveSearchState?.count===null ? "Delivery history unavailable." : "No log entries match your current query and facet filters."}
                   </td>
                 </tr>
               )}

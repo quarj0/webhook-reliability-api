@@ -72,11 +72,11 @@ export default function App({
 }
 
 // Keep authenticated delivery reads and one-time secrets out of preview storage.
-export function ProductionDelivery({activeNav, setActiveNav, setActiveEnvironment, productionProject, setProductionProject}) {
+export function ProductionDelivery({inventory, resourceCache, activeNav, setActiveNav, setActiveEnvironment, productionProject, setProductionProject}) {
   const billing = usePreviewBillingState("Production", INITIAL_BILLING_RECORDS, false);
   return (
     <LiveStateContext.Provider value={true}>
-      <EnvironmentDashboard activeEnvironment="Production" live authenticated managedTesting={false}
+      <EnvironmentDashboard inventory={inventory} resourceCache={resourceCache} activeEnvironment="Production" live authenticated managedTesting={false}
         activeNav={activeNav} setActiveNav={setActiveNav} setActiveEnvironment={setActiveEnvironment}
         productionProject={productionProject} setProductionProject={setProductionProject}
         previewBilling={billing} />
@@ -85,6 +85,7 @@ export function ProductionDelivery({activeNav, setActiveNav, setActiveEnvironmen
 }
 
 function EnvironmentDashboard({
+  inventory, resourceCache,
   productionProject,
   setProductionProject,
   previewBilling,
@@ -294,7 +295,7 @@ function EnvironmentDashboard({
     setSupportReply,
     toast,
     setToast,
-  } = useDashboardState({ activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject });
+  } = useDashboardState({ inventory, resourceCache, activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject });
   const testing = useManagedTesting(managedTesting, liveInventory.memberships);
   const sourceCatalog = useSourceCatalog(!managedTesting && (activeNav === "sources" || (isSandboxEnv && activeNav === "test-studio")));
   const previewProviders = useMemo(() => buildPreviewProviders(sourceCatalog.groups), [sourceCatalog.groups]);

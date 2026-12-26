@@ -616,6 +616,7 @@ export function DashboardSidebar({
   onSelectProject,
   activeEnvironment,
   onSelectEnvironment,
+  prepareProduction,
   navSections,
   activeNav,
   onSelectNav,
@@ -663,6 +664,7 @@ export function DashboardSidebar({
                   key={env}
                   aria-pressed={selected}
                   type="button"
+                  onPointerEnter={env === 'Production' && activeEnvironment === 'Testing' ? prepareProduction : undefined}
                   onClick={() => onSelectEnvironment(env)}
                   className={`py-1.5 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
                     selected
@@ -1654,14 +1656,14 @@ function useScopedList(scope, field, seed) {
 
 const deliverySections = new Set([
   'overview', 'logs', 'dlq', 'destinations', 'projects', 'security',
-  'sources', 'test-studio',
+  'sources', 'test-studio', 'support', 'alerts',
 ]);
 const dashboardSections = new Set([
-  ...deliverySections, 'dlq', 'routing', 'portal', 'billing', 'account', 'workspace', 'support',
+  ...deliverySections, 'routing', 'portal', 'billing', 'account', 'workspace',
 ]);
 const ProductionDelivery = dynamic(
   () => import('../new-dashboard/dashboard').then(module => module.ProductionDelivery),
-  { loading: () => <div role="status" className="hs-dashboard min-h-screen bg-[#09090b] p-6 text-xs text-zinc-400">Loading deliveries…</div> },
+  { loading: () => <div role="status" className="hs-dashboard min-h-screen bg-[#09090b] p-6 text-xs text-zinc-400"><div className="h-12 rounded-xl bg-zinc-900 motion-safe:animate-pulse" /></div> },
 );
 
 // Persistent preview storage can only be read after hydration. An external
@@ -1691,6 +1693,12 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
     } else return;
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
   }, [activeNav, activeEnvironment]);
+  // Keep inventory and the last verified project snapshot within this dashboard mount.
+  const inventory = useLiveInventory(activeEnvironment === 'Production');
+  const prepareProduction = useCallback(() => {
+    void import('../new-dashboard/dashboard').catch(() => {});
+  }, []);
+  const [resourceCache] = useState(() => new Map());
   const [profile, setProfile] = useState(initialProfile);
   const account = useLiveAccount(activeNav === 'account');
   // Retain only the latest verified identity when leaving Account Settings.
@@ -1699,14 +1707,14 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
   const previewBilling = usePreviewBillingState(activeEnvironment, INITIAL_BILLING_RECORDS);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
   if (isDelivery) {
-    return <ProductionDelivery activeNav={activeNav} setActiveNav={setActiveNav}
+    return <ProductionDelivery inventory={inventory} resourceCache={resourceCache} activeNav={activeNav} setActiveNav={setActiveNav}
       setActiveEnvironment={setActiveEnvironment} productionProject={productionProject}
       setProductionProject={setProductionProject} />;
   }
-  return <EnvironmentDashboard productionProject={productionProject} setProductionProject={setProductionProject} liveAccount={account} profile={profile} key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} previewBilling={previewBilling} />;
+  return <EnvironmentDashboard prepareProduction={prepareProduction} inventory={inventory} productionProject={productionProject} setProductionProject={setProductionProject} liveAccount={account} profile={profile} key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} previewBilling={previewBilling} />;
 }
 
-function EnvironmentDashboard({ productionProject, setProductionProject, liveAccount, profile, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, previewBilling }) {
+function EnvironmentDashboard({ prepareProduction, inventory, productionProject, setProductionProject, liveAccount, profile, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, previewBilling }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // Rolling telemetry needs a stable timestamp, not a new Date.now() on every
   // render. Update in the simulation event handlers and on a modest interval.
@@ -1725,11 +1733,11 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
 
   const isSandboxEnv = activeEnvironment === 'Testing';
   const liveWorkspaceEnabled = activeEnvironment === 'Production' && activeNav === 'workspace';
-  const liveWorkspaceInventory = useLiveInventory(liveWorkspaceEnabled, false);
+  const liveWorkspaceInventory = inventory;
   const liveWorkspaceProject = liveWorkspaceInventory.status === 'ready'
     ? liveWorkspaceInventory.projects.find((project) => project.id === productionProject) ?? liveWorkspaceInventory.projects[0] ?? null
     : null;
-  const liveWorkspaceMembership = liveWorkspaceInventory.status === 'ready'
+  const liveWorkspaceMembership = liveWorkspaceEnabled && liveWorkspaceInventory.status === 'ready'
     ? liveWorkspaceInventory.memberships.find((membership) => membership.account_id === liveWorkspaceProject?.accountId) ??
       (liveWorkspaceInventory.memberships.length === 1 ? liveWorkspaceInventory.memberships[0] : null)
     : null;
@@ -1747,13 +1755,6 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
         mfaEnabled: false,
       }))
     : [];
-  useEffect(() => {
-    if (!liveWorkspaceMembership) return;
-    setWorkspace((current) => ({ ...current, id: liveWorkspaceMembership.account_id,
-      name: liveWorkspaceMembership.account_name || current.name }));
-    setWorkspaceNameInput(liveWorkspaceMembership.account_name || '');
-  }, [liveWorkspaceMembership?.account_id, liveWorkspaceMembership?.account_name]);
-
   // User Account Management State
   const identity = activeNav === 'account' ? liveAccount.user : profile;
   const name = [identity?.first_name, identity?.last_name].filter(Boolean).join(' ');
@@ -1781,7 +1782,11 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
 
   // Workspace & Project State
   const [workspace, setWorkspace] = usePersistentState(activeEnvironment, 'workspace', isSandboxEnv ? INITIAL_WORKSPACE : { id: 'preview_workspace', name: 'Workspace', slug: 'workspace', dataPlaneStatus: 'Not connected', tenantIsolation: 'Preview' });
-  const [workspaceNameInput, setWorkspaceNameInput] = useState(workspace.name);
+  const [workspaceDraft, setWorkspaceDraft] = useState(null);
+  const workspaceKey = liveWorkspaceEnabled ? liveWorkspaceId : workspace.id;
+  const workspaceNameInput = workspaceDraft?.id === workspaceKey ? workspaceDraft.value
+    : liveWorkspaceEnabled ? liveWorkspaceMembership?.account_name ?? '' : workspace.name;
+  const setWorkspaceNameInput = value => setWorkspaceDraft({id:workspaceKey,value});
   const [projects, setProjects] = usePersistentState(activeEnvironment, 'projects', isSandboxEnv ? INITIAL_PROJECTS.map(p => ({ ...p, environment: 'Testing' })) : []);
   const [accountUsage, setAccountUsage] = usePersistentState(activeEnvironment, 'account-usage', projects.reduce((sum,p) => sum + (p.eventsThisPeriod || 0),0));
   const [storedProjectId, setActiveProjectId] = usePersistentState(activeEnvironment, 'selected-project', isSandboxEnv ? INITIAL_PROJECTS[0].id : '');
@@ -2780,6 +2785,7 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
     <div data-dashboard-preview className="hs-dashboard min-h-screen lg:h-screen lg:overflow-hidden bg-[#09090b] text-zinc-100 flex flex-col lg:flex-row font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
       {/* MODULAR LEFT SIDEBAR */}
       <DashboardSidebar
+        prepareProduction={prepareProduction}
         currentPlan={currentPlan}
         effectiveQuotaLimit={effectiveQuotaLimit}
         accountUsage={accountUsage}
@@ -4064,7 +4070,8 @@ function EnvironmentDashboard({ productionProject, setProductionProject, liveAcc
                               if (!liveWorkspaceId) return;
                               try {
                                 await liveRequest('/api/workspaces/' + encodeURIComponent(liveWorkspaceId), { method: 'PATCH', body: JSON.stringify({ name: workspaceNameInput.trim() }) });
-                                setWorkspace((current) => ({ ...current, name: workspaceNameInput.trim() }));
+                                inventory.applyWorkspaceName(liveWorkspaceId, workspaceNameInput.trim());
+                                setWorkspaceDraft(null);
                                 triggerToast('Workspace Updated', 'Organization display name saved.');
                               } catch (error) { triggerToast('Workspace update failed', error.message || 'The workspace name could not be saved.'); }
                               return;

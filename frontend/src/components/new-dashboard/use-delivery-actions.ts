@@ -45,7 +45,7 @@ export function useDeliveryActions({
     });
     return ()=>{cancelled=true;};
   },[durableScope,bulkStorageKey]);
-  const liveReady = !!(live && durableScope && hydratedScope===durableScope && activeProjectId && !liveResources.loading &&
+  const liveReady = !!(live && durableScope && hydratedScope===durableScope && activeProjectId && liveResources.historyPhase === "ready" &&
     liveResources.projectId === activeProjectId && liveResources.replayCapabilities?.manual_available === true);
   const pendingBulk = live ? bulkPendingState[durableScope] : undefined;
   const eligibleBulk = events.filter(ev=>ev.transport === "http" && ev.status === "Failed / DLQ" && isDeliveryID(ev.id));

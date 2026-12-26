@@ -635,7 +635,8 @@ const noResources = Object.freeze({
   loading: false,
 });
 const resourceSets = Object.freeze({
-  overview: ["overview", "logs", "destinations", "recovery-settings"],
+  alerts: ["destinations", "usage"],
+  overview: ["overview", "replay-capabilities", "logs", "destinations", "recovery-settings"],
   logs: ["logs", "replay-capabilities", "destinations", "usage"],
   dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "usage"],
   sources: ["sources", "destinations", "usage"], // Native source setup needs active receiver choices.
@@ -767,19 +768,29 @@ function projectResourceDisplay(projectId, entries) {
 // Only the mounted, authenticated scope can use these short-lived in-memory
 // reads. A project/account/workspace/role change aborts and discards the data;
 // nothing writes session/local storage or permits an operation at the backend.
-export function useLiveResources(enabled, projectId, nav, identity, durableIdentity, sourceSelection) {
+export function useLiveResources(enabled, projectId, nav, identity, durableIdentity, sourceSelection, cache) {
   const sourceSelectionKey=JSON.stringify(sourceSelection??null);
   const scope = enabled && projectId && identity ? identity + ":" + projectId : "";
   const needed = resourceSets[nav] ?? quotaOnly;
   const primary = primaryResource[nav];
   const runtime = useRef(null);
-  const [snapshot, setSnapshot] = useState(null);
+  const [snapshot, setSnapshot] = useState(() => {
+    const previous = cache?.get(scope);
+    if (!durableIdentity || previous?.scope !== scope) return null;
+    const entries = Object.fromEntries(Object.entries(previous.entries).filter(([, part]) =>
+      !part.failed && Date.now() - part.fetchedAt < softExpiryMs));
+    return {scope, entries};
+  });
+  const initial = useRef(snapshot);
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion(v => v + 1), []);
 
   useEffect(() => {
     if (!scope) return;
-    const context = { scope, parts: {}, inflight: new Map(), version: 0, denied: false, sourceSelectionKey: null };
+    const parts = initial.current?.scope === scope ? {...initial.current.entries} : {};
+    initial.current = null;
+    cache?.clear();
+    const context = { scope, parts, inflight: new Map(), version: 0, denied: false, sourceSelectionKey: parts.sources?.sourceSelectionKey ?? null };
     runtime.current = context;
     const clear = () => {
       context.inflight.forEach(request => request.abort());
@@ -796,9 +807,12 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
     return () => {
       window.removeEventListener("pagehide", pageHidden);
       window.removeEventListener("pageshow", restored);
+      if (cache && durableIdentity && !context.denied) {
+        cache.set(scope, {scope, entries: {...context.parts}});
+      }
       clear();
     };
-  }, [scope]);
+  }, [scope, cache, durableIdentity]);
 
   useEffect(() => {
     const context = runtime.current;
@@ -914,6 +928,7 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
     firstRead: Boolean(scope && primary && !entries?.[primary]),
     missingPrimary: Boolean(scope && primary && entries?.[primary]?.failed && !entries[primary].data),
     failed: needed.some(section => ["overview","logs","sources","destinations"].includes(section) && entries?.[section]?.failed),
+    replaySettled: Boolean(entries?.["replay-capabilities"]),
     historySettled: Boolean(entries?.logs),
     historyRevision: entries?.logs,
     historyDenied: entries?.logs?.denied === true,

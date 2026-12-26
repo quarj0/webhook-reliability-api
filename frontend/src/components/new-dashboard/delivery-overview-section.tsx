@@ -68,6 +68,7 @@ export interface DeliveryOverviewSectionProps {
   onSelectEvent: (id: string) => void;
   onNavigate: (nav: string) => void;
   isSandboxEnv: boolean;
+  metricsLoading?: boolean;
   liveMetrics?: LiveMetrics | null;
   canCreateDestination?: boolean;
   canEditDestination?: boolean;
@@ -94,7 +95,7 @@ export function DeliveryOverviewSection({
   onSelectEvent,
   onNavigate,
   isSandboxEnv,
-  liveMetrics,
+  metricsLoading, liveMetrics,
   canCreateDestination = true,
   canEditDestination = true,
 }: DeliveryOverviewSectionProps) {
@@ -191,7 +192,7 @@ export function DeliveryOverviewSection({
                   kpi.positive ? "text-emerald-400" : "text-amber-300"
                 }`}
               >
-                {kpi.positive ? (
+                {!kpi.delta ? null : kpi.positive ? (
                   <ArrowUpRight className="w-3 h-3" />
                 ) : (
                   <ArrowDownRight className="w-3 h-3" />
@@ -200,7 +201,7 @@ export function DeliveryOverviewSection({
               </span>
             </div>
             <div className="text-2xl font-bold font-mono tracking-tight text-zinc-100">
-              {kpi.value}
+              {metricsLoading ? <span className="block h-8 w-24 rounded bg-zinc-800 motion-safe:animate-pulse" /> : kpi.value}
             </div>
             <p className="text-[11px] text-zinc-500">{kpi.sub}</p>
           </div>
@@ -243,6 +244,8 @@ export function DeliveryOverviewSection({
           <div className="h-48 flex items-end gap-3 pt-4 px-2">
             {analyticsLocked && timeWindow === "30d" ? (
               <p role="status" className="m-auto text-xs text-zinc-400">This time range is unavailable on your current plan.</p>
+            ) : trafficStatus === "Loading delivery throughput…" ? (
+              <div aria-label="Loading throughput" role="status" className="h-full w-full rounded-lg bg-zinc-800/40 motion-safe:animate-pulse" />
             ) : trafficStatus ? (
               <p role="status" className="m-auto text-xs text-zinc-400">{trafficStatus}</p>
             ) : trafficSeries.map((pt) => {
@@ -384,7 +387,7 @@ export function DeliveryOverviewSection({
             {events.length === 0 && (
               <div className="py-10 px-4 text-center rounded-lg bg-[#09090b] border border-dashed border-zinc-800 space-y-1.5">
                 <p className="text-xs font-medium text-zinc-300">
-                  {historyPhase === "loading" ? "Loading recent deliveries…" :
+                  {historyPhase === "loading" ? <span role="status" aria-label="Loading recent deliveries" className="block h-4 rounded bg-zinc-800 motion-safe:animate-pulse" /> :
                     historyPhase === "unavailable" ? "Recent deliveries are unavailable." :
                     "No production events received yet"}
                 </p>
@@ -498,7 +501,7 @@ export function DeliveryOverviewSection({
               {endpoints.length === 0 && (
                 <tr>
                   <td colSpan={5} className="py-10 text-center text-zinc-500">
-                    {destinationPhase === "loading" ? "Loading destinations…" :
+                    {destinationPhase === "loading" ? <span role="status" aria-label="Loading destinations" className="block h-4 rounded bg-zinc-800 motion-safe:animate-pulse" /> :
                       destinationPhase === "unavailable" ? "Destination inventory is unavailable." :
                       "No destination endpoints registered in this environment yet."}
                   </td>

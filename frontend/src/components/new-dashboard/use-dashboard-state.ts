@@ -13,9 +13,10 @@ import { usePersistentState, useScopedList, useScopedValue } from './use-preview
 import { useLiveAccount, sessionDisplay } from './use-live-account';
 import { accountProfileDisplay, publicAccountId } from '@/lib/account-profile';
 
-export function useDashboardState({ activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject }) {
+export function useDashboardState({ inventory, resourceCache, activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject }) {
   const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
-  const liveInventory = useLiveInventory(authenticated, authenticated && activeEnvironment === "Testing");
+  const localInventory = useLiveInventory(!inventory && authenticated, authenticated && activeEnvironment === "Testing");
+  const liveInventory = inventory ?? localInventory;
   const accountRead = useLiveAccount(authenticated && activeNav === 'account');
   const [projectSaving, setProjectSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -183,7 +184,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     page: sourcePage, limit: SOURCES_PER_PAGE, q: debouncedSourceQuery,
     provider: sourceProviderFilter, status: sourceStatusFilter, sort: sourceSortBy,
   }), [sourcePage, debouncedSourceQuery, sourceProviderFilter, sourceStatusFilter, sourceSortBy]);
-  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity, durableIdentity, sourceSelection);
+  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity, durableIdentity, sourceSelection, resourceCache);
   const [previewSources, setSources, clearSources, sourceRecords] =
     useScopedList(
       scope,
@@ -394,6 +395,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     return ()=>{clearTimeout(timer);controller.abort();};
   },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveStreamActive,streamHistoryRevision,liveResources.historyDenied,discardHistory,matchedHistory]);
   const liveSearchState=live&&activeNav==="logs"?{
+    loading:!useServerHistory && liveResources.historyPhase==="loading",
     page:logPage, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
     hasNext:useServerHistory?matchedHistory?.hasNext===true:(liveResources.eventCount??0)>liveResources.events.length,
     hasPrevious:useServerHistory&&matchedHistory?.hasPrevious===true,

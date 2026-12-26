@@ -6,7 +6,7 @@ import { AlertChannels } from './alert-channels';
 import { StatusPill } from './ui-primitives';
 
 export function AlertsSection({
-  issues, setIssues, triggerToast, scope, alertChannels, setAlertChannels, activeEnvironment, currentPlanId,
+  live, issues, setIssues, triggerToast, scope, alertChannels, setAlertChannels, activeEnvironment, currentPlanId,
 }) {
   return (
                   <div className="space-y-6">
@@ -41,7 +41,9 @@ export function AlertsSection({
                               <p className="text-zinc-400">{iss.summary}</p>
                             </div>
                             <button
+                              disabled={live?.busy}
                               onClick={() => {
+                                if(live)return void live.toggle(iss);
                                 setIssues((prev) =>
                                   prev.map((item) =>
                                     item.id === iss.id
@@ -62,15 +64,14 @@ export function AlertsSection({
                         ))}
                         {issues.length === 0 && (
                           <div className="py-10 text-center text-xs text-zinc-500">
-                            No active failure issues detected in this
-                            environment.
+                            {live ? live.notice || (live.loading ? <div className="mx-4 h-4 rounded bg-zinc-800 motion-safe:animate-pulse"/> : "No recent failure issues.") : "No active failure issues detected in this environment."}
                           </div>
                         )}
                       </div>
                     </div>
 
-                    {activeEnvironment === "Production" && <p role="status" className="rounded-lg border border-zinc-800 bg-[#111113] p-3 text-xs text-zinc-400">Notification configuration is not yet connected in Production. These controls remain read-only.</p>}
-                    <AlertChannels
+                    {live?.notice && <p role="status" className="text-xs text-zinc-400">{live.notice} <button onClick={live.refresh} className="underline">Retry</button></p>}
+                    <AlertChannels live={live}
                       key={scope}
                       channels={alertChannels}
                       setChannels={setAlertChannels}

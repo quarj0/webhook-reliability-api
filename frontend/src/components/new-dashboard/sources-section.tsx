@@ -287,7 +287,9 @@ export function SourcesSection({
                       {paginatedSources.length === 0 && (
                         <tr>
                           <td colSpan={6} className="py-10 text-center text-zinc-500">
-                            No inbound sources registered in this environment yet.
+                            {live && liveResources.firstRead
+                              ? <div role="status" aria-label="Loading sources" className="h-5 rounded bg-zinc-800 motion-safe:animate-pulse"/>
+                              : live && liveResources.missingPrimary ? "Sources unavailable." : "No inbound sources registered in this environment yet."}
                           </td>
                         </tr>
                       )}

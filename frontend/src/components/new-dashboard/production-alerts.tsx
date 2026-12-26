@@ -1,76 +1,79 @@
 "use client";
-import {useEffect,useState} from "react";
-import {FailureAlertSettings,type FailureAlertState} from "@/components/failure-alert-settings";
-import {NotificationChannelSettings} from "@/components/notification-channel-settings";
-import {NotificationActivityCard} from "@/components/notification-activity";
-import {MutedAlertIssues} from "@/components/muted-alert-issues";
-import {includedAlertLimit} from "@/lib/alert-allowance";
-import {legacyFailureEmailSnapshot,parseAlertEntitlements} from "@/lib/alert-rule-policy";
-import {parseChannelState} from "@/lib/notification-channel";
-import {parseNotificationActivity} from "@/lib/notification-activity";
-import {parseMutedAlertPage} from "@/lib/alert-issue";
-import {readRecoveryAlerts} from "@/lib/recovery-alerts";
-import "./production-alerts.css";
 
-const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+import {useEffect, useState} from "react";
+import {liveRequest} from "./live-dashboard-api";
+import {AlertsSection} from "./alerts-section";
+import {type AlertIssue, type MutedAlertIssue} from "@/lib/alert-issue";
+import {type RecentAlert} from "@/lib/notification-activity";
+import {type ChannelRow} from "@/lib/notification-channels";
 
-type Snapshot={status:number;data:unknown};
-async function get(url:string,signal:AbortSignal):Promise<Snapshot> {
-  try {
-    const response=await fetch(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(6000)]),cache:"no-store"});
-    return {status:response.status,data:response.ok?await response.json():null};
-  } catch { return {status:503,data:null}; }
-}
-function settings(data:unknown):FailureAlertState|null {
-  if (!data || typeof data!=="object") return null;
-  const row=data as FailureAlertState;
-  if (legacyFailureEmailSnapshot(row)) return row;
-  const policy=parseAlertEntitlements(row.alert_entitlements);
-  return policy && typeof row.enabled==="boolean" && typeof row.recipient_email==="string" &&
-    row.recipient_policy==="verified_workspace_owner_only" && row.max_alerts_per_hour===policy.max_alerts_per_hour &&
-    includedAlertLimit(row.alerts_per_hour, row.max_alerts_per_hour)!==null &&
-    [row.pending_last_24h,row.suppressed_last_24h].every(value=>Number.isSafeInteger(value) && value>=0) ? row : null;
-}
-export function ProductionAlerts({project,owner}:{project:string;owner:boolean}) {
-  const [view,setView]=useState<"settings"|"activity"|"muted">("settings");
-  const [retry,setRetry]=useState(0);
-  const [data,setData]=useState<{
-    base:Snapshot;recovery:Awaited<ReturnType<typeof readRecoveryAlerts>>;
-    channel:Snapshot;activity:Snapshot;mutes:Snapshot;
-  }|null>(null);
-  const allowed=owner && canonicalUuid.test(project);
+type Issue = {id:string; destination:string; code:number; date:string; muted:boolean; path:string};
+type Rules = {enabled:boolean; recipient_email?:string};
+type Props = {project:string; owner:boolean; endpoints:{id:string; name:string}[]};
+
+export function ProductionAlerts({project,owner,endpoints}:Props) {
+  const base = "/api/projects/"+project;
+  const root = base+"/alerts";
+  const [version,refresh]=useState(0);
+  const [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState("");
+  const [issues,setIssues]=useState<Issue[]>();
+  const [channels,setChannels]=useState<ChannelRow[]>();
+  const [failure,setFailure]=useState<Rules>();
+  const [recovery,setRecovery]=useState<Rules>();
   useEffect(()=>{
-    if (!allowed) return;
-    const controller=new AbortController(), root="/api/projects/"+project, path=root+"/alerts";
+    if(!owner)return;
+    const controller=new AbortController();
     const signal=controller.signal;
-    void Promise.all([
-      get(path,signal),
-      fetch(root+"/recovery-alerts",{signal:AbortSignal.any([signal,AbortSignal.timeout(6000)]),cache:"no-store"})
-        .then(readRecoveryAlerts).catch(()=>({kind:"unavailable"} as const)),
-      get(path+"/channel",signal),get(path+"/activity",signal),get(path+"/issues/mutes",signal),
-    ]).then(([base,recovery,channel,activity,mutes])=>{
-      if (!signal.aborted) setData({base,recovery,channel,activity,mutes});
-    });
+    const get=(path:string)=>liveRequest(path,{signal:AbortSignal.any([signal,AbortSignal.timeout(8000)])});
+    const failed=()=>{if(!signal.aborted)setNotice("Some alert settings could not be refreshed.");};
+    get(root+"/channels").then(data=>{if(!signal.aborted)setChannels(data.channels);}).catch(failed);
+    get(root).then(data=>{if(!signal.aborted)setFailure(data);}).catch(failed);
+    get(base+"/recovery-alerts").then(data=>{if(!signal.aborted)setRecovery(data);}).catch(failed);
+    async function loadIssues(){
+      const [recent,mutes]=await Promise.all([get(root+"/activity/recent"),get(root+"/issues/mutes")]);
+      const grouped=new Map<string,Issue>();
+      for(const row of mutes.results as MutedAlertIssue[]){
+        const id=row.destination_id+":"+row.http_status;
+        grouped.set(id,{id,destination:row.destination_id,code:row.http_status,muted:true,
+          date:row.state,path:root+"/issues/mutes/"+row.id});
+      }
+      const failures:RecentAlert[]=recent.rows.filter((row:RecentAlert)=>row.type==="delivery_failed");
+      const details=await Promise.all(failures.map(async row=>{
+        try{return await get(root+"/issues/"+row.id) as AlertIssue;}
+        catch(error){if((error as {status?:number}).status!==404)failed();return null;}
+      }));
+      details.forEach((row,index)=>{
+        if(!row)return;
+        const id=row.destination_id+":"+row.http_status;
+        if(!grouped.has(id))grouped.set(id,{id,destination:row.destination_id,code:row.http_status,
+          muted:row.state!=="active",date:new Date(failures[index].created_at).toLocaleString(),
+          path:root+"/issues/"+row.notification_id});
+      });
+      if(!signal.aborted)setIssues([...grouped.values()]);
+    }
+    void loadIssues().catch(failed);
     return ()=>controller.abort();
-  },[allowed,project,retry]);
-  if (!allowed) return <p role="status">Only the workspace owner can configure alerts for an available project.</p>;
-  if (!data) return <p role="status">Loading notification settings…</p>;
-  const initial=settings(data.base.data), mutes=parseMutedAlertPage(data.mutes.data);
-  const activity=parseNotificationActivity(data.activity.data);
-  if ([data.base.status, data.activity.status, data.mutes.status].includes(401)) {
-    return <p role="status">Sign in again to view project notification settings.</p>;
+  },[owner,base,root,version]);
+
+  async function toggle(issue:Issue){
+    if(busy)return;
+    setBusy(true);
+    try{
+      await liveRequest(issue.path,issue.path.includes("/mutes/")?{method:"DELETE"}:
+        {method:"PATCH",body:JSON.stringify({action:issue.muted?"unmute":"ignore"})});
+      setNotice("");
+      setIssues(undefined);
+      refresh(v=>v+1);
+    }catch{setNotice("Could not confirm the issue update.");}
+    finally{setBusy(false);}
   }
-  return <section className="hookstride-production-alerts min-w-0" aria-label="Production alert settings">
-    <nav aria-label="Alert sections" className="workspace-actions">
-      {(["settings","activity","muted"] as const).map(id=><button type="button" key={id} className="workspace-button"
-        aria-pressed={view===id} onClick={()=>setView(id)}>{{settings:"Settings",activity:"Activity",muted:"Muted issues"}[id]}</button>)}
-    </nav>
-    <div hidden={view!=="settings"}>{initial ? <FailureAlertSettings projectId={project} initial={initial}
-      recoveryKind={data.recovery.kind} initialRecovery={data.recovery.kind==="ready"?data.recovery.state:null}
-      channelSettings={data.channel.status!==404 && <NotificationChannelSettings projectId={project} initial={parseChannelState(data.channel.data)} />} />
-      : <p role="status">Notification settings unavailable. <button type="button" onClick={()=>setRetry(v=>v+1)}>Retry</button></p>}</div>
-    {view==="activity" && (activity ? <NotificationActivityCard projectId={project} initial={activity} />
-      : <p role="status">Notification history is unavailable. <button type="button" onClick={()=>setRetry(v=>v+1)}>Retry</button></p>)}
-    {view==="muted" && (mutes ? <MutedAlertIssues projectId={project} initial={mutes} /> : <p role="status">Muted issues are unavailable. <button type="button" onClick={()=>setRetry(v=>v+1)}>Retry</button></p>)}
-  </section>;
+  if(!owner)return <p className="text-xs text-zinc-400">Only the workspace owner can manage project alerts.</p>;
+  const rows=issues?.map(issue=>({...issue,firstSeen:issue.date,status:issue.muted?"Muted":"Active",
+    destinationName:endpoints.find(ep=>ep.id===issue.destination)?.name??issue.destination,
+    summary:"HTTP "+issue.code+" delivery failure"}))??[];
+  const live={root,channels,failure,recovery,busy,toggle,notice,loading:!issues,
+    refresh:()=>{setNotice("");refresh(v=>v+1);}};
+  return <AlertsSection {...{live,issues:rows,scope:project,activeEnvironment:"Production",
+    alertChannels:[],setAlertChannels:undefined,setIssues:undefined,triggerToast:undefined,currentPlanId:""}} />;
 }
