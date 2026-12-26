@@ -286,6 +286,10 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"detail": errConflict.Error(), "code": "IDEMPOTENCY_KEY_CONFLICT",
 		})
+	case errors.Is(err, errStoredPayloadBudget):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"detail": "Stored payload exceeds the safe read budget.", "code": "STORED_PAYLOAD_UNAVAILABLE",
+		})
 	case errors.Is(err, errNotReplayable):
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"detail": errNotReplayable.Error(), "code": "EVENT_NOT_REPLAYABLE",

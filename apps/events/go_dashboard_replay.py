@@ -157,6 +157,23 @@ def _request(project, path, *, request_id=None, event_ids=None):
             if response.status_code == 404 and event_ids is not None:
                 raise NotFound("Event not found.")
             if response.status_code == 409:
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    if len(body) + len(chunk) > _MAX_BYTES:
+                        raise GoReplayConflict
+                    body.extend(chunk)
+                try:
+                    conflict = json.loads(body)
+                except (ValueError, TypeError):
+                    raise GoReplayConflict from None
+                if (
+                    isinstance(conflict, dict)
+                    and conflict.get("code") == "STORED_PAYLOAD_UNAVAILABLE"
+                ):
+                    raise GoReplayConflict({
+                        "code": "STORED_PAYLOAD_UNAVAILABLE",
+                        "detail": "Stored payload exceeds the safe read budget.",
+                    })
                 raise GoReplayConflict
             if response.status_code == 429:
                 raise GoReplayQuota
@@ -206,6 +223,7 @@ def _receipt(item, source):
     if detail not in {
         "UNAUTHORIZED", "EVENT_NOT_FOUND", "EVENT_NOT_REPLAYABLE", "EVENT_QUOTA_EXCEEDED",
         "IDEMPOTENCY_KEY_CONFLICT", "DESTINATION_UNAVAILABLE", "REPLAY_UNCONFIRMED",
+        "STORED_PAYLOAD_UNAVAILABLE",
     } or item.get("event_id"):
         raise GoReplayUnavailable
     return {"source_id": source, "status": code, "code": detail}

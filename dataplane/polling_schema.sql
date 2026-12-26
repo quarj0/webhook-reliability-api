@@ -192,7 +192,9 @@ BEGIN
     END IF;
     RETURN QUERY
     WITH batch AS MATERIALIZED (
-        SELECT i.position, i.event_id, e.payload
+        SELECT i.position, i.event_id,
+            CASE WHEN hookstride_data.polling_payload_text_size(e.payload,true) IS NOT NULL
+                 THEN e.payload END AS payload
         FROM hookstride_data.polling_items i
         JOIN hookstride_data.events e ON e.id = i.event_id
             AND e.project_id = i.project_id AND e.destination_id = i.destination_id
@@ -520,14 +522,10 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = 'HSP01', MESSAGE = 'polling retention gap';
     END IF;
     RETURN QUERY
-    WITH candidates AS (
-        SELECT i.position, i.event_id, e.payload,
-            row_number() OVER (ORDER BY i.position) AS rn,
-            -- Count escaped quotes and backslashes in the printable ASCII type.
-            -- 256 covers UUID, timestamp, position, keys, delimiters and wrapper.
-            sum(pg_catalog.octet_length(e.payload::text)::bigint
-                + pg_catalog.octet_length(pg_catalog.to_json(e.event_type)::text) + 256)
-                OVER (ORDER BY i.position) AS running_bytes
+    WITH candidates AS MATERIALIZED (
+        -- Limit before evaluating payloads. Never materialize the whole
+        -- retained stream just to calculate the next batch budget.
+        SELECT i.position, i.event_id, e.payload, e.event_type
         FROM hookstride_data.polling_items i
         JOIN hookstride_data.events e ON e.id = i.event_id
             AND e.project_id = i.project_id AND e.destination_id = i.destination_id
@@ -535,9 +533,19 @@ BEGIN
             AND i.position > acknowledged
         ORDER BY i.position
         LIMIT batch_limit
+    ), ordered AS MATERIALIZED (
+        SELECT c.*, row_number() OVER (ORDER BY c.position) AS rn FROM candidates c
+    ), sized AS MATERIALIZED (
+        SELECT o.*, COALESCE(hookstride_data.polling_payload_text_size(o.payload,o.rn=1),max_bytes+1) AS payload_bytes
+        FROM ordered o
+    ), bounded AS (
+        SELECT s.*, sum(s.payload_bytes::bigint
+            + pg_catalog.octet_length(pg_catalog.to_json(s.event_type)::text) + 256)
+            OVER (ORDER BY s.position) AS running_bytes
+        FROM sized s
     ), batch AS MATERIALIZED (
         SELECT c.position, c.event_id, c.payload
-        FROM candidates c
+        FROM bounded c
         WHERE c.rn = 1 OR c.running_bytes <= max_bytes
     ), advanced AS (
         UPDATE hookstride_data.polling_consumers pc

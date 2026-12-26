@@ -500,6 +500,23 @@ class SafeEventDetailSerializer(SafeEventListSerializer):
         }
 
 
+class SafeEventDetailResponseSerializer(SafeEventDetailSerializer):
+    """Control-plane response schema, including explicit unavailable payloads."""
+
+    payload = serializers.JSONField(required=False, allow_null=True)
+    payload_available = serializers.BooleanField(required=False)
+    payload_unavailable_reason = serializers.ChoiceField(
+        choices=("stored_payload_budget", "unsupported_numeric_representation"), required=False,
+    )
+
+    class Meta(SafeEventDetailSerializer.Meta):
+        fields = [
+            *SafeEventDetailSerializer.Meta.fields,
+            "payload_available",
+            "payload_unavailable_reason",
+        ]
+
+
 class EventCreateSerializer(serializers.ModelSerializer):
     event_type = serializers.CharField(max_length=160, validators=[validate_event_type])
     endpoint = serializers.PrimaryKeyRelatedField(

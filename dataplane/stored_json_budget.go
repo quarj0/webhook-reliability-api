@@ -15,6 +15,7 @@ import (
 // in Go. This is a safety bound, not a change to the compact payload limit.
 const maxStoredPayload = 4 * maxPayload
 const maxStoredInboundWork = (maxFanout + 1) * maxStoredPayload
+const maxStoredPayloadDepth = 128
 
 var errStoredPayloadBudget = errors.New("payload exceeds safe stored JSON size")
 
@@ -56,8 +57,11 @@ func storedNumberWidth(number json.Number) (int64, error) {
 
 func storedJSONBytes(value any, rawBytes int) (int, error) {
 	budget := int64(rawBytes)
-	var visit func(any) error
-	visit = func(item any) error {
+	var visit func(any, int) error
+	visit = func(item any, depth int) error {
+		if depth > maxStoredPayloadDepth {
+			return errStoredPayloadBudget
+		}
 		switch v := item.(type) {
 		case json.Number:
 			width, err := storedNumberWidth(v)
@@ -72,7 +76,7 @@ func storedJSONBytes(value any, rawBytes int) (int, error) {
 				return errStoredPayloadBudget
 			}
 			for _, child := range v {
-				if err := visit(child); err != nil {
+				if err := visit(child, depth+1); err != nil {
 					return err
 				}
 			}
@@ -82,7 +86,7 @@ func storedJSONBytes(value any, rawBytes int) (int, error) {
 				return errStoredPayloadBudget
 			}
 			for _, child := range v {
-				if err := visit(child); err != nil {
+				if err := visit(child, depth+1); err != nil {
 					return err
 				}
 			}
@@ -92,7 +96,7 @@ func storedJSONBytes(value any, rawBytes int) (int, error) {
 		}
 		return nil
 	}
-	if err := visit(value); err != nil {
+	if err := visit(value, 0); err != nil {
 		return 0, err
 	}
 	return int(budget), nil

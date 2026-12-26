@@ -1,6 +1,7 @@
 """Read-only access to Go delivery history after Django checks project membership."""
 
 import json
+import math
 import re
 from contextlib import suppress
 from urllib.parse import urlsplit
@@ -121,6 +122,74 @@ def private_history_v2_url(path):
     return legacy_url.removesuffix(legacy_suffix) + "/internal/v2/history/" + path
 
 
+
+# A JSONB integer can be legal yet exceed Python's conversion limit. Likewise
+# an extreme exponent must not become infinity or a fabricated zero. Keep
+# the marker private to the decoder and allow it only inside display payloads.
+_unsupported_history_number = object()
+
+
+def _history_int(raw):
+    if len(raw.lstrip("-")) > 4096:
+        return _unsupported_history_number
+    try:
+        return int(raw)
+    except ValueError:
+        return _unsupported_history_number
+
+
+def _history_float(raw):
+    value = float(raw)
+    if not math.isfinite(value) or (
+        value == 0 and any(ch in "123456789" for ch in raw.lower().split("e", 1)[0])
+    ):
+        return _unsupported_history_number
+    return value
+
+
+def _invalid_history_constant(_raw):
+    raise ValueError("Invalid JSON number")
+
+
+def _has_unsupported_history_number(value):
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if item is _unsupported_history_number:
+            return True
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
+def _decode_history_json(body):
+    value = json.loads(
+        body, parse_int=_history_int, parse_float=_history_float,
+        parse_constant=_invalid_history_constant,
+    )
+    if not isinstance(value, dict):
+        raise GoHistoryUnavailable
+    rows = value.get("results")
+    for row in rows if isinstance(rows, list) else [value]:
+        if not isinstance(row, dict):
+            continue
+        if "payload" in row and _has_unsupported_history_number(row["payload"]):
+            if "payload_available" in row or "payload_unavailable_reason" in row:
+                raise GoHistoryUnavailable
+            row.pop("payload")
+            row["payload_available"] = False
+            row["payload_unavailable_reason"] = "unsupported_numeric_representation"
+        if "payload_preview" in row and _has_unsupported_history_number(row["payload_preview"]):
+            row.pop("payload_preview")
+    # Metadata and other response fields must always have their original,
+    # validated type. No sentinel can escape into an API response.
+    if _has_unsupported_history_number(value):
+        raise GoHistoryUnavailable
+    return value
+
+
 def _read_history_response(url, params, headers, *, event, canonical):
     with _client.stream("GET", url, params=params, headers=headers) as response:
         if response.headers.get("X-Hookstride-Data-Plane") != "go":
@@ -145,10 +214,7 @@ def _read_history_response(url, params, headers, *, event, canonical):
             if len(body) + len(chunk) > _max_response_bytes:
                 raise GoHistoryUnavailable
             body.extend(chunk)
-        value = json.loads(body)
-        if not isinstance(value, dict):
-            raise GoHistoryUnavailable
-        return value
+        return _decode_history_json(body)
 
 
 def _read(project, path, params=None, *, event=False):
@@ -449,9 +515,20 @@ def _event_detail(event, endpoint, inbound_sources=None):
         if isinstance(key, str) and key.startswith("inbound:"):
             with suppress(ValueError):
                 inbound["message_id"] = str(UUID(key.removeprefix("inbound:")))
+    payload = {"payload": safe_value(event.get("payload"))}
+    if "payload_available" in event or "payload_unavailable_reason" in event:
+        reason = event.get("payload_unavailable_reason")
+        if (
+            event.get("payload_available") is not False
+            or "payload" in event
+            or not isinstance(reason, str)
+            or reason not in {"stored_payload_budget", "unsupported_numeric_representation"}
+        ):
+            raise GoHistoryUnavailable
+        payload = {"payload_available": False, "payload_unavailable_reason": reason}
     return {
         **_event_summary(event, endpoint),
-        "payload": safe_value(event.get("payload")),
+        **payload,
         "endpoint_url": safe_url(endpoint.url) if endpoint else "",
         "attempts": attempts,
         "inbound": inbound,

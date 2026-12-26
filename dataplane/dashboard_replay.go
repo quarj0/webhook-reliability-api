@@ -219,6 +219,8 @@ func (a api) dashboardReplay(w http.ResponseWriter, r *http.Request, bulk bool) 
 			item.Status, item.Code = http.StatusUnauthorized, "UNAUTHORIZED"
 		case errors.Is(err, errNotFound):
 			item.Status, item.Code = http.StatusNotFound, "EVENT_NOT_FOUND"
+		case errors.Is(err, errStoredPayloadBudget):
+			item.Status, item.Code = http.StatusConflict, "STORED_PAYLOAD_UNAVAILABLE"
 		case errors.Is(err, errNotReplayable):
 			item.Status, item.Code = http.StatusConflict, "EVENT_NOT_REPLAYABLE"
 		case errors.Is(err, errQuota):

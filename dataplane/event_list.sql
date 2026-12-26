@@ -79,7 +79,7 @@ WITH authorized AS MATERIALIZED (
             'created_at', e.created_at,
             'delivered_at', CASE WHEN last_attempt.outcome = 'delivered' THEN last_attempt.finished_at END
         ) || CASE WHEN $17::boolean AND e.status NOT IN ('expired_for_credits','held_for_credits')
-              AND preview.id IS NOT NULL AND octet_length(preview.payload::text)<=4096
+              AND preview.id IS NOT NULL AND hookstride_data.bounded_payload_text_size(preview.payload,4096) IS NOT NULL
               THEN jsonb_build_object('payload_preview',preview.payload)
               ELSE '{}'::jsonb END
         ORDER BY e.created_at DESC, e.id DESC

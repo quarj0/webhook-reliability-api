@@ -160,6 +160,25 @@ func TestPollingStreamFoundation(t *testing.T) {
 	reject(read, "22023", tenant.project, destination, consumer, 101)
 	reject(read, "P0002", other.project, destination, consumer, 1)
 	reject(ack, "HSP02", tenant.project, destination, consumer, 1)
+	// A historical oversized front item must never advance either cursor.
+	exec("SAVEPOINT bounded_history")
+	exec("UPDATE hookstride_data.events SET payload=$2::jsonb WHERE id=$1", first, numericExpansionFixture(9))
+	reject(read, "HSP07", tenant.project, destination, consumer, 1)
+	reject("SELECT item_position FROM hookstride_data.read_polling_batch_bounded($1::uuid,$2::uuid,$3::uuid,$4,$5)", "HSP07", tenant.project, destination, consumer, 1, 4194304)
+	var historicalDelivered, historicalAcknowledged int
+	if err := tx.QueryRow(ctx, "SELECT delivered_position,acknowledged_position FROM hookstride_data.polling_consumers WHERE id=$1", consumer).Scan(&historicalDelivered, &historicalAcknowledged); err != nil || historicalDelivered != 0 || historicalAcknowledged != 0 {
+		t.Fatalf("unavailable item advanced cursor: %d %d %v", historicalDelivered, historicalAcknowledged, err)
+	}
+	exec("ROLLBACK TO SAVEPOINT bounded_history")
+	exec("UPDATE hookstride_data.events SET payload=$2::jsonb WHERE id=$1", second, numericExpansionFixture(9))
+	var prefixCount, prefixPosition int
+	if err := tx.QueryRow(ctx, `SELECT count(*),max(item_position)
+	FROM hookstride_data.read_polling_batch_bounded($1::uuid,$2::uuid,$3::uuid,2,4194304)`,
+		tenant.project, destination, consumer).Scan(&prefixCount, &prefixPosition); err != nil || prefixCount != 1 || prefixPosition != 1 {
+		t.Fatalf("safe prefix not preserved before unavailable item: %d %d %v", prefixCount, prefixPosition, err)
+	}
+	exec("ROLLBACK TO SAVEPOINT bounded_history")
+	exec("RELEASE SAVEPOINT bounded_history")
 	checkRead(consumer, 1)
 	checkRead(consumer, 1) // Unacknowledged events remain available.
 	// Synthetic digests, not usable API tokens. Each grant is independently

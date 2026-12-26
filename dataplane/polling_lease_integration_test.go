@@ -121,6 +121,23 @@ func TestPollingLeasedConcurrentWorkers(t *testing.T) {
 	}
 	leased := pollingLeaseRuntimeStore{runtime}
 	scope := pollingTarget{owner.project, dest, firstGroup}
+	var historicalID string
+	if err := pool.QueryRow(ctx, "SELECT event_id::text FROM hookstride_data.polling_items WHERE project_id=$1 AND destination_id=$2 AND position=1", owner.project, dest).Scan(&historicalID); err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE hookstride_data.events SET payload=$2::jsonb WHERE id=$1", historicalID, numericExpansionFixture(9))
+	var oversizedErr *pgconn.PgError
+	if batch, err := leased.claimPollingLease(ctx, workerA.Digest, scope, 5); !errors.As(err, &oversizedErr) || oversizedErr.Code != "HSP07" || len(batch) != 0 {
+		t.Fatalf("oversized historical polling payload leased: %d %v", len(batch), err)
+	}
+	var leases, delivered int
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM hookstride_data.polling_group_leases WHERE project_id=$1 AND consumer_id=$2),
+		(SELECT delivered_position FROM hookstride_data.polling_consumers WHERE project_id=$1 AND id=$2)
+	`, owner.project, firstGroup).Scan(&leases, &delivered); err != nil || leases != 0 || delivered != 0 {
+		t.Fatalf("unavailable polling payload advanced lease or cursor: %d %d %v", leases, delivered, err)
+	}
+	exec(`UPDATE hookstride_data.events SET payload='{"fixture":true}'::jsonb WHERE id=$1`, historicalID)
 	type outcome struct {
 		batch      []leasedPollingEvent
 		credential issuedPollingCredential

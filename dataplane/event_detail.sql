@@ -12,8 +12,11 @@ WITH authorized AS (
       )))
       AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
       AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
-), owned_event AS (
-    SELECT e.*
+), owned_event AS MATERIALIZED (
+    SELECT e.*, CASE
+        WHEN e.status='held_for_credits' AND e.credit_hold_expires_at<=clock_timestamp() THEN false
+        ELSE hookstride_data.bounded_payload_text_size(e.payload,1048576) IS NOT NULL
+    END AS payload_safe
     FROM hookstride_data.events e
     JOIN authorized p ON p.id = e.project_id
     WHERE e.id = ANY($2::uuid[])
@@ -29,7 +32,6 @@ SELECT e.id, e.created_at, jsonb_build_object(
     'replayed_from', e.replayed_from,
     'auto_replayed_at', e.recovery_replayed_at,
     'idempotency_key', e.idempotency_key,
-    'payload', CASE WHEN e.status='held_for_credits' AND e.credit_hold_expires_at<=clock_timestamp() THEN 'null'::jsonb ELSE e.payload END,
     'attempt_count', COALESCE(history.attempt_count, 0),
     'last_http_status', (history.attempts -> 0 -> 'status_code'),
     'last_receiver_response_ms', (history.attempts -> 0 -> 'receiver_response_ms'),
@@ -38,7 +40,12 @@ SELECT e.id, e.created_at, jsonb_build_object(
     'created_at', e.created_at,
     'delivered_at', history.delivered_at,
     'attempts', COALESCE(history.attempts, '[]'::jsonb)
-) AS record
+) || CASE
+    WHEN e.status='held_for_credits' AND e.credit_hold_expires_at<=clock_timestamp()
+        THEN jsonb_build_object('payload','null'::jsonb)
+    WHEN e.payload_safe THEN jsonb_build_object('payload',e.payload)
+    ELSE jsonb_build_object('payload_available',false,'payload_unavailable_reason','stored_payload_budget')
+END AS record
 FROM owned_event e
 JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
 LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id

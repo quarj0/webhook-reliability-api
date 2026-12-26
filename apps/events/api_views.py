@@ -25,6 +25,7 @@ from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapsh
 from apps.webhooks.models import DeliveryAttempt, Event
 from apps.webhooks.serializers import (
     EventSerializer,
+    SafeEventDetailResponseSerializer,
     SafeEventDetailSerializer,
     SafeEventListSerializer,
 )
@@ -168,7 +169,7 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
 
 
 class ProjectEventDetailView(ControlPlaneAuthenticatedView):
-    @extend_schema(responses=SafeEventDetailSerializer)
+    @extend_schema(responses=SafeEventDetailResponseSerializer)
     def get(self, request, project_id, event_id):
         project, _ = get_project_membership(request.user, project_id)
         if go_history.uses_go_history(project):
