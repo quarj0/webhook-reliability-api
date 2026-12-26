@@ -91,7 +91,7 @@ export function SourcesSection({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-zinc-100">
-                    Inbound Webhook Sources ({sources.length})
+                    Inbound Webhook Sources ({liveResources.sourcePagination?.count??sources.length})
                   </h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
                     {isSandboxEnv ? 'Simulated sources. Signature methods are shown for reference.' : 'Dedicated ingestion URLs with raw payload signature verification and deduplication'}

@@ -631,6 +631,10 @@ function sourcePageMetadata(value:Row,length:number,selection:SourceSelection){
   return {page:selection.page,limit:selection.limit,count:value.count,providerCounts:counts,
     sortApplied:["name","routes","newest","volume"].includes(String(value.sort_applied))?value.sort_applied:null};
 }
+function scopedSourceReceipt(value:Row,project:string){
+  const policy=record(value.connection_count_policy)?value.connection_count_policy:null;
+  return value.project_id===project||(!policy&&value.project_id===undefined);
+}
 function sourceLookup(root:string,id:unknown){
   return root+"incoming/sources/?"+new URLSearchParams({source_id:String(id),q:String(id),limit:"1"});
 }
@@ -679,8 +683,9 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
       !record(b) || !Array.isArray(b.routes) || !b.routes.every(validRoute) ||
       !record(d) || !Array.isArray(d.results) || !d.results.every(validDestination) ||
       !(d.next === null || typeof d.next === "string") || !(d.previous === null || typeof d.previous === "string")) return failure(502);
-  if((a.project_id!==undefined&&a.project_id!==root.split("/")[4])||
-    (b.project_id!==undefined&&b.project_id!==root.split("/")[4]))return failure(502);
+  const project=root.split("/")[4];
+  if(!scopedSourceReceipt(a,project)||
+    (record(a.connection_count_policy)?b.project_id!==project:b.project_id!==undefined&&b.project_id!==project))return failure(502);
   const sourcePagination=sourcePageMetadata(a,a.sources.length,selection);
   const routeOffset=(selection.routePage-1)*100;
   if(!sourcePagination||b.routes.length>100||
@@ -765,7 +770,7 @@ async function ingressMutation(token:string, body:Row) {
   const result=await read(token,action==="create_source"?root+"incoming/sources/?limit=1":sourceLookup(root,body.source_id));
   if(result.status!==200)return failure(result.status);
   if(!record(result.data)||!Array.isArray(result.data.sources)||!result.data.sources.every(validSource))return failure(502);
-  if(result.data.project_id!==undefined&&result.data.project_id!==projectId)return failure(502);
+  if(!scopedSourceReceipt(result.data,projectId))return failure(502);
   const source=result.data.sources.find(v=>v.id===body.source_id);
   if(action!=="create_source"&&!source)return failure(404);
   if(managedCreate && !advertisedManagedProviders(result.data).includes(String(body.provider)))return failure(409);
@@ -1030,7 +1035,7 @@ async function referenceInventory(token:string,projectId:string,page:string,inve
      !record(k)||!Array.isArray(k.keys)||!k.keys.every(validRegistrationKey)||
      !record(d)||!Array.isArray(d.results)||!d.results.every(validDestination)||
      !(d.next===null||typeof d.next==="string")||!(d.previous===null||typeof d.previous==="string"))return failure(502);
-  if(a.project_id!==undefined&&a.project_id!==projectId)return failure(502);
+  if(!scopedSourceReceipt(a,projectId))return failure(502);
   const selection={page:sourcePage,limit:100,routePage:1,params:new URLSearchParams()};
   const sourcePagination=sourcePageMetadata(a,a.sources.length,selection);
   if(!sourcePagination)return failure(502);
@@ -1077,6 +1082,7 @@ async function referenceMutation(token:string,body:Row){
     const sources=await read(token,sourceLookup(root,key.source));
     if(sources.status!==200)return failure(sources.status);
     if(!record(sources.data)||!Array.isArray(sources.data.sources)||!sources.data.sources.every(validSource))return failure(502);
+    if(!scopedSourceReceipt(sources.data,projectId))return failure(502);
     if(!sources.data.sources.some(src=>src.id===key.source&&src.routing==="reference"))return failure(404);
     if(key.name!==body.confirmation_name||key.is_active!==true)return failure(409);
     path=root+"incoming/registration-keys/"+body.key_id+"/revoke/";payload={};
@@ -1084,6 +1090,7 @@ async function referenceMutation(token:string,body:Row){
     const sources=await read(token,sourceLookup(root,body.source_id));
     if(sources.status!==200)return failure(sources.status);
     if(!record(sources.data)||!Array.isArray(sources.data.sources)||!sources.data.sources.every(validSource))return failure(502);
+    if(!scopedSourceReceipt(sources.data,projectId))return failure(502);
     if(!sources.data.sources.some(src=>src.id===body.source_id&&src.routing==="reference"&&src.is_active===true&&src.runtime!=="go"))return failure(409);
     const endpoint=await read(token,root+"destinations/"+body.destination_id+"/");
     if(endpoint.status!==200)return failure(endpoint.status);
