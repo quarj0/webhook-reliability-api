@@ -3,6 +3,7 @@
 import json
 import re
 from contextlib import suppress
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -166,6 +167,41 @@ def _read(project, path, params=None, *, event=False):
             )
         return result
     except httpx.HTTPError, httpx.InvalidURL, ValueError:
+        raise GoHistoryUnavailable from None
+
+
+
+def delivery_security_observation(project, handoff):
+    """A newer attestation must use the exact private v2 marker; no legacy fallback."""
+    try:
+        token = project_history_token(project)
+        suffix = "/api/v1/delivery-security/"
+        legacy = go_api_url("delivery-security/")
+        if not legacy.endswith(suffix):
+            raise GoHistoryUnavailable
+        url = legacy.removesuffix(suffix) + "/internal/v2/history/delivery-security/"
+        deadline = monotonic() + 3
+        with _client.stream(
+            "GET", url, params={"handoff": handoff},
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-Hookstride-Project": str(project.pk),
+            },
+        ) as response:
+            if (response.status_code != 200
+                    or response.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
+                    or response.headers.get_list("X-Hookstride-Private-History-V2") != ["1"]):
+                raise GoHistoryUnavailable
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                if len(body) + len(chunk) > 4096 or monotonic() > deadline:
+                    raise GoHistoryUnavailable
+                body.extend(chunk)
+            value = json.loads(body)
+            if not isinstance(value, dict) or monotonic() > deadline:
+                raise GoHistoryUnavailable
+            return value
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
         raise GoHistoryUnavailable from None
 
 

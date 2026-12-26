@@ -4,9 +4,13 @@ These helpers run before persistence and again at read/export boundaries so
 legacy records cannot silently bypass the log disclosure policy.
 """
 
+import ipaddress
 import json
 import re
+from email.utils import format_datetime, parsedate_to_datetime
 from urllib.parse import urlsplit, urlunsplit
+
+from .security import public_destination_address, public_destination_host
 
 REDACTED = "[REDACTED]"
 OMITTED = "[Non-JSON response omitted for credential safety]"
@@ -41,6 +45,10 @@ SENSITIVE_NAMES = {
     "cvc",
     "security_code",
     "pin",
+    "otp",
+    "one_time_password",
+    "verification_code",
+    "authorization_code",
     "national_id",
     "passport",
     "ssn",
@@ -101,10 +109,10 @@ CREDENTIAL_PATTERN = re.compile(
     r"(?i)(bearer\s+)[^\s,;]+|"
     + _HOOKSTRIDE_CREDENTIAL
     + r"|\b(?:sk_(?:live|test)_[A-Za-z0-9_-]+|"
-    r"gh[pousr]_[A-Za-z0-9_-]+|xox[baprs]-[A-Za-z0-9_-]+)\b|"
+    r"gh[pousr]_[A-Za-z0-9_-]+|xox[baprs]-[A-Za-z0-9_-]+)|"
     r"(?i:\b(?:token|secret|password|api_key|authorization)\s*[:=]\s*)[^\s,;]+"
 )
-URL_PATTERN = re.compile(r"https?://[^\s<>'\"]+")
+URL_PATTERN = re.compile(r"https?://[^\s<>'\"]+", re.I)
 SAFE_SHORT_RESPONSE = {
     "ok",
     "accepted",
@@ -175,6 +183,8 @@ def safe_url(raw: str) -> str:
         if parts.scheme not in {"http", "https"} or not parts.hostname:
             return "[Invalid URL]"
         host = parts.hostname
+        if not public_destination_host(host) or CREDENTIAL_PATTERN.search(host):
+            return REDACTED
         if ":" in host:
             host = "[" + host + "]"
         if parts.port:
@@ -194,10 +204,38 @@ def safe_url(raw: str) -> str:
         return "[Invalid URL]"
 
 
+# Diagnostic text may include an internal address outside a URL. Parse
+# bounded literal candidates, and never resolve a customer/log-supplied host.
+_IPV4_LITERAL = re.compile(r"(?<![A-Za-z0-9_.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![A-Za-z0-9_.])")
+_IPV6_LITERAL = re.compile(
+    r"(?<![A-Za-z0-9_:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
+    r"(?:%[A-Za-z0-9_.-]{1,64})?(?![0-9A-Fa-f:])"
+)
+_INTERNAL_NAME_LITERAL = re.compile(
+    r"(?i)\b(?:[a-z0-9-]+\.)*(?:localhost|(?:[a-z0-9-]+\.)"
+    r"(?:local|internal|home\.arpa|test|invalid))\b"
+)
+
+
+def _redact_network_literals(raw: str) -> str:
+    def checked(match):
+        literal = match.group(0)
+        try:
+            address = ipaddress.ip_address(literal)
+        except ValueError:
+            return literal
+        return literal if public_destination_address(address) else REDACTED
+
+    raw = _IPV4_LITERAL.sub(checked, raw)
+    raw = _IPV6_LITERAL.sub(checked, raw)
+    return _INTERNAL_NAME_LITERAL.sub(REDACTED, raw)
+
+
 def safe_text(value: object, *, limit: int = 1024) -> str:
     raw = str(value or "")
     raw = URL_PATTERN.sub(lambda m: safe_url(m.group(0)), raw)
     raw = CREDENTIAL_PATTERN.sub(REDACTED, raw)
+    raw = _redact_network_literals(raw)
     return bounded(raw, limit)
 
 
@@ -206,7 +244,9 @@ def safe_value(value: object, *, depth: int = 0):
         return "[TRUNCATED]"
     if isinstance(value, dict):
         return {
-            HOOKSTRIDE_CREDENTIAL_PATTERN.sub(REDACTED, str(key))[:100]: (
+            _redact_network_literals(
+                HOOKSTRIDE_CREDENTIAL_PATTERN.sub(REDACTED, str(key))
+            )[:100]: (
                 REDACTED
                 if sensitive_key(str(key))
                 else safe_value(item, depth=depth + 1)
@@ -222,6 +262,17 @@ def safe_value(value: object, *, depth: int = 0):
     return "[UNSUPPORTED]"
 
 
+# Only known protocol metadata is displayed. Opaque allowed headers are
+# represented as redacted presence, not an arbitrary receiver-controlled value.
+_SAFE_MEDIA_TYPES = {
+    "application/json", "application/problem+json", "application/octet-stream",
+    "application/x-www-form-urlencoded", "text/plain", "text/html", "*/*",
+}
+_CANONICAL_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z", re.I,
+)
+
+
 def safe_payload_preview(value: object) -> str | None:
     """A tiny, redacted display-only snippet; not a payload search oracle."""
     try:
@@ -234,6 +285,26 @@ def safe_payload_preview(value: object) -> str | None:
         return None
 
 
+def _diagnostic_header_value(name, value):
+    raw = str(value).strip()
+    if name in {"content-type", "accept"}:
+        media = raw.split(";", 1)[0].strip().lower()
+        return media if media in _SAFE_MEDIA_TYPES else REDACTED
+    if name in {"content-length", "x-webhook-timestamp", "webhook-timestamp"}:
+        return raw if re.fullmatch(r"[0-9]{1,20}", raw) else REDACTED
+    if name in {"x-webhook-id", "webhook-id"}:
+        return raw if _CANONICAL_UUID.fullmatch(raw) else REDACTED
+    if name == "retry-after":
+        if re.fullmatch(r"[0-9]{1,10}", raw):
+            return raw
+        try:
+            parsed = parsedate_to_datetime(raw)
+            return format_datetime(parsed, usegmt=True)
+        except (ValueError, TypeError, OverflowError):
+            return REDACTED
+    return REDACTED
+
+
 def safe_headers(headers, *, response: bool = False) -> dict:
     allowed = SAFE_RESPONSE_HEADERS if response else SAFE_REQUEST_HEADERS
     result = {}
@@ -242,7 +313,7 @@ def safe_headers(headers, *, response: bool = False) -> dict:
         if normalized in PRIVATE_HEADERS:
             result[str(name)] = REDACTED
         elif normalized in allowed and not sensitive_key(normalized):
-            result[str(name)] = safe_text(value, limit=300)
+            result[str(name)] = _diagnostic_header_value(normalized, value)
     return result
 
 
