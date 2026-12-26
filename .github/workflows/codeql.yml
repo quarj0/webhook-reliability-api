@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, backend-dev, frontend-dev, review/backend-codeql-inventory-parity-20261226, review/backend-go-security-bounds-20261226]
   pull_request:
-    branches: [main, backend-dev, frontend-dev]
+    branches: [main, backend-dev, frontend-dev, review/backend-codeql-inventory-parity-20261226]
   workflow_dispatch:
   schedule:
     - cron: "29 19 * * 1"
@@ -43,7 +43,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      packages: read
       security-events: write
     strategy:
       fail-fast: false
