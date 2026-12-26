@@ -75,7 +75,7 @@ const TIERS = [
     priceUsd: "$35",
     cadence: "/ month",
     allowance: "250,000 credits / 30 days",
-    carryover: "Graduated marginal bands above 250k. Optional renewal.",
+    carryover: "No allowance rollover. Optional renewal.",
     cta: "View workspace billing",
     href: "/dashboard?mode=production&section=billing",
     highlighted: true,
@@ -100,7 +100,7 @@ const TIERS = [
     priceUsd: "From $100",
     cadence: "/ month",
     allowance: "1,000,000 credits / month",
-    carryover: "Customized billing and resource limits.",
+    carryover: "No rollover of included period credits.",
     cta: "Request Custom quote",
     href: "/support?topic=billing#send-message",
     highlighted: false,
@@ -122,6 +122,10 @@ const TIERS = [
 const RETENTION_OPTIONS = [...Array.from({ length: 84 }, (_, i) => i + 7), ...Array.from({ length: 9 }, (_, i) => 120 + i * 30)];
 
 const BILLING_FAQS = [
+  {
+    q: "Which credits carry forward?",
+    a: "Only unused active Flex prepaid pack credits carry forward while eligible. Free allowance resets monthly; unused included Team and Custom allowances expire at the end of their billing periods. Separately purchased eligible Flex credits retain their original terms.",
+  },
   {
     q: "How are credits metered?",
     a: "Each accepted payload uses 1 credit per started 64 KiB of uncompressed data (minimum 1, maximum 256 KiB / 4 credits). Outbound fan-out charges per accepted destination; inbound charges once per distinct accepted notification.",

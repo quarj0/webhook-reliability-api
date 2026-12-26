@@ -40,10 +40,12 @@ export default function BillingPolicyPage() {
           <li>
             <strong>Team:</strong> prepaid access for a 30-day period with a
             base allowance and graduated marginal bands above that threshold.
+            Unused period allowance does not carry into the next period.
           </li>
           <li>
             <strong>Custom:</strong> agreed monthly credit allowances with configurable project counts,
-            retention windows, and delivery rate ceilings.
+            retention windows, and delivery rate ceilings. Under standard Custom
+            terms, unused included allowance expires at the end of each billing period.
           </li>
         </ul>
         <p>
@@ -68,7 +70,10 @@ export default function BillingPolicyPage() {
           renewals of legacy passes retain their existing allowance contract; a
           new manual purchase after expiry may use current terms. An early
           verified renewal queues the next period without refilling the current
-          one. Flex credits carry forward until used while eligible. Team access
+          one. Only unused active Flex prepaid pack credits carry forward while
+          eligible under standard plans. Separately purchased eligible Flex credits
+          retain their original terms if the workspace has Team or Custom access.
+          Team access
           may revert to Free or an eligible Flex entitlement at expiry.
         </p>
         <p>
@@ -80,7 +85,12 @@ export default function BillingPolicyPage() {
           automatic attempts, and a price change requires new consent. Mobile
           money and non-reusable cards require manual renewal.
         </p>
-        <p>Custom allowances, renewal and expiry follow the applicable order and confirmed payment terms.</p>
+        <p>
+          Custom allowances, renewal and expiry follow the applicable order and
+          confirmed payment terms. Standard Custom included monthly allowances
+          do not accumulate across billing periods. Existing purchases and
+          specifically agreed written terms remain unchanged.
+        </p>
         <p>
           A pending checkout is not a successful payment. Payment success or
           failure is determined from verified processor information. If the

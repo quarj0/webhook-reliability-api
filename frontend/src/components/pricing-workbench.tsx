@@ -234,11 +234,12 @@ export function PricingWorkbench() {
             Flex prepaid packages
           </div>
           <h2 className="mt-1 text-xl font-semibold text-zinc-50">
-            Unused active credits carry forward
+            Unused active Flex credits carry forward
           </h2>
           <p className="mt-1 text-xs text-zinc-400">
-            No compulsory monthly subscription. Free resets monthly; Team is a
-            30-day paid period.
+            Flex has no compulsory monthly subscription. Free resets monthly;
+            unused Team and Custom included credits expire at the end of each
+            billing period. Separate eligible Flex packs retain their terms.
           </p>
           <div className="mt-4 overflow-x-auto rounded-xl border border-zinc-800">
             <table className="w-full text-left text-xs sm:text-sm">
