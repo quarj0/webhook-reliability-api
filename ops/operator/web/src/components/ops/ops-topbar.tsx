@@ -50,7 +50,7 @@ export function OpsTopbar({
               ☰
             </button>
             <h1 className="m-0 text-[15px] font-semibold tracking-tight">{VIEW_META[view].title}</h1>
-            <StatusPill tone={reportReady ? 'emerald' : 'amber'}>{environmentLabel} · {reportReady ? 'Live report' : 'Report unavailable'}</StatusPill>
+            <StatusPill tone={reportReady ? 'emerald' : 'amber'}>{environmentLabel} · {reportReady ? (view==='delivery'?'Live overview':'Live report') : 'Report unavailable'}</StatusPill>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

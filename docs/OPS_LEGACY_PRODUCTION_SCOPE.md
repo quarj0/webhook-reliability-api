@@ -18,7 +18,8 @@ counts and page records on one authority snapshot. Failure rows are paginated (3
 verified scope IDs, recorded attempt data and a fixed failure category. No
 request/response body, headers, receiver URL, user/account contact or secret
 text is returned. Go coverage is unavailable/null, not zero or a combined total.
-No Go reader role or DSN is configured.
+No Go reader role or DSN is configured. Delivery diagnostics refresh with the
+shared manual/automatic 60-second cycle and display their own observation time.
 
 Current main has no automatic-handoff receipt model. In-app replies through Ops
 require a locked current assignment or a successful combined claim+reply;

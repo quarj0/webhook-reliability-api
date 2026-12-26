@@ -16,6 +16,7 @@ export function useOpsState() {
   const [autoRefresh,setAutoRefresh] = useState(true);
   const [sidebarOpen,setSidebarOpen] = useState(false);
   const [snapshot,setSnapshot] = useState<OpsOverviewSnapshot|null>(null);
+  const [refreshRevision,setRefreshRevision] = useState(0);
   const [status,setStatus] = useState<'loading'|'ready'|'unavailable'|'denied'>('loading');
   const pending = useRef<AbortController|null>(null);
   const refresh = useCallback(async (period: PeriodDays) => {
@@ -23,7 +24,7 @@ export function useOpsState() {
     const controller = new AbortController();
     pending.current = controller;
     // Never display values from a different period or keep data after an access failure.
-    setSnapshot(null); setStatus('loading');
+    setSnapshot(null); setStatus('loading'); setRefreshRevision(n=>n+1);
     try {
       const value = await fetchOverview(period, AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]));
       if (pending.current === controller && !controller.signal.aborted) { setSnapshot(value); setStatus('ready'); }
@@ -54,5 +55,5 @@ export function useOpsState() {
     {group:'Revenue & Care',items:[{id:'billing',label:'Billing & Refunds',badge:snapshot?String(snapshot.billing.refunds_for_review):'—',tone:snapshot?.billing.refunds_for_review?'rose':undefined},{id:'support',label:'Support Inbox',badge:snapshot?String(snapshot.support.open):'Legacy'}]},
     {group:'Infrastructure',items:[{id:'incidents',label:'Incidents & Status',badge:'—'},{id:'audit',label:'Audit Log',badge:'Legacy'},{id:'system',label:'Service & Backups',badge:operations?.service.state==='operational'?'Live':'—'}]},
   ];
-  return {view,setView,days,changeDays,autoRefresh,setAutoRefresh,sidebarOpen,setSidebarOpen,snapshot,status,refresh,operations,backupAgeMin,backupApproaching,attentionItems,navItems};
+  return {view,setView,days,changeDays,autoRefresh,setAutoRefresh,sidebarOpen,setSidebarOpen,snapshot,status,refresh,operations,backupAgeMin,backupApproaching,attentionItems,navItems,refreshRevision};
 }

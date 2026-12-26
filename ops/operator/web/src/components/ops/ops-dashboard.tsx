@@ -36,7 +36,7 @@ export function HookstrideOpsDashboard({environmentLabel='Production'}: {environ
       <OpsTopbar view={view} days={days} reportReady={status==='ready'} environmentLabel={environmentLabel} autoRefresh={s.autoRefresh} onToggleSidebar={()=>s.setSidebarOpen(v=>!v)} onChangeDays={s.changeDays} onToggleAutoRefresh={()=>s.setAutoRefresh(v=>!v)} onRefresh={()=>void s.refresh(days)} onExportCsv={downloadReport}/>
       <main className="mx-auto grid w-full max-w-360 gap-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-[#111113] px-3.5 py-2.5 text-xs text-zinc-400" role="status">
-          <span>{status==='ready'&&snapshot?`Updated ${timeFmt.format(new Date(snapshot.as_of))} UTC · ${number(snapshot.test_workspaces_excluded)} test workspaces excluded.`:status==='loading'?'Loading authorized production report…':status==='denied'?'Operator access not verified. Sign in again through Cloudflare Access.':'Production report unavailable. Retry without using estimated data.'}</span>
+          <span>{status==='ready'&&snapshot?`Overview updated ${timeFmt.format(new Date(snapshot.as_of))} UTC · ${number(snapshot.test_workspaces_excluded)} test workspaces excluded.`:status==='loading'?'Loading authorized production report…':status==='denied'?'Operator access not verified. Sign in again through Cloudflare Access.':'Production report unavailable. Retry without using estimated data.'}</span>
           <code className="rounded border border-zinc-800 bg-[#09090b] px-2 py-0.5 font-mono text-[11px]">{VIEW_META[view].endpoint}</code>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-100">
@@ -50,7 +50,7 @@ export function HookstrideOpsDashboard({environmentLabel='Production'}: {environ
           <div className="grid gap-4 lg:grid-cols-2"><UnavailablePanel title="Growth" description="Awaiting verified report."/><UnavailablePanel title="Billing snapshot" description="Awaiting verified report."/></div>
         </>)}
         {view==='delivery' && <>
-          {status==='denied'?<UnavailablePanel title="Failed deliveries (read-only diagnostics)" description="Operator access not verified."/>:<OpsLegacyDeliverySection key={days} days={days}/>}
+          {status==='denied'?<UnavailablePanel title="Failed deliveries (read-only diagnostics)" description="Operator access not verified."/>:<OpsLegacyDeliverySection key={days} days={days} refreshRevision={s.refreshRevision}/>}
           <UnavailablePanel title="Durable polling streams" columns={['Workspace / Project','Consumer group','Backlog','Oldest unack','Retention floor','Health']} description="Consumer group telemetry is not connected."/>
         </>}
         {view==='workspaces'&&<UnavailablePanel title="Workspaces & tenants" columns={['Workspace','Plan','Events','Quota','Status','Actions']} description="Workspace inventory and new administrative actions are not connected. Existing authorized customer and project tools remain available in the live staff console." legacy/>}

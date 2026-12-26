@@ -34,6 +34,11 @@ test('new navigation renders only verified legacy aggregates and honest unavaila
   await expect(page.getByText('The receiver reported a server failure.')).toBeVisible();
   await expect(page.getByText(/Go fleet diagnostics are unavailable/)).toBeVisible();
   await expect(page.getByRole('button',{name:/Pause|Replay|Resume/})).toHaveCount(0);
+  const readCount=async()=>((await (await request.get('/__fixture__/requests')).json()).filter(x=>x.path==='/internal/operator/delivery/')).length;
+  const before=await readCount();
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect.poll(readCount).toBeGreaterThan(before);
+  await expect(page.getByText('The receiver reported a server failure.')).toBeVisible();
   await request.get('/__fixture__/deny');
   await page.getByRole('button',{name:'Refresh diagnostics'}).click();
   await expect(page.getByText(/Operator access not verified/)).toBeVisible();
@@ -63,4 +68,22 @@ test('explicit legacy staff/report links remain protected and usable',async({pag
   await expect(page.getByRole('link',{name:'Support & customers'})).toHaveAttribute('href','/legacy');
   await page.getByRole('link',{name:'Support & customers'}).click();
   await expect(page).toHaveURL(/\/legacy$/);
+});
+
+
+test('default automatic overview refresh also refreshes delivery diagnostics',async({page,request},info)=>{
+  await request.get('/__fixture__/reset');
+  await page.clock.install();
+  await page.goto('/');
+  await expect(page.getByText('Production · Live report')).toBeVisible();
+  if(info.project.name==='mobile')await page.getByRole('button',{name:'Toggle navigation'}).click();
+  await page.getByRole('button',{name:/Delivery & Polling/i}).click();
+  await expect(page.getByText('The receiver reported a server failure.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Auto 60s'})).toBeVisible();
+  const readCount=async()=>((await (await request.get('/__fixture__/requests')).json()).filter(x=>x.path==='/internal/operator/delivery/')).length;
+  const before=await readCount();
+  await page.clock.fastForward(61_000);
+  await expect.poll(readCount).toBeGreaterThan(before);
+  await expect(page.getByText('The receiver reported a server failure.')).toBeVisible();
+  await expect(page.getByText(/Diagnostics updated/)).toBeVisible();
 });

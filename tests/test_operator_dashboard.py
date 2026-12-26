@@ -1165,6 +1165,11 @@ def test_concurrent_legacy_delivery_report_uses_one_authority_snapshot(
             connections.close_all()
 
     def queue_then_handoff(*args):
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW transaction_isolation")
+            assert cursor.fetchone()[0] == "repeatable read"
+            cursor.execute("SHOW transaction_read_only")
+            assert cursor.fetchone()[0] == "on"
         result = real_queue(*args)
         # A different autocommit connection completes authority handoff after
         # the queue SELECT but before failed-count and page SELECTs.

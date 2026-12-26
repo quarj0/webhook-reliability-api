@@ -8,19 +8,21 @@ import type { LegacyDeliverySnapshot, PeriodDays } from './ops-types';
 
 const number=(value:number|undefined|null)=>value==null?'—':numFmt.format(value);
 
-export function OpsLegacyDeliverySection({days}:{days:PeriodDays}) {
+export function OpsLegacyDeliverySection({days,refreshRevision}:{days:PeriodDays;refreshRevision:number}) {
   const [page,setPage]=useState(1),[refresh,setRefresh]=useState(0);
-  const [report,setReport]=useState<LegacyDeliverySnapshot|null>(null);
-  const [state,setState]=useState<'loading'|'ready'|'unavailable'|'denied'>('loading');
+  const [result,setResult]=useState<{revision:number;report:LegacyDeliverySnapshot}|null>(null);
+  const [requestState,setState]=useState<'loading'|'ready'|'unavailable'|'denied'>('loading');
+  const report=result?.revision===refreshRevision?result.report:null;
+  const state=result&&result.revision!==refreshRevision?'loading':requestState;
   useEffect(()=>{
     const controller=new AbortController();
-    setReport(null);setState('loading');
+    setResult(null);setState('loading');
     void fetchLegacyDelivery(days,page,AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]))
-      .then(value=>{if(!controller.signal.aborted){setReport(value);setState('ready');}})
-      .catch(error=>{if(!controller.signal.aborted){setReport(null);setState(error instanceof OperatorReportError&&error.accessDenied?'denied':'unavailable');}});
+      .then(value=>{if(!controller.signal.aborted){setResult({revision:refreshRevision,report:value});setState('ready');}})
+      .catch(error=>{if(!controller.signal.aborted){setResult(null);setState(error instanceof OperatorReportError&&error.accessDenied?'denied':'unavailable');}});
     return ()=>controller.abort();
-  },[days,page,refresh]);
-  const clearReport=()=>{setReport(null);setState('loading');};
+  },[days,page,refresh,refreshRevision]);
+  const clearReport=()=>{setResult(null);setState('loading');};
   const queue=report?.queue;
   const failureCount=report?.failed_count_lower_bound?`≥${number(report.failed_count_lower_bound)}`:number(report?.failed_count);
   return <>
@@ -40,6 +42,7 @@ export function OpsLegacyDeliverySection({days}:{days:PeriodDays}) {
       </div>
       <p className="m-0 px-4 py-3 text-xs text-zinc-400">Retained legacy production records only, including internal canaries. The failure window uses event acceptance dates; the last attempt time is shown separately. Go fleet diagnostics are unavailable until its private metrics reader is commissioned; these are not fleet totals.</p>
       {queue&&<p className="m-0 px-4 pb-3 text-xs text-zinc-400">Expired delivery leases: {number(queue.expired)} · Oldest due: {queue.oldest_due_seconds===null?'—':number(queue.oldest_due_seconds)+'s'}</p>}
+      {report&&<p className="m-0 px-4 pb-3 text-xs text-zinc-400">Diagnostics updated {timeFmt.format(new Date(report.as_of))} UTC.</p>}
       {report?.queue_lower_bound&&<p className="m-0 px-4 pb-3 text-xs text-amber-300">Queue exceeded the safe report bound ({number(report.queue_lower_bound)} or more); individual metrics are unavailable.</p>}
       {state!=='ready'&&<p role="status" className="m-0 px-4 pb-4 text-xs text-zinc-400">{state==='loading'?'Loading the authorized legacy report…':state==='denied'?'Operator access not verified. Sign in again through Cloudflare Access.':'Legacy delivery report unavailable. Retry diagnostics.'}</p>}
       {report&&<div className="overflow-x-auto">
