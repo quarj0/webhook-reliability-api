@@ -20,10 +20,17 @@ def refresh(tmp_path):
         '  if printenv "$name" >/dev/null 2>&1; then exit 90; fi\n'
         'done\n'
         'if [ "$2" = commission_go_fleet ] && [ "$3" = --check ]; then\n'
+        '  if [ "${FAIL_SECOND_CHECK:-0}" = 1 ] && '
+        '[ "$(grep -c "commission_go_fleet --check" "$CALLS")" -gt 1 ]; then exit 1; fi\n'
         '  exit "${CHECK_EXIT:-0}"\n'
         'fi\n'
         'if [ "$2" = prepare_go_fleet ]; then exit "${PREPARE_EXIT:-0}"; fi\n'
-        'if [ "$2" = sweep_go_credit_holds ]; then exit "${SWEEP_EXIT:-0}"; fi\n'
+        'if [ "$2" = commission_go_fleet ] && [ "$3" = --apply ]; then '
+        'exit "${APPLY_EXIT:-0}"; fi\n'
+        'if [ "$2" = sweep_go_credit_holds ]; then\n'
+        '  if [ -f "$MARKER" ]; then echo ready; else echo absent; fi >> "$SWEEP_MARKERS"\n'
+        '  exit "${SWEEP_EXIT:-0}"\n'
+        'fi\n'
         'if [ "$2" = sync_go_project ]; then\n'
         '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}" || exit 1\n'
         '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS:-}" || exit 1\n'
@@ -31,14 +38,45 @@ def refresh(tmp_path):
         'fi\n'
     )
     python.chmod(0o700)
+    # Exercise the actual recurring entrypoint, without changing the real /tmp
+    # marker or sleeping 60 seconds. A fake toolchain checks the exact marker
+    # pathname and exposes its state from inside the independent sweep.
+    touch = tmp_path / "touch"
+    touch.write_text(
+        '#!/bin/sh\ntest "$#" = 1 && test "$1" = /tmp/hookstride-go-project-synced || exit 91\n'
+        'test "${TOUCH_EXIT:-0}" = 0 || exit 1\n'
+        ': > "$MARKER"\n'
+    )
+    rm = tmp_path / "rm"
+    rm.write_text(
+        '#!/bin/sh\ntest "$#" = 2 && test "$1" = -f && '
+        'test "$2" = /tmp/hookstride-go-project-synced || exit 92\n'
+        '/bin/rm -f "$MARKER"\n'
+    )
+    sleep = tmp_path / "sleep"
+    sleep.write_text(
+        '#!/bin/sh\nif [ "${FAIL_SECOND_CHECK:-0}" = 1 ] && [ ! -f "$FIRST_SLEEP" ]; then\n'
+        '  : > "$FIRST_SLEEP"; exit 0\n'
+        'fi\nexit 1\n'
+    )
+    for tool in (touch, rm, sleep):
+        tool.chmod(0o700)
     calls = tmp_path / "calls"
+    marker = tmp_path / "marker"
+    sweep_markers = tmp_path / "sweep-markers"
 
-    def run(**settings):
-        env = {"PATH": f"{tmp_path}:{os.defpath}", "CALLS": str(calls), **settings}
+    def run(*, recurring=False, **settings):
+        env = {
+            "PATH": f"{tmp_path}:{os.defpath}", "CALLS": str(calls),
+            "MARKER": str(marker), "SWEEP_MARKERS": str(sweep_markers),
+            "FIRST_SLEEP": str(tmp_path / "first-sleep"), **settings,
+        }
         result = subprocess.run(
-            ["sh", str(SCRIPT), "--once"], env=env, capture_output=True,
+            ["sh", str(SCRIPT), *([] if recurring else ["--once"])], env=env, capture_output=True,
             text=True, timeout=5, check=False,
         )
+        if recurring:
+            return result, sweep_markers.read_text().splitlines(), marker.exists()
         return result, calls.read_text().splitlines() if calls.exists() else []
 
     return run
@@ -129,3 +167,33 @@ def test_hold_sweep_failure_never_makes_funded_runtime_unhealthy(refresh):
         f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
+
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"SWEEP_EXIT": "1"},
+])
+def test_recurring_core_readiness_is_visible_before_sweep(refresh, settings):
+    _, markers, ready = refresh(
+        recurring=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, **settings,
+    )
+    assert markers == ["ready"]
+    assert ready
+
+
+@pytest.mark.parametrize("failure", ["CHECK_EXIT", "PREPARE_EXIT", "APPLY_EXIT", "TOUCH_EXIT"])
+def test_recurring_failed_core_never_exposes_marker_during_sweep(refresh, failure):
+    _, markers, ready = refresh(
+        recurring=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, **{failure: "1"},
+    )
+    assert markers == ["absent"]
+    assert not ready
+
+
+def test_recurring_failed_core_removes_prior_success_marker_before_sweep(refresh):
+    _, markers, ready = refresh(
+        recurring=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, FAIL_SECOND_CHECK="1",
+    )
+    assert markers == ["ready", "absent"]
+    assert not ready
