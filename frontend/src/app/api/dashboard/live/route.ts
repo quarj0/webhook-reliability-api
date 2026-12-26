@@ -5,7 +5,7 @@ import { publicAccountSummary } from "@/lib/account-profile";
 import { parseInboundMTLS } from "@/lib/inbound-mtls";
 import { creditHoldStatus, eventStates, pollingProgress, validCreditHold } from "@/lib/activity-read";
 import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalogMetadata } from "@/lib/scoped-event-keys";
-import { sourceMetric } from "@/lib/source-inventory-metrics";
+import { sourceMetric, sourceVerificationScheme } from "@/lib/source-inventory-metrics";
 import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
@@ -687,9 +687,12 @@ function sourceMetadata(source: Row, path: unknown) {
   // Never invent a public endpoint from preview data or from an unrecognized path.
   const ingestUrl = origin && path === managedIngestPath && typeof source.id === "string" && uuid.test(source.id)
     ? origin + "/ingest/v2/" + source.id + "/" : null;
+  const scheme=sourceVerificationScheme(source.verification_scheme);
   return {id:source.id,name:source.name,provider:source.provider,routing:source.routing,is_active:source.is_active,
     advanced_conditions:source.advanced_conditions === true,reference_path:source.reference_path,created_at:source.created_at,
     runtime:source.runtime,ingest_url:ingestUrl,
+    verification_scheme:scheme,
+    deduplication_enabled:scheme && typeof source.deduplication_enabled === "boolean" ? source.deduplication_enabled : null,
     accepted_24h:sourceMetric(source.accepted_24h),
     connected_destinations:sourceMetric(source.connected_destinations)};
 }

@@ -17,7 +17,7 @@ import { parseReplayCapabilities } from "@/lib/dashboard-manual-replay";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
 import { LiveInspector } from "./live-inspector";
-import { displaySourceMetric } from "@/lib/source-inventory-metrics";
+import { displaySourceMetric, sourceVerificationDisplay, sourceVerificationScheme } from "@/lib/source-inventory-metrics";
 
 const root = "/api/dashboard/live";
 const blankAccount = Object.freeze({ fullName: "Account", email: "", id: "" });
@@ -700,8 +700,8 @@ function projectResourceDisplay(projectId, entries) {
     provider: providerNames[src.provider] ?? MANAGED_SOURCE_OPTIONS.find(([slug]) => slug === src.provider)?.[1] ?? src.provider,
     ingestUrl: src.ingest_url ?? "—",
     status: src.is_active ? "Active" : "Paused",
-    verification: "—",
-    deduplication: null,
+    verification: sourceVerificationDisplay(src.verification_scheme),
+    deduplication: sourceVerificationScheme(src.verification_scheme) && typeof src.deduplication_enabled === "boolean" ? src.deduplication_enabled : null,
     accepted24h: displaySourceMetric(src.accepted_24h),
     connectedDestinations: displaySourceMetric(src.connected_destinations),
     routing: src.routing,

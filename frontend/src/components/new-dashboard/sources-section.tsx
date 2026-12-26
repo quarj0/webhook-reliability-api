@@ -114,7 +114,7 @@ export function SourcesSection({
                     Inbound Webhook Sources {awaitingSources ? null : <>({liveResources.sourcePagination?.count ?? sources.length})</>}
                   </h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
-                    {isSandboxEnv ? 'Simulated sources. Signature methods are shown for reference.' : 'Dedicated ingestion URLs with raw payload signature verification and deduplication'}
+                    {isSandboxEnv ? 'Simulated sources. Signature methods are shown for reference.' : 'Dedicated ingestion URLs with configured signature verification and receipt deduplication'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -247,7 +247,7 @@ export function SourcesSection({
                       <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
                         <th className="py-2.5 px-4">Source & Provider</th>
                         <th className="py-2.5 px-4">Dedicated Ingestion URL</th>
-                        <th className="py-2.5 px-4">Signature Auth</th>
+                        <th className="py-2.5 px-4">{live ? "Configured Signature Auth" : "Signature Auth"}</th>
                         <th className="py-2.5 px-4">24h Volume</th>
                         <th className="py-2.5 px-4">Status</th>
                         <th className="py-2.5 px-4 text-right">Actions</th>
@@ -356,7 +356,7 @@ export function SourcesSection({
                     <div className="flex items-center justify-between text-[11px] font-mono text-zinc-500">
                       <span>24h Accepted: {src.accepted24h.toLocaleString()}</span>
                       <span>Routes: {src.connectedDestinations} destinations</span>
-                      <span className="text-emerald-400">Dedup: {live&&src.deduplication==null?'—':src.deduplication ? 'ON' : 'OFF'}</span>
+                      <span className="text-emerald-400">{live ? "Configured dedup: " : "Dedup: "}{live&&src.deduplication==null?'—':src.deduplication ? 'ON' : 'OFF'}</span>
                     </div>
                     <div className="flex flex-wrap gap-2 text-xs"><button type="button" disabled={live&&(!sourceLifecycleAvailable||!!sourceMutation)} onClick={() => changeSource(src)} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">{src.status === 'Active' ? 'Pause' : 'Resume'}</button><button type="button" disabled={!canRenameSource} aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">Edit</button><button type="button" disabled={live&&(!sourceLifecycleAvailable||!!sourceMutation||src.status!=='Paused')} aria-label={'Delete source '+src.name} onClick={() => openSourceDelete(src)} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300">Delete</button></div>
                   </div>
