@@ -36,6 +36,7 @@ from apps.webhooks.log_redaction import safe_text, safe_url
 from apps.webhooks.models import Account, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointSerializer
 
+from .domain_edge import bind_domain_session, check_session_domain, domain_for_session, edge_context
 from .models import (
     PortalBinding,
     PortalConfig,
@@ -388,7 +389,9 @@ class ConfigView(MerchantView):
                 config.event_types = values["event_types"]
                 config.save(update_fields=["origins", "event_types"])
         # Removed origins and types must not silently resurrect on later re-add.
-        PortalSession.objects.filter(binding__config=config, revoked_at__isnull=True).exclude(
+        PortalSession.objects.filter(
+            binding__config=config, revoked_at__isnull=True, portaldomainsession__isnull=True
+        ).exclude(
             origin__in=config.origins
         ).update(revoked_at=timezone.now())
         PortalSubscription.objects.filter(binding__config=config).exclude(
@@ -511,7 +514,8 @@ class SessionView(MerchantView):
             endpoint__is_active=True,
             revoked_at__isnull=True,
         )
-        if value["origin"] not in binding.config.origins:
+        domain = domain_for_session(project, value["origin"])
+        if domain is None and value["origin"] not in binding.config.origins:
             raise PermissionDenied("Origin not approved for this project.")
         if "destinations:write" in value["scopes"] and not binding.receiver_origins:
             raise serializers.ValidationError(
@@ -527,6 +531,7 @@ class SessionView(MerchantView):
             scopes=value["scopes"],
             expires_at=expires,
         )
+        bind_domain_session(session, domain)
         audit(
             project,
             token,
@@ -606,11 +611,12 @@ def authenticate(request, scope=None):
         is_active=True,
     )
     issuer_current(token, member, project)
+    domain_session = check_session_domain(request, project, session)
     if (
         session.revoked_at
         or binding.revoked_at
         or session.expires_at <= timezone.now()
-        or session.origin not in binding.config.origins
+        or (not domain_session and session.origin not in binding.config.origins)
         or request.headers.get("Origin") != session.origin
     ):
         raise AuthenticationFailed("Invalid or expired portal grant.")
@@ -630,6 +636,10 @@ class PortalView(APIView):
     authentication_classes = []
     throttle_classes = [PortalAddressThrottle]
     permission_classes = []
+
+    def initial(self, request, *args, **kwargs):
+        request.portal_edge_hostname = edge_context(request)
+        return super().initial(request, *args, **kwargs)
 
     def get_authenticate_header(self, request):
         return "Bearer"

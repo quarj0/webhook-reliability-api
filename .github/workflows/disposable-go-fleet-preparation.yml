@@ -60,6 +60,10 @@ on:
       - apps/security/saml_scope.py
       - apps/customer_portal/**
       - tests/test_customer_portal_logo.py
+      - tests/test_portal_custom_domain.py
+      - deploy/customer-portal-edge/**
+      - apps/billing/paid_security.py
+      - tests/test_paid_security_entitlement.py
       - tests/test_customer_portal_api.py
       - apps/ingress/testing_workspace_api.py
       - tests/test_saml_testing_workspace_scope.py
@@ -405,3 +409,23 @@ jobs:
           assert any("test_customer_portal_logo" in c.attrib["classname"] for c in cases)
           assert any("test_customer_portal_api" in c.attrib["classname"] for c in cases)
           PY
+      - name: Verify portal hostname lifecycle on disposable PostgreSQL and edge boundary
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/portal-domain.xml" \
+            tests/test_portal_custom_domain.py tests/test_paid_security_entitlement.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "portal-domain.xml").findall(".//testcase")
+          assert len(cases) >= 18 and all(len(case) == 0 for case in cases), "portal domain fixtures did not pass"
+          assert any("test_portal_custom_domain" in c.attrib["classname"] for c in cases)
+          assert any("test_paid_security_entitlement" in c.attrib["classname"] for c in cases)
+          PY
+          node --test deploy/customer-portal-edge/worker.test.mjs
