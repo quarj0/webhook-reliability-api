@@ -915,6 +915,17 @@ class SupportAPITests(TestCase):
         self.assertIn("Copy ID", sources[0]["excerpt"])
         self.assertIn("There is no separate source-detail page", sources[0]["excerpt"])
 
+    def _cli_stream_text(self, response):
+        # As the widget does, reconstruct answer text from SSE delta frames.
+        # Commands can span transport chunk boundaries.
+        wire = b"".join(response.streaming_content).decode()
+        self.assertIn("event: done", wire)
+        return "".join(
+            json.loads(frame.splitlines()[1].removeprefix("data: "))["text"]
+            for frame in wire.split("\n\n")
+            if frame.startswith("event: delta\n")
+        )
+
     @patch("apps.support.api.stream_answer")
     def test_cli_is_known_and_command_examples_are_safe(self, model):
         for question in (
@@ -927,7 +938,7 @@ class SupportAPITests(TestCase):
                     {"message": question}, content_type="application/json",
                 )
                 self.assertEqual(response.status_code, 200)
-                body = b"".join(response.streaming_content).decode()
+                body = self._cli_stream_text(response)
                 self.assertIn("uv tool install hookstride-cli", body)
                 self.assertIn("uv tool upgrade hookstride-cli", body)
                 self.assertIn("1.2.0", body)
@@ -968,7 +979,7 @@ class SupportAPITests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 200)
-        wire = b"".join(response.streaming_content).decode()
+        wire = self._cli_stream_text(response)
         self.assertIn("1.2.0", wire)
         self.assertIn("uv tool install hookstride-cli", wire)
         self.assertNotIn("hookstride-cli==", wire)
@@ -998,7 +1009,7 @@ class SupportAPITests(TestCase):
                     content_type="application/json",
                 )
                 self.assertEqual(response.status_code, 200)
-                body = b"".join(response.streaming_content).decode()
+                body = self._cli_stream_text(response)
                 self.assertIn("uv tool install hookstride-cli", body)
                 self.assertIn("uv tool upgrade hookstride-cli", body)
                 self.assertIn("1.2.0", body)
