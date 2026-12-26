@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { sealToken } from "@/lib/session";
-import { googleRedirectUri } from "@/lib/google-redirect";
+import { googleRedirectUri, googleRequestMatchesCallback } from "@/lib/google-redirect";
 import { googleBackendMatchesSite, googleSignInEnabled } from "@/lib/google-signin-policy";
 import { authenticatedReturnDestination } from "@/lib/support-ticket";
 
@@ -35,13 +35,14 @@ export async function GET(request: NextRequest) {
       explicitUri: process.env.HOOKSTRIDE_GOOGLE_REDIRECT_URI,
       siteOrigin,
       requestUrl: request.url,
+      requestHost: request.headers.get("host"),
     }));
   } catch {
     return fail("Google sign-in callback is incorrectly configured.");
   }
   // Do not mint a host-only state cookie on a preview/www/loopback alias;
   // start at the configured callback origin and carry only validated intent.
-  if (new URL(request.url).origin !== callback.origin) {
+  if (!googleRequestMatchesCallback(request, callback)) {
     const start = new URL("/api/auth/google/start", callback.origin);
     if (signup) start.searchParams.set("intent", "signup");
     if (next) start.searchParams.set("next", next);

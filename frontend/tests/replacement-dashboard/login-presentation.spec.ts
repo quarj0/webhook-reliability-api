@@ -3,7 +3,7 @@ import {
   GOOGLE_DEV_ORIGIN, GOOGLE_PRODUCTION_ORIGIN, googleBackendMatchesSite,
   googleSignInEnabled,
 } from "../../src/lib/google-signin-policy";
-import { googleRedirectUri } from "../../src/lib/google-redirect";
+import { googleRedirectUri, googleRequestMatchesCallback } from "../../src/lib/google-redirect";
 
 test("the pushed sign-in presentation retains personal email sign-in and enterprise discovery", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 770 });
@@ -115,6 +115,22 @@ test("Google callback and API authority remain environment-specific", () => {
   expect(googleSignInEnabled(undefined)).toBe(true);
   expect(googleRedirectUri({ requestUrl: local })).toBe("http://127.0.0.1:3213/api/auth/google/callback");
   expect(() => googleRedirectUri({ requestUrl: "https://untrusted.invalid/api/auth/google/start" })).toThrow();
+  expect(googleRedirectUri({
+    requestUrl: "http://localhost:3213/api/auth/google/start", requestHost: "127.0.0.1:3213",
+  })).toBe("http://127.0.0.1:3213/api/auth/google/callback");
+  expect(() => googleRedirectUri({
+    requestUrl: local, requestHost: "untrusted.invalid",
+  })).toThrow();
+  const localCallback = new URL("http://127.0.0.1:3213/api/auth/google/callback");
+  expect(googleRequestMatchesCallback({
+    url: "http://localhost:3213/api/auth/google/callback", headers: new Headers({ host: "127.0.0.1:3213" }),
+  }, localCallback)).toBe(true);
+  expect(googleRequestMatchesCallback({
+    url: localCallback.href, headers: new Headers({ host: "localhost:3213" }),
+  }, localCallback)).toBe(false);
+  expect(googleRequestMatchesCallback({
+    url: GOOGLE_DEV_ORIGIN + "/api/auth/google/callback", headers: new Headers({ host: "hookstride.com" }),
+  }, new URL(GOOGLE_DEV_ORIGIN + "/api/auth/google/callback"))).toBe(false);
 });
 
 test("actual OAuth start emits PKCE, nonce and host-scoped state without contacting Google", async ({ request }) => {

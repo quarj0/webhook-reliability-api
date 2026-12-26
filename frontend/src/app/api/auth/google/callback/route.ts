@@ -3,7 +3,7 @@ import { djangoFetch, readResponse } from "@/lib/backend";
 import { attestLoginMetadata } from "@/lib/login-metadata";
 import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import { googleBackendMatchesSite, googleSignInEnabled } from "@/lib/google-signin-policy";
-import { googleRedirectUri } from "@/lib/google-redirect";
+import { googleRedirectUri, googleRequestMatchesCallback } from "@/lib/google-redirect";
 import { authenticatedReturnDestination } from "@/lib/support-ticket";
 import {
   cookieOptions,
@@ -88,8 +88,9 @@ export async function GET(request: NextRequest) {
       explicitUri: process.env.HOOKSTRIDE_GOOGLE_REDIRECT_URI,
       siteOrigin,
       requestUrl: request.url,
+      requestHost: request.headers.get("host"),
     }));
-    if (state.redirectUri !== callback.href || new URL(request.url).origin !== callback.origin) {
+    if (state.redirectUri !== callback.href || !googleRequestMatchesCallback(request, callback)) {
       return fail("Invalid Google sign-in callback. Please try again.");
     }
   } catch {
