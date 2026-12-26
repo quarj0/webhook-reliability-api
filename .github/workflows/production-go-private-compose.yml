@@ -17,6 +17,10 @@ on:
       - scripts/ci/production-go-images.sh
       - scripts/ci/production_candidate.py
       - scripts/ops/production_candidate_admission.py
+      - scripts/ops/production_go_forward_manifest.py
+      - scripts/ops/test_production_go_forward_manifest.py
+      - scripts/ci/rehearse_reviewed_go_forward.py
+      - apps/controlplane/management/commands/production_expand_go_schema.py
       - scripts/ops/production_receipt_r2.py
       - scripts/ops/production_fresh*.py
       - scripts/ops/test_production_fresh*.py
@@ -70,6 +74,11 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           docker compose -f docker-compose.go-production.private.yml config --format json \
             | python3 scripts/ci/check-go-production-compose.py
+      - name: Verify exact owner-bound Go forward manifest and recovery
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -m unittest discover -s scripts/ops -p 'test_production_go_forward_manifest.py' -v
       - name: Rehearse same-database reset coordinator and concrete owner route authority
         run: |
           set -euo pipefail
@@ -240,6 +249,29 @@ jobs:
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','public.webhooks_project','SELECT') OR has_table_privilege('hookstride_prod_go_api','public.webhooks_project','SELECT')")" = f
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.events','SELECT')")" = t
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.projects','UPDATE')")" = f
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ff4c9541dfa6107b93ace64f0cba01c4d18e7550
+          path: go-timing-forward-proof
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8205f204701a308141518fdcd723022a7794b5da
+          path: go-posture-forward-proof
+          persist-credentials: false
+      - name: Rehearse exact dormant Go forward profiles without changing live authority
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git -C go-timing-forward-proof rev-parse HEAD)" = ff4c9541dfa6107b93ace64f0cba01c4d18e7550
+          test "$(git -C go-posture-forward-proof rev-parse HEAD)" = 8205f204701a308141518fdcd723022a7794b5da
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          export GO_TIMING_PROOF="$PWD/go-timing-forward-proof"
+          export GO_POSTURE_PROOF="$PWD/go-posture-forward-proof"
+          uv run --frozen python manage.py shell -c 'from scripts.ci.rehearse_reviewed_go_forward import run; run()'
 
       - name: Verify restricted publisher session identity, scope, and grant idempotency
         env:
