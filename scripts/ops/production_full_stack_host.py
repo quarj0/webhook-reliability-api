@@ -83,20 +83,27 @@ LEGACY_RETAINED_DJANGO_GATEWAY = (
 CURRENT_RETAINED_DJANGO_GATEWAY = (
     b"3c78cc5d37eb86699dfbe4d23df69cf0cd048486a8ff7cfd3cb7533368d20e8a 3.3.5 180006"
 )
+PUBLISHER_SESSION_PROOF_SQL = (
+    "SELECT session_user,current_user,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,"
+    "rolreplication,rolinherit FROM pg_roles WHERE rolname=session_user"
+)
 LEGACY_GATEWAY_TLS_PROBE = (
     "import os,psycopg; from psycopg.conninfo import conninfo_to_dict; "
     "assert os.environ['POSTGRES_CONNECT_HOSTADDR']=='10.240.242.4' "
     "and os.environ['POSTGRES_CONNECT_PORT']=='5432'; "
     "dsn=os.environ['HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL']; "
     "opts=conninfo_to_dict(dsn); "
-    "assert opts.get('sslmode')=='verify-full' "
+    "assert opts.get('user')=='hookstride_prod_go_publisher' "
+    "and not any(opts.get(key) for key in ('options','service','servicefile','hostaddr')) "
+    "and opts.get('sslmode')=='verify-full' "
     "and opts.get('sslrootcert')=='/run/hookstride-db/ca.crt'; "
     "password=os.environ.get('HOOKSTRIDE_GO_PUBLISHER_DATABASE_PASSWORD'); "
     "extra={'password':password} if password and not opts.get('password') else {}; "
     "\nwith psycopg.connect(dsn,hostaddr='10.240.242.4',port=5432,"
     "channel_binding='require',connect_timeout=8,autocommit=True,**extra) as connection:\n"
     "    assert connection.pgconn.ssl_in_use; "
-    "assert connection.execute('SELECT current_user, 1').fetchone()==('hookstride_prod_go_publisher',1)"
+    f"assert connection.execute({PUBLISHER_SESSION_PROOF_SQL!r}).fetchone()=="
+    "('hookstride_prod_go_publisher','hookstride_prod_go_publisher',False,False,False,False,False,False)"
 )
 SIGNATURE = (
     "import hashlib,psycopg; from pathlib import Path; "

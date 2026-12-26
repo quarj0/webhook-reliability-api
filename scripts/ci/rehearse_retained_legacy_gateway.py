@@ -7,6 +7,12 @@ import sys
 
 import psycopg
 
+sys.path.insert(0, str(pathlib.Path("scripts/ops").resolve()))
+from production_full_stack_host import PUBLISHER_SESSION_PROOF_SQL  # noqa: E402
+
+EXPECTED_SESSION = ("legacy_gateway_reader", "legacy_gateway_reader",
+                    False, False, False, False, False, False)
+
 
 def load(path, name, expected):
     assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
@@ -24,6 +30,7 @@ def restricted_queries(port, ca):
                 sslrootcert=str(ca), channel_binding="require", connect_timeout=3)
     with psycopg.connect(**args) as conn:
         assert conn.pgconn.ssl_in_use
+        assert conn.execute(PUBLISHER_SESSION_PROOF_SQL).fetchone() == EXPECTED_SESSION
         assert conn.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone() == (True,)
         assert conn.execute("SELECT id FROM gateway_scope ORDER BY id").fetchall() == [(1,)]
         try:
@@ -41,6 +48,15 @@ def restricted_queries(port, ca):
             pass
         assert conn.execute("SELECT id FROM gateway_scope").fetchall() == [(1,)]
     return args
+
+
+def masquerade_is_not_publisher(args):
+    with psycopg.connect(**{**args, "user": "legacy_gateway_masquerade",
+                            "password": "disposable-gateway-masquerade",
+                            "options": "-c role=legacy_gateway_reader"}) as conn:
+        proof = conn.execute(PUBLISHER_SESSION_PROOF_SQL).fetchone()
+        assert proof[:2] == ("legacy_gateway_masquerade", "legacy_gateway_reader")
+        assert proof != EXPECTED_SESSION
 
 
 def wrong_hostname(args):
@@ -67,6 +83,12 @@ async def exercise(module, ca, pg_port):
             await asyncio.sleep(0.02)
         assert gateway.active == 0
         await asyncio.to_thread(wrong_hostname, args)
+        for _ in range(100):
+            if gateway.active == 0:
+                break
+            await asyncio.sleep(0.02)
+        assert gateway.active == 0
+        await asyncio.to_thread(masquerade_is_not_publisher, args)
         for _ in range(100):
             if gateway.active == 0:
                 break

@@ -66,6 +66,8 @@ jobs:
           docker exec "$CID" pg_isready -U postgres -h 127.0.0.1
           docker exec -i "$CID" psql -X -U postgres -v ON_ERROR_STOP=1 <<'SQL'
           CREATE ROLE legacy_gateway_reader LOGIN NOINHERIT PASSWORD 'disposable-gateway-reader';
+          CREATE ROLE legacy_gateway_masquerade LOGIN NOINHERIT PASSWORD 'disposable-gateway-masquerade';
+          GRANT legacy_gateway_reader TO legacy_gateway_masquerade;
           CREATE TABLE gateway_scope(id int, tenant text);
           INSERT INTO gateway_scope VALUES (1, 'mine'), (2, 'foreign');
           ALTER TABLE gateway_scope ENABLE ROW LEVEL SECURITY;

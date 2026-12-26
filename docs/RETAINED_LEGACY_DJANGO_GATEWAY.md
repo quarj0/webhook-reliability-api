@@ -15,7 +15,9 @@ exception requires the exact known legacy and current source/library signatures
 and both live application generations during runtime-v2 preflight. It also
 requires a live read-only restricted publisher TLS connection (verify-full,
 channel binding required) via the reviewed fixed worker gateway address, checking
-the exact publisher login. Unknown source or library drift requires separate
+the exact DSN login and both PostgreSQL session/current user plus restricted role
+attributes. Startup role impersonation is refused, including a real disposable
+instance where a different login sets the publisher role. Unknown source or library drift requires separate
 review, never a generic compatibility override. The immutable runtime journal
 and serving generation constrain later committed/rolled-back verification when
 one API has been retired; the Go gateway retains its strict signature equality.
