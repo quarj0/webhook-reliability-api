@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -262,13 +264,48 @@ func main() {
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
 	}
+	// A dedicated unpublished listener uses the SAME admission counters and
+	// durable intake writer as public v2 without mounting any management
+	// command on the public mux. Missing keys never affect ordinary delivery.
+	var studio *http.Server
+	if fleet && admission != nil {
+		studioAddr := os.Getenv("HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR")
+		keyset := os.Getenv("HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS")
+		if keyset != "" {
+			keys, keyErr := studioVerificationKeys(keyset)
+			_, studioPort, addrErr := net.SplitHostPort(studioAddr)
+			_, publicPort, publicErr := net.SplitHostPort(listen)
+			if keyErr != nil || addrErr != nil || publicErr != nil || studioPort != "8092" || studioPort == publicPort {
+				log.Print("private Studio trust configuration is invalid")
+			} else if listener, listenErr := net.Listen("tcp", studioAddr); listenErr != nil {
+				log.Print("private Studio listener unavailable")
+			} else {
+				studio = &http.Server{
+					Handler: (api{admission: admission, writes: intake}).dashboardStudioRoutes(
+						keys, (postgresStore{ingressReader}).resolveDashboardStudio),
+					ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second,
+					WriteTimeout: 7 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4 * 1024,
+				}
+				go func() {
+					if err := studio.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+						log.Print("private Studio listener stopped")
+					}
+				}()
+			}
+		}
+	}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shutdown)
+		var listeners sync.WaitGroup
+		if studio != nil {
+			listeners.Go(func() { _ = studio.Shutdown(shutdown) })
+		}
+		listeners.Go(func() { _ = srv.Shutdown(shutdown) })
+		listeners.Wait()
 	}()
 	log.Print("Go data-plane prototype starting")
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

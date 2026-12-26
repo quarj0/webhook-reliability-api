@@ -8,7 +8,49 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const historyPruneInterval = time.Hour
+const (
+	historyPruneInterval                 = 5 * time.Minute
+	historyPruneBatchThreshold     int64 = 250
+	historyPruneMaxRounds                = 8
+	historyPruneTransactionTimeout       = 5 * time.Second
+)
+
+type historyPrune func(context.Context, string) (int64, int64, error)
+
+// Keep each transaction's existing SQL scope and age/lease/receipt guards.
+// Give every project in this bounded page a transaction before returning to
+// a busy one. A full result signals possible remaining work, not permission
+// to expand the original eligibility window or to retry failed transactions.
+func pruneHistoryPage(ctx context.Context, projects []string, prune historyPrune) {
+	pending := append([]string(nil), projects...)
+	for range historyPruneMaxRounds {
+		next := make([]string, 0, len(pending))
+		for _, project := range pending {
+			if ctx.Err() != nil {
+				return
+			}
+			sweepCtx, cancel := context.WithTimeout(ctx, historyPruneTransactionTimeout)
+			events, receipts, err := prune(sweepCtx, project)
+			cancel()
+			if err != nil {
+				if ctx.Err() == nil {
+					slog.Warn("delivery retention failed", "project_id", project)
+				}
+				continue
+			}
+			if events != 0 || receipts != 0 {
+				slog.Info("delivery history expired", "events", events, "receipts", receipts, "project_id", project)
+			}
+			if events >= historyPruneBatchThreshold || receipts >= historyPruneBatchThreshold {
+				next = append(next, project)
+			}
+		}
+		if len(next) == 0 {
+			return
+		}
+		pending = next
+	}
+}
 
 func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, projects []string, commissioned bool) {
 	prune := pruneDeliveryHistory
@@ -23,19 +65,9 @@ func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, projects []st
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			for _, project := range projects {
-				if ctx.Err() != nil {
-					return
-				}
-				sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				events, receipts, err := prune(sweepCtx, pool, project)
-				cancel()
-				if err != nil && ctx.Err() == nil {
-					slog.Warn("delivery retention failed", "project_id", project)
-				} else if events != 0 || receipts != 0 {
-					slog.Info("delivery history expired", "events", events, "receipts", receipts, "project_id", project)
-				}
-			}
+			pruneHistoryPage(ctx, projects, func(sweepCtx context.Context, project string) (int64, int64, error) {
+				return prune(sweepCtx, pool, project)
+			})
 			timer.Reset(historyPruneInterval)
 		}
 	}

@@ -22,6 +22,7 @@ from .models import (
     RecoveryAlertOutbox,
     RecoveryAlertPreference,
 )
+from .transport import EMAIL_RETRY_MAX_AGE
 
 logger = logging.getLogger(__name__)
 Status = FailureAlertOutbox.Status
@@ -189,7 +190,10 @@ def dispatch_due(*, recovery_project_id=None, django_recovery_project_id=None):
             if authorization is None:
                 _finish(delivery, parent, status=Status.SUPPRESSED)
                 continue
-            if delivery.attempts >= MAX_SEND_ATTEMPTS:
+            if delivery.attempts >= MAX_SEND_ATTEMPTS or (
+                delivery.channel_kind == "email" and delivery.attempts > 0
+                and delivery.created_at <= now - EMAIL_RETRY_MAX_AGE
+            ):
                 _finish(delivery, parent, status=Status.EXHAUSTED)
                 continue
             claim = uuid.uuid4()

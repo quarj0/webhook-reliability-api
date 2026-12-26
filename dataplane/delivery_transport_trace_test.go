@@ -21,7 +21,7 @@ func TestDeliveryTransportColdWarm(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer receiver.Close()
-	client:=deliveryReceiverClient(nil,4)
+	client:=fixtureDirectReceiverClient(4)
 	defer client.CloseIdleConnections()
 	transport:=client.Transport.(*http.Transport)
 	transport.TLSClientConfig=receiver.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
