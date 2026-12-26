@@ -12,6 +12,8 @@ on:
       - scripts/ci/rehearse-production-publisher.sql
       - scripts/ci/rehearse-production-security-posture-pre.sql
       - scripts/ci/rehearse-production-security-posture-assert.sql
+      - scripts/ci/rehearse-production-security-posture-seed.sql
+      - scripts/ci/rehearse_production_security_lock_wait.py
       - scripts/ci/rehearse-production-configuration.sql
       - scripts/ci/rehearse-production-api-history.sql
       - scripts/ci/rehearse-production-api-acceptance.sql
@@ -233,15 +235,19 @@ jobs:
       - name: Verify dormant production security observation contract without activation
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
           cat scripts/ci/rehearse-production-security-posture-pre.sql \
               dataplane/production_delivery_security_posture_draft.sql \
+              scripts/ci/rehearse-production-security-posture-seed.sql \
               scripts/ci/rehearse-production-security-posture-assert.sql \
             | docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
               -d hookstride_production_fixture
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          uv run --frozen python scripts/ci/rehearse_production_security_lock_wait.py
 
       - name: Verify restricted publisher session identity, scope, and grant idempotency
         env:

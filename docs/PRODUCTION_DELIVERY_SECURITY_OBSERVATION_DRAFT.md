@@ -19,7 +19,10 @@ must not be represented as ordinary network observations.
 The receipt binds a current active Production project's worker/publisher
 roles, exact authority and handoff epochs, exact workspace allocation and
 grant epoch, exact grant membership, matching event/outbox scope including
-destination, next attempt and nonexpired lease. It does not persist the
+destination, next attempt and nonexpired lease. The trigger acquires exact outbox and
+project locks first, then only a prospective sampled observation locks the
+workspace mapping, grant and grant-project row. Wall-clock lease, config
+and grant deadlines are checked again after waiting. It does not persist the
 lease, credential, address, payload or header. Reader requires a unique
 current dashboard digest across key families and exact project/handoff,
 current live authority and same allocation/grant; only an observation within
@@ -31,9 +34,13 @@ or worker login. The native CI step exercises the source against an actual
 disposable PostgreSQL bootstrap, uses PostgreSQL session authorization to
 verify role-specific checks and ACL behavior, briefly grants only the exact
 reader within the rollback-only test transaction, and verifies old readiness
-after rollback. Direct table and authority-helper reads are denied. This is
-not evidence of actual running worker or network isolation: a separate true
-login/actual Go worker/proxy/HTTP acceptance regression, exact restricted API
+after rollback. Direct table and authority-helper reads are denied. In a
+separate disposable clone, native PG actual worker/API TCP logins prove a
+real blocking project-row lock expires the lease before release, preventing
+an observation; a distinct current lease succeeds and the API cannot read
+the raw receipt table. This is not evidence of actual running worker or
+network isolation: a separate actual Go worker/proxy/HTTP acceptance
+regression, exact restricted API
 adapter and reviewed complete role/readiness inventory are required before
 installing. Do not grant this routine alongside an unchanged legacy readiness
 check: its additional authority must make that old inventory fail closed.

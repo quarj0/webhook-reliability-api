@@ -54,6 +54,8 @@ DECLARE
     p hookstride_data.projects%ROWTYPE;
     scoped_project uuid;
     observed timestamptz;
+    scoped_workspace uuid;
+    grant_deadline timestamptz;
 BEGIN
     -- Caller fields cannot set identity, authority or timestamp.
     NEW.security_policy_version := NULL;
@@ -80,18 +82,20 @@ BEGIN
     WHERE e.id=NEW.event_id AND o.lease_token IS NOT NULL
       AND o.lease_token::text=current_setting('hookstride.security_dispatch_lease',true)
       AND o.available_at>clock_timestamp()
-      AND NEW.attempt_number=o.completed_attempts+1;
+      AND NEW.attempt_number=o.completed_attempts+1
+    FOR SHARE OF o;
     IF NOT FOUND THEN RETURN NEW; END IF;
 
-    -- Preserve the existing project lock ordering, not an extra workspace or
-    -- mutable grant lock. A later grant/authority change invalidates the
-    -- observation at read time regardless of the earlier snapshot.
+    -- The new trigger sorts before the existing authority trigger. Preserve
+    -- the actual result transaction's outbox -> project lock order, including
+    -- a direct writer that did not already lock the outbox.
     PERFORM 1 FROM hookstride_data.projects WHERE id=scoped_project FOR SHARE;
     SELECT * INTO p FROM hookstride_data.delivery_security_current_authority(scoped_project);
     IF NOT FOUND OR p.delivery_authority_epoch::text IS DISTINCT FROM
         current_setting('hookstride.delivery_epoch',true)
     THEN RETURN NEW; END IF;
 
+    -- Skip already-sampled observations before touching the hot grant row.
     observed := clock_timestamp();
     IF EXISTS (SELECT FROM hookstride_data.delivery_attempts a
         WHERE a.security_policy_version=1 AND a.security_project_id=p.id
@@ -101,6 +105,31 @@ BEGIN
                p.delivery_authority_allocation_id,p.delivery_authority_grant_epoch,p.delivery_authority_handoff_epoch)
           AND a.security_observed_at BETWEEN observed-interval '1 minute' AND observed)
     THEN RETURN NEW; END IF;
+
+    -- Only one prospective sample per scope takes the exact workspace grant
+    -- locks, in the same project -> mapping -> grant -> grant-project order
+    -- as publisher/meters. Recheck actual wall clock after any lock wait;
+    -- statement_timestamp() alone could approve a now-expired lease/grant.
+    SELECT wp.workspace_id INTO scoped_workspace
+    FROM hookstride_data.workspace_intake_projects wp WHERE wp.project_id=p.id FOR SHARE OF wp;
+    IF NOT FOUND THEN RETURN NEW; END IF;
+    SELECT g.expires_at INTO grant_deadline FROM hookstride_data.workspace_intake_grants g
+    WHERE g.workspace_id=scoped_workspace AND g.allocation_id=p.delivery_authority_allocation_id
+      AND g.allocation_epoch=p.delivery_authority_grant_epoch AND g.sealed_at IS NULL
+    FOR SHARE OF g;
+    IF NOT FOUND THEN RETURN NEW; END IF;
+    PERFORM 1 FROM hookstride_data.workspace_intake_grant_projects gp
+    WHERE gp.allocation_id=p.delivery_authority_allocation_id AND gp.project_id=p.id
+    FOR SHARE OF gp;
+    IF NOT FOUND THEN RETURN NEW; END IF;
+    observed := clock_timestamp();
+    IF p.config_expires_at<=observed OR grant_deadline<=observed OR NOT EXISTS (
+        SELECT FROM hookstride_data.events e JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
+        WHERE e.id=NEW.event_id AND e.project_id=p.id
+          AND (o.scope_project,o.scope_destination)=(e.project_id,e.destination_id)
+          AND o.lease_token::text=current_setting('hookstride.security_dispatch_lease',true)
+          AND o.available_at>observed AND NEW.attempt_number=o.completed_attempts+1
+    ) THEN RETURN NEW; END IF;
 
     NEW.security_policy_version := 1;
     NEW.security_project_id := p.id;
@@ -115,7 +144,7 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.stamp_production_delivery_security_observation() FROM PUBLIC;
-CREATE TRIGGER attempt_production_security_observation
+CREATE TRIGGER attempt_00_production_security_observation
 BEFORE INSERT ON hookstride_data.delivery_attempts
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.stamp_production_delivery_security_observation();
 
