@@ -673,6 +673,47 @@ class EnterpriseSupportConversationTests(TestCase):
         model.assert_not_called()
 
 
+    @patch("apps.support.api.stream_answer", side_effect=httpx.ReadTimeout("fixture"))
+    def test_live_public_paraphrases_remain_grounded_without_inference(self, model):
+        from apps.support.policy import PRIVATE_REPLY
+
+        conv = None
+        prompts = (
+            ("Do you have sdk and which languages?", "Python"),
+            ("How do I use Python?", "python -m pip install ./sdk/python"),
+            ("What about Ruby?", "Ruby SDK guide"),
+            ("How can I route incoming Stripe events to two different apps?", "two HTTPS"),
+            ("My receiver returns HTTP 503. What can I do?", "receiver/server-side failure"),
+            ("Can I replay a failed event?", "manually replay"),
+            ("How can I receive webhooks from a provider?", "provider-specific verification"),
+            ("How do I send a webhook from my server?", "/api/v2/events/"),
+            ("What happens when I get 202 held rather than 429 or 503?", "Do not re-POST"),
+            ("Should I retry the original request?", "original idempotency key"),
+            ("What is the pricing of all your plans?", "$35.00"),
+        )
+        for question, fact in prompts:
+            response, frames, answer = self.ask(question, conv)
+            self.assertEqual(response.status_code, 200, question)
+            self.assertNotIn(PRIVATE_REPLY, answer)
+            self.assertNotIn("action", frames)
+            self.assertIn(fact, answer, question)
+            conv = frames["start"]["conversation"]
+        self.assertFalse(SupportTicket.objects.exists())
+        self.assertFalse(SupportEmailOutbox.objects.exists())
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_replay_capability_is_not_action_and_explicit_action_stays_reviewed(self, model):
+        _, frames, answer = self.ask("Can I replay a failed event?", auth=self.auth)
+        self.assertIn("manually replay", answer)
+        self.assertNotIn("action", frames)
+        _, frames, answer = self.ask("Can you replay my event?", auth=self.auth)
+        self.assertEqual(frames["action"]["kind"], "select_project")
+        self.assertNotIn("I have replayed", answer)
+        self.assertFalse(SupportTicket.objects.exists())
+        model.assert_not_called()
+
+
 @pytest.mark.parametrize(("message", "expected"), [
     ("I need someone to ask", True),
     ("I need someone to ask about billing.", True),

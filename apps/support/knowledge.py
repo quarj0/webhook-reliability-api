@@ -152,15 +152,32 @@ _SDK_LANGUAGES = (
 
 def product_sdk_reply(question, previous_question=""):
     text = question.casefold()
-    sdk_context = bool(_SDK_TERM.search(previous_question))
-    language_only = bool(re.fullmatch(
-        r"(?:what about|how about|for|install(?: for)?|how do i install) "
-        r"(?:python|javascript|typescript|node(?:\.js)?|go|golang|php|java|rust|ruby|c\+\+)"
-        r"(?: sdk)?[?!.\s]*", text,
+    sdk_context = bool(
+        _SDK_TERM.search(previous_question)
+        or re.search(
+            r"\b(?:programming|supported|which|what) languages?\b", previous_question, re.I,
+        )
+    )
+    named_language = any(re.search(pattern, text) for _, _, pattern, _ in _SDK_LANGUAGES)
+    if sdk_context and re.search(r"\bgo\b", text):
+        named_language = True
+    language_inquiry = named_language and bool(re.search(
+        r"\b(?:use|install|integrate|start|example|setup|what about|how about|"
+        r"how|can i|which|for|with|show)\b", text,
     ))
+    broad_languages = re.search(
+        r"\b(?:programming|supported|server-side|client) languages?\b|"
+        r"\b(?:which|what) languages?\b", text,
+    ) and re.search(r"\b(?:hookstride|support|sdk|sdks|use)\b", text)
+    language_context = (
+        sdk_context and language_inquiry and not re.search(
+            r"\b(?:billing|pricing|refund|account recovery|routing|replay|"
+            r"mfa|credential|secret|token)\b", text,
+        )
+    )
     if not (
         (_SDK_TERM.search(text) and _SDK_QUESTION.search(text))
-        or (sdk_context and language_only)
+        or language_context or broad_languages
         or (sdk_context and re.fullmatch(r"(?:which|what) languages[?!.\s]*", text))
     ):
         return None
@@ -178,7 +195,7 @@ def product_sdk_reply(question, previous_question=""):
     refs = [{"title": _SDK, "url": "/docs/sdks", "excerpt": ""}]
     languages = [
         (name, anchor, details) for name, anchor, pattern, details in _SDK_LANGUAGES
-        if re.search(pattern, text) or (anchor == "go" and language_only
+        if re.search(pattern, text) or (anchor == "go" and language_context
                                       and re.search(r"\bgo\b", text))
     ]
     if len(languages) == 1:

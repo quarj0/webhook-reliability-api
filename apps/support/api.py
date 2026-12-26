@@ -64,10 +64,7 @@ from .knowledge import (
     PROVIDERS,
     STORE,
     direct_reviewed_reply,
-    documented_faq_reply,
     outage_reviewed_reply,
-    product_overview_reply,
-    product_sdk_reply,
     retrieve,
 )
 from .lifecycle import conflicting_handover, lock_staff_ticket
@@ -88,6 +85,7 @@ from .policy import (
     is_safe_generated_answer,
     normalize,
 )
+from .public_guidance import resolve_public_guide
 from .release_pricing import pricing_request_summary, release_price_answer
 from .tasks import enqueue_notifications, new_notification, reply_notification_body
 
@@ -621,9 +619,7 @@ class SupportChatView(APIView):
         if explicit_human and data.get("handoff_request_id"):
             return _human_handoff(request, data)
         public_guide = (
-            product_overview_reply(data["message"])
-            or product_sdk_reply(data["message"])
-            or documented_faq_reply(data["message"])
+            resolve_public_guide(data["message"])
             if not is_private_question(data["message"]) else None
         )
         if not settings.SUPPORT_AI_API_KEY and not explicit_human and not public_guide:
@@ -661,7 +657,7 @@ class SupportChatView(APIView):
         blocked = is_private_question(question)
         summary_mode = not blocked and is_summary_request(question)
         direct = (
-            (public_guide or direct_support_answer(question))
+            (direct_support_answer(question) or public_guide)
             if not blocked and not summary_mode and not explicit_human else None
         )
         followup = None if blocked or summary_mode or direct else followup_kind(question)
@@ -671,7 +667,9 @@ class SupportChatView(APIView):
         )
         earlier_user = prior_user_questions[0] if prior_user_questions else ""
         if not direct and not blocked and not summary_mode and not explicit_human:
-            direct = product_sdk_reply(question, earlier_user)
+            direct = resolve_public_guide(
+                question, list(reversed(prior_user_questions)), allow_ambiguous=True,
+            )
             if direct:
                 followup = None
         earlier_answer = (

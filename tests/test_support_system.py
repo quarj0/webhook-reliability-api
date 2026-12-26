@@ -1460,12 +1460,13 @@ class SupportAPITests(TestCase):
         ])
         response = self.client.post(
             "/control/v1/support/ai/",
-            {"message": "How do I set up incoming webhooks?"},
+            {"message": "How do I configure webhook signature verification for Paystack?"},
             content_type="application/json",
         )
         emitted = b"".join(response.streaming_content).decode()
         self.assertNotIn("github.com", emitted.lower())
         self.assertIn(UNVERIFIED_REPLY, emitted)
+        model.assert_called_once()
 
     def test_existing_unsafe_conversation_is_sanitized_on_read(self):
         from apps.support.models import SupportMessage
