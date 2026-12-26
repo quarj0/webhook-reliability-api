@@ -18,7 +18,6 @@ from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import BillingRecord, ProjectSubscription
-from apps.security.saml_scope import enforce_saml_scope
 from apps.webhooks.models import Project
 
 from .control_api import _owner
@@ -35,8 +34,8 @@ from .renewal import (
     reserve_checkout,
     unresolved_workspace_event_payments,
 )
+from .session_authority import locked_billing_owner
 from .views import _paystack, _plan_catalog
-from .workspace_entitlements import lock_workspace
 
 KEY_PATTERN = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 INITIALIZATION_WINDOW = timedelta(seconds=30)
@@ -140,19 +139,21 @@ def _intent_scope(project, owner):
 
 
 def _active_owner_project(request, project_id):
-    if getattr(request.auth, "saml_account_id", None) is not None:
-        enforce_saml_scope(request, request.auth)
     project = _owner(request.user, project_id)
     if project.environment != Project.Environment.PRODUCTION:
         raise NotFound()
     return project
 
 
-def _visible_intent(request, project_id, intent_id):
-    # In particular, recheck ownership before returning a payment URL after
-    # provider I/O; the owner or workspace may have changed in the meantime.
-    project = _active_owner_project(request, project_id)
-    return get_object_or_404(_intent_scope(project, request.user), pk=intent_id)
+@transaction.atomic
+def _visible_receipt(request, project_id, intent_id, *, workspace_id=None):
+    # Recheck owner and persisted token before disclosing payment links, including
+    # a provider result that arrived after this session was revoked or expired.
+    project = locked_billing_owner(
+        request.user, request.auth, project_id, workspace_id=workspace_id
+    )
+    intent = get_object_or_404(_intent_scope(project, request.user), pk=intent_id)
+    return _receipt(intent, checkout_integration_identity())
 
 
 def _check_new_purchase(project, data):
@@ -260,10 +261,9 @@ class BillingPaymentIntentView(PaymentIntentBase):
         identity = checkout_integration_identity()
         origin = settings.HOOKSTRIDE_FRONTEND_ORIGIN.rstrip("/")
         with transaction.atomic():
-            lock_workspace(workspace, require_active=True)
-            project = _active_owner_project(request, project_id)
-            if project.account_id != workspace:
-                raise NotFound()
+            project = locked_billing_owner(
+                request.user, request.auth, project_id, workspace_id=workspace
+            )
             intents = _intent_scope(project, request.user)
             prior = intents.filter(key_digest=key).first()
             if prior is not None:
@@ -328,8 +328,9 @@ class BillingPaymentIntentView(PaymentIntentBase):
             BillingCheckoutIntent.objects.filter(pk=intent.pk).update(
                 state=BillingCheckoutIntent.State.UNCONFIRMED,
             )
-            intent = _visible_intent(request, project_id, intent.pk)
-            return Response(_receipt(intent, checkout_integration_identity()), status=202)
+            return Response(
+                _visible_receipt(request, project_id, intent.pk, workspace_id=workspace), status=202
+            )
 
         # Do not acquire the workspace lock after acquiring the charge lock:
         # reconciliation is independently authoritative and can win the race.
@@ -349,12 +350,12 @@ class BillingPaymentIntentView(PaymentIntentBase):
             else:
                 intent.state = BillingCheckoutIntent.State.UNCONFIRMED
                 intent.save(update_fields=["state"])
-        intent = _visible_intent(request, project_id, intent.pk)
-        return Response(_receipt(intent, checkout_integration_identity()), status=201)
+        return Response(
+            _visible_receipt(request, project_id, intent.pk, workspace_id=workspace), status=201
+        )
 
 
 class BillingPaymentIntentDetailView(PaymentIntentBase):
     @extend_schema(responses={200: CheckoutIntentReceipt, 404: dict})
     def get(self, request, project_id, intent_id):
-        intent = _visible_intent(request, project_id, intent_id)
-        return Response(_receipt(intent, checkout_integration_identity()))
+        return Response(_visible_receipt(request, project_id, intent_id))

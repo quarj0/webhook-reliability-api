@@ -9,8 +9,9 @@ from threading import Barrier, Event
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
 from django.contrib.auth import get_user_model
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -20,9 +21,22 @@ from apps.billing.models import BillingCheckoutIntent
 from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.renewal import checkout_integration_identity
 from apps.billing.views import PaystackReferenceNotFound, _reconcile_verified_payment
-from apps.controlplane.models import AccountMembership, BillingRecord, BillingRefund
+from apps.billing.workspace_entitlements import lock_workspace
+from apps.controlplane.base import _issue_control_token
+from apps.controlplane.models import (
+    AccountMembership,
+    BillingRecord,
+    BillingRefund,
+    ControlToken,
+    ProjectSubscription,
+    UserMFA,
+)
 from apps.controlplane.passwordless import verified_user
 from apps.ingress import models as testing_models
+from apps.security.mfa import _encrypt
+from apps.security.models import WorkspaceSAMLBinding
+from apps.security.saml_login import _issue_scoped_token
+from tests import test_saml_workspace_login as saml_fixture
 from tests.project_fixtures import create_test_project
 
 API_PROVIDER = "apps.billing.payment_intents_api._paystack"
@@ -57,8 +71,17 @@ def create_fixture():
 
 
 def client_for(user):
+    UserMFA.objects.get_or_create(
+        user=user,
+        defaults={
+            "confirmed_at": timezone.now(),
+            "encrypted_secret": _encrypt("ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP"),
+        },
+    )
+    token, raw = _issue_control_token(user, mfa_verified=True)
     client = APIClient()
-    client.force_authenticate(user)
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+    client.control_token = token
     return client
 
 
@@ -366,6 +389,88 @@ class BillingPaymentIntentTests(TestCase):
         self.assertEqual(BillingRecord.objects.get().status, BillingRecord.Status.REFUNDED)
 
 
+    def test_revoked_or_expired_session_during_provider_io_never_sees_payment_link(self):
+        for revoked in (True, False):
+            if not revoked:
+                # Distinct fresh fixture scope for the second provider initialization.
+                self.owner = verified_user(
+                    email="expiry-owner@example.invalid", workspace_name="Expiry fixture"
+                )
+                self.project = create_test_project(self.owner)
+                self.client = client_for(self.owner)
+            token_id = self.client.control_token.pk
+
+            def invalidate(path, *, payload, revoked=revoked, token_id=token_id):
+                changes = (
+                    {"is_active": False, "revoked_at": timezone.now()} if revoked
+                    else {"expires_at": timezone.now() - timedelta(seconds=1)}
+                )
+                ControlToken.objects.filter(pk=token_id).update(**changes)
+                return initialize(path, payload=payload)
+
+            with patch(API_PROVIDER, side_effect=invalidate) as provider:
+                response = self.post()
+                self.assertEqual(response.status_code, 401, response.data)
+                self.assertNotIn("authorization_url", response.json())
+                provider.assert_called_once()
+                intent = BillingCheckoutIntent.objects.get(
+                    subscription_id=self.project.subscription.pk
+                )
+                stale = self.client.get(url_for(self.project, intent.pk), secure=True)
+                self.assertEqual(stale.status_code, 401)
+                # A fresh authorized session can resume exactly the original purchase;
+                # the stale one did not receive a link or produce a new reservation.
+                self.client = client_for(self.owner)
+                detail = self.client.get(url_for(self.project, intent.pk), secure=True)
+                self.assertEqual(detail.status_code, 200)
+                self.assertEqual(detail.json()["status"], "requires_payment")
+                self.assertEqual(self.post().json()["id"], str(intent.pk))
+                provider.assert_called_once()
+
+    def test_unknown_provider_outcome_still_requires_current_session_for_receipt(self):
+        token_id = self.client.control_token.pk
+
+        def revoke_and_fail(_path, *, payload):
+            ControlToken.objects.filter(pk=token_id).update(
+                revoked_at=timezone.now(), is_active=False
+            )
+            raise ValueError("Unconfirmed synthetic provider response.")
+
+        with patch(API_PROVIDER, side_effect=revoke_and_fail) as provider:
+            response = self.post()
+            self.assertEqual(response.status_code, 401, response.data)
+            self.assertNotIn("authorization_url", response.json())
+            provider.assert_called_once()
+        intent = BillingCheckoutIntent.objects.get()
+        self.assertEqual(intent.state, BillingCheckoutIntent.State.UNCONFIRMED)
+        self.client = client_for(self.owner)
+        receipt = self.client.get(url_for(self.project, intent.pk), secure=True)
+        self.assertEqual(receipt.status_code, 200)
+        self.assertIsNone(receipt.json()["authorization_url"])
+
+    @patch(API_PROVIDER, side_effect=initialize)
+    def test_idempotent_and_detail_reads_recheck_persisted_session_under_lock(self, provider):
+        accepted = self.post().json()
+        token_id = self.client.control_token.pk
+
+        def revoke_after_workspace_lock(account_id, **kwargs):
+            lock_workspace(account_id, **kwargs)
+            ControlToken.objects.filter(pk=token_id).update(
+                revoked_at=timezone.now(), is_active=False
+            )
+
+        with patch(
+            "apps.billing.session_authority.lock_workspace", side_effect=revoke_after_workspace_lock
+        ):
+            for response in (
+                self.post(),
+                self.client.get(url_for(self.project, accepted["id"]), secure=True),
+            ):
+                self.assertEqual(response.status_code, 401, response.data)
+                self.assertNotIn("authorization_url", response.json())
+        self.assertEqual(BillingRecord.objects.count(), 1)
+        provider.assert_called_once()
+
 
 @CONFIG
 class BillingPaymentIntentPostgresTests(TransactionTestCase):
@@ -444,3 +549,93 @@ class BillingPaymentIntentPostgresTests(TransactionTestCase):
         charge = BillingRecord.objects.get()
         self.assertEqual(charge.credits_granted, 1000)
         self.assertEqual(charge.subscription.metadata["flex_credits"], 1000)
+
+
+    def test_workspace_lock_wait_revoked_or_expired_before_reservation_does_not_initialize(self):
+        for revoked in (True, False):
+            client = client_for(self.owner)
+            reached = Event()
+
+            def wait_workspace(account_id, *, reached=reached, **kwargs):
+                reached.set()
+                return lock_workspace(account_id, **kwargs)
+
+            def reserve(client=client):
+                try:
+                    response = client.post(
+                        url_for(self.project), FLEX, format="json", secure=True,
+                        HTTP_IDEMPOTENCY_KEY="blocked",
+                    )
+                    return response.status_code, response.data
+                finally:
+                    connections.close_all()
+
+            with (
+                patch("apps.billing.session_authority.lock_workspace", side_effect=wait_workspace),
+                patch(API_PROVIDER, side_effect=AssertionError) as provider,
+                ThreadPoolExecutor(max_workers=1) as pool,
+            ):
+                with transaction.atomic():
+                    lock_workspace(self.project.account_id)
+                    result = pool.submit(reserve)
+                    self.assertTrue(reached.wait(5))
+                    self.assertFalse(result.done())
+                    changes = (
+                        {"is_active": False, "revoked_at": timezone.now()} if revoked
+                        else {"expires_at": timezone.now() - timedelta(seconds=1)}
+                    )
+                    ControlToken.objects.filter(pk=client.control_token.pk).update(**changes)
+                status, body = result.result(10)
+                self.assertEqual(status, 401, body)
+                provider.assert_not_called()
+            self.assertFalse(BillingCheckoutIntent.objects.exists())
+            self.assertFalse(BillingRecord.objects.exists())
+
+
+configured = saml_fixture.configured
+
+
+@pytest.mark.django_db
+def test_saml_session_scope_and_revoked_binding_are_rechecked_at_reservation(configured):
+    _, _, project, other, owner, *_ = configured
+    binding = WorkspaceSAMLBinding.objects.get(membership=owner)
+    raw = _issue_scoped_token(binding, None)["token"]
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+
+    def invalidate_after_workspace_lock(account_id, **kwargs):
+        lock_workspace(account_id, **kwargs)
+        WorkspaceSAMLBinding.objects.filter(pk=binding.pk).update(
+            invalidated_at=timezone.now()
+        )
+
+    ProjectSubscription.objects.get_or_create(
+        project=project,
+        defaults={"provider": ProjectSubscription.Provider.DIRECT, "plan_code": "free"},
+    )
+    with (
+        CONFIG,
+        patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}),
+        patch(API_PROVIDER, side_effect=AssertionError) as provider,
+    ):
+        wrong = client.post(
+            url_for(other), FLEX, format="json", secure=True,
+            HTTP_IDEMPOTENCY_KEY="other",
+        )
+        assert wrong.status_code == 403, wrong.data
+        valid_scope = client.post(
+            url_for(project), {**FLEX, "expected_amount_minor": 999},
+            format="json", secure=True, HTTP_IDEMPOTENCY_KEY="stale-offer",
+        )
+        assert valid_scope.status_code == 409, valid_scope.data
+        with patch(
+            "apps.billing.session_authority.lock_workspace",
+            side_effect=invalidate_after_workspace_lock,
+        ):
+            response = client.post(
+                url_for(project), FLEX, format="json", secure=True,
+                HTTP_IDEMPOTENCY_KEY="saml-revoked",
+            )
+        assert response.status_code == 401, response.data
+        provider.assert_not_called()
+        assert not BillingRecord.objects.exists()

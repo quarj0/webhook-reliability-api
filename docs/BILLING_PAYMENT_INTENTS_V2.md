@@ -56,3 +56,7 @@ price changes, a new metered mandate, or charge/refund operations from this draf
 ### Provider integration continuity
 
 New intent references settle or reverse credits only under the integration identity persisted at reservation. An unavailable or changed integration and a missing intent anchor fail closed; they do not mark the payment failed or issue a replacement charge. Reconcile outstanding payments against the original verified integration before changing payment credentials; otherwise hold them for explicit operator reconciliation. Historical non-intent references retain their existing verification behavior.
+
+## Session authority and provider reconciliation
+
+Reservation and idempotent retry require the exact active persisted Control session under the actor/workspace/owner locks. Receipt construction (including after provider I/O) independently checks the current session and exact SAML workspace; an expired or revoked session receives no payment link or receipt. Reconciliation of the already-authorized provider result remains independent of the session; a fresh owner session can resume the original existing intent, never initialize a duplicate. External provider I/O never holds these authorization locks.
