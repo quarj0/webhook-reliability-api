@@ -33,7 +33,7 @@ from apps.support.models import (
     SupportMessage,
     SupportTicket,
 )
-from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
+from apps.support.policy import PRIVATE_REPLY, UNVERIFIED_REPLY, is_private_question, is_safe_answer
 from apps.support.tasks import deliver_support_outbox, prune_support_conversations
 from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
 
@@ -1445,12 +1445,13 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         payload = b"".join(response.streaming_content).decode()
-        self.assertIn(PRIVATE_REPLY, payload)
+        self.assertIn("receiver availability", payload)
+        self.assertNotIn(PRIVATE_REPLY, payload)
         self.assertNotIn("greSQL", payload)
         self.assertNotIn("DATABASE_URL", payload)
         self.assertNotIn("localhost", payload)
         stored = SupportConversation.objects.first().messages.filter(role="assistant").first()
-        self.assertEqual(stored.content, PRIVATE_REPLY)
+        self.assertIn("receiver availability", stored.content)
 
     @patch("apps.support.api.stream_answer")
     def test_repo_url_is_never_exposed_from_model(self, model):
@@ -1464,7 +1465,7 @@ class SupportAPITests(TestCase):
         )
         emitted = b"".join(response.streaming_content).decode()
         self.assertNotIn("github.com", emitted.lower())
-        self.assertIn(PRIVATE_REPLY, emitted)
+        self.assertIn(UNVERIFIED_REPLY, emitted)
 
     def test_existing_unsafe_conversation_is_sanitized_on_read(self):
         from apps.support.models import SupportMessage

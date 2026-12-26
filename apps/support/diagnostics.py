@@ -6,10 +6,12 @@ from uuid import UUID
 from apps.webhooks.models import Project
 
 DIAGNOSTICS_SIGN_IN_REPLY = (
-    "I can help troubleshoot delivery failures in a project you can access. "
-    "Sign in to let me check delivery activity you can access. "
-    "I can summarize event status, response codes and retry attempts without "
-    "sharing private logs, payloads or secrets."
+    "I can help troubleshoot a failing event, but I cannot inspect its actual "
+    "delivery without verified project access. Sign in to check the Delivery "
+    "Inspector, and share the non-secret event ID, receiver HTTP status or "
+    "approximate UTC time. Common causes include an unreachable receiver, "
+    "an invalid signature or authentication, rate limits, or a receiver timeout. "
+    "Do not share credentials or raw payloads."
 )
 
 DIAGNOSTICS_PROJECT_REPLY = (
@@ -21,7 +23,7 @@ DIAGNOSTICS_NO_PROJECT_REPLY = (
 )
 DIAGNOSTICS_UNAVAILABLE_REPLY = (
     "I couldn't verify delivery history right now. "
-    "Try again shortly or open Delivery Logs in the project dashboard."
+    "Try again shortly or open Delivery Inspector in the project dashboard."
 )
 
 # An explicit marker avoids guessing that arbitrary words are a resource name.
@@ -62,7 +64,8 @@ _DIAGNOSTICS = re.compile(
     r"\b(?:debug|diagnos(?:e|is|tic)|investigate|check|review|inspect|analy[sz]e)\b"
     r".{0,80}\b(?:deliver(?:y|ies)|events?|attempts?|failures?|logs?|webhooks?)\b|"
     r"\b(?:why\s+(?:did|has|is|was)\s+(?:my|the)\s+"
-    r"(?:event|webhook|destination|delivery).{0,50}(?:fail|pending|retry)|"
+    r"(?:event|webhook|destination|delivery).{0,50}"
+    r"(?:fail(?:s|ed|ing|ures?)?|pending|retr(?:y|ies|ied|ying))|"
     r"latest\s+(?:event|delivery|failure)\s+(?:status|log|diagnos))\b",
     re.I,
 )
@@ -77,6 +80,31 @@ def diagnostic_intent_text(question):
 def is_diagnostics_question(question):
     return bool(_DIAGNOSTICS.search(diagnostic_intent_text(question)))
 
+
+
+def requested_event_id(question):
+    """Recognize a specifically labelled event UUID, never an arbitrary UUID."""
+    match = re.search(
+        r"\bevent\s+(?:id|uuid)\s*[:=]?\s*"
+        r"([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\b", question, re.I,
+    )
+    return UUID(match[1]) if match else None
+
+
+def needs_specific_event_id(question):
+    text = diagnostic_intent_text(question)
+    return bool(
+        re.search(r"\b(?:my|the|this|that)\s+(?:event|webhook)\b", text, re.I)
+        and not re.search(r"\b(?:latest|most recent|last)\b", text, re.I)
+    )
+
+
+DIAGNOSTICS_EVENT_ID_REPLY = (
+    "Which event should I check? Share its non-secret event ID from Delivery Inspector. "
+    "If you can see the receiver's HTTP status or timestamp, include that too. "
+    "Until then I cannot tell what caused this exact failure; check receiver "
+    "reachability, signing configuration, rate limits and timeout history."
+)
 
 def diagnostic_summary(status):
     """Explain a known safe status without returning raw delivery log content."""

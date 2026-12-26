@@ -576,6 +576,103 @@ class EnterpriseSupportConversationTests(TestCase):
         model.assert_called_once()
 
 
+    @patch("apps.support.api.stream_answer", side_effect=httpx.ReadTimeout("fixture"))
+    def test_public_product_faq_matrix_does_not_need_provider(self, model):
+        from apps.support.api import stored_text_has_credentials
+        from apps.support.policy import PRIVATE_REPLY, is_private_question
+
+        questions = [
+            (
+                "Do you have sdk and which languages?",
+                ("Python", "JavaScript/TypeScript", "Go", "PHP", "Java", "Rust",
+                 "Ruby", "C++", "v0.1.0", "legacy API v1", "source installation"),
+                "/docs/sdks",
+            ),
+            (
+                "How do I install Python?",
+                ("python -m pip install ./sdk/python", "Python SDK guide", "v2-only"),
+                "/docs/sdks#sdk-python",
+            ),
+            (
+                "Is the npm SDK published?",
+                ("JavaScript/TypeScript installation", "source installation", "v2-only"),
+                "/docs/sdks#sdk-node",
+            ),
+            (
+                "What does routing do?",
+                ("same project", "trusted-reference", "one or several destinations"),
+                "/docs#inbound-routing",
+            ),
+            (
+                "How do automatic retries work?",
+                ("Retry-After", "Manual replay", "does not consume extra credits"),
+                "/docs#delivery-recovery",
+            ),
+            (
+                "How do I get started with Hookstride?",
+                ("test project", "one event", "HTTPS"),
+                "/docs#quickstart",
+            ),
+            (
+                "I lost my MFA authenticator",
+                ("account ownership must be verified", "Talk to a person"),
+                "/support",
+            ),
+            (
+                "Why is my event failing",
+                ("Sign in", "non-secret event ID", "receiver HTTP status", "timeout"),
+                "/docs#delivery-recovery",
+            ),
+            (
+                "How much does Team cost?",
+                ("$35.00", "250,000"),
+                "/pricing",
+            ),
+        ]
+        conv = None
+        for question, facts, reference in questions:
+            self.assertFalse(is_private_question(question), question)
+            response, frames, answer = self.ask(question, conv)
+            self.assertEqual(response.status_code, 200, question)
+            self.assertNotIn(PRIVATE_REPLY, answer)
+            self.assertNotIn("action", frames)
+            self.assertFalse(stored_text_has_credentials(answer), question)
+            for fact in facts:
+                self.assertIn(fact, answer, question)
+            self.assertIn(reference, [item["url"] for item in frames["start"]["references"]])
+            conv = frames["start"]["conversation"]
+        self.assertFalse(SupportTicket.objects.exists())
+        self.assertFalse(SupportEmailOutbox.objects.exists())
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    @patch("apps.support.api.status_for_project")
+    def test_singular_event_failure_never_guesses_latest_or_cross_project(self, read, model):
+        from apps.controlplane.models import AccountMembership
+        from apps.webhooks.models import Account, Project
+
+        user = get_user_model().objects.get(username="enterprise@example.invalid")
+        account = Account.objects.create(name="QA scope", slug="qa-scope")
+        project = Project.objects.create(account=account, name="QA", slug="qa")
+        AccountMembership.objects.create(user=user, account=account,
+                                         role=AccountMembership.Role.VIEWER)
+        fields = {"project_id": str(project.pk)}
+        response, _, answer = self.ask("Why is my event failing", auth=self.auth, **fields)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Which event should I check?", answer)
+        read.assert_not_called()
+
+        event_id = uuid4()
+        read.return_value = {"recent_event": None}
+        response, _, answer = self.ask(
+            f"Why is my event failing? Event ID: {event_id}", auth=self.auth, **fields,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("No matching delivery event was found", answer)
+        read.assert_called_once_with(project, event_id)
+        model.assert_not_called()
+
+
 @pytest.mark.parametrize(("message", "expected"), [
     ("I need someone to ask", True),
     ("I need someone to ask about billing.", True),

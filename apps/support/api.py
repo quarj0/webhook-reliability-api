@@ -42,12 +42,15 @@ from .conversation_assistance import (
     verified_reply,
 )
 from .diagnostics import (
+    DIAGNOSTICS_EVENT_ID_REPLY,
     DIAGNOSTICS_UNAVAILABLE_REPLY,
     classify_delivery_attempt,
     diagnostic_intent_text,
     diagnostic_summary,
     infer_diagnostic_project,
     is_diagnostics_question,
+    needs_specific_event_id,
+    requested_event_id,
 )
 from .followups import contextual_answer, followup_kind
 from .intents import (
@@ -61,10 +64,11 @@ from .knowledge import (
     PROVIDERS,
     STORE,
     direct_reviewed_reply,
+    documented_faq_reply,
     outage_reviewed_reply,
     product_overview_reply,
+    product_sdk_reply,
     retrieve,
-    reviewed_reply,
 )
 from .lifecycle import conflicting_handover, lock_staff_ticket
 from .models import (
@@ -616,11 +620,13 @@ class SupportChatView(APIView):
         # consume human_handoff SSE and must not accidentally file a ticket.
         if explicit_human and data.get("handoff_request_id"):
             return _human_handoff(request, data)
-        overview = (
+        public_guide = (
             product_overview_reply(data["message"])
+            or product_sdk_reply(data["message"])
+            or documented_faq_reply(data["message"])
             if not is_private_question(data["message"]) else None
         )
-        if not settings.SUPPORT_AI_API_KEY and not explicit_human and not overview:
+        if not settings.SUPPORT_AI_API_KEY and not explicit_human and not public_guide:
             return Response(
                 {"detail": "AI support is not configured. Please contact Hookstride support."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -655,7 +661,7 @@ class SupportChatView(APIView):
         blocked = is_private_question(question)
         summary_mode = not blocked and is_summary_request(question)
         direct = (
-            (overview or direct_support_answer(question))
+            (public_guide or direct_support_answer(question))
             if not blocked and not summary_mode and not explicit_human else None
         )
         followup = None if blocked or summary_mode or direct else followup_kind(question)
@@ -664,6 +670,10 @@ class SupportChatView(APIView):
             .order_by("-created_at").values_list("content", flat=True)[:4]
         )
         earlier_user = prior_user_questions[0] if prior_user_questions else ""
+        if not direct and not blocked and not summary_mode and not explicit_human:
+            direct = product_sdk_reply(question, earlier_user)
+            if direct:
+                followup = None
         earlier_answer = (
             conv.messages.filter(role=SupportMessage.Role.ASSISTANT)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
@@ -727,7 +737,9 @@ class SupportChatView(APIView):
             + [{"title": "Billing and Refund Policy",
                 "url": "/billing-policy", "excerpt": ""}]
             if policy_answer else
-            [] if blocked or friendly or safe_diagnostics or intent or summary_mode or followup
+            [{"title": "Delivery recovery", "url": "/docs#delivery-recovery", "excerpt": ""}]
+            if safe_diagnostics and not friendly else
+            [] if blocked or friendly or intent or summary_mode or followup
             else retrieve(question)
         )
         diagnostic_project, diagnostic_reply = project, None
@@ -737,9 +749,15 @@ class SupportChatView(APIView):
                 diagnostic_project, diagnostic_reply = infer_diagnostic_project(
                     request.user, question
                 )
-            if diagnostic_project is not None:
+            event_id = data.get("event_id") or requested_event_id(question)
+            if (
+                diagnostic_project is not None and not event_id
+                and needs_specific_event_id(question)
+            ):
+                diagnostic_reply = DIAGNOSTICS_EVENT_ID_REPLY
+            elif diagnostic_project is not None:
                 try:
-                    project_status = status_for_project(diagnostic_project, data.get("event_id"))
+                    project_status = status_for_project(diagnostic_project, event_id)
                 except go_history.GoHistoryUnavailable:
                     diagnostic_reply = DIAGNOSTICS_UNAVAILABLE_REPLY
                 else:
@@ -842,7 +860,13 @@ class SupportChatView(APIView):
                         )
                     else:
                         if not is_safe_answer(generated) or stored_text_has_credentials(generated):
-                            result = reviewed_reply(source_list) or PRIVATE_REPLY
+                            # A benign question is not a request for private operations.
+                            # Discard unsafe generated text and offer only reviewed guidance.
+                            result = (
+                                None if summary_mode else outage_reviewed_reply(
+                                    source_list, question,
+                                )
+                            ) or UNVERIFIED_REPLY
                         elif not is_safe_generated_answer(generated):
                             result = (
                                 "I could not verify that response. No action was completed. "

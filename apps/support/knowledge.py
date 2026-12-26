@@ -126,11 +126,139 @@ def product_overview_reply(question):
     return sources[0]["excerpt"], sources
 
 
+_SDK = "SDK releases and browser JavaScript"
+_SDK_TERM = re.compile(r"\b(?:sdks?|software development kits?)\b", re.I)
+_SDK_QUESTION = re.compile(
+    r"\b(?:what|which|how|do you|does hookstride|are there|is there|available|"
+    r"support|provide|list|install|package|publish(?:ed)?|release|compatib\w*|"
+    r"language|version|import|documentation|guide|use|have)\b", re.I,
+)
+_SDK_LANGUAGES = (
+    ("JavaScript/TypeScript", "node", r"\b(?:javascript|typescript|node(?:\.js)?|npm)\b",
+     "Use the documented local source package install from your Node project."),
+    ("Python", "python", r"\b(?:python|pip|pypi)\b",
+     "From the documented source checkout, run `python -m pip install ./sdk/python`."),
+    ("Go", "go", r"\b(?:golang|go sdk|go module|go language)\b",
+     "Use the documented tagged Go module v0.1.0 only with compatible legacy API v1."),
+    ("PHP", "php", r"\b(?:php|composer)\b", "In the source checkout, use Composer."),
+    ("Java", "java", r"\b(?:java|maven|gradle)\b",
+     "In the source checkout, build locally with `mvn -f sdk/java/pom.xml install`."),
+    ("Rust", "rust", r"\b(?:rust|cargo)\b", "Use the documented local Cargo path dependency."),
+    ("Ruby", "ruby", r"\b(?:ruby|gem)\b", "Build and install the local gem from source."),
+    ("C++", "cpp", r"(?:\bc\+\+|\bcpp\b|\bcmake\b)",
+     "Build locally with the documented CMake dependencies and install prefix."),
+)
+
+
+def product_sdk_reply(question, previous_question=""):
+    text = question.casefold()
+    sdk_context = bool(_SDK_TERM.search(previous_question))
+    language_only = bool(re.fullmatch(
+        r"(?:what about|how about|for|install(?: for)?|how do i install) "
+        r"(?:python|javascript|typescript|node(?:\.js)?|go|golang|php|java|rust|ruby|c\+\+)"
+        r"(?: sdk)?[?!.\s]*", text,
+    ))
+    if not (
+        (_SDK_TERM.search(text) and _SDK_QUESTION.search(text))
+        or (sdk_context and language_only)
+        or (sdk_context and re.fullmatch(r"(?:which|what) languages[?!.\s]*", text))
+    ):
+        return None
+    # Do not replace an SDK delivery fault or a scoped/customer-specific
+    # question with distribution guidance.
+    if re.search(
+        r"\b(?:failed|failing|error|timeout|403|401|429|503|not working|my event)\b",
+        text,
+    ):
+        return None
+    catalog = _catalog(KNOWLEDGE_FILE, KNOWLEDGE_FILE.stat().st_mtime_ns)
+    if _SDK not in catalog:
+        return None
+    guide = catalog[_SDK][0]
+    refs = [{"title": _SDK, "url": "/docs/sdks", "excerpt": ""}]
+    languages = [
+        (name, anchor, details) for name, anchor, pattern, details in _SDK_LANGUAGES
+        if re.search(pattern, text) or (anchor == "go" and language_only
+                                      and re.search(r"\bgo\b", text))
+    ]
+    if len(languages) == 1:
+        name, anchor, details = languages[0]
+        path = "/docs/sdks#sdk-" + anchor
+        guide += (
+            "\n\n**" + name + " installation:** " + details
+            + " [Open the " + name + " SDK guide](https://hookstride.com" + path + ")."
+        )
+        refs.insert(0, {"title": name + " SDK", "url": path, "excerpt": ""})
+    return guide, refs
+
+
+def documented_faq_reply(question):
+    """Narrow product FAQs that should not depend on a model or account access."""
+    text = question.casefold()
+    instruction = re.search(r"\b(?:how|what|explain|does|can i|can we|which)\b", text)
+    if re.search(r"\b(?:mfa|2fa|totp|authenticator|recovery codes?)\b", text) and re.search(
+        r"\b(?:lost|recover|recovery|locked out|can.t access|cannot access|new phone)\b",
+        text,
+    ):
+        return (
+            "If you still have an unused recovery code, use it only in the secure "
+            "sign-in flow. If you lost both access to the authenticator and recovery "
+            "codes, account ownership must be verified by support. Never paste "
+            "codes, passwords or identity documents into chat. I cannot disable "
+            "account protections here. Say **Talk to a person** to request human "
+            "assistance or use the [account support form]"
+            "(https://hookstride.com/support?topic=account#send-message).",
+            [{"title": "Account support", "url": "/support", "excerpt": ""}],
+        )
+    if not instruction:
+        return None
+    if re.search(r"\b(?:routing|routing rules?|trusted references?)\b", text) and not re.search(
+        r"\b(?:my|our)\s+(?:route|routing|project|workspace)\b|\b(?:failed|error|debug)\b",
+        text,
+    ):
+        return (
+            "Incoming routing connects verified incoming notifications to destinations "
+            "in the same project. Depending on the connection, choose event types "
+            "or patterns, exact field conditions or trusted-reference bindings; route "
+            "a matching event to one or several destinations. Advanced conditions and "
+            "declarative payload mapping depend on the applicable plan and setup. "
+            "Review and test routing in an isolated testing environment before using "
+            "it for live events. [Incoming webhooks and routing]"
+            "(https://hookstride.com/docs#inbound-routing).",
+            [{"title": "Incoming webhooks and routing", "url": "/docs#inbound-routing",
+              "excerpt": ""}],
+        )
+    if re.search(r"\b(?:retries|automatic retry|manual replay|auto[- ]replay)\b", text) and not (
+        re.search(r"\b(?:my|our)\s+(?:event|delivery|retry|project)\b", text)
+        or re.search(r"\b(?:request an immediate replay|replay now|do it for me)\b", text)
+    ):
+        return (
+            "Automatic retries handle eligible delivery failures and respect the "
+            "documented backoff and receiver Retry-After policy. A valid idempotent "
+            "duplicate or normal automatic retry does not consume extra credits. "
+            "Manual replay is a new admission and follows ordinary metering; "
+            "Auto-Replay after exhaustion is a separate recovery feature governed "
+            "by the applicable plan. Receivers must process duplicate deliveries safely. "
+            "Check the [delivery recovery guide](https://hookstride.com/docs#delivery-recovery).",
+            [{"title": "Delivery recovery", "url": "/docs#delivery-recovery", "excerpt": ""}],
+        )
+    if re.fullmatch(
+        r"(?:how (?:do|can|should) i (?:start|get started|begin) (?:with|using) hookstride|"
+        r"how (?:do|can|should) i (?:integrate|connect) hookstride (?:with|to|into) "
+        r"(?:my|our) (?:app|application|website))[?!.\s]*", text,
+    ):
+        sources = retrieve("integrate my application", limit=1)
+        guide = reviewed_reply(sources)
+        return (guide, sources) if guide else None
+    return None
+
+
 def _delivery_guidance_question(text):
     return bool(
         re.search(r"\b(?:timeout|timed out|fail(?:ed|ure|ing)?|error|retry|retries)\b", text)
         and re.search(
-            r"\b(?:webhooks?|deliver(?:y|ies)|destinations?|receivers?|endpoints?)\b", text,
+            r"\b(?:webhooks?|events?|deliver(?:y|ies)|destinations?|receivers?|endpoints?)\b",
+            text,
         )
     )
 
