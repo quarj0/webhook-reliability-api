@@ -20,3 +20,22 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           PYTHONPATH=release-control uv run --frozen pytest -q release-control/test_trusted_host_observation.py
+  system-python-312:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/trusted-host-historical-observation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Verify actual system Python syntax, transitive imports and read-only fixtures
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python --version
+          python -B release-control/test_host_python_compat.py
+          python -B -m unittest discover -s scripts/ops -p test_production_legacy_receipt_audit.py
+          python -B -m unittest discover -s scripts/ops -p test_production_route_transaction.py
+          python -B -m unittest discover -s scripts/ops -p test_production_deploy_shadow.py

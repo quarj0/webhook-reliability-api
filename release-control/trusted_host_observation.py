@@ -182,7 +182,9 @@ def main():
         require(ops.resolve() == ops)
         sys.path.insert(0, str(ops))
         result = observe(args.reviewed_source_revision, read_config())
-    except OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError:
+    # fmt: off -- system host Python 3.12 requires parentheses (PEP 758 is 3.14+).
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError):
+        # fmt: on
         print("Trusted historical/serving audit refused; no host changes made.", file=sys.stderr)
         return 1
     print(json.dumps(result, sort_keys=True))
