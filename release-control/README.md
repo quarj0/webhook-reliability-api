@@ -348,3 +348,145 @@ Minimum safe actual sequence, each separately approved:
    proof. This remains rehearsal bookkeeping, not installed in the
    controller. Actual immutable-image restore rehearsal, migration,
    bridge route and later authority transfer require their own approvals.
+
+## Executable operator publication workflow (review only, not CI/deployment)
+
+The owner completed fresh trusted-host read-only historical/serving audit at
+2026-12-26T12:30:51.113970Z, evidence hash
+40fb302d4c92b89c6e46fd92e30df16ec86aca013f297de44b6c1a6eb8fe9524 and
+host fingerprint ba3fc3bf10c747319f42d035c6c1e73a6ffa1021713345354cdb2e6833e8c8ce.
+This proves the reviewed legacy serving state at that instant only. Before
+publication a new actual trusted historical/serving audit must pass and
+be signed within the fifteen-minute acceptance window. Never reuse an
+expired report or move the production host reader credentials elsewhere.
+
+These inert, separately reviewed operator tools require actual operator
+selection of trust contexts and approval before any invocation creating
+keys or writing the registry. No executable step runs automatically in CI.
+The workflow test exercises local synthetic keys and mocked registry
+operations only.
+
+1. Owner chooses an independent trusted package observer that already has
+   approved read access to the two exact private images; no public Actions
+   grant or transfer of production/owner registry credentials to another
+   computer. If that trust context is not available, stop and resolve
+   it first. The existing production receipt GitHub token is not assumed
+   to have package read access. Never pull an image into the existing
+   production Docker daemon to perform observation.
+2. In separately approved owner-private 0700 directories, use archived
+   operator_signing.py with --action enroll-local-key, --role owner
+   (workstation), --role host (trusted receipt host) and --role observer
+   (independent isolated package verifier), --directory exact directory
+   and --confirm owner-reviewed-local-signing-only. The standard-library
+   system-Python helper uses OpenSSL Ed25519, writes only a new 0600
+   key without overwriting, and returns public key hex and SHA256
+   fingerprint only. Verify/exchange public keys and fingerprints via a
+   trusted operator channel, independently pin host and observer keys;
+   do not send PEM private keys, R2 credentials or package tokens.
+3. Immediately before publication, re-run the trusted host audit,
+   canonicalize its exact evidence object (sorted keys, ASCII escaped,
+   separators comma/colon, no trailing newline), sign role host on its
+   existing trusted host with operator_signing.py --action
+   sign-reviewed-document --document path and --signature
+   path/host-<sha256 of canonical bytes>.signature. Only the nonsecret
+   evidence bundle, detached signature and pinned public identity travel
+   to the independent observer. Its own read-only authenticated
+   observe_private_registry.py --expected-actor actual frozen reader
+   account --expected-count 2 --known-ref exact scratch tag independently
+   captures metadata and proves anonymous denial. It does not claim ACL
+   verification: operator must independently inspect package settings and
+   explicitly confirm no public repository grants or unwanted inheritance.
+4. Observer uses compose_publication_documents.py observer with the actual
+   host evidence bundle/signature, independently pinned host public key
+   and fingerprint, trusted host fingerprint, current reviewed source
+   revision, independently enrolled observer actor, fresh global
+   challenge and enrollment SHA256, and its actual authenticated package observation. The
+   explicit confirmation is independently-reviewed-private-acl-and-host-proof.
+   It checks host signature and exact fresh proof before producing
+   canonical observer.json. Sign it locally as observer. Owner uses
+   compose_publication_documents.py owner to verify the independently
+   pinned observer public key/signature, reviewed source and challenge
+   originated by the trusted verifier (256-bit random, one use), then
+   produces canonical owner.json with a unique owner-bridge tag. Sign
+   locally as owner. These are review intents, not commands or admission.
+5. Before any plan, the owner separately enrolls the one global authority
+   in an already owner-private canonical 0700 directory
+   /home/quarjo/.config/hookstride-release/authority. The explicit
+   global_publication_journal.py --action enroll with
+   --confirm owner-reviewed-one-time-global-publication-enrollment
+   accepts a private canonical pins file containing separately verified
+   owner_key_hex/owner_pin, observer_key_hex/observer_pin,
+   host_key_hex/host_key_pin (all distinct), trusted_source,
+   trusted_host_pin, observer_actor (distinct actual reader account),
+   control_revision and config. It creates only NEW fixed anchor/journal
+   files, binds their inode/device and exact non-overwriting schema;
+   existing, missing or partial state must never be silently re-enrolled.
+   The anchor's public SHA256 is independently pinned by observer and
+   owner. A fresh verifier-approved issue-challenge operation records a
+   nonce in this same authority journal; both signed documents bind
+   this nonce and enrollment hash. Observer includes the actual host
+   signature hex, independently enrolled host key pin and actual
+   distinct reader actor; writer verifies all three signatures/pins
+   directly. A per-plan trust.json is expressly rejected, not trusted.
+   Plan directories contain only the canonical owner.json,
+   owner.signature, observer.json and observer.signature, each 0600
+   regular file. The writer holds one exclusive global authority lock,
+   uses SQLite mode=rw only and rechecks inode/device, schema and static
+   enrolled pins. Actual FD9 must identify and exclusively lock the
+   canonical retained private image store. The writer re-executes the
+   complete immutable base/config/layer/protected pre/postimage proof
+   itself under that lock before its separate interactive typed approval.
+   It atomically consumes the global verifier-issued challenge and
+   reserves unique nonce/config/tag before any registry mutation.
+   Copying plan directories, changing a challenge/tag, changing pins,
+   recreating a journal or bypassing launcher proof cannot silently
+   authorize a replay. If an error occurs after reservation, STOP;
+   independently inspect, no retry/overwrite/reset/deletion.
+6. The reviewer generates the actual launcher using
+   prepare_retained_publication_launcher.py --launcher and exact pinned
+   source archive (all release-control plus scripts/ops and immutable
+   original workflow). Only after separate runtime-image registry-write
+   approval may the owner invoke the generated launcher with
+   publish-exclusive-retained-bridge-only, exact reviewed source,
+   owner-confirmed-isolated-store-exclusive, exact plan directory,
+   owner-reviewed-exclusive-registry-publication-only. It rechecks
+   retained store and exact config, prompts via /dev/tty after full
+   local proof, then tags/pushes only that image, verifies original Docker
+   v2 single-platform registry roundtrip and exact post inventory plus
+   anonymous denial. It does not use BuildKit re-publication or disable
+   actual runtime provenance to accommodate the scratch marker issue.
+   No fabricated hosted run ID. Result owner-local, no deployment authority.
+7. Independent trusted observer uses archived
+   prepare_independent_registry_observer.py --launcher on a separate
+   isolated classic rootless daemon/context with existing approved
+   package READ credentials. Its mode verify-independent-registry-only
+   takes reviewed source, actual authenticated reader account, exact
+   published manifest digest and unique owner tag, plus explicit
+   independent-read-only-registry-context-owner-approved and
+   existing-old-base-read-authority-separately-verified (only if such
+   separate read authority genuinely already exists). It pulls exact
+   immutable base and bridge, no rebuild/tag/push, repeats config/order,
+   exact overlay payload and protected UID runtime checks, independently
+   verifies registry roundtrip and exact prior/current version metadata,
+   and proves anonymous denial. It is separate from the publisher and
+   never runs against production Docker. Preserve the independent evidence
+   and use the observer signing/key pins and one-use admission review
+   ledger under their separately reviewed host authorization path. This
+   draft does not install an admitting verifier, write R2 evidence, migrate
+   DBs, switch traffic or grant access.
+
+
+Independent read-only observer must use an actually distinct authenticated
+reader actor (not quarj0 writer) and a different isolated data store; writer
+store and writer account are rejected. Existing independent full original
+roundtrip requires the exact historical base bytes as well as bridge.
+Do not broaden a bridge-only reader's registry access to the old production
+package. A reader with only the new bridge grant cannot yet execute the
+original full preimage path: hold the observer until separately approved
+existing old-base READ authority is established, or a reviewed equivalent
+verification reconstructs the exact base locally from cryptographically
+verified inherited bridge layer bytes and the pinned historical manifest/
+config without accessing the old private package. No live mutation or
+new old-package grant is authorized by this draft. The existing
+prepublication metadata/anonymous-denial observation needs only the
+dedicated bridge package reader.

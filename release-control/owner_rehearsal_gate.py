@@ -81,7 +81,7 @@ def require_durable_ledger(db):
     require(isinstance(filename, str) and os.path.isabs(filename))
     require(os.path.realpath(filename) == filename)
     info = os.stat(filename)
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid())
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1)
     require(info.st_mode & 0o077 == 0)
     parent = os.path.dirname(filename)
     parent_info = os.stat(parent)
