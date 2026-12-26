@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -124,6 +125,12 @@ func TestDeliveryLeaseRecoveryAfterUnrecordedSuccess(t *testing.T) {
 	// its result. Advance the lease deadline directly to avoid a 30s sleep.
 	runClaim(t, ctx, worker, false)
 	makeDue(t, ctx, pool, id)
+	if ok, err := store.prepareDeliveryLease(ctx, scope, *old); err != nil || ok {
+		t.Fatalf("expired token revived before reclaim: renewed=%v err=%v", ok, err)
+	}
+	if _, err := worker.dispatch(ctx, *old, time.Now()); !errors.Is(err, errDeliveryLeaseLost) || receipts.Load() != 1 {
+		t.Fatalf("expired owner dispatched before recovery: receipts=%d err=%v", receipts.Load(), err)
+	}
 	// Even before reclamation, a paused worker no longer owns an expired lease.
 	if written, err := store.finishDelivery(ctx, *old, outcome); written || err != nil {
 		t.Fatalf("expired claimant completed before recovery: written=%v err=%v", written, err)
@@ -134,6 +141,30 @@ func TestDeliveryLeaseRecoveryAfterUnrecordedSuccess(t *testing.T) {
 	}
 	if written, err := store.finishDelivery(ctx, *old, outcome); written || err != nil {
 		t.Fatalf("old claimant overwrote replacement: written=%v err=%v", written, err)
+	}
+	if _, err := worker.dispatch(ctx, *old, time.Now()); !errors.Is(err, errDeliveryLeaseLost) || receipts.Load() != 1 {
+		t.Fatalf("superseded owner dispatched: receipts=%d err=%v", receipts.Load(), err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.delivery_outbox SET available_at=clock_timestamp()+interval '3 seconds' WHERE event_id=$1::uuid", id); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.prepareDeliveryLease(ctx, destinationScope{tenant.project, "11111111-1111-4111-8111-111111111111"}, *replacement); ok || err != nil {
+		t.Fatalf("foreign destination renewed: %v %v", ok, err)
+	}
+	if _, err := worker.dispatch(ctx, *replacement, time.Now()); !errors.Is(err, errDeliveryLeaseLost) || receipts.Load() != 1 {
+		t.Fatalf("short lease reached receiver: receipts=%d err=%v", receipts.Load(), err)
+	}
+	if ok, err := store.prepareDeliveryLease(ctx, scope, *replacement); !ok || err != nil {
+		t.Fatalf("live lease did not renew: %v %v", ok, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.destinations SET active=false WHERE project_id=$1::uuid AND id=$2::uuid", scope.project, scope.destination); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.dispatch(ctx, *replacement, time.Now()); !errors.Is(err, errDeliveryLeaseLost) || receipts.Load() != 1 {
+		t.Fatalf("paused destination reached receiver: receipts=%d err=%v", receipts.Load(), err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.destinations SET active=true WHERE project_id=$1::uuid AND id=$2::uuid", scope.project, scope.destination); err != nil {
+		t.Fatal(err)
 	}
 	result, err := worker.dispatch(ctx, *replacement, time.Now())
 	if err != nil {
@@ -160,7 +191,9 @@ func TestDeliveryTimeoutHasNoReceiverResponseSample(t *testing.T) {
 	}))
 	defer receiver.Close()
 	defer close(release)
-	worker := deliveryWorker{target: deliveryTarget{
+	worker := deliveryWorker{dispatchLeaseCheck: func(context.Context, destinationScope, deliveryJob) (bool, error) {
+		return true, nil // This unit test isolates transport timing from the real DB lease fixture.
+	}, target: deliveryTarget{
 		scope: destinationScope{destination: "destination-fixture"}, url: receiver.URL, secret: []byte("fixture-secret"),
 	}, client: receiver.Client()}
 
