@@ -16,7 +16,26 @@ from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_production_refresh import refresh_commissioned_workspace
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.events.django_admission import AdmissionFreezeConflict
-from apps.webhooks.models import Account
+from apps.webhooks.models import Account, Project
+
+WORKSPACE_BATCH_SIZE = 100
+
+
+def active_workspace_ids():
+    """Enumerate bounded pages; no named cursor across workspace transactions."""
+    eligible = Account.objects.filter(
+        is_active=True, projects__is_active=True,
+        projects__environment=Project.Environment.PRODUCTION,
+    ).order_by("pk").values_list("pk", flat=True).distinct()
+    after = None
+    while True:
+        page = eligible if after is None else eligible.filter(pk__gt=after)
+        workspaces = list(page[:WORKSPACE_BATCH_SIZE])
+        if not workspaces:
+            return
+        yield from workspaces
+        after = workspaces[-1]
+
 
 PRODUCTION_ROLES = {
     "worker_login": "hookstride_prod_go_worker",
@@ -176,10 +195,7 @@ class Command(BaseCommand):
                     if cursor.fetchone() != (True,):
                         self.stdout.write("Production refresh already running.")
                         return
-            ids = Account.objects.filter(
-                is_active=True, projects__is_active=True,
-            ).order_by("pk").values_list("pk", flat=True).distinct()
-            for workspace in ids.iterator(chunk_size=100):
+            for workspace in active_workspace_ids():
                 try:
                     scope = {
                         "workspace_id": workspace,
