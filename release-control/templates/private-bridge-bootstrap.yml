@@ -96,10 +96,10 @@ jobs:
           docker logout ghcr.io >/dev/null
           # No credentials, proxy auth, redirected requests or cached Docker auth.
           # Prove a known-existing marker is denied anonymously by GHCR.
-          auth_status=$(curl --silent --show-error --max-time 20 --noproxy '*' --output "$work/token" --write-out '%{http_code}' --get 'https://ghcr.io/token' --data-urlencode 'service=ghcr.io' --data-urlencode 'scope=repository:quarj0/hookstride-production-django-legacy-bridge:pull')
+          auth_status=$(curl -q --proto '=https' --silent --show-error --max-time 20 --noproxy '*' --output "$work/token" --write-out '%{http_code}' --get 'https://ghcr.io/token' --data-urlencode 'service=ghcr.io' --data-urlencode 'scope=repository:quarj0/hookstride-production-django-legacy-bridge:pull')
           if test "$auth_status" = 200; then
             anonymous_token=$(jq -er '.token | select(type == "string" and length > 0)' "$work/token")
-            status=$(curl --silent --show-error --max-time 20 --noproxy '*' --output "$work/response" --write-out '%{http_code}' --header "Authorization: Bearer $anonymous_token" --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' "https://ghcr.io/v2/quarj0/hookstride-production-django-legacy-bridge/manifests/$MARKER_TAG")
+            status=$(curl -q --proto '=https' --silent --show-error --max-time 20 --noproxy '*' --output "$work/response" --write-out '%{http_code}' --header "Authorization: Bearer $anonymous_token" --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' "https://ghcr.io/v2/quarj0/hookstride-production-django-legacy-bridge/manifests/$MARKER_TAG")
             unset anonymous_token
             [[ "$status" = 401 || "$status" = 403 ]]
           else

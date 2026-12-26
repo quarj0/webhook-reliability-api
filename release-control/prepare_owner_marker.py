@@ -11,7 +11,7 @@ import yaml
 
 
 def generate(raw, source, control, action, marker):
-    expected = "797bd8d83d7a778cf08413348aff0b91e81ae2edc3bf84ad23a7db0be6361a65"
+    expected = "3e2ec21a386e3c3d3654113cedf340840363ffa835a5362d2187a5e26f720172"
     if hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError("Review template before use")
     if not all(re.fullmatch(r"[a-f0-9]{40}", item) for item in (source, control)):
@@ -45,12 +45,12 @@ test "${{1:-}}" = {shlex.quote(action)}
 test "${{2:-}}" = owner-reviewed-private-granular-access
 test -z "${{DOCKER_HOST:-}}"
 test "$(docker context show)" = default
-test "$(gh api user --jq .login)" = quarj0
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="$tmp/registry" bash -s <<'LOCAL'
 set -Eeuo pipefail
 set +x
+test "$(gh api user --jq .login)" = quarj0
 export CONTROL_SHA={shlex.quote(control)}
 export SOURCE_SHA={shlex.quote(source)}
 export ACTION={shlex.quote(action)}
