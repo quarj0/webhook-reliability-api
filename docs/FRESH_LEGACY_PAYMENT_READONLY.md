@@ -25,7 +25,8 @@ redirect, payment action, settlement helper, callback, cancel or retry.
 Official [Verify Transaction](https://paystack.com/docs/payments/verify-payments/)
 uses GET and distinguishes API success from transaction state. We bind
 reference, amount, currency, provider domain and numeric transaction ID
-before any classification. The mode is test/live from the configured key
+before any classification. Repeated provider transaction IDs across distinct
+local references refuse the whole report rather than double-counting money. The mode is test/live from the configured key
 prefix and checked against each provider response. If a reference is absent
 under the currently configured domain (HTTP 400/404), it remains unverified;
 independently check the other domain via the already authorized owner
@@ -82,7 +83,8 @@ existing role/access is a blocker, never a reason to elevate the current
 application owner. A zero current role count does not prove future old
 object denial: after approved role provisioning repeat from the old
 database (no old object reads, only privilege checks) and verify zero old
-table, column, sequence and executable routine authority. PostgreSQL
+table, column, sequence, executable routine and schema CREATE authority in
+all old non-system namespaces. PostgreSQL
 PUBLIC CONNECT may allow old-DB connection even if object grants deny
 reads/writes; record and separately review any connectivity. No old
 database privilege changes authorized here. If isolation cannot be proven

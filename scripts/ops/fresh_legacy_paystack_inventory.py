@@ -37,6 +37,10 @@ class Refused(ValueError):
     """Fixed safe error, never includes reference or response text."""
 
 
+class DuplicateProviderIdentity(Refused):
+    pass
+
+
 class ProviderUnavailable(Refused):
     def __init__(self, category, stop=False):
         self.category = category
@@ -216,6 +220,7 @@ def summarize(rows, local_entitlements, mode, client):
     refunds = Counter()
     refunded = Counter()
     provider_reads_attempted = 0
+    seen_provider_ids = set()
     stop = False
     for row in rows:
         reference, provider, amount, currency, local_state, grant = row
@@ -240,6 +245,11 @@ def summarize(rows, local_entitlements, mode, client):
             provider_reads_attempted += 1
             try:
                 observed, identity = verify_charge(safe_get(client, reference=reference), row, mode)
+                if identity in seen_provider_ids:
+                    # Refuse the entire report: a previously counted monetary
+                    # identity cannot be trusted as a separate transaction.
+                    raise DuplicateProviderIdentity("Duplicate provider transaction identity")
+                seen_provider_ids.add(identity)
                 domain = mode
                 outcomes["verified_transactions"] += 1
                 if observed in NONFINAL:
@@ -265,6 +275,8 @@ def summarize(rows, local_entitlements, mode, client):
                         stop = exc.stop
                     except (Refused, KeyError, TypeError):
                         outcomes["refund_lookup_not_verified"] += 1
+            except DuplicateProviderIdentity:
+                raise
             except ProviderUnavailable as exc:
                 outcomes[exc.category] += 1
                 stop = exc.stop

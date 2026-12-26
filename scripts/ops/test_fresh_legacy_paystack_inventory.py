@@ -71,7 +71,9 @@ def test_exact_scoped_verify_and_refunds():
             )
         item = next(i for i in rows if request.url.path.endswith(i[0]))
         status = {"succeeded": "success", "pending": "pending", "failed": "abandoned"}[item[4]]
-        return httpx.Response(200, json=verify_doc(item, status))
+        return httpx.Response(
+            200, json=verify_doc(item, status, provider_id=122 + rows.index(item) + 1)
+        )
 
     report, calls = run(rows, fake)
     assert report["outcomes"] == {
@@ -158,3 +160,16 @@ def test_modes_and_live_success_are_distinct():
     report, _ = run([item], fake, mode="live")
     assert report["outcomes"]["successful_live"] == 1
     assert report["outcomes"]["successful_but_local_not_settled"] == 1
+
+
+def test_duplicate_provider_transaction_id_across_distinct_refs_refuses_report():
+    rows = [row(1), row(2)]
+
+    def fake(request):
+        if request.url.path == "/refund":
+            return httpx.Response(200, json={"status": True, "data": []})
+        item = next(i for i in rows if request.url.path.endswith(i[0]))
+        return httpx.Response(200, json=verify_doc(item, "success", provider_id=123))
+
+    with pytest.raises(inventory.DuplicateProviderIdentity):
+        run(rows, fake)
