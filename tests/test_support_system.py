@@ -955,9 +955,33 @@ class SupportAPITests(TestCase):
         self.assertIn("published Hookstride CLI 1.2.0", guidance)
         self.assertIn("Development defaults to API v2", guidance)
         self.assertIn("restricted preview, not generally available", guidance)
+        self.assertIn("HOOKSTRIDE_CONTROL_TOKEN", guidance)
         self.assertIn("hookstride --env dev --api-version v2 projects list", guidance)
         self.assertNotIn("uv run --locked --project cli", guidance)
         self.assertNotIn("hookstride-cli>=2.0.0", guidance)
+
+    @patch("apps.support.api.stream_answer")
+    def test_cli_published_version_and_dual_api_compatibility_on_v2_support(self, model):
+        response = self.client.post(
+            "/control/v2/support/ai/",
+            {"message": "Which CLI version can I install for the event API v2?"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        wire = b"".join(response.streaming_content).decode()
+        self.assertIn("1.2.0", wire)
+        self.assertIn("uv tool install hookstride-cli", wire)
+        self.assertNotIn("hookstride-cli==", wire)
+        self.assertIn("defaults to v1", wire)
+        self.assertIn("defaults to v2", wire)
+        self.assertIn("--api-version v2", wire)
+        self.assertIn("64 KiB", wire)
+        self.assertIn("256 KiB", wire)
+        self.assertIn("generated key", wire)
+        self.assertIn("key you supplied yourself", wire)
+        self.assertIn("poll it instead of re-POSTing", wire)
+        self.assertIn("does not establish production v2 availability", wire)
+        model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
     def test_cli_command_line_and_terminal_questions_are_safe(self, model):

@@ -275,7 +275,9 @@ production v2 availability. Use environment-specific credentials. For example,
 `hookstride --env production console` opens the interactive console and
 `hookstride --env production projects list` lists permitted projects. The CLI
 supports account-scoped listing, project management, delivery history, metrics,
-incoming routing, usage and billing as allowed. Never request credentials in chat.
+incoming routing, usage and billing as allowed. For standalone commands, supply
+`HOOKSTRIDE_CONTROL_TOKEN` using a hidden terminal prompt or secret manager; console
+`auth login` is for the console session only. Never put the token in a command or chat.
 
 ## CLI authentication and console
 Management, listing and account-scoped CLI operations use a Control API
@@ -377,7 +379,8 @@ accept a stable `--idempotency-key`. Example:
 V2 alone supports negotiated 202 held receipts; a 429 rejection means no
 event was accepted under that rejection contract. A known accepted/held ID
 must be polled; do not re-POST merely because polling failed. The CLI
-preserves the accepted ID and idempotency key even when polling fails.
+preserves the accepted ID even when polling fails. When it generated the
+idempotency key, it returns that key; when you supplied a key, retain it yourself.
 For an uncertain submission without a confirmed receipt, reconcile status and
 reuse the same origin, API version, stable idempotency key and payload. The CLI
 does not automatically retry or fall back to another API version.
