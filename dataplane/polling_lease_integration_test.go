@@ -150,6 +150,54 @@ func TestPollingLeasedConcurrentWorkers(t *testing.T) {
 			t.Fatalf("ack rejection got %v want %s", err, code)
 		}
 	}
+	rejectRenewal := func(grant issuedPollingCredential, target pollingTarget, lease string, position int64, code string) {
+		t.Helper()
+		var pgErr *pgconn.PgError
+		if _, err := leased.renewPollingLease(ctx, grant.Digest, target, lease, position); !errors.As(err, &pgErr) || pgErr.Code != code {
+			t.Fatalf("renewal rejection got %v want %s", err, code)
+		}
+	}
+
+	// Existing three-function roles still claim/ack but cannot renew until
+	// granted precisely the new wrapper.
+	rejectRenewal(a.credential, scope, a.batch[0].LeaseID, 1, "42501")
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.poll_runtime_lease_renew(bytea,uuid,uuid,uuid,uuid,bigint) TO " + roleSQL)
+	if !pollingLeaseRuntimeReady(ctx, runtime, targetID) {
+		t.Fatal("renewal grant disrupted existing claim/ack role readiness")
+	}
+	rejectRenewal(b.credential, scope, a.batch[0].LeaseID, 1, "HSP06")
+	rejectRenewal(a.credential, pollingTarget{foreign.project, dest, firstGroup}, a.batch[0].LeaseID, 1, "HSP03")
+	rejectRenewal(a.credential, pollingTarget{owner.project, dest, otherGroup}, a.batch[0].LeaseID, 1, "HSP03")
+	rejectRenewal(readOnly, scope, a.batch[0].LeaseID, 1, "HSP03")
+	// A lease already in flight on the old schema derives its immutable cap
+	// from the previous deadline on its first renewal, not every heartbeat.
+	var originalExpiry time.Time
+	if err := pool.QueryRow(ctx, `UPDATE hookstride_data.polling_group_leases
+	    SET expires_at=clock_timestamp()+interval '5 seconds',renew_until=NULL
+	    WHERE project_id=$1 AND destination_id=$2 AND consumer_id=$3 AND position=1 RETURNING expires_at`,
+		owner.project, dest, firstGroup).Scan(&originalExpiry); err != nil {
+		t.Fatal(err)
+	}
+	renewEnd, err := leased.renewPollingLease(ctx, a.credential.Digest, scope, a.batch[0].LeaseID, 1)
+	if err != nil || time.Until(renewEnd) < 50*time.Second || time.Until(renewEnd) > 60*time.Second {
+		t.Fatalf("renewal receipt did not extend the same live position: %v %v", renewEnd, err)
+	}
+	var fixedCap time.Time
+	if _, err := leased.renewPollingLease(ctx, a.credential.Digest, scope, a.batch[0].LeaseID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT renew_until FROM hookstride_data.polling_group_leases
+	    WHERE project_id=$1 AND destination_id=$2 AND consumer_id=$3 AND position=1`,
+		owner.project, dest, firstGroup).Scan(&fixedCap); err != nil ||
+		!fixedCap.Equal(originalExpiry.Add(4*time.Minute)) {
+		t.Fatalf("mixed schema lease cap drifted: %v %v", fixedCap, err)
+	}
+	var neighbor time.Time
+	if err := pool.QueryRow(ctx, `SELECT expires_at FROM hookstride_data.polling_group_leases
+	    WHERE project_id=$1 AND destination_id=$2 AND consumer_id=$3 AND position=2`,
+		owner.project, dest, firstGroup).Scan(&neighbor); err != nil || !neighbor.Equal(a.batch[1].LeaseExpiresAt) {
+		t.Fatalf("renewal unexpectedly changed sibling position: %v %v", neighbor, err)
+	}
 	// Same-group other credential, foreign project/group, unseen position,
 	// read-only credential and stale lease all remain fenced.
 	reject(b.credential, scope, a.batch[0].LeaseID, 1, "HSP06")
@@ -157,9 +205,13 @@ func TestPollingLeasedConcurrentWorkers(t *testing.T) {
 	reject(a.credential, pollingTarget{owner.project, dest, otherGroup}, a.batch[0].LeaseID, 1, "HSP03")
 	reject(a.credential, scope, a.batch[0].LeaseID, 6, "HSP06")
 	reject(readOnly, scope, a.batch[0].LeaseID, 1, "HSP03")
+	exec(`UPDATE hookstride_data.polling_group_leases SET expires_at=clock_timestamp()+interval '2 seconds'
+	      WHERE project_id=$1 AND destination_id=$2 AND consumer_id=$3 AND position=6`, owner.project, dest, firstGroup)
 	if offset, err := leased.acknowledgePollingLease(ctx, b.credential.Digest, scope, b.batch[0].LeaseID, 6); err != nil || offset != 0 {
 		t.Fatalf("out of order ack crossed a hole %d %v", offset, err)
 	}
+	rejectRenewal(b.credential, scope, b.batch[0].LeaseID, 6, "HSP06")
+	exec("SELECT pg_sleep(2.05)")
 	if offset, err := leased.acknowledgePollingLease(ctx, b.credential.Digest, scope, b.batch[0].LeaseID, 6); err != nil || offset != 0 {
 		t.Fatalf("idempotent ack %d %v", offset, err)
 	}
@@ -181,6 +233,11 @@ func TestPollingLeasedConcurrentWorkers(t *testing.T) {
 	// lease ID can no longer acknowledge the reissued position.
 	exec("UPDATE hookstride_data.polling_group_leases SET expires_at=clock_timestamp()-interval '1 second' WHERE project_id=$1 AND destination_id=$2 AND consumer_id=$3 AND position IN (7,8,9,10)", owner.project, dest, firstGroup)
 	reject(b.credential, scope, b.batch[0].LeaseID, 7, "HSP06")
+	rejectRenewal(b.credential, scope, b.batch[0].LeaseID, 7, "HSP06")
+	if offset, err := leased.acknowledgePollingLease(ctx, b.credential.Digest, scope, b.batch[0].LeaseID, 6); err != nil || offset != 6 {
+		t.Fatalf("lost committed response after expiry should return contiguous offset: %d %v", offset, err)
+	}
+	reject(a.credential, scope, b.batch[0].LeaseID, 6, "HSP06")
 	recovered, err := leased.claimPollingLease(ctx, a.credential.Digest, scope, 4)
 	if err != nil || len(recovered) != 4 || recovered[0].Position != 7 || recovered[3].Position != 10 || recovered[0].LeaseID == b.batch[0].LeaseID {
 		t.Fatalf("expired lease redelivery: %+v %v", recovered, err)
@@ -188,9 +245,19 @@ func TestPollingLeasedConcurrentWorkers(t *testing.T) {
 	reject(b.credential, scope, b.batch[0].LeaseID, 7, "HSP06")
 	exec("UPDATE hookstride_data.projects SET polling_lease_epoch=gen_random_uuid() WHERE id=$1", owner.project)
 	reject(a.credential, scope, recovered[0].LeaseID, 7, "HSP06")
+	rejectRenewal(a.credential, scope, recovered[0].LeaseID, 7, "HSP06")
 	epochRedelivery, err := leased.claimPollingLease(ctx, b.credential.Digest, scope, 4)
 	if err != nil || len(epochRedelivery) != 4 || epochRedelivery[0].Position != 7 {
 		t.Fatalf("old epoch recovery %+v %v", epochRedelivery, err)
+	}
+
+	exec("UPDATE hookstride_data.polling_credentials SET revoked_at=clock_timestamp() WHERE digest=$1", b.credential.Digest[:])
+	reject(b.credential, scope, epochRedelivery[0].LeaseID, 7, "HSP03")
+	rejectRenewal(b.credential, scope, epochRedelivery[0].LeaseID, 7, "HSP03")
+	revokedRedelivery, err := leased.claimPollingLease(ctx, a.credential.Digest, scope, 4)
+	if err != nil || len(revokedRedelivery) != 4 || revokedRedelivery[0].Position != 7 ||
+		revokedRedelivery[0].LeaseID == epochRedelivery[0].LeaseID {
+		t.Fatalf("revoked credential delayed reclaim: %+v %v", revokedRedelivery, err)
 	}
 
 	independentScope := pollingTarget{owner.project, dest, otherGroup}
@@ -263,6 +330,23 @@ func TestPollingLeasedConcurrentWorkers(t *testing.T) {
 		return rec.Body.String()
 	}
 	post("ack", `{"position":"1"}`, 400)
+	post("renew", `{"position":"1"}`, 400)
+	var cap time.Time
+	if err := pool.QueryRow(ctx, `UPDATE hookstride_data.polling_group_leases
+	    SET expires_at=clock_timestamp()+interval '4 seconds',renew_until=clock_timestamp()+interval '5 seconds'
+	    WHERE project_id=$1 AND destination_id=$2 AND consumer_id=$3 AND position=1 RETURNING renew_until`,
+		owner.project, dest, otherGroup).Scan(&cap); err != nil {
+		t.Fatal(err)
+	}
+	renewReq := `{"position":"1","lease_id":"` + independentBatch[0].LeaseID + `"}`
+	for range 2 {
+		body := post("renew", renewReq, 200)
+		var receipt leasedPollingEvent
+		if err := json.Unmarshal([]byte(body), &receipt); err != nil ||
+			receipt.LeaseID != independentBatch[0].LeaseID || !receipt.LeaseExpiresAt.Equal(cap) {
+			t.Fatalf("renewal shortened or exceeded the fixed cap: %s %v", body, err)
+		}
+	}
 	body := post("poll", `{"limit":1}`, 200)
 	if !strings.Contains(body, `"position":"2"`) || !strings.Contains(body, `"lease_id":`) || !strings.Contains(body, `"lease_expires_at":`) {
 		t.Fatalf("lease wire metadata missing: %s", body)

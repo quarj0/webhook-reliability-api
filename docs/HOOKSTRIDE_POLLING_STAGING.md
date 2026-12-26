@@ -64,8 +64,24 @@ mandatory even when product eligibility is global.
 
 Before any live stream can be created, the transport-aware API/dashboard,
 lease protocol and history/retention acceptance must be reviewed together.
-The lease-ready role receives only the new lease claim and ack wrappers;
-old cursor wrappers are explicitly revoked from that runtime. Run the
+The lease-ready role receives the lease readiness, claim, ack, and renew
+wrappers only; old cursor wrappers are explicitly revoked. The existing
+three-function role keeps polling and acking during rollout. Renewal is
+available after the exact fourth grant becomes visible; no customer switch.
+
+A worker processing one item can POST its existing lease ID and decimal
+position to `/api/v2/polling/{project}/{destination}/{consumer}/renew/` using
+the same scoped polling credential, with both read and ack permission.
+The receipt gives the new absolute expiry for that position only. Renew
+before expiry; each heartbeat reserves up to 60 seconds, never more than
+five minutes from claim. An expired, superseded or already acknowledged
+lease cannot be renewed. Another worker can reclaim unacknowledged items after expiry, credential
+revocation or a change to the active lease epoch.
+If an ack response is lost, retry the exact credential, lease and position
+within 15 minutes and 256 positions of the consumer cursor (and before
+retention prunes the item). A committed ack returns the current contiguous
+offset without processing or advancing again; an uncommitted expired ack
+still returns a conflict. Polling remains at-least-once. Run the
 separately authorized render-only transport activation after the actual
 role and worker-retention tests succeed:
 `bash deploy/go-staging/render-polling-transport-activate.sh <staging-target-uuid>`.

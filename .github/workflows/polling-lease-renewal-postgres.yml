@@ -1,0 +1,75 @@
+name: Polling lease renewal PostgreSQL acceptance
+
+on:
+  push:
+    paths:
+      - 'dataplane/polling*.go'
+      - 'dataplane/polling*.sql'
+      - 'dataplane/http.go'
+      - 'dataplane/main.go'
+      - 'deploy/go-staging/render-polling-*.sh'
+      - '.github/workflows/polling-lease-renewal-postgres.yml'
+  pull_request:
+    branches: [main, backend-dev]
+    paths:
+      - 'dataplane/polling*.go'
+      - 'dataplane/polling*.sql'
+      - 'dataplane/http.go'
+      - 'dataplane/main.go'
+      - 'deploy/go-staging/render-polling-*.sh'
+      - '.github/workflows/polling-lease-renewal-postgres.yml'
+permissions:
+  contents: read
+concurrency:
+  group: polling-lease-renewal-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  disposable-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: disposable-polling-fixture-only
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Require real PostgreSQL lease and exact restricted-role regressions
+        working-directory: dataplane
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-polling-fixture-only@127.0.0.1:${PG_PORT}/hookstride_data_plane_test?sslmode=disable"
+          go test -json -count=1 -run '^Test(PollingLeasedConcurrentWorkers|PollingRuntimeExecuteOnly|PollingControlAuthorityLeastPrivilege)$' . > "$RUNNER_TEMP/polling-lease.jsonl" || {
+            cat "$RUNNER_TEMP/polling-lease.jsonl"
+            exit 1
+          }
+          cat "$RUNNER_TEMP/polling-lease.jsonl"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          records = [json.loads(line) for line in (Path(os.environ["RUNNER_TEMP"]) / "polling-lease.jsonl").read_text().splitlines()]
+          expected = {"TestPollingLeasedConcurrentWorkers", "TestPollingRuntimeExecuteOnly", "TestPollingControlAuthorityLeastPrivilege"}
+          passed = {event.get("Test") for event in records if event.get("Action") == "pass"}
+          assert expected <= passed, "required real PostgreSQL polling regressions not run"
+          assert not any(event.get("Action") in {"skip", "fail"} and event.get("Test") in expected for event in records), "required test skipped or failed"
+          print("PASS: all three required real PostgreSQL polling scope/lease/role tests executed")
+          PY
