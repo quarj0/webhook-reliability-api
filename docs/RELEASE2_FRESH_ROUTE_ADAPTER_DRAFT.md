@@ -1,6 +1,6 @@
 # Initial production route adapter — review-only stack
 
-Dependency: exact #1274 fresh coordinator, main 12680e37. This is a concrete
+Dependency: same-database reset coordinator in this stacked candidate, main 12680e37. This is a concrete
 route component only; it is not wired to a production executable or host.
 
 Under the existing production writer lease, four exact byte models are
@@ -27,7 +27,8 @@ callback path and representative mutations), no alternative public routes,
 and writer/DB identity, old drain and candidate health. While all public
 traffic is fenced, new private runtime is verified and dual model staged.
 The coordinator's exact durable commit is re-synced before public new
-opening; rollback-authorized record likewise before public old opening.
+opening; rollback-authorized record likewise before public old opening, only
+after verified pre-reset backup restoration if reset could have occurred.
 Unknown routes/failure leave maintenance, and postcommit only forwards to
 new, never automatic old restoration after possible new writes.
 

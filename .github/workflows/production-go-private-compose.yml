@@ -1,7 +1,7 @@
 name: Private production Go topology
 on:
   push:
-    branches: [release/r2-production-go-infrastructure, review/release2-fresh-production-cutover-20261226, review/release2-fresh-route-adapter-20261226]
+    branches: [release/r2-production-go-infrastructure, review/release2-clean-same-database-cutover-20261226]
   pull_request:
     branches: [release/backend-dashboard-parity]
     paths:
@@ -58,18 +58,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Rehearse explicit fresh-cutover state machine (simulator only)
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          python3 -m unittest discover -s scripts/ops -p test_production_fresh_cutover.py -v
-          python3 -m unittest discover -s scripts/ops -p test_production_fresh_routes.py -v
       - name: Validate private configuration without pulling images or accessing production
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           docker compose -f docker-compose.go-production.private.yml config --format json \
             | python3 scripts/ci/check-go-production-compose.py
+      - name: Rehearse same-database reset coordinator and route authority
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -m unittest discover -s scripts/ops -p test_production_fresh_cutover.py -v
+          python3 -m unittest discover -s scripts/ops -p test_production_fresh_routes.py -v
       - name: Reject worker connection to a different database
         run: |
           set -euo pipefail
@@ -127,7 +127,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:18.7
+        image: postgres:18
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: disposable-bootstrap-fixture
@@ -161,21 +161,6 @@ jobs:
           uv run --frozen python manage.py migrate --noinput
           (cd dataplane && go build -o "$RUNNER_TEMP/hookstride-go" .)
           HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$DATABASE_URL?sslmode=disable" "$RUNNER_TEMP/hookstride-go" init-schema
-      - name: Create isolated old rollback fixture and verify distinct database identities
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
-          sql() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci "$@"; }
-          sql -d hookstride_production_fixture -c 'CREATE DATABASE hookstride_legacy_fixture'
-          sql -d hookstride_legacy_fixture <<'SQL'
-          CREATE TABLE public.legacy_rollback_marker (id integer PRIMARY KEY, marker text NOT NULL);
-          INSERT INTO public.legacy_rollback_marker VALUES (1,'synthetic-old-state');
-          SQL
-          test "$(sql -d hookstride_production_fixture -Atc "SELECT count(*) FROM pg_database WHERE datname IN ('hookstride_legacy_fixture','hookstride_production_fixture')")" = 2
-          test "$(sql -d hookstride_legacy_fixture -Atc "SELECT to_regnamespace('hookstride_data') IS NULL AND count(*)=1 FROM public.legacy_rollback_marker")" = t
       - name: Rehearse forward-only schema expansion against disposable PostgreSQL
         env:
           PG_PORT: ${{ job.services.postgres.ports[5432] }}
@@ -257,16 +242,6 @@ jobs:
             -d hookstride_production_fixture < scripts/ci/rehearse-production-api-acceptance.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-configuration.sql
-
-      - name: Verify fresh bootstrap cannot access or modify isolated old rollback data
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
-          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
-            -d hookstride_legacy_fixture < scripts/ci/rehearse-fresh-database-isolation.sql
 
   rehearse-exact-go-images:
     if: github.repository == 'quarj0/webhook-reliability-api'

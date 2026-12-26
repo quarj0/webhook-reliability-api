@@ -1,7 +1,8 @@
 """One-shot fresh launch coordination: review-only, not a production CLI.
 
-The operator may choose a distinct empty PostgreSQL database for initial Release
-2 launch. This does not change ordinary controller eligibility or enable any
+The operator may explicitly choose to reset only reviewed Hookstride application
+objects in the existing PostgreSQL database for first Release 2 launch.
+This does not change ordinary controller eligibility or enable any
 host operation. A separately reviewed concrete adapter must implement each
 proof and the existing production route writer lock; it must not fake receipt
 verification or bypass the regular controller. No credentials, connection or
@@ -28,10 +29,11 @@ FIELDS = {
     "candidate_revision", "new_slot", "run_id", "run_attempt", "images",
     "candidate_receipt_sha256", "old_backup_sha256", "restore_proof_sha256",
     "empty_schema_proof_sha256", "restricted_runtime_proof_sha256", "route_plan_sha256",
-    "legacy_quiescence_proof_sha256", "distinct_database_preflight_sha256",
+    "legacy_quiescence_proof_sha256", "same_database_reset_scope_sha256",
 }
 STATES = (
-    "prepared", "maintenance", "old-drained", "new-route-fenced", "committed",
+    "prepared", "maintenance", "old-drained", "reset-authorized", "schema-reset",
+    "new-route-fenced", "committed",
     "opened", "rollback-authorized", "rolled-back",
 )
 MAX_BYTES = 16384
@@ -68,10 +70,11 @@ def validate(plan):
     for key in ("old_database", "new_database"):
         require(type(plan[key]) is str and DATABASE.fullmatch(plan[key])
                 and plan[key] != "hookstride_go_staging", "Invalid database identity")
-    require(plan["old_database"] != plan["new_database"], "Fresh launch needs distinct databases")
+    require(plan["old_database"] == plan["new_database"], "Reset must keep exact database name")
     for key in ("old_database_oid", "new_database_oid", "run_id", "run_attempt"):
         require(type(plan[key]) is int and plan[key] > 0, "Invalid immutable database/run identity")
-    require(plan["old_database_oid"] != plan["new_database_oid"], "Database OIDs must differ")
+    require(plan["old_database_oid"] == plan["new_database_oid"],
+            "Reset must keep exact database OID")
     try:
         target = UUID(plan["new_target"])
     except (TypeError, ValueError, AttributeError):
@@ -171,7 +174,9 @@ class Journal:
         allowed = {
             "prepared": {"maintenance", "rollback-authorized"},
             "maintenance": {"old-drained", "rollback-authorized"},
-            "old-drained": {"new-route-fenced", "rollback-authorized"},
+            "old-drained": {"reset-authorized", "rollback-authorized"},
+            "reset-authorized": {"schema-reset", "rollback-authorized"},
+            "schema-reset": {"new-route-fenced", "rollback-authorized"},
             "new-route-fenced": {"committed", "rollback-authorized"},
             "committed": {"opened"},
             "rollback-authorized": {"rolled-back"},
@@ -187,6 +192,14 @@ def _restore_before_commit(host, journal, plan, state):
     # crashed adapter must prove the new write fence still covers ALL paths.
     require(host.verify_new_write_fence(plan) is True, "New writes cannot be excluded")
     require(host.fence_old_writes_for_rollback(plan) is True, "Old writes not fenced for rollback")
+    # The old runtime is incompatible with the new/reset schema. Once reset
+    # could have begun, restore the exact verified pre-reset backup under both
+    # writer fences before even considering old route/start. A partial reset
+    # or interrupted restore must never permit opening the old writer.
+    if state in ("reset-authorized", "schema-reset", "new-route-fenced"):
+        require(host.verify_owner_restore_authority(plan) is True,
+                "Exact owner backup restoration authorization required")
+        require(host.restore_old_backup_while_fenced(plan) is True, "Old backup restore refused")
     require(host.verify_old_database_unchanged(plan) is True, "Old database identity/state changed")
     require(host.restore_old_route_while_fenced(plan) is True, "Old route restore failed")
     require(host.verify_old_rollback_route(plan) is True, "Old route/DB pin mismatch")
@@ -223,12 +236,14 @@ def apply(host, journal, plan, *, approved_plan_sha256):
     """Run only under the real separately reviewed host adapter.
 
     Its exact boolean-returning proofs must authenticate current main receipts,
-    both database identities and scope, backup/restore, zero obligations,
+    same database identity and exact app object scope, backup/restore, zero obligations,
     restrictive role/TLS/network conditions, and first dual route. In
     maintenance, all writes (including legacy callbacks/checkout) receive
     retryable 503, never accepted/dropped; worker/Redis/DB drain is explicit.
-    No table deletion, old DB migration, role grant or database creation is
-    performed by this coordinator.
+    Actual reset/restore SQL is the separately reviewed owner adapter, bound to
+    the exact app object allowlist, database OID and immutable encrypted backup.
+    Never drop the database or unrelated objects. This coordinator is not an
+    executable provisioning tool and performs no actual host operations itself.
     """
     validate(plan)
     require(approved_plan_sha256 == fingerprint(plan), "Exact owner plan approval required")
@@ -236,6 +251,7 @@ def apply(host, journal, plan, *, approved_plan_sha256):
         require(not journal.exists(), "Existing fresh journal requires recovery")
         require(host.require_recovery_fence(plan) is True, "Ordinary automatic writer not fenced")
         require(host.verify_prepared(plan) is True, "Fresh candidate/backup/DB proof refused")
+        require(host.verify_reset_scope(plan) is True, "Exact app reset scope refused")
         require(host.verify_no_customer_obligations(plan) is True,
                 "Old customer/paid work unresolved")
         require(host.verify_new_write_fence(plan) is True, "New private candidate is writable")
@@ -250,6 +266,15 @@ def apply(host, journal, plan, *, approved_plan_sha256):
             require(host.verify_old_database_unchanged(plan) is True,
                     "Old DB backup/identity drift")
             journal.advance(plan,"maintenance","old-drained")
+            require(host.verify_new_write_fence(plan) is True, "New writers not fenced")
+            require(host.verify_reset_scope(plan) is True, "Exact app reset scope drift")
+            journal.advance(plan,"old-drained","reset-authorized")
+            journal.ensure_durable(plan,"reset-authorized")
+            require(host.reset_application_schema(plan) is True,
+                    "Application reset/bootstrap refused")
+            require(host.verify_reset_identity_and_scope(plan) is True,
+                    "Same database reset proof refused")
+            journal.advance(plan,"reset-authorized","schema-reset")
             require(host.verify_new_private_runtime(plan) is True,
                     "New schema/roles/HTTPS proof refused")
             require(host.verify_current_candidate_receipt(plan) is True,
@@ -257,7 +282,7 @@ def apply(host, journal, plan, *, approved_plan_sha256):
             require(host.switch_new_route_while_fenced(plan) is True, "First dual route failed")
             require(host.verify_new_write_fence(plan) is True, "New route opened prematurely")
             require(host.verify_new_route_and_database(plan) is True, "New route/DB pin mismatch")
-            journal.advance(plan,"old-drained","new-route-fenced")
+            journal.advance(plan,"schema-reset","new-route-fenced")
             require(host.verify_current_candidate_receipt(plan) is True,
                     "Candidate drift before commit")
             journal.advance(plan,"new-route-fenced","committed")

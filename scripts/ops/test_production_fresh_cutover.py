@@ -11,8 +11,8 @@ def plan():
     return {
         "old_revision":"a"*40, "old_slot":"hookstride-prod-private-candidate-"+"a"*7,
         "old_config":"sha256:"+"b"*64,
-        "old_database":"hookstride_legacy_fixture", "old_database_oid":16001,
-        "new_database":"hookstride_production_fixture", "new_database_oid":16002,
+        "old_database":"hookstride_production_fixture", "old_database_oid":16001,
+        "new_database":"hookstride_production_fixture", "new_database_oid":16001,
         "database_server_pin":"c"*64, "new_target":"00000000-0000-4000-8000-000000000001",
         "candidate_revision":"d"*40, "new_slot":"hookstride-prod-private-candidate-"+"d"*7,
         "run_id":1, "run_attempt":1,
@@ -25,7 +25,7 @@ def plan():
         "restore_proof_sha256":"0"*64, "empty_schema_proof_sha256":"1"*64,
         "restricted_runtime_proof_sha256":"2"*64, "route_plan_sha256":"3"*64,
         "legacy_quiescence_proof_sha256":"4"*64,
-        "distinct_database_preflight_sha256":"5"*64,
+        "same_database_reset_scope_sha256":"5"*64,
     }
 
 
@@ -43,6 +43,7 @@ class FixtureHost:
         self.new_writers=False
         self.new_route=False
         self.new_writable=False
+        self.old_schema=True
 
     @contextmanager
     def lock(self):
@@ -65,6 +66,9 @@ class FixtureHost:
         return self._step("require_recovery_fence")
     def verify_prepared(self, _):
         return self._step("verify_prepared")
+    def verify_reset_scope(self, _):
+        return self._step("verify_reset_scope")
+
     def verify_no_customer_obligations(self, _):
         return self._step("verify_no_customer_obligations")
     def verify_new_write_fence(self, _):
@@ -87,10 +91,29 @@ class FixtureHost:
         return self._step("verify_old_writers_stopped") and not self.old_writers
 
     def verify_old_database_unchanged(self, _):
-        return self._step("verify_old_database_unchanged")
+        return self._step("verify_old_database_unchanged") and self.old_schema
+
+    def reset_application_schema(self, _):
+        assert self.maintenance and not self.old_writers and not self.new_writable
+        assert self.journal.read()["state"]=="reset-authorized"
+        self.old_schema=False # even a failed/partial reset may destroy old compatibility
+        return self._step("reset_application_schema")
+
+    def verify_reset_identity_and_scope(self, _):
+        return self._step("verify_reset_identity_and_scope") and not self.old_schema
+
+    def verify_owner_restore_authority(self, _):
+        return self._step("verify_owner_restore_authority")
+
+    def restore_old_backup_while_fenced(self, _):
+        assert self.maintenance and not self.old_writers and not self.new_writable
+        if not self._step("restore_old_backup_while_fenced"):
+            return False
+        self.old_schema=True
+        return True
 
     def verify_new_private_runtime(self, _):
-        return self._step("verify_new_private_runtime") and self.maintenance
+        return self._step("verify_new_private_runtime") and self.maintenance and not self.old_schema
 
     def verify_current_candidate_receipt(self, _):
         return self._step("verify_current_candidate_receipt")
@@ -106,7 +129,7 @@ class FixtureHost:
         return self._step("verify_new_route_and_database") and self.new_route
 
     def ensure_new_writers_only(self, _):
-        assert not self.old_writers and self.new_route
+        assert not self.old_writers and self.new_route and not self.old_schema
         assert self.journal.read()["state"]=="committed"
         if not self._step("ensure_new_writers_only"):
             return False
@@ -153,7 +176,7 @@ class FixtureHost:
         return True
 
     def ensure_old_writers_only(self, _):
-        assert not self.new_route and not self.new_writable
+        assert not self.new_route and not self.new_writable and self.old_schema
         assert self.journal.read()["state"]=="rollback-authorized"
         if not self._step("ensure_old_writers_only"):
             return False
@@ -190,10 +213,10 @@ class FreshCutoverTests(TestCase):
     def start(self, host):
         return apply(host,self.journal,self.plan,approved_plan_sha256=fingerprint(self.plan))
 
-    def test_exact_distinct_database_and_pin(self):
+    def test_exact_same_database_and_pin(self):
         validate(self.plan)
-        for k,v in (("new_database",self.plan["old_database"]),
-                    ("new_database_oid",self.plan["old_database_oid"]),
+        for k,v in (("new_database","different_fixture"),
+                    ("new_database_oid",self.plan["old_database_oid"]+1),
                     ("new_target","00000000-0000-0000-0000-000000000000"),
                     ("new_database","hookstride_go_staging"),
                     ("candidate_receipt_sha256","not-a-hash")):
@@ -206,7 +229,7 @@ class FreshCutoverTests(TestCase):
         self.assertFalse(self.journal.exists())
 
     def test_owner_obligations_or_readiness_refused_before_journal_or_writes(self):
-        for refused in ("require_recovery_fence","verify_prepared",
+        for refused in ("require_recovery_fence","verify_prepared","verify_reset_scope",
                         "verify_no_customer_obligations","verify_new_write_fence"):
             with self.subTest(refused=refused):
                 host=FixtureHost(self.journal,refuse=refused)
@@ -216,13 +239,14 @@ class FreshCutoverTests(TestCase):
                 self.assertNotIn("enter_retryable_maintenance",host.events)
                 self.assertTrue(host.old_writers)
 
-    def test_success_commits_before_opening_new_and_preserves_old_db(self):
+    def test_success_commits_before_opening_new_and_preserves_db_identity(self):
         host=FixtureHost(self.journal)
         self.assertEqual(self.start(host),"opened")
         self.assertEqual(self.journal.read()["state"],"opened")
         for before,after in (
             ("enter_retryable_maintenance","drain_and_stop_legacy_writers"),
-            ("drain_and_stop_legacy_writers","verify_new_private_runtime"),
+            ("drain_and_stop_legacy_writers","reset_application_schema"),
+            ("reset_application_schema","verify_new_private_runtime"),
             ("verify_new_private_runtime","switch_new_route_while_fenced"),
             ("switch_new_route_while_fenced","open_new_route"),
         ):
@@ -240,6 +264,8 @@ class FreshCutoverTests(TestCase):
         self.assertFalse(host.new_writable)
         self.assertFalse(host.new_route)
         self.assertNotIn("open_new_route",host.events)
+        self.assertTrue(host.old_schema)
+        self.assertIn("restore_old_backup_while_fenced",host.events)
 
     def test_switch_verification_failure_rollback_no_candidate_writes(self):
         host=FixtureHost(self.journal,refuse="verify_new_route_and_database")
@@ -272,6 +298,39 @@ class FreshCutoverTests(TestCase):
             recover(host,self.journal)
         self.assertEqual(self.journal.read()["state"],"maintenance")
         self.assertNotIn("restore_old_route_while_fenced",host.events)
+
+    def test_partial_reset_requires_backup_before_old_reopen(self):
+        host=FixtureHost(self.journal,fail="reset_application_schema",
+                         refuse="verify_owner_restore_authority")
+        with self.assertRaises(ValueError):
+            self.start(host)
+        self.assertEqual(self.journal.read()["state"],"reset-authorized")
+        self.assertFalse(host.old_schema)
+        self.assertFalse(host.old_writers)
+        self.assertNotIn("open_old_route",host.events)
+        self.assertNotIn("restore_old_backup_while_fenced",host.events)
+        host.fail=None
+        host.refuse=None
+        self.assertEqual(recover(host,self.journal),"rolled-back")
+        self.assertTrue(host.old_schema)
+        self.assertTrue(host.old_writers)
+
+    def test_reset_authority_sync_needed_before_schema_changes(self):
+        host=FixtureHost(self.journal,refuse="restore_old_backup_while_fenced")
+        sync=self.journal._sync_parent
+        def fail_reset_sync():
+            if self.journal.read()["state"]=="reset-authorized":
+                raise OSError("synthetic reset authority sync failure")
+            sync()
+        self.journal._sync_parent=fail_reset_sync
+        with self.assertRaises(ValueError):
+            self.start(host)
+        self.assertNotIn("reset_application_schema",host.events)
+        self.assertFalse(host.old_writers)
+        self.journal._sync_parent=sync
+        host.refuse=None
+        self.assertEqual(recover(host,self.journal),"rolled-back")
+        self.assertTrue(host.old_schema)
 
     def test_visible_commit_rename_without_directory_sync_never_opens(self):
         host=FixtureHost(self.journal)
@@ -313,7 +372,8 @@ class FreshCutoverTests(TestCase):
         self.assertTrue(host.old_writers)
 
     def test_reopened_old_authority_recovery_does_not_require_unchanged_backup(self):
-        host=FixtureHost(self.journal,refuse="verify_current_candidate_receipt",fail="verify_old_public_health")
+        host=FixtureHost(self.journal,refuse="verify_current_candidate_receipt",
+                         fail="verify_old_public_health")
         with self.assertRaises(RuntimeError):
             self.start(host)
         self.assertEqual(self.journal.read()["state"],"rollback-authorized")
@@ -329,7 +389,9 @@ class FreshCutoverTests(TestCase):
         self.journal.begin(self.plan)
         self.journal.advance(self.plan,"prepared","maintenance")
         self.journal.advance(self.plan,"maintenance","old-drained")
-        self.journal.advance(self.plan,"old-drained","new-route-fenced")
+        self.journal.advance(self.plan,"old-drained","reset-authorized")
+        self.journal.advance(self.plan,"reset-authorized","schema-reset")
+        self.journal.advance(self.plan,"schema-reset","new-route-fenced")
         self.journal.advance(self.plan,"new-route-fenced","committed")
         with self.assertRaisesRegex(ValueError,"Invalid journal transition"):
             self.journal.advance(self.plan,"committed","rolled-back")

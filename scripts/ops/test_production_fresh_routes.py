@@ -64,7 +64,8 @@ class FreshRouteTests(TestCase):
 
     def authority(self, state):
         for before,after in (("prepared","maintenance"),("maintenance","old-drained"),
-                             ("old-drained","new-route-fenced")):
+                             ("old-drained","reset-authorized"),("reset-authorized","schema-reset"),
+                             ("schema-reset","new-route-fenced")):
             self.journal.advance(self.plan,before,after)
         self.journal.advance(self.plan,"new-route-fenced",state)
 
