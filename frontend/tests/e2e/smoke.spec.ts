@@ -103,12 +103,12 @@ test("landing page and sign-in are accessible", async ({ page }) => {
     page.getByRole("heading", { name: /Webhook infrastructure\s*for both directions\./i, level: 1 }),
   ).toBeVisible();
   await page
-    .getByRole("link", { name: /Get started for free/i })
+    .getByRole("link", { name: /Start building free/i })
     .first()
     .click();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login\?signup=1$/);
   await expect(
-    page.getByRole("heading", { name: "Sign in to your workspace" }),
+    page.getByRole("heading", { name: "Start sending webhooks" }),
   ).toBeVisible();
 });
 
@@ -237,9 +237,7 @@ test("authentication errors are visible and do not reveal raw access tokens", as
     .getByRole("textbox", { name: "Email address" })
     .fill("test@example.com");
   await page.getByRole("button", { name: /Send sign-in code/i }).click();
-  await expect(page.locator('.form-error[role="alert"]')).toContainText(
-    "Authentication service unavailable.",
-  );
+  await expect(page.getByText("Authentication service unavailable.")).toBeVisible();
   await expect(page).not.toHaveURL(/\/dashboard/);
 });
 
@@ -313,7 +311,7 @@ for (const [group, policies] of [
           page.locator("main article.page-copy section").first(),
         ).toBeVisible();
         await expect(
-          page.getByRole("link", { name: "Support" }).last(),
+          page.getByRole("link", { name: "Contact support" }).last(),
         ).toBeVisible();
 
         // Check the policy-specific clauses on the same visit.
@@ -366,12 +364,9 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
   const docs = page.locator(".docs-app");
   await expect(docs).toBeVisible();
   await expect(page.locator(".sidebar")).toHaveCount(1);
-  const switchTheme = page.getByRole("button", { name: "Switch to dark mode" });
-  await switchTheme.click();
+  await page.emulateMedia({ colorScheme: "dark" });
   await expect(docs).toHaveAttribute("data-theme", "dark");
-  await expect(
-    page.getByRole("button", { name: "Switch to light mode" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /Switch to (light|dark) mode/ })).toHaveCount(0);
 
   const search = page.getByRole("searchbox", { name: "Search API endpoints" });
   await search.fill("zzz-no-such-endpoint");
@@ -463,10 +458,11 @@ test("production docs visual framework remains accessible and theme survives nav
   await expect(
     page.getByRole("heading", { name: /Every event\.\s*Accounted for\./i, level: 1 }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.emulateMedia({colorScheme:"dark"});
   await page.goto("/docs/reference");
   await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await page.emulateMedia({colorScheme:"light"});
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "light");
 });
 
 test("Frontend: contact page contains the complete support workflow", async ({
@@ -643,15 +639,14 @@ test("Frontend: sign-in and signup cards fit desktop and mobile without hidden G
   }
 });
 
-test("frontend-owned styles render the homepage and pricing layout", async ({ page }) => {
+test("frontend-owned redesigned homepage and pricing layout", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".site-nav")).toHaveCSS("display", "flex");
-  const headerPosition =
-    (page.viewportSize()?.width ?? 1024) <= 750 ? "relative" : "sticky";
-  await expect(page.locator(".site-header")).toHaveCSS("position", headerPosition);
-  await expect(page.locator(".hero-grid")).toHaveCSS("display", "grid");
-  await expect(page.locator("#pricing .plan-feature-list").first()).toHaveCSS("display", "grid");
-  await expect(page.locator("#pricing .plan-feature-list").first()).toHaveCSS("list-style-type", "none");
+  await expect(page.locator(".public-shell > header")).toHaveCSS("position","sticky");
+  await expect(page.getByRole("heading",{name:/Webhook infrastructure for both directions/})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Plan benefits and limits"})).toHaveCSS("display","grid");
+  await page.getByRole("link",{name:/Open full pricing/}).click();
+  await expect(page).toHaveURL(/\/pricing$/);
+  await expect(page.locator("main")).toContainText("Flex");
 });
 
 for (const route of ["/docs", "/docs/reference"]) {
@@ -664,19 +659,19 @@ for (const route of ["/docs", "/docs/reference"]) {
     );
     await page.goto(route, { waitUntil: "domcontentloaded" });
 
-    const footer = page.locator(".docs-app .page-footer");
+    const footer = page.locator(".docs-app footer").filter({has:page.getByRole("navigation",{name:"Footer navigation"})});
     await expect(footer).toHaveCount(1);
     await expect(footer).toContainText("Hookstride");
-    await expect(footer).toContainText("Built for dependable systems");
-    await expect(footer.getByRole("link", { name: "Privacy" })).toHaveAttribute(
+    await expect(footer).toContainText("All rights reserved.");
+    await expect(footer.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute(
       "href",
       "/privacy",
     );
-    await expect(footer.getByRole("link", { name: "Terms" })).toHaveAttribute(
+    await expect(footer.getByRole("link", { name: "Terms of Service" })).toHaveAttribute(
       "href",
       "/terms",
     );
-    await expect(footer.getByRole("link", { name: "Support" })).toHaveAttribute(
+    await expect(footer.getByRole("link", { name: "Contact support" })).toHaveAttribute(
       "href",
       "/support",
     );
@@ -697,62 +692,17 @@ for (const route of ["/docs", "/docs/reference"]) {
   });
 }
 
-test("theme preference persists across docs, public, auth and browser refresh", async ({
-  page,
-}) => {
-  await page.goto("/docs");
-  const toggle = page.getByRole("button", { name: "Switch to dark mode" });
-  await expect(toggle).toBeVisible();
-  await toggle.click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator(".docs-app")).toHaveCSS(
-    "background-color",
-    "rgb(16, 27, 39)",
-  );
-  await expect(
-    page.getByRole("button", { name: "Switch to light mode" }),
-  ).toHaveAttribute("aria-pressed", "true");
-  expect(
-    await page.evaluate(() => localStorage.getItem("webhook-docs-theme")),
-  ).toBe("dark");
-
-  await page.goto("/support");
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(
-    page.getByRole("button", { name: "Switch to light mode" }),
-  ).toBeVisible();
-  await expect(page.locator(".public-site .site-header")).toHaveCSS(
-    "background-color",
-    "rgba(22, 37, 51, 0.97)",
-  );
-
-  await page.goto("/login?signup=1");
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(
-    page.getByRole("button", { name: "Switch to light mode" }),
-  ).toBeVisible();
-  await expect(page.locator(".auth-page .auth-card")).toHaveCSS(
-    "background-color",
-    "rgb(28, 45, 61)",
-  );
-
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: "Switch to light mode" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect(page.locator(".auth-page .auth-card")).toHaveCSS(
-    "background-color",
-    "rgb(255, 255, 255)",
-  );
-  await page.goto("/docs/reference");
-  await expect(
-    page.getByRole("button", { name: "Switch to dark mode" }),
-  ).toBeVisible();
-  await expect(page.locator(".docs-app")).toHaveAttribute(
-    "data-theme",
-    "light",
-  );
+test("system theme applies across docs, public, auth and browser refresh", async ({page}) => {
+  await page.emulateMedia({colorScheme:"dark"});
+  for(const route of ["/docs","/support","/login?signup=1","/docs/reference"]) {
+    await page.goto(route);
+    await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+    await expect(page.getByRole("button",{name:/Switch to (dark|light) mode/})).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+  }
+  await page.emulateMedia({colorScheme:"light"});
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme","light");
 });
 
 test(
@@ -804,22 +754,14 @@ test("favicon remains present in the rendered browser head", async ({
   ).toBe("/mark.svg");
 });
 
-test("mobile theme toggle is keyboard accessible and does not overflow header", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  for (const route of ["/", "/login", "/docs"]) {
+test("mobile system theme does not inject a theme control or overflow header", async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({colorScheme:"dark"});
+  for(const route of ["/","/login","/docs"]) {
     await page.goto(route);
-    const toggle = page.getByRole("button", { name: "Switch to dark mode" });
-    await expect(toggle).toBeVisible();
-    const bounds = await toggle.boundingBox();
-    expect(bounds).not.toBeNull();
-    expect(bounds!.x).toBeGreaterThanOrEqual(0);
-    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - innerWidth,
-    );
-    expect(overflow).toBeLessThanOrEqual(3);
+    await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+    await expect(page.getByRole("button",{name:/Switch to (dark|light) mode/})).toHaveCount(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
   }
 });
 
@@ -846,15 +788,10 @@ test("Vinext hydration fallback: theme and mobile docs drawer work without React
     page.locator('script[src="/js/hookstride-interactions.js"]'),
   ).toHaveCount(1);
 
-  const toggle = page.locator("[data-hs-theme-toggle]").first();
-  await expect(toggle).toHaveAttribute("aria-label", "Switch to dark mode");
-  await toggle.click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
-  expect(
-    await page.evaluate(() => localStorage.getItem("webhook-docs-theme")),
-  ).toBe("dark");
-
+  await page.emulateMedia({colorScheme:"dark"});
+  await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme","dark");
+  await expect(page.locator("[data-hs-theme-toggle]")).toHaveCount(0);
   const menu = page.locator("[data-hs-docs-menu]");
   await expect(menu).toBeVisible();
   await menu.click();
@@ -874,7 +811,7 @@ test("Vinext hydration fallback: theme and mobile docs drawer work without React
   // A full navigation must restore the preference even without React hydration.
   await page.goto("/support");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.locator("[data-hs-theme-toggle]").first().click();
+  await page.emulateMedia({colorScheme:"light"});
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
@@ -882,7 +819,7 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
   page,
 }) => {
   await page.goto("/how-it-works");
-  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.emulateMedia({colorScheme:"dark"});
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
   // Read the rendered foreground and nearest nontransparent background, not
@@ -946,11 +883,9 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
   await page.goto("/#pricing");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   for (const selector of [
-    ".pricing-grid .feature p",
-    ".pricing-grid .pricing-price",
-    ".pricing-grid .pricing-price small",
-    ".featured-price .pricing-price",
-    ".feature-grid .feature p",
+    "#plan-comparison h3",
+    "#plan-comparison p",
+    "#plan-comparison .font-mono.text-2xl",
   ]) {
     expect(
       await contrastFor(selector),

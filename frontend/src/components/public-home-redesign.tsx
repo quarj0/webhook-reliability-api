@@ -279,7 +279,7 @@ export default function HookstrideHomePage() {
             {
               icon: RotateCcw,
               title: "Built-In Resilience & Replay",
-              desc: "Automatic retries for eligible failures, retained failed deliveries and manual replay; Auto-Replay where available.",
+              desc: "Automatic retries for eligible failures, retained failed deliveries and manual replay.",
             },
             {
               icon: Terminal,
@@ -309,7 +309,7 @@ export default function HookstrideHomePage() {
 
         <section className="space-y-5 border-t border-zinc-800/80 py-16">
           <h2 id="native-sources-heading" className="text-2xl font-semibold text-zinc-100">Explore webhook integrations</h2>
-          <p className="text-sm text-zinc-400">Browse setup and verification guidance for supported webhook providers.</p>
+          <p className="text-sm text-zinc-400">Browse setup and verification guidance for supported webhook providers. Check Connections in your project for Shopify availability.</p>
           <Link className="font-mono text-orange-400 underline" href="/integrations">Browse integrations →</Link>
           <p><Link className="text-xs text-orange-400 underline" href="/integrations#payload-formats">See the destination payload format</Link></p>
         </section>

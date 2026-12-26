@@ -3761,3 +3761,5 @@ html .public-site.public-shell {
 }
 
 
+
+@media (prefers-color-scheme: light) { .public-footer [class~="text-zinc-100"] { color: #172532; } .public-footer [class~="text-zinc-400"] { color: #52616a; } .public-footer [class~="text-orange-400"] { color: #9b452f; } .public-footer [class~="hover:text-zinc-100"]:hover { color: #172532; } .public-footer { background: #f7f6f4; border-color:#dedbd6; } }
