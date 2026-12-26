@@ -193,8 +193,14 @@ class IncomingRouteLifecycleCollectionView(ControlPlaneAuthenticatedView):
         routes, pagination = route_inventory_page(
             request, _routes(project).select_related("source"),
         )
-        return Response({"routes": [_route_dict(route) for route in routes], **pagination},
-                        headers={"Cache-Control": "private, no-store"})
+        return Response(
+            {
+                "project_id": str(project.pk),
+                "routes": [_route_dict(route) for route in routes],
+                **pagination,
+            },
+            headers={"Cache-Control": "private, no-store"},
+        )
 
     @extend_schema(request=RouteLifecycleCreateInput, responses={201: dict})
     def post(self, request, project_id):

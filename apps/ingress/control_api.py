@@ -511,8 +511,13 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             except ValueError:
                 sources = sources.annotate(source_id_text=Cast("id", TextField()))
                 id_match = Q(source_id_text__icontains=identifier or search)
+            provider_matches = [
+                code for code, label in IncomingSource._meta.get_field("provider").choices
+                if search.casefold() in str(label).casefold()
+            ]
             sources = sources.filter(
-                Q(name__icontains=search) | Q(provider__icontains=search) | id_match
+                Q(name__icontains=search) | Q(provider__icontains=search)
+                | Q(provider__in=provider_matches) | id_match
             )
         provider_counts = {
             row["provider"]: row["total"]
@@ -584,6 +589,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         shopify_origin = go_origin if go_origin and shopify_setup_available(project) else ""
         return Response(
             {
+                "project_id": str(project.pk),
                 "shopify_ingest_origin": shopify_origin,
                 "go_custom_enabled": bool(go_origin),
                 "go_reference_enabled": _go_reference_setup_available(project, go_origin),
@@ -784,6 +790,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         ))
         return Response(
             {
+                "project_id": str(project.pk),
                 "capacity": ingress_capacity(project, "route"),
                 **pagination,
                 "routes": [

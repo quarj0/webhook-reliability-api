@@ -1847,6 +1847,7 @@ def test_managed_default_forwarding_seals_over_102_source_connections(
     from apps.controlplane.go_inbound_sync import seal_managed_sources
     from apps.ingress.models import EventRoute, IncomingSource
 
+    settings.WEBHOOK_INGRESS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
     project = staging_project()
     settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)

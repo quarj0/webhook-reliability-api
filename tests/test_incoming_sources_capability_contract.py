@@ -10,7 +10,8 @@ from apps.ingress.control_api import IncomingSourcesView
 
 
 def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
-    project = SimpleNamespace(id=uuid4())
+    project_id = uuid4()
+    project = SimpleNamespace(id=project_id, pk=project_id)
     source = SimpleNamespace(
         pk=uuid4(),
         name="Stripe",
@@ -21,6 +22,7 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
         created_at="2026-12-16T00:00:00Z",
         uses_go=True,
         connected_destinations=2,
+        has_source_default=False,
     )
     sources = MagicMock()
     sources.count.return_value = 1
@@ -28,6 +30,9 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
     sources.select_related.return_value = sources
     sources.defer.return_value = sources
     sources.order_by.return_value = [source]
+    sources.values.return_value.annotate.return_value.order_by.return_value = [
+        {"provider": "stripe", "total": 1},
+    ]
 
     with (
         patch("apps.ingress.control_api._project", return_value=project),
@@ -55,6 +60,8 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
     assert response.data["shopify_ingest_origin"] == "https://go-dev.example.test"
     assert response.data["ingest_path"] == "/ingest/v2/<source_id>/"
     assert response.data["count"] == 1
+    assert response.data["project_id"] == str(project_id)
+    assert response.data["provider_counts"] == {"stripe": 1}
     assert response.data["sources"][0]["connected_destinations"] == 2
     assert response.data["sources"][0]["runtime"] == "go"
     assert response.data["sources"][0]["accepted_24h"] == 7
