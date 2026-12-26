@@ -50,7 +50,12 @@ from .diagnostics import (
     is_diagnostics_question,
 )
 from .followups import contextual_answer, followup_kind
-from .intents import canned_answer, direct_support_answer, requests_human_support, usage_policy_answer
+from .intents import (
+    canned_answer,
+    direct_support_answer,
+    requests_human_support,
+    usage_policy_answer,
+)
 from .knowledge import PROVIDERS, STORE, direct_reviewed_reply, retrieve, reviewed_reply
 from .lifecycle import conflicting_handover, lock_staff_ticket
 from .models import (
@@ -408,7 +413,9 @@ def _human_handoff(request, data):
                 )
                 topic = data.get("handoff_topic", "other")
                 if topic == "other":
-                    if re.search(r"\b(?:billing|pricing|payment)\b", data["message"], re.I) or price_summary:
+                    if price_summary or re.search(
+                        r"\b(?:billing|pricing|payment)\b", data["message"], re.I
+                    ):
                         topic = "billing"
                     elif re.search(r"\b(?:my account|account access)\b", data["message"], re.I):
                         topic = "account"
@@ -634,7 +641,10 @@ class SupportChatView(APIView):
         question = data["message"]
         blocked = is_private_question(question)
         summary_mode = not blocked and is_summary_request(question)
-        direct = direct_support_answer(question) if not blocked and not summary_mode and not explicit_human else None
+        direct = (
+            direct_support_answer(question)
+            if not blocked and not summary_mode and not explicit_human else None
+        )
         followup = None if blocked or summary_mode or direct else followup_kind(question)
         prior_user_questions = list(
             conv.messages.filter(role=SupportMessage.Role.USER)

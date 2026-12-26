@@ -5,7 +5,7 @@ Answers here cannot inspect systems, mutate accounts or reveal operational detai
 import re
 from fractions import Fraction
 
-from .release_pricing import PAYLOAD_UNIT_BYTES, MAX_PAYLOAD_BYTES
+from .release_pricing import MAX_PAYLOAD_BYTES, PAYLOAD_UNIT_BYTES
 
 INTRO = (
     "Hi, I'm **Hookstride Support**. I can help you configure destinations, "
@@ -147,7 +147,10 @@ def usage_policy_answer(question, previous_user_question=""):
 
 
 # Answer high-frequency questions without relying on generated text or account writes.
-_HUMAN_TOPIC = r"(?:billing|pricing|payment|my account|account access|delivery|webhooks?|an issue|this issue)"
+_HUMAN_TOPIC = (
+    r"(?:billing|pricing|payment|my account|account access|delivery|"
+    r"webhooks?|an issue|this issue)"
+)
 _HANDOFF_LANGUAGE = re.compile(
     r"\b(?:human(?: support| agent)?|support agent|real person|someone to ask|"
     r"talk to a person|talk to someone|speak to a person|ticket|support request)\b", re.I,
@@ -216,7 +219,10 @@ def direct_support_answer(question):
                 "Compression does not raise the uncompressed limit.", refs,
             )
         if byte_count.denominator != 1:
-            return ("Please specify a whole number of uncompressed bytes for an exact credit calculation.", refs)
+            return (
+                "Please specify a whole number of uncompressed bytes for an exact "
+                "credit calculation.", refs,
+            )
         credits = max(1, (int(byte_count) + PAYLOAD_UNIT_BYTES - 1) // PAYLOAD_UNIT_BYTES)
         destinations = int(counts[0]) if counts else None
         if destinations is not None and not 1 <= destinations <= 10_000:
@@ -226,15 +232,25 @@ def direct_support_answer(question):
         payload = f"An uncompressed {raw_size} {('KiB' if unit == 'kib' else 'bytes')} payload"
         inbound = bool(re.search(r"\b(?:inbound|incoming|receive[sd]?)\b", text))
         if inbound:
-            reply = f"{payload} uses **{charge} total** for a distinct inbound notification, regardless of matching destinations."
+            reply = (
+                f"{payload} uses **{charge} total** for a distinct inbound notification, "
+                "regardless of matching destinations."
+            )
         else:
             reply = f"{payload} uses **{charge}** per newly accepted outbound destination."
             if destinations:
                 total = credits * destinations
-                reply += f" For {destinations:,} accepted outbound destinations: **{total:,} credits** ({credits} × {destinations:,})."
-            reply += f" A distinct inbound notification of that size uses **{charge} total**, once, regardless of matching destinations."
+                reply += (
+                    f" For {destinations:,} accepted outbound destinations: "
+                    f"**{total:,} credits** ({credits} × {destinations:,})."
+                )
+            reply += (
+                f" A distinct inbound notification of that size uses **{charge} total**, "
+                "once, regardless of matching destinations."
+            )
         reply += (" This is payload-credit metering (one credit per started 64 KiB). "
-                  "Valid duplicates and automatic retries add no credits. Existing purchases keep their recorded terms. "
+                  "Valid duplicates and automatic retries add no credits. "
+                  "Existing purchases keep their recorded terms. "
                   "[Billing policy](https://hookstride.com/billing-policy).")
         return reply, refs
     # Do not substitute Hookstride destination verification for a native
@@ -259,7 +275,10 @@ def direct_support_answer(question):
                 "Reuse the same idempotency key for a retry. "
                 "[Authentication and API key scopes](https://hookstride.com/docs#authentication)."
             )
-            refs.append({"title": "Authentication and API key scopes", "url": "/docs#authentication", "excerpt": ""})
+            refs.append({
+                "title": "Authentication and API key scopes",
+                "url": "/docs#authentication", "excerpt": "",
+            })
         if hmac_question:
             answers.append(
                 "**Verify a Hookstride legacy HMAC-SHA256 delivery:** Use the "
@@ -273,7 +292,10 @@ def direct_support_answer(question):
                 "Never paste keys or signing secrets into chat. "
                 "[Signature verification](https://hookstride.com/docs#receive-webhooks)."
             )
-            refs.append({"title": "Signature verification", "url": "/docs#receive-webhooks", "excerpt": ""})
+            refs.append({
+                "title": "Signature verification", "url": "/docs#receive-webhooks",
+                "excerpt": "",
+            })
         return "\n\n".join(answers), refs
     return None
 
@@ -299,7 +321,8 @@ def requests_human_support(question):
         _HUMAN_REQUEST.fullmatch(text) is not None
         or re.fullmatch(
             r"(?:i )?(?:need|want|would like) (?:someone|a person) "
-            r"(?:to ask|to speak to|to talk to)(?: about (?:this|" + _HUMAN_TOPIC + r"))?(?:,? please)?", text,
+            r"(?:to ask|to speak to|to talk to)(?: about (?:this|"
+            + _HUMAN_TOPIC + r"))?(?:,? please)?", text,
         ) is not None
         or re.fullmatch(
             r"(?:please )?(?:open|create|file|submit) (?:a |the )?"
@@ -314,7 +337,8 @@ def canned_answer(question):
             "I can help you reach a member of the support team. In the support "
             "widget, ask **Talk to a person** and sign in if prompted. "
             "A ticket is created only when the queue confirms it. "
-            "You can also use the [support contact form](https://hookstride.com/support#send-message)."
+            "You can also use the "
+            "[support contact form](https://hookstride.com/support#send-message)."
         )
     text = question.casefold().strip().rstrip("?! .")
     if re.fullmatch(
