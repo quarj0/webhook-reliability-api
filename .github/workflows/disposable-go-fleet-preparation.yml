@@ -73,6 +73,8 @@ on:
       - tests/test_destination_mtls_*.py
       - tests/test_inbound_mtls_credential_api.py
       - tests/test_mtls_fleet_projection.py
+      - tests/test_paid_security_entitlement.py
+      - tests/test_paid_mtls_entitlement.py
       - apps/destinations/polling*.py
       - apps/destinations/api_views.py
       - apps/destinations/observability.py
@@ -321,7 +323,7 @@ jobs:
           # Match the signed Ubuntu source-only dependency installation used by backend CI.
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
-      - name: Verify canonical mTLS entitlement and agreement replacement
+      - name: Verify canonical paid-plan mTLS entitlement and agreement replacement
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}
           DJANGO_DEBUG: "1"
@@ -333,13 +335,15 @@ jobs:
             tests/test_destination_mtls_preparation.py::DestinationMTLSPreparationTests::test_same_enterprise_plan_is_not_restricted_to_selected_workspace_or_project \
             tests/test_destination_mtls_preparation.py::DestinationMTLSPreparationTests::test_replaced_contract_cannot_reuse_earlier_or_legacy_credential \
             tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_same_canonical_contract_allows_sibling_but_not_foreign_project \
-            tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_replaced_contract_cannot_republish_prior_token
+            tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_replaced_contract_cannot_republish_prior_token \
+            tests/test_paid_mtls_entitlement.py \
+            tests/test_paid_security_entitlement.py
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "mtls-entitlement.xml").findall(".//testcase")
-          assert len(cases) == 4 and all(len(case) == 0 for case in cases), "canonical mTLS entitlement fixture did not pass"
+          assert len(cases) == 20 and all(len(case) == 0 for case in cases), "canonical paid-plan mTLS and authority epoch fixtures did not pass"
           PY
       - name: Rehearse legacy credential and project synchronization
         env:
@@ -380,6 +384,28 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 24 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
+          assert len(cases) == 26 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
           assert any(case.get("name") == "test_sync_rolls_back_when_digest_belongs_to_another_project" for case in cases), "cross-project digest rollback fixture did not run"
+          PY
+      - name: Verify paid Team SAML on disposable PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/paid-saml.xml" \
+            tests/test_paid_security_entitlement.py \
+            tests/test_workspace_saml_configuration.py::test_automatic_standard_paid_saml_entitlement \
+            tests/test_workspace_saml_configuration.py::test_paid_subscription_from_another_workspace_does_not_authorize_saml \
+            tests/test_workspace_saml_configuration.py::test_team_paid_deadline_elapsed_without_any_intervening_write_never_revives \
+            tests/test_saml_workspace_login.py::test_signed_saml_login_and_scope \
+            tests/test_saml_workspace_login.py::test_paid_team_signed_session_preserves_renewal_but_never_revives_after_lapse
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "paid-saml.xml").findall(".//testcase")
+          assert len(cases) == 16 and all(len(case) == 0 for case in cases), "paid SAML fixtures did not pass"
           PY
