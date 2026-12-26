@@ -246,9 +246,15 @@ export function DashboardSidebar({
         {currentPlan.id === "testing" ? (
           <p className="text-[11px] text-zinc-400">Testing does not use Production allowance.</p>
         ) : live && !allowance ? (
-          <p className="text-[11px] text-zinc-400" role="status">
-            {allowancePhase === "loading" ? "Checking allowance…" : "Usage allowance unavailable."}
-          </p>
+          allowancePhase === "loading" ? (
+            <div className="space-y-2" role="status" aria-label="Loading usage allowance">
+              <div className="h-3 w-32 rounded bg-zinc-800/80 animate-pulse" />
+              <div className="h-1.5 w-full rounded bg-zinc-800/80 animate-pulse" />
+              <div className="h-2.5 w-24 rounded bg-zinc-800/80 animate-pulse" />
+            </div>
+          ) : (
+            <p className="text-[11px] text-zinc-500" role="status">Usage data unavailable</p>
+          )
         ) : (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">

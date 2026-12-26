@@ -544,15 +544,13 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 </div>
               )}
 
-              {live && !showNoProjectEmptyState && liveResources.firstRead &&
-                <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-400">Loading project data…</p>}
               {live && !showNoProjectEmptyState && (liveResources.missingPrimary || (liveResources.failed && !liveResources.loading)) &&
                 <p role="status" className="rounded-xl border border-zinc-800 p-4 text-xs text-zinc-300">
                   {liveResources.missingPrimary ? "Project data is temporarily unavailable." : "Some project data could not be refreshed."}{" "}
                   <button type="button" className="underline" onClick={liveResources.refresh}>Retry</button>
                 </p>}
               <fieldset
-                className={live && (liveResources.firstRead || liveResources.missingPrimary) ? "hidden" : "contents"}
+                className="contents"
                 disabled={
                   live &&
                   ![
