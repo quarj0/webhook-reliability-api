@@ -38,7 +38,12 @@ HOST_CONTROL = frozenset({
     "docs/PRODUCTION_API_CUTOVER.md",
 })
 # Exact non-runtime paths; do not exempt arbitrary workflows or root files.
-NON_RUNTIME = frozenset({"README.md", ".github/workflows/codeql.yml"})
+NON_RUNTIME = frozenset({
+    "README.md",
+    ".github/workflows/codeql.yml",
+    # Opt-in diagnostic client, never imported or executed by the runtime controller.
+    "ops/reliability/synthetic.py",
+})
 SLOT = re.compile(r"hookstride-prod-private-(?:candidate|fallback|api)-([0-9a-f]{7})")
 
 

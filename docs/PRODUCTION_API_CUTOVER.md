@@ -90,3 +90,27 @@ a missing, divergent or ambiguous deployed revision as an operator stop.
 The private rehearsal covered HTTP readiness/profile, signed intake, routing
 and payload preview on disposable services. Its success is not evidence of
 production TLS, production credentials or actual webhook receiver delivery.
+
+## Public runtime identity
+
+The installed controller must recognize both historical and privacy-preserving
+dual-runtime route models before the first privacy rollout. The historical
+model remains available for the exact launch/rollback journal. A new
+ordinary runtime rollout attaches a response-header middleware to the public
+Go router only: it removes the implementation marker and retains the release,
+managed ingress, and native setup capability headers. The private Go
+health/authorization checks still require the internal Go marker. Origin and
+edge probes require the exact release and require the appropriate marker
+presence (historical model) or absence (privacy model); they do not trust a
+status code alone.
+
+Install only a reviewed compatible host controller while the rollout service
+is inactive, verify the currently serving historical route in shadow mode,
+then allow the ordinary verified runtime rollout. Never overwrite the live
+route to edit headers or re-run the initial schema commissioning. The
+disposable Traefik rehearsal checks a representative explicitly versioned
+release, not the production host's installed Traefik version. Verify actual
+origin and edge results after rollout. The public health response body retains
+its legacy runtime field during the first phase for published client
+compatibility; remove it only after compatible clients and verification
+tools have been released.

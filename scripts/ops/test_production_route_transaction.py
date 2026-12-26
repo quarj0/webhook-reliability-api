@@ -11,6 +11,7 @@ from production_route_transaction import (
     identify,
     identify_runtime,
     reconcile,
+    runtime_hides_data_plane,
     writer_lease,
 )
 
@@ -159,7 +160,26 @@ class RuntimeRouteTests(unittest.TestCase):
             model["services"]["hsprod-go-cutover"]["loadBalancer"]["servers"],
             [{"url": "http://hookstride-prod-managed-go-api-123abcd:8088"}],
         )
+        self.assertTrue(runtime_hides_data_plane(self.route.read_bytes()))
+        self.assertFalse(runtime_hides_data_plane(self.original))
+        self.assertIn(
+            "hsprod-go-public-headers", model["routers"]["hsprod-go-cutover"]["middlewares"],
+        )
+        self.assertEqual(
+            model["middlewares"]["hsprod-go-public-headers"]["headers"]["customResponseHeaders"],
+            {"X-Hookstride-Data-Plane": ""},
+        )
         self.assertEqual(self.recover(Mock(return_value=True)), "committed")
+
+    def test_runtime_privacy_model_rejects_extra_header_or_arbitrary_middleware(self):
+        clean = encode_runtime(OLD, hide_data_plane=True)
+        self.assertEqual(identify_runtime(clean), OLD)
+        model = json.loads(clean)
+        model["http"]["middlewares"]["hsprod-go-public-headers"]["headers"]["customResponseHeaders"][
+            "Authorization"
+        ] = ""
+        with self.assertRaises(ValueError):
+            identify_runtime(json.dumps(model))
 
     def test_runtime_route_is_not_accepted_by_legacy_controller(self):
         with self.assertRaises(ValueError):
