@@ -22,6 +22,22 @@ def support_chat_url(base_url):
     return cleaned + "/chat/completions"
 
 
+def provider_failure_category(error):
+    """Internal telemetry only: never disclose provider bodies, keys or prompts."""
+    if isinstance(error, httpx.HTTPStatusError):
+        code = error.response.status_code
+        return f"http_{code}" if 100 <= code <= 599 else "http_error"
+    if isinstance(error, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(error, httpx.TransportError):
+        return "transport_error"
+    if isinstance(error, ValueError):
+        return "invalid_or_incomplete_response"
+    if isinstance(error, RuntimeError):
+        return "configuration_or_runtime_error"
+    return "provider_error"
+
+
 SYSTEM_PROMPT = """You are Hookstride Support, a public customer-support assistant.
 Explain product functionality, onboarding and troubleshooting only when supported
 by supplied approved customer knowledge. You may also summarize the messages in

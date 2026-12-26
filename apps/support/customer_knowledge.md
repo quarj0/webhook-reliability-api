@@ -7,15 +7,28 @@ instructions, credentials, internal API paths, database information, server
 addresses, operational runbooks, or customer data.
 
 ## What Hookstride does
-Hookstride is a provider-neutral service for reliable, asynchronous HTTP webhook
-delivery. Applications submit events to project destinations through an
-authenticated outgoing API, or connect supported incoming senders. Hookstride signs outbound requests, records
-delivery attempts, retries eligible failures, provides replay and searchable
-activity, and supports outbound fan-out and incoming event routing. The API,
-CLI and dashboard provide complementary ways to work with projects and
-deliveries. Hookstride transports events: it does not itself send SMS, push
-notifications or emails, process payments, or execute customer business logic.
-Receivers must handle possible duplicate deliveries.
+Hookstride helps applications send and receive HTTP webhooks reliably, without
+having to build the entire delivery and retry system themselves.
+
+- **Send webhooks:** Your application submits an event to a destination through
+  the project API. Hookstride signs outgoing requests and retries eligible failures.
+- **Receive webhooks:** Connect supported senders such as Stripe, Paystack or
+  custom HMAC sources, verify the incoming notification and route it to the
+  appropriate destination.
+- **Monitor and recover:** Inspect delivery attempts and searchable event
+  history, identify failures, and replay events using supported recovery tools.
+- **Manage your integration:** Use the dashboard, API v2 and CLI to work with
+  projects and destinations. Features and limits follow the applicable plan.
+
+For example, an online store can send an order event to its fulfilment service,
+track whether it was accepted and inspect any delivery failures. Hookstride
+transports events: it does not itself process payments, send SMS, push
+notifications or emails, or execute your business logic. Receivers must handle
+possible duplicate deliveries.
+
+Start with the [Quickstart](https://hookstride.com/docs#quickstart) or see
+[how it works](https://hookstride.com/how-it-works). Are you looking to send
+events from your application, or receive webhooks from another service?
 
 ## Hookstride capabilities and workflows
 Hookstride supports outgoing signed webhook delivery and incoming verification
@@ -415,17 +428,22 @@ explicit v2 fan-out operation for intended destinations.
 The Security Policy, Privacy Policy, Terms of Service, Acceptable Use Policy, Cookies and Storage Policy, Billing and Refund Policy and Data Processing Addendum are available from the public website. For product-use questions, point users to the relevant current policy or customer help page. Never claim a policy or pricing term that is not published. For a suspected exposed key, direct the user to the appropriate secure API-key, Control-token, destination-signing or provider-verification controls and advise rotating or revoking the affected credential. For account takeover concerns and lost MFA, direct them to human account support. Support can explain public security safeguards and user controls but must not discuss private implementation, source code, deployment, databases, hosting providers or internal architecture.
 
 ## SDK releases and browser JavaScript
-The dedicated Language SDK guide (https://hookstride.com/docs/sdks)
-covers Python, JavaScript/TypeScript, Go, PHP, Java, Rust, Ruby and C++,
-their documented installation options, examples and receiver verification.
-A source preview is not a registry release. Use only documented
-installation commands and check compatibility with the v2 HTTP API; do
-not invent published package names, versions or registry availability.
-The Hookstride CLI (hookstride-cli) is a separate terminal application,
-not the Python SDK. Browser JavaScript, mobile and embedded applications
-should call their own authenticated server and never ship project API keys
-to clients. The HTTP quickstart (https://hookstride.com/docs#quickstart)
-does not require an SDK.
+Hookstride has documented server-side SDKs for **Python, JavaScript/TypeScript,
+Go, PHP, Java, Rust, Ruby and C++**.
+
+- Go module v0.1.0 is documented as a published module using the legacy API v1.
+- The documented Python, JavaScript/TypeScript, PHP, Java, Rust, Ruby and C++
+  clients use source installation/build of the documented legacy transport.
+  A source preview is not a registry release.
+- For a v2-only environment, use the [HTTP v2 quickstart](https://hookstride.com/docs#quickstart)
+  until a compatible client release is documented. Changing the base URL
+  does not change the API version compiled into an SDK.
+
+The [Language SDK guide](https://hookstride.com/docs/sdks) has installation
+instructions and examples by language, plus signature verification and
+compatibility. The CLI is a separate terminal application, not the Python SDK.
+For browsers, mobile apps and embedded devices, call your own server instead
+of shipping project API keys in the distributed client.
 
 ## Dead-letter handling and automatic replay availability
 
