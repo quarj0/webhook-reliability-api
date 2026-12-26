@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 
+import production_go_forward_manifest as go_forward
+import production_proxy_attachment as proxy_attachment
 from discover_production_candidate import discover_runtime_release, main_revision
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import (
@@ -30,7 +32,8 @@ from production_deploy_private import (
     expand_candidate_schema,
     stage_private,
 )
-from production_deploy_shadow import HOST_HOME, RuntimeShadowHost
+from production_deploy_shadow import HOST_HOME, RuntimeShadowHost, _active_revision
+from production_forward_manifest import load_host_manifest
 from production_full_stack_docker import MANAGED, DockerEngine, verify_peer
 from production_full_stack_drain import (
     GO_PROJECT,
@@ -40,6 +43,7 @@ from production_full_stack_drain import (
 )
 from production_full_stack_go import (
     DB_BRIDGE,
+    EGRESS_BRIDGE,
     GoIngressLifecycle,
     GoRetainedInfrastructure,
     GoWorkerLifecycle,
@@ -104,6 +108,12 @@ BEAT_PROBE = (
 )
 HOST_FILES = frozenset({
     "scripts/ops/production_full_stack_host.py",
+    "scripts/ops/production_forward_manifest.py",
+    "scripts/ops/production_go_forward_manifest.py",
+    "scripts/ops/production_proxy_attachment.py",
+    "scripts/ops/test_production_proxy_attachment.py",
+    "scripts/ops/test_production_go_forward_manifest.py",
+    "scripts/ops/test_production_forward_manifest.py",
     "scripts/ops/production_full_stack_docker.py",
     "scripts/ops/production_full_stack_go.py",
     "scripts/ops/production_full_stack_preflight.py",
@@ -709,11 +719,21 @@ def runtime_networks(engine, old_api, gateway, revision):
     return private, database
 
 
-def supported_runtime_paths(paths):
+def supported_runtime_paths(paths, *, go_manifest=None):
     # Application Go code is eligible; schema, infrastructure, and ownership
     # protocol changes must still receive dedicated compatibility review.
+    requested = go_forward.forward_paths(paths)
+    if go_manifest is not None:
+        try:
+            go_forward.validate(go_manifest)
+        except ValueError:
+            return False
+        if requested != {entry["path"] for entry in go_manifest["files"]}:
+            return False
     remaining = set()
     for path in paths:
+        if path in requested and go_manifest is not None:
+            continue
         if path.startswith("dataplane/"):
             if not path.endswith((".go", "/go.mod", "/go.sum")) or any(
                 word in path.lower() for word in ("authority", "handoff", "schema", "migration")
@@ -724,7 +744,41 @@ def supported_runtime_paths(paths):
     return bool(paths) and (not remaining or supported_paths(remaining, allow_expansion=True))
 
 
-def prepare_runtime(host, active, candidate, migrations):
+def expand_candidate_go_schema(active, candidate, slot, *, fresh, private_network, manifest):
+    """Exactly reviewed dormant Go DDL under the existing runtime writer lease."""
+    import json
+
+    network = {"private_network": private_network}
+    require(fresh() and _active_revision(active["slot"], **network) == active["revision"]
+            and _active_revision(slot, **network) == candidate["revision"],
+            "Go forward active/candidate identity changed")
+    args = ["exec", slot, "python", "manage.py", "production_expand_go_schema",
+            "--manifest-json", go_forward.canonical(manifest), "--no-color"]
+
+    def report(raw):
+        result = json.loads(raw)
+        require(type(result) is dict and set(result) == {
+            "database", "target_id", "catalog_sha256", "manifest_sha256", "state",
+        } and result["database"] == manifest["database"]
+            and result["target_id"] == manifest["target_id"]
+            and result["manifest_sha256"] == go_forward.digest(manifest)
+            and result["state"] in ("pending", "installed")
+            and result["catalog_sha256"] == manifest[
+                "pre_catalog_sha256" if result["state"] == "pending" else "post_catalog_sha256"
+            ], "Invalid exact Go forward report")
+        return result
+
+    initial = report(_docker(args, 45))
+    if initial["state"] == "pending":
+        require(fresh() and _active_revision(slot, **network) == candidate["revision"],
+                "Go forward candidate changed before write")
+        applied = report(_docker([*args, "--apply-manifest", go_forward.digest(manifest)], 180))
+        require(applied["state"] == "installed", "Go forward schema not installed")
+    require(report(_docker(args, 45))["state"] == "installed" and fresh(),
+            "Go forward post-install identity or public readiness changed")
+
+
+def prepare_runtime(host, active, candidate, migrations, *, go_manifest=None):
     """Prepare the complete stopped peer set without changing the serving route."""
     revision = candidate["revision"]
     base = FullStackHost(host, revision)
@@ -763,10 +817,23 @@ def prepare_runtime(host, active, candidate, migrations):
 
     require(fresh(), "Runtime receipt changed before staging")
     before_ready = None
-    if migrations:
+    if migrations or go_manifest is not None:
+        reviewed = load_host_manifest(
+            HOST_HOME / "reviewed-forward-migration.json",
+            HOST_HOME / "reviewed-forward-migration-proof.json",
+            active=active, candidate=candidate, allowed_migrations=migrations,
+            tree_loader=lambda: _revision_tree(host.github, candidate["revision"]),
+        ) if migrations else None
+
         def before_ready():
-            expand_candidate_schema(active, candidate, slot, fresh=fresh,
-                                    allowed_migrations=migrations, private_network=private)
+            if migrations:
+                expand_candidate_schema(
+                    active, candidate, slot, fresh=fresh, allowed_migrations=migrations,
+                    private_network=private, reviewed_manifest=reviewed,
+                )
+            if go_manifest is not None:
+                expand_candidate_go_schema(active, candidate, slot, fresh=fresh,
+                                           private_network=private, manifest=go_manifest)
     stage_private(active, candidate, slot, private_network=private, before_ready=before_ready)
     require(compatible(active, candidate, slot, private_network=private),
             "Runtime schema parity failed")
@@ -911,10 +978,32 @@ def cleanup_retired_runtime(host, active):
             "Serving runtime changed during obsolete generation cleanup")
 
 
+def ensure_runtime_proxy_bridge(active, *, apply_changes):
+    """Called only beneath the existing runtime writer lock."""
+    engine = DockerEngine(GO_PROJECT)
+    api = _exact_go_service(engine, "go-api")
+    gateway = _exact_go_service(engine, "database-gateway")
+    private, database = runtime_networks(engine, api, gateway, active["revision"])
+    pin = proxy_attachment.read_pin(HOST_HOME / "production-proxy-private-bridge.json")
+    require(private == proxy_attachment.PRIVATE_NAME, "Unexpected private ingress bridge name")
+    forbidden = {database, DB_BRIDGE, EGRESS_BRIDGE, PROJECT + "_egress",
+                 PROJECT + "_backend"}
+    proxy_attachment.ensure(
+        pin, engine.network(private),
+        inspect_proxy=lambda: engine.inspect(proxy_attachment.PROXY_NAME),
+        inspect_network=lambda: engine.network(private),
+        connect=lambda network_id, container_id: _docker(
+            ["network", "connect", network_id, container_id], 15,
+        ),
+        forbidden=forbidden, apply=apply_changes,
+    )
+
+
 def run_runtime(host, github, *, apply_changes=False, explicit=None):
     with host.lock():
         host.reconcile(apply=False)
         active = host.active()
+        ensure_runtime_proxy_bridge(active, apply_changes=apply_changes)
         require(host.public_healthy(active["slot"]), "Current runtime unhealthy")
         if apply_changes:
             cleanup_retired_runtime(host, active)
@@ -926,11 +1015,23 @@ def run_runtime(host, github, *, apply_changes=False, explicit=None):
         if explicit is not None:
             require(explicit == revision, "Operator approval is not current main")
         paths = changed_paths(github, active["revision"], revision)
-        require(supported_runtime_paths(paths), "Runtime diff requires compatibility review")
+        go_manifest = None
+        if go_forward.forward_paths(paths):
+            go_manifest = go_forward.load_host_manifest(
+                HOST_HOME / "reviewed-go-forward.json",
+                HOST_HOME / "reviewed-go-forward-proof.json",
+                active=active, candidate=candidate, changed=paths,
+                old_tree=_revision_tree(github, active["revision"]),
+                tree=_revision_tree(github, revision),
+            )
+        require(supported_runtime_paths(paths, go_manifest=go_manifest),
+                "Runtime diff requires compatibility review")
         migrations = new_migration_files(github, active["revision"], revision, paths)
         if not apply_changes:
             return "eligible-for-runtime-staging"
-        adapter, plan = prepare_runtime(host, active, candidate, migrations)
+        adapter, plan = (prepare_runtime(host, active, candidate, migrations) if go_manifest is None
+                         else prepare_runtime(host, active, candidate, migrations,
+                                              go_manifest=go_manifest))
     result = apply(adapter, Journal(PENDING), plan, approved_revision=revision)
     require(finish(host) == result, "Terminal runtime reconciliation failed")
     return result

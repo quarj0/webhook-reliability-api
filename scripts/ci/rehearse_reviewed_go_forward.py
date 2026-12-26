@@ -1,0 +1,185 @@
+"""Disposable exact Go forward manifest/SQL rollback rehearsal."""
+
+import hashlib
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from django.db import connection, transaction
+
+from apps.controlplane.management.commands.production_expand_go_schema import (
+    FILES,
+    PROFILE,
+    apply_exact,
+    catalog_digest,
+    inspect,
+    profile_contract,
+    validate_profile,
+    verify_legacy_inventory,
+)
+from scripts.ops.production_go_forward_manifest import COMMAND_PATH, digest, source_bytes
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def run():
+    require(os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+            and os.getenv("GITHUB_ACTIONS") == "true", "Disposable hosted fixture only")
+    paths = [Path(os.environ["GO_TIMING_PROOF"]), Path(os.environ["GO_POSTURE_PROOF"])]
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        statements = []
+        for checkout, entry in zip(paths, FILES, strict=True):
+            source = checkout / entry["path"]
+            destination = root / entry["path"]
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(source.read_bytes())
+            statements.append(source_bytes(root, entry))
+
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SELECT current_database(),session_user,id::text "
+                           "FROM hookstride_data.workspace_escrow_authority WHERE singleton")
+            database, role, pin = cursor.fetchone()
+            require(database == "hookstride_production_fixture" and role == "ci",
+                    "Wrong disposable bootstrap")
+            cursor.execute("SELECT count(*) FROM hookstride_data.projects")
+            require(cursor.fetchone() == (0,), "Bootstrap fixture is not empty")
+            cursor.execute("SET LOCAL search_path=pg_catalog")
+            verify_legacy_inventory(cursor)
+            before = catalog_digest(cursor)
+            # Same-name RLS policy expression, view, sequence/namespace rights and
+            # explicit grant-option drift must all change the exact digest.
+            sid = transaction.savepoint()
+            cursor.execute("CREATE POLICY fixture_policy ON hookstride_data.projects USING(false)")
+            restrictive = catalog_digest(cursor)
+            cursor.execute("ALTER POLICY fixture_policy ON hookstride_data.projects USING(true)")
+            require(catalog_digest(cursor) != restrictive, "Same-name permissive RLS drift hidden")
+            transaction.savepoint_rollback(sid)
+            sid = transaction.savepoint()
+            cursor.execute("CREATE VIEW hookstride_data.fixture_view AS SELECT 1 AS value")
+            old_view = catalog_digest(cursor)
+            cursor.execute("CREATE OR REPLACE VIEW hookstride_data.fixture_view "
+                           "AS SELECT 2 AS value")
+            require(catalog_digest(cursor) != old_view, "Same-name view body drift hidden")
+            transaction.savepoint_rollback(sid)
+            sid = transaction.savepoint()
+            cursor.execute("CREATE SEQUENCE hookstride_data.fixture_sequence")
+            old_sequence = catalog_digest(cursor)
+            cursor.execute("GRANT USAGE ON SEQUENCE hookstride_data.fixture_sequence "
+                           "TO hookstride_prod_go_worker")
+            require(catalog_digest(cursor) != old_sequence, "Sequence privilege drift hidden")
+            transaction.savepoint_rollback(sid)
+            sid = transaction.savepoint()
+            cursor.execute("GRANT CREATE ON SCHEMA hookstride_data TO hookstride_prod_go_worker")
+            require(catalog_digest(cursor) != before, "Worker schema CREATE drift hidden")
+            try:
+                verify_legacy_inventory(cursor)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("Worker schema CREATE privilege accepted")
+            transaction.savepoint_rollback(sid)
+            sid = transaction.savepoint()
+            cursor.execute("GRANT EXECUTE ON FUNCTION hookstride_data.api_event_stats(bytea) "
+                           "TO hookstride_prod_go_api WITH GRANT OPTION")
+            require(catalog_digest(cursor) != before, "Definer grant option drift hidden")
+            try:
+                verify_legacy_inventory(cursor)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("API grant option accepted")
+            transaction.savepoint_rollback(sid)
+            require(catalog_digest(cursor) == before, "Drift fixtures changed base catalog")
+            # Hash only actual installed reviewed SQL catalog, then reverse
+            # the uncommitted isolated fixture. No production proof is made.
+            sid = transaction.savepoint()
+            for statement in statements:
+                cursor.execute(statement)
+            verify_legacy_inventory(cursor)
+            after = catalog_digest(cursor)
+            transaction.savepoint_rollback(sid)
+            require(catalog_digest(cursor) == before, "Fixture rollback changed catalog")
+            contract = profile_contract()
+            command = Path(COMMAND_PATH).read_bytes()
+            command_entry = {"path": COMMAND_PATH,
+                "blob_sha": hashlib.sha1(b"blob "+str(len(command)).encode()+bytes([0])+command,
+                                        usedforsecurity=False).hexdigest(),
+                "source_sha256": hashlib.sha256(command).hexdigest()}
+            manifest = validate_profile({
+                "schema_version": 2, "profile": PROFILE,
+                "role_profile": contract["role_profile"],
+                "runtime_roles": contract["runtime_roles"],
+                "api_before": contract["api_before"], "api_after": contract["api_after"],
+                "semantic_contract_sha256": digest(contract), "candidate_command": command_entry,
+                "old_revision": "a" * 40, "candidate_revision": "b" * 40,
+                "database": database, "target_id": pin,
+                "pre_catalog_sha256": before, "post_catalog_sha256": after,
+                "compatibility_proof_sha256": "c" * 64,
+                "files": list(FILES),
+            })
+            source_bytes(Path.cwd(), command_entry, command=True)
+            require(inspect(cursor, manifest)["state"] == "pending", "No pre-state")
+            for bad in ({**manifest, 'profile': 'unknown-future-v1'},
+                        {**manifest, 'files': list(reversed(manifest['files']))},
+                        {**manifest, 'files': manifest['files'][:1]},
+                        {**manifest, 'api_after': manifest['api_after'][:-1]}):
+                try:
+                    validate_profile(bad)
+                except ValueError:
+                    pass
+                else:
+                    raise RuntimeError('Unknown or reordered candidate profile accepted')
+            try:
+                apply_exact(cursor, manifest, [statements[0]+' ', statements[1]])
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError('Wrong SQL bytes accepted')
+            # Wrong post-state must fail and roll back all SQL in the
+            # caller's single atomic unit, not leave a partial install.
+            try:
+                with transaction.atomic():
+                    apply_exact(cursor, {**manifest, "post_catalog_sha256": "d" * 64},
+                                statements)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("Wrong post-catalog accepted")
+            require(catalog_digest(cursor) == before, "Failed apply left schema mutations")
+            require(apply_exact(cursor, manifest, statements)["state"] == "installed",
+                    "Exact profile not applied")
+            require(apply_exact(cursor, manifest, statements)["state"] == "installed",
+                    "Exact completed profile not recognized")
+            # Actual DB session identity demonstrates unchanged legacy API
+            # inventory and new readiness still uncommissioned/no new grant.
+            cursor.execute("SET SESSION AUTHORIZATION hookstride_prod_go_api")
+            cursor.execute("SELECT hookstride_data.api_contract_ready(),"
+                           "hookstride_data.api_contract_ready_v2()")
+            require(cursor.fetchone() == (True, False), "Old/new exact readiness mismatch")
+            cursor.execute("RESET SESSION AUTHORIZATION")
+            # Old worker can still write previous column list under exact
+            # original role while new columns stay null; no data rewritten.
+            cursor.execute("""INSERT INTO hookstride_data.projects(id)
+                VALUES('11000000-0000-4000-8000-000000000001');
+                INSERT INTO hookstride_data.destinations(project_id,id)
+                VALUES('11000000-0000-4000-8000-000000000001',
+                       '22000000-0000-4000-8000-000000000001');
+                INSERT INTO hookstride_data.events
+                (id,project_id,destination_id,event_type,payload)
+                VALUES('33000000-0000-4000-8000-000000000001',
+                       '11000000-0000-4000-8000-000000000001',
+                       '22000000-0000-4000-8000-000000000001','fixture.event','{}')""")
+            cursor.execute("SET SESSION AUTHORIZATION hookstride_prod_go_worker")
+            cursor.execute("""INSERT INTO hookstride_data.delivery_attempts
+                (event_id,attempt_number,outcome,event_age_ms,internal_pre_dispatch_us)
+                VALUES('33000000-0000-4000-8000-000000000001',1,'failed',1,1)""")
+            cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("SELECT security_policy_version,observed_dns_us "
+                           "FROM hookstride_data.delivery_attempts")
+            require(cursor.fetchall() == [(None, None)], "Old worker fabricated observation")
+            transaction.set_rollback(True)
+    print("PASS exact atomic Go schema; stale post-state rollback; old worker/API compatible")

@@ -7,13 +7,16 @@ from unittest.mock import patch
 from production_deploy_private import (
     MANAGED_LABEL,
     _env,
+    _host_settings,
     _ready,
+    _runtime_flags,
     compatible,
     expand_candidate_schema,
     generation_environment,
     stage_private,
 )
 from production_deploy_shadow import DOMAIN, NETWORKS
+from production_forward_manifest import canonical, manifest_digest
 
 HOST_CONFIG = {
     "RestartPolicy": {"Name": "unless-stopped"}, "ReadonlyRootfs": True,
@@ -28,6 +31,17 @@ class PrivateRuntimeTests(unittest.TestCase):
         for invalid in (["A=a", "A=b"], ["A=line\nnext"], ["A=line\rnext"], ["A"], ["FOO BAR=x"]):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 _env(invalid)
+
+    def test_runtime_dns_is_preserved_without_equating_explicit_resolvers(self):
+        self.assertEqual(_host_settings({"Dns": None}), _host_settings({"Dns": []}))
+        explicit = {"Dns": ["192.0.2.53", "198.51.100.53"]}
+        self.assertEqual(_runtime_flags(explicit), ["--dns=192.0.2.53", "--dns=198.51.100.53"])
+        self.assertNotEqual(_host_settings(explicit), _host_settings({"Dns": []}))
+        self.assertNotEqual(
+            _host_settings(explicit),
+            _host_settings({"Dns": list(reversed(explicit["Dns"]))}),
+        )
+        self.assertEqual(_runtime_flags({"Dns": None}), [])
 
     def test_readiness_probe_never_submits_a_delivery(self):
         with patch("production_deploy_private._docker") as command:
@@ -246,6 +260,37 @@ class PrivateRuntimeTests(unittest.TestCase):
             "--apply-plan", json.loads(report(migrations))["plan_sha256"],
         ])
         self.assertEqual(ready.call_count, 2)
+
+    @patch("production_deploy_private._ready")
+    @patch("production_deploy_private._active_revision", side_effect=["old", "new", "new"])
+    @patch("production_deploy_private._docker")
+    def test_reviewed_manifest_is_bound_to_inspection_apply_and_final_check(
+        self, docker, revision, ready,
+    ):
+        migrations = [["controlplane", "9999_fixture"]]
+        manifest = {"database": "fixture", "synthetic_review": True}
+
+        def report(items, applied=False):
+            payload = {"database": "fixture", "migrations": items}
+            fingerprint = manifest_digest(manifest)
+            digest = hashlib.sha256(canonical({
+                **payload, "reviewed_manifest_sha256": fingerprint,
+            }).encode()).hexdigest()
+            return json.dumps({**payload, "plan_sha256": digest, "applied": applied}).encode()
+
+        docker.side_effect = [
+            b"", b"fixture", report(migrations), report(migrations, True), report([]), b"",
+        ]
+        expand_candidate_schema(
+            {"slot": "old", "revision": "old"}, {"revision": "new"}, "new",
+            fresh=lambda: True, allowed_migrations={("controlplane", "9999_fixture")},
+            reviewed_manifest=manifest,
+        )
+        calls = [call.args[0] for call in docker.call_args_list]
+        for args in (calls[2], calls[3], calls[4]):
+            idx = args.index("--reviewed-forward-manifest")
+            self.assertEqual(args[idx + 1], canonical(manifest))
+        self.assertEqual(calls[3][-1], json.loads(report(migrations))["plan_sha256"])
 
     @patch("production_deploy_private._ready")
     @patch("production_deploy_private._active_revision", side_effect=["old", "new"])

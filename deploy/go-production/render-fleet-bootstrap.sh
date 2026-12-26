@@ -69,6 +69,20 @@ END;
 $$;
 SQL
     cat "$root/deploy/go-production/fleet-roles.sql"
+    cat <<'SQL'
+-- Production may intentionally revoke PUBLIC CONNECT. Only these three
+-- runtime logins need access to the shared database; legacy stays inert.
+DO $$
+BEGIN
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO hookstride_prod_go_api, hookstride_prod_go_worker, hookstride_prod_go_publisher', current_database());
+    IF NOT (has_database_privilege('hookstride_prod_go_api', current_database(), 'CONNECT')
+            AND has_database_privilege('hookstride_prod_go_worker', current_database(), 'CONNECT')
+            AND has_database_privilege('hookstride_prod_go_publisher', current_database(), 'CONNECT')) THEN
+        RAISE EXCEPTION 'Restricted runtime login CONNECT provisioning refused';
+    END IF;
+END;
+$$;
+SQL
     printf '\nCOMMIT;\n'
     exit 0
 fi
@@ -112,7 +126,9 @@ BEGIN
     END IF;
     -- A separate administrator can precreate only the four pristine logins.
     -- Reject partial sets, privileged attributes, memberships/role settings,
-    -- or existing object ownership or explicit ACLs anywhere in the cluster.
+    -- object ownership and unexpected ACLs anywhere in the cluster. The only
+    -- ACL allowed before the owner phase is exact shared-DB CONNECT for the
+    -- three live runtime roles, without grant option.
     IF current_setting('hookstride.bootstrap_precreated')::boolean THEN
         IF (SELECT count(*) FROM pg_roles WHERE rolname IN (
                 'hookstride_prod_go_api', 'hookstride_prod_go_worker',
@@ -141,7 +157,31 @@ BEGIN
                         SELECT FROM pg_shdepend d
                         WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid
                           AND d.classid <> 'pg_auth_members'::regclass
+                          AND NOT (
+                            d.classid = 'pg_database'::regclass
+                            AND d.dbid = 0 AND d.objsubid = 0 AND d.deptype = 'a'
+                            AND d.objid = (SELECT oid FROM pg_database WHERE datname = current_database())
+                            AND r.rolname IN ('hookstride_prod_go_api', 'hookstride_prod_go_worker',
+                                              'hookstride_prod_go_publisher')
+                            AND EXISTS (
+                                SELECT FROM pg_database db
+                                CROSS JOIN LATERAL aclexplode(db.datacl) acl
+                                WHERE db.oid = d.objid AND acl.grantee = r.oid
+                                  AND acl.privilege_type = 'CONNECT' AND NOT acl.is_grantable
+                            )
+                            AND NOT EXISTS (
+                                SELECT FROM pg_database db
+                                CROSS JOIN LATERAL aclexplode(db.datacl) acl
+                                WHERE db.oid = d.objid AND (
+                                    acl.grantor = r.oid OR (acl.grantee = r.oid AND (
+                                        acl.privilege_type <> 'CONNECT' OR acl.is_grantable
+                                    ))
+                                )
+                            )
+                          )
                     )
+                    OR (r.rolname <> 'hookstride_prod_go_legacy'
+                        AND NOT has_database_privilege(r.oid, current_database(), 'CONNECT'))
                 )
             ) THEN
             RAISE EXCEPTION 'Precreated fleet logins must be complete, restricted and pristine';

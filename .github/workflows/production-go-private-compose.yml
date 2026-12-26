@@ -17,12 +17,23 @@ on:
       - scripts/ci/production-go-images.sh
       - scripts/ci/production_candidate.py
       - scripts/ops/production_candidate_admission.py
+      - scripts/ops/production_go_forward_manifest.py
+      - scripts/ops/production_proxy_attachment.py
+      - scripts/ops/test_production_proxy_attachment.py
+      - scripts/ci/rehearse_production_proxy_attachment.py
+      - scripts/ops/test_production_go_forward_manifest.py
+      - scripts/ci/rehearse_reviewed_go_forward.py
+      - apps/controlplane/management/commands/production_expand_go_schema.py
       - scripts/ops/production_receipt_r2.py
       - scripts/ops/production_fresh*.py
       - scripts/ops/test_production_fresh*.py
       - scripts/ops/verify_production_candidate.py
       - dataplane/**
       - apps/controlplane/management/commands/production_expand_schema.py
+      - scripts/ops/production_forward_manifest.py
+      - scripts/ops/test_production_forward_manifest.py
+      - scripts/ci/rehearse-reviewed-forward-migration.sh
+      - scripts/ci/rehearse-reviewed-webhooks-forward.sh
       - apps/controlplane/go_production_config.py
       - apps/controlplane/go_production_refresh.py
       - apps/controlplane/management/commands/commission_go_fleet.py
@@ -66,11 +77,29 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           docker compose -f docker-compose.go-production.private.yml config --format json \
             | python3 scripts/ci/check-go-production-compose.py
+      - name: Verify exact owner-bound Go forward manifest and recovery
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -m unittest discover -s scripts/ops -p 'test_production_go_forward_manifest.py' -v
+      - name: Verify exact proxy attachment repair and representative recreated Traefik
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -m unittest discover -s scripts/ops -p 'test_production_proxy_attachment.py' -v
+          PYTHONPATH=scripts/ops python3 scripts/ci/rehearse_production_proxy_attachment.py
       - name: Rehearse same-database reset coordinator and concrete owner route authority
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           python3 -m unittest discover -s scripts/ops -p 'test_production_fresh*.py' -v
+      - name: Rehearse exact controller DNS profile and offline bootstrap classification
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -B -m unittest discover -s scripts/ops -p 'test_production_deploy_private.py' -v
+          python3 -B -m unittest discover -s scripts/ops -p 'test_production_full_stack_docker.py' -v
+          python3 -B -m unittest discover -s scripts/ops -p 'test_production_full_stack_host.py' -v
       - name: Reject worker connection to a different database
         run: |
           set -euo pipefail
@@ -205,6 +234,15 @@ jobs:
           '
           if uv run --frozen python manage.py production_expand_schema --expected-database wrong_database; then exit 1; fi
 
+      - name: Rehearse exact reviewed forward migration authority
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          python3 -B -m unittest discover -s scripts/ops -p 'test_production_forward_manifest.py' -v
+          bash scripts/ci/rehearse-reviewed-forward-migration.sh
+
       - name: Rehearse fresh bootstrap and refusal of wrong database, pin and rerun
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -227,6 +265,29 @@ jobs:
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','public.webhooks_project','SELECT') OR has_table_privilege('hookstride_prod_go_api','public.webhooks_project','SELECT')")" = f
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.events','SELECT')")" = t
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.projects','UPDATE')")" = f
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ff4c9541dfa6107b93ace64f0cba01c4d18e7550
+          path: go-timing-forward-proof
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8205f204701a308141518fdcd723022a7794b5da
+          path: go-posture-forward-proof
+          persist-credentials: false
+      - name: Rehearse exact dormant Go forward profiles without changing live authority
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git -C go-timing-forward-proof rev-parse HEAD)" = ff4c9541dfa6107b93ace64f0cba01c4d18e7550
+          test "$(git -C go-posture-forward-proof rev-parse HEAD)" = 8205f204701a308141518fdcd723022a7794b5da
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          export GO_TIMING_PROOF="$PWD/go-timing-forward-proof"
+          export GO_POSTURE_PROOF="$PWD/go-posture-forward-proof"
+          uv run --frozen python manage.py shell -c 'from scripts.ci.rehearse_reviewed_go_forward import run; run()'
 
       - name: Verify restricted publisher session identity, scope, and grant idempotency
         env:
@@ -253,6 +314,54 @@ jobs:
           export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
           export INITIAL_FREE_GO_BINARY="$RUNNER_TEMP/hookstride-go"
           uv run --frozen python manage.py shell -c 'from scripts.ci.rehearse_initial_free_workspace import run; run()'
+
+  rehearse-reviewed-webhooks-forward:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-bootstrap-fixture
+          POSTGRES_DB: hookstride_production_fixture
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_production_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:55432/hookstride_production_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bab9ce489390120bca35f9a77ac869ddfe8aed57
+          path: legacy-schema-proof
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a75f66a05a410fdc79b0314c575ebbb5d4a7671f
+          path: webhooks-schema-proof
+          sparse-checkout: apps/webhooks/migrations
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - name: Rehearse exact old schema and reviewed replacement controller
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          uv python install 3.14.6
+          bash scripts/ci/rehearse-reviewed-webhooks-forward.sh
 
   rehearse-exact-go-images:
     if: github.repository == 'quarj0/webhook-reliability-api'

@@ -15,7 +15,7 @@ func TestDeliveryHTTPTraceColdAndWarm(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
-	client := deliveryReceiverClient(nil,4)
+	client := fixtureDirectReceiverClient(4)
 	defer client.CloseIdleConnections()
 	// Trust only the disposable fixture CA in this test. Production TLS
 	// verification and proxy policies are unchanged.

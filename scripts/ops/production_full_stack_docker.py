@@ -64,6 +64,10 @@ def _host_config(obj):
     cfg = copy.deepcopy(obj["HostConfig"])
     cfg.pop("RestartPolicy", None)
     cfg["OomKillDisable"] = cfg.get("OomKillDisable") or False
+    # Null/empty DNS are identical no-override representations. Explicit
+    # resolver lists and every other host setting still compare exactly.
+    if cfg.get("Dns") is None or cfg["Dns"] == []:
+        cfg["Dns"] = []
     return cfg
 
 
