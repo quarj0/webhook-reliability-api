@@ -75,6 +75,10 @@ on:
       - tests/test_mtls_fleet_projection.py
       - apps/destinations/polling*.py
       - apps/destinations/api_views.py
+      - apps/destinations/go_studio_session.py
+      - apps/destinations/studio_urls.py
+      - tests/test_go_studio_session.py
+      - tests/test_go_studio_session_saml.py
       - apps/destinations/observability.py
       - apps/destinations/security_posture.py
       - tests/test_delivery_security_posture.py
@@ -168,7 +172,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|DashboardStudioSignaturesAndPublicRouteIsolation|DashboardStudioCanonicalScopedAdmissionAndSignedRetry)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -200,6 +204,8 @@ jobs:
               "TestPrivateHistoryV2ExactDashboardScope",
               "TestPrivateHistoryV2SharesAliasCapacity",
               "TestDestinationObservabilityBatchScopeAndRecovery",
+              "TestDashboardStudioSignaturesAndPublicRouteIsolation",
+              "TestDashboardStudioCanonicalScopedAdmissionAndSignedRetry",
               "TestDashboardReplayPrivateCommissionedScopeAndMetering",
               "TestInboundMTLSBoundTransactionRechecksGrant",
               "TestInboundMTLSRealTLSDatabaseBoundary",
@@ -217,6 +223,23 @@ jobs:
           assert expected <= passed, "A required PostgreSQL test did not pass"
           assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
           PY
+      - name: Verify session-authorized native dashboard tests on PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q --junitxml="$RUNNER_TEMP/studio-django.xml" tests/test_go_studio_session.py
+          uv run python - <<'PYTEST'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          result = parse(Path(os.environ["RUNNER_TEMP"]) / "studio-django.xml")
+          assert len(result.findall(".//testcase")) == 6
+          assert not result.findall(".//skipped")
+          PYTEST
       - name: Verify project delivery security posture and Testing isolation on PostgreSQL
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}
@@ -368,6 +391,7 @@ jobs:
             tests/test_enterprise_contract_policy.py::test_commercial_reference_unique_and_revocation_exact_workspace \
             tests/test_saml_workspace_login.py::test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session \
             tests/test_delivery_security_posture.py::test_signed_saml_delivery_security_is_workspace_scoped \
+            tests/test_go_studio_session_saml.py::test_signed_saml_native_studio_is_confined_to_workspace \
             tests/test_saml_testing_workspace_scope.py::test_signed_saml_exact_testing_workspace_and_no_production_or_global_escape \
             tests/test_saml_testing_workspace_scope.py::test_testing_rechecks_exact_contract_after_authentication_before_mutation \
             tests/test_workspace_transfer_invite_resend.py::WorkspaceTransferLockOrderTests::test_transfer_does_not_lock_unrelated_admin_user \
@@ -380,6 +404,6 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 24 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
+          assert len(cases) == 25 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
           assert any(case.get("name") == "test_sync_rolls_back_when_digest_belongs_to_another_project" for case in cases), "cross-project digest rollback fixture did not run"
           PY
