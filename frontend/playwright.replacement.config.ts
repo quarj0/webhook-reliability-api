@@ -9,6 +9,7 @@ export default defineConfig({
   // independent BFF/auth/transport contract checks remain unchanged.
   testMatch: [
     "restored-dashboard.spec.ts",
+    "advanced-analytics.spec.ts",
     "account-deletion-retirement.spec.ts",
     "account-profile.spec.ts",
     "authenticator-capabilities.spec.ts",

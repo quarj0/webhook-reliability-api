@@ -2960,6 +2960,14 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
             </div>
           )}
 
+          {/* Live analytics is a separate authenticated view. It never uses the
+              preview project, simulated data, or browser-local billing state. */}
+          {activeNav === 'overview' && (
+            <div className="flex justify-end">
+              <a href="/dashboard/analytics" className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-400 hover:underline">Open live delivery analytics <ArrowUpRight aria-hidden="true" className="w-3.5 h-3.5" /></a>
+            </div>
+          )}
+
           {/* 1. OVERVIEW VIEW */}
           {!showNoProjectEmptyState && activeNav === 'overview' && (
             <DeliveryOverviewSection

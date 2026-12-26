@@ -11,6 +11,7 @@ import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { parseDestinationMTLS } from "@/lib/destination-mtls";
 import { parseReplayCapabilities, parseReplayReceipt, parseReplayBatch } from "@/lib/dashboard-manual-replay";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
+import { parseAdvancedAnalytics, isAnalyticsWindow } from "@/lib/advanced-analytics";
 import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 import { validateDestinationObservations } from "@/lib/destination-observability";
@@ -31,6 +32,39 @@ async function read(token: string, path: string, signal?: AbortSignal) {
         ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
   } catch { return { status: 503, data: null }; }
 }
+// Advanced resource groups have a larger but explicitly bounded payload and
+// query budget. Do not change ordinary dashboard reads or relay arbitrary JSON.
+async function readAdvancedAnalytics(token: string, path: string, signal: AbortSignal) {
+  const maxBytes = 4 * 1024 * 1024;
+  try {
+    const response = await djangoFetch(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) }, token);
+    const declared = response.headers.get("content-length");
+    if ((declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) || !response.body) {
+      await response.body?.cancel();
+      return { status: 503, data: null };
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let total = 0, raw = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) { await reader.cancel(); return { status: 503, data: null }; }
+        raw += decoder.decode(value, { stream: true });
+      }
+      raw += decoder.decode();
+      return { status: response.status, data: JSON.parse(raw) as unknown };
+    } catch {
+      await reader.cancel().catch(() => undefined);
+      return { status: response.ok ? 503 : response.status, data: null };
+    } finally {
+      reader.releaseLock();
+    }
+  } catch { return { status: 503, data: null }; }
+}
+
 function productionProjects(value: unknown): Row[] | null {
   if (!Array.isArray(value) || !value.every(p => record(p) &&
     typeof p.id === "string" && uuid.test(p.id) && typeof p.account_id === "string" &&
@@ -71,6 +105,27 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
+  if (section === "advanced-analytics") {
+    const window = query.get("window");
+    if (!projectId || !uuid.test(projectId) || !isAnalyticsWindow(window) || query.size !== 3 ||
+      ["section", "project", "window"].some(k => query.getAll(k).length !== 1)) return invalid();
+    const [gate, inventory] = await preflight();
+    if (gate) return gate;
+    if (inventory.status !== 200) return failure(inventory.status);
+    const projects = productionProjects(inventory.data);
+    if (!projects) return failure(502);
+    const selected = projects.find(p => p.id === projectId);
+    if (!selected) return failure(404);
+    if (!["owner", "admin", "developer", "contributor", "viewer"].includes(String(selected.role))) return failure(403);
+    const result = await readAdvancedAnalytics(token, "/control/v2/projects/" + projectId + "/advanced-analytics/?window=" + window, request.signal);
+    if (result.status === 403 && record(result.data) && result.data.code === "PLAN_FEATURE_REQUIRED")
+      return reply({ detail: "Advanced analytics is included with Team and Custom.", code: "PLAN_FEATURE_REQUIRED" }, 403);
+    if (result.status === 503 && record(result.data) && result.data.code === "ANALYTICS_WINDOW_TOO_LARGE")
+      return reply({ detail: "Choose a shorter analytics time range.", code: "ANALYTICS_WINDOW_TOO_LARGE" }, 503);
+    if (result.status !== 200) return failure(result.status);
+    const snapshot = parseAdvancedAnalytics(result.data, projectId, window);
+    return snapshot ? reply(snapshot) : failure(502);
+  }
   if (section === "throughput") {
     const window = query.get("window");
     if (!projectId || !uuid.test(projectId) || !isThroughputWindow(window) || query.size !== 3 ||
