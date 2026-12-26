@@ -2,6 +2,7 @@
 
 from base64 import b64encode
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -9,12 +10,15 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
 from apps.alerts.models import FailureAlertPreference
 from apps.controlplane.models import AccountMembership, ControlToken
-from apps.ingress.models import EventRoute, IncomingSource
+from apps.destinations.models import EndpointMTLSCredential
+from apps.ingress.models import EndpointDeliveryContract, EventRoute, IncomingSource
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, generate_api_key_material
+from apps.webhooks.serializers import EndpointSerializer
 
 
 @override_settings(
@@ -126,6 +130,128 @@ class ProjectKeyManagementRoutesTests(TestCase):
             )
         self.assertEqual(response.status_code, 201, response.data)
         self.assertIn("signing_secret", response.data)
+
+    def test_delegated_url_change_cannot_redirect_private_receiver_credential(self):
+        own = self.root + f"destinations/{self.endpoint.pk}/"
+        original = self.endpoint.url
+        target = "https://other-receiver.example.com/hook"
+        self.key("destinations:write")
+        with patch("apps.api_keys.project_views.require_reachable_destination") as probe, patch(
+            "apps.webhooks.security.socket.getaddrinfo",
+            return_value=[(0, 0, 0, "", ("93.184.216.34", 443))],
+        ):
+            # A destination key can edit ordinary signed receivers, but must not
+            # redirect an existing separately managed receiver credential.
+            response = self.client.patch(own, {"url": target}, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.endpoint.refresh_from_db()
+            self.assertEqual(self.endpoint.url, target)
+            probe.reset_mock()
+            for mode in ("bearer", "api_key"):
+                with self.subTest(authentication=mode):
+                    contract, _ = EndpointDeliveryContract.objects.get_or_create(
+                        endpoint=self.endpoint, defaults={"auth_mode": mode},
+                    )
+                    contract.auth_mode = mode
+                    contract.set_credential("synthetic-fixture-secret-890")
+                    contract.save()
+                    response = self.client.patch(own, {"url": original}, format="json")
+                    self.assertEqual(response.status_code, 403, response.data)
+                    self.assertNotIn("synthetic-fixture-secret-890", str(response.data))
+                    self.endpoint.refresh_from_db()
+                    contract.refresh_from_db()
+                    self.assertEqual(self.endpoint.url, target)
+                    self.assertEqual(contract.get_credential(), "synthetic-fixture-secret-890")
+                    self.assertEqual(
+                        self.client.patch(own, {"name": "New name"}, format="json").status_code,
+                        200,
+                    )
+                    probe.assert_not_called()
+            EndpointDeliveryContract.objects.filter(endpoint=self.endpoint).delete()
+            now = timezone.now()
+            EndpointMTLSCredential.objects.create(
+                endpoint=self.endpoint, certificate_fingerprint="a" * 64,
+                receiver_url_digest="b" * 64, credential_ciphertext="fixture-ciphertext",
+                valid_from=now, valid_until=now + timedelta(hours=1),
+            )
+            response = self.client.patch(own, {"url": original}, format="json")
+            self.assertEqual(response.status_code, 403, response.data)
+            probe.assert_not_called()
+            self.endpoint.refresh_from_db()
+            self.assertEqual(self.endpoint.url, target)
+
+    def test_delegated_protected_receiver_change_never_crosses_project_scope(self):
+        sibling = Project.objects.create(
+            account=self.account, name="Sibling workspace project", slug="sibling-protected",
+            django_admission_epoch=uuid4(),
+        )
+        sibling_endpoint = Endpoint.objects.create(
+            project=sibling, name="Protected sibling", url="https://receiver.example.com/sibling",
+        )
+        self.key("destinations:write")
+        for project, endpoint in ((self.other, self.foreign), (sibling, sibling_endpoint)):
+            contract = EndpointDeliveryContract(endpoint=endpoint, auth_mode="bearer")
+            contract.set_credential("synthetic-cross-scope-only")
+            contract.save()
+            original = endpoint.url
+            with self.subTest(scope=str(project.pk)), patch(
+                "apps.api_keys.project_views.require_reachable_destination",
+            ) as probe, patch(
+                "apps.webhooks.security.socket.getaddrinfo",
+            ) as lookup:
+                for root, expected in (
+                    (self.root, 404), (f"/control/v2/project-api/{project.pk}/", 403),
+                ):
+                    response = self.client.patch(
+                        root + f"destinations/{endpoint.pk}/",
+                        {"url": "https://other-receiver.example.com/hook"},
+                        format="json",
+                    )
+                    self.assertEqual(response.status_code, expected)
+                    self.assertNotIn("synthetic-cross-scope-only", str(response.data))
+                probe.assert_not_called()
+                lookup.assert_not_called()
+            endpoint.refresh_from_db()
+            contract.refresh_from_db()
+            self.assertEqual(endpoint.url, original)
+            self.assertEqual(contract.get_credential(), "synthetic-cross-scope-only")
+
+    def test_legacy_full_project_key_cannot_redirect_saved_receiver_credentials(self):
+        own = f"/api/v1/endpoints/{self.endpoint.pk}/"
+        contract = EndpointDeliveryContract(endpoint=self.endpoint, auth_mode="bearer")
+        contract.set_credential("synthetic-fixture-secret-890")
+        contract.save()
+        self.key(None)
+        original = self.endpoint.url
+        with patch("apps.webhooks.security.socket.getaddrinfo", return_value=[
+            (0, 0, 0, "", ("93.184.216.34", 443)),
+        ]) as lookup:
+            response = self.client.patch(
+                own, {"url": "https://other-receiver.example.com/hook"}, format="json",
+            )
+            self.assertEqual(response.status_code, 403, response.data)
+            lookup.assert_not_called()
+        self.endpoint.refresh_from_db()
+        self.assertEqual(self.endpoint.url, original)
+
+    def test_url_authority_rechecked_after_validation_under_endpoint_lock(self):
+        raw_key = self.key("destinations:write")
+        original = self.endpoint.url
+        serializer = EndpointSerializer(
+            self.endpoint, data={"url": "https://other-receiver.example.com/hook"},
+            partial=True, context={"request": SimpleNamespace(auth=raw_key)},
+        )
+        with patch("apps.webhooks.security.socket.getaddrinfo", return_value=[
+            (0, 0, 0, "", ("93.184.216.34", 443)),
+        ]):
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+        contract = EndpointDeliveryContract(endpoint=self.endpoint, auth_mode="api_key")
+        contract.set_credential("synthetic-fixture-secret-890")
+        contract.save()
+        with self.assertRaises(PermissionDenied):
+            serializer.save()
+        self.endpoint.refresh_from_db()
+        self.assertEqual(self.endpoint.url, original)
 
     def test_source_route_grants_are_independent(self):
         self.key("sources:write")

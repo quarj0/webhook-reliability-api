@@ -1,0 +1,93 @@
+name: Delegated receiver credential PostgreSQL acceptance
+
+on:
+  push:
+    paths:
+      - 'apps/api_keys/**'
+      - 'apps/webhooks/serializers.py'
+      - 'apps/webhooks/log_redaction.py'
+      - 'apps/ingress/serializers.py'
+      - 'apps/destinations/**'
+      - 'apps/support/**'
+      - 'tests/test_project_key_management_routes.py'
+      - 'tests/test_history_credential_redaction.py'
+      - 'tests/test_support_system.py'
+      - '.github/workflows/delegated-receiver-security-postgres.yml'
+  pull_request:
+    branches: [main, backend-dev]
+    paths:
+      - 'apps/api_keys/**'
+      - 'apps/webhooks/serializers.py'
+      - 'apps/webhooks/log_redaction.py'
+      - 'apps/ingress/serializers.py'
+      - 'apps/destinations/**'
+      - 'apps/support/**'
+      - 'tests/test_project_key_management_routes.py'
+      - 'tests/test_history_credential_redaction.py'
+      - 'tests/test_support_system.py'
+      - '.github/workflows/delegated-receiver-security-postgres.yml'
+permissions:
+  contents: read
+concurrency:
+  group: delegated-receiver-security-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  disposable-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-credential-fixture-only
+          POSTGRES_DB: hookstride_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:disposable-credential-fixture-only@127.0.0.1:5432/hookstride_ci
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Verify real PostgreSQL scoped redirects and credential-safe support
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/delegated-credential.xml" \
+            tests/test_project_key_management_routes.py::ProjectKeyManagementRoutesTests::test_usage_scope_reads_only_its_exact_project_metadata \
+            tests/test_project_key_management_routes.py::ProjectKeyManagementRoutesTests::test_delegated_url_change_cannot_redirect_private_receiver_credential \
+            tests/test_project_key_management_routes.py::ProjectKeyManagementRoutesTests::test_delegated_protected_receiver_change_never_crosses_project_scope \
+            tests/test_project_key_management_routes.py::ProjectKeyManagementRoutesTests::test_legacy_full_project_key_cannot_redirect_saved_receiver_credentials \
+            tests/test_project_key_management_routes.py::ProjectKeyManagementRoutesTests::test_url_authority_rechecked_after_validation_under_endpoint_lock \
+            tests/test_history_credential_redaction.py \
+            tests/test_support_system.py::SupportAPITests::test_new_hookstride_grant_families_never_persist_or_reach_model
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "delegated-credential.xml").findall(".//testcase")
+          expected = {
+              "test_usage_scope_reads_only_its_exact_project_metadata",
+              "test_delegated_url_change_cannot_redirect_private_receiver_credential",
+              "test_delegated_protected_receiver_change_never_crosses_project_scope",
+              "test_legacy_full_project_key_cannot_redirect_saved_receiver_credentials",
+              "test_url_authority_rechecked_after_validation_under_endpoint_lock",
+              "test_all_hookstride_bearer_families_are_redacted_at_read_and_support_boundaries",
+              "test_safe_redaction_preserves_nonsecret_references_and_prefix_guidance",
+              "test_new_hookstride_grant_families_never_persist_or_reach_model",
+          }
+          actual = {case.attrib["name"].split(" (", 1)[0] for case in cases}
+          assert expected <= actual, "required real PostgreSQL credential/scope regressions missing"
+          assert all(case.find("failure") is None and case.find("error") is None and case.find("skipped") is None for case in cases), "credential regression failed or skipped"
+          print(f"PASS: {len(cases)} actual PostgreSQL credential/scope test cases")
+          PY

@@ -89,7 +89,9 @@ class ProjectKeyDestinationView(ProjectResourceMixin, ControlPlaneAuthenticatedV
         endpoint = get_object_or_404(
             Endpoint, pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
         )
-        serializer = EndpointSerializer(endpoint, data=request.data, partial=True)
+        serializer = EndpointSerializer(
+            endpoint, data=request.data, partial=True, context={"request": request},
+        )
         serializer.is_valid(raise_exception=True)
         new_url = serializer.validated_data.get("url")
         if new_url is not None and new_url != endpoint.url:

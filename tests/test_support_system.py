@@ -1565,6 +1565,52 @@ class SupportAPITests(TestCase):
                 )
                 self.assertEqual(response.status_code, 400)
 
+    @patch("apps.support.api.stream_answer")
+    def test_new_hookstride_grant_families_never_persist_or_reach_model(self, model):
+        from urllib.parse import quote
+
+        samples = [
+            "whpor_" + "a" * 42 + "-",
+            "whmtls_" + "a1" * 32,
+            "whprobe_" + "b2" * 32,
+            "whtest_" + "c3" * 32,
+            "whrr_" + "d4" * 32,
+            "whrr_" + "e5" * 8 + "_" + "a" * 42 + "-",
+            "whrsam_" + "a6" * 8 + "_" + "b" * 42 + "-",
+            "whpc_" + "d7" * 32,
+            "whdr_" + "e8" * 32,
+        ]
+        path = "/control/v2/support/ai/"
+        for credential in samples:
+            # Also simulate previously persisted URL-encoded historical text.
+            encoded = "%25" + quote(f"{ord(credential[0]):02X}") + credential[1:]
+            for value in (credential, encoded):
+                with self.subTest(family=credential.split("_")[0]):
+                    response = self.client.post(
+                        path, {"message": f"Please troubleshoot {value}"},
+                        content_type="application/json", **self.auth(),
+                    )
+                    self.assertEqual(response.status_code, 400)
+        model.assert_not_called()
+        self.assertFalse(SupportMessage.objects.exists())
+        self.assertFalse(SupportConversation.objects.exists())
+
+        conversation = SupportConversation.objects.create(user=self.user)
+        for credential in samples:
+            SupportMessage.objects.create(
+                conversation=conversation, role=SupportMessage.Role.USER,
+                content=f"Please troubleshoot {credential}",
+            )
+        response = self.client.get(
+            path, {"conversation": conversation_token(conversation)}, **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response["Cache-Control"])
+        body = response.content.decode()
+        self.assertIn("[Redacted: credential material]", body)
+        for credential in samples:
+            self.assertNotIn(credential, body)
+
     def test_quoted_credential_assignments_never_persist_in_support(self):
         samples = (
             '{"signing_secret": "privateDestinationSecret12345"}',

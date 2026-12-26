@@ -9,6 +9,8 @@ import re
 import unicodedata
 from urllib.parse import unquote
 
+from apps.webhooks.log_redaction import HOOKSTRIDE_CREDENTIAL_PATTERN
+
 PRIVATE_REPLY = (
     "I can help with Hookstride features, setup and delivery troubleshooting. "
     "Details about the platform's private operation aren't available "
@@ -115,6 +117,7 @@ AUTH_HEADER_CREDENTIAL_RE = re.compile(
 # into different chunks by the model or coaxed out by an indirect prompt.
 _UNSAFE_OUTPUT = (
     AUTH_HEADER_CREDENTIAL_RE,
+    HOOKSTRIDE_CREDENTIAL_PATTERN,
     re.compile(
         r"(?:<script\b|<iframe\b|on(?:click|error|load)\s*=|"
         r"\b(?:javascript|data|vbscript)\s*:)",

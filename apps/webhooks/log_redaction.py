@@ -86,14 +86,22 @@ PRIVATE_HEADERS = {
     "cookie",
     "set-cookie",
 }
+# One list for diagnostics, support ingress, stored transcripts and generated
+# support output. Every bearer issuer has a dedicated shape; payment references
+# (whr_...) and public key identifiers (whk_...) are deliberately not bearers.
+# Do not end URL-safe/base64 credentials with a word boundary: '-' and '='
+# are valid terminal characters, and a boundary permits partial redaction.
+_HOOKSTRIDE_CREDENTIAL = (
+    r"\b(?:whr(?:ks?|ctl|sam|r)_[a-f0-9]{8,32}_[A-Za-z0-9_-]+|"
+    r"(?:whdr|whpc|whmtls|whrr|whprobe|whtest)_[a-f0-9]{64,}|"
+    r"whpor_[A-Za-z0-9_-]{43,}|whsec_[A-Za-z0-9+/=]+)"
+)
+HOOKSTRIDE_CREDENTIAL_PATTERN = re.compile(_HOOKSTRIDE_CREDENTIAL, re.I)
 CREDENTIAL_PATTERN = re.compile(
     r"(?i)(bearer\s+)[^\s,;]+|"
-    r"\b(whr(?:ks?|ctl|r)_[a-f0-9]{8,32}_[A-Za-z0-9_-]+|"
-    r"whdr_[a-f0-9]{64}|whsec_[A-Za-z0-9+/=]+|"
-    r"sk_(?:live|test)_[A-Za-z0-9_-]+|"
-    r"gh[pousr]_[A-Za-z0-9_-]+|"
-    r"whpc_[a-f0-9]{64}|"
-    r"xox[baprs]-[A-Za-z0-9_-]+)\b|"
+    + _HOOKSTRIDE_CREDENTIAL
+    + r"|\b(?:sk_(?:live|test)_[A-Za-z0-9_-]+|"
+    r"gh[pousr]_[A-Za-z0-9_-]+|xox[baprs]-[A-Za-z0-9_-]+)\b|"
     r"(?i:\b(?:token|secret|password|api_key|authorization)\s*[:=]\s*)[^\s,;]+"
 )
 URL_PATTERN = re.compile(r"https?://[^\s<>'\"]+")
@@ -198,7 +206,7 @@ def safe_value(value: object, *, depth: int = 0):
         return "[TRUNCATED]"
     if isinstance(value, dict):
         return {
-            str(key)[:100]: (
+            bounded(HOOKSTRIDE_CREDENTIAL_PATTERN.sub(REDACTED, str(key)), 100): (
                 REDACTED
                 if sensitive_key(str(key))
                 else safe_value(item, depth=depth + 1)

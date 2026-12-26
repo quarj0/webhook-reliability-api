@@ -4,6 +4,7 @@ from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 
 from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
 
@@ -16,7 +17,7 @@ from .log_redaction import (
     safe_url,
     safe_value,
 )
-from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
+from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .payloads import validate_event_payload, validate_event_type
 from .security import validate_public_webhook_url
 from .usage import workspace_monthly_used
@@ -186,7 +187,32 @@ class EndpointSerializer(serializers.ModelSerializer):
             })
         return attrs
 
+    def _check_delegated_receiver_change(self, endpoint, value):
+        if endpoint is None or value == endpoint.url or not isinstance(
+            getattr(self.context.get("request"), "auth", None), APIKey
+        ):
+            return
+        from apps.destinations.models import EndpointMTLSCredential
+        from apps.ingress.models import EndpointDeliveryContract
+
+        # A project key can change destination URLs but does not possess the
+        # separately managed receiver authentication. Redirecting an existing
+        # receiver would disclose its bearer/API key or change its mTLS identity.
+        # Fail closed even on inconsistent or revoked credential state.
+        contracts = EndpointDeliveryContract.objects.filter(endpoint=endpoint)
+        if (
+            contracts.exclude(auth_mode=EndpointDeliveryContract.Authentication.SIGNED).exists()
+            or contracts.exclude(credential_ciphertext="").exists()
+            or EndpointMTLSCredential.objects.filter(endpoint=endpoint).exists()
+        ):
+            raise PermissionDenied(
+                "Manage credential-protected receiver URLs through the workspace dashboard."
+            )
+
     def validate_url(self, value: str) -> str:
+        # Deny before DNS/reachability probing whenever the existing state is
+        # already credential protected. Repeat under the endpoint lock at save.
+        self._check_delegated_receiver_change(self.instance, value)
         validate_public_webhook_url(value)
         return value
 
@@ -222,6 +248,7 @@ class EndpointSerializer(serializers.ModelSerializer):
         current = get_object_or_404(
             Endpoint.objects.select_for_update(), pk=instance.pk, project_id=instance.project_id
         )
+        self._check_delegated_receiver_change(current, validated_data.get("url", current.url))
         self._validate_auto_replay(current.project, validated_data)
         if current.auto_replay_enabled and validated_data.get("url", current.url) != current.url:
             current.rotate_auto_replay_epoch()
