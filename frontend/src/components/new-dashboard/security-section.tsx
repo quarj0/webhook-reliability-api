@@ -66,9 +66,8 @@ export function SecuritySection({
 
 // Preview project IDs cannot be used for production reads. Select from the
 // authenticated inventory and keep the scope visible inside the policy card.
-export function ProjectHardening({testing}: {testing: boolean}) {
+export function ProjectHardening({testing, selected, setSelected}: {testing: boolean; selected: string; setSelected: (id: string) => void}) {
   const inventory = useLiveInventory(!testing);
-  const [selected, setSelected] = useState("");
   const projects = inventory.projects;
   const project = projects.find(item => item.id === selected) ?? projects[0];
   const scope = inventory.status === "loading" ? <p role="status">Loading production projects…</p>

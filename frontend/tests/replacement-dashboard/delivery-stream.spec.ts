@@ -1,6 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 
+type StreamFixture = EventTarget & {
+  closed: boolean;
+  url: string;
+  onerror: ((event: Event) => void) | null;
+};
+type StreamWindow = Window & { __deliveryStreams: StreamFixture[] };
+
 const project='11111111-1111-4111-8111-111111111111';
 const account='22222222-2222-4222-8222-222222222222';
 const endpoint='33333333-3333-4333-8333-333333333333';
@@ -18,14 +25,14 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   // actual relay framing, auth, revocation and disconnect are tested separately
   // against the real Next route in tests/delivery-stream/check.mjs.
   await page.addInitScript(()=>{
-    const instances:any[]=[];
+    const instances:StreamFixture[]=[];
     class FixtureSource extends EventTarget{
-      closed=false;onerror:any=null;url:string;
+      closed=false;onerror:StreamFixture["onerror"]=null;url:string;
       constructor(url:string){super();this.url=url;instances.push(this);}
       close(){this.closed=true;}
     }
-    (window as any).EventSource=FixtureSource;
-    (window as any).__deliveryStreams=instances;
+    Object.defineProperty(window,"EventSource",{value:FixtureSource,configurable:true});
+    (window as unknown as StreamWindow).__deliveryStreams=instances;
   });
   let version=1,logs=0;
   const row=()=>({id:event,event_type:'invoice.paid.v'+version,endpoint,destination_name:'Fixture Receiver',origin:'api',status:'delivered',attempt_count:1,created_at:'2026-12-21T10:00:00Z'});
@@ -39,8 +46,8 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
     if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:100}},metrics:null}});
     return r.fulfill({json:{user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:account,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:project,account_id:account,account_name:'Fixture Workspace',name:'Fixture Project',slug:'fixture-project',environment:'production',role:'owner',is_active:true}]}});
   });
-  const streams=()=>page.evaluate(()=>(window as any).__deliveryStreams.map((s:any)=>({closed:s.closed,url:s.url})));
-  const emit=(index:number,name:string)=>page.evaluate(({index,name})=>{(window as any).__deliveryStreams[index].dispatchEvent(new MessageEvent(name,{data:'{}'}));},{index,name});
+  const streams=()=>page.evaluate(()=>(window as unknown as StreamWindow).__deliveryStreams.map(s=>({closed:s.closed,url:s.url})));
+  const emit=(index:number,name:string)=>page.evaluate(({index,name})=>{(window as unknown as StreamWindow).__deliveryStreams[index].dispatchEvent(new MessageEvent(name,{data:'{}'}));},{index,name});
   await page.goto('/dashboard?mode=production&section=overview');
   await expect.poll(async()=>(await streams()).length).toBe(1);
   expect((await streams())[0].url).toContain(project);
@@ -68,7 +75,7 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   // Seven such recovered connections must not exhaust consecutive retries.
   let activeIndex=1;
   for(let drop=0;drop<7;drop++){
-    await page.evaluate(index=>{(window as any).__deliveryStreams[index].onerror?.(new Event('error'));},activeIndex);
+    await page.evaluate(index=>{(window as unknown as StreamWindow).__deliveryStreams[index].onerror?.(new Event('error'));},activeIndex);
     await expect.poll(async()=>(await streams())[activeIndex].closed).toBe(true);
     activeIndex++;
     await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
@@ -106,10 +113,10 @@ test('a direct retained query denial clears an open drawer while the stream is p
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   await page.addInitScript(()=>{
     class FixtureSource extends EventTarget{
-      closed=false;onerror:any=null;
+      closed=false;onerror:StreamFixture["onerror"]=null;
       close(){this.closed=true;}
     }
-    (window as any).EventSource=FixtureSource;
+    Object.defineProperty(window,"EventSource",{value:FixtureSource,configurable:true});
   });
   const row={id:event,event_type:'invoice.paid',endpoint,destination_name:'Fixture Receiver',origin:'api',status:'delivered',attempt_count:1,created_at:'2026-12-21T10:00:00Z'};
   await page.route('**/api/dashboard/account?*',r=>r.fulfill({status:503,json:{detail:'Unavailable'}}));

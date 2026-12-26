@@ -71,7 +71,22 @@ export default function App({
   );
 }
 
+// Keep authenticated delivery reads and one-time secrets out of preview storage.
+export function ProductionDelivery({activeNav, setActiveNav, setActiveEnvironment, productionProject, setProductionProject}) {
+  const billing = usePreviewBillingState("Production", INITIAL_BILLING_RECORDS, false);
+  return (
+    <LiveStateContext.Provider value={true}>
+      <EnvironmentDashboard activeEnvironment="Production" live authenticated managedTesting={false}
+        activeNav={activeNav} setActiveNav={setActiveNav} setActiveEnvironment={setActiveEnvironment}
+        productionProject={productionProject} setProductionProject={setProductionProject}
+        previewBilling={billing} />
+    </LiveStateContext.Provider>
+  );
+}
+
 function EnvironmentDashboard({
+  productionProject,
+  setProductionProject,
   previewBilling,
   billingReturn,
   clearBillingReturn,
@@ -279,7 +294,7 @@ function EnvironmentDashboard({
     setSupportReply,
     toast,
     setToast,
-  } = useDashboardState({ activeEnvironment, authenticated, live, activeNav, previewBilling });
+  } = useDashboardState({ activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject });
   const testing = useManagedTesting(managedTesting, liveInventory.memberships);
   const sourceCatalog = useSourceCatalog(!managedTesting && (activeNav === "sources" || (isSandboxEnv && activeNav === "test-studio")));
   const previewProviders = useMemo(() => buildPreviewProviders(sourceCatalog.groups), [sourceCatalog.groups]);

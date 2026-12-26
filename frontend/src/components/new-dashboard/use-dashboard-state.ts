@@ -13,7 +13,7 @@ import { usePersistentState, useScopedList, useScopedValue } from './use-preview
 import { useLiveAccount, sessionDisplay } from './use-live-account';
 import { accountProfileDisplay, publicAccountId } from '@/lib/account-profile';
 
-export function useDashboardState({ activeEnvironment, authenticated, live, activeNav, previewBilling }) {
+export function useDashboardState({ activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject }) {
   const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
   const liveInventory = useLiveInventory(authenticated, authenticated && activeEnvironment === "Testing");
   const accountRead = useLiveAccount(authenticated && activeNav === 'account');
@@ -58,20 +58,19 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [unverifiedActor, setUnverifiedActor] = useState("");
   // A later inventory receipt can reveal a changed account. Never keep profile
   // or active-session data from the previous actor visible while it refreshes.
+  if (unverifiedActor && (!authenticated || activeNav !== "account" ||
+      (inventoryActor && inventoryActor === detailActor))) {
+    setUnverifiedActor("");
+  } else if (mismatchedAccount && unverifiedActor !== mismatchKey) {
+    setUnverifiedActor(mismatchKey);
+  }
+  const refreshInventory = liveInventory.refresh;
+  const refreshAccount = accountRead.refresh;
   useEffect(() => {
-    if (!authenticated || activeNav !== "account") {
-      if (unverifiedActor) setUnverifiedActor("");
-      return;
-    }
-    if (mismatchedAccount && unverifiedActor !== mismatchKey) {
-      setUnverifiedActor(mismatchKey);
-      liveInventory.refresh();
-      accountRead.refresh();
-    } else if (inventoryActor && inventoryActor === detailActor && unverifiedActor) {
-      setUnverifiedActor("");
-    }
-  }, [authenticated, activeNav, mismatchedAccount, mismatchKey, inventoryActor, detailActor,
-    unverifiedActor, accountRead.refresh, liveInventory.refresh]);
+    if (!unverifiedActor) return;
+    refreshInventory();
+    refreshAccount();
+  }, [unverifiedActor, refreshInventory, refreshAccount]);
   const identityConflict = activeNav === "account" && (mismatchedAccount || Boolean(unverifiedActor));
   const accountAwaitingInventory = authenticated && activeNav === "account" && !inventoryVerified;
   const liveAccount = identityConflict || accountAwaitingInventory ? { ...accountRead, user: null, sessions: null,
@@ -142,11 +141,13 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     "account-usage",
     projects.reduce((sum, p) => sum + (p.eventsThisPeriod || 0), 0),
   );
-  const [storedProjectId, setActiveProjectId] = usePersistentState(
+  const [localProjectId, setLocalProjectId] = usePersistentState(
     activeEnvironment,
     "selected-project",
     previewSandbox ? INITIAL_PROJECTS[0].id : "",
   );
+  const storedProjectId = live ? productionProject ?? localProjectId : localProjectId;
+  const setActiveProjectId = live ? setProductionProject ?? setLocalProjectId : setLocalProjectId;
   const activeProjectId = projects.some((p) => p.id === storedProjectId)
     ? storedProjectId
     : projects[0]?.id || "";
@@ -354,6 +355,8 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   searchParams.set("page",String(logPage));
   const searchURL="/api/dashboard/live?"+searchParams.toString();
   const [retainedSearch,setRetainedSearch]=useState(null);
+  const discardHistory = liveResources.discardHistory;
+  if (liveResources.historyDenied && retainedSearch) setRetainedSearch(null);
   const matchedHistory=!liveResources.historyDenied&&retainedSearch?.key===historyKey?retainedSearch:null;
   const lastScheduledSearch=useRef(null);
   // A paused stream cancels background debounce/fetch. Explicit filters are
@@ -363,7 +366,6 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   useEffect(()=>{
     if(!useServerHistory || unsupportedSearch || liveResources.historyDenied){
       lastScheduledSearch.current=null;
-      if(liveResources.historyDenied)setRetainedSearch(null);
       return;
     }
     const prior=lastScheduledSearch.current;
@@ -381,7 +383,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
         if([401,403,404,410].includes(error?.status)){
           // A directly denied retained query revokes the same scoped history
           // view even when SSE is paused. Clear the base list and open drawer.
-          liveResources.discardHistory();
+          discardHistory();
           setRetainedSearch(null);
           if(error.status===401)window.location.replace("/login");
           return;
@@ -390,7 +392,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
       });
     },250);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveStreamActive,streamHistoryRevision,liveResources.historyDenied,liveResources.discardHistory,matchedHistory]);
+  },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveStreamActive,streamHistoryRevision,liveResources.historyDenied,discardHistory,matchedHistory]);
   const liveSearchState=live&&activeNav==="logs"?{
     page:logPage, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
     hasNext:useServerHistory?matchedHistory?.hasNext===true:(liveResources.eventCount??0)>liveResources.events.length,
@@ -412,14 +414,12 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const [storedEventDetail, setLiveEventDetail] = useState(null);
   const liveEventDetail=live&&detailScope&&storedEventDetail?.scope===detailScope&&
     storedEventDetail?.id===selectedEventId?storedEventDetail:null;
-  useEffect(()=>{
-    setSelectedDelivery(prior=>prior?.scope===detailScope?prior:null);
-  },[detailScope]);
+  // Drop the previous selection before rendering a different project or
+  // reopening a drawer. A late receipt cannot revive a revoked detail.
+  if (selectedDelivery && selectedDelivery.scope !== detailScope) setSelectedDelivery(null);
+  if (storedEventDetail && !liveEventDetail) setLiveEventDetail(null);
   useEffect(() => {
-    if (!live || !detailScope || !activeProjectId || !selectedEventId) {
-      setLiveEventDetail(null);
-      return;
-    }
+    if (!live || !detailScope || !activeProjectId || !selectedEventId) return;
     const controller = new AbortController();
     liveRequest(
       "/api/dashboard/live?" +
@@ -579,7 +579,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   }, [live, activeNav]);
   // The selected project is external to these local draft controls; reset them when it changes.
   useEffect(() => {
-    setSelectedEventId(null);
+    setSelectedDelivery(null);
     setRevealedSecrets({});
     setLiveSecrets({});
     setLiveEventDetail(null);

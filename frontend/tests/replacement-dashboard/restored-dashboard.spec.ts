@@ -484,6 +484,7 @@ test('workspace stays separate while the signed-in profile and email follow the 
 test('quota usage is shared across projects but not environments', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');
+  await page.route('**/api/dashboard/live', route => route.fulfill({json:{user:accountFixture().user,projects:[],memberships:[]}}));
   const usage=page.getByTestId('account-usage');
   await expect(usage).toBeVisible();
   const stream=page.getByRole('heading',{name:'Live Event Stream',exact:true}).locator('..').locator('..');
@@ -492,7 +493,7 @@ test('quota usage is shared across projects but not environments', async ({page}
   await page.locator('aside select').first().selectOption('proj_billing_sync');
   await expect(usage).toHaveText(before);
   await page.getByRole('button',{name:'Production',exact:true}).click();
-  await expect(usage).toHaveText('0 used');
+  await expect(page.getByText('Usage allowance unavailable.',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(usage).toHaveText(before);
 });

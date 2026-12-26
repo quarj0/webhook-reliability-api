@@ -2,13 +2,11 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests/replacement-dashboard',
-  // The dashboard UI is deliberately restored to its disconnected pre-integration
-  // version. Its original interaction suite now runs through the actual guarded
-  // application route. Keep archived integrated UI specs in the repo for future
-  // use, but they are no longer acceptance of the restored UI. The workflow's
-  // independent BFF/auth/transport contract checks remain unchanged.
   testMatch: [
     "restored-dashboard.spec.ts",
+    "production-delivery.spec.ts",
+    "delivery-stream.spec.ts",
+    "dashboard-preflight-latency.spec.ts",
     "account-deletion-retirement.spec.ts",
     "account-profile.spec.ts",
     "authenticator-capabilities.spec.ts",

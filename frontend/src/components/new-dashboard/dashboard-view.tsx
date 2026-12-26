@@ -3,8 +3,8 @@
 "use client";
 
 import { useRef } from "react";
-import { CheckCircle2, FolderKanban, LogOut, Menu, Plus, Search, Send, X } from "lucide-react";
-import { LogoutButton } from "../logout-button";
+import { CheckCircle2, FolderKanban, LogOut, Plus, X } from "lucide-react";
+import { DashboardHeader } from "../dashboard-preintegration/dashboard-header";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
 import dynamic from "next/dynamic";
 import { pageTitles } from "./dashboard-navigation";
@@ -101,9 +101,6 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     accountUsage,
     currentPlan,
     effectiveQuotaLimit,
-    flexCreditAmount,
-    validFlexAmount,
-    flexComputedPrice,
     triggerToast,
     copyToClipboard,
     handleProbeEndpointReadiness,
@@ -392,7 +389,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         }
         live={live || Boolean(testing)}
         allowance={testing ? null : allowance}
-        allowancePhase={testing ? "unavailable" : liveResources.usagePhase}
+        allowancePhase={testing || !activeProjectId ? "unavailable" : liveResources.usagePhase}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
@@ -405,78 +402,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
       {/* ===================================================================== */}
       <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-y-auto overscroll-contain">
         {/* Top Bar */}
-        <header className="hs-dashboard-toolbar border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-20 shrink-0">
-          <div className="hs-toolbar-context">
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen(true)}
-              className="hs-toolbar-control hs-toolbar-menu lg:hidden rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-200 cursor-pointer"
-              aria-label="Open navigation menu"
-            >
-              <Menu className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <div className="hs-toolbar-heading">
-              <h1 className="text-sm sm:text-base font-semibold tracking-tight text-zinc-100 truncate" title={pageTitles[activeNav]}>
-                {pageTitles[activeNav]}
-              </h1>
-              <span
-                className={`hs-toolbar-project font-mono ${activeProject ? "text-zinc-400" : "text-amber-300"}`}
-                title={testing ? testing.project?.name ?? "No active project" : activeProject?.slug ?? "No active project"}
-              >
-                {testing ? testing.project?.name ?? "No active project" : activeProject?.slug ?? "No active project"}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen(true)}
-              aria-label={`Open navigation menu for ${activeEnvironment}`}
-              className={`hs-toolbar-control hs-toolbar-mode lg:hidden rounded-md text-[11px] font-mono border cursor-pointer ${
-                activeEnvironment === "Production"
-                  ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
-                  : "bg-amber-500/12 text-amber-300 border-amber-500/25"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`w-1.5 h-1.5 rounded-full ${
-                  activeEnvironment === "Production" ? "bg-emerald-400" : "bg-amber-400"
-                }`}
-              />
-              {activeEnvironment === "Production" ? "Prod" : "Test"}
-            </button>
-          </div>
-
-          <div className="hs-toolbar-actions">
-            <button
-              type="button"
-              onClick={() => setActiveNav("logs")}
-              aria-label="Search event logs"
-              title="Search event logs"
-              className="hs-toolbar-control rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 transition-colors cursor-pointer"
-            >
-              <Search className="w-4 h-4 text-zinc-400" aria-hidden="true" />
-              <span className="hs-toolbar-wide-label">Search event logs…</span>
-              <kbd aria-hidden="true" className="hs-toolbar-wide-label text-[10px] font-mono px-1.5 bg-zinc-900 border border-zinc-700 rounded text-zinc-400">/</kbd>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveNav("test-studio")}
-              aria-label="Send Test Event"
-              title="Send Test Event"
-              className="hs-toolbar-control rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 transition-colors cursor-pointer"
-            >
-              <Send className="w-4 h-4" aria-hidden="true" />
-              <span className="hs-toolbar-send-label">Send Test Event</span>
-            </button>
-
-            <LogoutButton
-              authenticated={authenticated}
-              iconOnly
-              className="hs-toolbar-control rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-300 cursor-pointer disabled:opacity-60"
-            />
-          </div>
-        </header>
+        <DashboardHeader title={pageTitles[activeNav]} activeEnvironment={activeEnvironment}
+          activeProject={testing ? testing.project : activeProject} setMobileNavOpen={setMobileNavOpen}
+          setActiveNav={setActiveNav} email={userAccount.email} />
 
         {/* Toast Notification */}
         {toast && (

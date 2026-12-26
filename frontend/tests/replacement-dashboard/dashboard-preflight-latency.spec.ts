@@ -56,15 +56,15 @@ for(const width of [1366,390])test("cold navigation loads and warm same-scope re
     const url=new URL(req.url());
     if(url.pathname===endpoint&&url.searchParams.get("section")==="destinations")destinationRequests.push(url.href);
   });
-  await page.goto("/dashboard?mode=production&section=account");
+  await page.goto("/dashboard?mode=production&section=destinations");
   const reveal=async()=>{if(width===390)await page.getByRole("button",{name:"Open navigation menu",exact:true}).click();};
   await reveal();
   await expect(page.locator("aside select").first()).toHaveValue(project);
   const nav=page.locator("aside nav");
-  await nav.getByRole("button",{name:/^Destinations/}).click();
   await expect(page.getByText("No outbound destinations yet",{exact:true}).first()).toBeVisible();
   expect(destinationRequests).toHaveLength(1);
-  await reveal();await nav.getByRole("button",{name:/^Account Settings/}).click();
+  await nav.getByRole("button",{name:/^Overview/}).click();
+  await expect(page.getByRole("heading",{name:"Delivery Overview & Telemetry"})).toBeVisible();
   await reveal();await nav.getByRole("button",{name:/^Destinations/}).click();
   await expect(page.getByText("No outbound destinations yet",{exact:true}).first()).toBeVisible();
   expect(destinationRequests).toHaveLength(1);
