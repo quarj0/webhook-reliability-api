@@ -1,0 +1,22 @@
+name: Release 2 disposable legacy overlay OCI rehearsal
+
+on:
+  push:
+    branches: [review/release2-legacy-bridge-oci]
+
+permissions:
+  contents: read
+
+jobs:
+  scratch-overlay:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/release2-legacy-bridge-oci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build and verify the two-file scratch fixture without pulling or publishing
+        run: python3 -B scripts/ci/legacy_bridge/rehearse_overlay.py
+
