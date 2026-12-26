@@ -128,7 +128,7 @@ test("Production Overview opens live Studio and Sources never display preview cr
   await expect(page).toHaveURL(/section=test-studio/);
   await expect(page.getByRole("heading", {name:"Delivery Parameters", exact:true})).toBeVisible();
   await page.goto("/dashboard?mode=production&section=sources");
-  await expect(page.getByRole("heading", {name:/Inbound Webhook Sources/})).toBeVisible();
+  await expect(page.getByRole("heading", {name:"Inbound Webhook Sources",level:1,exact:true})).toBeVisible();
   await expect(page.getByRole("button", {name:/Sample Sources/})).toHaveCount(0);
 });
 
