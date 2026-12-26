@@ -9,7 +9,13 @@ export type HandoffContext = {
 };
 
 const human = /^(?:(?:please[, ]+)?(?:(?:can|could|may|would) (?:i|we|you) (?:please )?|(?:i (?:want|need|would like) to |please (?:let me |help me )?))?(?:(?:speak|talk|chat|connect)(?: me)? (?:with|to) (?:a |an )?(?:real )?(?:human|person|engineer|support agent)|(?:open|create|file|submit) (?:a |the )?(?:support ticket|support request)(?: now)?)|(?:please )?(?:i )?(?:need|want|request) human support)(?: about (?:billing|pricing|payment|my account|account access|delivery|webhooks?|an issue|this issue))?(?:,? please)?[?!.]*$/i;
-const declined = /\b(?:don't|don’t|do not|without|not looking to|no need to|only asking|just asking)\b/i;
+const declined = /\b(?:don['’]t|do not|doesn['’]t|does not|didn['’]t|without|not looking to|not want|no need to|only asking|just asking|no ticket)\b/i;
+const handoffLanguage = /\b(?:human(?: support| agent)?|support agent|real person|someone to ask|talk to a person|talk to someone|speak to a person|ticket|support request)\b/i;
+const describesHandoff = /\b(?:how (?:do|can|should) (?:i|we)|what does|what is the meaning|what happens if|what if|example|quote|explain|how to)\b/i;
+
+export function declinesOrDescribesHandoff(message: string): boolean {
+  return handoffLanguage.test(message) && (declined.test(message) || describesHandoff.test(message) || /[‘“\"][^’”\"]+[’”\"]/.test(message));
+}
 const detailLine = /^(?:project(?: name)?|event(?: id)?|destination(?: uuid| id)?|utc window|http(?: status)?|status code|authorization|otp|password|signing secret|api key|payload)\s*:/i;
 const account = /\b(?:mfa|2fa|totp|authenticator|recovery codes?|account access|sign[- ]?in|log[- ]?in)\b/i;
 const recovery = /\b(?:lost|locked out|recover(?:y)?|can't|cannot|can’t|unable|no longer (?:have|can)|new (?:phone|device))\b/i;
@@ -18,7 +24,7 @@ const unresolved = /\b(?:still|keeps?|ongoing|unresolved|persistent|repeated(?:l
 const problem = /\b(?:fail(?:s|ed|ing|ures?)?|errors?|outage|down|tim(?:e|ed) out|timeouts?|not (?:working|delivered|receiving)|stuck|missing|[45][0-9]{2})\b/i;
 
 export function explicitHumanRequest(message: string): boolean {
-  if (declined.test(message)) return false;
+  if (declinesOrDescribesHandoff(message)) return false;
   const lines = message.trim().split(/\r?\n/);
   if (lines.slice(1).some(line => line.trim() && !detailLine.test(line.trim()))) return false;
   // An exact request may carry a known metadata field. Never interpret
@@ -27,22 +33,27 @@ export function explicitHumanRequest(message: string): boolean {
   const metadata = firstLine.search(/[.?!]\s+(?=(?:authorization|otp|password|signing secret|api key|payload)\s*:)/i);
   const request = metadata < 0 ? firstLine : firstLine.slice(0, metadata);
   return /^(?:human|human support|support agent|real person)[?!.]*$/i.test(request) ||
-    /^(?:i )?(?:need|want|would like) (?:someone|a person) (?:to ask|to speak to|to talk to|to ask about this)(?:,? please)?[?!.]*$/i.test(request) ||
+    /^(?:i )?(?:need|want|would like) (?:someone|a person) (?:to ask|to speak to|to talk to)(?: about (?:this|billing|pricing|payment|my account|account access|delivery|webhooks?|an issue|this issue))?(?:,? please)?[?!.]*$/i.test(request) ||
     human.test(request);
 }
 
 // A generic follow-up never authorizes a new ticket by itself. The widget
-// calls this only while a concrete same-scope offer (or pending request) exists.
+// calls this only while a concrete same-scope offer exists.
 export function confirmsHumanHandoff(message: string): boolean {
   return /^(?:please )?(?:submit|send|file|open|create) (?:the |this )?(?:support )?(?:request|ticket)(?: now| please)?[?!.]*$/i.test(message.trim());
 }
 
 export function handoffTopic(message: string, needsHuman = false): HandoffTopic | null {
-  if (/\b(?:don't|don’t|do not|no need to)\b[\s\S]{0,35}\b(?:human|ticket|person|support request)\b/i.test(message)) return null;
+  if (declinesOrDescribesHandoff(message)) return null;
   if (account.test(message) && recovery.test(message)) return "account";
   if (delivery.test(message) && problem.test(message) && (unresolved.test(message) || needsHuman)) return "integration";
   if (needsHuman && /\b(?:refund|chargeback|payment dispute|disputed charge)\b/i.test(message)) return "billing";
-  if (explicitHumanRequest(message)) return /\b(?:billing|pricing|payment)\b/i.test(message) ? "billing" : "other";
+  if (explicitHumanRequest(message)) {
+    if (/\b(?:billing|pricing|payment)\b/i.test(message)) return "billing";
+    if (/\b(?:my account|account access)\b/i.test(message)) return "account";
+    if (/\b(?:delivery|webhooks?)\b/i.test(message)) return "integration";
+    return "other";
+  }
   return null;
 }
 

@@ -21,7 +21,7 @@ import { SupportProjectPicker } from "@/components/support-project-picker";
 import { HumanSupportThread } from "@/components/human-support-thread";
 import { isPublicAccountId } from "@/lib/account-profile";
 import { accountSupportHeader, accountSupportValue, clearAccountHandoff, readAccountHandoff, rememberAccountHandoff } from "@/lib/dashboard-support-scope";
-import { HUMAN_HANDOFF_MESSAGE, confirmsHumanHandoff, explicitHumanRequest, extractHandoffContext, formatHandoffContext, handoffHref, handoffTicketId, handoffTopic, parseQueuedHandoff, stageSupportHandoff, readPublicHandoff, rememberPublicHandoff, clearPublicHandoff, type HandoffContext, type HandoffTopic, type QueuedHandoff } from "@/lib/support-handoff";
+import { HUMAN_HANDOFF_MESSAGE, confirmsHumanHandoff, declinesOrDescribesHandoff, explicitHumanRequest, extractHandoffContext, formatHandoffContext, handoffHref, handoffTicketId, handoffTopic, parseQueuedHandoff, stageSupportHandoff, readPublicHandoff, rememberPublicHandoff, clearPublicHandoff, type HandoffContext, type HandoffTopic, type QueuedHandoff } from "@/lib/support-handoff";
 
 type Handoff = { scope: string; topic: HandoffTopic; context: HandoffContext };
 type AutoHandoff = ({ scope: string; requestId: string; stage: "queuing" | "verify" | "retry" | "unavailable" } |
@@ -184,6 +184,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
   }, [showTicket]);
   const [ticketError, setTicketError] = useState("");
   const [handoff, setHandoff] = useState<Handoff | null>(null);
+  const [conversationLimit, setConversationLimit] = useState(false);
   const contextualHandoff = handoff?.scope === scope ? handoff : null;
   const [autoHandoff, setAutoHandoff] = useState<AutoHandoff | null>(null);
   const activeAutoHandoff = autoHandoff?.scope === scope ? autoHandoff : null;
@@ -330,6 +331,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
     historyListVersion.current++;
     setShowHistory(false);
     setHandoff(null);
+    setConversationLimit(false);
     setTicketDraft("");
     setTicketContext(null);
     setShowTicket(false);
@@ -446,6 +448,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
     setConversation("");
     setMessages([]);
     setHandoff(null);
+    setConversationLimit(false);
     // A failed response may still represent a committed ticket. Preserve the
     // same retry identity until a canonical receipt is known.
     if (activeAutoHandoff?.stage !== "retry" && !handoffFlight.current) {
@@ -586,6 +589,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
   }
 
   async function selectHistory(item: HistoryItem) {
+    setConversationLimit(false);
     if (busy || ticketBusy || historyDeleting) return;
     const requestVersion = ++historyRequestVersion.current;
     historyListVersion.current++;
@@ -765,10 +769,18 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
     const initialTopic = handoffTopic(message);
     const offerHandoff = (topic: HandoffTopic) =>
       setHandoff({ scope: requestScope, topic, context: extractHandoffContext(message, topic) });
-    const pendingAction = activeAutoHandoff?.stage === "verify" || activeAutoHandoff?.stage === "retry";
-    const confirmedOffer = confirmsHumanHandoff(message) && Boolean(contextualHandoff || pendingAction);
+    // Only a visible current offer authorizes a generic confirmation. A stale
+    // verification or uncertain receipt can be resumed only by an explicit request
+    // or the dedicated Retry button, never by unrelated follow-up prose.
+    const declinedHandoff = declinesOrDescribesHandoff(message);
+    const confirmedOffer = !declinedHandoff && confirmsHumanHandoff(message) && Boolean(contextualHandoff);
     const explicitRequest = explicitHumanRequest(message);
     setHandoff(null);
+    if (declinedHandoff && activeAutoHandoff?.stage === "verify") {
+      // Preserve any durable uncertain receipt for deliberate recovery, but do
+      // not keep asking a user to verify after they decline human support.
+      setAutoHandoff(null);
+    }
     if (explicitRequest || confirmedOffer) {
       setQuestion("");
       if (!activeAutoHandoff || activeAutoHandoff.stage === "verify" || activeAutoHandoff.stage === "retry" ||
@@ -830,6 +842,9 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
           }
           return;
         }
+        if (response.status === 429 && problem.detail === "Start a new support conversation.") {
+          setConversationLimit(true);
+        }
         throw new Error(problem.detail || "We couldn’t answer your question. Please try again or contact our support team.");
       }
       const reader = response.body.getReader();
@@ -884,7 +899,7 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
             if (action === "ticket") {
               // The server emits this action only for a reviewed escalation.
               // Generic asks (e.g. payment disputes) also need a visible offer.
-              offerHandoff(handoffTopic(message, true) ?? "other");
+              if (!declinedHandoff) offerHandoff(handoffTopic(message, true) ?? "other");
               continue;
             }
             setMessages((previous) =>
@@ -1149,9 +1164,11 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
               {historyError && <p role="alert">{historyError}</p>}
               {!historyLoading &&
                 !historyError &&
-                historyItems.length === 0 && (
+                historyItems.length === 0 && (<>
                   <p>{accountOnly ? "No previous conversations for this account." : "No previous conversations for this project."}</p>
-                )}
+                  <button type="button" className="hs-support-back" onClick={startNewChat}
+                    disabled={busy || ticketBusy || historyDeleting || activeAutoHandoff?.stage === "retry" || activeAutoHandoff?.stage === "queuing"}>Start a new conversation</button>
+                </>)}
               {historyItems.length > 0 && (
                 <button
                   type="button"
@@ -1405,6 +1422,15 @@ function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string
                       )}
                   </div>
                 ))}
+                {conversationLimit && (
+                  <div className="hs-support-safety hs-support-contextual-handoff" aria-label="Conversation limit">
+                    <p>This conversation has reached its message limit. Start a new conversation to keep asking questions.</p>
+                    <button type="button" onClick={startNewChat}
+                      disabled={busy || ticketBusy || historyDeleting || activeAutoHandoff?.stage === "retry" || activeAutoHandoff?.stage === "queuing"}>
+                      Start a new conversation
+                    </button>
+                  </div>
+                )}
                 {activeAutoHandoff && (
                   <div className="hs-support-safety hs-support-contextual-handoff" aria-label="Human support status">
                     {activeAutoHandoff.stage === "queuing" && <p role="status">Requesting human support…</p>}
