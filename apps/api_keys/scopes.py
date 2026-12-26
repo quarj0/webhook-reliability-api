@@ -59,6 +59,7 @@ DJANGO_ROUTE_SCOPES = {
     "project-key-bindings": {"GET": "routes:read", "POST": "routes:write"},
     "project-key-binding": {"DELETE": "routes:write"},
     "project-key-alerts": {"GET": "alerts:read", "PUT": "alerts:write"},
+    "project-key-detail": {"GET": "usage:read"},
     "project-key-usage": {"GET": "usage:read"},
     "project-key-source-metrics": {"GET": "metrics:read"},
 

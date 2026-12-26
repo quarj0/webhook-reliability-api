@@ -8,6 +8,10 @@ urlpatterns = [
     path("capability/", views.ProjectKeyResourceCapabilityView.as_view(),
          name="project-key-resource-capability"),
     path(
+        "<uuid:project_id>/", views.ProjectKeyDetailView.as_view(),
+        name="project-key-detail",
+    ),
+    path(
         "<uuid:project_id>/destinations/",
         views.ProjectKeyDestinationsView.as_view(),
         name="project-key-destinations",

@@ -636,3 +636,50 @@ def test_global_testing_resource_capacity_follows_plan(workspace, settings):  # 
         == 409
     )
     assert IncomingSource.objects.filter(project=prod).count() == 0
+
+def test_testing_resource_capacity_uses_exact_plan_and_scope(workspace, settings):  # noqa: F811
+    from apps.billing.plan_policy import plan_resource_limits
+    from apps.billing.workspace_entitlements import effective_resource_plan
+    from apps.ingress.testing_workspace_resources import CAPACITY, LIMITS
+
+    owner, project_id, root = setup_workspace(workspace, settings)
+    source = create(owner, root, "sources", {"name": "Source", "provider": "custom"})["resource"]
+    destination = create(owner, root, "destinations", {
+        "name": "Receiver", "url": "https://receiver.invalid", "is_active": False,
+    })
+    create(owner, root, "routes", {
+        "source_id": source["id"], "destination_id": destination["resource"]["id"],
+    })
+    key = create(owner, root, "keys", {"name": "Key", "scopes": ["events:read"], "expires_days": 1})
+    foreign_account = Account.objects.create(name="Capacity peer", slug="capacity-peer")
+    foreign, _, foreign_root = setup_workspace(foreign_account, settings)
+    create(foreign, foreign_root, "sources", {"name": "Foreign source", "provider": "stripe"})
+    assert foreign.get(root + "resources/").status_code == 404
+    viewer, _, _ = client(workspace, AccountMembership.Role.VIEWER)
+    response = viewer.get(root + "resources/")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["project_id"] == project_id and data["can_manage"] is False
+    plan = effective_resource_plan(workspace.pk)
+    expected = {"sources": (1, 1), "destinations": (1, 0), "routes": (1, 1), "keys": (1, 1)}
+    assert data["resource_capacity"] == {
+        "plan": plan,
+        "resources": {
+            kind: {
+                "total": total, "active": active,
+                "active_limit": plan_resource_limits(*CAPACITY[kind])[plan],
+                "inventory_limit": LIMITS[kind],
+            }
+            for kind, (total, active) in expected.items()
+        },
+    }
+    assert destination["secret"] not in response.content.decode()
+    assert key["secret"] not in response.content.decode()
+    assert "Foreign source" not in response.content.decode()
+    key_id = key["resource"]["id"]
+    revoked = owner.delete(
+        root + f"resources/keys/{key_id}/", {"confirm_id": key_id}, format="json",
+    )
+    assert revoked.status_code == 200
+    counts = owner.get(root + "resources/").json()["resource_capacity"]["resources"]
+    assert counts["keys"]["active"] == 0

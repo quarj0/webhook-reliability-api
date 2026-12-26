@@ -74,7 +74,10 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
     keyword = "Bearer"
 
     def authenticate(self, request):
-        header = get_authorization_header(request).decode("utf-8").strip()
+        try:
+            header = get_authorization_header(request).decode("utf-8").strip()
+        except UnicodeDecodeError as exc:
+            raise AuthenticationFailed("Invalid Authorization header.") from exc
         if not header:
             return None
 

@@ -34,7 +34,7 @@ func TestManagedInboundStagingBenchmark(t *testing.T) {
 	tenant := seedTenant(t, ctx, pool, sampleCount)
 	managed := seedManagedLoadSources(t, ctx, pool, tenant)
 	providers := []string{"custom", "shopify"}
-	server := httptest.NewServer(api{managedSources: managed, publicManagedIngress: true, inbound: newGroupedIntake(postgresStore{pool})}.routes())
+	server := httptest.NewServer(api{managedSources: managed, publicManagedIngress: true, publicV2API: true, inbound: newGroupedIntake(postgresStore{pool})}.routes())
 	t.Cleanup(server.Close)
 	client := server.Client()
 	client.Timeout = 5 * time.Second
@@ -76,7 +76,7 @@ func TestManagedInboundStagingBenchmark(t *testing.T) {
 				if ctx.Err() != nil {
 					return
 				}
-				req, err := signedLoadRequest(ctx, server.URL, tenant.endpoints[source], providers[source], i)
+				req, err := signedLoadRequestAt(ctx, server.URL, "/ingest/v2/", tenant.endpoints[source], providers[source], i)
 				if err != nil {
 					fail(err)
 					return
@@ -168,8 +168,12 @@ func seedManagedLoadSources(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 }
 
 func signedLoadRequest(ctx context.Context, base, source, provider string, i int) (*http.Request, error) {
+	return signedLoadRequestAt(ctx, base, "/go/ingest/v1/", source, provider, i)
+}
+
+func signedLoadRequestAt(ctx context.Context, base, prefix, source, provider string, i int) (*http.Request, error) {
 	body := fmt.Appendf(nil, `{"id":%q,"type":"benchmark.custom","sequence":%d}`, strconv.Itoa(i), i)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/go/ingest/v1/"+source+"/", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+prefix+source+"/", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

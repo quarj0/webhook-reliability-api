@@ -214,6 +214,22 @@ class ProjectKeyAlertsView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
         return Response({"enabled": enabled})
 
 
+class ProjectKeyDetailView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
+    """Project metadata only; no user, account, membership or billing records."""
+
+    @extend_schema(responses={200: dict}, operation_id="project_key_detail")
+    def get(self, request, project_id):
+        project = resource_project(request, project_id)
+        return Response({
+            "id": str(project.pk),
+            "name": project.name,
+            "slug": project.slug,
+            "environment": project.environment,
+            "is_active": project.is_active,
+            "created_at": project.created_at,
+        })
+
+
 class ProjectKeyUsageView(ProjectResourceMixin, ControlPlaneAuthenticatedView):
     @extend_schema(responses=UsageMonthlySerializer)
     def get(self, request, project_id):

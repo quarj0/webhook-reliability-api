@@ -67,6 +67,35 @@ class ProjectKeyManagementRoutesTests(TestCase):
                 foreign = f"/control/v2/project-api/{self.other.pk}/{resource}/"
                 self.assertEqual(self.client.get(foreign).status_code, 403)
 
+    def test_usage_scope_reads_only_its_exact_project_metadata(self):
+        sibling = Project.objects.create(
+            account=self.account, name="Same workspace", slug="sibling",
+            django_admission_epoch=uuid4(),
+        )
+        self.key("events:read")
+        self.assertEqual(self.client.get(self.root).status_code, 403)
+        self.key("usage:read")
+        response = self.client.get(self.root)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        self.assertEqual(set(response.data), {
+            "id", "name", "slug", "environment", "is_active", "created_at",
+        })
+        self.assertEqual(response.data["id"], str(self.project.pk))
+        self.assertEqual(response.data["name"], self.project.name)
+        self.assertEqual(response.data["environment"], "production")
+        for foreign in (self.other, sibling):
+            self.assertEqual(self.client.get(
+                f"/control/v2/project-api/{foreign.pk}/",
+            ).status_code, 403)
+        self.assertEqual(
+            self.client.patch(self.root, {"name": "No"}, format="json").status_code, 403,
+        )
+        self.key(None)
+        self.assertEqual(self.client.get(self.root).status_code, 403)
+        self.client.credentials(HTTP_AUTHORIZATION=b"Bearer \xff")
+        self.assertEqual(self.client.get(self.root).status_code, 401)
+
     def test_destination_write_not_read_or_foreign_and_read_not_write(self):
         own = self.root + f"destinations/{self.endpoint.pk}/"
         foreign = self.root + f"destinations/{self.foreign.pk}/"
