@@ -1,0 +1,74 @@
+name: Reviewed nonbilling schema composition
+on:
+  push:
+    branches: [review/main-nonbilling-schema-composition-20261226]
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/reviewed-nonbilling-schema-composition.yml
+      - scripts/ci/rehearse_nonbilling_schema_composition.py
+      - apps/ingress/migrations/**
+      - apps/webhooks/migrations/**
+      - dataplane/production_timing_history_v2_draft.sql
+      - dataplane/production_delivery_security_posture_draft.sql
+permissions:
+  contents: read
+jobs:
+  combined-old-writer:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-bootstrap-fixture
+          POSTGRES_DB: hookstride_production_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_production_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      WEBHOOK_SIGNING_KEYS: '{"fixture":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
+      WEBHOOK_SIGNING_ACTIVE_KEY_ID: fixture
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bbb59396beee553357ea8e169c853a1adf58c666
+          path: old-runtime-proof
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: old-runtime-proof/dataplane/go.mod
+          cache-dependency-path: old-runtime-proof/dataplane/go.sum
+      - name: Rehearse complete exact forward manifest against isolated old Django and Go
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ && "$PG_PORT" =~ ^[0-9]+$ ]]
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          export NONBILLING_CANDIDATE="$PWD"
+          export GO_TIMING_PROOF="$PWD"
+          export GO_POSTURE_PROOF="$PWD"
+          test "$(git -C old-runtime-proof rev-parse HEAD)" = bbb59396beee553357ea8e169c853a1adf58c666
+          cp scripts/ci/rehearse_nonbilling_schema_composition.py old-runtime-proof/scripts/ci/
+          cd old-runtime-proof
+          uv sync --frozen --all-groups
+          uv run --frozen python manage.py migrate --noinput
+          (cd dataplane && go build -o "$RUNNER_TEMP/hookstride-old-go" .)
+          HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$DATABASE_URL?sslmode=disable" "$RUNNER_TEMP/hookstride-old-go" init-schema
+          sql() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_production_fixture "$@"; }
+          pin="$(sql -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
+          sh deploy/go-production/render-fleet-bootstrap.sh hookstride_production_fixture "$pin" | sql
+          uv run --frozen python manage.py shell -c 'from scripts.ci.rehearse_nonbilling_schema_composition import run; run()'
