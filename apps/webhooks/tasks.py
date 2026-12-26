@@ -28,6 +28,7 @@ from .delivery_failure import (
     DeliveryDeadlineExceeded,
     delivery_deadline,
 )
+from .delivery_holds import acquire_runtime_hold_scope, without_runtime_holds
 from .delivery_network import ProxyConnectionUnavailable, stream_delivery
 from .delivery_recovery import log_recovery, recover_delivery_queue
 from .delivery_state import acknowledged_attempt
@@ -201,13 +202,21 @@ def _deliver_event(event_id: str) -> None:
     processing_started = time.monotonic()
     lease_id = uuid.uuid4()
 
-    # Lock only the event. Joined tenant rows must not serialize all deliveries
-    # for a project or block its API quota transactions.
+    # Share scope-local publication locks, then take a fresh READ COMMITTED
+    # snapshot and lock only the event row. Hold publication and lease acquisition
+    # cannot cross, while other deliveries can share both scope locks.
     with transaction.atomic():
+        scope = acquire_runtime_hold_scope(event_id)
+        if scope is None:
+            return
+        workspace_id, endpoint_id = scope
         event = (
-            Event.objects.select_for_update(of=("self",))
+            without_runtime_holds(Event.objects).select_for_update(of=("self",))
             .select_related("endpoint__project__account")
-            .filter(pk=event_id)
+            .filter(
+                pk=event_id, endpoint_id=endpoint_id,
+                endpoint__project__account_id=workspace_id,
+            )
             .first()
         )
         if event is None or event.status in {Event.Status.DELIVERED, Event.Status.FAILED}:

@@ -216,8 +216,10 @@ class CustomerHumanView(APIView):
                 ticket.satisfaction = None
                 ticket.assigned_to = None
                 ticket.resolution_at = None
+                ticket.waiting_on_customer = False
                 ticket.save(update_fields=[
                     "status", "satisfaction", "assigned_to", "resolution_at", "updated_at",
+                    "waiting_on_customer",
                 ])
                 if settings.SUPPORT_NOTIFICATION_EMAIL:
                     new_notification(ticket, "escalation", settings.SUPPORT_NOTIFICATION_EMAIL,
@@ -231,7 +233,8 @@ class CustomerHumanView(APIView):
                     status=409)
             SupportTicketNote.objects.create(ticket=ticket, author=request.user,
                                              content=content, is_public=True, is_customer=True)
-            ticket.save(update_fields=["updated_at"])
+            ticket.waiting_on_customer = False
+            ticket.save(update_fields=["updated_at", "waiting_on_customer"])
             if settings.SUPPORT_NOTIFICATION_EMAIL:
                 new_notification(ticket, "escalation", settings.SUPPORT_NOTIFICATION_EMAIL,
                                  "Hookstride support follow-up " + ticket.reference,

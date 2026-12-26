@@ -887,6 +887,8 @@ class StaffTicketDetailView(APIView):
                 ticket.status = data["status"]
                 fields = ["status", "updated_at"]
                 if ticket.status in (SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED):
+                    ticket.waiting_on_customer = False
+                    fields.append("waiting_on_customer")
                     if previous_status not in (
                         SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED,
                     ):
@@ -908,7 +910,13 @@ class StaffTicketDetailView(APIView):
                     ticket=ticket, author=request.user,
                     content=safe_text(data["note"]), is_public=data["reply"],
                 )
-                ticket.save(update_fields=["updated_at"])
+                fields = ["updated_at"]
+                if note.is_public and ticket.status not in (
+                    SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED,
+                ):
+                    ticket.waiting_on_customer = True
+                    fields.append("waiting_on_customer")
+                ticket.save(update_fields=fields)
                 if note.is_public:
                     new_notification(
                         ticket, "reply", ticket.email,

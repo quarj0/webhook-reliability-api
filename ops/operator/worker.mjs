@@ -14,7 +14,13 @@ import { NEXT_SCRIPT_HASHES } from "./web/.next/operator-csp.generated.mjs";
 const NEXT_CSP = "default-src 'none'; script-src 'self' " + NEXT_SCRIPT_HASHES.join(" ") + "; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit|support-reports|announcements)$");
+const SLUG = "[A-Za-z0-9_-]{1,80}";
 const TICKET_WRITE = new RegExp("^/api/tickets/" + UUID + "$");
+// Explicit allowlist for the new dashboard's same-origin API paths.
+const REDESIGN_DESK = new RegExp("^/internal/operator/(?:support(?:/" + UUID + "(?:/reply)?)?|audit|workspaces(?:/" + SLUG + "/actions)?|billing(?:/refunds/" + UUID + ")?|delivery(?:/destinations/" + UUID + "/pause)?|incidents(?:/" + UUID + "(?:/publish)?|/provider(?:/[1-9][0-9]{0,19})?)?|maintenance(?:/" + UUID + "(?:/publish)?)?)/$");
+const REDESIGN_WRITE = new RegExp("^/internal/operator/(?:support/" + UUID + "(?:/reply)?|workspaces/" + SLUG + "/actions|billing/refunds/" + UUID + "|delivery/destinations/" + UUID + "/pause|incidents(?:/" + UUID + "(?:/publish)?)?|maintenance(?:/" + UUID + "(?:/publish)?)?)/$");
+const REDESIGN_REPLY = new RegExp("^/internal/operator/support/" + UUID + "/reply/$");
+
 
 async function boundedBody(request) {
   if (!request.body) return null;
@@ -38,11 +44,16 @@ async function boundedBody(request) {
   }
 }
 
+const DESTINATION_HOLD = new RegExp("^/internal/operator/delivery/destinations/" + UUID + "/pause/$");
+
+const WORKSPACE_ACTION = new RegExp("^/internal/operator/workspaces/" + SLUG + "/actions/$");
+
 async function proxyDesk(request, url, assertion) {
   const headers = { "X-Hookstride-Operator-Assertion": assertion, Accept: "application/json" };
   let body;
   if (request.method === "POST") {
-    if (!TICKET_WRITE.test(url.pathname) && url.pathname !== "/api/announcements") return reply({ error: "method_not_allowed" }, 405);
+    if (!TICKET_WRITE.test(url.pathname) && !REDESIGN_WRITE.test(url.pathname) &&
+        url.pathname !== "/api/announcements") return reply({ error: "method_not_allowed" }, 405);
     if (request.headers.get("Origin") !== url.origin ||
         request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
       return reply({ error: "invalid_origin_or_content_type" }, 403);
@@ -58,13 +69,29 @@ async function proxyDesk(request, url, assertion) {
   }
   if (url.search.length > 1500) return reply({ error: "invalid_query" }, 400);
   try {
-    const upstream = await fetch(API + "/internal/operator/" + url.pathname.slice(5) + "/" + url.search, {
+    const path = REDESIGN_DESK.test(url.pathname)
+      ? url.pathname
+      : "/internal/operator/" + url.pathname.slice(5) + "/";
+    const upstream = await fetch(API + path + url.search, {
       method: request.method, headers, body, redirect: "manual", cache: "no-store",
       signal: AbortSignal.timeout(12000),
     });
     if ([401, 403].includes(upstream.status)) return reply({ error: "operator_access_required" }, 403);
+    if (upstream.status === 202 && request.method === "POST") {
+      if (DESTINATION_HOLD.test(path)) return reply(await upstream.json(), 202);
+      if (WORKSPACE_ACTION.test(path)) {
+        const data = await upstream.json();
+        if (["suspend_workspace", "restore_workspace"].includes(data.action) && data.runtime === "cross_runtime" &&
+            data.applied === false && ["pending", "unconfirmed"].includes(data.status)) {
+          return reply(data, 202);
+        }
+      }
+    }
     if (![200, 400, 404, 409, 429].includes(upstream.status)) return reply({ error: "desk_unavailable" }, 503);
-    if (!upstream.ok) return reply({ error: {400:"invalid_request",404:"not_found",409:"stale_ticket",429:"rate_limited"}[upstream.status] }, upstream.status);
+    if (!upstream.ok) {
+      const conflict = REDESIGN_DESK.test(url.pathname) ? "stale_resource" : "stale_ticket";
+      return reply({ error: {400:"invalid_request",404:"not_found",409:conflict,429:"rate_limited"}[upstream.status] }, upstream.status);
+    }
     return reply(await upstream.json());
   } catch {
     return reply({ error: "desk_unavailable" }, 503);
@@ -130,7 +157,12 @@ export default {
     const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
     if (!assertion) return reply({ error: "operator_access_required" }, 403);
 
-    if (DESK.test(url.pathname)) return proxyDesk(request, url, assertion);
+    if (DESK.test(url.pathname) || REDESIGN_DESK.test(url.pathname)) {
+      if (REDESIGN_REPLY.test(url.pathname) && request.method !== "POST") {
+        return reply({ error: "method_not_allowed" }, 405);
+      }
+      return proxyDesk(request, url, assertion);
+    }
     if (request.method !== "GET") return reply({ error: "method_not_allowed" }, 405);
 
     if (url.pathname === "/api/health") {
