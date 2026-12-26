@@ -32,6 +32,8 @@ class Account(models.Model):
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=80, unique=True)
     is_active = models.BooleanField(default=True)
+    # Database-owned revision fences future Ops restore ownership, including no-op disables.
+    activation_revision = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -577,5 +579,32 @@ class AcceptanceReceipt(models.Model):
             models.UniqueConstraint(
                 fields=["project", "key_digest", "destination_id"],
                 name="wh_acceptance_receipt_scope",
+            ),
+        ]
+
+
+class DjangoDeliveryHold(models.Model):
+    """An additive dispatch fence; never use an inactive flag to hold backlog."""
+
+    workspace = models.OneToOneField(
+        Account, on_delete=models.CASCADE, null=True, blank=True,
+        related_name="django_delivery_hold",
+    )
+    endpoint = models.OneToOneField(
+        Endpoint, on_delete=models.CASCADE, null=True, blank=True,
+        related_name="django_delivery_hold",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    # Null on older or cross-runtime holds: no Django-only restore authority.
+    account_activation_revision = models.PositiveBigIntegerField(null=True, editable=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(workspace__isnull=False, endpoint__isnull=True)
+                    | models.Q(workspace__isnull=True, endpoint__isnull=False)
+                ),
+                name="wh_django_hold_exact_scope",
             ),
         ]
