@@ -4,7 +4,7 @@ const groups = [
   { title: "Product", links: [["/how-it-works", "Webhook infrastructure"], ["/integrations", "Integrations"], ["/pricing", "Pricing"], ["/use-cases", "Use cases"], ["/compare", "Compare"]] },
   { title: "Tools & references", links: [["/docs", "Documentation"], ["/docs/cli", "CLI & console"], ["/docs/sdks", "Language SDKs"], ["/docs/reference", "API reference"], ["/tools", "Developer tools"], ["/docs/performance", "Performance"]] },
   { title: "Learn", links: [["/docs#quickstart", "Quickstart"], ["/docs#send-events", "Send webhooks"], ["/docs#receive-webhooks", "Receive webhooks"], ["/docs#authentication", "Authentication & API keys"], ["/docs#payload-transformation", "Routing & transformations"], ["/docs#credit-metering", "Credits & continuity"]] },
-  { title: "Resources", links: [["/support", "Contact support"], ["https://discord.gg/G9TPsSbcrf", "Discord community"], ["https://status.hookstride.com/", "Service status"]] },
+  { title: "Resources", links: [["/changelog", "Changelog"], ["/support", "Contact support"], ["https://discord.gg/G9TPsSbcrf", "Discord community"], ["https://status.hookstride.com/", "Service status"]] },
   { title: "Legal & compliance", links: [["/terms", "Terms of Service"], ["/privacy", "Privacy Policy"], ["/billing-policy", "Billing & refunds"], ["/acceptable-use", "Acceptable use"], ["/cookies", "Cookies & storage"], ["/data-processing", "Data Processing Addendum"], ["/subprocessors", "Subprocessors"], ["/security-policy", "Security & vulnerability reporting"]] },
 ] as const;
 

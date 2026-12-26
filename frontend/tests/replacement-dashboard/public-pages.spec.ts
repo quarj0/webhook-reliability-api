@@ -1,4 +1,10 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { createChangelog, developmentSiteOrigin } from "../../src/lib/changelog-policy";
+
+const releasedNotes = JSON.parse(readFileSync(new URL("../../src/data/changelog-released.json", import.meta.url), "utf8"));
+const developmentNotes = JSON.parse(readFileSync(new URL("../../src/data/changelog-development.json", import.meta.url), "utf8"));
+const changelogForOrigin = createChangelog(releasedNotes, developmentNotes);
 
 // Local test machines may already have a system Chromium. Hosted CI can keep
 // the normal Playwright-installed browser.
@@ -12,7 +18,7 @@ if (process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE) {
 
 const publicRoutes = [
   "/", "/pricing", "/how-it-works", "/integrations", "/docs", "/docs/reference",
-  "/docs/performance", "/docs/cli", "/docs/sdks", "/security", "/support", "/compare",
+  "/docs/performance", "/docs/cli", "/docs/sdks", "/security", "/support", "/changelog", "/compare",
   "/compare/build-vs-buy", "/compare/svix", "/compare/hookdeck",
   "/compare/hook0", "/use-cases", "/use-cases/saas-webhooks",
   "/use-cases/incoming-webhooks", "/use-cases/booking-order-payment-events",
@@ -44,6 +50,7 @@ test("source homepage direct navigation and docs remain reachable", async ({ pag
   await expect(footer.getByRole("link",{name:"Security model",exact:true})).toHaveCount(0);
   await expect(footer.getByRole("link",{name:"Developer tools",exact:true})).toHaveAttribute("href","/tools");
   await expect(footer.getByRole("link",{name:"Privacy Policy",exact:true})).toHaveAttribute("href","/privacy");
+  await expect(footer.getByRole("link",{name:"Changelog",exact:true})).toHaveAttribute("href","/changelog");
   const flow=page.locator("#lifecycle");
   await expect(flow.getByRole("button",{name:/Accepted/})).toBeVisible();
   await flow.getByRole("button",{name:/Retrying/}).click();
@@ -177,4 +184,69 @@ test("shared public and documentation footers expose working destinations, witho
       await expect(page.locator("#"+anchor),href).toHaveCount(1);
     }
   }
+});
+
+test("changelog publishes only curated release entries and verifies development isolation", async ({ request, page }) => {
+  const production = changelogForOrigin("https://hookstride.com");
+  const preview = changelogForOrigin(developmentSiteOrigin);
+  expect(production.development).toEqual([]);
+  expect(changelogForOrigin().development).toEqual([]);
+  expect(changelogForOrigin("https://untrusted.example").development).toEqual([]);
+  expect(preview.released).toEqual(production.released);
+  expect(preview.development.length).toBeGreaterThan(0);
+  const firstNote = releasedNotes[0];
+  expect(() => createChangelog([firstNote, firstNote], [])).toThrow(/unique/);
+  expect(() => createChangelog([firstNote], [firstNote])).toThrow(/unique/);
+  expect(() => createChangelog([firstNote, { ...firstNote, id: '2099-01-01-future', date: '2099-01-01' }], [])).toThrow(/newest-first/);
+  expect(() => createChangelog([{ ...firstNote, links: [{ label: 'Unsafe', href: '//example.org' }] }], [])).toThrow(/public site/);
+  expect(() => createChangelog([{ ...firstNote, links: [{ label: 'Private', href: '/dashboard' }] }], [])).toThrow(/public site/);
+
+  const ids = [...preview.released, ...preview.development].map(entry => entry.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  const now = new Date().toISOString().slice(0, 10);
+  for (const entries of [preview.released, preview.development]) {
+    const dates = entries.map(entry => entry.date);
+    expect(dates).toEqual([...dates].sort().reverse());
+    for (const date of dates) expect(date <= now, date).toBeTruthy();
+  }
+
+  // Every changelog target must still exist on the release target. Check
+  // same-site routes and real fragment IDs without contacting third parties.
+  const hrefs = new Set([...preview.released, ...preview.development].flatMap(entry => entry.links.map(link => link.href)));
+  for (const href of hrefs) {
+    const [pathname, fragment] = href.split("#");
+    const response = await request.get(pathname);
+    expect(response.status(), href).toBe(200);
+    if (fragment) expect(await response.text(), href).toContain('id="' + fragment + '"');
+  }
+
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Footer navigation" }).getByRole("link", { name: "Changelog", exact: true }).click();
+  await expect(page).toHaveURL(/\/changelog$/);
+  await expect(page).toHaveTitle(/Changelog/);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://hookstride.com/changelog");
+  const expected = changelogForOrigin(process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN);
+  const releasedSection = page.getByRole("region", { name: "Released updates" });
+  await expect(releasedSection.locator("article")).toHaveCount(expected.released.length);
+  await expect(releasedSection.locator("article h3")).toHaveText(expected.released.map(entry => entry.title));
+  expect(await releasedSection.locator("time").evaluateAll(times => times.map(time => time.getAttribute("datetime"))))
+    .toEqual(expected.released.map(entry => entry.date));
+
+  const previewSection = page.getByRole("region", { name: "Preview updates" });
+  if (expected.development.length) {
+    await expect(previewSection).toContainText("not released to production");
+    await expect(previewSection.locator("article h3")).toHaveText(expected.development.map(entry => entry.title));
+  } else {
+    await expect(previewSection).toHaveCount(0);
+  }
+
+  const first = expected.released[0];
+  const permalink = releasedSection.getByRole("link", { name: "Permalink to " + first.title });
+  await permalink.focus();
+  await expect(permalink).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => new URL(page.url()).hash).toBe("#" + first.id);
+  await expect(releasedSection.locator("article").first()).toHaveAttribute("id", first.id);
+  await expect(releasedSection.locator("article").first()).toBeVisible();
 });

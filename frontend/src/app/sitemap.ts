@@ -15,6 +15,7 @@ const publicPaths = [
   "/docs/performance",
   "/how-it-works",
   "/support",
+  "/changelog",
   "/integrations",
   ...bundledPublicProviders.map(source => "/integrations/" + source.slug),
   ...fixedIntegrationSlugs.map(slug => "/integrations/" + slug),
