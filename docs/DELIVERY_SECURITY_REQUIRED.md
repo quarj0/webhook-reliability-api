@@ -13,8 +13,10 @@ own active project and current membership. It returns policy version,
 both required policy labels, and either `not_attested` with null timestamp
 or a narrowly verified recent-worker receipt. The receipt must match the
 current Production project and handoff, be at most fifteen minutes old,
-contain only the exact fixed fields, and survive a fresh membership and
-handoff check after the private network read. A missing/malformed/stale or
+contain only the exact fixed fields, arrive over the canonical private v2
+route with its implementation marker (never a legacy fallback), and survive
+fresh original-bearer authentication, membership/account and handoff checks
+after the private network read. A missing/malformed/stale or
 unavailable receipt is never represented as enforcement evidence. The
 controller does not expose any internal address, credentials, headers or
 claim details through this endpoint. This policy-only source stage is
