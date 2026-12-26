@@ -77,6 +77,9 @@ class OpsLegacyDeliveryView(StaffOpsView):
             with transaction.atomic():
                 if connection.vendor == "postgresql":
                     with connection.cursor() as cursor:
+                        # Count, queue and page must observe one authority snapshot,
+                        # even if a project is handed off concurrently.
+                        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                         cursor.execute("SET LOCAL statement_timeout = '4s'")
                 events = _legacy_events()
                 queue, queue_bound = _queue(events, now)

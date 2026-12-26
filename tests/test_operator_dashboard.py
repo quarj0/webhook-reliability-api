@@ -1130,3 +1130,58 @@ def test_legacy_go_delivery_bridge_queue_scope_and_bounded_report(
     assert report["failed_count"] is None and report["failed_count_lower_bound"] == 3
     settings.GO_DASHBOARD_PROJECT_ID = "not-a-target"
     assert client.get(route, headers=assertion).status_code == 503
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_legacy_delivery_report_uses_one_authority_snapshot(
+    client, settings, access_assertion, monkeypatch,
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+
+    from django.db import close_old_connections, connection, connections
+
+    from apps.operator_dashboard import legacy_delivery
+
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires production PostgreSQL snapshot isolation.")
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    get_user_model().objects.create_user(username="snapshot-operator", email=EMAIL, is_staff=True)
+    account = Account.objects.create(name="Snapshot scope", slug="snapshot")
+    project = Project.objects.create(account=account, name="Legacy", slug="legacy")
+    endpoint = Endpoint.objects.create(
+        project=project, name="Receiver", url="https://receiver.example.test",
+    )
+    Event.objects.create(endpoint=endpoint, event_type="test", payload={}, status="pending")
+    failed = Event.objects.create(endpoint=endpoint, event_type="test", payload={}, status="failed")
+    real_queue = legacy_delivery._queue
+
+    def handoff():
+        close_old_connections()
+        try:
+            Project.objects.filter(pk=project.pk).update(django_admission_epoch=uuid4())
+        finally:
+            connections.close_all()
+
+    def queue_then_handoff(*args):
+        result = real_queue(*args)
+        # A different autocommit connection completes authority handoff after
+        # the queue SELECT but before failed-count and page SELECTs.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(handoff).result(timeout=5)
+        return result
+
+    monkeypatch.setattr(legacy_delivery, "_queue", queue_then_handoff)
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    route = "/internal/operator/delivery/"
+    report = client.get(route, headers=headers)
+    assert report.status_code == 200, report.content
+    data = report.json()
+    assert data["queue"]["due"] == 1 and data["failed_count"] == 1
+    assert data["failed_deliveries"][0]["eventId"] == str(failed.pk)
+    monkeypatch.setattr(legacy_delivery, "_queue", real_queue)
+    current = client.get(route, headers=headers)
+    assert current.status_code == 200
+    assert current.json()["queue"]["due"] == 0
+    assert current.json()["failed_count"] == 0
+    assert current.json()["failed_deliveries"] == []

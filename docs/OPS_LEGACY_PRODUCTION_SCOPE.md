@@ -12,7 +12,8 @@ The report excludes handed-off projects and the configured legacy Go pilot; it
 includes internal production canaries for operational queue health. Windows are
 1, 7 or 30 UTC calendar days of retained Django records. Queue and failure counts
 are capped at 100,000; a 100,001 lower bound is explicit and individual counts
-are null beyond that limit. Failure rows are paginated (30) and include only
+are null beyond that limit. A PostgreSQL read-only REPEATABLE READ transaction keeps queue counts, failure
+counts and page records on one authority snapshot. Failure rows are paginated (30) and include only
 verified scope IDs, recorded attempt data and a fixed failure category. No
 request/response body, headers, receiver URL, user/account contact or secret
 text is returned. Go coverage is unavailable/null, not zero or a combined total.
