@@ -1,0 +1,75 @@
+"use client";
+
+import {useEffect, useState} from "react";
+import {liveRequest} from "./live-dashboard-api";
+
+type Credential = {id:string; name:string; masked_token:string; status:string; expires_at:string};
+const root="/api/control/security/management-token";
+const field="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 disabled:opacity-50";
+
+export function ManagementTokens(){
+  const [page,setPage]=useState(1);
+  const [revision,refresh]=useState(0);
+  const [rows,setRows]=useState<Credential[]>();
+  const [more,setMore]=useState(false);
+  const [secret,setSecret]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    const controller=new AbortController();
+    const signal=controller.signal;
+    liveRequest(root+"s?page="+page,{signal}).then(data=>{
+      if(signal.aborted)return;
+      if(!Array.isArray(data.tokens))throw Error();
+      setRows(data.tokens);
+      setMore(data.has_more===true);
+    }).catch(()=>{if(!signal.aborted)setError("Could not load management tokens. Check your session and MFA.");});
+    return ()=>controller.abort();
+  },[page,revision]);
+  function reload(value:number){
+    setRows(undefined);
+    setError("");
+    setPage(value);
+    refresh(v=>v+1);
+  }
+  async function write(body:object,id?:string){
+    if(busy||secret)return;
+    if(id&&!window.confirm("Revoke this token? Applications using it will lose access."))return;
+    setBusy(true);
+    setError("");
+    try{
+      const result=await liveRequest(id?root+"s/"+encodeURIComponent(id)+"/revoke":root,{method:"POST",body:JSON.stringify(body)});
+      if(id){
+        if(result.credential?.id!==id||result.credential.status!=="revoked")throw Error();
+      }else{
+        if(typeof result.token!=="string"||!result.token)throw Error();
+        setSecret(result.token);
+      }
+      reload(id?page:1);
+    }catch{setError("Change unconfirmed. Refresh the list and check MFA before retrying.");}
+    finally{setBusy(false);}
+  }
+  return <details className="rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-3 text-xs">
+    <summary className="cursor-pointer font-semibold text-sm">Account management tokens</summary>
+    <p className="text-zinc-400">These tokens inherit your account permissions across projects. MFA is required.</p>
+    {secret?<div className="space-y-2"><p>Copy this token now. It will only appear once.</p><code className="block break-all select-all">{secret}</code><button className={field} onClick={()=>setSecret("")}>Done</button></div>:
+    <form className="flex gap-2 flex-wrap items-center" onSubmit={e=>{
+      e.preventDefault();
+      const data=new FormData(e.currentTarget);
+      void write({label:String(data.get("label")).trim(),expires_days:Number(data.get("days"))});
+    }}>
+      <input className={field} name="label" aria-label="Token name" placeholder="Token name" maxLength={80} required/>
+      <label>Expires in <input className={field+" w-20"} name="days" type="number" defaultValue={30} min={1} max={365} required/> days</label>
+      <button className={field} disabled={busy||!rows}>Create token</button>
+    </form>}
+    {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>reload(page)}>Refresh</button></p>}
+    {!rows&&!error&&<div className="h-6 motion-safe:animate-pulse bg-zinc-800 rounded"/>}
+    {rows?.length===0&&<p>No management tokens.</p>}
+    {rows?.map(row=><div key={row.id} className="flex flex-wrap gap-3 items-center border-t border-zinc-800 pt-3">
+      <span>{row.name}</span><code>{row.masked_token}</code><span>{row.status}</span><span>Expires {new Date(row.expires_at).toLocaleDateString()}</span>
+      {row.status==="active"&&<button className="ml-auto text-rose-300" disabled={busy||!!secret} onClick={()=>void write({},row.id)}>Revoke</button>}
+    </div>)}
+    {page>1&&<button className={field} disabled={busy} onClick={()=>reload(page-1)}>Previous</button>}
+    {rows&&more&&<button className={field} disabled={busy} onClick={()=>reload(page+1)}>Next</button>}
+  </details>;
+}

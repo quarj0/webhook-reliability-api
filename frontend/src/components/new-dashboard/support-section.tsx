@@ -4,6 +4,8 @@
 
 import {useState, useRef, useEffect} from 'react';
 import {accountSupportHeader, accountSupportValue} from '@/lib/dashboard-support-scope';
+import { liveRequest } from "./live-dashboard-api";
+import { SupportProjectActions } from "../support-project-actions";
 import { Sparkles } from 'lucide-react';
 import { SupportTickets } from './support-tickets';
 
@@ -13,6 +15,51 @@ export function SupportSection({
   const [question,setQuestion] = useState("");
   const [answer,setAnswer] = useState("Ask about webhook delivery, retries or signature verification.");
   const [busy,setBusy] = useState(false);
+  const [history,setHistory]=useState(null);
+  const [messageId,setMessageId]=useState("");
+  const [notice,setNotice]=useState("");
+  const [actions,setActions]=useState(false);
+  const [news,setNews]=useState([]);
+  const headers={[accountSupportHeader]:accountSupportValue};
+  useEffect(()=>{
+    if(!live)return;
+    const controller=new AbortController();
+    liveRequest("/api/support/announcements",{signal:controller.signal}).then(data=>{
+      if(!controller.signal.aborted && Array.isArray(data.announcements))setNews(data.announcements);
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[live]);
+  function startConversation(){conversation.current=undefined;setHistory(null);setQuestion("");setAnswer("Ask a new question.");setNotice("");setMessageId("");}
+  async function readHistory(id){
+    if(busy)return;
+    setBusy(true);
+    setNotice("");
+    try{
+      const result=await liveRequest("/api/support/ai?"+(id?"conversation="+encodeURIComponent(id):"history=1"),{headers});
+      if(!id){
+        if(!Array.isArray(result.conversations))throw Error();
+        setHistory(result.conversations);
+      }else{
+        if(result.conversation!==id||!Array.isArray(result.messages))throw Error();
+        conversation.current=id;
+        setAnswer(result.messages.map(m=>(m.role==="user"?"You":"Assistant")+" — "+m.content).join("\n\n"));
+        const last=result.messages.at(-1);
+        setMessageId(last?.role==="assistant"?last.id:"");
+        setHistory(null);
+      }
+    }catch{setNotice("Could not load conversation history.");}
+    finally{setBusy(false);}
+  }
+  async function rate(helpful){
+    if(!messageId||busy)return;
+    setBusy(true);
+    try{
+      await liveRequest("/api/support/feedback",{method:"POST",headers,body:JSON.stringify({conversation:conversation.current,message_id:messageId,helpful})});
+      setMessageId("");
+      setNotice("Feedback received.");
+    }catch{setNotice("Could not save feedback.");}
+    finally{setBusy(false);}
+  }
   const request = useRef(null);
   const conversation = useRef();
   useEffect(()=>()=>request.current?.abort(),[]);
@@ -23,6 +70,7 @@ export function SupportSection({
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    setNotice("");setMessageId("");setHistory(null);
     setBusy(true);
     try {
       const response = await fetch("/api/support/ai", {
@@ -43,6 +91,7 @@ export function SupportSection({
           const line = frame.match(/^data: *(.*)$/m)?.[1];
           if (!line) continue;
           const data = JSON.parse(line);
+          if (event === "done" && typeof data.id === "string")setMessageId(data.id);
           if (event === "error") throw Error();
           if (event === "start" && typeof data.conversation === "string") conversation.current=data.conversation;
           if (event === "delta" && typeof data.text === "string") {
@@ -70,7 +119,7 @@ export function SupportSection({
                           HookStride AI Diagnostics Assistant
                         </h2>
                       </div>
-                      <div className="p-3.5 rounded-lg bg-[#09090b] border border-zinc-800 text-xs text-zinc-300 leading-relaxed">
+                      <div className="p-3.5 rounded-lg bg-[#09090b] border border-zinc-800 text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap break-words">
                         {supportReply}
                       </div>
                       <form
@@ -101,6 +150,18 @@ export function SupportSection({
                           Ask AI
                         </button>
                       </form>
+                      {live && <div className="space-y-3 text-xs">
+                        <div className="flex flex-wrap gap-3 text-indigo-300">
+                          <button disabled={busy} onClick={()=>history?setHistory(null):void readHistory()}>Conversation history</button>
+                          <button disabled={busy} onClick={startConversation}>New conversation</button>
+                          {messageId&&<>{[true,false].map(value=><button key={String(value)} disabled={busy} onClick={()=>void rate(value)}>{value?"Helpful":"Not helpful"}</button>)}</>}
+                          {activeProjectId&&!actions&&<button onClick={()=>setActions(true)}>Project actions</button>}
+                        </div>
+                        {notice&&<p role="status">{notice}</p>}
+                        {history&&<div className="max-h-48 overflow-auto">{history.length===0?"No saved conversations.":history.map(item=><button className="block py-2 text-left text-indigo-300" disabled={busy} key={item.conversation} onClick={()=>void readHistory(item.conversation)}>{item.title}</button>)}</div>}
+                        {actions&&activeProjectId&&<SupportProjectActions key={activeProjectId} projectId={activeProjectId} onBack={()=>setActions(false)}/>}
+                        {news.map(item=><details key={item.id} className="rounded-lg border border-zinc-800 p-3"><summary className="cursor-pointer">{item.title}</summary><p className="mt-2 whitespace-pre-wrap">{item.message}</p></details>)}
+                      </div>}
                       {live && <a className="text-xs text-indigo-300 underline" href="/docs">Documentation</a>}
                     </div>
 

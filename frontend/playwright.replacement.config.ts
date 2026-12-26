@@ -7,6 +7,7 @@ export default defineConfig({
     "production-delivery.spec.ts",
     "delivery-stream.spec.ts",
     "dashboard-preflight-latency.spec.ts",
+    "advanced-analytics.spec.ts",
     "account-deletion-retirement.spec.ts",
     "account-profile.spec.ts",
     "authenticator-capabilities.spec.ts",

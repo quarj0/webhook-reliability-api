@@ -812,8 +812,21 @@ function EnvironmentDashboard({
     }
   };
 
-  const handleExportLogs = () => {
-    if (live) return;
+  const handleExportLogs = async () => {
+    if (live) {
+      if (!liveSearchState?.exportURL || liveSearchState.notice) return;
+      try {
+        const result = await liveRequest(liveSearchState.exportURL);
+        const href = URL.createObjectURL(new Blob([JSON.stringify(result,null,2)], {type:"application/json"}));
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = "hookstride-logs-"+activeProjectId+".json";
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(href),30000);
+        if(result?.truncated) triggerToast("Partial export","Only the first 200 matches were exported. Narrow your filters.");
+      } catch { triggerToast("Export unavailable","Check your permissions and filters, then try again."); }
+      return;
+    }
     const blob = new Blob([JSON.stringify(filteredEvents, null, 2)], {
       type: "application/json",
     });

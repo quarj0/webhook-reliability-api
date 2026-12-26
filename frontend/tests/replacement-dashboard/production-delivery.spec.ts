@@ -232,13 +232,13 @@ test("slow destinations no longer stop overview or fan out unrelated requests; l
     await expect.poll(()=>firstRequests).toBe(1);
     await expect(page.getByText("Total Accepted (24h)",{exact:true})).toBeVisible();
     await expect(page.getByText("17",{exact:true})).toBeVisible();
-    await expect(page.getByText("Loading destinations…",{exact:true})).toBeVisible();
+    await expect(page.getByRole("status",{name:"Loading destinations",exact:true})).toBeVisible();
     await expect(page.getByText(/No destination endpoints registered/)).toHaveCount(0);
     expect(activeReads).not.toContain("sources:"+production);
     expect(activeReads).not.toContain("replay-capabilities:"+production);
     await page.evaluate(()=>{document.documentElement.dataset.perfFixture="same document";});
     await page.locator("aside nav").getByRole("button",{name:/^Destinations/}).click();
-    await expect(page.getByText("Loading project data…")).toBeVisible();
+    await expect(page.getByRole("status",{name:"Loading destinations",exact:true})).toBeVisible();
     await page.locator("aside select").selectOption(second);
     await expect(page.getByRole("heading",{name:"New receiver",exact:true})).toBeVisible();
     slow.release();
@@ -249,4 +249,36 @@ test("slow destinations no longer stop overview or fan out unrelated requests; l
     await expect(page.locator("html")).toHaveAttribute("data-perf-fixture","same document");
     await expect(page).toHaveURL(site+"/dashboard?mode=production&section=destinations");
   } finally {slow.release();late.release();}
+});
+
+test("Production links connect routing, notifications, support and account tokens",async({page,context})=>{
+  await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const errors:string[]=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.route("**/api/dashboard/live**",route=>{
+    const section=new URL(route.request().url()).searchParams.get("section");
+    if(section==="reference-routing")return route.fulfill({json:{sources:[],bindings:[],keys:[],destinations:[],capabilities:{}}});
+    if(section)return route.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
+    return route.fulfill({json:{
+      user:{public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"fixture@example.invalid"},
+      memberships:[{account_id:workspaceId,account_name:"Fixture",role:"owner"}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:"Fixture",name:"Backend Project",slug:"backend-project",environment:"production",role:"owner",is_active:true}]
+    }});
+  });
+  await page.route("**/api/dashboard/routing?**",route=>route.fulfill({json:{sources:[],routes:[],destinations:[],capabilities:{preview:true}}}));
+  await page.route("**/api/control/security/management-tokens?**",route=>route.fulfill({json:{tokens:[],has_more:false}}));
+  await page.route("**/api/support/ai?history=1",route=>route.fulfill({json:{conversations:[{conversation:"fixture",title:"My delivery question"}]}}));
+  await page.goto("/dashboard?mode=production&section=routing");
+  await expect(page.getByText("Delivery Transformations",{exact:true})).toBeVisible();
+  await expect(page.getByText("Reference Routing",{exact:true})).toBeVisible();
+  const nav=page.locator("aside nav");
+  await nav.getByRole("button",{name:/Alerts & Issues/}).click();
+  await expect(page.getByText("Notification activity and limits")).toBeVisible();
+  await nav.getByRole("button",{name:/Support & Docs/}).click();
+  await page.getByRole("button",{name:"Conversation history"}).click();
+  await expect(page.getByText("My delivery question")).toBeVisible();
+  await nav.getByRole("button",{name:/API Keys & Security/}).click();
+  await page.getByText("Account management tokens").click();
+  await expect(page.getByText("No management tokens.")).toBeVisible();
+  expect(errors).toEqual([]);
 });

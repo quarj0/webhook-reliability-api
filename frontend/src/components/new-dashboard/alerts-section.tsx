@@ -40,6 +40,7 @@ export function AlertsSection({
                               </div>
                               <p className="text-zinc-400">{iss.summary}</p>
                             </div>
+                            {live && !iss.muted && <select aria-label="Snooze issue" className="rounded-lg border border-zinc-800 bg-zinc-900 p-1 text-xs" disabled={live.busy} value="" onChange={e=>void live.toggle(iss,e.target.value)}><option value="" disabled>Snooze</option><option value="snooze_1h">1 hour</option><option value="snooze_24h">24 hours</option></select>}
                             <button
                               disabled={live?.busy}
                               onClick={() => {

@@ -7,6 +7,7 @@ import { createServer } from "node:https";
 import { dashboardPreflightFixture } from "./dashboard-preflight-fixture.mjs";
 import { request as httpRequest } from "node:http";
 import { billingFixture } from "./billing-upstream-fixture.mjs";
+import { analyticsFixture } from "./advanced-analytics-fixture.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "hookstride-dashboard-auth-"));
 const key = join(dir, "key.pem"), cert = join(dir, "cert.pem");
@@ -25,6 +26,7 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "private, no-store");
   if (dashboardPreflightFixture(request, response)) return;
+  if (analyticsFixture(request, response)) return;
   if (await billingFixture(request, response)) return;
   if (request.method === "POST" && request.url === "/control/v2/support/contact/") {
     // Isolated contact endpoint used to verify actual relay admission.

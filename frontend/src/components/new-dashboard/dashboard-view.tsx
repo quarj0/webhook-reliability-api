@@ -491,7 +491,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
           {authenticated && activeNav === "support" && liveInventory.status === "ready" &&
-            <SupportSection key={userAccount.id} live activeEnvironment={activeEnvironment} />}
+            <SupportSection key={userAccount.id+":"+activeProjectId} live activeProjectId={live ? activeProjectId : undefined} activeEnvironment={activeEnvironment} />}
           {testing && activeNav === "alerts" && <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-2">
             <h2 className="text-sm font-semibold text-zinc-100">Alerts in Testing</h2>
             <p className="text-xs text-zinc-400">Testing does not send notifications. No Production recipients or delivery issues are copied here.</p>
@@ -582,6 +582,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 }
               >
                 {/* 1. OVERVIEW VIEW */}
+                {live && !showNoProjectEmptyState && activeNav === "overview" && <div className="text-right text-xs"><a className="text-indigo-400 hover:underline" href="/dashboard/analytics">Open live delivery analytics ↗</a></div>}
                 {!showNoProjectEmptyState && activeNav === "overview" && (
                   <DeliveryOverviewSection
                     dlqEvents={dlqEvents}

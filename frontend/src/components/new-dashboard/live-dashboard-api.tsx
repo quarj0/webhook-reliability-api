@@ -632,11 +632,12 @@ const noResources = Object.freeze({
   sourceCapabilities: {},
   nativeSetupProviders: [],
   customSetupAvailable: false,
+  referenceSetupAvailable: false,
   loading: false,
 });
 const resourceSets = Object.freeze({
   alerts: ["destinations", "usage"],
-  overview: ["overview", "replay-capabilities", "logs", "destinations", "recovery-settings"],
+  overview: ["overview", "logs", "destinations", "recovery-settings"],
   logs: ["logs", "replay-capabilities", "destinations", "usage"],
   dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "usage"],
   sources: ["sources", "destinations", "usage"], // Native source setup needs active receiver choices.
@@ -705,6 +706,7 @@ function projectResourceDisplay(projectId, entries) {
     accepted24h: displaySourceMetric(src.accepted_24h),
     connectedDestinations: displaySourceMetric(src.connected_destinations),
     routing: src.routing,
+    providerId: src.provider, runtime: src.runtime, is_active:src.is_active,
   }));
   const recoveryPolicy = recovery?.project === projectId ? parseDashboardRecoverySettings(recovery.policy) : null;
   const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
@@ -761,6 +763,7 @@ function projectResourceDisplay(projectId, entries) {
     replayCapabilities: replay?.project === projectId ? parseReplayCapabilities(replay.capabilities) : null,
     sourceCapabilities: ingress?.capabilities ?? {},
     customSetupAvailable: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) && ingress.customSetupAvailable === true,
+    referenceSetupAvailable: ingress?.capabilities?.createSource === true && ingress.referenceSetupAvailable === true,
     nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],
   };
 }
@@ -768,10 +771,11 @@ function projectResourceDisplay(projectId, entries) {
 // Only the mounted, authenticated scope can use these short-lived in-memory
 // reads. A project/account/workspace/role change aborts and discards the data;
 // nothing writes session/local storage or permits an operation at the backend.
-export function useLiveResources(enabled, projectId, nav, identity, durableIdentity, sourceSelection, cache) {
+const overviewWithReplay = [...resourceSets.overview, "replay-capabilities"];
+export function useLiveResources(enabled, projectId, nav, identity, durableIdentity, sourceSelection, cache, inspectingDelivery) {
   const sourceSelectionKey=JSON.stringify(sourceSelection??null);
   const scope = enabled && projectId && identity ? identity + ":" + projectId : "";
-  const needed = resourceSets[nav] ?? quotaOnly;
+  const needed = nav==="overview" && inspectingDelivery ? overviewWithReplay : resourceSets[nav] ?? quotaOnly;
   const primary = primaryResource[nav];
   const runtime = useRef(null);
   const [snapshot, setSnapshot] = useState(() => {
@@ -853,7 +857,9 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
       context.inflight.set(section, request);
       const ownsRequest = () => runtime.current === context && !context.denied &&
         context.inflight.get(section) === request && !request.signal.aborted;
-      void readProjectPart(section, projectId, request.signal, sourceSelection).then(data => {
+      // Let an immediately disposed render cancel before issuing a network request.
+      void Promise.resolve().then(() => ownsRequest()
+        ? readProjectPart(section, projectId, request.signal, sourceSelection) : undefined).then(data => {
         if (!ownsRequest()) return;
         // A newer SSE catch-up can finish before the initial request.
         if (section === "logs" && context.parts.logs !== cached && context.parts.logs?.fromStream) return;

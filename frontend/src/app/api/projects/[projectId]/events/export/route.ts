@@ -11,6 +11,7 @@ const allowed = new Set([
   "origin",
   "source_id",
   "http_status",
+  "http_class",
   "from_date",
   "to_date",
   "export_type",

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { sourceProviderDisplayName } from './native-source-catalog';
 import { Check, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { ConnectionsSection } from './connections-section';
+import { LocalPreviewGuide } from "../local-preview-guide";
 import { LiveRoutingPanel } from './live-routing-panel';
 import { NativeSourceForm } from './native-source-form';
 import { SourceCatalogDialog } from './source-catalog-dialog';
@@ -83,6 +84,17 @@ export function SourcesSection({
     if(!live){setResourceDelete({kind:'source',item:src});return;}
     setSourceError('');setSourceDelete(src);
   }
+  const [previewProject,setPreviewProject]=useState(null);
+  const previewEnabled=live && liveResources.sourcesConfirmed && liveResources.sourceCapabilities?.localPreview===true;
+  useEffect(()=>{
+    if(!previewEnabled||!activeProjectId)return;
+    const controller=new AbortController();
+    fetch("/api/dashboard/live?section=local-preview&project="+encodeURIComponent(activeProjectId),{cache:"no-store",signal:controller.signal})
+      .then(r=>r.ok?r.json():null).then(data=>{
+        if(!controller.signal.aborted)setPreviewProject(data?.available===true?activeProjectId:null);
+      }).catch(()=>{if(!controller.signal.aborted)setPreviewProject(null);});
+    return ()=>controller.abort();
+  },[previewEnabled,activeProjectId]);
   const awaitingSources = live && !liveResources.sourcesConfirmed;
   const loadingSources = awaitingSources && !liveResources.missingPrimary;
   const filtered = sourceQuery.trim() || sourceProviderFilter !== "All" || sourceStatusFilter !== "All";
@@ -127,7 +139,8 @@ export function SourcesSection({
                     {sources.some(src => src.generatedPreview === true) ? 'Remove Sample Sources' : 'Add 104 Sample Sources'}
                   </button>}
                   {live ? <NativeSourceForm key={scope} projectId={activeProjectId}
-                    advertised={availableManaged} customSetupAvailable={customSetupAvailable} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
+                    advertised={availableManaged} customSetupAvailable={customSetupAvailable}
+                    referenceSetupAvailable={liveResources?.referenceSetupAvailable === true} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
                     type="button"
                     disabled={!isSandboxEnv}
                     onClick={() => setShowAddSourceModal(true)}
@@ -404,6 +417,8 @@ export function SourcesSection({
               {sourceError&&<p role="alert" className="text-xs text-rose-300">{sourceError}</p>}
               <div className="flex justify-end gap-2"><button type="button" disabled={!!sourceMutation} onClick={()=>setSourceDelete(null)} className="px-3 py-2 rounded border border-zinc-800 text-xs">Cancel</button><button type="button" disabled={!!sourceMutation} onClick={deleteSource} className="px-3 py-2 rounded bg-rose-600 text-xs text-white disabled:opacity-40">Confirm Deletion</button></div>
             </div></div>}
+            {previewEnabled && previewProject===activeProjectId && <LocalPreviewGuide key={scope} projectId={activeProjectId}
+              sources={sources.map(src=>({...src,provider:src.providerId}))}/>}
             {live ? <LiveRoutingPanel key={scope} projectId={activeProjectId} onChanged={liveResources.refresh} resourceRevision={sources.map(s=>s.id+":"+s.status).join(",")} /> : <ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />}
           </div>
   );

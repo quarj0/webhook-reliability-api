@@ -184,7 +184,9 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     page: sourcePage, limit: SOURCES_PER_PAGE, q: debouncedSourceQuery,
     provider: sourceProviderFilter, status: sourceStatusFilter, sort: sourceSortBy,
   }), [sourcePage, debouncedSourceQuery, sourceProviderFilter, sourceStatusFilter, sourceSortBy]);
-  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity, durableIdentity, sourceSelection, resourceCache);
+  const [selectedDelivery,setSelectedDelivery]=useState(null);
+  const inspectingDelivery=selectedDelivery?.scope===JSON.stringify([resourceIdentity,activeProjectId]);
+  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity, durableIdentity, sourceSelection, resourceCache, inspectingDelivery);
   const [previewSources, setSources, clearSources, sourceRecords] =
     useScopedList(
       scope,
@@ -347,6 +349,10 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     if(logHttpClassFilter==="429")searchParams.set("http_status","429");
     else if(["2xx","5xx"].includes(logHttpClassFilter))searchParams.set("http_class",logHttpClassFilter);
   }
+  const exportParams = new URLSearchParams(searchParams);
+  exportParams.delete("section");
+  exportParams.delete("project");
+  exportParams.set("export_type","json");
   const searchKey = JSON.stringify([resourceIdentity,searchParams.toString(),logSearchScope]);
   const [savedLogPage,setSavedLogPage]=useState({key:"",page:1});
   const logPage=savedLogPage.key===searchKey?savedLogPage.page:1;
@@ -395,6 +401,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     return ()=>{clearTimeout(timer);controller.abort();};
   },[useServerHistory,unsupportedSearch,searchURL,historyKey,liveStreamActive,streamHistoryRevision,liveResources.historyDenied,discardHistory,matchedHistory]);
   const liveSearchState=live&&activeNav==="logs"?{
+    exportURL:"/api/projects/"+encodeURIComponent(activeProjectId)+"/events/export?"+exportParams,
     loading:!useServerHistory && liveResources.historyPhase==="loading",
     page:logPage, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
     hasNext:useServerHistory?matchedHistory?.hasNext===true:(liveResources.eventCount??0)>liveResources.events.length,
@@ -410,7 +417,6 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   const detailScope=live
     ? resourceIdentity&&activeProjectId&&!liveResources.historyDenied?JSON.stringify([resourceIdentity,activeProjectId]):""
     : "preview:"+scope;
-  const [selectedDelivery,setSelectedDelivery]=useState(null);
   const selectedEventId=detailScope&&selectedDelivery?.scope===detailScope?selectedDelivery.id:null;
   const setSelectedEventId=(id)=>setSelectedDelivery(detailScope&&id?{scope:detailScope,id}:null);
   const [storedEventDetail, setLiveEventDetail] = useState(null);

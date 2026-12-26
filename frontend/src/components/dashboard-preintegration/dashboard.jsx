@@ -9,6 +9,8 @@ import { liveRequest, useLiveInventory } from '../new-dashboard/live-dashboard-a
 import { useLiveWorkspaceTeam } from '../new-dashboard/use-live-workspace-team';
 import { ProjectHardening } from '../new-dashboard/security-section';
 import { accountProfileDisplay } from '@/lib/account-profile';
+import { WorkspaceLifecycle, OwnershipActions } from '../new-dashboard/workspace-team-section';
+import { WorkspaceSAMLSettings } from '../new-dashboard/workspace-saml-settings';
 import { LiveAccountMfa } from '../new-dashboard/live-account-mfa';
 import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore, useRef } from 'react';
 import {
@@ -1656,10 +1658,10 @@ function useScopedList(scope, field, seed) {
 
 const deliverySections = new Set([
   'overview', 'logs', 'dlq', 'destinations', 'projects', 'security',
-  'sources', 'test-studio', 'support', 'alerts',
+  'sources', 'test-studio', 'support', 'alerts', 'routing',
 ]);
 const dashboardSections = new Set([
-  ...deliverySections, 'routing', 'portal', 'billing', 'account', 'workspace',
+  ...deliverySections, 'portal', 'billing', 'account', 'workspace',
 ]);
 const ProductionDelivery = dynamic(
   () => import('../new-dashboard/dashboard').then(module => module.ProductionDelivery),
@@ -1751,8 +1753,8 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
         ...member,
         name: member.email,
         role: member.role === 'owner' ? 'Owner' : member.role[0].toUpperCase() + member.role.slice(1),
-        projectAccess: 'All Projects',
-        mfaEnabled: false,
+        projectAccess: '—',
+        mfaEnabled: null,
       }))
     : [];
   // User Account Management State
@@ -2839,7 +2841,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
           {storageError && <p role="alert" className="p-3 rounded-xl border border-rose-500/30 text-rose-300 text-xs">Browser storage is unavailable. Recent changes may not survive a reload.</p>}
-          <p className="text-xs text-zinc-400" role="note">{['account','security'].includes(activeNav) ? 'Account and sign-in changes apply to both Testing and Production.' : <>Local {isSandboxEnv ? 'testing simulation' : 'dashboard preview'} · not connected to live delivery or billing.</>}</p>
+          <p className="text-xs text-zinc-400" role="note">{liveWorkspaceEnabled ? 'Changes apply to the selected workspace.' : ['account','security'].includes(activeNav) ? 'Account and sign-in changes apply to both Testing and Production.' : <>Local {isSandboxEnv ? 'testing simulation' : 'dashboard preview'} · not connected to live delivery or billing.</>}</p>
           {/* ZERO-PROJECT WORKSPACE EMPTY STATE */}
           {showNoProjectEmptyState && (
             <div className="rounded-2xl bg-[#111113] border border-zinc-800/90 p-8 sm:p-12 text-center max-w-2xl mx-auto my-8 space-y-5">
@@ -4090,16 +4092,16 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Delivery Data Plane</span>
                         <span className="font-mono text-emerald-400">
-                          {workspace.dataPlaneStatus}
+                          {liveWorkspaceEnabled ? '—' : workspace.dataPlaneStatus}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Tenant Isolation</span>
-                        <span className="font-mono text-zinc-200">{workspace.tenantIsolation}</span>
+                        <span className="font-mono text-zinc-200">{liveWorkspaceEnabled ? '—' : workspace.tenantIsolation}</span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Default Protection</span>
-                        <span className="font-mono text-indigo-300">Durable Outbox + Optional Auto-Replay</span>
+                        <span className="font-mono text-indigo-300">{liveWorkspaceEnabled ? '—' : 'Durable Outbox + Optional Auto-Replay'}</span>
                       </div>
                     </div>
                   </div>
@@ -4169,6 +4171,8 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                 </div>
               </div>
 
+               {liveWorkspaceEnabled && <WorkspaceLifecycle key={liveWorkspaceId} inventory={inventory} workspaceId={liveWorkspaceId} busy={liveWorkspaceRoster.saving} onChange={inventory.refresh} />}
+              {liveWorkspaceEnabled && liveWorkspaceRoster.team?.role === 'owner' && <WorkspaceSAMLSettings key={liveWorkspaceId} team={liveWorkspaceRoster.team} />}
               <div role="region" aria-label="Workspace members" tabIndex={0} className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
@@ -4191,14 +4195,14 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                         <td className="py-3 px-4 font-mono text-indigo-300">{m.role === 'Owner' ? m.role : <select aria-label={'Role for '+m.email} value={m.role} disabled={liveWorkspaceEnabled && (m.status !== 'Active' || !liveWorkspaceRoster.team || liveWorkspaceRoster.saving)} className="rounded-lg border border-zinc-800 bg-[#09090b] p-1.5 text-xs" onChange={async e=>{const role=e.target.value;if(liveWorkspaceEnabled){try{await liveWorkspaceRoster.changeMemberRole(m.id,role);}catch(error){triggerToast('Role update failed',error.message||'The role could not be updated.');}return;}setTeamMembers(prev=>prev.map(member=>member.id===m.id&&member.role!=='Owner'?{...member,role}:member));}}><option>Admin</option><option>Developer</option><option>Viewer</option></select>}</td>
                         <td className="py-3 px-4 text-zinc-400">{m.projectAccess}</td>
                         <td className="py-3 px-4 font-mono">
-                          {m.mfaEnabled ? (
+                          {liveWorkspaceEnabled ? '—' : m.mfaEnabled ? (
                             <span className="text-emerald-400">TOTP Enabled</span>
                           ) : (
                             <span className="text-zinc-500">Not Enrolled</span>
                           )}
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <div className="flex flex-wrap justify-end items-center gap-2"><StatusPill status={m.status} />{m.role !== 'Owner' && <button type="button" aria-label={'Remove member '+m.email} disabled={liveWorkspaceEnabled && (!liveWorkspaceRoster.team || liveWorkspaceRoster.saving || (m.status === 'Pending Invite' ? !liveWorkspaceRoster.team.canInvite : !liveWorkspaceRoster.canManageMember(m.id)))} className="px-2 py-1 rounded-lg border border-zinc-800 text-rose-300" onClick={()=>setMemberToRemove(m)}>{m.status==='Pending Invite'?'Cancel invite':'Remove'}</button>}</div>
+                          <div className="flex flex-wrap justify-end items-center gap-2"><StatusPill status={m.status} />{liveWorkspaceEnabled && <OwnershipActions key={liveWorkspaceId} roster={liveWorkspaceRoster} m={m} triggerToast={triggerToast} />}{m.role !== 'Owner' && <button type="button" aria-label={'Remove member '+m.email} disabled={liveWorkspaceEnabled && (!liveWorkspaceRoster.team || liveWorkspaceRoster.saving || (m.status === 'Pending Invite' ? !liveWorkspaceRoster.team.canInvite : !liveWorkspaceRoster.canManageMember(m.id)))} className="px-2 py-1 rounded-lg border border-zinc-800 text-rose-300" onClick={()=>setMemberToRemove(m)}>{m.status==='Pending Invite'?'Cancel invite':'Remove'}</button>}</div>
                         </td>
                       </tr>
                     ))}

@@ -6,6 +6,7 @@ import { DashboardDate } from "../dashboard-date";
 import { ApiKeysSection } from './api-keys-section';
 import { useEffect, useState } from 'react';
 import { parseDeliverySecurityPosture } from '@/lib/delivery-security-posture';
+import { ManagementTokens } from "./management-tokens";
 import { LiveKeys, liveRequest, useLiveInventory } from './live-dashboard-api';
 import { LiveAccountMfa } from './live-account-mfa';
 
@@ -16,7 +17,7 @@ export function SecuritySection({
   return (
                   <div className="space-y-6">
                     {live ? (
-                      <LiveKeys key={scope} projectId={activeProjectId} />
+                      <><LiveKeys key={scope} projectId={activeProjectId} /><ManagementTokens key={"tokens"+scope} /></>
                     ) : (
                       <ApiKeysSection
                         key={scope}

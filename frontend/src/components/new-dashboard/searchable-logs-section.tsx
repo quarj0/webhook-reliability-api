@@ -276,7 +276,7 @@ export function SearchableLogsSection({
           />
 
           <button
-            disabled={live}
+            disabled={live && (!liveSearchState || !!liveSearchState.notice || liveSearchState.loading)}
             onClick={onExportLogs}
             className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs font-medium text-zinc-200 cursor-pointer whitespace-nowrap"
           >

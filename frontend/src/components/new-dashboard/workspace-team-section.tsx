@@ -51,21 +51,6 @@ export function WorkspaceTeamSection({
       setRemoval(null);
     }
   }
-  const [transfer, setTransfer] = useState(null);
-  const [confirmEmail, setConfirmEmail] = useState('');
-  const [factor, setFactor] = useState('');
-  const [transferError, setTransferError] = useState('');
-  async function confirmTransfer(event) {
-    event.preventDefault();
-    if (!transfer || roster.saving) return;
-    try {
-      if (await roster.transferOwner(transfer.id, confirmEmail, factor)) {
-        // The server revokes both owners' tokens after the transfer.
-        window.location.replace('/login');
-      }
-    } catch (error) { setTransferError(error.message); }
-    finally {setFactor('');}
-  }
   const liveInviteRole = live && roster.team?.role !== 'owner' && inviteRole === 'Admin' ? 'Viewer' : inviteRole;
   return (
     <div className="space-y-6">
@@ -243,22 +228,13 @@ export function WorkspaceTeamSection({
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="flex flex-wrap justify-end items-center gap-2"><StatusPill status={m.status} />
-                            {live && m.status === 'Pending Invite' && <button type="button" disabled={!roster.team?.canInvite || !roster.canCancelInvitation(m.id) || roster.saving} className="px-2 py-1 rounded-lg border border-zinc-800" onClick={async()=>{try {if(await roster.resendInvitation(m.id)) triggerToast('Invitation resent','The replacement invitation was confirmed.');} catch(error){triggerToast('Resend not confirmed',error.message);}}}>Resend</button>}
-                            {live && m.status === 'Active' && m.role !== 'Owner' && roster.team?.role === 'owner' && <button type="button" disabled={roster.saving} className="px-2 py-1 rounded-lg border border-zinc-800" onClick={()=>{setTransfer(m);setConfirmEmail('');setFactor('');setTransferError('');}}>Transfer ownership</button>}{m.role !== 'Owner' && <button type="button" aria-label={'Remove member '+m.email} className="px-2 py-1 rounded-lg border border-zinc-800 text-rose-300" disabled={live && (!canRemove(m) || roster.saving)} onClick={()=>beginRemoval(m)}>{m.status==='Pending Invite'?'Cancel invite':'Remove'}</button>}</div>
+                            {live && <OwnershipActions roster={roster} m={m} triggerToast={triggerToast}/>}{m.role !== 'Owner' && <button type="button" aria-label={'Remove member '+m.email} className="px-2 py-1 rounded-lg border border-zinc-800 text-rose-300" disabled={live && (!canRemove(m) || roster.saving)} onClick={()=>beginRemoval(m)}>{m.status==='Pending Invite'?'Cancel invite':'Remove'}</button>}</div>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              {transfer && roster.team?.role === 'owner' && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Transfer workspace ownership" onSubmit={confirmTransfer} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4">
-                <h3 className="text-sm font-semibold">Transfer workspace ownership?</h3>
-                <p className="text-xs text-zinc-400">The recipient must have an authenticator and cannot own another active workspace. You will become an admin and both accounts will be signed out.</p>
-                <label className="text-xs">Enter the recipient email ({transfer.email})<input type="email" value={confirmEmail} onChange={e=>setConfirmEmail(e.target.value)} className="block w-full rounded-lg bg-[#09090b] border border-zinc-800 p-2" required disabled={roster.saving}/></label>
-                <label className="text-xs">Authenticator or recovery code<input type="password" autoComplete="one-time-code" value={factor} onChange={e=>setFactor(e.target.value)} maxLength={32} className="block w-full rounded-lg bg-[#09090b] border border-zinc-800 p-2" required disabled={roster.saving}/></label>
-                {transferError && <p role="alert" className="text-xs text-rose-300">{transferError}</p>}
-                <div className="flex gap-2 justify-end"><button type="button" disabled={roster.saving} onClick={()=>{setTransfer(null);setFactor('');}}>Cancel</button><button type="submit" disabled={roster.saving || confirmEmail.trim().toLowerCase() !== transfer.email.toLowerCase() || factor.length < 6} className="rounded-lg bg-rose-600 text-white px-3 py-2 text-xs">Confirm transfer</button></div>
-              </form></div>}
               {currentRemoval && (canRemove(currentRemoval.row) || roster.saving) && (
                 <TeamRemovalDialog
                   member={currentRemoval.row}
@@ -298,7 +274,7 @@ export function TeamRemovalDialog({ member, live = false, saving = false, onCanc
   );
 }
 
-function WorkspaceLifecycle({inventory, workspaceId, busy, onChange}) {
+export function WorkspaceLifecycle({inventory, workspaceId, busy, onChange}) {
   const [name, setName] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [confirmation, setConfirmation] = useState('');
@@ -344,4 +320,31 @@ function WorkspaceLifecycle({inventory, workspaceId, busy, onChange}) {
     {deleting && canDelete && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Delete workspace" onSubmit={retire} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold">Delete workspace?</h3><p className="text-xs text-zinc-400">This retires the workspace in both environments, not your account. Pending payments, refunds or delivery allocations must be settled first.</p><label className="text-xs">Type the exact workspace name: {membership.account_name}<input value={confirmation} onChange={e=>setConfirmation(e.target.value)} maxLength={120} required disabled={saving||busy} className="block w-full bg-[#09090b] border border-zinc-800 rounded-lg p-2"/></label>{message && <p role="alert" className="text-xs text-rose-300">{message}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={saving} onClick={()=>{setDeleting(false);setMessage('');}}>Cancel</button><button disabled={saving||busy||confirmation!==membership.account_name} className="rounded-lg bg-rose-600 text-white px-3 py-2 text-xs">Confirm workspace deletion</button></div></form></div>}
     {!deleting && message && <p role="alert" className="text-xs text-rose-300">{message}</p>}
   </section>;
+}
+
+export function OwnershipActions({roster, m, triggerToast}) {
+  const [transfer, setTransfer] = useState(null);
+  const [confirmEmail, setConfirmEmail] = useState('');
+  const [factor, setFactor] = useState('');
+  const [transferError, setTransferError] = useState('');
+  async function confirmTransfer(event) {
+    event.preventDefault();
+    if (!transfer || roster.saving) return;
+    try {
+      if (await roster.transferOwner(transfer.id, confirmEmail, factor)) {
+        // The server revokes both owners' tokens after the transfer.
+        window.location.replace('/login');
+      }
+    } catch (error) { setTransferError(error.message); }
+    finally {setFactor('');}
+  }
+  return <>{m.status === 'Pending Invite' && <button type="button" disabled={!roster.team?.canInvite || !roster.canCancelInvitation(m.id) || roster.saving} className="px-2 py-1 rounded-lg border border-zinc-800" onClick={async()=>{try {if(await roster.resendInvitation(m.id)) triggerToast('Invitation resent','The replacement invitation was confirmed.');} catch(error){triggerToast('Resend not confirmed',error.message);}}}>Resend</button>}
+                            {m.status === 'Active' && m.role !== 'Owner' && roster.team?.role === 'owner' && <button type="button" disabled={roster.saving} className="px-2 py-1 rounded-lg border border-zinc-800" onClick={()=>{setTransfer(m);setConfirmEmail('');setFactor('');setTransferError('');}}>Transfer ownership</button>}{transfer && roster.team?.role === 'owner' && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Transfer workspace ownership" onSubmit={confirmTransfer} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4">
+                <h3 className="text-sm font-semibold">Transfer workspace ownership?</h3>
+                <p className="text-xs text-zinc-400">The recipient must have an authenticator and cannot own another active workspace. You will become an admin and both accounts will be signed out.</p>
+                <label className="text-xs">Enter the recipient email ({transfer.email})<input type="email" value={confirmEmail} onChange={e=>setConfirmEmail(e.target.value)} className="block w-full rounded-lg bg-[#09090b] border border-zinc-800 p-2" required disabled={roster.saving}/></label>
+                <label className="text-xs">Authenticator or recovery code<input type="password" autoComplete="one-time-code" value={factor} onChange={e=>setFactor(e.target.value)} maxLength={32} className="block w-full rounded-lg bg-[#09090b] border border-zinc-800 p-2" required disabled={roster.saving}/></label>
+                {transferError && <p role="alert" className="text-xs text-rose-300">{transferError}</p>}
+                <div className="flex gap-2 justify-end"><button type="button" disabled={roster.saving} onClick={()=>{setTransfer(null);setFactor('');}}>Cancel</button><button type="submit" disabled={roster.saving || confirmEmail.trim().toLowerCase() !== transfer.email.toLowerCase() || factor.length < 6} className="rounded-lg bg-rose-600 text-white px-3 py-2 text-xs">Confirm transfer</button></div>
+              </form></div>}</>;
 }

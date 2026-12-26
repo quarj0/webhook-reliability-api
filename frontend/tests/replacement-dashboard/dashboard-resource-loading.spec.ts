@@ -72,13 +72,13 @@ test("slow destinations no longer stop overview or fan out unrelated requests; l
     await expect.poll(()=>firstRequests).toBe(1);
     await expect(page.getByText("Total Accepted (24h)",{exact:true})).toBeVisible();
     await expect(page.getByText("17",{exact:true})).toBeVisible();
-    await expect(page.getByText("Loading destinations…",{exact:true})).toBeVisible();
+    await expect(page.getByRole("status",{name:"Loading destinations",exact:true})).toBeVisible();
     await expect(page.getByText(/No destination endpoints registered/)).toHaveCount(0);
     expect(activeReads).not.toContain("sources:"+production);
     expect(activeReads).not.toContain("replay-capabilities:"+production);
     await page.evaluate(()=>{document.documentElement.dataset.perfFixture="same document";});
     await navigate(page,/^Destinations/);
-    await expect(page.getByText("Loading project data…")).toBeVisible();
+    await expect(page.getByRole("status",{name:"Loading destinations",exact:true})).toBeVisible();
     await page.locator("aside select").selectOption(second);
     await expect(page.getByRole("heading",{name:"New receiver",exact:true})).toBeVisible();
     slow.release();

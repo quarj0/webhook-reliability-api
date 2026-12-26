@@ -44,18 +44,25 @@ async function read(token:string,path:string){
     return {status:response.status,data:await response.json().catch(()=>null) as unknown};
   }catch{return {status:503,data:null};}
 }
-async function allowed(token:string,path:string,method:string){
+async function allowedMethods(token:string,path:string){
   try{
     const response=await djangoFetch(path,{method:"OPTIONS",signal:AbortSignal.timeout(5000)},token);
-    return response.ok&&(response.headers.get("allow")??"").split(",").some(item=>item.trim()===method);
-  }catch{return false;}
+    return new Set(response.ok?(response.headers.get("allow")??"").split(",").map(method=>method.trim()):[]);
+  }catch{return new Set<string>();}
+}
+async function allowed(token:string,path:string,method:string){
+  return (await allowedMethods(token,path)).has(method);
 }
 async function access(projectId:string){
   const token=await sessionToken();
   if(!token)return {error:fail(401)};
-  const gate=await read(token,"/control/v2/projects/?environment=hookstride_invalid_environment");
+  // Both reads are scoped to the same authenticated actor, and no resource
+  // request is sent until the exact Production inventory has been verified.
+  const [gate, inventory]=await Promise.all([
+    read(token,"/control/v2/projects/?environment=hookstride_invalid_environment"),
+    read(token,"/control/v2/projects/?environment=production"),
+  ]);
   if(gate.status!==400||!record(gate.data)||!Array.isArray(gate.data.environment))return {error:fail(gate.status===401?401:409)};
-  const inventory=await read(token,"/control/v2/projects/?environment=production");
   if(inventory.status!==200)return {error:fail(inventory.status)};
   if(!Array.isArray(inventory.data)||!inventory.data.every(p=>record(p)&&uuid(p.id)&&uuid(p.account_id)&&p.environment==="production"&&p.is_active===true))return {error:fail(502)};
   const project=inventory.data.find(p=>p.id===projectId);
@@ -172,15 +179,14 @@ export async function GET(request:NextRequest){
   if(!dd||!record(dest.data)||!(dest.data.next===null||typeof dest.data.next==="string")||
      !(dest.data.previous===null||typeof dest.data.previous==="string"))return fail(502);
   const firstRoute=data.routes![0],firstSource=data.sources!.find(s=>s.routing==="rules"&&s.is_active);
-  const [create,edit,remove,preview,sourceLifecycle]=await Promise.all([
+  const [create,changes,preview,sourceLifecycle]=await Promise.all([
     canManage&&allowed(token!,root!+"incoming/route-lifecycle/","POST"),
-    canManage&&!!firstRoute&&allowed(token!,root!+"incoming/route-lifecycle/"+firstRoute.id+"/","PATCH"),
-    canManage&&!!firstRoute&&allowed(token!,root!+"incoming/route-lifecycle/"+firstRoute.id+"/","DELETE"),
+    canManage&&!!firstRoute?allowedMethods(token!,root!+"incoming/route-lifecycle/"+firstRoute.id+"/"):new Set<string>(),
     canManage&&!!firstSource&&allowed(token!,root!+"incoming/sources/"+firstSource.id+"/routing-preview/","POST"),
     canManage&&!!data.sources![0]&&allowed(token!,root!+"incoming/sources/"+data.sources![0].id+"/lifecycle/","PATCH"),
   ]);
   return reply({...data,destinations:dd,page:Number(page),hasNext:dest.data.next!==null,hasPrevious:dest.data.previous!==null,
-    capabilities:{create:!!create,edit:!!edit,remove:!!remove,preview:!!preview,sourceLifecycle:!!sourceLifecycle}});
+    capabilities:{create:!!create,edit:changes.has("PATCH"),remove:changes.has("DELETE"),preview:!!preview,sourceLifecycle:!!sourceLifecycle}});
 }
 
 export async function POST(request:NextRequest){
