@@ -21,6 +21,8 @@ COPY --from=dependencies --chown=10001:10001 /app/.venv .venv
 COPY --chown=10001:10001 manage.py ./
 COPY --chown=10001:10001 config/ config/
 COPY --chown=10001:10001 apps/ apps/
+# Django URL checks import the shared analytics query before fleet commands run.
+COPY --chown=10001:10001 dataplane/advanced_analytics_core.sql dataplane/advanced_analytics_core.sql
 COPY --chown=10001:10001 deploy/go-staging/refresh-project.sh deploy/go-staging/refresh-project.sh
 
 USER 10001:10001

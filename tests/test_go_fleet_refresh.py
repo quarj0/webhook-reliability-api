@@ -197,3 +197,31 @@ def test_recurring_failed_core_removes_prior_success_marker_before_sweep(refresh
     )
     assert markers == ["ready", "absent"]
     assert not ready
+
+
+def test_sync_image_files_support_django_startup(tmp_path):
+    """Run the URL checks that precede every sync command outside the checkout."""
+    import shutil
+    import sys
+
+    root = SCRIPT.parents[2]
+    dockerfile = SCRIPT.with_name("Dockerfile.sync")
+    for line in dockerfile.read_text().splitlines():
+        if not line.startswith("COPY --chown=10001:10001 "):
+            continue
+        _, _, source, destination = line.split()
+        if (root / source).is_dir():
+            shutil.copytree(
+                root / source, tmp_path / destination, ignore=shutil.ignore_patterns("__pycache__")
+            )
+        else:
+            (tmp_path / destination).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / source, tmp_path / destination)
+
+    subprocess.run(
+        [sys.executable, "manage.py", "check"],
+        cwd=tmp_path,
+        env={"DJANGO_DEBUG": "1", "PATH": os.environ["PATH"]},
+        check=True,
+        timeout=45,
+    )
