@@ -2,7 +2,13 @@
 
 import pytest
 
-from apps.ingress.delivery_contracts import InvalidDeliveryContract, validate_field_map
+from apps.ingress.delivery_contracts import (
+    FieldMapError,
+    InvalidDeliveryContract,
+    InvalidFieldMap,
+    field_map_error_message,
+    validate_field_map,
+)
 from apps.operator_dashboard import access
 from apps.webhooks.log_redaction import REDACTED, safe_value, sensitive_key
 
@@ -55,3 +61,13 @@ def test_long_acronym_is_non_sensitive_and_does_not_backtrack():
     key = "A" * 260_000
     assert not sensitive_key(key)
     assert safe_value({key: "public fixture"}) == {key[:100]: "public fixture"}
+
+@pytest.mark.parametrize("reason", list(FieldMapError))
+def test_safe_field_map_vocabulary_preserves_known_validation_details(reason):
+    assert field_map_error_message(InvalidFieldMap(reason)) == reason.value
+
+
+def test_unknown_field_map_exception_never_returns_internal_text():
+    assert field_map_error_message(InvalidDeliveryContract("INTERNAL fixture detail")) == (
+        FieldMapError.JSON.value
+    )
