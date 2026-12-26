@@ -1,7 +1,7 @@
 name: Private production Go topology
 on:
   push:
-    branches: [release/r2-production-go-infrastructure]
+    branches: [release/r2-production-go-infrastructure, review/release2-production-initial-free-authority-20261226]
   pull_request:
     branches: [release/backend-dashboard-parity]
     paths:
@@ -236,6 +236,16 @@ jobs:
             -d hookstride_production_fixture < scripts/ci/rehearse-production-api-acceptance.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-configuration.sql
+
+      - name: Rehearse verified signup through initial Free restricted v2 HTTP
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          export INITIAL_FREE_GO_BINARY="$RUNNER_TEMP/hookstride-go"
+          uv run --frozen python manage.py shell -c 'from scripts.ci.rehearse_initial_free_workspace import run; run()'
 
   rehearse-exact-go-images:
     if: github.repository == 'quarj0/webhook-reliability-api'
