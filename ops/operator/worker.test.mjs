@@ -187,3 +187,22 @@ test("desk preserves retryable cache outages without replaying writes or exposin
   assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,200);
   assert.equal(upstream.mock.callCount(),5);
 });
+
+
+test("legacy delivery diagnostics is a fixed protected read-only route", async t => {
+  const upstream=t.mock.method(globalThis,"fetch",async(url,options)=>{
+    assert.equal(url,"https://api.hookstride.com/internal/operator/delivery/?days=7&page=1");
+    assert.equal(options.method,"GET");
+    assert.equal(options.redirect,"manual");
+    assert.deepEqual(options.headers,{"X-Hookstride-Operator-Assertion":"test-assertion",Accept:"application/json"});
+    return Response.json({coverage:"legacy_django_production_excluding_go_handoffs",go:{available:false,report:null}});
+  });
+  assert.equal((await worker.fetch(new Request(origin+"/api/delivery"),{})).status,403);
+  const post=new Request(origin+"/api/delivery",{method:"POST",headers:{"Cf-Access-Jwt-Assertion":"test-assertion"}});
+  assert.equal((await worker.fetch(post,{})).status,405);
+  const response=await worker.fetch(authenticated("/api/delivery?days=7&page=1"),{});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("cache-control"),/no-store/);
+  assert.deepEqual((await response.json()).go,{available:false,report:null});
+  assert.equal(upstream.mock.callCount(),1);
+});

@@ -241,6 +241,16 @@ class TicketView(StaffOpsView):
             assignment = data.get("assignment")
             if ("assignee_id" in data) != (assignment == "transfer"):
                 raise serializers.ValidationError("A transfer requires a target operator.")
+            # Existing production has no durable automatic-handoff receipt. For
+            # every in-app reply sent through Ops, require the locked claim (or
+            # a combined winning claim+reply). Release or transfer cannot reply.
+            if ticket.in_app and data["reply"] and (
+                assignment in ("release", "transfer")
+                or (ticket.assigned_to_id != request.user.pk and not (
+                    assignment == "claim" and ticket.assigned_to_id is None
+                ))
+            ):
+                raise PermissionDenied("Claim this support ticket before replying.")
             if assignment == "transfer":
                 if not request.user.is_superuser and ticket.assigned_to_id != request.user.pk:
                     raise PermissionDenied("Only the assigned operator can transfer this ticket.")

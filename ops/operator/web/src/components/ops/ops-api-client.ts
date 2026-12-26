@@ -1,4 +1,4 @@
-import type { OpsOverviewSnapshot, PeriodDays } from "./ops-types";
+import type { LegacyDeliverySnapshot, OpsOverviewSnapshot, PeriodDays } from "./ops-types";
 
 type RecordValue = Record<string, unknown>;
 const obj = (value: unknown): value is RecordValue => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -44,4 +44,54 @@ export async function fetchOverview(days: PeriodDays, signal: AbortSignal): Prom
   if (response.status === 401 || response.status === 403 || response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) throw new OperatorReportError(true);
   if (!response.ok) throw new OperatorReportError(false);
   return parseOverview(await response.json(), days);
+}
+
+
+const uuid = (value: unknown): boolean => typeof value === 'string' && value.length===36 &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+const bounded = (value: unknown): boolean => count(value) && (value as number) <= 100000;
+
+/** The production report is intentionally only the retained authoritative Django slice. */
+export function parseLegacyDelivery(value: unknown, days: PeriodDays): LegacyDeliverySnapshot {
+  if (!obj(value) || value.days !== days || !dateTime(value.start) || !dateTime(value.as_of) ||
+      value.window_basis !== 'accepted_at' ||
+      value.coverage !== 'legacy_django_production_excluding_go_handoffs' ||
+      !obj(value.go) || value.go.available !== false || value.go.report !== null ||
+      !(value.failed_count === null ? value.failed_count_lower_bound === 100001 :
+        bounded(value.failed_count) && value.failed_count_lower_bound === null) ||
+      !(value.next_page === null || (count(value.next_page) && (value.next_page as number) >= 2 &&
+        (value.next_page as number) <= 1000)) ||
+      !Array.isArray(value.failed_deliveries) || value.failed_deliveries.length > 30 ||
+      (typeof value.failed_count === 'number' && value.failed_deliveries.length > value.failed_count) ||
+      !value.failed_deliveries.every(row => obj(row) &&
+        ['eventId','workspaceId','projectId','destinationId'].every(key => uuid(row[key])) &&
+        count(row.attempts) &&
+        (row.httpStatus === null || (count(row.httpStatus) && (row.httpStatus as number) >= 100 &&
+          (row.httpStatus as number) <= 599)) &&
+        (row.lastAttemptAt === null || dateTime(row.lastAttemptAt)) &&
+        typeof row.failure === 'string' && row.failure.length <= 200)) throw new Error('invalid_report');
+  if (value.queue === null) {
+    if (value.queue_lower_bound !== 100001) throw new Error('invalid_report');
+  } else {
+    const q = value.queue;
+    if (value.queue_lower_bound !== null || !counts(q,['due','scheduled','delivering','expired']) ||
+        !['due','scheduled','delivering','expired'].every(key => bounded(q[key])) ||
+        (q.due as number)+(q.scheduled as number)+(q.delivering as number)>100000 ||
+        (q.expired as number)>(q.delivering as number) ||
+        !(q.due === 0 ? q.oldest_due_seconds === null : count(q.oldest_due_seconds))) {
+      throw new Error('invalid_report');
+    }
+  }
+  return value as unknown as LegacyDeliverySnapshot;
+}
+
+export async function fetchLegacyDelivery(days: PeriodDays, page: number, signal: AbortSignal): Promise<LegacyDeliverySnapshot> {
+  const response = await fetch(`/api/delivery?days=${days}&page=${page}`, {
+    method:'GET',credentials:'same-origin',cache:'no-store',redirect:'manual',signal,
+    headers:{Accept:'application/json'},
+  });
+  if (response.status===401||response.status===403||response.type==='opaqueredirect'||
+      (response.status>=300&&response.status<400)) throw new OperatorReportError(true);
+  if (!response.ok) throw new OperatorReportError(false);
+  return parseLegacyDelivery(await response.json(),days);
 }
