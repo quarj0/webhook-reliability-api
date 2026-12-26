@@ -2,8 +2,14 @@
 -- changes billing, or authorizes network traffic.
 CREATE TABLE IF NOT EXISTS hookstride_data.delivery_fair_fleet_cursor(
     login_oid oid PRIMARY KEY,
-    last_workspace uuid
+    last_workspace uuid,
+    last_unmapped_project uuid,
+    prefer_unmapped boolean NOT NULL DEFAULT false
 );
+-- Also safe on an earlier additive scheduler schema.
+ALTER TABLE hookstride_data.delivery_fair_fleet_cursor
+    ADD COLUMN IF NOT EXISTS last_unmapped_project uuid,
+    ADD COLUMN IF NOT EXISTS prefer_unmapped boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS hookstride_data.delivery_fair_workspace_cursor(
     login_oid oid NOT NULL,
     workspace_id uuid NOT NULL,
@@ -63,6 +69,24 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.fair_delivery_project(uuid,uuid,oid,text,boolean) FROM PUBLIC;
 
+-- A delivery-authorized project can predate workspace intake escrow. Keep it
+-- serviceable without fabricating a workspace identity or granting namespace access.
+CREATE OR REPLACE FUNCTION hookstride_data.fair_unmapped_delivery_project(
+    after_project uuid, worker_login oid, pinned_epoch text, avoid_open_circuits boolean
+) RETURNS uuid LANGUAGE plpgsql STABLE SET search_path TO pg_catalog AS $function$
+BEGIN
+    RETURN (SELECT p.id FROM hookstride_data.projects p
+    WHERE (after_project IS NULL OR p.id>after_project)
+      AND p.active AND p.environment='production' AND p.config_expires_at>statement_timestamp()
+      AND p.delivery_authority_epoch::text=pinned_epoch
+      AND p.delivery_authority_login=worker_login AND p.delivery_publisher_login IS NOT NULL
+      AND NOT EXISTS (SELECT FROM hookstride_data.workspace_intake_projects w WHERE w.project_id=p.id)
+      AND hookstride_data.fair_delivery_destination(p.id,NULL,avoid_open_circuits) IS NOT NULL
+    ORDER BY p.id LIMIT 1);
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.fair_unmapped_delivery_project(uuid,oid,text,boolean) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION hookstride_data.next_fair_delivery_scope(
     target_database uuid, avoid_open_circuits boolean
 ) RETURNS TABLE(project_id uuid,destination_id uuid,prefer_recovery boolean)
@@ -71,6 +95,9 @@ DECLARE
     worker_login oid;
     pinned_epoch text := current_setting('hookstride.delivery_epoch',true);
     last_workspace uuid;
+    last_unmapped_project uuid;
+    prefer_unmapped boolean;
+    selected_unmapped boolean;
     next_workspace uuid;
     previous_project uuid;
     next_project uuid;
@@ -92,31 +119,48 @@ BEGIN
     -- It is released before claim, permits, or network operations.
     INSERT INTO hookstride_data.delivery_fair_fleet_cursor(login_oid)
         VALUES(worker_login) ON CONFLICT DO NOTHING;
-    SELECT f.last_workspace INTO last_workspace FROM hookstride_data.delivery_fair_fleet_cursor f
-        WHERE f.login_oid=worker_login FOR UPDATE;
-    FOR pass IN 1..2 LOOP
-        SELECT w.workspace_id INTO next_workspace
-        FROM hookstride_data.workspace_intake_projects w
-        JOIN hookstride_data.projects p ON p.id=w.project_id
-        WHERE (last_workspace IS NULL OR w.workspace_id>last_workspace)
-          AND p.active AND p.environment='production' AND p.config_expires_at>statement_timestamp()
-          AND p.delivery_authority_epoch::text=pinned_epoch
-          AND p.delivery_authority_login=worker_login AND p.delivery_publisher_login IS NOT NULL
-          AND hookstride_data.fair_delivery_destination(p.id,NULL,avoid_open_circuits) IS NOT NULL
-        ORDER BY w.workspace_id,w.project_id LIMIT 1;
-        EXIT WHEN next_workspace IS NOT NULL OR last_workspace IS NULL;
-        last_workspace := NULL;
+    SELECT f.last_workspace,f.last_unmapped_project,f.prefer_unmapped
+        INTO last_workspace,last_unmapped_project,prefer_unmapped
+        FROM hookstride_data.delivery_fair_fleet_cursor f WHERE f.login_oid=worker_login FOR UPDATE;
+    -- Alternate between verified workspace rotation and a bounded project-only
+    -- compatibility lane while both have due work. Borrow an idle lane. Mapping
+    -- additions/deletions take effect on subsequent offers without worker restart.
+    FOR lane_pass IN 1..2 LOOP
+        selected_unmapped := (lane_pass=1 AND prefer_unmapped) OR (lane_pass=2 AND NOT prefer_unmapped);
+        IF selected_unmapped THEN
+            next_project := hookstride_data.fair_unmapped_delivery_project(
+                last_unmapped_project,worker_login,pinned_epoch,avoid_open_circuits);
+            IF next_project IS NULL AND last_unmapped_project IS NOT NULL THEN
+                next_project := hookstride_data.fair_unmapped_delivery_project(
+                    NULL,worker_login,pinned_epoch,avoid_open_circuits);
+            END IF;
+        ELSE
+            FOR workspace_pass IN 1..2 LOOP
+                SELECT w.workspace_id INTO next_workspace
+                FROM hookstride_data.workspace_intake_projects w
+                JOIN hookstride_data.projects p ON p.id=w.project_id
+                WHERE (last_workspace IS NULL OR w.workspace_id>last_workspace)
+                  AND p.active AND p.environment='production' AND p.config_expires_at>statement_timestamp()
+                  AND p.delivery_authority_epoch::text=pinned_epoch
+                  AND p.delivery_authority_login=worker_login AND p.delivery_publisher_login IS NOT NULL
+                  AND hookstride_data.fair_delivery_destination(p.id,NULL,avoid_open_circuits) IS NOT NULL
+                ORDER BY w.workspace_id,w.project_id LIMIT 1;
+                EXIT WHEN next_workspace IS NOT NULL OR last_workspace IS NULL;
+                last_workspace := NULL;
+            END LOOP;
+            IF next_workspace IS NOT NULL THEN
+                SELECT c.last_project INTO previous_project FROM hookstride_data.delivery_fair_workspace_cursor c
+                    WHERE c.login_oid=worker_login AND c.workspace_id=next_workspace;
+                next_project := hookstride_data.fair_delivery_project(
+                    next_workspace,previous_project,worker_login,pinned_epoch,avoid_open_circuits);
+                IF next_project IS NULL AND previous_project IS NOT NULL THEN
+                    next_project := hookstride_data.fair_delivery_project(
+                        next_workspace,NULL,worker_login,pinned_epoch,avoid_open_circuits);
+                END IF;
+            END IF;
+        END IF;
+        EXIT WHEN next_project IS NOT NULL;
     END LOOP;
-    IF next_workspace IS NULL THEN RETURN; END IF;
-
-    SELECT c.last_project INTO previous_project FROM hookstride_data.delivery_fair_workspace_cursor c
-        WHERE c.login_oid=worker_login AND c.workspace_id=next_workspace;
-    next_project := hookstride_data.fair_delivery_project(
-        next_workspace,previous_project,worker_login,pinned_epoch,avoid_open_circuits);
-    IF next_project IS NULL AND previous_project IS NOT NULL THEN
-        next_project := hookstride_data.fair_delivery_project(
-            next_workspace,NULL,worker_login,pinned_epoch,avoid_open_circuits);
-    END IF;
     IF next_project IS NULL THEN RETURN; END IF;
     SELECT c.last_destination INTO previous_destination FROM hookstride_data.delivery_fair_project_cursor c
         WHERE c.login_oid=worker_login AND c.project_id=next_project;
@@ -127,12 +171,17 @@ BEGIN
     END IF;
     IF next_destination IS NULL THEN RETURN; END IF;
 
-    UPDATE hookstride_data.delivery_fair_fleet_cursor f SET last_workspace=next_workspace
-        WHERE f.login_oid=worker_login;
-    INSERT INTO hookstride_data.delivery_fair_workspace_cursor(login_oid,workspace_id,last_project)
-        VALUES(worker_login,next_workspace,next_project)
-        ON CONFLICT ON CONSTRAINT delivery_fair_workspace_cursor_pkey
-        DO UPDATE SET last_project=EXCLUDED.last_project;
+    IF selected_unmapped THEN
+        UPDATE hookstride_data.delivery_fair_fleet_cursor f
+            SET last_unmapped_project=next_project,prefer_unmapped=false WHERE f.login_oid=worker_login;
+    ELSE
+        UPDATE hookstride_data.delivery_fair_fleet_cursor f
+            SET last_workspace=next_workspace,prefer_unmapped=true WHERE f.login_oid=worker_login;
+        INSERT INTO hookstride_data.delivery_fair_workspace_cursor(login_oid,workspace_id,last_project)
+            VALUES(worker_login,next_workspace,next_project)
+            ON CONFLICT ON CONSTRAINT delivery_fair_workspace_cursor_pkey
+            DO UPDATE SET last_project=EXCLUDED.last_project;
+    END IF;
     INSERT INTO hookstride_data.delivery_fair_project_cursor(login_oid,project_id,last_destination)
         VALUES(worker_login,next_project,next_destination)
         ON CONFLICT ON CONSTRAINT delivery_fair_project_cursor_pkey

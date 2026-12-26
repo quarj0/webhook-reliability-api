@@ -8,6 +8,14 @@ the outer levels. Cursors are stored durably; the pool does not cache an
 unbounded tenant list, and no locks span a receiver request. The verified
 workspace map is not granted to the worker.
 
+A commissioned delivery project may predate workspace intake registration. A
+separate durable project-only compatibility lane rotates such projects without
+inventing a workspace identity. It and the verified workspace lane alternate
+when both have ready work; idle lanes are borrowed immediately. Exact worker,
+epoch, configuration, destination and claim authority remain mandatory for
+both lanes. A subsequent workspace mapping automatically moves the project
+into workspace rotation without restarting the worker.
+
 For each ready destination the preferred lane cycles through three fresh
 offers and one recovery offer. Recovery here means retries, expired claims,
 and automatic recovery jobs, not explicitly submitted manual replays. A

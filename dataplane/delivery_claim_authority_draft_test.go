@@ -793,6 +793,59 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		if err := admin.QueryRow(ctx, "SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1", mixed.project).Scan(&usageAfter); err != nil || usageAfter != usageBefore {
 			t.Fatalf("fair scheduling changed accepted quota: %d→%d %v", usageBefore, usageAfter, err)
 		}
+
+		// Old commissioned projects may have valid due deliveries before intake
+		// mapping is commissioned. Keep those leases serviceable even while
+		// mapped work remains busy; do not invent a workspace or accept foreign
+		// projects as compatibility candidates.
+		unmapped := seedTenant(t, ctx, admin, 10)
+		exec("UPDATE hookstride_data.projects SET delivery_publisher_login=$1::regrole::oid WHERE id=$2", publisherName, unmapped.project)
+		exec(commission, unmapped.project, newName, oldName)
+		dueID := publishFleet(unmapped)
+		exec("DELETE FROM hookstride_data.workspace_intake_projects WHERE project_id=$1", foreignProject)
+		if !fairFleetReady(ctx, fleetStore, targetID) {
+			t.Fatal("unmapped delivery-authorized project disabled fair scheduler")
+		}
+		unmappedOffers := 0
+		mappedOffers := 0
+		for range 12 {
+			s := pick()
+			if s.project == unmapped.project {
+				if s.destination != unmapped.endpoints[0] {
+					t.Fatalf("unmapped project offered wrong scope: %+v", s)
+				}
+				unmappedOffers++
+			} else if _, ok := group[s.project]; ok {
+				mappedOffers++
+			} else {
+				t.Fatalf("unexpected or foreign project in compatibility lane: %+v", s)
+			}
+		}
+		if unmappedOffers != 6 || mappedOffers != 6 {
+			t.Fatalf("mixed mapped/unmapped work starved: %d/%d", mappedOffers, unmappedOffers)
+		}
+		job, err := fleetStore.claimFairDelivery(ctx, destinationScope{unmapped.project, unmapped.endpoints[0]}, deliveryLease, false, false, false, false)
+		if err != nil || job == nil || job.id != dueID {
+			t.Fatalf("unmapped authorized offer could not claim exact event: %+v %v", job, err)
+		}
+		if wrote, err := fleetStore.finishDelivery(ctx, *job, deliveryResult{outcome: "delivered", commissioned: true}); !wrote || err != nil {
+			t.Fatalf("unmapped delivery did not acknowledge: %v %v", wrote, err)
+		}
+		// A subsequent mapping must take effect without restarting this worker.
+		exec("INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1,$2)", unmapped.project, workspace[1])
+		_ = seedDelivery(t, ctx, store, unmapped)
+		group[unmapped.project] = 1
+		observed := false
+		for range 30 {
+			s := pick()
+			if _, ok := group[s.project]; !ok {
+				t.Fatalf("unexpected project after mapping transition: %+v", s)
+			}
+			observed = observed || s.project == unmapped.project
+		}
+		if !observed {
+			t.Fatal("project did not join workspace rotation after mapping")
+		}
 	})
 }
 
