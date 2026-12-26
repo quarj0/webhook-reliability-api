@@ -175,18 +175,38 @@ def run():
     assert TP.objects.filter(pk=testing.pk).exists() and TR.objects.filter(pk=tr.pk).exists()
     assert Route.objects.filter(pk=projected.pk).exists()
 
-    # A classified source-default row must not disappear on reverse migration.
+    # Explicitly select the source-default branch, not its sibling join. A
+    # no-op rollback of an unrelated merge leaf proves nothing about guards.
+    assert TR.objects.filter(pk=tr.pk, is_source_default=True).exists()
+    assert Route.objects.filter(pk=projected.pk, is_source_default=True).exists()
     executor = MigrationExecutor(connection)
-    revert = [leaf for leaf in leafs if leaf[0] != APP] + [
-        (APP, "0019_join_legacy_defaults_and_testing_histories"),
-    ]
+    revert = [(APP, "0018_source_default_forwarding")]
+    plan = executor.migration_plan(revert)
+    planned = {(migration.app_label, migration.name, backwards) for migration, backwards in plan}
+    assert (APP, "0019_testing_source_default_forwarding", True) in planned, planned
     try:
-        executor.migrate(revert)
+        executor.migrate(revert, plan=plan)
     except RuntimeError as exc:
         assert "source-default" in str(exc).lower() or "source default" in str(exc).lower()
     else:
-        raise AssertionError("Unsafe rollback unexpectedly succeeded")
+        raise AssertionError("Unsafe Testing rollback unexpectedly succeeded")
     assert TR.objects.filter(pk=tr.pk, is_source_default=True).exists()
+    assert Route.objects.filter(pk=projected.pk, is_source_default=True).exists()
+
+    # Exercise the Production guard separately after intentionally clearing
+    # the synthetic Testing classification. This is disposable data only.
+    TR.objects.filter(is_source_default=True).update(is_source_default=False)
+    executor = MigrationExecutor(connection)
+    revert = [(APP, "0017_testing_metadata_recovery")]
+    plan = executor.migration_plan(revert)
+    planned = {(migration.app_label, migration.name, backwards) for migration, backwards in plan}
+    assert (APP, "0018_source_default_forwarding", True) in planned, planned
+    try:
+        executor.migrate(revert, plan=plan)
+    except RuntimeError as exc:
+        assert "source-default" in str(exc).lower() or "source default" in str(exc).lower()
+    else:
+        raise AssertionError("Unsafe Production rollback unexpectedly succeeded")
     assert Route.objects.filter(pk=projected.pk, is_source_default=True).exists()
     print(
         f"PASS: {history} branch history; preserved route/default classification, "
