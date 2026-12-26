@@ -110,13 +110,15 @@ def test_pipeline_status_requires_healthy_worker_and_keeps_default_json_contract
             if path == "/health/"
             else {"status": "ready"}
             if path == "/ready/"
+            else {"status": "ok", "runtime": "go", "api_version": "v2"}
+            if path == "/api/v2/health/"
             else {"status": "degraded"}
         )
 
     monkeypatch.setattr(cli, "_request", request)
-    result = runner.invoke(cli.app, ["--json", "status", "--pipeline"])
+    result = runner.invoke(cli.app, ["--api-version", "v2", "--json", "status", "--pipeline"])
     assert result.exit_code == 1
-    assert calls == ["/health/", "/ready/", "/status/"]
+    assert calls == ["/health/", "/ready/", "/api/v2/health/", "/status/"]
     assert json.loads(result.stdout)["pipeline"]["status"] == "degraded"
 
 
