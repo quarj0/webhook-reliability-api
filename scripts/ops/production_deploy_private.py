@@ -161,16 +161,6 @@ def _host_settings(profile):
     return result
 
 
-GO_ORIGINS = {
-    "HOOKSTRIDE_GO_DASHBOARD_ORIGIN": "go-api",
-    "HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN": "go-destination-probe",
-}
-
-
-PUBLIC_GO_ORIGINS = ("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "HOOKSTRIDE_GO_INBOUND_ORIGIN")
-PUBLIC_API = "https://api.hookstride.com"
-
-
 def stage_private(active, candidate, slot):
     """Prepare a pinned image. Never bind ports or create a worker."""
 
