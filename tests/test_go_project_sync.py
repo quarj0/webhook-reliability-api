@@ -1838,3 +1838,65 @@ def test_test_studio_accepts_only_one_scoped_signed_event(
                 (probe_id, event_id),
             ]
     assert control.get(root + "events/").data["count"] == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_managed_default_forwarding_seals_over_102_source_connections(
+    staging_project, settings, monkeypatch,
+):
+    from apps.controlplane.go_inbound_sync import seal_managed_sources
+    from apps.ingress.models import EventRoute, IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
+    project = staging_project()
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com")
+    # Only public-edge availability is synthetic. Exercise the actual
+    # scoped control API, provider secret validation, default route and sealing.
+    monkeypatch.setattr(control_api, "shopify_ingest_origin", lambda _: "https://go.example.test")
+    monkeypatch.setattr(control_api, "shopify_setup_available", lambda _: True)
+    settings.HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT = 0
+    settings.HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT = 0
+    user = get_user_model().objects.create_user(username="source-breadth-owner")
+    AccountMembership.objects.create(account=project.account, user=user, role="developer")
+    _, raw = ControlToken.issue(
+        user=user, name="Source breadth", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    control = APIClient()
+    control.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+    path = f"/control/v2/projects/{project.pk}/incoming/sources/"
+    sources = []
+    for index in range(105):
+        secret = f"synthetic-shopify-key-{index}"
+        created = control.post(path, {
+            "provider": "shopify", "name": f"Account {index}", "routing": "rules",
+            "signing_secret": secret, "default_destination": str(endpoint.pk),
+        }, format="json")
+        assert created.status_code == 201, created.data
+        assert secret not in created.content.decode()
+        assert created.data["default_route"]["is_source_default"] is True
+        sources.append(IncomingSource.objects.get(pk=created.data["id"]))
+    duplicate = control.post(path, {
+        "provider": "shopify", "name": "Duplicate signing identity", "routing": "rules",
+        "signing_secret": "synthetic-shopify-key-0", "default_destination": str(endpoint.pk),
+    }, format="json")
+    assert duplicate.status_code == 400
+    assert IncomingSource.objects.filter(project=project).count() == 105
+    peer = staging_project()
+    peer_endpoint = Endpoint.objects.create(project=peer, name="Other", url="https://example.com")
+    other = IncomingSource.objects.create(
+        project=peer, provider="shopify", name="Other account", routing="rules",
+        signing_secret="synthetic-other-key",
+    )
+    EventRoute.objects.create(
+        source=other, endpoint=peer_endpoint, event_pattern="*", is_source_default=True,
+    )
+    key = b"x" * 32
+    sealed = dict(seal_managed_sources(project.pk, key))
+    assert set(sealed) == {source.pk for source in sources}
+    for source in sources:
+        body = sealed[source.pk]
+        aad = f"hookstride:go-inbound:v1:{project.pk}:{source.pk}".encode("ascii")
+        decoded = json.loads(AESGCM(key).decrypt(body[:12], body[12:], aad))
+        assert decoded["routes"] == [{"event_pattern": "*", "destination": str(endpoint.pk)}]

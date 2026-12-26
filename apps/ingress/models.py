@@ -131,6 +131,9 @@ class EventRoute(models.Model):
     conditions = models.JSONField(blank=True, default=dict, db_default={})
     condition_signature = models.CharField(blank=True, default="", db_default="", max_length=64)
     condition_pattern = models.CharField(blank=True, default="", db_default="", max_length=160)
+    # One unfiltered default forwarding path per source is not a custom rule.
+    # Historic explicit routes remain counted; never infer their provenance.
+    is_source_default = models.BooleanField(default=False, db_default=False, editable=False)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -160,6 +163,17 @@ class EventRoute(models.Model):
                     )
                 ),
                 name="ing_condition_legacy_safe",
+            ),
+            models.UniqueConstraint(
+                fields=["source"], condition=models.Q(is_source_default=True),
+                name="ing_one_source_default",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(is_source_default=False) | models.Q(
+                    event_pattern="*", match_path="", match_value="", conditions={},
+                    condition_pattern="", condition_signature="",
+                )),
+                name="ing_source_default_plain_selector",
             ),
         ]
 
@@ -651,6 +665,7 @@ class TestingWorkspaceRoute(models.Model):
     conditions = models.JSONField(default=dict, blank=True)
     payload_format = models.CharField(max_length=12, default="envelope")
     field_map = models.JSONField(default=dict, blank=True)
+    is_source_default = models.BooleanField(default=False, db_default=False, editable=False)
     is_active = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -659,6 +674,18 @@ class TestingWorkspaceRoute(models.Model):
             models.CheckConstraint(
                 condition=models.Q(payload_format__in=("envelope", "raw", "mapped")),
                 name="testing_route_payload_format",
+            ),
+            models.UniqueConstraint(
+                fields=["source"], condition=models.Q(is_source_default=True),
+                name="testing_one_source_default",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(is_source_default=False)
+                    | models.Q(event_pattern="*", conditions={}, payload_format="envelope",
+                               field_map={})
+                ),
+                name="testing_source_default_plain",
             ),
         ]
 

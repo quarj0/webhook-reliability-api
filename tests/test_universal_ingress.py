@@ -267,6 +267,49 @@ class UniversalIngressAPITests(APITestCase):
             len(set(Event.objects.values_list("idempotency_key", flat=True))), 1
         )
 
+    @patch("apps.ingress.views.deliver_event.delay")
+    def test_source_default_signed_delivery_bills_distinct_sources_once(self, delay):
+        self.project.monthly_event_quota = 2
+        self.project.save(update_fields=["monthly_event_quota"])
+        sources = [self.make_source(secret=f"test-source-{i}") for i in range(105)]
+        EventRoute.objects.bulk_create([
+            EventRoute(source=source, endpoint=self.endpoint, event_pattern="*",
+                       is_source_default=True)
+            for source in sources
+        ])
+        payload = {"id": "shared-provider-local-id", "type": "booking.confirmed"}
+        with self.captureOnCommitCallbacks(execute=True):
+            first = self.ingest(sources[0], payload)
+            second = self.ingest(sources[-1], payload)
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertNotEqual(first.data["id"], second.data["id"])
+        duplicate = self.ingest(sources[-1], payload)
+        self.assertTrue(duplicate.data["duplicate"])
+        self.assertEqual(duplicate.data["id"], second.data["id"])
+        self.assertEqual(UsageMonthly.objects.get(project=self.project).events_ingested, 2)
+        self.assertEqual(IncomingMessage.objects.count(), 2)
+        self.assertEqual(Event.objects.count(), 2)
+        self.assertEqual(delay.call_count, 2)
+
+    @override_settings(HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=0)
+    def test_legacy_default_route_conversion_requires_custom_capacity(self):
+        source = self.make_source()
+        route = EventRoute.objects.create(
+            source=source, endpoint=self.endpoint, event_pattern="*", is_source_default=True,
+        )
+        path = f"/api/v1/routes/{route.pk}/"
+        denied = self.client.patch(path, {"event_pattern": "booking.created"},
+                                   format="json", **self.auth)
+        self.assertEqual(denied.status_code, 403, denied.data)
+        route.refresh_from_db()
+        self.assertTrue(route.is_source_default)
+        self.assertEqual(route.event_pattern, "*")
+        paused = self.client.patch(path, {"is_active": False}, format="json", **self.auth)
+        self.assertEqual(paused.status_code, 200, paused.data)
+        resumed = self.client.patch(path, {"is_active": True}, format="json", **self.auth)
+        self.assertEqual(resumed.status_code, 200, resumed.data)
+
     def test_signature_required_and_payload_tampering_rejected(self):
         source = self.make_source()
         raw = b'{"id":"evt-1","type":"secure.action"}'
