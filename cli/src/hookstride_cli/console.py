@@ -142,7 +142,7 @@ def _missing_send_destination(args: list[str]) -> bool:
     # We deliberately inspect only known options. Unknown options remain
     # Click's responsibility, without interpreting their values as a key.
     index = 2
-    valued = {"--type", "--payload-file", "--timeout"}
+    valued = {"--type", "--payload-file", "--timeout", "--idempotency-key"}
     while index < len(args):
         token = args[index]
         if token in {"--help", "-h"}:
@@ -162,6 +162,8 @@ class HookstrideConsole:
         self.session = session
         self.start_environment = session.environment
         self.origins = dict(cli.ORIGINS)
+        self.versions = dict(cli.DEFAULT_API_VERSIONS)
+        self.versions[session.environment] = session.api_version
         self.origins[session.environment] = session.origin
         self.project = session.project or _saved_project(session.environment)
         self.session.project = self.project
@@ -263,6 +265,7 @@ class HookstrideConsole:
         rows = [
             ["Environment", self.environment],
             ["API", self.session.origin],
+            ["API version", self.session.api_version],
             ["Project", project],
             ["Authenticated token", "configured" if self._current_token() else "missing"],
         ]
@@ -281,11 +284,12 @@ class HookstrideConsole:
             raise cli.CLIError("Use 'set env dev' or 'set env production'.")
         self.session.environment = target
         self.session.origin = self.origins[target]
+        self.session.api_version = self.versions[target]
         self.project = _saved_project(target)
         self.session.project = self.project
         self._write(
             f"[green]✓[/green] Environment: [bold]{target}[/bold] "
-            f"({_env_hint(self._current_token())})"
+            f"(API {self.session.api_version}, {_env_hint(self._current_token())})"
         )
 
     def _login(self) -> None:
@@ -314,7 +318,7 @@ class HookstrideConsole:
         self.logged_out.discard(self.environment)
         try:
             with self._token_scope():
-                info = cli._request(self.session, "/control/v2/me/")
+                info = cli._request(self.session, self.session.route("/control/v2/me/"))
         except (cli.CLIError, ValueError, TypeError):
             if previous is None:
                 self.tokens.pop(self.environment, None)
@@ -348,7 +352,10 @@ class HookstrideConsole:
             raise cli.CLIError("Usage: events show EVENT_UUID.")
         if args[:2] == ["events", "send"] and _missing_send_destination(args):
             raise cli.CLIError("Usage: events send DESTINATION_UUID [--wait].")
-        options = ["--env", self.environment, "--api-url", self.session.origin]
+        options = [
+            "--env", self.environment, "--api-url", self.session.origin,
+            "--api-version", self.session.api_version,
+        ]
         if self.project:
             options += ["--project", self.project]
         if json_output:
