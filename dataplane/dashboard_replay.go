@@ -125,7 +125,9 @@ const privateReplayV2Marker = "X-Hookstride-Private-Replay-V2"
 // missing event from a mixed-version route miss.
 func (a api) registerDashboardReplayRoutes(mux *http.ServeMux) {
 	register := func(method, legacy, canonical string, handler http.HandlerFunc) {
-		mux.HandleFunc(method+" /api/v1/dashboard/"+legacy, handler)
+		if !a.retireLegacyV1 {
+			mux.HandleFunc(method+" /api/v1/dashboard/"+legacy, handler)
+		}
 		mux.HandleFunc(method+" "+privateReplayV2Base+canonical, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(privateReplayV2Marker, "1")
 			w.Header().Set("Cache-Control", "private, no-store")

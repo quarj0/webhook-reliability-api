@@ -6,7 +6,6 @@ is hosted separately on Cloudflare and accesses the control API server-side.
 
 from django.urls import include, path
 
-from apps.billing.catalog_api import public_billing_catalog
 from apps.billing.views import paystack_webhook
 
 from .control_urls import control_urlpatterns
@@ -17,9 +16,6 @@ urlpatterns = [
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),
     path("status/", operational_status, name="operational-status"),
-    path(
-        "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
-    ),
     *legacy_webhook_urlpatterns(),
     path("", include("config.testing_workspace_urls")),
     *control_urlpatterns(),

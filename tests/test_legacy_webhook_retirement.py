@@ -7,6 +7,7 @@ from config.legacy_webhook_urls import legacy_webhook_urlpatterns
 
 class LegacyWebhookRetirementTests(SimpleTestCase):
     execution_paths = (
+        "/api/v1/billing/catalog/",
         "/api/v1/events/",
         "/api/v1/events/fanout/",
         "/api/v1/events/11111111-1111-1111-1111-111111111111/replay/",
@@ -28,5 +29,6 @@ class LegacyWebhookRetirementTests(SimpleTestCase):
             with self.assertRaises(Resolver404):
                 resolve(route, urlconf=urls)
         self.assertIsNotNone(resolve("/control/v2/projects/", urlconf=urls))
+        self.assertIsNotNone(resolve("/control/v2/billing/catalog/", urlconf=urls))
         with self.assertRaises(Resolver404):
             resolve("/api/v2/events/", urlconf=urls)

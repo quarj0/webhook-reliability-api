@@ -143,6 +143,10 @@ func main() {
 	// V2 is the normal public data-plane API. Tenant authorization and
 	// database ownership, not a deployment feature flag, gate execution.
 	const publicV2 = true
+	retireLegacyV1, err := legacyWebhookRetirement(os.LookupEnv("HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	managedKey := os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY")
 	idleSelection := !fleet && os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1" &&
 		pilot == "" && workerProjects == ""
@@ -230,6 +234,7 @@ func main() {
 			scopedResourceCapability: (postgresStore{ingressReader}).scopedResourceKeyCapability,
 			publicProjectAPI:         !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:              publicV2,
+			retireLegacyV1:           retireLegacyV1,
 			pollingLease:             polling,
 			writes:                   intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:                      admission,
