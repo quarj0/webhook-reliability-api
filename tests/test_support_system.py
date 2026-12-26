@@ -917,7 +917,10 @@ class SupportAPITests(TestCase):
 
     @patch("apps.support.api.stream_answer")
     def test_cli_is_known_and_command_examples_are_safe(self, model):
-        for question in ("Do you have a CLI I can use?", "How do I install Hookstride CLI?"):
+        for question in (
+            "Do you have a CLI I can use?", "How do I install Hookstride CLI?",
+            "What CLI version is published and can I use v2 on development?",
+        ):
             with self.subTest(question=question):
                 response = self.client.post(
                     "/control/v1/support/ai/",
@@ -925,9 +928,17 @@ class SupportAPITests(TestCase):
                 )
                 self.assertEqual(response.status_code, 200)
                 body = b"".join(response.streaming_content).decode()
-                self.assertIn("uv tool install hookstride-cli==1.0.0", body)
+                self.assertIn("uv tool install hookstride-cli", body)
+                self.assertIn("uv tool upgrade hookstride-cli", body)
+                self.assertIn("1.2.0", body)
+                self.assertNotIn("hookstride-cli==", body)
                 self.assertIn("not a PyPI release", body)
-                self.assertIn("does not accept", body)
+                self.assertIn("defaults to v1", body)
+                self.assertIn("defaults to v2", body)
+                self.assertIn("--api-version v2", body)
+                self.assertIn("256 KiB", body)
+                self.assertIn("--idempotency-key", body)
+                self.assertIn("no automatic version fallback", body)
                 self.assertNotIn("hookstride-cli>=2.0.0", body)
                 self.assertIn("hookstride --env production console", body)
                 self.assertIn("--env production", body)
@@ -939,11 +950,13 @@ class SupportAPITests(TestCase):
         ))
         model.assert_not_called()
 
-    def test_cli_development_forwarding_does_not_assume_published_v2_client(self):
+    def test_cli_development_forwarding_requires_authorized_preview(self):
         guidance = canned_answer("How do I test webhooks locally?")
-        self.assertIn("1.0.0 cannot use the v2-only development API", guidance)
-        self.assertIn("do not install an unpublished version from PyPI", guidance)
-        self.assertIn("uv run --locked --project cli hookstride --env dev listen", guidance)
+        self.assertIn("published Hookstride CLI 1.2.0", guidance)
+        self.assertIn("Development defaults to API v2", guidance)
+        self.assertIn("restricted preview, not generally available", guidance)
+        self.assertIn("hookstride --env dev --api-version v2 projects list", guidance)
+        self.assertNotIn("uv run --locked --project cli", guidance)
         self.assertNotIn("hookstride-cli>=2.0.0", guidance)
 
     @patch("apps.support.api.stream_answer")
@@ -962,9 +975,17 @@ class SupportAPITests(TestCase):
                 )
                 self.assertEqual(response.status_code, 200)
                 body = b"".join(response.streaming_content).decode()
-                self.assertIn("uv tool install hookstride-cli==1.0.0", body)
+                self.assertIn("uv tool install hookstride-cli", body)
+                self.assertIn("uv tool upgrade hookstride-cli", body)
+                self.assertIn("1.2.0", body)
+                self.assertNotIn("hookstride-cli==", body)
                 self.assertIn("not a PyPI release", body)
-                self.assertIn("does not accept", body)
+                self.assertIn("defaults to v1", body)
+                self.assertIn("defaults to v2", body)
+                self.assertIn("--api-version v2", body)
+                self.assertIn("256 KiB", body)
+                self.assertIn("--idempotency-key", body)
+                self.assertIn("no automatic version fallback", body)
                 self.assertNotIn("hookstride-cli>=2.0.0", body)
                 self.assertIn("hookstride --env production console", body)
                 self.assertIn("Control API token", body)

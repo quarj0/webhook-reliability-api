@@ -256,24 +256,26 @@ short acknowledgment authorizes sensitive actions. Never attach transcripts
 without a reviewed opt-in.
 
 ## Command-line interface (CLI)
-Hookstride provides the official command-line tool, hookstride-cli. Install
-with `uv tool install hookstride-cli==1.0.0` or `pipx install hookstride-cli==1.0.0`
-(Python 3.11 or newer). PyPI currently publishes 1.0.0, targeting API v1.
-CLI 2.0.0 is a source candidate, not a PyPI release. Refer to the official
-CLI guide for actual published releases and compatibility. Check the installed version with
-`hookstride --version`, upgrade with `uv tool upgrade hookstride-cli` and
-inspect `hookstride --help`. The CLI documentation is at
-https://hookstride.com/docs#cli-console; match the installed CLI version against that
-guide. Do not invent the version of a published release or promise that an
-unpublished version can be installed from a registry.
+Hookstride CLI 1.2.0 is published on PyPI for Python 3.11 or newer.
+Install the latest release with `uv tool install hookstride-cli` or
+`pipx install hookstride-cli`. Upgrade an existing installation with
+`uv tool upgrade hookstride-cli` or `pipx upgrade hookstride-cli`.
+In an active virtual environment, `pip install -U hookstride-cli` upgrades to the
+latest release. Pin a version only when explicitly needed for reproducibility.
+Check `hookstride --version`
+and `hookstride --help`. CLI 2.0.0 is a source candidate, not a PyPI release.
+See https://hookstride.com/docs#cli-console for version compatibility.
 
-For a production account, use `hookstride --env production console` or
-`hookstride --env production projects list`. The installed CLI 1.0.0 cannot
-use the v2-only development API. Use an environment-compatible client and
-matching credentials; `--env dev` changes the origin, not the API version. CLI workflows include listing projects and
-destinations, key metadata, delivery history, metrics, incoming routing, usage
-and billing. Use installed help for commands supported by your version. Never
-request authentication credentials through chat.
+Production defaults to API v1; development defaults to API v2. Put global
+`--env production` or `--env dev` and, when deliberately overriding version,
+`--api-version v1` or `--api-version v2` before the command. There is no automatic
+API-version fallback. Check endpoint status using `hookstride status` or
+`hookstride --env dev --api-version v2 status`; compatibility does not establish
+production v2 availability. Use environment-specific credentials. For example,
+`hookstride --env production console` opens the interactive console and
+`hookstride --env production projects list` lists permitted projects. The CLI
+supports account-scoped listing, project management, delivery history, metrics,
+incoming routing, usage and billing as allowed. Never request credentials in chat.
 
 ## CLI authentication and console
 Management, listing and account-scoped CLI operations use a Control API
@@ -367,19 +369,22 @@ payloads to Support. On receiving 429 or 503, observe Retry-After and the
 error type. A 409 means the same key conflicts with a prior submission.
 
 ## CLI installation and event testing
-Install the official CLI using its documented version and installation command
-at https://hookstride.com/docs#cli-console. Use the hidden terminal prompt with a
-Control API token for account management. A real `events send DESTINATION_UUID
---wait` uses a separate project delivery API key. The published CLI 1.0.0 accepts JSON object files up to 64 KiB and does not
-support `--idempotency-key`. A verified v2 source candidate supports that
-option and 256 KiB payload files; check installed command help. Do not tell
-customers to install an unpublished version from PyPI. `--wait` polls an event ID; a poll timeout is not a failed submission
-or cancellation. Check the returned event ID before retrying an uncertain
-send. In a v2-capable client, reuse the original stable key and payload. In
-1.0.0, reconcile the event history before deciding whether to send again.
-Use disposable receivers you control and avoid real customer payloads in
-tests. The event detail and status filters provide delivery diagnostics.
-Do not paste credentials, recovery codes or private payloads in Support.
+Use the published CLI 1.2.0 and its documented version. Control API tokens
+authenticate account management; a separate project delivery API key sends
+events. V1 payload files are limited to 64 KiB and v2 to 256 KiB. Both versions
+accept a stable `--idempotency-key`. Example:
+`hookstride --env dev --api-version v2 events send DESTINATION_UUID --type order.paid --payload-file order.json --idempotency-key order-12345 --wait`.
+V2 alone supports negotiated 202 held receipts; a 429 rejection means no
+event was accepted under that rejection contract. A known accepted/held ID
+must be polled; do not re-POST merely because polling failed. The CLI
+preserves the accepted ID and idempotency key even when polling fails.
+For an uncertain submission without a confirmed receipt, reconcile status and
+reuse the same origin, API version, stable idempotency key and payload. The CLI
+does not automatically retry or fall back to another API version.
+Local forwarding via `listen` is a restricted preview; explain only for
+authorized projects and never imply general availability. Use isolated
+receivers you control and synthetic payloads in tests; never use production
+for local experiments or share credentials, recovery codes or private payloads.
 
 ## Team invitations, roles and workspace ownership
 Workspace owners or authorized administrators can open a project > Team to invite a colleague by email and assign an allowed role. Existing members and pending invitations appear there. Authorized managers may change roles, remove non-owner members, revoke invitations or resend invitations. Role restrictions apply: only owners can manage certain administrator changes and billing. Workspace owners can initiate ownership transfer to an existing eligible member with an authenticator; the dashboard asks for the new owner's exact email and a fresh MFA code, then both parties must sign in again. Review recipient and permissions carefully before applying changes. Support can explain team access, invitations and transfer steps, but must not grant access, remove people or transfer ownership through chat.
