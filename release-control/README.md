@@ -547,3 +547,31 @@ run/job/log/artifact and sign verified evidence in locally enrolled trusted
 context, not trust publisher claims or pretend it was a source-repo run.
 GitHub private artifact attestations may require Enterprise Cloud; no
 assumption that this optional feature is available.
+
+
+The inert private workflow installation template is
+release-control/templates/private-bridge-observer.yml. It pins exact public
+tools revision 8eaf6491ca92c803454da68494d2bd6a7f56eba6, uses only
+contents:read/packages:read native token and GitHub-hosted ubuntu-24.04,
+manual owner-only exact reviewed private main/control/source refs, bounded
+10-minute timeout. Installing it changes private-control main SHA; review
+and pin the new actual commit/workflow ID/file SHA before any owner trust
+enrollment. No install or dispatch yet. The owner must first confirm actual
+private Actions allowance or explicitly approve bounded cost; failed
+preallocation budget probe is not permission to retry/spend. Metadata-only
+requires no old metadata, no pull and only known scratch/prior versions.
+After actual separate publication, bridge-proof may receive exact original
+base manifest/config bytes via separately authorized private repository
+secret storage (base64, GitHub secret size limit applies; otherwise hold
+and choose another approved private mechanism). These are sensitive private
+metadata, not owner tokens/private keys; decode to private runner temp,
+check raw known hashes, never print or artifact the bytes. No old package
+read needed. Private run writes only nonsecret evidence artifact and
+authenticated log checksum, native GitHub read-only evidence verifier
+reacquires exact private workflow/run/attempt/job/log/artifact metadata
+and canonical bytes, no extraction or owner key transfer. Native observation
+is not GitHub Enterprise artifact attestation or deployment authority.
+The existing owner publication plan must still be explicitly aligned to
+the new native observer identity and exact enrolled control SHA before any
+write; no fallback to pretending it is ordinary quarj0 reader or a source
+repository hosted run.

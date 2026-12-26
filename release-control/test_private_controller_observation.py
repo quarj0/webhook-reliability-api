@@ -102,3 +102,26 @@ def test_docker_never_inherits_workflow_token(monkeypatch):
     env = docker_environment()
     assert env["DOCKER_CONFIG"] == "/tmp/isolated-fixture"
     assert "GH_TOKEN" not in env and "BASE_CONFIG_B64" not in env
+
+
+def test_inert_private_workflow_template():
+    from pathlib import Path
+
+    import yaml
+
+    path = Path(__file__).parent / "templates/private-bridge-observer.yml"
+    raw = path.read_text()
+    doc = yaml.safe_load(raw)
+    expected = {"contents": "read", "packages": "read"}
+    assert doc["permissions"] == expected
+    job = doc["jobs"]["private-bridge-observer"]
+    assert job["permissions"] == expected and job["runs-on"] == "ubuntu-24.04"
+    assert job["timeout-minutes"] == 10
+    assert "workflow_dispatch" in raw
+    assert "TOOLS_SHA: 8eaf6491ca92c803454da68494d2bd6a7f56eba6" in raw
+    assert (
+        "docker push" not in raw and "id-token: write" not in raw and "packages: write" not in raw
+    )
+    assert "path: ${{ env.EVIDENCE_DIR }}/evidence.json" in raw
+    assert "HOOKSTRIDE_HISTORICAL_BASE_MANIFEST_B64" in raw
+    assert "HOOKSTRIDE_HISTORICAL_BASE_CONFIG_B64" in raw

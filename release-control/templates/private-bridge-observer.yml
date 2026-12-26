@@ -1,0 +1,138 @@
+# INERT public-source template. Install only after explicit owner approval
+# in quarj0/hookstride-private-release-control, not the public project.
+name: Private bridge read-only observer
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        required: true
+        type: choice
+        options: [metadata, bridge-proof]
+      reviewed_control_revision:
+        required: true
+        type: string
+      reviewed_source_revision:
+        required: true
+        type: string
+      bridge_manifest:
+        required: false
+        type: string
+      bridge_tag:
+        required: false
+        type: string
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: private-bridge-observer
+  cancel-in-progress: false
+jobs:
+  private-bridge-observer:
+    if: github.repository == 'quarj0/hookstride-private-release-control' && github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_control_revision && github.actor == 'quarj0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      CONTROL_SHA: ${{ inputs.reviewed_control_revision }}
+      SOURCE_SHA: ${{ inputs.reviewed_source_revision }}
+      MODE: ${{ inputs.confirm }}
+      BRIDGE_DIGEST: ${{ inputs.bridge_manifest }}
+      BRIDGE_TAG: ${{ inputs.bridge_tag }}
+      TOOLS_SHA: 8eaf6491ca92c803454da68494d2bd6a7f56eba6
+      TOOL_DIR: ${{ runner.temp }}/hookstride-private-observer-tools
+      METADATA_DIR: ${{ runner.temp }}/hookstride-private-observer-metadata
+      DOCKER_CONFIG: ${{ runner.temp }}/hookstride-private-observer-registry
+      EVIDENCE_DIR: ${{ runner.temp }}/hookstride-private-observer-evidence
+    steps:
+      - name: Pin reviewed private workflow, source and public verifier tools
+        run: |
+          set -Eeuo pipefail
+          set +x
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = quarj0/hookstride-private-release-control
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$CONTROL_SHA"
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_ACTOR" = quarj0
+          test "$GITHUB_TRIGGERING_ACTOR" = quarj0
+          [[ "$CONTROL_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$MODE" = metadata || "$MODE" = bridge-proof ]]
+          if test "$MODE" = metadata; then
+            test -z "$BRIDGE_DIGEST"
+            test -z "$BRIDGE_TAG"
+          else
+            [[ "$BRIDGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$BRIDGE_TAG" =~ ^owner-bridge-[0-9]{10}-[0-9]{18,30}$ ]]
+          fi
+          umask 077
+          test ! -e "$TOOL_DIR"
+          test ! -e "$EVIDENCE_DIR"
+          install -d -m0700 "$TOOL_DIR" "$EVIDENCE_DIR"
+          gitclean() {
+            env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c credential.helper= -c core.hooksPath=/dev/null "$@"
+          }
+          gitclean init -q "$TOOL_DIR/repo"
+          gitclean -C "$TOOL_DIR/repo" fetch --no-tags --depth=1 https://github.com/quarj0/webhook-reliability-api.git "$TOOLS_SHA"
+          test "$(gitclean -C "$TOOL_DIR/repo" rev-parse FETCH_HEAD)" = "$TOOLS_SHA"
+          gitclean -C "$TOOL_DIR/repo" archive "$TOOLS_SHA" release-control scripts/ops | tar -x -C "$TOOL_DIR"
+      - name: Decode independently pinned private historical metadata only for bridge proof
+        if: inputs.confirm == 'bridge-proof'
+        env:
+          BASE_MANIFEST_B64: ${{ secrets.HOOKSTRIDE_HISTORICAL_BASE_MANIFEST_B64 }}
+          BASE_CONFIG_B64: ${{ secrets.HOOKSTRIDE_HISTORICAL_BASE_CONFIG_B64 }}
+        run: |
+          set -Eeuo pipefail
+          set +x
+          umask 077
+          test ! -e "$METADATA_DIR"
+          install -d -m0700 "$METADATA_DIR"
+          python3 -I -B - <<'PYTHON'
+          import base64, hashlib, os
+          from pathlib import Path
+          directory = Path(os.environ["METADATA_DIR"])
+          for env, name, digest in (
+              ("BASE_MANIFEST_B64", "base.manifest", "8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d"),
+              ("BASE_CONFIG_B64", "base.config", "e93c973377c3d9dd0a0ec1838a0081b60ec4db7b657ba04647073381d5468626"),
+          ):
+              value = base64.b64decode(os.environ[env], validate=True)
+              if not 0 < len(value) <= 1024*1024 or hashlib.sha256(value).hexdigest() != digest:
+                  raise SystemExit("Pinned historical metadata refused.")
+              fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+              with os.fdopen(fd, "wb") as stream:
+                  stream.write(value)
+          PYTHON
+      - name: Read-only dedicated bridge registry authentication for bridge proof
+        if: inputs.confirm == 'bridge-proof'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          set +x
+          test ! -e "$DOCKER_CONFIG"
+          install -d -m0700 "$DOCKER_CONFIG"
+          umask 077
+          printf '%s\n' '{"auths":{"ghcr.io":{}}}' > "$DOCKER_CONFIG/config.json"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+      - name: Observe exact private bridge metadata or immutable bridge-only proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          set +x
+          args=(--mode "$MODE" --control "$CONTROL_SHA" --source "$SOURCE_SHA" --tools "$TOOLS_SHA" --output "$EVIDENCE_DIR/evidence.json")
+          if test "$MODE" = bridge-proof; then
+            args+=(--digest "$BRIDGE_DIGEST" --tag "$BRIDGE_TAG" --base-manifest "$METADATA_DIR/base.manifest" --base-config "$METADATA_DIR/base.config")
+          fi
+          python3 -B -E -s "$TOOL_DIR/release-control/private_controller_observation.py" "${args[@]}"
+      - name: Preserve only canonical nonsecret independent evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: private-bridge-observer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE_DIR }}/evidence.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Discard only runner-private authentication and provenance inputs
+        if: always()
+        run: |
+          rm -rf -- "$DOCKER_CONFIG" "$METADATA_DIR" "$TOOL_DIR"
