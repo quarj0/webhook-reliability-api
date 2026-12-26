@@ -22,6 +22,7 @@ def main():
     django.setup()
 
     from django.db import connection, transaction
+    from django.db.migrations.recorder import MigrationRecorder
     from django.utils import timezone
 
     from apps.alerts.models import FailureAlertRateWindow
@@ -40,12 +41,31 @@ def main():
         "billing_kind": "period", "amount_minor": 19900, "currency": "GHS",
         "monthly_event_quota": 100_000,
     })
+    # The current main may already have performed the verification-state
+    # migration. Do not pretend a new Ops-only upgrade runs it a second time.
+    # The fixture IDs carry the seed schema generation through the backup and
+    # restore without weakening the assertion that every record is preserved.
+    verification_schema = MigrationRecorder(connection).migration_qs.filter(
+        app="controlplane", name="0009_billingrecord_verification_state",
+    ).exists()
+    seeded_current = (
+        verification_schema if mode == "seed"
+        else BillingRecord.objects.filter(external_id="legacy-team-verified-pending").exists()
+    )
     expected = {
-        "legacy-flex-paid": ("flex", "succeeded", 3000, 10_000, flex_terms),
-        "legacy-flex-refunded": ("flex", "refunded", 3000, 10_000, flex_terms),
-        "legacy-team-pending": ("team", "pending", 19900, None, team_terms),
-        "legacy-team-unsnapshotted": ("team", "pending", 19900, None, None),
+        "legacy-flex-paid": ("flex", "succeeded", 3000, 10_000, flex_terms, ""),
+        "legacy-flex-refunded": ("flex", "refunded", 3000, 10_000, flex_terms, ""),
     }
+    if seeded_current:
+        expected.update({
+            "legacy-team-verified-pending": ("team", "pending", 19900, None, team_terms, "pending"),
+            "legacy-team-unverified-unsnapshotted": ("team", "unverified", 19900, None, None, ""),
+        })
+    else:
+        expected.update({
+            "legacy-team-pending": ("team", "pending", 19900, None, team_terms, ""),
+            "legacy-team-unsnapshotted": ("team", "pending", 19900, None, None, ""),
+        })
     with transaction.atomic():
         if mode == "seed":
             assert not Account.objects.exists()
@@ -69,13 +89,17 @@ def main():
                         timezone.now() + timedelta(days=15) if code == "team" else None
                     ),
                 )
-                for ref, (plan, status, amount, granted, terms) in expected.items():
+                for ref, (plan, status, amount, granted, terms, provider_status) in expected.items():
                     if plan != code:
                         continue
+                    verification_fields = (
+                        {"provider_status": provider_status} if verification_schema else {}
+                    )
                     record = BillingRecord.objects.create(
                         subscription=sub, provider="direct", external_id=ref,
                         plan_code=plan, status=status, amount_minor=amount, currency="GHS",
                         occurred_at=timezone.now(), credits_granted=granted, purchase_terms=terms,
+                        **verification_fields,
                     )
                     if status == "refunded":
                         BillingRefund.objects.create(
@@ -112,11 +136,12 @@ def main():
         for window in FailureAlertRateWindow.objects.all():
             assert (window.reserved_count, window.test_email_count) == (3, 2)
         assert BillingRecord.objects.count() == len(expected)
-        for ref, (plan, status, amount, granted, terms) in expected.items():
+        for ref, (plan, status, amount, granted, terms, provider_status) in expected.items():
             record = BillingRecord.objects.get(external_id=ref)
-            if mode == "upgraded" and status == "pending":
+            if mode == "upgraded" and verification_schema and not seeded_current and status == "pending":
                 status = "unverified"
-                assert record.provider_status == ""
+            if verification_schema:
+                assert record.provider_status == provider_status
             assert (record.plan_code, record.status, record.amount_minor) == (plan, status, amount)
             assert record.currency == "GHS"
             assert record.credits_granted == granted
