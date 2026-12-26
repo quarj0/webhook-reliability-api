@@ -1,6 +1,5 @@
 """Verified exact-domain SAML discovery; DNS proof is not user identity proof."""
 
-import re
 import secrets
 from datetime import timedelta
 
@@ -51,7 +50,11 @@ def normalized_domain(value):
         domain = idna.encode(value, uts46=True, std3_rules=True).decode("ascii").lower()
     except idna.IDNAError as exc:
         raise ValueError("Invalid domain") from exc
-    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain):
+    labels = domain.split(".")
+    if len(labels) < 2 or any(
+        not label or any(char not in "abcdefghijklmnopqrstuvwxyz0123456789-" for char in label)
+        for label in labels
+    ):
         raise ValueError("Invalid domain")
     # Exact hostname only; private and ICANN public suffixes never qualify.
     extracted = PSL(domain)
