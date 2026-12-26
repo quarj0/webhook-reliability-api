@@ -144,6 +144,7 @@ def test_held_intake_receipt_wins_over_destination_word_and_timing_is_not_status
     "What native sources are supported?",
     "Number of inbound integrations?",
     "Which providers does Hookstride support?",
+    "Which incoming payment providers does Hookstride support?",
 ])
 def test_source_catalog_public_count_is_registry_backed(question):
     from apps.support.native_catalog import native_catalog_reply
@@ -164,6 +165,10 @@ def test_source_catalog_public_count_is_registry_backed(question):
     "List my account's sources",
     "Create an incoming source",
     "Show my source signing secret",
+    "Which payment providers does Hookstride support for checkout?",
+    "Which SAML providers are supported?",
+    "What outbound alert integrations do you support?",
+    "Which SDK integrations are available?",
 ])
 def test_catalog_never_intercepts_scoped_or_mutating_requests(question):
     from apps.support.native_catalog import native_catalog_reply
@@ -178,7 +183,12 @@ def test_status_stage_followup_does_not_guess_from_stale_or_incidental_numbers()
     assert intake and "original idempotency key" in intake[0]
     receiver = resolve_public_guide("my receiver", ["I got a 429"])
     assert receiver and "receiver" in receiver[0].lower()
+    intake503 = resolve_public_guide("the event api", ["I got a 503"])
+    assert intake503 and "503" in intake503[0] and "Retry-After" in intake503[0]
+    receiver503 = resolve_public_guide("my receiver", ["I got a 503"])
+    assert receiver503 and "HTTP 503" in receiver503[0] and "receiver" in receiver503[0].lower()
     for prior in (
+        ["I got 429 or 503"],
         ["I got a 429", "Tell me about Hookstride"],
         ["I got 429 seconds"],
         ["My receiver returned HTTP 429"],

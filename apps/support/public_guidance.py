@@ -358,7 +358,7 @@ def _status_stage_followup(question, prior):
     if not prior_reply or "Which endpoint returned the code:" not in prior_reply[0]:
         return None
     _, codes = _status_evidence(prior)
-    if codes != (429,):
+    if codes not in ((429,), (503,)):
         return None
     if re.fullmatch(
         r"(?:it was |from |on |i mean )?(?:the )?"
@@ -366,13 +366,18 @@ def _status_stage_followup(question, prior):
         r"(?:sending|outgoing|submission) (?:api|endpoint)|/api/v2/events/)"
         r"[?.!\s]*", text,
     ):
-        return _intake_rate_limit_reply()
+        if codes == (429,):
+            return _intake_rate_limit_reply()
+        return _reply(
+            held_receipt_answer("What do 202, 429 and 503 intake responses mean?"),
+            ("Billing and Refund Policy", "/billing-policy"),
+        )
     if re.fullmatch(
         r"(?:it was |from |on |i mean )?(?:my |our |the )?"
         r"(?:receiver|destination|receiving endpoint|downstream service)[?.!\s]*",
         text,
     ):
-        return _receiver_status_reply((429,))
+        return _receiver_status_reply(codes)
     return None
 
 

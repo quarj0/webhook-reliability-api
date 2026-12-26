@@ -861,6 +861,8 @@ class EnterpriseSupportConversationTests(TestCase):
             ("the event api", ("Hookstride event API", "Retry-After",
                               "original idempotency key", "poll that original event",
                               "never share your API key")),
+            ("I got a 503", ("Which endpoint returned the code",)),
+            ("the event api", ("503", "unconfirmed", "Retry-After", "Do not re-POST")),
         )
         for q, expected in prompts:
             response, frames, answer = self.ask(q, conv)

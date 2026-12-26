@@ -31,6 +31,16 @@ _CLARIFY = re.compile(
 
 
 def _catalog_question(text):
+    # The generic "providers/integrations" shorthand can mean authentication,
+    # billing, SDKs or alert delivery. Only an explicitly incoming context may
+    # disambiguate those terms as source catalog questions.
+    incoming = re.search(r"\b(?:incoming|inbound|native|webhook)\b", text)
+    if re.search(
+        r"\b(?:saml|sso|idp|login|sign[ -]in|authentication provider|"
+        r"alerts?|notification channels?|outbound|checkout|payment (?:processor|gateway)|"
+        r"billing|sdks?)\b", text,
+    ) and not incoming:
+        return False
     return bool(_TOPIC.search(text) and _COUNT.search(text) and not _SCOPED.search(text)
                 and not re.search(r"\b(?:create|delete|disable|enable|rotate|"
                                   r"failed|failing|error|secret|token|key|"
