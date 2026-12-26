@@ -70,6 +70,9 @@ func projectInboundPayload(data map[string]json.RawMessage, fields []payloadFiel
 	if err != nil || len(body) > maxPayload {
 		return nil, errors.New("transformed payload exceeds supported limits")
 	}
+	if _, err := storedRawJSONBytes(body); err != nil {
+		return nil, err
+	}
 	return body, nil
 }
 
