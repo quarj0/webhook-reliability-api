@@ -141,7 +141,8 @@ class FixtureHost:
         return True
 
     def verify_old_rollback_route(self, _):
-        return self._step("verify_old_rollback_route") and not self.new_route and not self.new_writable
+        return (self._step("verify_old_rollback_route") and not self.new_route
+                and not self.new_writable)
 
     def restore_old_route_while_fenced(self, _):
         assert not self.new_writable
@@ -196,9 +197,8 @@ class FreshCutoverTests(TestCase):
                     ("new_target","00000000-0000-0000-0000-000000000000"),
                     ("new_database","hookstride_go_staging"),
                     ("candidate_receipt_sha256","not-a-hash")):
-            with self.subTest(k=k):
-                with self.assertRaises(ValueError):
-                    validate({**self.plan,k:v})
+            with self.subTest(k=k), self.assertRaises(ValueError):
+                validate({**self.plan,k:v})
         host=FixtureHost(self.journal)
         with self.assertRaisesRegex(ValueError,"approval"):
             apply(host,self.journal,self.plan,approved_plan_sha256="f"*64)
