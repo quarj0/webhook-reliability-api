@@ -1,0 +1,39 @@
+name: Owner bridge publication operator offline rehearsal
+on:
+  push:
+    branches: [review/owner-bridge-publication-operator]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/owner-bridge-publication-operator'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          enable-cache: false
+      - name: Synthetic local signing and mock registry writer
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          PYTHONPATH=release-control uv run --frozen pytest -q release-control/test_operator_publication.py release-control/test_retained_bridge_release.py release-control/test_owner_rehearsal_gate.py
+  system-python-312:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/owner-bridge-publication-operator'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Actual system Python local signing and registry-reader syntax only
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python -I -B release-control/operator_signing.py --help
+          python -I -B release-control/observe_private_registry.py --help
+          python -B -c 'from pathlib import Path; files = ["operator_signing.py", "observe_private_registry.py", "owner_publication_writer.py", "registry_roundtrip_observation.py", "independent_registry_observation.py", "compose_publication_documents.py", "prepare_retained_publication_launcher.py", "prepare_independent_registry_observer.py"]; [compile((Path("release-control") / p).read_bytes(), p, "exec") for p in files]'
