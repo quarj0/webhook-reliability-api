@@ -235,8 +235,11 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
                            "assignee_id": (agent_a, agent_b)[1 - winner_index].pk},
                 winner).status_code == 403
     legacy = f"/control/v2/support/admin/tickets/{ticket.pk}/"
-    assert post(client, legacy, {"note": "Legacy bypass", "reply": True},
-                customer_session((agent_a, agent_b)[winner_index])).status_code == 403
+    legacy_auth = customer_session((agent_a, agent_b)[winner_index])
+    assert client.get(legacy, headers=legacy_auth).status_code == 200
+    denied = post(client, legacy, {"note": "Legacy bypass", "reply": True}, legacy_auth)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "Use the claimed ticket in the operator support desk."
     assert ticket.notes.count() == 1
     assert post(client, op, reply, winner).status_code == 200
     assert post(client, op, reply, winner).status_code == 409
@@ -248,6 +251,35 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
     assert thread.json()["transcript"] == []
     assert ticket.notes.count() == 2
     assert ticket.notifications.filter(kind="reply").count() == 1
+
+    # History erasure must not turn the automatic ticket into a legacy-write target.
+    erased = client.delete(CHAT, {"conversation": token, "project_id": str(project.pk)},
+                           content_type="application/json", headers=customer)
+    assert erased.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.conversation_id is None
+    denied = post(client, legacy, {"note": "Legacy bypass after erase", "reply": True},
+                  legacy_auth)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "Use the claimed ticket in the operator support desk."
+    assert ticket.notes.count() == 2
+
+    # A combined claim/reply race can emit exactly one customer-facing reply.
+    second = handoff_receipt(post(client, CHAT, {
+        "message": "Talk to a person", "handoff_request_id": str(uuid4()),
+        "project_id": str(project.pk),
+    }, customer))
+    second_ticket = SupportTicket.objects.get(pk=second["ticket_id"])
+    second_op = f"{QUEUE}{second_ticket.pk}/"
+    version = client.get(second_op, headers=staff[0]).json()["updated_at"]
+    combined = {"version": version, "assignment": "claim",
+                "note": "One operator response", "reply": True}
+    results = pair(lambda index, browser: post(browser, second_op, combined, staff[index]).status_code)
+    assert sorted(results) == [200, 409]
+    second_ticket.refresh_from_db()
+    assert second_ticket.assigned_to_id == (agent_a, agent_b)[results.index(200)].pk
+    assert second_ticket.notes.filter(is_public=True).count() == 1
+    assert second_ticket.notifications.filter(kind="reply").count() == 1
 
     membership.is_active = False
     membership.save(update_fields=["is_active"])
