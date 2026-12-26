@@ -376,7 +376,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                       : !testing && item.id === "logs" && liveResources.eventCount !== null
                         ? String(liveResources.eventCount)
                         : !testing && item.id === "sources" && liveResources.sourcesConfirmed
-                          ? String(sources.length)
+                          ? String(liveResources.sourcePagination?.count ?? sources.length)
                           : null,
                 })),
               }))

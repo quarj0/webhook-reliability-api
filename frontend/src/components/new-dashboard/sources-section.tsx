@@ -83,6 +83,16 @@ export function SourcesSection({
     if(!live){setResourceDelete({kind:'source',item:src});return;}
     setSourceError('');setSourceDelete(src);
   }
+  const awaitingSources = live && !liveResources.sourcesConfirmed;
+  const loadingSources = awaitingSources && !liveResources.missingPrimary;
+  const filtered = sourceQuery.trim() || sourceProviderFilter !== "All" || sourceStatusFilter !== "All";
+  const emptyState = loadingSources
+    ? <span role="status" className="inline-flex items-center gap-2 text-zinc-400">
+        <span aria-hidden="true" className="size-3 rounded-full border-2 border-zinc-700 border-t-indigo-400 motion-safe:animate-spin"/>
+        Loading sources…
+      </span>
+    : awaitingSources ? "Sources unavailable."
+    : filtered ? "No sources match your filters." : "No inbound sources registered in this environment yet.";
   const availableManaged = live && !liveResources?.loading ? liveResources?.nativeSetupProviders ?? [] : [];
   const customSetupAvailable = live && !liveResources?.loading && liveResources?.customSetupAvailable === true;
   return (
@@ -91,7 +101,7 @@ export function SourcesSection({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-zinc-100">
-                    Inbound Webhook Sources ({liveResources.sourcePagination?.count??sources.length})
+                    Inbound Webhook Sources {awaitingSources ? null : <>({liveResources.sourcePagination?.count ?? sources.length})</>}
                   </h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
                     {isSandboxEnv ? 'Simulated sources. Signature methods are shown for reference.' : 'Dedicated ingestion URLs with raw payload signature verification and deduplication'}
@@ -135,7 +145,7 @@ export function SourcesSection({
                         : 'bg-[#09090b] text-zinc-400 border-zinc-800 hover:text-zinc-200'
                     }`}
                   >
-                    {sourceProviderDisplayName(prov)} ({count})
+                    {sourceProviderDisplayName(prov)}{!awaitingSources && <> ({count})</>}
                   </button>
                 ))}
               </div>
@@ -217,7 +227,9 @@ export function SourcesSection({
               </div>
             </div>
 
-            {sourceViewMode === 'table' ? (
+            {sourceViewMode === 'grid' && !paginatedSources.length ? (
+              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 py-10 text-center text-xs text-zinc-500">{emptyState}</div>
+            ) : sourceViewMode === 'table' ? (
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
@@ -287,9 +299,7 @@ export function SourcesSection({
                       {paginatedSources.length === 0 && (
                         <tr>
                           <td colSpan={6} className="py-10 text-center text-zinc-500">
-                            {live && liveResources.firstRead
-                              ? <div role="status" aria-label="Loading sources" className="h-5 rounded bg-zinc-800 motion-safe:animate-pulse"/>
-                              : live && liveResources.missingPrimary ? "Sources unavailable." : "No inbound sources registered in this environment yet."}
+                            {emptyState}
                           </td>
                         </tr>
                       )}
@@ -345,7 +355,7 @@ export function SourcesSection({
             )}
 
             {/* Pagination Footer */}
-            <div className="px-4 py-3 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
+            {!awaitingSources && <div className="px-4 py-3 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
               <span>
                 Showing{' '}
                 <strong className="font-mono text-zinc-100">
@@ -375,7 +385,7 @@ export function SourcesSection({
                   Next
                 </button>
               </div>
-            </div>
+            </div>}
 
             {sourceNotice&&<p role="status" data-testid="source-lifecycle-notice" className="p-3 text-xs text-zinc-300">{sourceNotice}{sourceMutation?.revision&&<button type="button" className="ml-2 text-indigo-300 underline" onClick={()=>setSourceMutation({...sourceMutation})}>Check publication</button>}</p>}
             {sourceError&&!sourceDelete&&<p role="alert" className="p-3 text-xs text-rose-300">{sourceError}</p>}

@@ -138,7 +138,7 @@ export function LiveRoutingPanel({projectId,showPreview=false,resourceRevision="
     <div className={card}>
       <div className="p-4 border-b border-zinc-800/90 flex flex-wrap justify-between items-center gap-3">
         <div><h3 className="text-sm font-semibold text-zinc-100">Active Source-to-Destination Connections</h3><p className="text-xs text-zinc-400 mt-1">Event filters and backend-supported conditions. Transformations are configured per destination.</p></div>
-        <div className="flex gap-2"><button className={secondary} disabled={busy} onClick={()=>changePage(page)}>Refresh</button><button className={primary} disabled={busy||stale||!inventory?.capabilities.create||!selectableSources.length||!activeEndpoints.length} onClick={()=>open()}><Plus className="w-3.5 h-3.5"/>Add Connection</button></div>
+        <div className="flex gap-2"><button className={secondary} disabled={busy} onClick={()=>{onChanged?.();void changePage(page);}}>Refresh</button><button className={primary} disabled={busy||stale||!inventory?.capabilities.create||!selectableSources.length||!activeEndpoints.length} onClick={()=>open()}><Plus className="w-3.5 h-3.5"/>Add Connection</button></div>
       </div>
       {!inventory?<p role="status" className="p-4 text-xs text-zinc-400">{error?"Routing inventory unavailable.":"Loading connection rules…"}</p>:
       <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-zinc-500 uppercase"><tr>{["Source","Destination","Event Filter","Conditions","Status","Actions"].map(label=><th key={label} className="p-3">{label}</th>)}</tr></thead><tbody className="divide-y divide-zinc-800">{routes.map(route=><tr key={route.id}>
