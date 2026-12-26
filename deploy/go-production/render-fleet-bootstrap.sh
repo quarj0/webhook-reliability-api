@@ -212,6 +212,7 @@ SQL
 cat "$root/dataplane/production_publisher_grants.sql" \
     "$root/dataplane/production_publisher_configuration.sql" \
     "$root/dataplane/production_publisher_refresh.sql" \
+    "$root/dataplane/production_publisher_initial_free.sql" \
     "$root/dataplane/production_api_acceptance.sql" \
     "$root/dataplane/production_api_inbound.sql" \
     "$root/dataplane/production_api_reads.sql" \

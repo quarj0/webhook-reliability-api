@@ -21,6 +21,7 @@ from apps.controlplane.go_production_config import (
     publish_staged_configuration,
     stage_commissioned_configuration,
 )
+from apps.controlplane.go_production_initial_free import activate_initial_free
 
 
 def read_commissioned_binding(target, *, workspace_id, expected_target_id):
@@ -52,7 +53,7 @@ def read_commissioned_binding(target, *, workspace_id, expected_target_id):
 def refresh_commissioned_workspace(
     target, *, workspace_id, expected_target_id, delivery_key, inbound_key,
 ):
-    """Refresh, renew and observe only already commissioned workspaces.
+    """Refresh and observe owned workspaces; activate only pristine initial Free.
 
     Source reservations and snapshots commit before any target write. Target
     publication consumes a single-use witness and revalidates ownership.
@@ -69,8 +70,16 @@ def refresh_commissioned_workspace(
     binding = read_commissioned_binding(
         target, workspace_id=workspace_id, expected_target_id=expected_target_id,
     )
-    if binding is None:
-        return "uncommissioned"
+    initial = binding is None
+    if initial:
+        if not activate_initial_free(target, workspace_id=workspace_id,
+                                     expected_target_id=expected_target_id):
+            return "uncommissioned"
+        binding = read_commissioned_binding(
+            target, workspace_id=workspace_id, expected_target_id=expected_target_id,
+        )
+        if binding is None:
+            raise GoEscrowConflict("Initial Free publisher did not establish a verified binding.")
     handoff_epoch, bound_allocation_id = binding
     allocation = _read_allocation(workspace_id, bound_allocation_id)
     if allocation.workspace_id != workspace_id or allocation.target_id != expected_target_id:
@@ -121,4 +130,4 @@ def refresh_commissioned_workspace(
     )
     publish_staged_configuration(target, allocation_id=allocation.pk, stage_id=stage, **context)
     reconcile_commissioned_usage(target, allocation_id=allocation.pk, **context)
-    return "refreshed"
+    return "activated" if initial else "refreshed"
