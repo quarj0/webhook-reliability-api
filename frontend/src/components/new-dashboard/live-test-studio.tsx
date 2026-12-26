@@ -2,15 +2,14 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Send } from "lucide-react";
-import { matchedStudioReceipt, TEST_STUDIO_WORKFLOW, validStudioDraft } from "@/lib/dashboard-test-studio";
+import { matchedStudioReceipt, matchesSessionTestCapability, TEST_STUDIO_WORKFLOW, validStudioDraft } from "@/lib/dashboard-test-studio";
 
 type Target = { id: string; name: string; status: string; transport: string | null; signingProtocol?: string | null };
 type Attempt = { id: string; draft: string };
-const validKey = /^whrks?_[a-f0-9]{16}_[A-Za-z0-9_-]{43}$/;
 const uid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const control = "w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-zinc-200 disabled:opacity-60";
 const primary = "w-full rounded-lg bg-indigo-600 py-2.5 font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50";
-const unconfirmed = "The test may have been accepted. Re-enter your key and retry the same event, or check Delivery Inspector first.";
+const unconfirmed = "The test may have been accepted. Retry the same event, or check Delivery Inspector first.";
 
 export function LiveTestStudio({
   project, identity, role, phase, targets, available, canAdd, onAdd, onSources, onAccepted, onInspect,
@@ -26,23 +25,46 @@ export function LiveTestStudio({
   const [eventId, setEventId] = useState("");
   const [error, setError] = useState("");
   const [canReset, setCanReset] = useState(false);
+  const [capability, setCapability] = useState({target: "", phase: "idle"});
+  const [probe, setProbe] = useState(0);
   const inFlight = useRef<AbortController | null>(null);
   useEffect(() => () => inFlight.current?.abort(), []);
   const storageKey = "hookstride:production-test-studio:v1:" + identity + ":" + project;
   const eligible = targets.filter(target => target.status === "Active" && target.transport === "http");
   const chosen = eligible.find(target => target.id === picked);
   const canManage = ["owner", "admin", "developer"].includes(role);
-  const canSend = canManage && available && phase === "ready" && Boolean(chosen) && Boolean(identity);
+  const selected = chosen?.id ?? "";
+  const scopeKey = project + ":" + selected + ":" + identity + ":" + role;
+  const readiness = capability.target === scopeKey ? capability.phase : "checking";
+  const canCheck = canManage && available && phase === "ready" && Boolean(selected) && Boolean(identity);
+  const canSend = canCheck && readiness === "ready";
+  useEffect(() => {
+    if (!canCheck) return;
+    const controller = new AbortController();
+    const check = async () => {
+      try {
+        const response = await fetch(
+          `/api/projects/${project}/destinations/${selected}/go-test?workflow=${TEST_STUDIO_WORKFLOW}`,
+          {method:"GET", cache:"no-store", credentials:"same-origin",
+            signal:AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])},
+        );
+        const body = await response.json().catch(() => null);
+        if (!controller.signal.aborted) setCapability({target:scopeKey,
+          phase:response.status === 200 && matchesSessionTestCapability(body, project, selected, TEST_STUDIO_WORKFLOW)
+            ? "ready" : "unavailable"});
+      } catch {
+        if (!controller.signal.aborted) setCapability({target:scopeKey,phase:"unavailable"});
+      }
+    };
+    void check();
+    return () => controller.abort();
+  }, [canCheck, project, selected, scopeKey, probe]);
   const signing = chosen?.signingProtocol === "standard_webhooks" ? "Standard Webhooks signature" : "Hookstride HMAC signature";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSend || !chosen || inFlight.current || eventId) return;
-    const input = event.currentTarget.elements.namedItem("delivery_key") as HTMLInputElement;
-    const key = input.value.trim();
-    input.value = "";
     const kind = eventType.trim();
-    if (!validKey.test(key)) { setError("Enter an active project API key with Events: Write access."); return; }
     if (!validStudioDraft(kind, payload)) { setError("Enter an event type (1–160 printable characters) and valid JSON up to 256 KiB."); return; }
 
     const controller = new AbortController();
@@ -53,7 +75,7 @@ export function LiveTestStudio({
     let started = false;
     let prior: Attempt | undefined;
     try {
-      // Persist only opaque retry metadata. Never store the API key or full JSON.
+      // Persist only opaque retry metadata, never the event payload or any credential.
       const data = new TextEncoder().encode(JSON.stringify([chosen.id, kind, payload]));
       const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
       const draft = Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
@@ -75,7 +97,7 @@ export function LiveTestStudio({
       const response = await fetch(`/api/projects/${project}/destinations/${chosen.id}/go-test`, {
         method: "POST", cache: "no-store", credentials: "same-origin",
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
-        headers: { "Content-Type": "application/json", "X-Hookstride-Delivery-Key": key },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ request_id: requestId, workflow: TEST_STUDIO_WORKFLOW, event_type: kind, payload_json: payload }),
       });
       const result = await response.json().catch(() => null);
@@ -109,7 +131,7 @@ export function LiveTestStudio({
       {phase === "loading" ? <p role="status" className="text-zinc-400">Loading eligible destinations…</p>
         : phase === "unavailable" ? <p role="status" className="text-zinc-400">Destination inventory could not be verified. Reload this page to retry.</p>
         : eligible.length ? <label className="block space-y-1 text-zinc-400">Target Destination
-          <select aria-label="Target Destination" value={chosen?.id ?? ""} onChange={e => setPicked(e.target.value)} className={control}>
+          <select aria-label="Target Destination" value={chosen?.id ?? ""} onChange={e => { setCapability({target:"",phase:"idle"}); setPicked(e.target.value); }} className={control}>
             <option value="">Choose an active receiver</option>
             {eligible.map(target => <option key={target.id} value={target.id}>{target.name}</option>)}
           </select>
@@ -127,10 +149,13 @@ export function LiveTestStudio({
       <label className="block space-y-1 text-zinc-400">Event Type
         <input aria-label="Event Type" value={eventType} onChange={e => setEventType(e.target.value)} maxLength={160} required className={control} />
       </label>
-      {canSend && !eventId && <label className="block space-y-1 text-zinc-400">Project delivery API key
-        <input name="delivery_key" type="password" autoComplete="off" spellCheck={false} maxLength={66} required className={control} />
-        <span>Use an active key for this project with Events: Write. A real test uses one event from your allowance.</span>
-      </label>}
+      {canCheck && !eventId && <div className="space-y-1 text-zinc-400">
+        {readiness === "checking" ? <p role="status">Checking live test authorization…</p>
+          : readiness === "ready" ? <p>Your signed-in project role authorizes this test. A real test uses your project's event allowance under current workspace billing terms.</p>
+          : <p role="status">Dashboard session tests are unavailable for this destination. <button type="button"
+              className="text-indigo-300 underline" onClick={() => { setCapability({target:scopeKey,phase:"checking"}); setProbe(value => value+1); }}>
+              Check again</button></p>}
+      </div>}
       {phase === "ready" && !canManage && <p className="text-zinc-400">Your project role can view destinations but cannot dispatch a test.</p>}
       {phase === "ready" && canManage && available && !identity && <p className="text-zinc-400">Your verified account identifier is not available yet. Destinations can be viewed, but dispatch is disabled until the account refreshes.</p>}
       {phase === "ready" && canManage && !available && <p className="text-zinc-400">Production test dispatch is not available from this project’s current delivery runtime.</p>}
