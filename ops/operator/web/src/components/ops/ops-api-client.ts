@@ -54,6 +54,7 @@ const bounded = (value: unknown): boolean => count(value) && (value as number) <
 /** The production report is intentionally only the retained authoritative Django slice. */
 export function parseLegacyDelivery(value: unknown, days: PeriodDays): LegacyDeliverySnapshot {
   if (!obj(value) || value.days !== days || !dateTime(value.start) || !dateTime(value.as_of) ||
+      value.window_basis !== 'accepted_at' ||
       value.coverage !== 'legacy_django_production_excluding_go_handoffs' ||
       !obj(value.go) || value.go.available !== false || value.go.report !== null ||
       !(value.failed_count === null ? value.failed_count_lower_bound === 100001 :
@@ -67,7 +68,7 @@ export function parseLegacyDelivery(value: unknown, days: PeriodDays): LegacyDel
         count(row.attempts) &&
         (row.httpStatus === null || (count(row.httpStatus) && (row.httpStatus as number) >= 100 &&
           (row.httpStatus as number) <= 599)) &&
-        (row.failedAt === null || dateTime(row.failedAt)) &&
+        (row.lastAttemptAt === null || dateTime(row.lastAttemptAt)) &&
         typeof row.failure === 'string' && row.failure.length <= 200)) throw new Error('invalid_report');
   if (value.queue === null) {
     if (value.queue_lower_bound !== 100001) throw new Error('invalid_report');

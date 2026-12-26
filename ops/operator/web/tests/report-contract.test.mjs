@@ -17,6 +17,7 @@ test('legacy delivery distinguishes zero, bounded unknown and unavailable Go',()
   for(const mutate of [
     r=>r.go={available:true,report:{due:0}},
     r=>r.coverage='all_fleet',
+    r=>r.window_basis='failed_at',
     r=>r.days=30,
     r=>r.queue.expired=1,
     r=>r.queue.oldest_due_seconds=null,

@@ -10,7 +10,8 @@ is introduced.
 
 The report excludes handed-off projects and the configured legacy Go pilot; it
 includes internal production canaries for operational queue health. Windows are
-1, 7 or 30 UTC calendar days of retained Django records. Queue and failure counts
+1, 7 or 30 UTC calendar days of retained Django records by acceptance date;
+last attempt time is shown separately. Queue and failure counts
 are capped at 100,000; a 100,001 lower bound is explicit and individual counts
 are null beyond that limit. A PostgreSQL read-only REPEATABLE READ transaction keeps queue counts, failure
 counts and page records on one authority snapshot. Failure rows are paginated (30) and include only

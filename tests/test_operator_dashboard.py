@@ -1102,6 +1102,7 @@ def test_legacy_go_delivery_bridge_queue_scope_and_bounded_report(
     assert "no-store" in response["Cache-Control"]
     report = response.json()
     assert report["coverage"] == "legacy_django_production_excluding_go_handoffs"
+    assert report["window_basis"] == "accepted_at"
     assert report["go"] == {"available": False, "report": None}
     assert report["queue"]["due"] == 1 and report["queue"]["scheduled"] == 1
     assert report["queue"]["delivering"] == 1 and report["queue"]["expired"] == 1
@@ -1109,10 +1110,10 @@ def test_legacy_go_delivery_bridge_queue_scope_and_bounded_report(
     assert report["failed_deliveries"] == [{
         "eventId": str(failed.pk), "workspaceId": str(account.pk), "projectId": str(legacy.pk),
         "destinationId": str(failed.endpoint_id), "attempts": 2, "httpStatus": 503,
-        "failedAt": report["failed_deliveries"][0]["failedAt"],
+        "lastAttemptAt": report["failed_deliveries"][0]["lastAttemptAt"],
         "failure": "The receiver reported a server failure.",
     }]
-    assert report["failed_deliveries"][0]["failedAt"]
+    assert report["failed_deliveries"][0]["lastAttemptAt"]
     for secret in (
         "Sensitive customer name", "private receiver", "raw-private-body", "private.event",
         "private.example.test", "secret-token", "private raw response", "private raw error",

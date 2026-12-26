@@ -250,6 +250,7 @@ export interface LegacyDeliverySnapshot {
   days: PeriodDays;
   start: string;
   as_of: string;
+  window_basis: "accepted_at";
   coverage: "legacy_django_production_excluding_go_handoffs";
   go: { available: false; report: null };
   queue: OpsOverviewSnapshot["delivery"]["queue"] | null;
@@ -263,7 +264,7 @@ export interface LegacyDeliverySnapshot {
     destinationId: string;
     attempts: number;
     httpStatus: number | null;
-    failedAt: string | null;
+    lastAttemptAt: string | null;
     failure: string;
   }>;
   next_page: number | null;

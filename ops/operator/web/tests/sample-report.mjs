@@ -7,7 +7,7 @@ export function sampleReport(days=1) {
 export function sampleLegacyDelivery(days=7) {
   return {
     days,start:'2026-12-01T00:00:00Z',as_of:'2026-12-07T20:00:00Z',
-    coverage:'legacy_django_production_excluding_go_handoffs',go:{available:false,report:null},
+    window_basis:'accepted_at',coverage:'legacy_django_production_excluding_go_handoffs',go:{available:false,report:null},
     queue:{due:2,scheduled:1,delivering:0,expired:0,oldest_due_seconds:30},queue_lower_bound:null,
     failed_count:1,failed_count_lower_bound:null,next_page:null,
     failed_deliveries:[{
@@ -15,7 +15,7 @@ export function sampleLegacyDelivery(days=7) {
       workspaceId:'00000000-0000-4000-8000-000000000002',
       projectId:'00000000-0000-4000-8000-000000000003',
       destinationId:'00000000-0000-4000-8000-000000000004',
-      attempts:2,httpStatus:503,failedAt:'2026-12-01T01:01:00Z',
+      attempts:2,httpStatus:503,lastAttemptAt:'2026-12-01T01:01:00Z',
       failure:'The receiver reported a server failure.',
     }],
   };

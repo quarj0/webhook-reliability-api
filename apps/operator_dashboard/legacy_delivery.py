@@ -111,13 +111,13 @@ class OpsLegacyDeliveryView(StaffOpsView):
                         "destinationId": str(row["endpoint_id"]),
                         "attempts": row["attempt_count"],
                         "httpStatus": code,
-                        "failedAt": row["failure_at"],
+                        "lastAttemptAt": row["failure_at"],
                         "failure": classify_delivery_attempt(code, row["last_error"]),
                     })
         except (DatabaseError, ValueError, TypeError):
             return Response({"detail": "Legacy delivery diagnostics unavailable."}, status=503)
         return Response({
-            "days": days, "start": start, "as_of": now,
+            "days": days, "start": start, "as_of": now, "window_basis": "accepted_at",
             "coverage": "legacy_django_production_excluding_go_handoffs",
             "go": {"available": False, "report": None},
             "queue": queue, "queue_lower_bound": queue_bound,
