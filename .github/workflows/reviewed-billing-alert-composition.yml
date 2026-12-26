@@ -27,6 +27,7 @@ on:
   pull_request:
     branches: [backend-dev]
     paths:
+      - 'tests/test_billing_capacity_quote.py'
       - 'apps/alerts/recovery_tasks.py'
       - 'tests/test_recovery_alerts.py'
       - '.github/workflows/reviewed-billing-alert-composition.yml'
@@ -106,6 +107,7 @@ jobs:
               "test_go_generation_replay_does_not_reserve_or_rebroadcast_occurrence",
               "test_go_issue_mute_revokes_fanout_without_sending_or_replaying",
               "test_periodic_alert_scans_survive_source_session_recycling",
+              "test_quote_expiry_tracks_whole_second_boundary_and_rejects_exact_deadline",
           }
           names = {case.attrib["name"] for case in cases}
           assert required <= names, f"Missing exact regression cases: {required - names}"
