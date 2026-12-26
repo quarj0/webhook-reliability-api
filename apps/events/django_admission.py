@@ -105,6 +105,12 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
     )
     if project is None:
         raise AdmissionFreezeConflict("The project is not active in this workspace.")
+    # Keep the single-project path fail-closed on historical Testing fences.
+    # Do not take a workspace lock here: it would invert ordinary intake locks.
+    if Project.objects.filter(account_id=workspace_id).exclude(
+        environment=Project.Environment.PRODUCTION,
+    ).filter(django_admission_epoch__isnull=False).exists():
+        raise AdmissionFreezeConflict("A non-Production project has a legacy admission fence.")
     if project.django_admission_epoch is not None:
         if project.django_admission_epoch != epoch:
             raise AdmissionFreezeConflict("The project already has an admission freeze.")

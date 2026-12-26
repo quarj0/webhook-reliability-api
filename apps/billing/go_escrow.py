@@ -37,6 +37,16 @@ def _production_projects(workspace_id):
     return projects.filter(environment=Project.Environment.PRODUCTION)
 
 
+def _require_production_allocation_scope(allocation):
+    # Include archived Production projects in historical metering. Check the
+    # whole durable allocation, not merely the subset with positive usage.
+    production_ids = {
+        str(pk) for pk in _production_projects(allocation.workspace_id).values_list("pk", flat=True)
+    }
+    if set(allocation.project_ids) - production_ids:
+        raise GoEscrowConflict("The reservation includes non-Production scope.")
+
+
 def _next_month(now):
     if now.month == 12:
         return now.date().replace(year=now.year + 1, month=1, day=1)
@@ -90,9 +100,7 @@ def _reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at)
             subscription_id, units, expires_at,
         ):
             raise GoEscrowConflict("The allocation identity has a different reservation.")
-        production_ids = {str(pk) for pk in production_projects.values_list("pk", flat=True)}
-        if set(previous.project_ids) - production_ids:
-            raise GoEscrowConflict("An existing reservation includes non-Production scope.")
+        _require_production_allocation_scope(previous)
         return previous
     if WorkspaceGoAllocation.objects.filter(pk=allocation_id).exists():
         raise GoEscrowConflict("The allocation identity is unavailable.")
@@ -295,15 +303,25 @@ def renew_workspace_allowance(target, *, workspace_id, expected_target_id):
     if _target_identity(target) != expected:
         raise GoEscrowConflict("Go target identity does not match.")
     now = timezone.now().astimezone(UTC)
-    allocations = WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id)
-    previous = allocations.filter(month__lt=now.date().replace(day=1)).order_by("-month").first()
-    if previous is None or previous.target_id != expected:
-        raise GoEscrowConflict("Renewal requires a previously bound workspace.")
-    _production_projects(workspace_id)  # Reject ambiguous scope before settling any old grant.
-    expired = allocations.filter(consumed__isnull=True, expires_at__lte=now).order_by("epoch")
+    with transaction.atomic(durable=True):
+        lock_workspace(workspace_id)
+        allocations = WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id)
+        previous = allocations.filter(
+            month__lt=now.date().replace(day=1),
+        ).order_by("-month").first()
+        if previous is None or previous.target_id != expected:
+            raise GoEscrowConflict("Renewal requires a previously bound workspace.")
+        _require_production_allocation_scope(previous)
+        expired = list(allocations.filter(
+            consumed__isnull=True, expires_at__lte=now,
+        ).order_by("epoch"))
+        # Validate every historical allocation before the first target write,
+        # including zero-usage siblings. The later binding repeats the fence.
+        for allocation in expired:
+            if allocation.target_id != expected:
+                raise GoEscrowConflict("An expired reservation belongs to another target.")
+            _require_production_allocation_scope(allocation)
     for allocation in expired:
-        if allocation.target_id != expected:
-            raise GoEscrowConflict("An expired reservation belongs to another target.")
         seal_and_reconcile(target, workspace_id=workspace_id, allocation_id=allocation.pk)
     scope = set(_production_projects(workspace_id).filter(
         is_active=True, account__is_active=True,
@@ -348,12 +366,8 @@ def _target_identity(target):
 def _bind_target(workspace_id, allocation_id, target_id, *, provisioning=False):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
+    _require_production_allocation_scope(allocation)
     if provisioning:
-        production_ids = {
-            str(pk) for pk in _production_projects(workspace_id).values_list("pk", flat=True)
-        }
-        if set(allocation.project_ids) - production_ids:
-            raise GoEscrowConflict("The reservation includes non-Production scope.")
         if allocation.refund_seal_requested_at is not None:
             raise GoEscrowConflict("The allocation is awaiting a refund seal.")
         if allocation.consumed is not None:
@@ -685,6 +699,7 @@ def seal_and_reconcile(target, *, workspace_id, allocation_id):
 def reconcile_open_usage(target, *, workspace_id, allocation_id):
     """Publish a committed Go usage snapshot while keeping the full reservation held."""
     allocation = _read_allocation(workspace_id, allocation_id)
+    _require_production_allocation_scope(allocation)
     if allocation.consumed is not None:
         return allocation
     if allocation.target_id is None or allocation.target_id != _target_identity(target):
@@ -793,6 +808,7 @@ def _publish_open_usage(
 ):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
+    _require_production_allocation_scope(allocation)
     if commissioned_binding is not None:
         _require_commissioned_snapshot_binding(allocation, commissioned_binding)
     if allocation.consumed is not None:
@@ -815,6 +831,7 @@ def _publish_open_usage(
 
 
 def _record_project_usage(allocation, usage):
+    _require_production_allocation_scope(allocation)
     projects = _production_projects(allocation.workspace_id).filter(pk__in=usage)
     if projects.count() != len(usage):
         raise GoEscrowConflict("A metered project no longer belongs to the workspace.")
@@ -834,6 +851,7 @@ def _settle(
 ):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
+    _require_production_allocation_scope(allocation)
     if commissioned_binding is not None:
         _require_commissioned_snapshot_binding(allocation, commissioned_binding)
     if allocation.consumed is not None:

@@ -42,6 +42,7 @@ from apps.controlplane.go_paid_pending_publisher import (
 from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.events.django_admission import (
     AdmissionFreezeConflict,
+    freeze_django_admission,
     freeze_workspace_admission,
     read_workspace_drain,
 )
@@ -148,6 +149,32 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
                 project=testing, go_events_ingested__gt=0,
             ).exists())
 
+            # Emulate a malformed historical allocation that retained a
+            # Testing project with zero target usage. No seal or settlement may
+            # start before the complete historical reservation is checked.
+            old_scope, month, expiry = grant.project_ids, grant.month, grant.expires_at
+            prior_month = (month - timedelta(days=1)).replace(day=1)
+            WorkspaceGoAllocation.objects.filter(pk=grant.pk).update(
+                project_ids=[*old_scope, str(testing.pk)],
+                month=prior_month, expires_at=datetime.combine(month, datetime.min.time(), UTC),
+            )
+            with patch.object(go_escrow, "_target_identity", return_value=pin), patch.object(
+                go_escrow, "seal_and_reconcile",
+            ) as seal:
+                with self.assertRaisesRegex(GoEscrowConflict, "non-Production scope"):
+                    renew_workspace_allowance(
+                        MagicMock(), workspace_id=self.owner.pk, expected_target_id=pin,
+                    )
+                seal.assert_not_called()
+            with self.assertRaisesRegex(GoEscrowConflict, "non-Production scope"):
+                go_escrow._settle(self.owner.pk, grant.pk, 0, {})
+            grant.refresh_from_db()
+            self.assertIsNone(grant.consumed)
+            WorkspaceGoAllocation.objects.filter(pk=grant.pk).update(
+                project_ids=old_scope, month=month, expires_at=expiry,
+            )
+            grant.refresh_from_db()
+
             # A previously corrupted archived Testing sibling is not silently
             # excluded from the exact source fence and reservation assertions.
             Project.objects.filter(pk=testing.pk).update(
@@ -155,6 +182,10 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
             )
             with self.assertRaisesRegex(GoEscrowConflict, "legacy admission fence"):
                 reserve_remaining_paid(workspace_id=self.owner.pk, target_id=pin)
+            with self.assertRaisesRegex(AdmissionFreezeConflict, "legacy admission fence"):
+                freeze_django_admission(
+                    workspace_id=self.owner.pk, project_id=self.project.pk, epoch=grant.pk,
+                )
             with self.assertRaisesRegex(AdmissionFreezeConflict, "legacy admission fence"):
                 read_workspace_drain(
                     workspace_id=self.owner.pk, project_ids=grant.project_ids, epoch=grant.pk,
