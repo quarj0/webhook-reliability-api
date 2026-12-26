@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { sealToken } from "@/lib/session";
 import { googleRedirectUri } from "@/lib/google-redirect";
-import { googleSignInEnabled } from "@/lib/google-signin-policy";
+import { googleBackendMatchesSite, googleSignInEnabled } from "@/lib/google-signin-policy";
 import { authenticatedReturnDestination } from "@/lib/support-ticket";
 
 const GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -11,44 +11,44 @@ export const runtime = "nodejs";
 export async function GET(request: NextRequest) {
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
   const secret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  const siteOrigin = process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN;
   const redirect = new URL("/login", request.url);
+  const signup = request.nextUrl.searchParams.get("intent") === "signup";
+  if (signup) redirect.searchParams.set("signup", "1");
   const next = authenticatedReturnDestination(
     request.nextUrl.searchParams.get("next"),
   );
   if (next) redirect.searchParams.set("next", next);
-  if (!googleSignInEnabled(process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN)) {
-    redirect.searchParams.set(
-      "google_error",
-      "Google sign-in is disabled on the development site.",
-    );
-    return NextResponse.redirect(redirect);
+  const fail = (detail: string) => {
+    redirect.searchParams.set("google_error", detail);
+    return NextResponse.redirect(redirect, { headers: { "Cache-Control": "no-store" } });
+  };
+  if (!googleSignInEnabled(siteOrigin)) {
+    return fail("Google sign-in is unavailable for this site.");
+  }
+  if (!googleBackendMatchesSite(siteOrigin, process.env.HOOKSTRIDE_BACKEND_ORIGIN)) {
+    return fail("Google sign-in is not configured for this environment.");
+  }
+  let callback: URL;
+  try {
+    callback = new URL(googleRedirectUri({
+      explicitUri: process.env.HOOKSTRIDE_GOOGLE_REDIRECT_URI,
+      siteOrigin,
+      requestUrl: request.url,
+    }));
+  } catch {
+    return fail("Google sign-in callback is incorrectly configured.");
+  }
+  // Do not mint a host-only state cookie on a preview/www/loopback alias;
+  // start at the configured callback origin and carry only validated intent.
+  if (new URL(request.url).origin !== callback.origin) {
+    const start = new URL("/api/auth/google/start", callback.origin);
+    if (signup) start.searchParams.set("intent", "signup");
+    if (next) start.searchParams.set("next", next);
+    return NextResponse.redirect(start, { headers: { "Cache-Control": "no-store" } });
   }
   if (!clientId || !secret) {
-    redirect.searchParams.set(
-      "google_error",
-      "Google sign-in is not configured for this environment.",
-    );
-    return NextResponse.redirect(redirect);
-  }
-  // Cloudflare already binds HOOKSTRIDE_PUBLIC_SITE_ORIGIN per environment.
-  // Prefer that canonical origin over the request host, so www and the apex
-  // share one registered Google callback without another Worker binding.
-  // An explicit redirect URI is still supported for local/test deployments.
-  const redirectUri = googleRedirectUri({
-    explicitUri: process.env.HOOKSTRIDE_GOOGLE_REDIRECT_URI,
-    siteOrigin: process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN,
-    requestUrl: request.url,
-  });
-  const callback = new URL(redirectUri);
-  if (
-    callback.pathname !== "/api/auth/google/callback" ||
-    (process.env.NODE_ENV === "production" && callback.protocol !== "https:")
-  ) {
-    redirect.searchParams.set(
-      "google_error",
-      "Google sign-in callback is incorrectly configured.",
-    );
-    return NextResponse.redirect(redirect);
+    return fail("Google sign-in is not configured for this environment. Use email or SSO instead.");
   }
 
   const state = randomBytes(32).toString("base64url");
@@ -69,7 +69,6 @@ export async function GET(request: NextRequest) {
   }))
     query.searchParams.set(name, value);
 
-  const signup = request.nextUrl.searchParams.get("intent") === "signup";
   const result = NextResponse.redirect(query, {
     headers: { "Cache-Control": "no-store" },
   });

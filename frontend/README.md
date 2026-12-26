@@ -40,16 +40,17 @@ Provide `HOOKSTRIDE_BACKEND_ORIGIN` (HTTPS for production builds),
 `NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN` (public backend gateway URL), and
 `NEXT_PUBLIC_LEGACY_DASHBOARD_URL` (fallback).
 
-**Cloudflare dev UI deployments do not require Google OAuth credentials.**
-The `hookstride-dev` Worker needs its existing
-`HOOKSTRIDE_SESSION_SECRET` and the public site-origin binding, but not
-`GOOGLE_OAUTH_CLIENT_ID` or `GOOGLE_OAUTH_CLIENT_SECRET`.
-The development login UI hides Google sign-in; email-code login and MFA
-remain available. Remove any placeholder Google variables on the dev Worker
-and match `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` to
-`https://hookstride-dev.quarjoba.workers.dev`. The production Worker
-continues to require real Google OAuth secrets and preserves Google login.
-See `CLOUDFLARE_BETA.md` for the exact strict-config remediation.
+Cloudflare development deployments do not require Google OAuth credentials
+for email/MFA. To use Google sign-in, register a dedicated development web
+client with the exact callback
+`https://hookstride-dev.quarjoba.workers.dev/api/auth/google/callback`.
+Install its client ID and secret as encrypted runtime settings on the
+`hookstride-dev` Worker and matching `backend-dev` Django API. Keep
+`HOOKSTRIDE_PUBLIC_SITE_ORIGIN` and the backend origin on the dev pair; do
+not use production credentials. Without the separate pair, the Google
+entry point fails closed and email-code/SAML alternatives remain available.
+The production Worker continues to require its separate encrypted Google
+client. See `CLOUDFLARE_BETA.md` for the exact commissioning steps.
 
 **Login session visitor IPs:** add the same independent random 32+ character
 `HOOKSTRIDE_LOGIN_METADATA_SECRET` as an encrypted runtime secret on the

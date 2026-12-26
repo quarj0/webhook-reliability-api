@@ -119,6 +119,12 @@ const child = spawn(process.execPath, [
 ], { stdio: "inherit", env: {
   ...process.env,
   HOOKSTRIDE_BACKEND_ORIGIN: "https://127.0.0.1:" + server.address().port,
+  // Synthetic local start-route fixtures. The test does not follow Google
+  // redirects and the callback is rejected before any token request.
+  GOOGLE_OAUTH_CLIENT_ID: "fixture-only-client.apps.googleusercontent.com",
+  GOOGLE_OAUTH_CLIENT_SECRET: "fixture-only-not-a-real-secret",
+  HOOKSTRIDE_PUBLIC_SITE_ORIGIN: "",
+  HOOKSTRIDE_GOOGLE_REDIRECT_URI: "",
   NODE_EXTRA_CA_CERTS: cert,
 } });
 const cleanup = () => { browserTls.close(); server.close(); rmSync(dir, { recursive: true, force: true }); };

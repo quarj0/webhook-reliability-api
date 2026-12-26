@@ -202,6 +202,23 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
             </p>
           )}
 
+          {step === "email" && (
+            <>
+              <div className="hs-auth-alt-stack">
+                {googleEnabled && (
+                  <a className="hs-auth-oauth" href={googleHref}>
+                    {signup ? "Provision with Google" : "Continue with Google"}
+                  </a>
+                )}
+                <Link className="hs-auth-oauth" href="/login/saml">
+                  <Shield size={14} aria-hidden="true" />
+                  Continue with SAML SSO
+                </Link>
+              </div>
+              <div className="hs-auth-divider">or use email</div>
+            </>
+          )}
+
           <form onSubmit={submit} className="hs-auth-form">
             {step === "email" ? (
               <>
@@ -312,25 +329,6 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
               <span aria-hidden="true">→</span>
             </button>
           </form>
-
-          {step === "email" && (!signup || googleEnabled) && (
-            <>
-              <div className="hs-auth-divider">federated &amp; SSO</div>
-              <div className="hs-auth-alt-stack">
-                {!signup && (
-                  <Link className="hs-auth-oauth" href="/login/saml">
-                    <Shield size={14} aria-hidden="true" />
-                    Continue with SAML SSO
-                  </Link>
-                )}
-                {googleEnabled && (
-                  <a className="hs-auth-oauth" href={googleHref}>
-                    {signup ? "Provision with Google" : "Continue with Google"}
-                  </a>
-                )}
-              </div>
-            </>
-          )}
 
           {signup && step === "email" && (
             <p className="hs-auth-legal">

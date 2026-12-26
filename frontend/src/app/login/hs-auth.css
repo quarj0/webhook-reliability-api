@@ -235,9 +235,14 @@
 }
 
 .hs-auth-alt-stack {
+  margin-top: 22px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.hs-auth-panel > .hs-auth-divider + .hs-auth-form {
+  margin-top: 0;
 }
 
 .hs-auth-oauth {

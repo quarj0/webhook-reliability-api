@@ -17,6 +17,7 @@ const cfBin=resolve(cfPackage,'../bin/cf');
 const {Miniflare,convertV4MiniflareOptions}=await import(pathToFileURL(cfRequire.resolve('miniflare')).href);
 const secretName='HOOKSTRIDE_LOGIN_METADATA_SECRET';
 const sessionName='HOOKSTRIDE_SESSION_SECRET';
+const googleNames=['GOOGLE_OAUTH_CLIENT_ID','GOOGLE_OAUTH_CLIENT_SECRET'];
 const workerName='optional-secret-fixture';
 const versionId='11111111-1111-4111-8111-111111111111';
 const configKeys=['HOOKSTRIDE_CF_ENV','HOOKSTRIDE_CF_WORKER_NAME','HOOKSTRIDE_LOGIN_METADATA_ENABLED'];
@@ -29,8 +30,12 @@ for(const variant of [false,true]){
   assert.equal(cfg.worker.name,'hookstride-dev');
   assert.equal(cfg.worker.env[secretName],undefined);
   assert.deepEqual(cfg.worker.env[sessionName],{type:'secret'});
+  for(const name of googleNames)assert.equal(cfg.worker.env[name],undefined);
   assert.equal(cfg.worker.env.HOOKSTRIDE_LOGIN_METADATA_EDGE.value,'cloudflare');
 }
+process.env.HOOKSTRIDE_CF_ENV='production';process.env.HOOKSTRIDE_CF_WORKER_NAME='webhook-reliability-api';
+const {default:productionConfig}=await import('../../cloudflare.config.ts?oauth-production');
+for(const name of googleNames)assert.deepEqual(productionConfig.worker.env[name],{type:'secret'});
 for(const name of configKeys){
   if(priorEnv[name]===undefined)delete process.env[name];else process.env[name]=priorEnv[name];
 }
@@ -55,7 +60,7 @@ const server=createServer(async(req,res)=>{
       const form=await new Response(Buffer.concat(parts),{headers:{'content-type':req.headers['content-type']}}).formData();
       metadata=JSON.parse(form.get('metadata'));
     }
-    const bindings=[{name:sessionName,type:'secret_text'},...(withOptional?[{name:secretName,type:'secret_text'}]:[])];
+    const bindings=[{name:sessionName,type:'secret_text'},...(withOptional?[secretName,...googleNames].map(name=>({name,type:'secret_text'})):[])];
     let result;
     if(path.endsWith(`/workers/services/${workerName}`))result={id:workerName,default_environment:{environment:'production',script:{id:workerName,tag:'fixture-tag',last_deployed_from:'wrangler',compatibility_date:'2026-10-23'}}};
     else if(path.endsWith(`/${workerName}/secrets`))result=bindings;
@@ -85,14 +90,17 @@ try {
     assert.ok(metadata,'Pinned CLI must send a version upload');
     assert.ok(metadata.keep_bindings?.includes('secret_text'),'Optional encrypted runtime bindings must be retained');
     assert.ok(metadata.bindings?.some(binding=>binding.name===sessionName&&binding.type==='inherit'),'Required session secret must still be inherited');
-    assert.ok(!metadata.bindings?.some(binding=>binding.name===secretName),'Optional secret must not be a required or embedded binding');
+    for(const name of [secretName,...googleNames]){
+      assert.ok(!metadata.bindings?.some(binding=>binding.name===name),'Optional secret must not be a required or embedded binding');
+    }
   }
   // With the real compatibility date and nodejs_compat, a bound runtime secret
   // is available through process.env even without a config declaration.
   for(const configured of [false,true]){
     const synthetic='synthetic-runtime-secret-not-a-real-key';
-    const runtime=new Miniflare(convertV4MiniflareOptions({name:"metadata-runtime-fixture",modules:true,script:`export default {fetch(request,env){return Response.json({present:typeof process.env.${secretName}==='string',same:process.env.${secretName}===env.${secretName}})}}`,compatibilityDate:'2026-10-23',compatibilityFlags:['nodejs_compat'],bindings:configured?{[secretName]:synthetic}:{}}));
-    try{const response=await runtime.dispatchFetch('http://fixture.invalid/');assert.deepEqual(await response.json(),{present:configured,same:true});}finally{await runtime.dispose();}
+    const optionalNames=[secretName,...googleNames];
+    const runtime=new Miniflare(convertV4MiniflareOptions({name:"metadata-runtime-fixture",modules:true,script:`export default {fetch(request,env){return Response.json(${JSON.stringify(optionalNames)}.map(name=>({name,present:typeof process.env[name]==='string',same:process.env[name]===env[name]})))}}`,compatibilityDate:'2026-10-23',compatibilityFlags:['nodejs_compat'],bindings:configured?Object.fromEntries(optionalNames.map(name=>[name,synthetic])):{}}));
+    try{const response=await runtime.dispatchFetch('http://fixture.invalid/');assert.deepEqual(await response.json(),optionalNames.map(name=>({name,present:configured,same:true})));}finally{await runtime.dispose();}
   }
   console.log('Pinned cf deployment preserves optional encrypted runtime bindings whether previously set or absent; required session binding retained; compatible Worker sees runtime secret without build flag. No live API or credentials.');
 }finally{server.close();await rm(root,{recursive:true,force:true});}
