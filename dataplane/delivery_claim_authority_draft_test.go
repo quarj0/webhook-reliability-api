@@ -824,7 +824,7 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		if unmappedOffers != 6 || mappedOffers != 6 {
 			t.Fatalf("mixed mapped/unmapped work starved: %d/%d", mappedOffers, unmappedOffers)
 		}
-		job, err := fleetStore.claimFairDelivery(ctx, destinationScope{unmapped.project, unmapped.endpoints[0]}, deliveryLease, false, false, false, false)
+		job, err = fleetStore.claimFairDelivery(ctx, destinationScope{unmapped.project, unmapped.endpoints[0]}, deliveryLease, false, false, false, false)
 		if err != nil || job == nil || job.id != dueID {
 			t.Fatalf("unmapped authorized offer could not claim exact event: %+v %v", job, err)
 		}
