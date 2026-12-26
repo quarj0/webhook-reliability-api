@@ -300,32 +300,39 @@ test("CLI has dedicated documentation, accurate release boundaries, and reusable
   await page.setViewportSize({ width: 1366, height: 800 });
   await page.goto("/docs#cli-console");
   await expect(page.locator("#cli-console").getByRole("link", { name: /dedicated CLI documentation/ })).toHaveAttribute("href", "/docs/cli");
-  await expect(page.locator("#guide-cli-install")).toContainText("hookstride-cli==1.0.0");
-  await expect(page.locator("#cli-console")).toContainText("not a PyPI release");
+  await expect(page.locator("#guide-cli-install")).toHaveText("uv tool install hookstride-cli");
+  await expect(page.locator("#cli-console")).toContainText("API v1 in production and API v2 in development");
   const guides = page.getByRole("navigation", { name: "Documentation sections" });
   await guides.getByRole("link", { name: "CLI & console", exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/cli$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hookstride CLI & interactive console");
-  await expect(page.locator("#compatibility")).toContainText("CLI 2.0.0");
-  await expect(page.locator("#compatibility")).toContainText("CLI 1.0.0 · Published on PyPI · API v1");
-  await expect(page.locator("#compatibility")).toContainText("not published on PyPI");
-  await expect(page.locator("#cli-uv-install")).toContainText("hookstride-cli==1.0.0");
-  await expect(page.locator("#cli-pipx-install")).toContainText("hookstride-cli==1.0.0");
+  await expect(page.locator("#compatibility")).toContainText("CLI 1.2.0 · Published on PyPI · API v1 & v2");
+  await expect(page.locator("#compatibility")).toContainText("Production defaults to API v1; development defaults to API v2");
+  await expect(page.locator("#cli-uv-install")).toContainText("uv tool install hookstride-cli");
+  await expect(page.locator("#cli-pipx-install")).toContainText("pipx install hookstride-cli");
+  await expect(page.locator("#cli-upgrade")).toContainText("uv tool upgrade hookstride-cli");
+  await expect(page.locator("#install")).toContainText("pipx upgrade hookstride-cli");
+  await expect(page.locator("#install")).toContainText("pip install -U hookstride-cli");
+  await expect(page.locator("#install")).toContainText("optionally pin hookstride-cli==1.2.0");
+  for (const id of ["#cli-uv-install", "#cli-pipx-install", "#cli-upgrade"]) {
+    await expect(page.locator(id)).not.toContainText("==1.2.0");
+  }
   await expect(page.locator("#send")).toContainText("64 KiB");
-  await expect(page.locator("#cli-send-event")).not.toContainText("--idempotency-key");
-  await expect(page.locator("#cli-env-and-project")).not.toContainText("--env dev");
-  await expect(page.locator("#v2-candidate")).toContainText("not a PyPI release");
-  await expect(page.locator("#v2-candidate")).toContainText("256 KiB");
-  await expect(page.locator("#cli-v2-source")).toContainText("a1d85da3bffa83d8f0c546face59c94d5b8da442");
-  await expect(page.locator("#cli-v2-source")).toContainText("--env dev --json status");
+  await expect(page.locator("#send")).toContainText("256 KiB");
+  await expect(page.locator("#cli-send-event")).toContainText("--idempotency-key");
+  await expect(page.locator("#cli-env-and-project")).toContainText("--env dev --api-version v2 status");
+  await expect(page.locator("#v2-development")).toContainText("Production currently uses API v1 by default");
+  await expect(page.locator("#v2-development")).toContainText("256 KiB");
+  await expect(page.locator("#cli-v2-status")).toContainText("--env dev --api-version v2 --json status");
   await expect(page.locator("#cli-v2-send-event")).toContainText("--idempotency-key");
-  await expect(page.locator("#cli-v2-send-event")).toContainText("--env dev");
+  await expect(page.locator("#cli-v2-send-event")).toContainText("--env dev --api-version v2");
   await expect(page.locator("#cli-v2-send-event")).not.toContainText("--env production");
-  await expect(page.locator("main")).not.toContainText("hookstride-cli>=2.0.0");
+  await expect(page.locator("main")).not.toContainText("CLI 2.0.0");
+  await expect(page.locator("main")).not.toContainText("hookstride-cli==1.0.0");
   await expect(page.locator("#cli-auth-bash")).toContainText("HOOKSTRIDE_CONTROL_TOKEN");
   await expect(page.locator("#cli-send-event")).toContainText("--wait --timeout 120");
   const nav = page.getByRole("navigation", { name: "On this page" });
-  for (const [label, anchor] of [["Installation","install"],["Send & inspect events","send"],["Confirmed actions","actions"],["API v2 source candidate","v2-candidate"],["Troubleshooting","troubleshooting"]]) {
+  for (const [label, anchor] of [["Installation","install"],["Send & inspect events","send"],["Confirmed actions","actions"],["API v2 in development","v2-development"],["Troubleshooting","troubleshooting"]]) {
     await nav.getByRole("link", { name: label, exact: true }).click();
     await expect(page).toHaveURL(new RegExp("#" + anchor + "$"));
     await expect(page.locator("#" + anchor)).toBeInViewport();
@@ -334,7 +341,8 @@ test("CLI has dedicated documentation, accurate release boundaries, and reusable
   await copy.click();
   await expect(copy).toHaveAttribute("data-copy-state", "copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe((await page.locator("#cli-uv-install").textContent())!.trim());
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("hookstride-cli==1.0.0");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("uv tool install hookstride-cli");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).not.toContain("==1.2.0");
   await expect(page.locator("main details")).toHaveCount(0);
   await expect(page.locator("#troubleshooting").getByRole("link", { name: "Errors & limits" })).toHaveAttribute("href", "/docs/reference#errors");
   await page.locator("#troubleshooting").getByRole("link", { name: "Errors & limits" }).click();

@@ -27,13 +27,14 @@ curl -X POST 'https://api-dev.hookstride.com/api/v2/events/' \\
     "event_type": "order.paid",
     "payload": { "order_id": "1042", "amount": 4900, "currency": "usd" }
   }'`,
-  cli: `# Published CLI 1.0.0 (API v1, current production API)
-uv tool install 'hookstride-cli==1.0.0'
+  cli: `# Published CLI 1.2.0 (API v1 production, API v2 development)
+uv tool install hookstride-cli
 hookstride --version
 
 # With your configured credentials and project selection
 hookstride --env production events send DESTINATION_UUID \\
-  --type order.paid --payload-file ./order.json --wait`,
+  --type order.paid --payload-file ./order.json \\
+  --idempotency-key order-1042-paid --wait`,
   verify: `import { createHmac, timingSafeEqual } from "node:crypto";
 
 // Hookstride headers: X-Webhook-Timestamp and X-Webhook-Signature
