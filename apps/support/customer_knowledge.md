@@ -239,17 +239,20 @@ without a reviewed opt-in.
 
 ## Command-line interface (CLI)
 Hookstride provides the official command-line tool, hookstride-cli. Install
-with `uv tool install hookstride-cli` or `pipx install hookstride-cli`
-(Python 3.11 or newer). Check the installed version with
+with `uv tool install hookstride-cli==1.0.0` or `pipx install hookstride-cli==1.0.0`
+(Python 3.11 or newer). PyPI currently publishes 1.0.0, targeting API v1.
+CLI 2.0.0 is a source candidate, not a PyPI release. Refer to the official
+CLI guide for actual published releases and compatibility. Check the installed version with
 `hookstride --version`, upgrade with `uv tool upgrade hookstride-cli` and
-inspect `hookstride --help`. The current v2 API documentation is at
+inspect `hookstride --help`. The CLI documentation is at
 https://hookstride.com/docs#cli-console; match the installed CLI version against that
 guide. Do not invent the version of a published release or promise that an
 unpublished version can be installed from a registry.
 
 For a production account, use `hookstride --env production console` or
-`hookstride --env production projects list`. Use `--env dev` only with
-credentials issued for development. CLI workflows include listing projects and
+`hookstride --env production projects list`. The installed CLI 1.0.0 cannot
+use the v2-only development API. Use an environment-compatible client and
+matching credentials; `--env dev` changes the origin, not the API version. CLI workflows include listing projects and
 destinations, key metadata, delivery history, metrics, incoming routing, usage
 and billing. Use installed help for commands supported by your version. Never
 request authentication credentials through chat.
@@ -349,11 +352,13 @@ error type. A 409 means the same key conflicts with a prior submission.
 Install the official CLI using its documented version and installation command
 at https://hookstride.com/docs#cli-console. Use the hidden terminal prompt with a
 Control API token for account management. A real `events send DESTINATION_UUID
---wait` uses a separate project delivery API key. The installed v2 CLI supports
-`--idempotency-key` for idempotent submissions; check your installed command
-help. `--wait` polls an event ID; a poll timeout is not a failed submission
+--wait` uses a separate project delivery API key. The published CLI 1.0.0 accepts JSON object files up to 64 KiB and does not
+support `--idempotency-key`. A verified v2 source candidate supports that
+option and 256 KiB payload files; check installed command help. Do not tell
+customers to install an unpublished version from PyPI. `--wait` polls an event ID; a poll timeout is not a failed submission
 or cancellation. Check the returned event ID before retrying an uncertain
-send; reuse the original stable key and payload to avoid duplicate admission.
+send. In a v2-capable client, reuse the original stable key and payload. In
+1.0.0, reconcile the event history before deciding whether to send again.
 Use disposable receivers you control and avoid real customer payloads in
 tests. The event detail and status filters provide delivery diagnostics.
 Do not paste credentials, recovery codes or private payloads in Support.
