@@ -12,7 +12,7 @@ const topic = {
   sections: [
     ["compatibility", "Release & compatibility"], ["install", "Installation"], ["authentication", "Authentication"], ["environments", "Environments & project context"],
     ["console", "Interactive console"], ["management", "Projects & destinations"], ["send", "Send & inspect events"], ["observability", "Metrics & exports"],
-    ["incoming", "Incoming sources"], ["actions", "Confirmed actions"], ["automation", "Scripting & account information"], ["v2-candidate", "API v2 source candidate"], ["troubleshooting", "Troubleshooting"],
+    ["incoming", "Incoming sources"], ["actions", "Confirmed actions"], ["automation", "Scripting & account information"], ["v2-development", "API v2 in development"], ["troubleshooting", "Troubleshooting"],
   ] as const,
 };
 
@@ -21,21 +21,21 @@ export default function CliDocsPage() {
     <DocsClientPage topic={topic} title="Hookstride CLI & interactive console" description="Manage webhook infrastructure from your terminal. Inspect deliveries, provision resources, send test events and automate supported tasks with the same account and project boundaries as the dashboard.">
       <ClientGuideSection id="compatibility" title="Release & compatibility">
         <div className="info-card">
-          <h3>CLI 1.0.0 · Published on PyPI · API v1</h3>
-          <p>The published CLI 1.0.0 uses API v1 for delivery and management and is compatible with the current production API. Install it using the commands below. The <a className="guide-link" href="https://pypi.org/project/hookstride-cli/">official PyPI release history</a> records published versions.</p>
-          <p>CLI 2.0.0 is a source release candidate for API v2. It is not published on PyPI. For a v2-only environment, use the <Link className="guide-link" href="/docs/reference">HTTP API reference</Link> or the <a className="guide-link" href="#v2-candidate">verified source candidate</a> if you have authorized repository access.</p>
+          <h3>CLI 1.2.0 · Published on PyPI · API v1 &amp; v2</h3>
+          <p>CLI 1.2.0 supports API v1 and v2 for delivery and management. Production defaults to API v1; development defaults to API v2. Install it using the commands below. The <a className="guide-link" href="https://pypi.org/project/hookstride-cli/">official PyPI release history</a> records published versions.</p>
+          <p>Use <code>--api-version v1</code> or <code>--api-version v2</code> with an origin that supports the selected version. The CLI never switches API versions after an error. See <a className="guide-link" href="#v2-development">API v2 in development</a>.</p>
         </div>
         <p>Run <code>hookstride --version</code> to check your installed release.</p>
       </ClientGuideSection>
       <ClientGuideSection id="install" title="Installation">
-        <p>Python 3.11 or newer is required. Install the published 1.0.0 release with uv or pipx rather than adding it to your service’s runtime dependencies. These examples pin the currently published version for reproducibility.</p>
+        <p>Python 3.11 or newer is required. Install the published 1.2.0 release with uv or pipx rather than adding it to your service’s runtime dependencies. These examples pin the currently published version for reproducibility.</p>
         <h3 className="guide-subheading">Install with uv</h3>
-        <CodeBlock id="cli-uv-install" copyLabel="Copy uv installation">{"uv tool install \"hookstride-cli==1.0.0\"\nhookstride --version\nhookstride status"}</CodeBlock>
+        <CodeBlock id="cli-uv-install" copyLabel="Copy uv installation">{"uv tool install \"hookstride-cli==1.2.0\"\nhookstride --version\nhookstride status"}</CodeBlock>
         <h3 className="guide-subheading">Alternative: pipx</h3>
-        <CodeBlock id="cli-pipx-install" copyLabel="Copy pipx installation">{"pipx install \"hookstride-cli==1.0.0\"\nhookstride --version"}</CodeBlock>
+        <CodeBlock id="cli-pipx-install" copyLabel="Copy pipx installation">{"pipx install \"hookstride-cli==1.2.0\"\nhookstride --version"}</CodeBlock>
         <h3 className="guide-subheading">Manage an installed release</h3>
-        <CodeBlock id="cli-upgrade" copyLabel="Copy uv upgrade command">{"uv tool upgrade hookstride-cli"}</CodeBlock>
-        <p>For a pipx installation, use <code>pipx upgrade hookstride-cli</code>. To remove it, use <code>uv tool uninstall hookstride-cli</code> or <code>pipx uninstall hookstride-cli</code>. Review release notes before upgrading production automation.</p>
+        <CodeBlock id="cli-upgrade" copyLabel="Copy uv upgrade command">{"uv tool upgrade hookstride-cli==1.2.0"}</CodeBlock>
+        <p>For a pipx installation, use <code>pipx install --force hookstride-cli==1.2.0</code>. To remove it, use <code>uv tool uninstall hookstride-cli</code> or <code>pipx uninstall hookstride-cli</code>. Review release notes before upgrading production automation.</p>
       </ClientGuideSection>
       <ClientGuideSection id="authentication" title="Authentication and credentials">
         <div className="guide-grid">
@@ -48,9 +48,9 @@ export default function CliDocsPage() {
         <p>On completion run <code>unset HOOKSTRIDE_CONTROL_TOKEN</code>. Never pass real credentials in arguments or paste them into logs or support messages. See <Link href="/docs#authentication" className="guide-link">Authentication &amp; API key scopes</Link>.</p>
       </ClientGuideSection>
       <ClientGuideSection id="environments" title="Environments and project context">
-        <p>Production is the default API origin. The published CLI uses API v1; the examples in this guide use production. The <code>--env dev</code> flag selects the development origin, but does not change the client’s API version. For the current v2-only development API, use the v2 source candidate and matching development credentials. A development account is not the same as the Testing project within a workspace.</p>
-        <CodeBlock id="cli-env-and-project" copyLabel="Copy environment and project commands">{"hookstride --env production projects list\nhookstride --env production projects use PROJECT_UUID\nhookstride --env production --project PROJECT_UUID events list"}</CodeBlock>
-        <p>The selected project is saved separately for each environment, not the authentication tokens. An explicit <code>--project</code> UUID overrides the saved selection for one command. Use <code>config show</code> to review the current settings. Place global flags before subcommands. If using <code>--api-url</code>, use only a trusted HTTPS origin; it does not change the API version compiled into your CLI.</p>
+        <p>The CLI defaults to the production origin and API v1. <code>--env dev</code> selects the development origin and API v2. Override the selected version using <code>--api-version</code> with a compatible origin. A development account is not the same as the Testing project within a workspace.</p>
+        <CodeBlock id="cli-env-and-project" copyLabel="Copy environment and project commands">{"hookstride --env production projects list\nhookstride --env production projects use PROJECT_UUID\nhookstride --env production --project PROJECT_UUID events list\nhookstride --env dev --api-version v2 status"}</CodeBlock>
+        <p>The selected project is saved separately for each environment, not the authentication tokens. An explicit <code>--project</code> UUID overrides the saved selection for one command. Use <code>config show</code> to review the current settings. Place global flags before subcommands. If using <code>--api-url</code>, use only a trusted HTTPS origin; it changes the origin, not the selected API version. The console retains the version selected at startup for that environment and uses the other environment’s default when you switch with <code>set env</code>.</p>
       </ClientGuideSection>
       <ClientGuideSection id="console" title="Interactive console">
         <CodeBlock id="cli-console-open" copyLabel="Copy console command">{"hookstride --env production console"}</CodeBlock>
@@ -66,9 +66,9 @@ export default function CliDocsPage() {
       <ClientGuideSection id="send" title="Send and inspect an event">
         <p><strong>Live delivery:</strong> <code>events send</code> transmits a real webhook to your selected active destination. Select a disposable receiver first, and supply a project delivery key at the hidden prompt or through the environment-specific secret variable (<code>HOOKSTRIDE_DEV_API_KEY</code> or <code>HOOKSTRIDE_PRODUCTION_API_KEY</code>).</p>
         <CodeBlock id="cli-send-json" copyLabel="Copy sample payload">{JSON.stringify({order_id:"12345", status:"paid"}, null, 2)}</CodeBlock>
-        <p>Save the JSON as <code>order.json</code>. CLI 1.0.0 accepts a JSON object file up to 64 KiB. A custom event type is optional; the default is <code>webhook.test</code>.</p>
-        <CodeBlock id="cli-send-event" copyLabel="Copy send and inspect commands">{"hookstride --env production events send DESTINATION_UUID --type order.paid --payload-file order.json --wait --timeout 120\nhookstride --env production events show EVENT_UUID\nhookstride --env production events list --status failed"}</CodeBlock>
-        <p>Without <code>--wait</code>, acceptance is not delivery. With <code>--wait</code>, the CLI polls until delivered, failed, or the configured timeout (5–600 seconds). A timeout is not cancellation. Save the returned ID and use <code>events show</code> to inspect it; do not blindly submit a second event. Version 1.0.0 does not expose an idempotency-key option. If submission is uncertain and no ID is available, reconcile delivery history before deciding whether to send again.</p>
+        <p>Save the JSON as <code>order.json</code>. CLI 1.2.0 accepts a JSON object file up to 64 KiB with API v1 or 256 KiB with API v2. A custom event type is optional; the default is <code>webhook.test</code>.</p>
+        <CodeBlock id="cli-send-event" copyLabel="Copy send and inspect commands">{"hookstride --env production events send DESTINATION_UUID --type order.paid --payload-file order.json --idempotency-key order-12345-paid --wait --timeout 120\nhookstride --env production events show EVENT_UUID\nhookstride --env production events list --status failed"}</CodeBlock>
+        <p>Without <code>--wait</code>, acceptance is not delivery. With <code>--wait</code>, the CLI polls until delivered, failed, or the configured timeout (5–600 seconds). A timeout is not cancellation. Save the returned ID and use <code>events show</code> to inspect it; do not blindly submit a second event. The CLI uses an idempotency key on both API versions, generating one unless you supply <code>--idempotency-key</code>. If submission is uncertain, reuse the same origin, API version, idempotency key and unchanged data. If polling fails after acceptance, the CLI retains the accepted ID and any generated key and exits nonzero; inspect that event rather than starting a new send. HTTP 429 means non-acceptance; the CLI never automatically retries an uncertain send or falls back to another version.</p>
       </ClientGuideSection>
       <ClientGuideSection id="observability" title="Delivery insights, search and exports">
         <CodeBlock id="cli-metrics" copyLabel="Copy delivery inspection commands">{'hookstride status --pipeline\nhookstride stats\nhookstride metrics --days 7\nhookstride events list --page 1 --origin api --status failed --search order.paid\nhookstride --json events export --status failed --type order.paid > failed-events.json'}</CodeBlock>
@@ -94,13 +94,13 @@ export default function CliDocsPage() {
         <CodeBlock id="cli-scripting" copyLabel="Copy script and account commands">{"hookstride --help\nhookstride events send --help\nhookstride --json projects list\nhookstride --project PROJECT_UUID --json events list --status failed\nhookstride --no-color destinations list\nhookstride keys list\nhookstride billing status\nhookstride billing history\nhookstride config show"}</CodeBlock>
         <p>Use <code>--json</code> for machine-readable responses and check the process exit status before consuming output. API key listings are masked; billing history retains recorded currency. The CLI does not save the Control token or delivery key in its settings file.</p>
       </ClientGuideSection>
-      <ClientGuideSection id="v2-candidate" title="API v2 source candidate">
-        <p>This verified 2.0.0 source candidate is not a PyPI release. It requires access to the private Hookstride repository and a compatible v2 API. Do not use it against the current production API v1. Developers with authorized repository access can test an immutable checkout without replacing the installed CLI.</p>
-        <CodeBlock id="cli-v2-source" copyLabel="Copy v2 source test commands">{"git clone https://github.com/quarj0/webhook-reliability-api.git hookstride-cli-v2-source\ncd hookstride-cli-v2-source\ngit checkout --detach a1d85da3bffa83d8f0c546face59c94d5b8da442\nuv run --locked --project cli hookstride --version\nuv run --locked --project cli hookstride --env dev --json status"}</CodeBlock>
-        <p>Version 2.0.0 uses API v2 only with no v1 fallback. Its status command checks the v2 API alongside control readiness. With a matching development Control token, select a project; use the separate development delivery key to send to an active disposable destination you control. Save the example JSON above as <code>order.json</code>.</p>
-        <CodeBlock id="cli-v2-send-event" copyLabel="Copy v2 development send command">{"uv run --locked --project cli hookstride --env dev --project PROJECT_UUID events send DESTINATION_UUID --type order.paid --payload-file order.json --idempotency-key order-12345-paid --wait --timeout 120"}</CodeBlock>
-        <p>The v2 candidate accepts JSON object files up to 256 KiB. It negotiates held credit receipts (HTTP 202), preserving the accepted event ID and the hold deadline. Reuse the same idempotency key and unchanged data after an uncertain submission, and inspect accepted event IDs rather than sending again. A polling error or timeout is not cancellation. Use the documented <Link href="/docs#credit-metering" className="guide-link">credit continuity contract</Link> for held-event behavior.</p>
-        <p>Production publication requires the reviewed client and commissioned production v2 services. Check PyPI for the actual published version before using package-install commands.</p>
+      <ClientGuideSection id="v2-development" title="API v2 in development">
+        <span id="v2-candidate" className="block scroll-mt-24" aria-hidden="true" />
+        <p>CLI 1.2.0 selects API v2 for development by default. Verify the endpoint with your installed CLI; v2 readiness is checked alongside control readiness. With a matching development project and delivery key, send to a disposable active destination you control. Save the example JSON above as <code>order.json</code>.</p>
+        <CodeBlock id="cli-v2-status" copyLabel="Copy v2 readiness command">{"hookstride --env dev --api-version v2 --json status"}</CodeBlock>
+        <CodeBlock id="cli-v2-send-event" copyLabel="Copy v2 development send command">{"hookstride --env dev --api-version v2 --project PROJECT_UUID events send DESTINATION_UUID --type order.paid --payload-file order.json --idempotency-key order-12345-paid --wait --timeout 120"}</CodeBlock>
+        <p>API v2 accepts JSON object files up to 256 KiB and negotiates held credit receipts (HTTP 202), preserving the accepted event ID and hold deadline. Expired held events are not delivered or charged. Reuse the same origin, version and idempotency key with unchanged data after uncertain submission. A polling error or timeout is not cancellation. See <Link href="/docs#credit-metering" className="guide-link">credit metering &amp; delivery continuity</Link>.</p>
+        <p>Production currently uses API v1 by default. Do not choose API v2 for a production origin until that origin supports v2.</p>
       </ClientGuideSection>
       <ClientGuideSection id="troubleshooting" title="Troubleshooting">
         <div className="error-table-wrap"><table className="error-table"><thead><tr><th scope="col">Problem</th><th scope="col">What to check</th></tr></thead><tbody>
@@ -108,7 +108,7 @@ export default function CliDocsPage() {
           <tr><td>401 / 403</td><td>Correct environment, credential type, role and project scope.</td></tr>
           <tr><td>404 on a known operation</td><td>Check the installed client’s API version and resource scope. Do not assume the origin supports another API version.</td></tr>
           <tr><td>Accepted, but not delivered</td><td>Inspect the returned event ID, destination status and receiver HTTP attempts.</td></tr>
-          <tr><td>API unavailable</td><td>Check status, the service status page and current API version. The published 1.0.0 status command does not prove v2 readiness.</td></tr>
+          <tr><td>API unavailable</td><td>Check status, the service status page and current API version. The v1 status command does not prove v2 readiness. Select a compatible v2 origin to check its v2 health.</td></tr>
         </tbody></table></div>
         <p>For persistent issues, contact <Link href="/support" className="guide-link">Support</Link> with the project and event IDs, UTC time and HTTP status. Do not share private payloads or credentials. <Link href="/docs/reference#errors" className="guide-link">Errors &amp; limits</Link> · <Link href="/docs/sdks" className="guide-link">Language SDKs</Link>.</p>
       </ClientGuideSection>
