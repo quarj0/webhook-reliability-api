@@ -77,6 +77,7 @@ def sweep():
     with (
         patch(f"{MODULE}.timezone.now", return_value=NOW),
         patch(f"{MODULE}.read_commissioned_binding", return_value=(ALLOCATION, ALLOCATION)) as bind,
+        patch(f"{MODULE}.activate_initial_free", return_value=False) as activate,
         patch(f"{MODULE}._read_allocation", return_value=allocation) as read,
         patch(f"{MODULE}.active_paid_subscriptions") as paid,
         patch(f"{MODULE}.reserve_remaining_paid") as reserve_paid,
@@ -97,6 +98,7 @@ def sweep():
             calls.attach_mock(fn, name)
         yield SimpleNamespace(
             target=target, allocation=allocation, bind=bind, paid=paid, calls=calls,
+            activate=activate,
             reserve_paid=reserve_paid, reserve_free=reserve_free, extend=extend,
             stage=stage, publish=publish, reconcile=reconcile,
         )
@@ -109,10 +111,27 @@ def refresh(fixture):
     )
 
 
-def test_uncommissioned_never_reserves_or_writes(sweep):
+def test_uncommissioned_ineligible_never_reserves_or_writes(sweep):
     sweep.bind.return_value = None
     assert refresh(sweep) == "uncommissioned"
     assert not sweep.calls.mock_calls
+    sweep.activate.assert_called_once_with(sweep.target,workspace_id=WORKSPACE,expected_target_id=TARGET)
+
+
+def test_initial_free_runs_existing_verified_configuration_and_usage(sweep):
+    sweep.bind.side_effect=[None,(ALLOCATION,ALLOCATION)]
+    sweep.activate.return_value=True
+    assert refresh(sweep)=="activated"
+    assert [call[0] for call in sweep.calls.mock_calls]==["read","stage","publish","reconcile"]
+    sweep.reserve_free.assert_not_called()
+
+
+def test_initial_free_without_verified_binding_does_not_publish(sweep):
+    sweep.bind.return_value=None
+    sweep.activate.return_value=True
+    with pytest.raises(GoEscrowConflict,match="verified binding"):
+        refresh(sweep)
+    sweep.stage.assert_not_called()
 
 
 @pytest.mark.parametrize("source", ("free", "team", "flex"))

@@ -1,4 +1,4 @@
-"""Recurring refresh of existing production Go ownership; never commissions tenants."""
+"""Restricted production refresh and first pristine Free ownership."""
 
 import os
 from io import StringIO
