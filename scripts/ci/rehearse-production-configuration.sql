@@ -8,6 +8,7 @@ BEGIN
        OR EXISTS (SELECT FROM hookstride_data.projects) THEN
         RAISE EXCEPTION 'Configuration rehearsal requires the empty CI bootstrap database';
     END IF;
+    ALTER TABLE public.webhooks_project DROP CONSTRAINT IF EXISTS wh_project_environment_production_only;
     -- Add simulated future columns before inserting rows with deferred FK
     -- trigger events. PostgreSQL correctly prohibits DDL after those writes.
     IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.webhooks_project'::regclass
@@ -31,6 +32,10 @@ INSERT INTO public.webhooks_project
   'Commissioned','commissioned',true,'30000000-0000-4000-8000-000000000010',now(),now()),
  ('20000000-0000-4000-8000-000000000011','10000000-0000-4000-8000-000000000011',
   'Foreign','foreign',true,NULL,now(),now());
+INSERT INTO public.webhooks_project
+ (id, account_id, name, slug, is_active, environment, django_admission_epoch, created_at, updated_at)
+VALUES ('20000000-0000-4000-8000-000000000012','10000000-0000-4000-8000-000000000010',
+  'Testing','testing',true,'testing',NULL,now(),now());
 INSERT INTO public.billing_workspacegoallocation
  (id, workspace_id, epoch, target_id, month, source, expires_at, units, project_ids, consumed)
 SELECT '30000000-0000-4000-8000-000000000010'::uuid,
@@ -84,6 +89,14 @@ DECLARE
     second_stage uuid;
     previous_hash bytea;
 BEGIN
+    BEGIN
+        UPDATE public.webhooks_project SET django_admission_epoch=allocation
+          WHERE id='20000000-0000-4000-8000-000000000012';
+        PERFORM hookstride_data.stage_commissioned_workspace_config(workspace,allocation,pin,allocation,config_payload);
+        RAISE EXCEPTION 'Source staged a fenced Testing sibling';
+    EXCEPTION WHEN insufficient_privilege THEN
+        IF SQLERRM <> 'Non-Production project has a legacy admission fence' THEN RAISE; END IF;
+    END;
     -- Staging must not install ciphertext-shaped fixture blobs into runtime tables.
     first_stage := hookstride_data.stage_commissioned_workspace_config(
         workspace,allocation,pin,allocation,config_payload);
@@ -284,6 +297,36 @@ BEGIN
 END;
 $$;
 RESET SESSION AUTHORIZATION;
+-- Both read-only binding and actual publication are denied for an archived
+-- Testing sibling with a legacy Production fence; roll back the synthetic corruption.
+SAVEPOINT fenced_testing_config;
+UPDATE public.webhooks_project SET django_admission_epoch='30000000-0000-4000-8000-000000000010',
+    is_active=false WHERE id='20000000-0000-4000-8000-000000000012';
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+DECLARE
+    workspace uuid := '10000000-0000-4000-8000-000000000010';
+    allocation uuid := '30000000-0000-4000-8000-000000000010';
+    pin uuid := (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton);
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.commissioned_workspace_binding(workspace,pin);
+        RAISE EXCEPTION 'Binding accepted archived fenced Testing scope';
+    EXCEPTION WHEN insufficient_privilege THEN
+        IF SQLERRM <> 'Non-Production project has a legacy admission fence' THEN RAISE; END IF;
+    END;
+    BEGIN
+        PERFORM hookstride_data.publish_commissioned_workspace_config(
+            workspace,allocation,pin,allocation,current_setting('hookstride.fixture_stage')::uuid);
+        RAISE EXCEPTION 'Publication accepted archived fenced Testing scope';
+    EXCEPTION WHEN insufficient_privilege THEN
+        IF SQLERRM <> 'Non-Production project has a legacy admission fence' THEN RAISE; END IF;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK TO SAVEPOINT fenced_testing_config;
+RELEASE SAVEPOINT fenced_testing_config;
 -- An active Go row without source handoff/binding is an ownership conflict.
 INSERT INTO hookstride_data.projects(id,active)
 VALUES ('20000000-0000-4000-8000-000000000011',true);

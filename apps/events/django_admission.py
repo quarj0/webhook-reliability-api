@@ -96,12 +96,21 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
     # for the project row. Its transaction retains the project lock until commit.
     project = (
         Project.objects.select_for_update(of=("self",), no_key=True)
-        .filter(pk=project_id, account_id=workspace_id, is_active=True, account__is_active=True)
+        .filter(
+            pk=project_id, account_id=workspace_id, is_active=True, account__is_active=True,
+            environment=Project.Environment.PRODUCTION,
+        )
         .only("django_admission_epoch")
         .first()
     )
     if project is None:
         raise AdmissionFreezeConflict("The project is not active in this workspace.")
+    # Keep the single-project path fail-closed on historical Testing fences.
+    # Do not take a workspace lock here: it would invert ordinary intake locks.
+    if Project.objects.filter(account_id=workspace_id).exclude(
+        environment=Project.Environment.PRODUCTION,
+    ).filter(django_admission_epoch__isnull=False).exists():
+        raise AdmissionFreezeConflict("A non-Production project has a legacy admission fence.")
     if project.django_admission_epoch is not None:
         if project.django_admission_epoch != epoch:
             raise AdmissionFreezeConflict("The project already has an admission freeze.")
@@ -131,11 +140,20 @@ def _locked_workspace_scope(workspace_id, project_ids, epoch):
     ).first()
     if workspace is None:
         raise AdmissionFreezeConflict("The workspace is inactive or unavailable.")
-    projects = list(
+    rows = list(
         Project.objects.select_for_update(no_key=True).filter(
             account_id=workspace_id,
-        ).order_by("pk").only("is_active", "django_admission_epoch")
+        ).order_by("pk").only("is_active", "environment", "django_admission_epoch")
     )
+    # Testing has separate accounting and delivery authority. Historical
+    # Testing records with an ambiguous Production handoff must be reconciled,
+    # not silently discarded; never freeze or drain an ordinary Testing row.
+    if any(
+        row.environment != Project.Environment.PRODUCTION and row.django_admission_epoch
+        for row in rows
+    ):
+        raise AdmissionFreezeConflict("A non-Production project has a legacy admission fence.")
+    projects = [row for row in rows if row.environment == Project.Environment.PRODUCTION]
     if {project.pk for project in projects if project.is_active} != scope:
         raise AdmissionFreezeConflict("Active project scope changed before the handoff.")
     for project in projects:
@@ -188,7 +206,10 @@ def read_workspace_drain(*, workspace_id, project_ids, epoch):
 
 
 def _workspace_drain_counts(workspace_id):
-    counts = Event.objects.filter(endpoint__project__account_id=workspace_id).aggregate(
+    counts = Event.objects.filter(
+        endpoint__project__account_id=workspace_id,
+        endpoint__project__environment=Project.Environment.PRODUCTION,
+    ).aggregate(
         pending=Count("pk", filter=Q(status=Event.Status.PENDING)),
         delivering=Count("pk", filter=Q(status=Event.Status.DELIVERING)),
         retained_leases=Count(

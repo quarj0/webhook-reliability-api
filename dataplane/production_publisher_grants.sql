@@ -50,12 +50,21 @@ BEGIN
         RAISE insufficient_privilege USING MESSAGE = 'Publisher workspace unavailable';
     END IF;
 
+    PERFORM 1 FROM public.webhooks_project WHERE account_id = target_workspace
+        ORDER BY id FOR NO KEY UPDATE;
+    IF EXISTS (SELECT FROM public.webhooks_project p WHERE p.account_id = target_workspace
+        AND coalesce(to_jsonb(p)->>'environment', 'production') <> 'production'
+        AND p.django_admission_epoch IS NOT NULL) THEN
+        RAISE insufficient_privilege USING MESSAGE = 'Non-Production project has a legacy admission fence';
+    END IF;
     SELECT array_agg(q.id ORDER BY q.id),
            bool_and(q.django_admission_epoch IS NOT DISTINCT FROM expected_handoff)
       INTO source_scope, source_fenced
       FROM (
-        SELECT id, django_admission_epoch FROM public.webhooks_project
-        WHERE account_id = target_workspace AND is_active ORDER BY id LIMIT 201 FOR NO KEY UPDATE
+        SELECT p.id, p.django_admission_epoch FROM public.webhooks_project p
+        WHERE p.account_id = target_workspace AND p.is_active
+          AND coalesce(to_jsonb(p)->>'environment', 'production') = 'production'
+        ORDER BY p.id LIMIT 201 FOR NO KEY UPDATE
       ) q;
     IF source_scope IS NULL OR cardinality(source_scope) NOT BETWEEN 1 AND 200
        OR source_fenced IS DISTINCT FROM true THEN
@@ -88,6 +97,7 @@ BEGIN
       FROM (
         SELECT p.id, p.delivery_authority_allocation_id,
           (b.workspace_id = target_workspace
+           AND coalesce(to_jsonb(p)->>'environment','production') = 'production'
            AND p.delivery_authority_handoff_epoch = expected_handoff
            AND p.delivery_authority_epoch = 1
            AND p.delivery_authority_login = to_regrole('hookstride_prod_go_worker')::oid
@@ -228,12 +238,21 @@ BEGIN
     IF NOT FOUND THEN
         RAISE insufficient_privilege USING MESSAGE = 'Publisher snapshot workspace unavailable';
     END IF;
+    PERFORM 1 FROM public.webhooks_project WHERE account_id = target_workspace
+        ORDER BY id FOR NO KEY UPDATE;
+    IF EXISTS (SELECT FROM public.webhooks_project p WHERE p.account_id = target_workspace
+        AND coalesce(to_jsonb(p)->>'environment', 'production') <> 'production'
+        AND p.django_admission_epoch IS NOT NULL) THEN
+        RAISE insufficient_privilege USING MESSAGE = 'Non-Production project has a legacy admission fence';
+    END IF;
     SELECT array_agg(q.id ORDER BY q.id),
            bool_and(q.django_admission_epoch IS NOT DISTINCT FROM expected_handoff)
       INTO source_scope, source_fenced
       FROM (
-        SELECT id, django_admission_epoch FROM public.webhooks_project
-        WHERE account_id = target_workspace AND is_active ORDER BY id LIMIT 201 FOR NO KEY UPDATE
+        SELECT p.id, p.django_admission_epoch FROM public.webhooks_project p
+        WHERE p.account_id = target_workspace AND p.is_active
+          AND coalesce(to_jsonb(p)->>'environment', 'production') = 'production'
+        ORDER BY p.id LIMIT 201 FOR NO KEY UPDATE
       ) q;
     IF source_scope IS NULL OR cardinality(source_scope) NOT BETWEEN 1 AND 200
        OR source_fenced IS DISTINCT FROM true THEN
@@ -258,6 +277,7 @@ BEGIN
       INTO target_scope, authority_valid
       FROM (
         SELECT p.id, (b.workspace_id = target_workspace
+          AND coalesce(to_jsonb(p)->>'environment','production') = 'production'
           AND p.delivery_authority_handoff_epoch = expected_handoff
           AND p.delivery_authority_epoch = 1
           AND p.delivery_authority_login = to_regrole('hookstride_prod_go_worker')::oid

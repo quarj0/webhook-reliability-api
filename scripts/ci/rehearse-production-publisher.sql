@@ -11,6 +11,9 @@ BEGIN
 END;
 $$;
 
+-- Alter only the disposable rollback fixture before any deferred FK events.
+ALTER TABLE public.webhooks_project DROP CONSTRAINT IF EXISTS wh_project_environment_production_only;
+
 -- Source workspace, two fenced projects, and a foreign project.
 INSERT INTO public.webhooks_account (id, name, slug, is_active, created_at, updated_at) VALUES
  ('10000000-0000-4000-8000-000000000001', 'Publisher fixture', 'publisher-fixture', true, now(), now()),
@@ -61,6 +64,37 @@ FROM public.billing_workspacegoallocation WHERE id = '30000000-0000-4000-8000-00
 INSERT INTO hookstride_data.workspace_intake_grant_projects(allocation_id, project_id)
 SELECT '30000000-0000-4000-8000-000000000001', id FROM public.webhooks_project
 WHERE account_id = '10000000-0000-4000-8000-000000000001';
+
+-- Simulate the future additive execution-environment schema only inside
+-- this disposable rollback-only fixture; do not activate Testing in main.
+INSERT INTO public.webhooks_project
+ (id,account_id,name,slug,is_active,environment,django_admission_epoch,created_at,updated_at) VALUES
+ ('20000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000001',
+  'Testing sibling','testing-sibling',true,'testing',NULL,now(),now()),
+ ('20000000-0000-4000-8000-000000000005','10000000-0000-4000-8000-000000000002',
+  'Testing sibling','testing-sibling',true,'testing',NULL,now(),now());
+
+-- A fenced Testing row is inconsistent even when archived. Deny before grant publication.
+SAVEPOINT fenced_testing_grant;
+UPDATE public.webhooks_project SET django_admission_epoch='30000000-0000-4000-8000-000000000001',
+    is_active=false WHERE id='20000000-0000-4000-8000-000000000004';
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.publish_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000002',
+          (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton),
+          '30000000-0000-4000-8000-000000000001');
+        RAISE EXCEPTION 'Publisher accepted fenced archived Testing sibling';
+    EXCEPTION WHEN insufficient_privilege THEN
+        IF SQLERRM <> 'Non-Production project has a legacy admission fence' THEN RAISE; END IF;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK TO SAVEPOINT fenced_testing_grant;
+RELEASE SAVEPOINT fenced_testing_grant;
 
 -- SET ROLE is not a publisher login. Actual session identity is mandatory.
 SET ROLE hookstride_prod_go_publisher;
@@ -341,6 +375,29 @@ BEGIN
 END;
 $$;
 RESET SESSION AUTHORIZATION;
+
+-- Exact ordinary restricted snapshot succeeds above; fenced Testing sibling,
+-- even active, must stop the same operation via the explicit scope guard.
+SAVEPOINT fenced_testing_snapshot;
+UPDATE public.webhooks_project SET django_admission_epoch='30000000-0000-4000-8000-000000000003'
+ WHERE id='20000000-0000-4000-8000-000000000005';
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000003',
+          (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton),
+          '30000000-0000-4000-8000-000000000003',false);
+        RAISE EXCEPTION 'Publisher observed a workspace with fenced Testing sibling';
+    EXCEPTION WHEN insufficient_privilege THEN
+        IF SQLERRM <> 'Non-Production project has a legacy admission fence' THEN RAISE; END IF;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK TO SAVEPOINT fenced_testing_snapshot;
+RELEASE SAVEPOINT fenced_testing_snapshot;
 
 -- Correct workspace, allocation and login are insufficient when the actual
 -- target grant membership includes an unrelated project.

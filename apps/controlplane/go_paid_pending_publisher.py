@@ -9,6 +9,7 @@ from django.utils import timezone
 from apps.billing.go_escrow import (
     GoEscrowConflict,
     _lock_target_workspace,
+    _production_projects,
     _target_identity,
     allocation_plan_current,
     prepare_managed_inbound_project,
@@ -18,7 +19,6 @@ from apps.billing.go_escrow import (
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
-from apps.webhooks.models import Project
 
 
 def _require_dormant_guard(cursor):
@@ -61,8 +61,8 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
             ):
                 raise GoEscrowConflict("No current paid reservation for this publisher target.")
             active = {
-                str(project_id) for project_id in Project.objects.filter(
-                    account_id=workspace_id, account__is_active=True, is_active=True,
+                str(project_id) for project_id in _production_projects(workspace_id).filter(
+                    account__is_active=True, is_active=True,
                 ).values_list("pk", flat=True)
             }
             if not 0 < len(active) <= 200 or active != set(allocation.project_ids):

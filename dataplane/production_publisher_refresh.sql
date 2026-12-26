@@ -95,6 +95,11 @@ BEGIN
         WHERE a.id = target_workspace AND a.is_active) THEN
         RAISE insufficient_privilege USING MESSAGE = 'Production binding workspace unavailable';
     END IF;
+    IF EXISTS (SELECT FROM public.webhooks_project p WHERE p.account_id = target_workspace
+        AND coalesce(to_jsonb(p)->>'environment', 'production') <> 'production'
+        AND p.django_admission_epoch IS NOT NULL) THEN
+        RAISE insufficient_privilege USING MESSAGE = 'Non-Production project has a legacy admission fence';
+    END IF;
     SELECT array_agg(q.id ORDER BY q.id), bool_and(q.django_admission_epoch IS NULL),
         bool_and(q.django_admission_epoch IS NOT NULL AND q.production)
       INTO source_scope, unfenced, active_source_fenced
@@ -102,6 +107,7 @@ BEGIN
         SELECT p.id, p.django_admission_epoch,
             coalesce(to_jsonb(p)->>'environment','production') = 'production' AS production
         FROM public.webhooks_project p WHERE p.account_id = target_workspace AND p.is_active
+          AND coalesce(to_jsonb(p)->>'environment', 'production') = 'production'
         ORDER BY p.id LIMIT 201
     ) q;
     IF source_scope IS NULL OR cardinality(source_scope) NOT BETWEEN 1 AND 200 THEN
@@ -141,6 +147,7 @@ BEGIN
        OR handoffs[1] = '00000000-0000-0000-0000-000000000000'::uuid
        OR cardinality(allocations) <> 1 OR allocations[1] IS NULL
        OR EXISTS (SELECT FROM public.webhooks_project p WHERE p.account_id = target_workspace
+           AND coalesce(to_jsonb(p)->>'environment', 'production') = 'production'
            AND p.django_admission_epoch IS DISTINCT FROM handoffs[1]) THEN
         RAISE insufficient_privilege USING MESSAGE = 'Production binding requires explicit ownership reconciliation';
     END IF;

@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.billing.go_escrow import (
     GoEscrowConflict,
     _lock_target_workspace,
+    _production_projects,
     _read_allocation,
     _target_grant,
     _target_identity,
@@ -51,7 +52,6 @@ from apps.ingress.models import (
     IncomingSource,
     LocalForwardingSession,
 )
-from apps.webhooks.models import Project
 
 
 def _require_guards(cursor, worker_login):
@@ -147,8 +147,8 @@ def _configuration(project_id, delivery_key, inbound_key, *, initial):
 
 
 def _active_scope(workspace_id):
-    return list(Project.objects.filter(
-        account_id=workspace_id, account__is_active=True, is_active=True,
+    return list(_production_projects(workspace_id).filter(
+        account__is_active=True, is_active=True,
     ).order_by("pk").values_list("pk", flat=True)[:201])
 
 
