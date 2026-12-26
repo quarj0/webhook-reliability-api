@@ -11,6 +11,7 @@ import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { parseDestinationMTLS } from "@/lib/destination-mtls";
 import { parseReplayCapabilities, parseReplayReceipt, parseReplayBatch } from "@/lib/dashboard-manual-replay";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
+import { parseAdvancedAnalytics, isAnalyticsWindow } from "@/lib/advanced-analytics";
 import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 import { validateDestinationObservations } from "@/lib/destination-observability";
@@ -22,9 +23,9 @@ const record = (v: unknown): v is Row => !!v && typeof v === "object" && !Array.
 const reply = (data: unknown, status = 200) => NextResponse.json(data, { status, headers });
 const failure = (status: number) => reply({ detail: status === 401 ? "Session expired. Sign in again." : status === 403 ? "Permission denied." : status === 404 || status === 410 ? "Resource unavailable." : status === 405 ? "This backend operation is not available." : "Backend request failed." }, [400, 401, 403, 404, 405, 409, 410, 429].includes(status) ? status : 503);
 
-async function read(token: string, path: string, signal?: AbortSignal) {
+async function read(token: string, path: string, signal?: AbortSignal, timeoutMs = 5000) {
   try {
-    const timeout = AbortSignal.timeout(5000);
+    const timeout = AbortSignal.timeout(timeoutMs);
     const response = await djangoFetch(path, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, token);
     return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
       pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
@@ -71,6 +72,27 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
+  if (section === "advanced-analytics") {
+    const window = query.get("window");
+    if (!projectId || !uuid.test(projectId) || !isAnalyticsWindow(window) || query.size !== 3 ||
+      ["section", "project", "window"].some(k => query.getAll(k).length !== 1)) return invalid();
+    const [gate, inventory] = await preflight();
+    if (gate) return gate;
+    if (inventory.status !== 200) return failure(inventory.status);
+    const projects = productionProjects(inventory.data);
+    if (!projects) return failure(502);
+    const selected = projects.find(p => p.id === projectId);
+    if (!selected) return failure(404);
+    if (!["owner", "admin", "developer", "viewer"].includes(String(selected.role))) return failure(403);
+    const result = await read(token, "/control/v2/projects/" + projectId + "/advanced-analytics/?window=" + window, request.signal, 20000);
+    if (result.status === 403 && record(result.data) && result.data.code === "PLAN_FEATURE_REQUIRED")
+      return reply({ detail: "Advanced analytics is included with Team and Custom.", code: "PLAN_FEATURE_REQUIRED" }, 403);
+    if (result.status === 503 && record(result.data) && result.data.code === "ANALYTICS_WINDOW_TOO_LARGE")
+      return reply({ detail: "Choose a shorter analytics time range.", code: "ANALYTICS_WINDOW_TOO_LARGE" }, 503);
+    if (result.status !== 200) return failure(result.status);
+    const snapshot = parseAdvancedAnalytics(result.data, projectId, window);
+    return snapshot ? reply(snapshot) : failure(502);
+  }
   if (section === "throughput") {
     const window = query.get("window");
     if (!projectId || !uuid.test(projectId) || !isThroughputWindow(window) || query.size !== 3 ||
