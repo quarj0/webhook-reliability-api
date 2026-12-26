@@ -350,6 +350,61 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if err != nil || accepted == nil || accepted.id != id {
 		t.Fatalf("compatible worker did not claim the scoped job: %v", err)
 	}
+	t.Run("pre_dispatch_lease_authority", func(t *testing.T) {
+		// The pre-network query must use the actual restricted session login
+		// AND its pinned current authority epoch, not merely a matching job token.
+		wrongGeneration := workerAt(unpinned, "2")
+		for _, tc := range []struct {
+			name  string
+			store postgresStore
+			want  bool
+		}{
+			{"current restricted authority", compatible, true},
+			{"legacy login", legacy, false},
+			{"previous login", previous, false},
+			{"unpinned current login", postgresStore{unpinned}, false},
+			{"wrong generation same login", wrongGeneration, false},
+			{"schema owner is not delivery authority", postgresStore{admin}, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ok, err := tc.store.verifyDeliveryDispatchLease(ctx, scope, *accepted, true)
+				if err != nil || ok != tc.want {
+					t.Fatalf("dispatch authority: ok=%v want=%v err=%v", ok, tc.want, err)
+				}
+			})
+		}
+		for _, wrongScope := range []destinationScope{
+			{project: spare.project, destination: scope.destination},
+			{project: scope.project, destination: spare.endpoints[0]},
+		} {
+			if ok, err := compatible.verifyDeliveryDispatchLease(ctx, wrongScope, *accepted, true); ok || err != nil {
+				t.Fatalf("foreign project or destination passed dispatch: %v %v", ok, err)
+			}
+		}
+		wrongLease := *accepted
+		wrongLease.lease = "11111111-1111-4111-8111-111111111111"
+		if ok, err := compatible.verifyDeliveryDispatchLease(ctx, scope, wrongLease, true); ok || err != nil {
+			t.Fatalf("foreign lease token passed dispatch: %v %v", ok, err)
+		}
+		exec("UPDATE hookstride_data.projects SET active=false WHERE id=$1", scope.project)
+		if ok, err := compatible.verifyDeliveryDispatchLease(ctx, scope, *accepted, true); ok || err != nil {
+			t.Fatalf("inactive project passed dispatch: %v %v", ok, err)
+		}
+		exec("UPDATE hookstride_data.projects SET active=true WHERE id=$1", scope.project)
+		exec("UPDATE hookstride_data.destinations SET active=false WHERE project_id=$1 AND id=$2", scope.project, scope.destination)
+		if ok, err := compatible.verifyDeliveryDispatchLease(ctx, scope, *accepted, true); ok || err != nil {
+			t.Fatalf("paused destination passed dispatch: %v %v", ok, err)
+		}
+		exec("UPDATE hookstride_data.destinations SET active=true WHERE project_id=$1 AND id=$2", scope.project, scope.destination)
+		exec("UPDATE hookstride_data.projects SET config_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", scope.project)
+		if ok, err := compatible.verifyDeliveryDispatchLease(ctx, scope, *accepted, true); ok || err != nil {
+			t.Fatalf("expired project configuration passed dispatch: %v %v", ok, err)
+		}
+		exec("UPDATE hookstride_data.projects SET config_expires_at=clock_timestamp()+interval '5 minutes' WHERE id=$1", scope.project)
+		if ok, err := compatible.verifyDeliveryDispatchLease(ctx, scope, *accepted, true); !ok || err != nil {
+			t.Fatalf("restored current authority rejected: %v %v", ok, err)
+		}
+	})
 	resolve, err := newProjectDeliveryResolver(tenant.project, key)
 	if err != nil {
 		t.Fatal(err)

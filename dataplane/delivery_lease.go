@@ -53,7 +53,9 @@ func (s postgresStore) verifyDeliveryDispatchLease(ctx context.Context, scope de
 	}
 	authority := ""
 	if commissioned {
-		authority = "AND p.delivery_authority_login=to_regrole(session_user)::oid"
+		authority = "AND p.delivery_authority_login=to_regrole(session_user)::oid" +
+			" AND p.delivery_authority_epoch>0" +
+			" AND p.delivery_authority_epoch::text=current_setting('hookstride.delivery_epoch', true)"
 	}
 	var ok bool
 	err := s.db.QueryRow(ctx, `

@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-http-lease-fixture-only@127.0.0.1:${PG_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(DeliveryLeaseRecoveryAfterUnrecordedSuccess|DeliveryAttemptEvidenceRealHTTPS|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|DeliveryTimeoutHasNoReceiverResponseSample)$' . > "$RUNNER_TEMP/http-dispatch-lease.jsonl" || {
+          go test -json -count=1 -run '^Test(DeliveryLeaseRecoveryAfterUnrecordedSuccess|DeliveryAttemptEvidenceRealHTTPS|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|DeliveryTimeoutHasNoReceiverResponseSample|DeliveryClaimAuthorityFencesLegacyWorkerBeforeV2)$' . > "$RUNNER_TEMP/http-dispatch-lease.jsonl" || {
             cat "$RUNNER_TEMP/http-dispatch-lease.jsonl"
             exit 1
           }
@@ -67,9 +67,26 @@ jobs:
           import os
           from pathlib import Path
           records = [json.loads(line) for line in (Path(os.environ["RUNNER_TEMP"]) / "http-dispatch-lease.jsonl").read_text().splitlines()]
-          expected = {"TestDeliveryLeaseRecoveryAfterUnrecordedSuccess", "TestDeliveryAttemptEvidenceRealHTTPS", "TestRequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody", "TestDeliveryTimeoutHasNoReceiverResponseSample"}
+          parents = {"TestDeliveryLeaseRecoveryAfterUnrecordedSuccess", "TestDeliveryAttemptEvidenceRealHTTPS", "TestRequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody", "TestDeliveryTimeoutHasNoReceiverResponseSample", "TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2"}
+          expected = parents | {
+              "TestRequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody/legacy_hmac",
+              "TestRequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody/standard_webhooks",
+              "TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2/pre_dispatch_lease_authority",
+              "TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2/pre_dispatch_lease_authority/current_restricted_authority",
+              "TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2/pre_dispatch_lease_authority/legacy_login",
+              "TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2/pre_dispatch_lease_authority/previous_login",
+              "TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2/pre_dispatch_lease_authority/unpinned_current_login",
+              "TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2/pre_dispatch_lease_authority/wrong_generation_same_login",
+              "TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2/pre_dispatch_lease_authority/schema_owner_is_not_delivery_authority",
+          }
           passed = {event.get("Test") for event in records if event.get("Action") == "pass"}
           assert expected <= passed, "required real PostgreSQL dispatch lease and timing regressions not run"
-          assert not any(event.get("Action") in {"skip", "fail"} and event.get("Test") in expected for event in records), "required regression skipped or failed"
-          print("PASS: all four required real PostgreSQL dispatch lease, timing and mTLS authority tests executed")
+          assert not any(
+              event.get("Action") in {"skip", "fail"} and any(
+                  event.get("Test", "") == parent or event.get("Test", "").startswith(parent + "/")
+                  for parent in parents
+              )
+              for event in records
+          ), "required regression or nested test skipped or failed"
+          print("PASS: all five required real PostgreSQL dispatch lease, timing, restricted role and mTLS authority tests executed")
           PY
