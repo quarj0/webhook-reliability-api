@@ -25,7 +25,7 @@ from django.views.decorators.http import require_GET, require_POST
 from rest_framework.exceptions import ValidationError
 
 from apps.billing.go_escrow_balances import outstanding_flex_credits
-from apps.billing.purchase_terms import record_plan
+from apps.billing.purchase_terms import is_billing_provider_reference, record_plan
 from apps.billing.renewal import (
     PREFIX,
     apply_verified_consent,
@@ -33,6 +33,7 @@ from apps.billing.renewal import (
     clear_renewal,
     note_absent_checkout,
     note_unissued_checkout,
+    payment_intent_integration_matches,
     reserve_checkout,
 )
 from apps.billing.signatures import verify_paystack_signature
@@ -343,6 +344,8 @@ def _reconcile_verified_payment(reference):
         return "conflict"
 
     identity = checkout_integration_identity()
+    if not payment_intent_integration_matches(reference, record.pk, identity):
+        return "conflict"
     try:
         payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
     except PaystackReferenceNotFound:
@@ -359,6 +362,8 @@ def _reconcile_verified_payment(reference):
         if record.status == BillingRecord.Status.SUCCEEDED:
             return "already"
         if record.status == BillingRecord.Status.REFUNDED:
+            return "conflict"
+        if not payment_intent_integration_matches(reference, record.pk, identity):
             return "conflict"
         if not isinstance(payment, dict):
             return "mismatch"
@@ -630,7 +635,7 @@ def paystack_webhook(request):
         event_type = body.get("event")
         if event_type == "charge.success":
             reference = body["data"]["reference"]
-            if not isinstance(reference, str) or not reference.startswith("whr_"):
+            if not is_billing_provider_reference(reference):
                 return JsonResponse({"ok": True})
         elif event_type in (
             "refund.pending", "refund.processing", "refund.needs-attention",
@@ -643,7 +648,7 @@ def paystack_webhook(request):
             amount = refund_data.get("amount")
             currency = refund_data.get("currency")
             refund_reference = refund_data.get("refund_reference") or ""
-            if not isinstance(reference, str) or not reference.startswith("whr_"):
+            if not is_billing_provider_reference(reference):
                 return JsonResponse({"ok": True})
             if (
                 not isinstance(amount, (str, int))
