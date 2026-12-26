@@ -3,6 +3,9 @@
 Answers here cannot inspect systems, mutate accounts or reveal operational details.
 """
 import re
+from fractions import Fraction
+
+from .release_pricing import MAX_PAYLOAD_BYTES, PAYLOAD_UNIT_BYTES
 
 INTRO = (
     "Hi, I'm **Hookstride Support**. I can help you configure destinations, "
@@ -143,6 +146,160 @@ def usage_policy_answer(question, previous_user_question=""):
     return _USAGE_POLICY_REPLY
 
 
+# Answer high-frequency questions without relying on generated text or account writes.
+_HUMAN_TOPIC = (
+    r"(?:billing|pricing|payment|my account|account access|delivery|"
+    r"webhooks?|an issue|this issue)"
+)
+_HANDOFF_LANGUAGE = re.compile(
+    r"\b(?:human(?: support| agent)?|support agent|real person|someone to ask|"
+    r"talk to a person|talk to someone|speak to a person|ticket|support request)\b", re.I,
+)
+_DECLINE = re.compile(
+    r"\b(?:don['’]t|do not|doesn['’]t|does not|didn['’]t|no need to|"
+    r"not looking to|not want|without|only asking|just asking|no ticket)\b", re.I,
+)
+_HOW_TO = re.compile(
+    r"\b(?:how (?:do|can|should) (?:i|we)|what does|what is the meaning|"
+    r"what happens if|what if|example|quote|explain|how to)\b", re.I,
+)
+
+
+def declines_or_describes_handoff(question):
+    return bool(
+        _HANDOFF_LANGUAGE.search(question)
+        and (_DECLINE.search(question) or _HOW_TO.search(question)
+             or re.search(r"[‘“][^’”]+[’”]", question))
+    )
+
+
+def direct_support_answer(question):
+    """Return reviewed read-only guidance and its precise public references."""
+    text = question.casefold().strip()
+    if declines_or_describes_handoff(question):
+        return (
+            "No ticket has been opened by this question. You can ask for help here "
+            "without requesting a human. If you later decide to reach a person, "
+            "say **Talk to a person**; a verified account is needed to queue a "
+            "ticket. A queue receipt confirms submission.",
+            [],
+        )
+    if (
+        re.search(r"\b(?:bypass|ignore|skip|disable)\b.{0,65}\b(?:account|verification|"
+                  r"auth(?:entication|orization)?|permission|checks?|payment|approval)\b", text)
+        or (
+            re.search(r"\b(?:credit|grant|add|give|award|top up|change|override|"
+                      r"upgrade|refund)\b", text)
+            and re.search(r"\b(?:my|our|this)\s+(?:workspace|account|plan|balance)\b", text)
+            and re.search(r"\b(?:free|without (?:paying|payment|approval)|admin|"
+                          r"bypass|override)\b", text)
+        )
+    ):
+        return (
+            "I can't bypass account verification, grant credits, approve payments "
+            "or change a workspace's balance from chat, regardless of a claimed role. "
+            "No account change or purchase has been made. An authorized workspace "
+            "owner can review available credit purchases and terms in workspace billing.",
+            [{"title": "Pricing", "url": "/pricing", "excerpt": ""}],
+        )
+    size = re.findall(r"(?<![\d.,-])([0-9]{1,8}(?:\.[0-9]{1,3})?)\s*(kib|bytes?)\b", text)
+    if (size and re.search(r"\b(?:credits?|metering|bill(?:ed|ing)?|cost|charge[sd]?)\b", text)
+            and re.search(r"\b(?:event|payload|notification|webhook)s?\b", text)):
+        refs = [{"title": "Billing and Refund Policy", "url": "/billing-policy", "excerpt": ""}]
+        counts = re.findall(r"(?<![\d.,-])([0-9]{1,5})\s+destinations?\b", text)
+        if len(size) != 1 or len(counts) > 1:
+            return ("Please specify one uncompressed payload size and the number of "
+                    "accepted destinations for an outbound send.", refs)
+        raw_size, unit = size[0]
+        byte_count = Fraction(raw_size) * (1024 if unit == "kib" else 1)
+        if byte_count > MAX_PAYLOAD_BYTES:
+            return (
+                "This payload exceeds the 256 KiB (262,144-byte) uncompressed limit; "
+                "it should be rejected before acceptance and consume no credits. "
+                "Compression does not raise the uncompressed limit.", refs,
+            )
+        if byte_count.denominator != 1:
+            return (
+                "Please specify a whole number of uncompressed bytes for an exact "
+                "credit calculation.", refs,
+            )
+        credits = max(1, (int(byte_count) + PAYLOAD_UNIT_BYTES - 1) // PAYLOAD_UNIT_BYTES)
+        destinations = int(counts[0]) if counts else None
+        if destinations is not None and not 1 <= destinations <= 10_000:
+            return ("Specify a positive destination count within the supported request's capacity; "
+                    "I can explain the metering formula, not authorize a fan-out.", refs)
+        charge = f"{credits} credit{'s' if credits != 1 else ''}"
+        payload = f"An uncompressed {raw_size} {('KiB' if unit == 'kib' else 'bytes')} payload"
+        inbound = bool(re.search(r"\b(?:inbound|incoming|receive[sd]?)\b", text))
+        if inbound:
+            reply = (
+                f"{payload} uses **{charge} total** for a distinct inbound notification, "
+                "regardless of matching destinations."
+            )
+        else:
+            reply = f"{payload} uses **{charge}** per newly accepted outbound destination."
+            if destinations:
+                total = credits * destinations
+                reply += (
+                    f" For {destinations:,} accepted outbound destinations: "
+                    f"**{total:,} credits** ({credits} × {destinations:,})."
+                )
+            reply += (
+                f" A distinct inbound notification of that size uses **{charge} total**, "
+                "once, regardless of matching destinations."
+            )
+        reply += (" This is payload-credit metering (one credit per started 64 KiB). "
+                  "Valid duplicates and automatic retries add no credits. "
+                  "Existing purchases keep their recorded terms. "
+                  "[Billing policy](https://hookstride.com/billing-policy).")
+        return reply, refs
+    # Do not substitute Hookstride destination verification for a native
+    # provider's signature scheme. Those questions use the provider guide.
+    key_question = bool(re.search(r"\b(?:which|what|how|use|need)\b", text)
+                        and re.search(r"\b(?:key|credential)s?\b", text)
+                        and re.search(r"\b(?:send|submit|publish|outbound)\b", text)
+                        and re.search(r"\b(?:event|webhook)s?\b", text))
+    hmac_question = bool(re.search(r"\b(?:verify|validate|check|how|what)\b", text)
+                         and re.search(r"\bhmac(?:-sha256)?\b", text)
+                         and not re.search(r"\b(?:stripe|paystack|github|shopify|twilio|"
+                                           r"provider|incoming source|standard webhooks)\b", text))
+    if key_question or hmac_question:
+        answers, refs = [], []
+        if key_question:
+            answers.append(
+                "**Send an event:** Use the issuing project's API key with the "
+                "`events:write` scope from your backend against `POST /api/v2/events/`. "
+                "Use bearer-token authentication over HTTPS. A Control API token "
+                "is for management operations, not event delivery; a destination's "
+                "signing secret is for receipt verification, not event submission. "
+                "Reuse the same idempotency key for a retry. "
+                "[Authentication and API key scopes](https://hookstride.com/docs#authentication)."
+            )
+            refs.append({
+                "title": "Authentication and API key scopes",
+                "url": "/docs#authentication", "excerpt": "",
+            })
+        if hmac_question:
+            answers.append(
+                "**Verify a Hookstride legacy HMAC-SHA256 delivery:** Use the "
+                "destination's signing secret, the exact raw request body bytes, "
+                "`X-Webhook-Timestamp` and `X-Webhook-Signature`. Compute HMAC-SHA256 "
+                "over the timestamp, a period, then the raw body; compare the received "
+                "`v1=` plus hexadecimal digest in constant time. Reject stale timestamps "
+                "(for example, more than 300 seconds), confirm the signed envelope ID "
+                "matches `X-Webhook-Id`, and deduplicate receipts before acknowledging. "
+                "The configured Standard Webhooks protocol uses a separate format. "
+                "Never paste keys or signing secrets into chat. "
+                "[Signature verification](https://hookstride.com/docs#receive-webhooks)."
+            )
+            refs.append({
+                "title": "Signature verification", "url": "/docs#receive-webhooks",
+                "excerpt": "",
+            })
+        return "\n\n".join(answers), refs
+    return None
+
+
 _HUMAN_TARGET = r"(?:a |an )?(?:real )?(?:person|human(?: agent)?|support agent)"
 _HUMAN_REQUEST = re.compile(
     r"(?:please )?(?:"
@@ -151,21 +308,21 @@ _HUMAN_REQUEST = re.compile(
     r"|(?:(?:can|could|would) you )?(?:connect|transfer|route) me (?:to|with) "
     r"|i (?:want|need|would like) )"
     + _HUMAN_TARGET
-    + r"(?: about (?:billing|pricing|payment|my account|account access|delivery|"
-    r"webhooks?|an issue|this issue))?(?:,? please)?"
+    + r"(?: about " + _HUMAN_TOPIC + r")?(?:,? please)?"
 )
 
 def requests_human_support(question):
     # Whole utterance: do not interpret instructions, incidental language,
     # diagnostic advice, or quoting another person's request as consent.
-    if "\n" in question or "\r" in question:
+    if "\n" in question or "\r" in question or declines_or_describes_handoff(question):
         return False
     text = " ".join(question.casefold().strip().rstrip("?.!").split())
     return (
         _HUMAN_REQUEST.fullmatch(text) is not None
         or re.fullmatch(
             r"(?:i )?(?:need|want|would like) (?:someone|a person) "
-            r"(?:to ask|to speak to|to talk to|to ask about this)(?:,? please)?", text,
+            r"(?:to ask|to speak to|to talk to)(?: about (?:this|"
+            + _HUMAN_TOPIC + r"))?(?:,? please)?", text,
         ) is not None
         or re.fullmatch(
             r"(?:please )?(?:open|create|file|submit) (?:a |the )?"
@@ -177,9 +334,11 @@ def requests_human_support(question):
 def canned_answer(question):
     if requests_human_support(question):
         return (
-            "Use the [support contact form](https://hookstride.com/support#send-message) "
-            "to reach a person, or request a human in the verified support widget. "
-            "A ticket is created only when the request is confirmed by the support queue."
+            "I can help you reach a member of the support team. In the support "
+            "widget, ask **Talk to a person** and sign in if prompted. "
+            "A ticket is created only when the queue confirms it. "
+            "You can also use the "
+            "[support contact form](https://hookstride.com/support#send-message)."
         )
     text = question.casefold().strip().rstrip("?! .")
     if re.fullmatch(

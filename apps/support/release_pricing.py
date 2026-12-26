@@ -20,6 +20,8 @@ FREE = PLANS["free"]["included_units"]
 FLEX = {item["event_units"]: item["amount_cents"] for item in _CATALOG["flex_packages"]}
 MAX_SELF_SERVICE = _CATALOG["max_monthly_units"]
 RATE_UNIT = _CATALOG["rate_unit"]
+PAYLOAD_UNIT_BYTES = _CATALOG["credit_unit_policy"]["unit_bytes"]
+MAX_PAYLOAD_BYTES = _CATALOG["credit_unit_policy"]["max_payload_bytes"]
 
 _PRICE = re.compile(
     r"\b(?:price[sd]?|pricing|cost[sd]?|how much|charge[sd]?|quote|pay|what are the plans)\b"
