@@ -1,0 +1,117 @@
+name: CodeQL Advanced
+
+on:
+  push:
+    branches: [main, backend-dev, frontend-dev, review/backend-codeql-inventory-parity-20261226, review/backend-go-security-bounds-20261226]
+  pull_request:
+    branches: [main, backend-dev, frontend-dev]
+  workflow_dispatch:
+  schedule:
+    - cron: "29 19 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-advanced-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.languages.outputs.matrix }}
+      has_languages: ${{ steps.languages.outputs.has_languages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Select languages from the checked-out source tree
+        id: languages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/ci -p 'test_codeql_inventory.py' -v
+          python3 scripts/ci/codeql_inventory.py
+
+
+  analyze:
+    needs: discover
+    if: needs.discover.outputs.has_languages == 'true'
+    runs-on: ${{ matrix.language == 'swift' && 'macos-latest' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Go for the data plane
+        if: matrix.language == 'go' && hashFiles('dataplane/go.mod') != ''
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Install Go for SDK-only checkouts
+        if: matrix.language == 'go' && hashFiles('dataplane/go.mod') == '' && hashFiles('sdk/go/go.mod') != ''
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build_mode }}
+      - name: Build all tracked Go modules
+        if: matrix.language == 'go'
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r -d '' module; do
+            if [[ "${module##*/}" != go.mod ]]; then continue; fi
+            (cd "$(dirname "$module")" && go build -a ./...)
+            count=$((count + 1))
+          done < <(git ls-files -z)
+          test "$count" -gt 0
+      - name: Autobuild where required
+        if: matrix.build_mode == 'autobuild'
+        uses: github/codeql-action/autobuild@v4
+      - name: Analyze and upload results
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
+
+      - name: Report CodeQL finding locations for branch triage
+        shell: python
+        run: |
+          import json
+          from pathlib import Path
+
+          # Log rule identifiers and source coordinates only. Never print
+          # SARIF messages, code excerpts, data-flow values or raw artifacts.
+          files = sorted(Path("../results").glob("*.sarif"))
+          if not files:
+              print("CodeQL location report unavailable: no SARIF output found.")
+          for file in files:
+              for run in json.loads(file.read_text(encoding="utf-8")).get("runs", []):
+                  results = run.get("results", [])
+                  print("CodeQL result count:", len(results))
+                  for result in results:
+                      for location in result.get("locations", []):
+                          physical = location.get("physicalLocation", {})
+                          region = physical.get("region", {})
+                          print("CodeQL finding:", json.dumps({
+                              "rule": result.get("ruleId"),
+                              "level": result.get("level"),
+                              "file": physical.get("artifactLocation", {}).get("uri"),
+                              "line": region.get("startLine"),
+                              "end_line": region.get("endLine"),
+                          }, ensure_ascii=True))
