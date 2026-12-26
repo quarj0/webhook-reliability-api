@@ -478,3 +478,13 @@
   .hs-support[data-scope] .hs-support-header { padding: 10px 8px; gap: 4px; }
   .hs-support[data-scope] .hs-support-header-actions { gap: 2px; }
 }
+/* The scoped composer has a separate textarea and Send button. Keep focus
+   on the actual control instead of outlining the entire pair as a second box. */
+.hs-support[data-scope] .hs-support-composer:focus-within {
+  outline: none;
+}
+.hs-support[data-scope] .hs-support-composer textarea:focus {
+  border-color: var(--support-focus);
+  outline: 2px solid var(--support-focus);
+  outline-offset: -1px;
+}
