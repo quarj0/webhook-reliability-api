@@ -84,3 +84,23 @@ intentionally does not implement an accepting replacement or runtime push.
 When the original repo returns private, use the normal reviewed private
 workflow only after package linkage/explicit Actions access is reconciled
 under a separate review; keep all host, actual restore and dual-route gates.
+
+## Receipt trust extension (offline prototype)
+
+owner_attestation.py defines a domain-separated, canonical Ed25519 owner
+signature over a versioned local publication, exact reviewed source/control
+versions, independently pinned tool hash, immutable historical checksum,
+recipe and registry manifest/config plus hash of verified round-trip
+evidence. The key fingerprint must be separately enrolled by the owner in
+a trusted private verifier, never accepted from the receipt itself. An
+independent verifier must actually run the original fresh historical audit,
+retrieve the private manifest/config and validate round-trip/layer/postimage
+evidence, confirm private repository/linkage/granular ACL and anonymous
+denial, and produce the exact expected document from those verified values.
+Passing submitted JSON back as the expected document is prohibited. There
+is no consumer or operator configuration enrolled by this draft.
+
+The attestation prototype admits only review evidence, never deployment.
+It does not replace the 14-day historical freshness or exact source checks.
+Actual signing key enrollment, verifier installation, owner-local runtime
+publication and any R2 receipt write remain distinct owner-approved gates.

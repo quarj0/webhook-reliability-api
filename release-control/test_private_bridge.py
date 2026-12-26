@@ -54,3 +54,50 @@ def test_local_build_cannot_publish_or_fabricate_hosted_evidence():
         gen(raw + b"\n", SRC)
     with pytest.raises(ValueError):
         gen(raw, "main")
+
+
+def test_owner_attestation_requires_matching_independent_key_observations_and_freshness():
+    import hashlib
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    m = module("owner_attestation.py")
+    key = Ed25519PrivateKey.generate()  # synthetic isolated unit fixture only
+    pub = key.public_key().public_bytes_raw()
+    now = datetime.now(UTC)
+    d = dict(
+        kind="hookstride-owner-local-publication-v1",
+        source_revision=SRC,
+        control_revision=CTRL,
+        reviewed_tool_sha256="2" * 64,
+        historical_receipt_sha256=m.HISTORIC,
+        recipe_sha256=m.RECIPE,
+        manifest="sha256:" + "3" * 64,
+        config="sha256:" + "4" * 64,
+        base_manifest="sha256:8bc1e01ef3e4df9b21e724f20020567ad8e9c51c19c38dd8ee2af7f225e6a30d",
+        base_config="sha256:e93c973377c3d9dd0a0ec1838a0081b60ec4db7b657ba04647073381d5468626",
+        ordered_layers=["sha256:" + j * 64 for j in "789"],
+        roundtrip_evidence_sha256="5" * 64,
+        issued_at=now.isoformat(),
+        package=m.PACKAGE,
+        control_repository=m.CONTROL,
+    )
+    sig = key.sign(b"Hookstride owner-local publication evidence v1\x00" + m.canonical(d))
+    args = dict(
+        owner_public_key=pub,
+        enrolled_fingerprint=hashlib.sha256(pub).hexdigest(),
+        independently_verified=dict(d),
+        now=now,
+    )
+    assert m.verify_owner_attestation(d, sig, **args)["deployment_authorized"] is False
+    with pytest.raises(ValueError):
+        m.verify_owner_attestation(d, sig, **{**args, "enrolled_fingerprint": "0" * 64})
+    with pytest.raises(ValueError):
+        m.verify_owner_attestation(d, sig, **{**args, "independently_verified": {}})
+    with pytest.raises(ValueError):
+        m.verify_owner_attestation(d, sig, **{**args, "now": now + timedelta(days=2)})
+    altered = {**d, "config": "sha256:" + "6" * 64}
+    with pytest.raises(InvalidSignature):
+        m.verify_owner_attestation(altered, sig, **{**args, "independently_verified": altered})
