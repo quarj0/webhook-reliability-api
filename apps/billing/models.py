@@ -155,3 +155,104 @@ class CreditHoldExpiryNotice(models.Model):
                 condition=models.Q(sent_at__isnull=True, abandoned_at__isnull=True),
             ),
         ]
+
+
+class MandateRehearsalPolicy(models.Model):
+    """Independently approved simulation terms, not a payable price catalog."""
+
+    PURPOSES = [("metered", "Metered"), ("recurring", "Recurring")]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    purpose = models.CharField(max_length=10, choices=PURPOSES)
+    revision = models.PositiveIntegerField()
+    approval_reference = models.CharField(max_length=160, editable=False)
+    legal_version = models.CharField(max_length=64)
+    starts_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    terms = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["purpose", "revision"], name="mandate_policy_revision"),
+            models.UniqueConstraint(fields=["purpose", "starts_at"], name="mandate_policy_start"),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(purpose__in=["metered", "recurring"], revision__gt=0)
+                    & models.Q(expires_at__gt=models.F("starts_at"))
+                    & ~models.Q(approval_reference="")
+                    & ~models.Q(legal_version="")
+                ),
+                name="mandate_policy_valid",
+            ),
+        ]
+
+
+class MandateRehearsalConsent(models.Model):
+    """Explicit test-only consent receipt, not reusable payment authorization."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey("webhooks.Project", on_delete=models.CASCADE)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    policy = models.ForeignKey(MandateRehearsalPolicy, on_delete=models.PROTECT)
+    request_id = models.UUIDField()
+    digest = models.CharField(max_length=64)
+    currency = models.CharField(max_length=3)
+    cap_minor = models.PositiveBigIntegerField()
+    opted_in_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "actor", "request_id"], name="mandate_consent_idempotency",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(cap_minor__gt=0) & (
+                    models.Q(revoked_at__isnull=True)
+                    | models.Q(revoked_at__gte=models.F("opted_in_at"))
+                ),
+                name="mandate_consent_valid",
+            ),
+        ]
+
+
+class MandateRehearsalWindow(models.Model):
+    """Workspace-scoped simulation maximum; not a billing balance or invoice."""
+
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    start = models.DateField()
+    currency = models.CharField(max_length=3)
+    cap_minor = models.PositiveBigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "start", "currency"], name="mandate_window_once",
+            ),
+        ]
+
+
+class MandateRehearsalReservation(models.Model):
+    """Cannot be sent to a provider or change BillingRecord or funded quota."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    consent = models.ForeignKey(MandateRehearsalConsent, on_delete=models.CASCADE)
+    window = models.ForeignKey(MandateRehearsalWindow, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    amount_minor = models.PositiveBigIntegerField()
+    renewal_cycle_start = models.DateTimeField(null=True)
+    created_at = models.DateTimeField()
+    cancelled_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["window", "request_id"], name="mandate_reservation_once",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount_minor__gt=0) & (
+                    models.Q(cancelled_at__isnull=True)
+                    | models.Q(cancelled_at__gte=models.F("created_at"))
+                ),
+                name="mandate_reservation_valid",
+            ),
+        ]
