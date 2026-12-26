@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { parseIngressCapacity } from '../../src/lib/ingress-capacity';
 
 const project='11111111-1111-1111-1111-111111111111';
 const account='22222222-2222-2222-2222-222222222222';
@@ -176,4 +177,90 @@ test('confirmed Free Production plan shows real upgrade notices while preserving
   await expect(contract.getByRole('button',{name:'Save Delivery Format'})).toBeEnabled();
   await expect(contract.getByRole('button',{name:'Preview Payload'})).toBeEnabled();
   expect(writes).toBe(0);
+});
+
+
+test("unlimited source count requires an explicit authoritative marker",()=>{
+  expect(parseIngressCapacity({active:105,limit:null,unlimited:true})).toEqual({active:105,limit:null,unlimited:true});
+  expect(parseIngressCapacity({active:105,limit:null})).toBeNull();
+  expect(parseIngressCapacity({active:105,limit:15,unlimited:true})).toBeNull();
+  expect(parseIngressCapacity({active:5,limit:5})).toEqual({active:5,limit:5});
+});
+
+test("paused source can prepare an unfiltered default path without being activated",async({page,context})=>{
+  await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const paused={id:source,name:"Paused provider account",provider:"custom",routing:"rules",is_active:false,advanced_conditions:true,runtime:"go",accepted_24h:0,connected_destinations:0};
+  const destination={id:endpoint,name:"Shared receiver",is_active:true,url:"https://receiver.invalid"};
+  const revision=new Date().toISOString();
+  let saved:Record<string,unknown>|null=null;
+  const writes:Record<string,unknown>[]=[];
+  await page.route("**/api/dashboard/account?*",r=>r.fulfill({status:503,json:{detail:"Unavailable"}}));
+  await page.route("**/api/dashboard/live**",r=>{
+    const section=new URL(r.request().url()).searchParams.get("section");
+    if(section==="sources")return r.fulfill({json:{sources:[paused],routes:saved?[saved]:[],capabilities:{}}});
+    if(section==="destinations")return r.fulfill({json:{results:[destination],count:1,hasNext:false,capabilities:{}}});
+    if(section==="logs")return r.fulfill({json:{results:[],count:0}});
+    if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:"free",events_remaining:100}},metrics:null}});
+    return r.fulfill({json:{user:{id:1,email:"fixture@example.invalid"},capabilities:{},memberships:[{account_id:account,account_name:"Fixture Workspace",role:"owner"}],projects:[{id:project,account_id:account,account_name:"Fixture Workspace",name:"Live project",slug:"live-project",environment:"production",role:"owner",is_active:true}]}});
+  });
+  await page.route(url=>url.pathname==="/api/dashboard/routing",r=>{
+    if(r.request().method()==="GET")return r.fulfill({json:{sources:[paused],routes:saved?[saved]:[],destinations:[destination],defaultForwarding:true,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,preview:false,sourceLifecycle:true}}});
+    const data=r.request().postDataJSON();writes.push(data);
+    expect(data).toMatchObject({action:"create",project_id:project,source_id:source,destination_id:endpoint,event_pattern:"*",conditions:{},source_default:true});
+    saved={id:routeId,source,endpoint,event_pattern:"*",conditions:{},is_active:true,is_source_default:true,source_revision:revision,legacy_selector:false};
+    return r.fulfill({status:201,json:{id:routeId,source,route:saved,publication:{revision,state:"paused",acknowledged:true}}});
+  });
+  await page.goto("/dashboard");
+  const nav=page.locator("nav");
+  await nav.getByRole("button",{name:/^Projects/}).click();
+  await expect(page.getByRole("heading",{name:"Live project",exact:true})).toBeVisible();
+  await nav.getByRole("button",{name:/Routing & Transforms/}).click();
+  const add=page.getByRole("button",{name:"Add Connection",exact:true});
+  await expect(add).toBeEnabled();
+  await add.click();
+  const form=page.getByRole("dialog",{name:"Create Connection"});
+  await expect(form.getByText(/Activate this source in Inbound Sources after saving/)).toBeVisible();
+  await expect(form.getByLabel("Event Filter")).toBeDisabled();
+  await form.getByRole("button",{name:"Save Connection"}).click();
+  await expect(page.getByText("Default forwarding",{exact:true})).toBeVisible();
+  await expect(add).toBeDisabled();
+  expect(writes).toHaveLength(1);
+});
+
+
+test("large live source inventory uses existing source page controls instead of full inventory reads",async({page,context})=>{
+  await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const reads:number[]=[];
+  await page.route("**/api/dashboard/account?*",r=>r.fulfill({status:503,json:{detail:"Unavailable"}}));
+  await page.route("**/api/dashboard/live**",r=>{
+    const params=new URL(r.request().url()).searchParams,section=params.get("section");
+    if(section==="sources"){
+      const current=Number(params.get("sourcePage")??1),limit=Number(params.get("sourceLimit"));
+      expect(limit).toBe(12);reads.push(current);
+      const rows=Array.from({length:12},(_,index)=>{
+        const value=(current-1)*12+index+1;
+        return {id:"60000000-0000-0000-0000-"+String(value).padStart(12,"0"),
+          name:"Connected account "+value,provider:"custom",routing:"rules",is_active:true,
+          advanced_conditions:true,runtime:"go",connected_destinations:1,accepted_24h:2};
+      });
+      return r.fulfill({json:{sources:rows,routes:[],capabilities:{createSource:true,renameSource:true},
+        sourcePagination:{page:current,limit,count:1025,providerCounts:{custom:1025},sortApplied:"name"}}});
+    }
+    if(section==="destinations")return r.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
+    if(section==="logs")return r.fulfill({json:{results:[],count:0}});
+    if(section)return r.fulfill({json:{usage:{allowance:{effective_plan:"free",events_remaining:100}},metrics:null,allowance:{effective_plan:"free",events_remaining:100}}});
+    return r.fulfill({json:{user:{id:1,email:"fixture@example.invalid"},capabilities:{},memberships:[{account_id:account,account_name:"Fixture Workspace",role:"owner"}],projects:[{id:project,account_id:account,account_name:"Fixture Workspace",name:"Live project",slug:"live-project",environment:"production",role:"owner",is_active:true}]}});
+  });
+  await page.goto("/dashboard");
+  const nav=page.locator("nav");
+  await nav.getByRole("button",{name:/^Projects/}).click();
+  await expect(page.getByRole("heading",{name:"Live project",exact:true})).toBeVisible();
+  await nav.getByRole("button",{name:/Inbound Sources/}).click();
+  await expect(page.getByText("Connected account 1",{exact:true})).toBeVisible();
+  await expect(page.getByText("Page 1 / 86",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Next",exact:true}).click();
+  await expect(page.getByText("Connected account 13",{exact:true})).toBeVisible();
+  await expect(page.getByText("Page 2 / 86",{exact:true})).toBeVisible();
+  await expect(page.getByText("Connected account 1",{exact:true})).toHaveCount(0);
+  expect(reads).toContain(2);
 });

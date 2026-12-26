@@ -182,7 +182,8 @@ export async function GET(
     const token = await sessionToken();
     if (!token) return reply({ detail: "Not authenticated." }, 401);
     const result = await boundedBackendRead(
-      signal => djangoFetch("/control/v2/" + parts.join("/") + "/", { signal }, token),
+      signal => djangoFetch("/control/v2/" + parts.join("/") + "/" +
+        (["sources", "routes"].includes(parts[3]) ? "?limit=1" : ""), { signal }, token),
       response => response.json(), 4000,
     );
     if (!result?.ok) return reply({ detail: "Capacity unavailable." },

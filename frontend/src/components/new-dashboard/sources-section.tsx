@@ -91,7 +91,7 @@ export function SourcesSection({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-zinc-100">
-                    Inbound Webhook Sources ({sources.length})
+                    Inbound Webhook Sources ({liveResources.sourcePagination?.count??sources.length})
                   </h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
                     {isSandboxEnv ? 'Simulated sources. Signature methods are shown for reference.' : 'Dedicated ingestion URLs with raw payload signature verification and deduplication'}
@@ -182,7 +182,7 @@ export function SourcesSection({
 
                 <select
                   value={sourceSortBy}
-                  onChange={(e) => setSourceSortBy(e.target.value)}
+                  onChange={(e) => {setSourceSortBy(e.target.value);setSourcePage(1);}}
                   className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-zinc-300 cursor-pointer"
                 >
                   <option value="volume">Sort: 24h Volume (High → Low)</option>
@@ -190,6 +190,8 @@ export function SourcesSection({
                   <option value="name">Sort: Name (A → Z)</option>
                 </select>
 
+                {live&&sourceSortBy==="volume"&&liveResources.sourcePagination?.sortApplied==="name"&&
+                  <span className="text-xs text-zinc-400">Name order for large inventory; filter for volume order.</span>}
                 <div className="flex items-center bg-[#09090b] p-1 rounded-lg border border-zinc-800 shrink-0">
                   <button
                     onClick={() => setSourceViewMode('table')}
@@ -345,10 +347,10 @@ export function SourcesSection({
               <span>
                 Showing{' '}
                 <strong className="font-mono text-zinc-100">
-                  {filteredSources.length === 0 ? 0 : (sourcePage - 1) * SOURCES_PER_PAGE + 1}–
-                  {Math.min(sourcePage * SOURCES_PER_PAGE, filteredSources.length)}
+                  {(liveResources.sourcePagination?.count??filteredSources.length) === 0 ? 0 : (sourcePage - 1) * SOURCES_PER_PAGE + 1}–
+                  {Math.min(sourcePage * SOURCES_PER_PAGE, liveResources.sourcePagination?.count??filteredSources.length)}
                 </strong>{' '}
-                of <strong className="font-mono text-zinc-100">{filteredSources.length}</strong>{' '}
+                of <strong className="font-mono text-zinc-100">{liveResources.sourcePagination?.count??filteredSources.length}</strong>{' '}
                 matching sources
               </span>
 

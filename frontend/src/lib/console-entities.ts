@@ -37,6 +37,7 @@ export type BillingResponse = {
   staging_catalog_preview?: unknown;
   workspace_team_change?: WorkspaceTeamChange;
   resource_limits?: unknown;
+  resource_limits_unlimited?: unknown;
   workspace_plan_features?: import("@/lib/types").WorkspacePlanFeatures | null;
   plan_feature_catalog?: Record<string, Record<string, boolean>>;
   plan_quote_verification?: boolean;

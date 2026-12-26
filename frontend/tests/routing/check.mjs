@@ -15,7 +15,7 @@ const token='whrctl_fixture_test_only_session_token';
 const root='/control/v2/projects/'+project+'/';
 const destination={id:endpoint,name:'Receiver',is_active:true};
 const sourceRow={id:source,name:'Fixture source',provider:'custom',routing:'rules',is_active:true,advanced_conditions:true,runtime:'go'};
-let role='developer',version=1,current=null,ack=false,wrongScope=false,environment='production',sourceActive=true,sourceDeleted=false;
+let role='developer',version=1,current=null,ack=false,wrongScope=false,environment='production',sourceActive=true,sourceDeleted=false,largeInventory=false;
 const writes=[];
 const revision=()=>`2026-12-21T02:00:0${version}.123456+00:00`;
 const publication=()=>({id:source,is_active:sourceActive,revision:revision(),state:ack?(sourceActive?'active':'paused'):'pending',acknowledged:ack});
@@ -26,11 +26,29 @@ const fixture=createServer(async(req,res)=>{
   if(url.pathname==='/control/v2/projects/')return url.searchParams.get('environment')==='production'?
     send(200,[{id:project,account_id:account,environment,is_active:true,role}]):send(400,{environment:['Invalid']});
   if(req.method==='OPTIONS')return send(200,{}, {Allow:'GET, POST, PATCH, DELETE, OPTIONS'});
-  if(url.pathname===root+'incoming/sources/')return send(200,{sources:sourceDeleted?[]:[{...sourceRow,is_active:sourceActive}]});
+  if(url.pathname===root+'incoming/sources/'){
+    const limit=Number(url.searchParams.get('limit')),offset=Number(url.searchParams.get('offset')??0);
+    assert.ok(limit>=1&&limit<=100,'source lookup must remain bounded');
+    const selected=url.searchParams.get('source_id');
+    const primary={...sourceRow,is_active:sourceActive,has_source_default:current?.is_source_default===true};
+    const all=sourceDeleted?[]:largeInventory?[
+      ...Array.from({length:1024},(_,i)=>({...sourceRow,id:'60000000-0000-0000-0000-'+String(i+1).padStart(12,'0'),name:'Source '+i,has_source_default:false})),
+      primary,
+    ]:[primary];
+    const matched=selected?all.filter(row=>row.id===selected):all;
+    return send(200,{project_id:project,sources:matched.slice(offset,offset+limit),count:matched.length,limit,offset,
+      ...(largeInventory?{connection_count_policy:{unlimited:true,commercial_limit:null,default_forwarding:true}}:{})});
+  }
   if(url.pathname===root+'destinations/')return send(200,{results:[destination],next:null,previous:null});
   if(url.pathname===root+'destinations/'+endpoint+'/')return send(200,destination);
   if(url.pathname===root+'incoming/sources/'+source+'/lifecycle/'&&req.method==='GET')return send(200,publication());
-  if(req.method==='GET'&&url.pathname===root+'incoming/route-lifecycle/')return send(200,{routes:current?[current]:[]});
+  if(req.method==='GET'&&url.pathname===root+'incoming/route-lifecycle/'){
+    const limit=Number(url.searchParams.get('limit')),offset=Number(url.searchParams.get('offset')??0);
+    assert.ok(limit>=1&&limit<=100,'route lookup must remain bounded');
+    const selected=url.searchParams.get('route_id');
+    const matched=current&&(!selected||current.id===selected)?[current]:[];
+    return send(200,{project_id:project,routes:matched.slice(offset,offset+limit),count:matched.length,limit,offset});
+  }
   let raw='';for await(const c of req)raw+=c;
   const data=raw?JSON.parse(raw):{};writes.push({method:req.method,path:url.pathname,data});
   if(url.pathname===root+'incoming/sources/'+source+'/lifecycle/'&&req.method==='PATCH'){
@@ -44,8 +62,8 @@ const fixture=createServer(async(req,res)=>{
     return send(200,{source:wrongScope?project:source,basis:'published',preview_only:true,destinations:[destination]});
   }
   if(url.pathname===root+'incoming/route-lifecycle/'&&req.method==='POST'){
-    assert.equal(data.source,source);assert.equal(data.endpoint,endpoint);assert.equal(data.event_pattern,'order.*');
-    current={id:route,source,endpoint,event_pattern:data.event_pattern,conditions:data.conditions,is_active:true,match_path:'',match_value:'',source_revision:revision()};
+    assert.equal(data.source,source);assert.equal(data.endpoint,endpoint);assert.equal(data.event_pattern,largeInventory?'*':'order.*');
+    current={id:route,source,endpoint,event_pattern:data.event_pattern,conditions:data.conditions,is_active:true,match_path:'',match_value:'',source_revision:revision(),is_source_default:data.source_default===true};
     return send(201,{id:route,source,deleted:false,route:current,publication:publication()});
   }
   if(url.pathname===root+'incoming/route-lifecycle/'+route+'/'){
@@ -107,7 +125,23 @@ try{
   res=await post({...sourceOp,action:'source_delete'});assert.equal(res.status,200);assert.equal((await res.json()).deleted,true);
   assert.equal((await post({...sourceOp,action:'source_state'})).status,404);
   assert.deepEqual(writes.map(w=>w.method),['POST','PATCH','POST','POST','DELETE','PATCH','PATCH','PATCH','DELETE']);
-  console.log('Routing adapter fixture passed: exact scope, revision, public/private, raw sample and mutations.');
+  // The target source is the 1025th record, absent from the initial page.
+  // Mutation must re-read only its exact UUID, not depend on a complete inventory.
+  largeInventory=true;sourceDeleted=false;sourceActive=false;ack=true;version=1;current=null;
+  const firstPage=await fetch(url+'?project='+project,{headers});assert.equal(firstPage.status,200);
+  const first=await firstPage.json();assert.equal(first.sources.length,100);
+  assert.equal(first.sources.some(row=>row.id===source),false);assert.equal(first.sourceHasNext,true);
+  const lastPage=await fetch(url+'?project='+project+'&sourcePage=11&routePage=1',{headers});
+  assert.equal(lastPage.status,200);const last=await lastPage.json();
+  assert.equal(last.sources.length,25);assert.equal(last.sourceHasNext,false);
+  assert.equal(last.sources.find(row=>row.id===source).is_active,false);
+  const baseline={...create,event_pattern:'*',conditions:{},source_default:true};
+  const before=writes.length;res=await post(baseline);assert.equal(res.status,201);
+  data=await res.json();assert.equal(data.route.is_source_default,true);
+  assert.equal(data.publication.state,'paused');
+  assert.equal(sourceActive,false);
+  assert.equal((await post(baseline)).status,400);assert.equal(writes.length,before+1);
+  console.log('Routing adapter fixture passed: exact scope, revision, public/private, raw sample, mutations and bounded 1025-source lookup.');
 }finally{
   server.kill('SIGTERM');fixture.close();await Promise.race([once(server,'exit'),wait(5000)]);
 }

@@ -35,7 +35,7 @@ export async function GET(request:NextRequest){
     return result({results:rows,next_after:raw.next_after,...(policy?{recovery_policy:policy}:{})});
   }catch{return fail(503);}
 }
-const fields:Record<Kind,string[]>={sources:["name","provider","is_active"],destinations:["name","url","signing_protocol","is_active"],routes:["source_id","destination_id","event_pattern","conditions","payload_format","field_map","is_active"],keys:["name","scopes","expires_days"]};
+const fields:Record<Kind,string[]>={sources:["name","provider","is_active"],destinations:["name","url","signing_protocol","is_active"],routes:["source_id","destination_id","event_pattern","conditions","payload_format","field_map","is_active","source_default"],keys:["name","scopes","expires_days"]};
 export async function POST(request:NextRequest){
   if(!validRequestOrigin(request))return fail(403);
   const token=await sessionToken();if(!token)return fail(401);
@@ -70,6 +70,7 @@ export async function POST(request:NextRequest){
     const kind=data.kind as Kind,id=data.id;
     const allowed=action==="delete"?["confirm_id"]:action==="rotate"?["confirm_id",...(kind==="destinations"?["signing_protocol"]:[])]:fields[kind];
     if(Object.keys(payload).some(k=>!allowed.includes(k))||
+      ("source_default" in payload&&typeof payload.source_default!=="boolean")||
       (action==="delete"||action==="rotate")&&payload.confirm_id!==id)return fail(400);
     const url=root+"resources/"+kind+"/"+(action==="create"?"":id+"/"+(action==="rotate"?"rotate/":""));
     const method=action==="edit"?"PATCH":action==="delete"?"DELETE":"POST";

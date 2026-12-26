@@ -38,14 +38,21 @@ const fixture = createServer(async (req, res) => {
   }
   if (req.method === 'OPTIONS') return send(200, {}, {Allow:'GET, POST, OPTIONS'});
   if (url.pathname === projectEndpoint + 'incoming/sources/') {
-    if (req.method !== 'POST') return send(200, {sources:[],ingest_path:'/ingest/v2/<source_id>/',native_setup_providers:capability,go_custom_enabled:customEnabled});
+    if (req.method !== 'POST') {
+      const limit=Number(url.searchParams.get('limit')),offset=Number(url.searchParams.get('offset')??0);
+      assert.ok(limit>=1&&limit<=100,'source setup must use bounded inventory');
+      return send(200, {sources:[],count:0,limit,offset,ingest_path:'/ingest/v2/<source_id>/',native_setup_providers:capability,go_custom_enabled:customEnabled});
+    }
     let raw = ''; for await (const chunk of req) raw += chunk;
     const data = JSON.parse(raw); writes.push(data);
     return send(201, {id:source,name:data.name,provider:data.provider,routing:'rules',is_active:true,
       runtime:'go',ingest_origin:edgeOrigin,signing_secret:secret,
       default_route:{id:route,source,endpoint:brokenResponse ? project : destination,event_pattern:'*',is_active:true}});
   }
-  if (url.pathname === projectEndpoint + 'incoming/routes/') return send(200, {routes:[]});
+  if (url.pathname === projectEndpoint + 'incoming/routes/') {
+    const limit=Number(url.searchParams.get('limit')),offset=Number(url.searchParams.get('offset'));
+    assert.equal(limit,100);return send(200,{routes:[],count:0,limit,offset});
+  }
   if (url.pathname === projectEndpoint + 'destinations/') {
     if (req.method === 'POST') {
       let raw = ''; for await (const chunk of req) raw += chunk;

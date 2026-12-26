@@ -167,7 +167,22 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const durableIdentity = actor && projectBoundary ? JSON.stringify([actor, ...projectBoundary]) : "";
   const resourceIdentity = durableIdentity || (projectBoundary
     ? JSON.stringify(["view-only", volatileView, activeNav, ...projectBoundary]) : "");
-  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity, durableIdentity);
+  const [sourceQuery, setSourceQuery] = useState("");
+  const [sourceProviderFilter, setSourceProviderFilter] = useState("All");
+  const [sourceStatusFilter, setSourceStatusFilter] = useState("All");
+  const [sourceSortBy, setSourceSortBy] = useState("volume");
+  const [sourcePage, setSourcePage] = useState(1);
+  const SOURCES_PER_PAGE = 12;
+  const [debouncedSourceQuery, setDebouncedSourceQuery] = useState(sourceQuery);
+  useEffect(() => {
+    const timer=setTimeout(()=>setDebouncedSourceQuery(sourceQuery),250);
+    return ()=>clearTimeout(timer);
+  },[sourceQuery]);
+  const sourceSelection = useMemo(() => ({
+    page: sourcePage, limit: SOURCES_PER_PAGE, q: debouncedSourceQuery,
+    provider: sourceProviderFilter, status: sourceStatusFilter, sort: sourceSortBy,
+  }), [sourcePage, debouncedSourceQuery, sourceProviderFilter, sourceStatusFilter, sourceSortBy]);
+  const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity, durableIdentity, sourceSelection);
   const [previewSources, setSources, clearSources, sourceRecords] =
     useScopedList(
       scope,
@@ -431,18 +446,12 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   }, [live, detailScope, activeProjectId, selectedEventId]);
 
   // Inbound Sources High-Scale Filtering, View Mode & Pagination
-  const [sourceQuery, setSourceQuery] = useState("");
-  const [sourceProviderFilter, setSourceProviderFilter] = useState("All");
-  const [sourceStatusFilter, setSourceStatusFilter] = useState("All");
-  const [sourceSortBy, setSourceSortBy] = useState("volume");
   const [sourceViewMode, setSourceViewMode] = useState("table");
-  const [sourcePage, setSourcePage] = useState(1);
   const [showAddSourceModal, setShowAddSourceModal] = useState(false);
   const [resourceEdit, setResourceEdit] = useState(null);
   const [resourceDelete, setResourceDelete] = useState(null);
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceProvider, setNewSourceProvider] = useState("Stripe");
-  const SOURCES_PER_PAGE = 12;
 
 
   const deliveryStreamStatus=useDeliveryStream(
