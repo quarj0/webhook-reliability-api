@@ -44,7 +44,7 @@ BEGIN
         RAISE EXCEPTION 'Legacy signature or body redaction changed';
     END IF;
     SELECT * INTO STRICT r FROM hookstride_data.api_event_stats(read_key);
-    IF (r.total<>8 OR r.project<>'11000000-0000-4000-8000-000000000001') IS DISTINCT FROM FALSE THEN
+    IF (r.total<>9 OR r.project<>'11000000-0000-4000-8000-000000000001') IS DISTINCT FROM FALSE THEN
         RAISE EXCEPTION 'Legacy stats shape changed';
     END IF;
     SELECT * INTO STRICT r FROM hookstride_data.api_event_details_v2(read_key,ARRAY[own_event,foreign_event],false);
@@ -79,12 +79,12 @@ BEGIN
        RAISE EXCEPTION 'Polling group scope/lease ACK evidence mismatch';
     END IF;
     SELECT * INTO STRICT r FROM hookstride_data.api_event_stats_v2(metrics_key);
-    IF (r.project<>'11000000-0000-4000-8000-000000000001' OR r.total<>4 OR r.delivered<>1
-       OR r.failed<>1 OR r.pending<>1 OR r.polling<>1 OR r.held_for_credits<>1 OR r.expired_for_credits<>3) IS DISTINCT FROM FALSE THEN
+    IF (r.project<>'11000000-0000-4000-8000-000000000001' OR r.total<>5 OR r.delivered<>1
+       OR r.failed<>1 OR r.pending<>2 OR r.polling<>1 OR r.held_for_credits<>1 OR r.expired_for_credits<>3) IS DISTINCT FROM FALSE THEN
         RAISE EXCEPTION 'Expanded stats mismatch';
     END IF;
     SELECT * INTO STRICT r FROM hookstride_data.api_event_list_v2(read_key,'','','','','','',0,NULL,NULL,50,0,false,'','',false,false);
-    IF (r.total<>8 OR jsonb_array_length(r.results)<>8 OR r.results::text LIKE '%expired_secret%'
+    IF (r.total<>9 OR jsonb_array_length(r.results)<>9 OR r.results::text LIKE '%expired_secret%'
        OR r.results::text LIKE '%payload_preview%' OR r.results::text LIKE '%33000000-0000-4000-8000-000000000002%') IS DISTINCT FROM FALSE THEN
         RAISE EXCEPTION 'List incorrectly exposed or omitted records';
     END IF;
@@ -96,12 +96,28 @@ BEGIN
     IF (r.total<>1 OR r.results->0->>'id'<>own_event::text) IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'HTTP class mismatch'; END IF;
     SELECT * INTO STRICT r FROM hookstride_data.api_event_list_v2(read_key,'','','','incoming','','',0,NULL,NULL,50,0,false,'44000000-0000-4000-8000-000000000001','idem-fixture',false,false);
     IF (r.total<>1 OR r.results->0->>'id'<>'33000000-0000-4000-8000-000000000007') IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'Source/idempotency mismatch'; END IF;
+    SELECT * INTO STRICT r FROM hookstride_data.api_event_details_v2(read_key,ARRAY['33000000-0000-4000-8000-000000000007'::uuid],false);
+    IF (r.record->'next_attempt_at' <> 'null'::jsonb) IS DISTINCT FROM FALSE THEN
+        RAISE EXCEPTION 'Mismatched outbox scope leaked into detail';
+    END IF;
+    SELECT * INTO STRICT r FROM hookstride_data.api_event_list_v2(read_key,'pending','fixture.pending','','','','',0,NULL,NULL,50,0,false,'','',false,false);
+    IF (r.total<>1 OR r.results->0->'next_attempt_at'<>'null'::jsonb) IS DISTINCT FROM FALSE THEN
+        RAISE EXCEPTION 'Mismatched outbox scope leaked into list';
+    END IF;
+    SELECT * INTO STRICT r FROM hookstride_data.api_event_details_v2(read_key,ARRAY['33000000-0000-4000-8000-000000000015'::uuid],false);
+    IF (r.record->>'next_attempt_at' IS NULL OR (r.record->>'next_attempt_at')::timestamptz<>now()+interval '2 hour') IS DISTINCT FROM FALSE THEN
+        RAISE EXCEPTION 'Exact matching outbox scope lost detail timing';
+    END IF;
+    SELECT * INTO STRICT r FROM hookstride_data.api_event_list_v2(read_key,'pending','fixture.valid_queue','','','','',0,NULL,NULL,50,0,false,'','',false,false);
+    IF (r.total<>1 OR (r.results->0->>'next_attempt_at')::timestamptz<>now()+interval '2 hour') IS DISTINCT FROM FALSE THEN
+        RAISE EXCEPTION 'Exact matching outbox scope lost list timing';
+    END IF;
     SELECT * INTO STRICT r FROM hookstride_data.api_event_list_v2(dashboard_key,'','fixture.event','','','',own_event::text,0,NULL,NULL,50,0,false,'','',false,true);
     IF (r.total<>1 OR NOT (r.results->0 ? 'payload_preview')) IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'Dashboard preview missing'; END IF;
     SELECT * INTO STRICT r FROM hookstride_data.api_event_list_v2(dashboard_key,'expired_for_credits','','','','','',0,NULL,NULL,50,0,false,'','',false,true);
     IF (r.total<>3 OR r.results::text LIKE '%payload_preview%') IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'Expired preview leaked'; END IF;
-    IF (NOT EXISTS(SELECT FROM hookstride_data.api_event_list_v2(dashboard_key,'','','','','','',0,NULL,NULL,2000,0,true,'','',false,false) WHERE total=8)
-       OR NOT EXISTS(SELECT FROM hookstride_data.api_event_list_v2(export_key,'','','','','','',0,NULL,NULL,200,0,false,'','',true,false) WHERE total=8)
+    IF (NOT EXISTS(SELECT FROM hookstride_data.api_event_list_v2(dashboard_key,'','','','','','',0,NULL,NULL,2000,0,true,'','',false,false) WHERE total=9)
+       OR NOT EXISTS(SELECT FROM hookstride_data.api_event_list_v2(export_key,'','','','','','',0,NULL,NULL,200,0,false,'','',true,false) WHERE total=9)
        OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(export_key,'','','','','','',0,NULL,NULL,200,0,false,'','',false,false))
        OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(read_key,'','','','','','',0,NULL,NULL,200,0,false,'','',true,false))
        OR EXISTS(SELECT FROM hookstride_data.api_event_list_v2(legacy_key,'','','','','','',0,NULL,NULL,200,0,false,'','',true,false))

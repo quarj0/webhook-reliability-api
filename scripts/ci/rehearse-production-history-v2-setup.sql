@@ -69,7 +69,14 @@ INSERT INTO hookstride_data.events(id,project_id,destination_id,event_type,paylo
  ('33000000-0000-4000-8000-000000000011','11000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000001','fixture.expired','{"expired_secret":"synthetic"}','held_for_credits',now()-interval '1 hour',NULL,NULL),
  ('33000000-0000-4000-8000-000000000012','11000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000001','fixture.expired','{"expired_secret":"synthetic"}','expired_for_credits',now()-interval '1 hour',NULL,NULL),
  ('33000000-0000-4000-8000-000000000013','11000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000001','fixture.missing_deadline','{"expired_secret":"synthetic"}','held_for_credits',NULL,NULL,NULL),
- ('33000000-0000-4000-8000-000000000014','11000000-0000-4000-8000-000000000002','22000000-0000-4000-8000-000000000002','fixture.foreign_poll','{}','pending',NULL,NULL,NULL);
+ ('33000000-0000-4000-8000-000000000014','11000000-0000-4000-8000-000000000002','22000000-0000-4000-8000-000000000002','fixture.foreign_poll','{}','pending',NULL,NULL,NULL),
+ ('33000000-0000-4000-8000-000000000015','11000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000001','fixture.valid_queue','{}','pending',NULL,NULL,NULL);
+-- A corrupted denormalized outbox tuple must not expose another scope's timing.
+INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination,available_at)
+VALUES ('33000000-0000-4000-8000-000000000007','11000000-0000-4000-8000-000000000002',
+ '22000000-0000-4000-8000-000000000001',now()+interval '1 hour'),
+ ('33000000-0000-4000-8000-000000000015','11000000-0000-4000-8000-000000000001',
+ '22000000-0000-4000-8000-000000000001',now()+interval '2 hour');
 INSERT INTO hookstride_data.api_keys(digest,project_id,scopes,expires_at,revoked_at) VALUES
  (decode(repeat('01',32),'hex'),'11000000-0000-4000-8000-000000000001',ARRAY['events:read','metrics:read'],NULL,NULL),
  (decode(repeat('02',32),'hex'),'11000000-0000-4000-8000-000000000002',NULL,NULL,NULL),

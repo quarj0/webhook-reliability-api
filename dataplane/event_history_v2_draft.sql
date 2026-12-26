@@ -123,6 +123,7 @@ SELECT e.id, e.created_at, jsonb_build_object(
 FROM owned_event e
 JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
 LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
+    AND (o.scope_project,o.scope_destination)=(e.project_id,e.destination_id)
 LEFT JOIN LATERAL (
     SELECT max(a.attempt_number) AS attempt_count,
            max(a.finished_at) FILTER (WHERE a.outcome = 'delivered') AS delivered_at,
@@ -268,6 +269,7 @@ WITH authorized AS MATERIALIZED (
     LEFT JOIN hookstride_data.events preview ON $17::boolean AND (preview.project_id,preview.id)=(e.project_id,e.id)
     JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
     LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
+    AND (o.scope_project,o.scope_destination)=(e.project_id,e.destination_id)
     LEFT JOIN LATERAL (
         SELECT a.attempt_number, a.failure_type, a.outcome, a.finished_at, a.http_status, a.receiver_response_us
         FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
