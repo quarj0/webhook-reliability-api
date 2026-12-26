@@ -9,17 +9,25 @@ network="hs-edge-privacy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 backend=""
 proxy=""
 cleanup() {
+  local status=$?
+  trap - EXIT
+  if (( status != 0 )); then
+    # These exact disposable containers carry no production data or secrets.
+    [[ -z "$proxy" ]] || docker logs --tail 30 "$proxy" >&2 || true
+    [[ -z "$backend" ]] || docker logs --tail 30 "$backend" >&2 || true
+  fi
   [[ -z "$proxy" ]] || docker rm -f "$proxy" >/dev/null 2>&1 || true
   [[ -z "$backend" ]] || docker rm -f "$backend" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   rm -rf -- "$work"
+  exit "$status"
 }
 trap cleanup EXIT
 # Representative maintained Traefik patch release, not an assertion about the
 # production host's installed version. Record the actual resolved image digest.
-docker pull traefik:v3.8.1
-docker pull python:3.14.6-slim
-docker image inspect --format '{{json .RepoDigests}}' traefik:v3.8.1
+docker pull traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
+docker pull python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f2f55e7491539145e2978f7f97ce9144
+docker image inspect --format '{{json .RepoDigests}}' traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
 docker network create --internal "$network" >/dev/null
 python3 - "$work/route.json" <<'PY'
 import json
@@ -73,12 +81,15 @@ class Handler(BaseHTTPRequestHandler):
 
 ThreadingHTTPServer(("0.0.0.0", 8088), Handler).serve_forever()
 PY
+# Synthetic files contain no secrets. The containers deliberately lack
+# DAC_OVERRIDE, so make these two read-only bind inputs readable explicitly.
+chmod 0444 "$work/backend.py" "$work/route.json"
 backend="$(docker run -d --network "$network" --network-alias fixture-backend \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  -v "$work/backend.py:/fixture.py:ro" python:3.14.6-slim python -B /fixture.py)"
+  -v "$work/backend.py:/fixture.py:ro" python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f2f55e7491539145e2978f7f97ce9144 python -B /fixture.py)"
 proxy="$(docker run -d --network "$network" --network-alias fixture-proxy \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  -v "$work/route.json:/route.json:ro" traefik:v3.8.1 \
+  -v "$work/route.json:/route.json:ro" traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a \
   --entrypoints.web.address=:8080 --providers.file.filename=/route.json --log.level=ERROR)"
 docker exec -i "$backend" python -B - <<'PY'
 import http.client
