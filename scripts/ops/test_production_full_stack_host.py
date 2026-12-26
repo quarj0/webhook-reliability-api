@@ -7,11 +7,14 @@ from unittest.mock import Mock, patch
 
 from production_full_stack_docker import MANAGED
 from production_full_stack_host import (
+    CURRENT_RETAINED_DJANGO_GATEWAY,
+    LEGACY_RETAINED_DJANGO_GATEWAY,
     RuntimeFullStackHost,
     RuntimeProductionHost,
     cleanup_retired_runtime,
     current_host,
     new_migration_files,
+    retained_django_gateway_compatible,
     run_runtime,
     superseded_runtime_plan,
     supported_paths,
@@ -20,6 +23,79 @@ from production_full_stack_host import (
 from production_full_stack_transaction import RETAINED_ROLES, RUNTIME_ROLES, Journal
 from production_route_transaction import encode, encode_runtime
 
+
+class RetainedLegacyGatewayTests(unittest.TestCase):
+    def test_exact_retained_only_exception_and_strict_default(self):
+        old = LEGACY_RETAINED_DJANGO_GATEWAY + b"\n"
+        new = CURRENT_RETAINED_DJANGO_GATEWAY + b"\n"
+        self.assertTrue(retained_django_gateway_compatible(new, new))
+        self.assertFalse(retained_django_gateway_compatible(old, new))
+        self.assertTrue(retained_django_gateway_compatible(old, new, legacy_peer=new))
+        for gateway, application, peer in (
+            (b"unknown", new, new), (old, b"unknown", new),
+            (old, new, b"unknown"), (old, new, old),
+            (old.replace(b"180006", b"180007"), new, new),
+            (old, new.replace(b"3.3.5", b"3.3.6"), new),
+        ):
+            self.assertFalse(retained_django_gateway_compatible(
+                gateway, application, legacy_peer=peer,
+            ))
+
+    def test_retired_peer_requires_exact_serving_and_journal_authority(self):
+        adapter = RuntimeFullStackHost.__new__(RuntimeFullStackHost)
+        plan = {"old_slot": "old", "new_slot": "new", "old_revision": "a" * 40,
+                "revision": "b" * 40, "api_ids": {"old": "1" * 64, "new": "2" * 64}}
+        adapter.plan = plan
+        adapter.host = Mock()
+        states = {"old": True, "new": True}
+        adapter._api_identity = lambda plan, side: {"State": {"Running": states[side]}}
+        self.assertEqual(adapter._retained_live_api_slots(plan), {"old": "old", "new": "new"})
+        states["new"] = False
+        adapter.host.active.return_value = {"slot": "old", "revision": "a" * 40}
+        with (
+            patch("production_full_stack_host.os.path.lexists", return_value=False),
+            self.assertRaisesRegex(ValueError, "journal authority"),
+        ):
+            adapter._retained_live_api_slots(plan)
+        with (
+            patch("production_full_stack_host.os.path.lexists", side_effect=[True, False, False]),
+            patch("production_full_stack_host.Journal") as journal,
+        ):
+            journal.return_value.read.return_value = {"state": "pending", "plan": plan}
+            self.assertEqual(adapter._retained_live_api_slots(plan), {"old": "old"})
+            journal.return_value.read.return_value = {"state": "committed", "plan": plan}
+            with (
+                patch("production_full_stack_host.os.path.lexists",
+                      side_effect=[True, False, False]),
+                self.assertRaisesRegex(ValueError, "journal authority"),
+            ):
+                adapter._retained_live_api_slots(plan)
+        states.update(old=False, new=True)
+        adapter.host.active.return_value = {"slot": "new", "revision": "b" * 40}
+        with (
+            patch("production_full_stack_host.os.path.lexists", side_effect=[False, True, False]),
+            patch("production_full_stack_host.Journal") as journal,
+        ):
+            journal.return_value.read.return_value = {"state": "committed", "plan": plan}
+            self.assertEqual(adapter._retained_live_api_slots(plan), {"new": "new"})
+
+    def test_runtime_go_gateway_policy_is_not_relaxed_and_live_slot_used(self):
+        adapter = RuntimeFullStackHost.__new__(RuntimeFullStackHost)
+        plan = {"gateway": "g", "new_slot": "new", "old_slot": "old", "api_ids": {}}
+        adapter.plan = plan
+        adapter.engine = Mock()
+        adapter.engine.inspect.return_value = {"State": {"Health": {"Status": "healthy"}}}
+        adapter.retained = Mock()
+        adapter.retained.verify_retained.return_value = False
+        adapter._retained_live_api_slots = lambda plan: {"old": "old"}
+        with (
+            patch("production_full_stack_host._exact_service", return_value="g"),
+            patch("production_full_stack_host._docker", side_effect=[
+                LEGACY_RETAINED_DJANGO_GATEWAY, CURRENT_RETAINED_DJANGO_GATEWAY,
+            ]),
+        ):
+            self.assertFalse(adapter.verify_retained(plan))
+        adapter.retained.verify_retained.assert_called_once_with({**plan, "new_slot": "old"})
 
 class ScopeTests(unittest.TestCase):
     def test_schema_neutral_application_release(self):
