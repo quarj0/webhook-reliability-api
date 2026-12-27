@@ -159,6 +159,10 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		return
 	}
 	if mode == "custom-pretransition-hold" {
+		prior := receiptID(assertStatus(single, token, "custom-prior-funded", item(first, `1`), 201))
+		if receiptID(assertStatus(single, token, "custom-prior-funded", item(first, `1`), 200)) != prior {
+			t.Fatal("prior funded Free duplicate changed ID")
+		}
 		var held, repeated event
 		data := assertStatus(single, token, "custom-free-held", item(first, payload(65537)), 202)
 		if json.Unmarshal(data, &held) != nil || !uuidPattern.MatchString(held.ID) ||

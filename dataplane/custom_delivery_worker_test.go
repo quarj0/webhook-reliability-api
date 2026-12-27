@@ -75,6 +75,10 @@ func TestActualCustomDispatchWorkerFixture(t *testing.T) {
 	}
 
 	if !stopped {
+		priorEvent := os.Getenv("HOOKSTRIDE_CUSTOM_WORKER_FIXTURE_PRIOR_EVENT")
+		if !uuidPattern.MatchString(priorEvent) {
+			t.Fatal("missing actual prior-plan funded event")
+		}
 		// Reserve real live leases through the actual restricted role. Each
 		// actual SQL gate invocation is inside the same READ COMMITTED
 		// transaction; no simulated marks or fake clocks.
@@ -87,15 +91,16 @@ func TestActualCustomDispatchWorkerFixture(t *testing.T) {
 			WITH selected AS (
 			  SELECT event_id FROM hookstride_data.delivery_outbox
 			  WHERE scope_project=$1::uuid AND scope_destination=$2::uuid
-			    AND lease_token IS NULL AND available_at<=clock_timestamp() ORDER BY event_id LIMIT 101
+			    AND lease_token IS NULL AND available_at<=clock_timestamp()
+			    ORDER BY (event_id=$3::uuid) DESC,event_id LIMIT 101
 			), leased AS (
 			  UPDATE hookstride_data.delivery_outbox o
 			  SET lease_token=gen_random_uuid(),available_at=clock_timestamp()+interval '30 seconds'
 			  FROM selected WHERE o.event_id=selected.event_id
 			  RETURNING o.event_id,o.lease_token
 			)
-			SELECT event_id::text,lease_token::text FROM leased ORDER BY event_id
-		`, project, destination)
+			SELECT event_id::text,lease_token::text FROM leased ORDER BY (event_id=$3::uuid) DESC,event_id
+		`, project, destination, priorEvent)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,6 +144,13 @@ func TestActualCustomDispatchWorkerFixture(t *testing.T) {
 		}
 		if err := tx.Commit(ctx); err != nil {
 			t.Fatal(err)
+		}
+		var priorMarked bool
+		if leased[0].event != priorEvent {
+			t.Fatal("prior funded backlog was not included in the rolling proof")
+		}
+		if err := admin.QueryRow(ctx, "SELECT prior_delivery_event_id=event_id AND outbound_event_id IS NULL AND inbound_event_id IS NULL FROM hookstride_data.custom_dispatch_marks WHERE lease_token=$1::uuid", leased[0].token).Scan(&priorMarked); err != nil || !priorMarked {
+			t.Fatalf("prior funded lease was not included in Custom cap: %v", err)
 		}
 		if _, err := admin.Exec(ctx, "DELETE FROM hookstride_data.custom_dispatch_marks WHERE lease_token=$1::uuid", leased[0].token); err == nil {
 			t.Fatal("an active dispatch mark was removable")
