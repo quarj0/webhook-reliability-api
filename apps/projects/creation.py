@@ -1,7 +1,9 @@
 """Explicit project creation shared by the control API and developer console."""
 
+from uuid import uuid4
+
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from rest_framework.exceptions import PermissionDenied
 
 from apps.billing.workspace_entitlements import lock_workspace, workspace_project_allowance
@@ -18,6 +20,12 @@ def create_project(*, account_id, name, slug, environment=Project.Environment.PR
             "detail": "This execution environment is not yet available.",
             "code": "PROJECT_ENVIRONMENT_UNAVAILABLE",
         })
+    if connection.vendor=="postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                (f"hookstride-go-escrow:{account_id}",),
+            )
     lock_workspace(account_id)
     if not Account.objects.filter(pk=account_id, is_active=True).exists():
         raise PermissionDenied("This workspace is no longer active.")
@@ -35,12 +43,19 @@ def create_project(*, account_id, name, slug, environment=Project.Environment.PR
             "detail": "This workspace has reached its active project limit.",
             "code": "WORKSPACE_PROJECT_LIMIT",
         })
+    # New projects in a versioned-funded workspace cannot admit old Django
+    # events before scoped target publication. This is identity lineage, not
+    # a customer switch or a grant.
+    from apps.billing.event_plan_runtime import versioned_workspace_resource_plan
+
+    versioned=versioned_workspace_resource_plan(account_id)
     project = Project.objects.create(
         account_id=account_id,
         name=name,
         slug=slug,
         environment=environment,
         monthly_event_quota=None if paid else settings.CONTROL_DEFAULT_EVENT_QUOTA,
+        django_admission_epoch=uuid4() if versioned is not None else None,
     )
     ProjectSubscription.objects.create(
         project=project,

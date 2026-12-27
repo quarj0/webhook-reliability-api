@@ -5,6 +5,7 @@ import os
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -14,10 +15,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, close_old_connections, connection, connections, transaction
+from django.db.models.deletion import ProtectedError
 from django.test import TransactionTestCase
 from django.utils import timezone
+from psycopg import Error, connect
 from psycopg.conninfo import make_conninfo
 
+from apps.billing.event_plan_authority import revoke_event_plan_purchase
 from apps.billing.event_plan_runtime import (
     activate_paid_event_plan,
     legacy_intake_allowed,
@@ -27,6 +31,7 @@ from apps.billing.go_escrow import GoEscrowConflict, _settle, require_legacy_int
 from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, WorkspaceGoAllocation
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
+from apps.billing.workspace_entitlements import workspace_project_allowance
 from apps.controlplane.models import BillingRecord
 from apps.webhooks.models import Account, Project
 from tests.test_billing_payment_intents import CONFIG, initialize
@@ -167,6 +172,13 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
 
     def stamp_fixture_activation(self, purchase):
         # Synthetic owner-only activation witness. No production writer/grant.
+        for project_id in Project.objects.filter(
+            account_id=purchase.workspace_id,is_active=True,
+            environment=Project.Environment.PRODUCTION,
+        ).values_list("pk",flat=True):
+            Project.objects.filter(pk=project_id,django_admission_epoch__isnull=True).update(
+                django_admission_epoch=uuid4(),
+            )
         purchase.activated_at = timezone.now()
         purchase.activation_digest = hashlib.sha256(purchase.pk.bytes).hexdigest()
         if purchase.plan_code == "team":
@@ -238,6 +250,170 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 (lot_id,),
             )
             return cursor.fetchone()[0]
+
+    def _new_scope_project(self,index):
+        project=create_project(
+            account_id=self.project.account_id,name=f"Publisher project {index}",
+            slug=f"publisher-{index}",
+        )
+        self.assertIsNotNone(project.django_admission_epoch)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hookstride_data.projects(id,config_expires_at) "
+                "VALUES(%s,clock_timestamp()+interval '2 hours')",(project.pk,),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) "
+                "VALUES(%s,%s)",
+                (project.pk,self.project.account_id),
+            )
+        return project
+
+    @contextmanager
+    def _scope_publisher(self):
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/event_plan_scope_publisher.sql").read_text())
+            cursor.execute(
+                "CREATE ROLE event_plan_scope_publisher_fixture LOGIN NOINHERIT "
+                "PASSWORD 'synthetic-event-plan-scope-publisher'",
+            )
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "GRANT USAGE ON SCHEMA hookstride_data TO event_plan_scope_publisher_fixture",
+                )
+                cursor.execute(
+                    "GRANT EXECUTE ON FUNCTION hookstride_data.refresh_event_plan_lot_scope"
+                    "(uuid,uuid,uuid) TO event_plan_scope_publisher_fixture",
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_scope_publisher_runtime
+                       VALUES(true,'event_plan_scope_publisher_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()+interval '100 seconds')""",
+                    (self.target,"b"*64),
+                )
+            cfg=connection.settings_dict
+            dsn=make_conninfo(
+                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                user="event_plan_scope_publisher_fixture",
+                password="synthetic-event-plan-scope-publisher",
+                sslmode="disable",
+            )
+            with connect(dsn,autocommit=True) as publisher:
+                yield publisher
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("DROP OWNED BY event_plan_scope_publisher_fixture")
+                cursor.execute("DROP ROLE event_plan_scope_publisher_fixture")
+
+    def _publish_scope(self,publisher,lot,workspace=None):
+        return publisher.execute(
+            "SELECT hookstride_data.refresh_event_plan_lot_scope(%s,%s,%s)",
+            (workspace or self.project.account_id,self.target,lot),
+        ).fetchone()[0]
+
+    def test_publisher_archived_purchase_project_preserves_workspace_credits(self):
+        purchase=self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+            lot=self.publish_fixture_lot(purchase)
+        original_receipt=uuid4()
+        self.assertEqual(self.debit(original_receipt,size=65537),("payload-64kib-v1",2,False))
+        with self.assertRaises(ProtectedError):
+            self.project.delete()
+        Project.objects.filter(pk=self.project.pk).update(is_active=False)
+        subscription=purchase.record.subscription
+        subscription.status="inactive"
+        subscription.save(update_fields=["status"])
+        replacement=self._new_scope_project(1)
+        with self._scope_publisher() as publisher:
+            with self.assertRaises(Error) as wrong_scope:
+                self._publish_scope(publisher,lot,uuid4())
+            self.assertEqual(wrong_scope.exception.sqlstate,"HSB02")
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "GRANT SELECT ON hookstride_data.event_plan_meter_current_projects "
+                    "TO event_plan_scope_publisher_fixture",
+                )
+            try:
+                with self.assertRaises(Error) as drift:
+                    self._publish_scope(publisher,lot)
+                self.assertEqual(drift.exception.sqlstate,"HSB02")
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "REVOKE SELECT ON hookstride_data.event_plan_meter_current_projects "
+                        "FROM event_plan_scope_publisher_fixture",
+                    )
+            self.assertGreater(self._publish_scope(publisher,lot),timezone.now())
+        self.assertEqual(workspace_project_allowance(self.project.account_id).plan,"flex")
+        with self.assertRaises(DatabaseError):
+            self.debit()
+        self.assertEqual(self.debit(size=65537,project=replacement.pk),("payload-64kib-v1",2,False))
+        self.assertEqual(self.consumed(lot),4)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT project_id FROM hookstride_data.event_plan_meter_current_projects "
+                "WHERE lot_id=%s",
+                (lot,),
+            )
+            self.assertEqual(cursor.fetchall(),[(replacement.pk,)])
+            cursor.execute(
+                "SELECT project_id FROM hookstride_data.event_plan_meter_projects WHERE lot_id=%s",
+                (lot,),
+            )
+            self.assertEqual({row[0] for row in cursor.fetchall()},{self.project.pk,replacement.pk})
+            cursor.execute(
+                "SELECT project_id,units FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE receipt_id=%s",
+                (original_receipt,),
+            )
+            self.assertEqual(cursor.fetchone(),(self.project.pk,2))
+
+    def test_publisher_team_and_flex_share_effective_plan_not_additive_limits(self):
+        team=self.make_purchase("team",250_000)
+        with transaction.atomic():
+            self.stamp_fixture_activation(team)
+            team_lot=self.publish_fixture_lot(team)
+        projects=[self._new_scope_project(index) for index in range(4)]
+        with self._scope_publisher() as publisher:
+            self.assertGreater(self._publish_scope(publisher,team_lot),timezone.now())
+            self.assertEqual(workspace_project_allowance(self.project.account_id).limit,10)
+            flex=self.make_purchase()
+            with patch(
+                "apps.billing.event_plan_runtime.activation_runtime_ready",return_value=True,
+            ):
+                flex=activate_paid_event_plan(
+                    workspace_id=self.project.account_id,purchase_id=flex.pk,target_id=self.target,
+                )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE purchase_id=%s",
+                    (flex.pk,),
+                )
+                flex_lot=cursor.fetchone()[0]
+                cursor.execute(
+                    "SELECT count(*) FROM hookstride_data.event_plan_meter_current_projects "
+                    "WHERE lot_id=%s",
+                    (flex_lot,),
+                )
+                self.assertEqual(cursor.fetchone()[0],5)
+            self.assertEqual(self.debit(size=65537,project=projects[3].pk),
+                             ("payload-64kib-v1",2,False))
+            self.assertEqual(self.consumed(team_lot),2)
+            self.assertEqual(self.consumed(flex_lot),0)
+            with transaction.atomic():
+                revoke_event_plan_purchase(team.record)
+            with self.assertRaises(Error):
+                self._publish_scope(publisher,flex_lot)
+            with self.assertRaises(DatabaseError):
+                self.debit(size=65537,project=projects[0].pk)
+            Project.objects.filter(pk__in=[p.pk for p in projects[2:]]).update(is_active=False)
+            self.assertGreater(self._publish_scope(publisher,flex_lot),timezone.now())
+            self.assertEqual(self.debit(size=65537,project=projects[0].pk),
+                             ("payload-64kib-v1",2,False))
+            self.assertEqual(self.consumed(flex_lot),2)
+            self.assertEqual(self.consumed(team_lot),2)
 
     def test_actual_custom_preparation_blocks_with_versioned_lot(self):
         purchase = self.make_purchase()

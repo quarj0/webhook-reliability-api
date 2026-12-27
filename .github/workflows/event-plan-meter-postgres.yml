@@ -5,9 +5,11 @@ on:
       - review/dev-event-plan-meter-foundation-20261227
       - review/dev-billing-runtime-composition-20261227
       - review/dev-event-plan-source-activation-20261227
+      - review/dev-event-plan-effective-scope-publisher-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
+      - 'dataplane/event_plan_scope_publisher.sql'
       - 'dataplane/schema.sql'
       - 'dataplane/workspace_budget.sql'
       - 'tests/test_event_plan_meter_foundation.py'
@@ -142,6 +144,8 @@ jobs:
           rows = ElementTree.parse(sys.argv[1]).findall(".//testcase")
           required = {
               "test_actual_custom_preparation_blocks_with_versioned_lot",
+              "test_publisher_archived_purchase_project_preserves_workspace_credits",
+              "test_publisher_team_and_flex_share_effective_plan_not_additive_limits",
               "test_unexpired_cancelled_legacy_team_funding_remains_protected",
               "test_initial_target_cannot_debit_before_paid_commit",
               "test_initial_target_must_include_exact_full_production_roster",

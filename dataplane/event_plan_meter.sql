@@ -50,6 +50,37 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_meter_projects (
     FOREIGN KEY(lot_id,workspace_id)
         REFERENCES hookstride_data.event_plan_meter_lots(lot_id,workspace_id)
 );
+-- Current scope is independently refreshable; the historical membership table
+-- is append-only because existing receipts/parts retain foreign keys to it.
+DO $prior_scope$
+BEGIN
+    IF to_regclass('hookstride_data.event_plan_meter_current_projects') IS NULL
+       AND EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots) THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='historical scope requires reviewed transition';
+    END IF;
+END;
+$prior_scope$;
+CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_meter_current_projects (
+    lot_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    PRIMARY KEY(lot_id,project_id),
+    FOREIGN KEY(lot_id,project_id)
+      REFERENCES hookstride_data.event_plan_meter_projects(lot_id,project_id),
+    FOREIGN KEY(lot_id,workspace_id)
+      REFERENCES hookstride_data.event_plan_meter_lots(lot_id,workspace_id)
+);
+CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_scope_refresh_witness (
+    lot_id uuid PRIMARY KEY,
+    workspace_id uuid NOT NULL,
+    target_id uuid NOT NULL,
+    project_ids uuid[] NOT NULL,
+    scope_limit smallint NOT NULL CHECK(scope_limit IN(3,10)),
+    transaction_id xid8 NOT NULL DEFAULT pg_current_xact_id()
+);
+REVOKE ALL ON TABLE hookstride_data.event_plan_meter_current_projects,
+    hookstride_data.event_plan_scope_refresh_witness FROM PUBLIC;
+
 CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_meter_receipts (
     workspace_id uuid NOT NULL,
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),
@@ -108,8 +139,8 @@ BEGIN
         WHERE p.id=candidate.purchase_id AND p.workspace_id=candidate.workspace_id
           AND q.workspace_id=p.workspace_id AND q.project_id=w.id
           AND w.account_id=p.workspace_id AND w.environment='production'
-          AND w.is_active AND a.is_active
-          AND s.status='active' AND s.provider IN ('direct','manual')
+          AND a.is_active
+          AND s.provider IN ('direct','manual')
           AND r.provider='direct' AND r.status='succeeded' AND r.provider_status='success'
           AND r.plan_code=p.plan_code AND r.external_id ~ '^whr-plan-v2-[0-9a-f]{32}$'
           AND r.purchase_terms->>'version'='2' AND r.purchase_terms->>'quote_id'=q.id::text
@@ -157,8 +188,8 @@ BEGIN
         WHERE l.id=candidate.source_reservation_id AND l.workspace_id=candidate.workspace_id
           AND l.target_id=candidate.target_id AND p.workspace_id=l.workspace_id
           AND w.account_id=l.workspace_id AND w.environment='production'
-          AND w.is_active AND a.is_active
-          AND s.status='active' AND s.provider IN ('direct','manual')
+          AND a.is_active
+          AND s.provider IN ('direct','manual')
           AND l.units=candidate.allocated AND l.balance_before=l.units AND l.balance_after=0
           AND l.terms_sha256=candidate.terms_sha256
           AND l.reservation_digest=candidate.activation_digest
@@ -195,6 +226,111 @@ BEGIN
     RETURN false;
 END;
 $meter$;
+
+-- Highest actually funded and unexpired scope; not a sum of pack limits.
+-- Exhausted Team still owns the period's 10-project entitlement. Legacy
+-- grants and pending unactivated purchases never broaden roster authority.
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_effective_project_limit(owner_id uuid,target uuid)
+RETURNS integer LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
+DECLARE candidate hookstride_data.event_plan_meter_lots%ROWTYPE;
+BEGIN
+    SELECT * INTO candidate FROM hookstride_data.event_plan_meter_lots l
+    WHERE l.workspace_id=owner_id AND l.target_id=target AND l.kind='team'
+      AND l.policy='payload-64kib-v1' AND l.sealed_at IS NULL
+      AND l.activated_at<=clock_timestamp() AND l.period_ends_at>clock_timestamp()
+    FOR SHARE NOWAIT;
+    IF FOUND AND hookstride_data.event_plan_meter_source_matches(candidate) THEN RETURN 10; END IF;
+    RETURN 3;
+END;
+$scope$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_effective_project_limit(uuid,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_exact_active_roster(owner_id uuid,target uuid)
+RETURNS uuid[] LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
+DECLARE roster uuid[]; cap integer; valid_count integer;
+BEGIN
+    cap:=hookstride_data.event_plan_effective_project_limit(owner_id,target);
+    SELECT coalesce(array_agg(id ORDER BY id),'{}'::uuid[]) INTO roster
+    FROM (SELECT s.id FROM public.webhooks_project s
+          WHERE s.account_id=owner_id AND s.environment='production' AND s.is_active
+          ORDER BY s.id LIMIT 11 FOR SHARE NOWAIT) active_scope;
+    IF cardinality(roster) NOT BETWEEN 1 AND cap OR EXISTS(
+        SELECT FROM public.webhooks_project WHERE id=ANY(roster) AND django_admission_epoch IS NULL
+    ) THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='active project roster outside purchased capacity';
+    END IF;
+    PERFORM 1 FROM hookstride_data.projects p
+    JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id AND b.workspace_id=owner_id
+    JOIN public.webhooks_account a ON a.id=b.workspace_id AND a.is_active
+    WHERE p.id=ANY(roster) AND p.active AND p.environment='production'
+      AND p.config_expires_at>clock_timestamp() FOR SHARE OF p,b,a NOWAIT;
+    GET DIAGNOSTICS valid_count=ROW_COUNT;
+    IF valid_count<>cardinality(roster) THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='active project target projection incomplete';
+    END IF;
+    RETURN roster;
+END;
+$scope$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_exact_active_roster(uuid,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_current_scope_matches(
+    checked_lot uuid,owner_id uuid,target uuid
+) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
+DECLARE expected uuid[]; actual uuid[];
+BEGIN
+    expected:=hookstride_data.event_plan_exact_active_roster(owner_id,target);
+    SELECT coalesce(array_agg(project_id ORDER BY project_id),'{}'::uuid[]) INTO actual
+    FROM hookstride_data.event_plan_meter_current_projects
+    WHERE lot_id=checked_lot AND workspace_id=owner_id;
+    RETURN actual=expected;
+END;
+$scope$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_current_scope_matches(uuid,uuid,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_scope_witness_guard()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
+DECLARE lot hookstride_data.event_plan_meter_lots%ROWTYPE;
+BEGIN
+    IF TG_OP='UPDATE' THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='scope refresh evidence immutable'; END IF;
+    IF TG_OP='DELETE' THEN
+        IF OLD.transaction_id IS DISTINCT FROM pg_current_xact_id()
+           OR NOT hookstride_data.event_plan_meter_current_scope_matches(OLD.lot_id,OLD.workspace_id,OLD.target_id)
+        THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='scope refresh incomplete'; END IF;
+        RETURN OLD;
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||NEW.workspace_id::text,0));
+    SELECT * INTO lot FROM hookstride_data.event_plan_meter_lots l
+    WHERE l.lot_id=NEW.lot_id AND l.workspace_id=NEW.workspace_id AND l.target_id=NEW.target_id
+    FOR UPDATE NOWAIT;
+    IF NOT FOUND OR NEW.transaction_id IS DISTINCT FROM pg_current_xact_id()
+       OR lot.published_at IS NULL OR lot.sealed_at IS NOT NULL
+       OR NEW.target_id IS DISTINCT FROM (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+       OR NEW.scope_limit<>hookstride_data.event_plan_effective_project_limit(NEW.workspace_id,NEW.target_id)
+       OR NEW.project_ids IS DISTINCT FROM hookstride_data.event_plan_exact_active_roster(NEW.workspace_id,NEW.target_id)
+       OR NOT hookstride_data.event_plan_meter_source_matches(lot)
+       OR hookstride_data.event_plan_meter_conflicting_grant(NEW.workspace_id)
+    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='scope refresh source unavailable'; END IF;
+    RETURN NEW;
+END;
+$scope$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_scope_witness_guard() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER event_plan_scope_witness_guard BEFORE INSERT OR UPDATE OR DELETE
+ ON hookstride_data.event_plan_scope_refresh_witness FOR EACH ROW
+ EXECUTE FUNCTION hookstride_data.event_plan_scope_witness_guard();
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_scope_witness_consumed()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
+BEGIN
+ IF EXISTS(SELECT FROM hookstride_data.event_plan_scope_refresh_witness w WHERE w.lot_id=NEW.lot_id) THEN
+   RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='unconsumed scope refresh';
+ END IF;
+ RETURN NULL;
+END;
+$scope$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_scope_witness_consumed() FROM PUBLIC;
+DROP TRIGGER IF EXISTS event_plan_scope_witness_consumed ON hookstride_data.event_plan_scope_refresh_witness;
+CREATE CONSTRAINT TRIGGER event_plan_scope_witness_consumed AFTER INSERT
+ ON hookstride_data.event_plan_scope_refresh_witness DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ EXECUTE FUNCTION hookstride_data.event_plan_scope_witness_consumed();
 
 CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_guard_lot()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $meter$
@@ -253,17 +389,9 @@ BEGIN
           AND NEW.authority_until IS NOT NULL
     THEN
         SELECT count(*) INTO project_count
-        FROM hookstride_data.event_plan_meter_projects WHERE lot_id=NEW.lot_id;
-        IF NEW.purchase_id IS NOT NULL THEN
-            SELECT project_limit INTO max_projects
-            FROM public.billing_eventplanpurchase WHERE id=NEW.purchase_id;
-        ELSE
-            SELECT p.project_limit INTO max_projects
-            FROM public.billing_eventplanlegacyreservation r
-            JOIN public.billing_eventplanpurchase p ON p.id=r.transition_purchase_id
-            WHERE r.id=NEW.source_reservation_id;
-        END IF;
-        PERFORM 1 FROM hookstride_data.event_plan_meter_projects lp
+        FROM hookstride_data.event_plan_meter_current_projects WHERE lot_id=NEW.lot_id;
+        max_projects:=hookstride_data.event_plan_effective_project_limit(NEW.workspace_id,NEW.target_id);
+        PERFORM 1 FROM hookstride_data.event_plan_meter_current_projects lp
         JOIN hookstride_data.workspace_intake_projects b ON b.project_id=lp.project_id
         JOIN hookstride_data.projects p ON p.id=b.project_id
         JOIN public.webhooks_project w ON w.id=p.id
@@ -279,7 +407,8 @@ BEGIN
            OR NEW.authority_until>clock_timestamp()+interval '120 seconds'
            OR project_count=0 OR locked_projects<>project_count
            OR max_projects IS NULL OR project_count>max_projects
-           OR EXISTS(SELECT FROM hookstride_data.event_plan_meter_projects s
+           OR NOT hookstride_data.event_plan_meter_current_scope_matches(NEW.lot_id,NEW.workspace_id,NEW.target_id)
+           OR EXISTS(SELECT FROM hookstride_data.event_plan_meter_current_projects s
                      JOIN hookstride_data.projects p ON p.id=s.project_id
                      JOIN public.webhooks_project wp ON wp.id=p.id
                      JOIN public.webhooks_account wa ON wa.id=wp.account_id
@@ -309,7 +438,12 @@ BEGIN
     END IF;
     SELECT * INTO lot FROM hookstride_data.event_plan_meter_lots
     WHERE lot_id=NEW.lot_id AND workspace_id=NEW.workspace_id FOR UPDATE NOWAIT;
-    IF NOT FOUND OR lot.published_at IS NOT NULL OR lot.sealed_at IS NOT NULL
+    IF NOT FOUND OR lot.sealed_at IS NOT NULL
+       OR (lot.published_at IS NOT NULL AND NOT EXISTS(
+           SELECT FROM hookstride_data.event_plan_scope_refresh_witness w
+           WHERE w.lot_id=lot.lot_id AND w.workspace_id=lot.workspace_id
+             AND w.target_id=lot.target_id AND w.transaction_id=pg_current_xact_id()
+             AND NEW.project_id=ANY(w.project_ids)))
        OR NOT EXISTS(
            SELECT FROM hookstride_data.workspace_intake_projects b
            JOIN hookstride_data.projects p ON p.id=b.project_id
@@ -330,6 +464,46 @@ $meter$;
 CREATE OR REPLACE TRIGGER event_plan_meter_project_guard BEFORE INSERT OR UPDATE OR DELETE
     ON hookstride_data.event_plan_meter_projects
     FOR EACH ROW EXECUTE FUNCTION hookstride_data.event_plan_meter_guard_project();
+
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_current_project_guard()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
+DECLARE lot hookstride_data.event_plan_meter_lots%ROWTYPE; item record; valid boolean;
+BEGIN
+    IF TG_OP='UPDATE' THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='scope identity immutable'; END IF;
+    IF TG_OP='INSERT' THEN item:=NEW; ELSE item:=OLD; END IF;
+    SELECT * INTO lot FROM hookstride_data.event_plan_meter_lots l WHERE l.lot_id=item.lot_id
+      AND l.workspace_id=item.workspace_id FOR SHARE NOWAIT;
+    IF NOT FOUND OR lot.sealed_at IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current scope unavailable';
+    END IF;
+    IF lot.published_at IS NULL AND TG_OP='INSERT' THEN RETURN NEW; END IF;
+    SELECT EXISTS(SELECT FROM hookstride_data.event_plan_scope_refresh_witness w
+      WHERE w.lot_id=lot.lot_id AND w.workspace_id=lot.workspace_id
+        AND w.transaction_id=pg_current_xact_id()
+        AND (CASE TG_OP WHEN 'INSERT' THEN item.project_id=ANY(w.project_ids)
+                       ELSE NOT item.project_id=ANY(w.project_ids) END)) INTO valid;
+    IF NOT valid THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current scope refresh proof unavailable'; END IF;
+    IF TG_OP='INSERT' THEN RETURN NEW; ELSE RETURN OLD; END IF;
+END;
+$scope$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_current_project_guard() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER event_plan_current_project_guard BEFORE INSERT OR UPDATE OR DELETE
+ ON hookstride_data.event_plan_meter_current_projects FOR EACH ROW EXECUTE FUNCTION hookstride_data.event_plan_current_project_guard();
+
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_initial_current_project()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
+BEGIN
+    IF EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l WHERE l.lot_id=NEW.lot_id
+              AND l.published_at IS NULL) THEN
+        INSERT INTO hookstride_data.event_plan_meter_current_projects(lot_id,workspace_id,project_id)
+        VALUES(NEW.lot_id,NEW.workspace_id,NEW.project_id);
+    END IF;
+    RETURN NEW;
+END;
+$scope$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_initial_current_project() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER event_plan_initial_current_project AFTER INSERT
+ ON hookstride_data.event_plan_meter_projects FOR EACH ROW EXECUTE FUNCTION hookstride_data.event_plan_initial_current_project();
 
 CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_immutable_receipt()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $meter$
@@ -374,7 +548,7 @@ BEGIN
        ) OR hookstride_data.event_plan_meter_conflicting_grant(NEW.workspace_id)
     THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan part authority differs';
     END IF;
-    PERFORM 1 FROM hookstride_data.event_plan_meter_projects lp
+    PERFORM 1 FROM hookstride_data.event_plan_meter_current_projects lp
     JOIN hookstride_data.workspace_intake_projects b ON b.project_id=lp.project_id
     JOIN hookstride_data.projects p ON p.id=b.project_id
     JOIN public.webhooks_project s ON s.id=p.id
@@ -384,7 +558,8 @@ BEGIN
       AND p.active AND p.environment='production' AND p.config_expires_at>clock_timestamp()
       AND s.account_id=NEW.workspace_id AND s.is_active AND s.environment='production'
       AND a.is_active FOR SHARE OF b,p,s,a NOWAIT;
-    IF NOT FOUND OR NOT hookstride_data.event_plan_meter_source_matches(lot) THEN
+    IF NOT FOUND OR NOT hookstride_data.event_plan_meter_source_matches(lot)
+       OR NOT hookstride_data.event_plan_meter_current_scope_matches(lot.lot_id,lot.workspace_id,lot.target_id) THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan part scope unavailable';
     END IF;
     -- At most four parts can fit one accepted receipt. This sum is bounded.
@@ -543,7 +718,7 @@ BEGIN
     -- projections per policy; exhausted rows never hide later funded lots.
     FOREACH policy_group IN ARRAY ARRAY['event-v1','payload-64kib-v1'] LOOP
     FOR candidate IN SELECT l.* FROM hookstride_data.event_plan_meter_lots l
-        JOIN hookstride_data.event_plan_meter_projects scope
+        JOIN hookstride_data.event_plan_meter_current_projects scope
           ON scope.lot_id=l.lot_id AND scope.workspace_id=l.workspace_id
         WHERE l.workspace_id=owner_id AND l.target_id=expected_target
           AND scope.project_id=scoped_project AND l.policy=policy_group
@@ -553,7 +728,9 @@ BEGIN
           AND l.consumed<l.allocated
         ORDER BY (l.kind='team') DESC,l.activated_at,l.lot_id LIMIT 64 FOR UPDATE OF l NOWAIT
     LOOP
-        IF NOT hookstride_data.event_plan_meter_source_matches(candidate) THEN CONTINUE; END IF;
+        IF NOT hookstride_data.event_plan_meter_source_matches(candidate)
+           OR NOT hookstride_data.event_plan_meter_current_scope_matches(candidate.lot_id,owner_id,expected_target)
+        THEN CONTINUE; END IF;
         IF candidate.policy='event-v1' THEN
             legacy_available := legacy_available+candidate.allocated-candidate.consumed;
         ELSE
@@ -578,7 +755,7 @@ BEGIN
     ) VALUES(owner_id,scoped_project,acceptance_id,expected_target,acceptance_kind,
              raw_bytes,request_digest,selected,needed);
     FOR candidate IN SELECT l.* FROM hookstride_data.event_plan_meter_lots l
-        JOIN hookstride_data.event_plan_meter_projects scope
+        JOIN hookstride_data.event_plan_meter_current_projects scope
           ON scope.lot_id=l.lot_id AND scope.workspace_id=l.workspace_id
         WHERE l.workspace_id=owner_id AND l.target_id=expected_target
           AND scope.project_id=scoped_project AND l.policy=selected
@@ -588,7 +765,9 @@ BEGIN
           AND l.consumed<l.allocated
         ORDER BY (l.kind='team') DESC,l.activated_at,l.lot_id LIMIT 64 FOR UPDATE OF l NOWAIT
     LOOP
-        IF NOT hookstride_data.event_plan_meter_source_matches(candidate) THEN CONTINUE; END IF;
+        IF NOT hookstride_data.event_plan_meter_source_matches(candidate)
+           OR NOT hookstride_data.event_plan_meter_current_scope_matches(candidate.lot_id,owner_id,expected_target)
+        THEN CONTINUE; END IF;
         taken := least(remaining::bigint,candidate.allocated-candidate.consumed)::integer;
         INSERT INTO hookstride_data.event_plan_meter_parts(
             workspace_id,project_id,receipt_id,lot_id,policy,units,consumed_before,consumed_after
@@ -687,6 +866,8 @@ BEGIN
         'public.billing_eventplanlegacyreservation'::regclass::oid,
         'hookstride_data.event_plan_meter_lots'::regclass::oid,
         'hookstride_data.event_plan_meter_projects'::regclass::oid,
+        'hookstride_data.event_plan_meter_current_projects'::regclass::oid,
+        'hookstride_data.event_plan_scope_refresh_witness'::regclass::oid,
         'hookstride_data.event_plan_meter_receipts'::regclass::oid,
         'hookstride_data.event_plan_meter_parts'::regclass::oid
     ] LOOP
@@ -717,6 +898,13 @@ BEGIN
         'hookstride_data.event_plan_meter_source_matches(hookstride_data.event_plan_meter_lots)'::regprocedure::oid,
         'hookstride_data.event_plan_meter_conflicting_grant(uuid)'::regprocedure::oid,
         'hookstride_data.event_plan_meter_guard_lot()'::regprocedure::oid,
+        'hookstride_data.event_plan_effective_project_limit(uuid,uuid)'::regprocedure::oid,
+        'hookstride_data.event_plan_exact_active_roster(uuid,uuid)'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_current_scope_matches(uuid,uuid,uuid)'::regprocedure::oid,
+        'hookstride_data.event_plan_scope_witness_guard()'::regprocedure::oid,
+        'hookstride_data.event_plan_scope_witness_consumed()'::regprocedure::oid,
+        'hookstride_data.event_plan_current_project_guard()'::regprocedure::oid,
+        'hookstride_data.event_plan_initial_current_project()'::regprocedure::oid,
         'hookstride_data.event_plan_meter_guard_project()'::regprocedure::oid,
         'hookstride_data.event_plan_meter_immutable_receipt()'::regprocedure::oid,
         'hookstride_data.event_plan_meter_apply_part()'::regprocedure::oid,

@@ -127,6 +127,11 @@ class WorkspaceProjectAllowance:
 
 def effective_resource_plan(account_id):
     """Resolve workspace capacity plan without multiplying slots by purchases."""
+    from .event_plan_runtime import versioned_workspace_resource_plan
+
+    versioned=versioned_workspace_resource_plan(account_id)
+    if versioned is not None:
+        return versioned[0]
     plans = set(active_paid_subscriptions(account_id).values_list("plan_code", flat=True))
     if "team" in plans:
         return "team"
@@ -167,6 +172,16 @@ def workspace_project_allowance(account_id, *, environment=Project.Environment.P
     Team takes precedence over Flex, as in the event entitlement. Multiple
     purchases do not multiply infrastructure resource slots.
     """
+    from .event_plan_runtime import versioned_workspace_resource_plan
+
+    versioned=versioned_workspace_resource_plan(account_id)
+    if versioned is not None:
+        if environment not in Project.Environment.values:
+            raise ValueError("Unknown project environment.")
+        active=Project.objects.filter(
+            account_id=account_id,is_active=True,environment=environment,
+        ).count()
+        return WorkspaceProjectAllowance(versioned[0],active,versioned[1])
     subscriptions = tuple(active_paid_subscriptions(account_id))
     plans = {row.plan_code for row in subscriptions}
     limits = active_project_limits()
