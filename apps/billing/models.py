@@ -549,3 +549,45 @@ class EventPlanPurchase(models.Model):
                 name="one_pending_event_plan_purchase",
             ),
         ]
+
+
+class EventPlanLegacyReservation(models.Model):
+    """Exact old event-v1 residual transferred once with same-DB target authority."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    subscription = models.OneToOneField(
+        "controlplane.ProjectSubscription", on_delete=models.PROTECT,
+    )
+    transition_purchase = models.ForeignKey(EventPlanPurchase, on_delete=models.PROTECT)
+    legacy_allocation = models.OneToOneField(
+        WorkspaceGoAllocation, null=True, on_delete=models.PROTECT,
+    )
+    target_id = models.UUIDField()
+    units = models.PositiveBigIntegerField()
+    balance_before = models.PositiveBigIntegerField()
+    balance_after = models.PositiveBigIntegerField()
+    legacy_allocated = models.PositiveBigIntegerField(null=True)
+    legacy_consumed = models.PositiveBigIntegerField(null=True)
+    terms_sha256 = models.CharField(max_length=64, blank=True, editable=False)
+    reservation_digest = models.CharField(max_length=64, blank=True, editable=False)
+    reserved_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True)
+    reconciled_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(units__gt=0, balance_before=models.F("units"), balance_after=0)
+                    & (
+                        models.Q(legacy_allocation__isnull=True, legacy_allocated__isnull=True,
+                                 legacy_consumed__isnull=True)
+                        | models.Q(legacy_allocation__isnull=False, legacy_allocated__isnull=False,
+                                   legacy_consumed__isnull=False,
+                                   legacy_consumed__lte=models.F("legacy_allocated"))
+                    )
+                ),
+                name="event_plan_legacy_exact_balance",
+            ),
+        ]
