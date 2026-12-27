@@ -28,7 +28,7 @@ from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, W
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord
-from apps.webhooks.models import Account
+from apps.webhooks.models import Account, Project
 from tests.test_billing_payment_intents import CONFIG, initialize
 from tests.test_event_plan_checkout_authority import (
     INITIALIZE,
@@ -341,6 +341,61 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             cursor.execute("SELECT sealed_at FROM hookstride_data.workspace_intake_grants "
                            "WHERE allocation_id=%s",(old.pk,))
             self.assertIsNone(cursor.fetchone()[0])
+
+    def test_unexpired_cancelled_legacy_team_funding_remains_protected(self):
+        purchase=self.make_purchase()
+        subscription=self.project.subscription
+        subscription.plan_code="team"
+        subscription.status=subscription.Status.INACTIVE
+        subscription.current_period_end=timezone.now()+timedelta(days=2)
+        subscription.save(update_fields=["plan_code","status","current_period_end"])
+        with (
+            patch("apps.billing.event_plan_runtime.activation_runtime_ready",return_value=True),
+            self.assertRaisesMessage(GoEscrowConflict,"legacy Team period retains"),
+        ):
+            activate_paid_event_plan(
+                workspace_id=self.project.account_id,purchase_id=purchase.pk,target_id=self.target,
+            )
+        purchase.refresh_from_db()
+        self.assertIsNone(purchase.activated_at)
+        self.assertTrue(legacy_intake_allowed(self.project.account_id))
+
+    def test_initial_target_cannot_debit_before_paid_commit(self):
+        purchase=self.make_purchase()
+        with (
+            self.assertRaisesMessage(DatabaseError,"Event plan target witness missing"),
+            transaction.atomic(),
+        ):
+            self.stamp_fixture_activation(purchase)
+            lot=self.publish_fixture_lot(purchase)
+            self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+            self.assertEqual(self.consumed(lot),4)
+        purchase.refresh_from_db()
+        self.assertIsNone(purchase.activated_at)
+
+    def test_initial_target_must_include_exact_full_production_roster(self):
+        sibling=Project.objects.create(
+            account_id=self.project.account_id,name="Sibling",slug="synthetic-sibling",
+            environment=Project.Environment.PRODUCTION,
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.projects(id,config_expires_at)
+                   VALUES(%s,clock_timestamp()+interval '2 hours')""",(sibling.pk,),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) "
+                "VALUES(%s,%s)",(sibling.pk,self.project.account_id),
+            )
+        purchase=self.make_purchase()
+        with (
+            self.assertRaisesMessage(DatabaseError,"Event plan initial roster differs"),
+            transaction.atomic(),
+        ):
+            self.stamp_fixture_activation(purchase)
+            self.publish_fixture_lot(purchase)
+        purchase.refresh_from_db()
+        self.assertIsNone(purchase.activated_at)
 
     def test_new_team_clock_without_same_db_target_is_rolled_back(self):
         purchase = self.make_purchase("team",250_000)

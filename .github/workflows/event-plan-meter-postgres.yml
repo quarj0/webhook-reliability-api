@@ -142,6 +142,9 @@ jobs:
           rows = ElementTree.parse(sys.argv[1]).findall(".//testcase")
           required = {
               "test_actual_custom_preparation_blocks_with_versioned_lot",
+              "test_unexpired_cancelled_legacy_team_funding_remains_protected",
+              "test_initial_target_cannot_debit_before_paid_commit",
+              "test_initial_target_must_include_exact_full_production_roster",
               "test_actual_atomic_event_plan_activation_settles_old_flex",
               "test_unreconciled_sealed_legacy_grant_rolls_back_paid_clock",
               "test_new_team_clock_without_same_db_target_is_rolled_back",

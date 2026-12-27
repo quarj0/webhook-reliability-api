@@ -142,7 +142,7 @@ def _reserve_old_flex(purchase, target_id):
     subscriptions = list(ProjectSubscription.objects.select_for_update().filter(
         project__account_id=purchase.workspace_id,
         project__environment=Project.Environment.PRODUCTION,
-        plan_code="flex",status=ProjectSubscription.Status.ACTIVE,
+        plan_code="flex",
     ).order_by("pk")[:purchase.project_limit+1])
     if len(subscriptions)>purchase.project_limit:
         raise GoEscrowConflict("Legacy Flex inventory requires exact reconciliation.")
@@ -155,9 +155,13 @@ def _reserve_old_flex(purchase, target_id):
             raise GoEscrowConflict("Legacy Flex balance is not exact.")
         if balance==0:
             continue
-        if subscription.provider not in (
-            ProjectSubscription.Provider.DIRECT,ProjectSubscription.Provider.MANUAL,
-        ) or EventPlanLegacyReservation.objects.filter(subscription=subscription).exists():
+        if (
+            subscription.status!=ProjectSubscription.Status.ACTIVE
+            or subscription.provider not in (
+                ProjectSubscription.Provider.DIRECT,ProjectSubscription.Provider.MANUAL,
+            )
+            or EventPlanLegacyReservation.objects.filter(subscription=subscription).exists()
+        ):
             raise GoEscrowConflict("Legacy Flex balance requires separate reconciliation.")
         old=WorkspaceGoAllocation.objects.select_for_update().filter(
             workspace_id=purchase.workspace_id,subscription=subscription,source="flex",
@@ -243,7 +247,14 @@ def activate_paid_event_plan(*, workspace_id, purchase_id, target_id):
         if not event_plan_eligible(project,purchase.plan_code,now,pending_purchase_id=purchase.pk):
             raise GoEscrowConflict("Existing commercial authority prevents transition.")
         # A funded old Team period cannot be reinterpreted as new payload units.
-        if active_paid_subscriptions(workspace_id,now=now).filter(plan_code="team").exists():
+        if (
+            active_paid_subscriptions(workspace_id,now=now).filter(plan_code="team").exists()
+            or ProjectSubscription.objects.filter(
+                project__account_id=workspace_id,
+                project__environment=Project.Environment.PRODUCTION,
+                plan_code="team",current_period_end__gt=now,
+            ).exists()
+        ):
             raise GoEscrowConflict("The legacy Team period retains its funded terms.")
         if not activation_runtime_ready(purchase,target_id):
             raise GoEscrowConflict("Complete event-plan target readiness unavailable.")

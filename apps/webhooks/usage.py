@@ -78,7 +78,9 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     lock_workspace(project.account_id, require_active=True)
     require_unfrozen_django_admission(project.pk)
     from apps.billing.custom_runtime import legacy_intake_allowed
-    from apps.billing.event_plan_runtime import legacy_intake_allowed as event_plan_legacy_intake_allowed
+    from apps.billing.event_plan_runtime import (
+        legacy_intake_allowed as event_plan_legacy_intake_allowed,
+    )
 
     if not legacy_intake_allowed(project.account_id):
         raise CustomMeterUnavailable()
