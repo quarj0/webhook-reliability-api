@@ -1,6 +1,10 @@
 // Isolated actual Next BFF mTLS credential relay; synthetic credential material only.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn,spawnSync } from "node:child_process";
+import {mkdtempSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {X509Certificate} from "node:crypto";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -17,6 +21,17 @@ const inboundRoot=`/control/v2/projects/${project}/mtls/inbound/`;
 const inboundId="77777777-7777-7777-7777-777777777777";
 const inboundToken="whmtls_"+"a".repeat(64);
 const inboundCredential={id:inboundId,name:"QA client",masked_key:inboundToken.slice(0,15)+"…"+inboundToken.slice(-4),certificate_fingerprint:"b".repeat(64),certificate_expires_at:"2030-01-01T00:00:00Z",expires_at:"2029-01-01T00:00:00Z",created_at:"2026-01-01T00:00:00Z",revoked_at:null};
+const temporary=mkdtempSync(join(tmpdir(),"hookstride-public-csr-relay-"));
+const paths=Object.fromEntries(["key","csr","leaf"].map(name=>[name,join(temporary,name+".pem")]));
+let csr,managedLeaf,managedFingerprint;
+try {
+  assert.equal(spawnSync("openssl",["req","-new","-newkey","rsa:2048","-nodes","-subj","/CN=Synthetic CSR fixture","-keyout",paths.key,"-out",paths.csr],{stdio:"ignore"}).status,0);
+  assert.equal(spawnSync("openssl",["x509","-req","-in",paths.csr,"-signkey",paths.key,"-days","30","-out",paths.leaf],{stdio:"ignore"}).status,0);
+  csr=readFileSync(paths.csr,"utf8");managedLeaf=readFileSync(paths.leaf,"utf8");
+  managedFingerprint=new X509Certificate(managedLeaf).fingerprint256.replaceAll(":","").toLowerCase();
+} finally {rmSync(temporary,{recursive:true,force:true});}
+const managedReceipt={...inboundCredential,certificate_fingerprint:managedFingerprint,created_at:"2026-12-21T00:00:00Z",expires_at:"2027-01-20T00:00:00Z",certificate_expires_at:"2027-01-20T00:00:00Z"};
+let managedResult="normal";
 let inboundIssued=false,inboundWrong=false,inboundBadToken=false,inboundRevoked=false;
 const fixtureCredential={certificate_pem:"SYNTHETIC_PUBLIC_FIXTURE",private_key_pem:"SYNTHETIC_PRIVATE_FIXTURE"};
 let role="owner",projectVisible=true,transport="http",destinationId=destination,state="not_configured";
@@ -31,6 +46,17 @@ const fixture=createServer(async(req,res)=>{
   if(path===root&&method==="GET")return send(200,{id:destinationId,transport});
   if(path===inboundRoot&&method==="GET")return send(200,{project_id:inboundWrong?other:project,environment:"production",entitled:true,runtime_available:false,credentials:inboundIssued?[{...inboundCredential,revoked_at:inboundRevoked?"2026-12-21T00:00:00Z":null,token:"MUST_NOT_RELAY"}]:[]});
   if(path===inboundRoot&&method==="POST"){
+    if("csr_pem" in body){
+      assert.deepEqual(body,{name:"QA client",csr_pem:csr,expires_days:30});
+      if(managedResult==="unavailable")return send(503,{detail:"Signer unavailable"});
+      const response={credential:{...managedReceipt},token:inboundToken,runtime_available:false,certificate_pem:managedLeaf};
+      if(managedResult==="wrong-fingerprint")response.credential.certificate_fingerprint="f".repeat(64);
+      if(managedResult==="wrong-name")response.credential.name="Other client";
+      if(managedResult==="private")response.private_key_pem="MUST_NOT_RELAY";
+      if(managedResult==="missing")delete response.certificate_pem;
+      if(managedResult==="wrong-expiry")response.credential.certificate_expires_at="2027-02-01T00:00:00Z";
+      return send(201,response);
+    }
     assert.deepEqual(body,{name:"QA client",certificate_pem:publicLeaf,expires_days:90});
     inboundIssued=true;
     return send(201,{credential:inboundCredential,token:inboundBadToken?"whmtls_"+"b".repeat(64):inboundToken,runtime_available:false});
@@ -54,7 +80,7 @@ const port=reservation.address().port;reservation.close();const origin="http://1
 const secret=randomBytes(32).toString("hex"),iv=randomBytes(12),cipher=createCipheriv("aes-256-gcm",createHash("sha256").update(secret).digest(),iv);
 const sealed=Buffer.concat([cipher.update(JSON.stringify({version:1,token,expiresAt:Date.now()+3600000})),cipher.final()]);
 const headers={Origin:origin,Cookie:"hookstride_web_session="+Buffer.concat([iv,cipher.getAuthTag(),sealed]).toString("base64url"),"Content-Type":"application/json"};
-const next=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port",String(port)],{env:{...process.env,NEXT_TELEMETRY_DISABLED:"1",HOOKSTRIDE_SESSION_SECRET:secret,HOOKSTRIDE_BACKEND_ORIGIN:"http://127.0.0.1:"+fixture.address().port},stdio:"inherit"});
+const next=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--webpack","--hostname","127.0.0.1","--port",String(port)],{env:{...process.env,NEXT_TELEMETRY_DISABLED:"1",HOOKSTRIDE_SESSION_SECRET:secret,HOOKSTRIDE_BACKEND_ORIGIN:"http://127.0.0.1:"+fixture.address().port},stdio:"inherit"});
 try{
   for(let i=0;;i++){if(i===120||next.exitCode!==null)throw Error("Next fixture unavailable");if(await fetch(origin+"/login").then(r=>r.ok,()=>false))break;await delay(250);}
   const url=origin+`/api/projects/${project}/destinations/${destination}/mtls`;
@@ -96,5 +122,23 @@ try{
   inboundBadToken=true;assert.equal((await issue()).status,503);inboundBadToken=false;
   inboundWrong=true;assert.equal((await revokeInbound()).status,503);inboundWrong=false;
   const revokedInbound=await revokeInbound();assert.equal(revokedInbound.status,200);const revokedMetadata=await revokedInbound.json();assert.equal(revokedMetadata.id,inboundId);assert(revokedMetadata.revoked_at);assert(!JSON.stringify(revokedMetadata).includes("MUST_NOT_RELAY"));
+  const managedRequest={name:"QA client",csr_pem:csr,expires_days:30};
+  const priorCSR=calls.filter(c=>c.path===inboundRoot&&c.method==="POST").length;
+  assert.equal((await issue({...managedRequest,certificate_pem:publicLeaf})).status,400);
+  assert.equal((await issue({...managedRequest,expires_days:31})).status,400);
+  assert.equal((await issue({...managedRequest,private_key_pem:"MUST_NOT_SEND"})).status,400);
+  assert.equal((await issue({...managedRequest,csr_pem:csr+"-----BEGIN PRIVATE KEY-----"})).status,400);
+  assert.equal((await issue({...managedRequest,csr_pem:"-----BEGIN CERTIFICATE REQUEST-----\n"+"A".repeat(17000)+"\n-----END CERTIFICATE REQUEST-----"})).status,400);
+  role="viewer";assert.equal((await issue(managedRequest)).status,403);role="owner";
+  projectVisible=false;assert.equal((await issue(managedRequest)).status,404);projectVisible=true;
+  assert.equal(calls.filter(c=>c.path===inboundRoot&&c.method==="POST").length,priorCSR);
+  for(const status of ["wrong-fingerprint","wrong-name","private","missing","wrong-expiry","unavailable"]){
+    managedResult=status;const rejected=await issue(managedRequest);assert.equal(rejected.status,503);
+    assert(!JSON.stringify(await rejected.json()).includes(inboundToken));
+  }
+  managedResult="normal";const managed=await issue(managedRequest);
+  assert.equal(managed.status,201);assert.equal(managed.headers.get("cache-control"),"private, no-store");
+  assert.deepEqual(await managed.json(),{credential:managedReceipt,token:inboundToken,runtime_available:false,certificate_pem:managedLeaf});
+  assert.equal(calls.filter(c=>c.path===inboundRoot&&c.method==="POST").length,priorCSR+7);
   console.log("mTLS BFF verifies outbound HTTP and inbound project scope, exact session/origin, bounded inputs, one-time validated token, redacted credential response and dormant runtime.");
 }finally{next.kill();fixture.close();}
