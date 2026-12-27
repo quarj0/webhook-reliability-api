@@ -63,7 +63,7 @@ export function DestinationMTLS({projectId, destinationId, destinationName, onCl
       if (!parsed || (method==="PUT" && parsed.state!=="prepared") || (method==="DELETE" && parsed.state!=="revoked")) {
         setMetadata(null);
         setError(response.status===403
-          ? "Sign in again using your authenticator and confirm the custom-contract entitlement."
+          ? "Sign in again using your authenticator and confirm your workspace’s mTLS entitlement."
           : "Certificate change could not be confirmed. Reopen settings to verify the stored status.");
       } else {
         setMetadata(parsed);
@@ -96,12 +96,12 @@ export function DestinationMTLS({projectId, destinationId, destinationName, onCl
         <h3 className="text-sm font-semibold text-zinc-100">Client certificate · {destinationName}</h3>
         <button type="button" disabled={busy} aria-label="Close certificate settings" onClick={onClose}><X className="h-4 w-4 text-zinc-400"/></button>
       </div>
-      <p className="text-xs text-zinc-400">{metadata?.required ? "Mutual TLS is required for this receiver. Signed-only fallback is blocked. Successful runtime delivery has not been verified here." : "Prepare an optional enterprise mTLS client identity. This does not activate mutual TLS or alter normal signed delivery."}</p>
+      <p className="text-xs text-zinc-400">{metadata?.required ? "Mutual TLS is required for this receiver. Signed-only fallback is blocked. Successful runtime delivery has not been verified here." : "Prepare an optional mTLS client identity. This does not activate mutual TLS or alter normal signed delivery."}</p>
       {metadata && <>
         <p className="text-xs text-zinc-200">Status: {labels[metadata.state]}</p>
         {metadata.fingerprint && <p className="text-xs text-zinc-400">Certificate SHA-256: <code className="break-all">{metadata.fingerprint}</code></p>}
         {metadata.valid_until && <p className="text-xs text-zinc-400">Expires <DashboardDate value={metadata.valid_until}/></p>}
-        {!metadata.entitled && <p className="text-xs text-zinc-400">An approved custom contract is required to prepare or rotate a client certificate.</p>}
+        {!metadata.entitled && <p className="text-xs text-zinc-400">An active Flex, Team or eligible Custom plan is required to prepare or rotate a client certificate.</p>}
         {metadata.entitled && <form onSubmit={prepare} className="space-y-3">
           <label className="block space-y-1 text-xs text-zinc-400">PEM certificate chain
             <textarea name="certificate_pem" required maxLength={65536} rows={3} autoComplete="off" spellCheck={false} disabled={busy} className={field}/>
