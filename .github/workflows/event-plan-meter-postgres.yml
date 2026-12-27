@@ -5,6 +5,7 @@ on:
       - review/dev-event-plan-meter-foundation-20261227
       - review/dev-billing-runtime-composition-20261227
       - review/dev-event-plan-source-activation-20261227
+      - review/dev-event-plan-restricted-outbound-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -69,7 +70,9 @@ jobs:
           cache-dependency-path: dataplane/go.sum
       - name: Build exact Go schema fixture binary
         working-directory: dataplane
-        run: go build -o "$RUNNER_TEMP/event-plan-go-fixture" .
+        run: |
+          go build -o "$RUNNER_TEMP/event-plan-go-fixture" .
+          go test -c -o "$RUNNER_TEMP/event-plan-outbound-test" .
       - name: Install SAML verification dependency
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
@@ -135,6 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_EVENT_PLAN_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
+          export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
           uv run pytest -q -rs -s tests/test_event_plan_meter_foundation.py --junitxml="$RUNNER_TEMP/meter.xml"
           python3 - "$RUNNER_TEMP/meter.xml" <<'PY'
           import sys
@@ -145,6 +149,9 @@ jobs:
               "test_unexpired_cancelled_legacy_team_funding_remains_protected",
               "test_initial_target_cannot_debit_before_paid_commit",
               "test_initial_target_must_include_exact_full_production_roster",
+              "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
+              "test_restricted_outbound_actual_https_grandfathered_event_credit",
+              "test_versioned_witness_rejects_committed_event_and_unconsumed_marker",
               "test_actual_atomic_event_plan_activation_settles_old_flex",
               "test_unreconciled_sealed_legacy_grant_rolls_back_paid_clock",
               "test_new_team_clock_without_same_db_target_is_rolled_back",

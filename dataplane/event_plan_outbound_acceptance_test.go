@@ -1,0 +1,186 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
+	dsn := os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires disposable source/target PostgreSQL authority")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil || cfg.ConnConfig.Host != "127.0.0.1" ||
+		cfg.ConnConfig.User != "event_plan_outbound_fixture" ||
+		!strings.HasPrefix(cfg.ConnConfig.Database, "test_hookstride_ci") ||
+		os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Fatal("requires exact disposable restricted role")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal("restricted fixture connection unavailable")
+	}
+	defer db.Close()
+	// Actual login has no direct read/write rights to protected ledgers.
+	for _, query := range []string{
+		"SELECT count(*) FROM hookstride_data.event_plan_meter_lots",
+		"SELECT count(*) FROM hookstride_data.events",
+		"SELECT count(*) FROM hookstride_data.event_plan_outbound_runtime",
+		"SELECT count(*) FROM hookstride_data.versioned_outbound_acceptance_witness",
+		"SELECT hookstride_data.event_plan_debit_outbound(NULL,NULL,NULL,NULL,NULL,NULL)",
+		"UPDATE hookstride_data.event_plan_meter_lots SET consumed=0 WHERE false",
+	} {
+		_, err = db.Exec(ctx, query)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatal("restricted role acquired direct ledger access")
+		}
+	}
+	first, second, foreign := os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_FIRST"),
+		os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_SECOND"), os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_FOREIGN")
+	for _, id := range []string{first, second, foreign} {
+		if !uuidPattern.MatchString(id) {
+			t.Fatal("invalid disposable destination")
+		}
+	}
+	// A restricted runtime cannot present a measured string that disagrees
+	// with the actual canonical event, even if it possesses the exact key.
+	digest := sha256.Sum256([]byte("whrk_synthetic_event_plan_write"))
+	canonical := fmt.Sprintf(`[{"endpoint":%q,"event_type":"fixture.mismatch","payload":1}]`, first)
+	mismatchedRaw := fmt.Sprintf(`{%q:"2"}`, first)
+	_, err = db.Exec(ctx, "SELECT * FROM hookstride_data.event_plan_accept_outbound($1,$2,$3,$4,$5::jsonb)",
+		digest[:], first, "raw-mismatch", canonical, mismatchedRaw)
+	var mismatch *pgconn.PgError
+	if !errors.As(err, &mismatch) || mismatch.Code != "22023" {
+		t.Fatal("restricted raw evidence mismatch was not rejected")
+	}
+	store := eventPlanOutboundStore{postgresStore{db: db}}
+	server := httptest.NewTLSServer((api{writes: store, publicV2API: true}).routes())
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = 5 * time.Second
+	send := func(path, token, idem, body string) (int, []byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+path, bytes.NewBufferString(body))
+		if err != nil {
+			return 0, nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		if idem != "" {
+			req.Header.Set("Idempotency-Key", idem)
+		}
+		response, err := client.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer response.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+		return response.StatusCode, data, err
+	}
+	const token = "whrk_synthetic_event_plan_write"
+	const single = "/api/v2/events/"
+	const fanout = "/api/v2/events/fanout/"
+	payload := func(n int) string { return `{"n":` + strings.Repeat(" ", n-7) + "1}" }
+	item := func(destination, raw string) string {
+		return fmt.Sprintf(`{"endpoint":%q,"event_type":"fixture.receipt","payload":%s}`, destination, raw)
+	}
+	batch := func(raw string) string {
+		return fmt.Sprintf(`{"endpoints":[%q,%q],"event_type":"fixture.fanout","payload":%s}`, second, first, raw)
+	}
+	assertStatus := func(path, token, idem, body string, expected int) []byte {
+		t.Helper()
+		code, data, err := send(path, token, idem, body)
+		if err != nil || code != expected {
+			t.Fatalf("restricted HTTPS expected %d got %d", expected, code)
+		}
+		return data
+	}
+	receiptID := func(data []byte) string {
+		t.Helper()
+		var result event
+		if json.Unmarshal(data, &result) != nil || !uuidPattern.MatchString(result.ID) ||
+			result.Status != "pending" {
+			t.Fatal("invalid restricted acceptance receipt")
+		}
+		return result.ID
+	}
+
+	if os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_MODE") == "legacy" {
+		// A grandfathered event-v1 lot consumes one unit even at this size.
+		original := receiptID(assertStatus(single, token, "legacy-raw", item(first, payload(65537)), 201))
+		if receiptID(assertStatus(single, token, "legacy-raw", item(first, `{"n":1}`), 200)) != original {
+			t.Fatal("legacy lot duplicate changed ID")
+		}
+		return
+	}
+	// Concurrent identical first sends must produce exactly one acceptance.
+	type response struct {
+		code int
+		body []byte
+		err  error
+	}
+	results := make(chan response, 8)
+	var group sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			code, body, err := send(single, token, "stable-raw", item(first, payload(65537)))
+			results <- response{code, body, err}
+		}()
+	}
+	group.Wait()
+	close(results)
+	created := 0
+	var original string
+	for response := range results {
+		if response.err != nil || (response.code != 201 && response.code != 200) {
+			t.Fatalf("concurrent restricted acceptance status %d", response.code)
+		}
+		if response.code == 201 {
+			created++
+		}
+		id := receiptID(response.body)
+		if original == "" {
+			original = id
+		} else if id != original {
+			t.Fatal("idempotency created a second event")
+		}
+	}
+	if created != 1 {
+		t.Fatal("exactly one concurrent submission must commit")
+	}
+	if receiptID(assertStatus(single, token, "stable-raw", item(first, `{"n":1}`), 200)) != original {
+		t.Fatal("canonical duplicate changed acceptance")
+	}
+	assertStatus(single, token, "stable-raw", item(first, `{"n":2}`), 409)
+	assertStatus(single, "whrk_synthetic_event_plan_read", "read-only", item(first, `null`), 401)
+	assertStatus(single, "whrk_synthetic_event_plan_revoked", "revoked", item(first, `null`), 401)
+	assertStatus(single, token, "foreign", item(foreign, `null`), 400)
+	assertStatus(single, token, "raw-oversize", item(first, payload(262145)), 400)
+	// Two destinations, one unit each; a no-client-key single also works.
+	assertStatus(fanout, token, "fanout-funded", batch(`{"n":1}`), 201)
+	receiptID(assertStatus(single, token, "", item(first, `null`), 201))
+	// One unit remains, so the two-destination request must be wholly rolled back.
+	assertStatus(fanout, token, "fanout-unfunded", batch(`null`), 429)
+	receiptID(assertStatus(single, token, "", item(second, `null`), 201))
+	assertStatus(single, token, "exhausted", item(first, `null`), 429)
+}
