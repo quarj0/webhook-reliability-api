@@ -27,7 +27,10 @@ class CanonicalPlanLimitsTests(SimpleTestCase):
             with self.subTest(resource=resource):
                 self.assertEqual(
                     plan_resource_limits(resource, suffix),
-                    {plan: limits[resource] for plan, limits in RESOURCE_LIMITS.items()},
+                    {
+                        **{plan: limits[resource] for plan, limits in RESOURCE_LIMITS.items()},
+                        "custom":RESOURCE_LIMITS["team"][resource],
+                    },
                 )
 
     @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=0,
@@ -37,7 +40,7 @@ class CanonicalPlanLimitsTests(SimpleTestCase):
         from apps.billing.capacity_quote import capacity_catalog, capacity_selection
 
         self.assertEqual(plan_resource_limits("active_sources", "ACTIVE_SOURCE_LIMIT"),
-                         {"free": None, "flex": None, "team": None})
+                         {"free": None, "flex": None, "team": None, "custom": None})
         result = capacity_selection(capacity_catalog(), resources={"project_sources": 105},
                                     enterprise_features=[])
         self.assertEqual(result["standard_fit"], "free")
@@ -55,8 +58,26 @@ class CanonicalPlanLimitsTests(SimpleTestCase):
             ("flex", ["slack"]),
             ("team", ["slack", "webhook"]),
         ):
-            with self.subTest(plan=plan), patch(
-                "apps.alerts.channels.workspace_entitlement",
-                return_value=SimpleNamespace(plan=plan),
+            with (
+                self.subTest(plan=plan),
+                patch("apps.alerts.channels.verified_versioned_resource_plan",return_value=None),
+                patch(
+                    "apps.alerts.channels.workspace_entitlement",
+                    return_value=SimpleNamespace(plan=plan),
+                ),
             ):
-                self.assertEqual(available_channels(object()), expected)
+                self.assertEqual(available_channels(SimpleNamespace(account_id="fixture")),expected)
+        # Versioned entitlement is exact paid plan identity, independent of
+        # the old deployment feature toggle or old subscription projection.
+        for state,expected in (
+            (("custom",15),["slack","webhook"]),
+            (("flex",1),["slack"]),
+            (("unavailable",None),[]),
+        ):
+            with (
+                self.subTest(state=state),
+                patch("apps.alerts.channels.verified_versioned_resource_plan",return_value=state),
+                patch("apps.alerts.channels.workspace_entitlement") as old_entitlement,
+            ):
+                self.assertEqual(available_channels(SimpleNamespace(account_id="fixture")),expected)
+                old_entitlement.assert_not_called()
