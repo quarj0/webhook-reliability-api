@@ -51,7 +51,8 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='paid mTLS purchase identity missing';
  END IF;
  IF TG_TABLE_NAME='destinations_endpointmtlscredential' THEN
-    SELECT e.project_id INTO local_project_scope FROM public.webhooks_endpoint e WHERE e.id=NEW.endpoint_id;
+    SELECT e.project_id INTO local_project_scope FROM public.webhooks_endpoint e
+    WHERE e.id=NEW.endpoint_id;
  ELSE
     local_project_scope:=NEW.project_id;
     IF NEW.environment<>'production' OR NOT EXISTS(
