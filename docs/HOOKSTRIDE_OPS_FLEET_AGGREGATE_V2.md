@@ -41,7 +41,8 @@ trusted `sslrootcert`, `channel_binding=require`, and the separately restricted
 `hookstride_ops_fleet_reader` login on the verified target. Grant only
 schema usage and execute on the specific function; never grant table
 or column access, schema CREATE, role memberships, privileged login
-attributes, or unrelated security-definer functions. No unrelated function execution (including inherited PUBLIC grants), sequence rights,
+attributes, or unrelated security-definer functions. No unrelated Go function execution or callable security-definer access in any application schema
+(including inherited PUBLIC grants), direct table/column access in any application schema, sequence rights,
 role inheritance or grant options are permitted. The separate queue-page function
 would need its own reviewed role contract; it is not enabled here. Public execute is revoked. The caller verifies TLS in use and matching authenticated/effective login; the function verifies
 its actual session user, exact configured target and permissions before

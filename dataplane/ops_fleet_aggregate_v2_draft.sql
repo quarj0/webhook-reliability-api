@@ -21,11 +21,15 @@ BEGIN
        OR NOT has_schema_privilege(session_user, 'hookstride_data', 'USAGE')
        OR has_schema_privilege(session_user, 'hookstride_data', 'CREATE')
        OR has_schema_privilege(session_user, 'hookstride_data', 'USAGE WITH GRANT OPTION')
-       OR EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='hookstride_data'::regnamespace
+       OR EXISTS (SELECT FROM pg_namespace n WHERE n.nspname <> 'information_schema'
+           AND left(n.nspname,3) <> 'pg_'
+           AND has_schema_privilege(session_user,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
+       OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname <> 'information_schema' AND left(n.nspname,3) <> 'pg_'
            AND c.relkind='S' AND has_sequence_privilege(session_user,c.oid,'USAGE,SELECT,UPDATE'))
        OR EXISTS (
-           SELECT FROM pg_class c
-           WHERE c.relnamespace = 'hookstride_data'::regnamespace
+           SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname <> 'information_schema' AND left(n.nspname,3) <> 'pg_'
              AND c.relkind IN ('r','p','v','m','f')
              AND (
                has_table_privilege(session_user,c.oid,
@@ -34,8 +38,12 @@ BEGIN
              )
        )
        OR EXISTS (
-           SELECT FROM pg_proc f
-           WHERE f.pronamespace='hookstride_data'::regnamespace AND f.oid <> 'hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure::oid
+           SELECT FROM pg_proc f JOIN pg_namespace n ON n.oid=f.pronamespace
+           WHERE n.nspname <> 'information_schema' AND left(n.nspname,3) <> 'pg_'
+             AND (n.nspname='hookstride_data'
+                 OR (f.prosecdef AND f.prorettype NOT IN
+                     ('pg_catalog.trigger'::regtype,'pg_catalog.event_trigger'::regtype)))
+             AND f.oid <> 'hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure::oid
              AND has_function_privilege(session_user,f.oid,'EXECUTE')
        )
        OR has_function_privilege(session_user,

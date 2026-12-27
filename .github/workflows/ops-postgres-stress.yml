@@ -55,11 +55,41 @@ jobs:
       - name: Exercise isolated PostgreSQL contention and authorization
         env:
           POSTGRES_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           [[ "$POSTGRES_PORT" =~ ^[0-9]+$ ]]
           export DATABASE_URL="postgresql://ops_ci:synthetic-ops-ci-only@127.0.0.1:$POSTGRES_PORT/ops_ci?sslmode=disable"
+          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]]
+          # Generate a disposable runner-local CA and server cert, never production material.
+          tls_dir="$(mktemp -d "$RUNNER_TEMP/ops-tls.XXXXXXXX")"
+          trap 'rm -rf "$tls_dir"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ops-ci-ca \
+            -keyout "$tls_dir/ca.key" -out "$tls_dir/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj /CN=ops-ci-postgres \
+            -addext subjectAltName=IP:127.0.0.1 \
+            -keyout "$tls_dir/server.key" -out "$tls_dir/server.csr" >/dev/null 2>&1
+          openssl x509 -req -in "$tls_dir/server.csr" -CA "$tls_dir/ca.crt" \
+            -CAkey "$tls_dir/ca.key" -CAcreateserial -days 1 -copy_extensions copy \
+            -out "$tls_dir/server.crt" >/dev/null 2>&1
+          docker exec --user root "$POSTGRES_SERVICE_ID" mkdir -p /var/lib/postgresql/ops-tls
+          docker cp "$tls_dir/server.crt" "$POSTGRES_SERVICE_ID:/var/lib/postgresql/ops-tls/server.crt"
+          docker cp "$tls_dir/server.key" "$POSTGRES_SERVICE_ID:/var/lib/postgresql/ops-tls/server.key"
+          docker exec --user root "$POSTGRES_SERVICE_ID" sh -ec 'chown -R postgres:postgres /var/lib/postgresql/ops-tls; chmod 700 /var/lib/postgresql/ops-tls; chmod 600 /var/lib/postgresql/ops-tls/server.key'
+          pg() { docker exec --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_ci -d ops_ci -v ON_ERROR_STOP=1 "$@"; }
+          pg -c "ALTER SYSTEM SET ssl_cert_file='/var/lib/postgresql/ops-tls/server.crt'"
+          pg -c "ALTER SYSTEM SET ssl_key_file='/var/lib/postgresql/ops-tls/server.key'"
+          pg -c "ALTER SYSTEM SET ssl=on"
+          pg -c "SELECT pg_reload_conf()"
+          for i in {1..30}; do
+            if [[ "$(pg -Atc 'SHOW ssl')" == on ]]; then break; fi
+            sleep 1
+          done
+          test "$(pg -Atc 'SHOW ssl')" = on
+          export HOOKSTRIDE_OPS_TEST_CA="$tls_dir/ca.crt"
+          test -s "$HOOKSTRIDE_OPS_TEST_CA"
           uv run python -c 'import django,os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","config.settings"); django.setup(); from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql" and connection.settings_dict["HOST"] == "127.0.0.1" and connection.settings_dict["NAME"] == "ops_ci"'
           uv run pytest -q -rs tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
             tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable or in_app_ops_reply_claim'
-          uv run pytest -q -rs tests/test_ops_fleet_aggregate.py
+          uv run pytest -q -rs -s tests/test_ops_fleet_aggregate.py | tee "$tls_dir/ops-test.log"
+          grep -Fx 'PASS actual restricted TLS verify-full channel-binding Ops adapter' "$tls_dir/ops-test.log"

@@ -1,12 +1,14 @@
 """Independent Ops aggregate contracts and disposable PG function-only scope."""
 
 import json
+import os
 from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
+from psycopg.conninfo import make_conninfo
 import pytest
 from django.db import DatabaseError, connection
 from django.test import TransactionTestCase, override_settings
@@ -274,6 +276,27 @@ class FleetFunctionTests(TransactionTestCase):
                 self.assertEqual(observed["projects"], 2)
                 self.assertEqual(observed["activeProductionOutsideCoverage"], 7)
                 self.assertEqual(observed["queue"]["due"], 2)
+            ca = os.environ.get("HOOKSTRIDE_OPS_TEST_CA")
+            if ca:
+                # Only the dedicated hosted PG service is configured with this
+                # synthetic CA; execute the actual production read adapter.
+                dsn = make_conninfo(host=connection.settings_dict["HOST"],
+                                    port=connection.settings_dict["PORT"],
+                                    dbname=connection.settings_dict["NAME"], user=role,
+                                    password="synthetic-ops-reader-only",
+                                    sslmode="verify-full", sslrootcert=ca, channel_binding="require")
+                with self.settings(HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID=str(target),
+                                   HOOKSTRIDE_OPS_GO_FLEET_READ_DSN=dsn):
+                    receipt = read_go(7, [excluded])
+                    self.assertEqual(receipt["projects"], 2)
+                    self.assertEqual(receipt["active_production_outside_coverage"], 7)
+                    self.assertEqual(receipt["history"]["accepted"], 1)
+                wrong_ca_dsn = make_conninfo(dsn, sslrootcert=ca + ".missing")
+                with self.settings(HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID=str(target),
+                                   HOOKSTRIDE_OPS_GO_FLEET_READ_DSN=wrong_ca_dsn):
+                    with self.assertRaises(HistoryUnavailable):
+                        read_go(7, [excluded])
+                print("\nPASS actual restricted TLS verify-full channel-binding Ops adapter", flush=True)
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 cursor.execute(
@@ -338,6 +361,33 @@ class FleetFunctionTests(TransactionTestCase):
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
             # Even authenticated exact reader must fail with an unsafe grant.
+            cursor.execute("CREATE TABLE public.ops_confidential_fixture (secret text)")
+            self.addCleanup(self.cleanup_public_fixture)
+            cursor.execute("GRANT SELECT(secret) ON public.ops_confidential_fixture TO hookstride_ops_fleet_reader")
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    cursor.execute("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])", [target])
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("REVOKE SELECT(secret) ON public.ops_confidential_fixture FROM hookstride_ops_fleet_reader")
+            cursor.execute("GRANT SELECT ON public.ops_confidential_fixture TO hookstride_ops_fleet_reader")
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    cursor.execute("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])", [target])
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("REVOKE SELECT ON public.ops_confidential_fixture FROM hookstride_ops_fleet_reader")
+            cursor.execute("CREATE FUNCTION public.ops_confidential_fixture_read() RETURNS text "
+                           "LANGUAGE sql SECURITY DEFINER AS 'SELECT secret FROM public.ops_confidential_fixture LIMIT 1'")
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    cursor.execute("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])", [target])
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("DROP FUNCTION public.ops_confidential_fixture_read()")
             cursor.execute("CREATE FUNCTION hookstride_data.unrelated() RETURNS int "
                            "LANGUAGE sql AS 'SELECT 1'")
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
@@ -392,6 +442,13 @@ class FleetFunctionTests(TransactionTestCase):
                     )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
+
+    @staticmethod
+    def cleanup_public_fixture():
+        with connection.cursor() as cursor:
+            cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("DROP FUNCTION IF EXISTS public.ops_confidential_fixture_read()")
+            cursor.execute("DROP TABLE IF EXISTS public.ops_confidential_fixture")
 
     @staticmethod
     def cleanup_negative_role():
