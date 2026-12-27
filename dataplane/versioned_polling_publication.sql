@@ -15,6 +15,15 @@ BEGIN
  END IF;
 END;
 $install$;
+-- Compose with either the standard EventPlan-only draft or the already
+-- reviewed common Custom extension. Never infer a Custom lot from Team.
+ALTER TABLE hookstride_data.event_plan_polling_projection
+ ALTER COLUMN lot_id DROP NOT NULL;
+ALTER TABLE hookstride_data.event_plan_polling_projection
+ ADD COLUMN IF NOT EXISTS custom_period_id uuid;
+ALTER TABLE hookstride_data.event_plan_polling_projection
+ ADD CONSTRAINT versioned_polling_exact_funding_family
+ CHECK(num_nonnulls(lot_id,custom_period_id)=1);
 CREATE TABLE hookstride_data.versioned_polling_runtime_evidence(
  login_oid oid PRIMARY KEY,
  target_id uuid NOT NULL,
