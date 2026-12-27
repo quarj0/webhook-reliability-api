@@ -1,7 +1,7 @@
 name: Dormant common Custom full versioned runtime PostgreSQL and Go
 on:
   push:
-    branches: ['review/dev-common-versioned-custom-runtime-20261227']
+    branches: ['review/dev-common-versioned-custom-runtime-20261227', 'review/dev-versioned-billing-complete-compose-20261227']
     paths:
       - .github/workflows/common-custom-outbound.yml
       - dataplane/custom_inbound_meter.sql

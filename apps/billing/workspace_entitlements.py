@@ -110,6 +110,11 @@ def require_team_invitations(account_id):
         })
 
 def can_invite(account_id):
+    versioned=verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0]=="unavailable":
+            raise WorkspacePlanUnavailable()
+        return versioned[0] in {"flex","team","custom"}
     return active_paid_subscriptions(account_id).exists()
 
 
@@ -145,11 +150,38 @@ class WorkspaceProjectAllowance:
         }
 
 
-def effective_resource_plan(account_id):
-    """Resolve workspace capacity plan without multiplying slots by purchases."""
+def verified_versioned_resource_plan(account_id):
+    """Resolve commissioned purchase identity, never reopen legacy quota."""
+    from .custom_runtime import custom_workspace_resource_plan
     from .event_plan_runtime import versioned_workspace_resource_plan
 
+    custom=custom_workspace_resource_plan(account_id)
     versioned=versioned_workspace_resource_plan(account_id)
+    if custom is not None:
+        if custom[0]=="unavailable":
+            return ("unavailable",None)
+        if custom[0]!="custom" or type(custom[1]) is not int or not 10<=custom[1]<=50:
+            return ("unavailable",None)
+        # The exact Custom verifier checks reciprocal sealed old authority.
+        # A concurrently active EventPlan is never overridden.
+        if versioned is not None and versioned[0]!="unavailable":
+            return ("unavailable",None)
+        return custom
+    if versioned is None:
+        from .models import CustomWorkspacePeriod
+
+        # Exact settled Custom history permits a NEW verified Free or paid
+        # authority, not automatic revival of the schema-1 Free allowance.
+        if CustomWorkspacePeriod.objects.filter(
+            workspace_id=account_id,starts_at__isnull=False,
+        ).exists():
+            return ("unavailable",None)
+    return versioned
+
+
+def effective_resource_plan(account_id):
+    """Resolve workspace capacity plan without multiplying slots by purchases."""
+    versioned=verified_versioned_resource_plan(account_id)
     if versioned is not None:
         if versioned[0]=="unavailable":
             raise WorkspacePlanUnavailable()
@@ -163,18 +195,28 @@ def effective_resource_plan(account_id):
 
 
 def plan_feature_available(account_id, feature):
+    versioned=verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0]=="unavailable":
+            raise WorkspacePlanUnavailable()
+        # A commissioned purchased plan needs no workspace/deployment enable
+        # switch to receive its product features.
+        return versioned[0] in FEATURE_PLANS[feature]
     plan=effective_resource_plan(account_id)
     return not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED or plan in FEATURE_PLANS[feature]
 
 
 def workspace_plan_features(account_id):
-    try:
+    versioned=verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0]=="unavailable":
+            return {"version":POLICY_VERSION,"plan":None,"included":None,
+                    "available":False,"code":"WORKSPACE_PLAN_UNAVAILABLE"}
+        plan=versioned[0]
+    else:
         plan=effective_resource_plan(account_id)
-    except WorkspacePlanUnavailable:
-        return {"version":POLICY_VERSION,"plan":None,"included":None,
-                "available":False,"code":"WORKSPACE_PLAN_UNAVAILABLE"}
-    if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
-        return None
+        if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
+            return None
     return {
         "version": POLICY_VERSION,
         "plan": plan,
@@ -197,9 +239,7 @@ def workspace_project_allowance(account_id, *, environment=Project.Environment.P
     Team takes precedence over Flex, as in the event entitlement. Multiple
     purchases do not multiply infrastructure resource slots.
     """
-    from .event_plan_runtime import versioned_workspace_resource_plan
-
-    versioned=versioned_workspace_resource_plan(account_id)
+    versioned=verified_versioned_resource_plan(account_id)
     if versioned is not None:
         if environment not in Project.Environment.values:
             raise ValueError("Unknown project environment.")

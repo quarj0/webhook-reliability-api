@@ -820,3 +820,65 @@ class EventPlanFreeCustomTransition(models.Model):
                 name="free_custom_transition_exact_bounds",
             ),
         ]
+
+class VersionedCreditHoldExpiryNotice(models.Model):
+    """Typed expiry metadata; never counts uncharged notifications as credits."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    target_id = models.UUIDField()
+    bucket = models.DateTimeField()
+    batch_digest = models.CharField(max_length=64)
+    receipt_count = models.PositiveSmallIntegerField()
+    recipient_digest = models.CharField(max_length=64, blank=True)
+    expired_outbound_events = models.PositiveBigIntegerField()
+    expired_inbound_notifications = models.PositiveBigIntegerField()
+    expired_routed_items = models.PositiveBigIntegerField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    claim_token = models.UUIDField(null=True)
+    sent_at = models.DateTimeField(null=True)
+    abandoned_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("target_id", "workspace", "batch_digest"),
+                name="unique_versioned_hold_notice",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (models.Q(expired_outbound_events__gt=0)
+                     | models.Q(expired_inbound_notifications__gt=0))
+                    & models.Q(expired_routed_items__gte=models.F("expired_outbound_events"))
+                    & models.Q(receipt_count__gte=1, receipt_count__lte=250)
+                    & models.Q(batch_digest__regex=r"^[a-f0-9]{64}$")
+                    & (models.Q(recipient_digest="")
+                       | models.Q(recipient_digest__regex=r"^[a-f0-9]{64}$"))
+                ),
+                name="versioned_hold_notice_counts",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["next_attempt_at", "id"], name="versioned_hold_notice_due",
+                condition=models.Q(sent_at__isnull=True, abandoned_at__isnull=True),
+            ),
+        ]
+
+
+class VersionedHoldNoticeHealth(models.Model):
+    """Same-DB notice worker liveness, not evidence of email delivery."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    target_id = models.UUIDField()
+    runtime_manifest_digest = models.CharField(max_length=64)
+    ready_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id=1, runtime_manifest_digest__regex=r"^[a-f0-9]{64}$"),
+                name="versioned_hold_notice_health_exact",
+            ),
+        ]

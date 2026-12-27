@@ -21,6 +21,7 @@ type managedInboundSources struct {
 	gitbucketPreview      bool
 	trustedReferenceReady bool
 	versionedSnapshot func(context.Context, string, string) (string, string, []byte, error)
+	billingRoute func(context.Context, string, string) (string, error)
 }
 
 // Keep the rollout set narrower than the public verifier registry.
@@ -136,7 +137,23 @@ func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedP
 	if expectedProject != "" && !s.commissioned && expectedProject != project {
 		return source, false, nil
 	}
-	if s.versionedSnapshot != nil {
+	mode := ""
+	if s.billingRoute != nil {
+		mode, err = s.billingRoute(ctx, id, expectedProject)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return source, false, nil
+		}
+		if err != nil {
+			return source, false, err
+		}
+		if mode != billingModeLegacy && mode != billingModeVersioned {
+			return source, false, errors.New("billing source route unavailable")
+		}
+		if mode == billingModeVersioned && s.versionedSnapshot == nil {
+			return source, false, errors.New("billing source authority unavailable")
+		}
+	}
+	if s.versionedSnapshot != nil && mode != billingModeLegacy {
 		project, activation, snapshot, err = s.versionedSnapshot(ctx, id, expectedProject)
 	} else if s.commissioned {
 		var scopedProject any
@@ -190,5 +207,6 @@ func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedP
 	}
 	source.snapshot = snapshot
 	source.activation = activation
+	source.billingRouteMode = mode
 	return source, true, nil
 }

@@ -130,14 +130,19 @@ BEGIN
        OR pg_has_role(caller,'pg_write_all_data'::regrole::oid,'MEMBER')
        OR EXISTS(SELECT FROM pg_auth_members WHERE member=caller OR roleid=caller)
        OR has_database_privilege(caller,current_database(),'CREATE,CONNECT WITH GRANT OPTION,TEMP WITH GRANT OPTION')
-       OR has_schema_privilege(caller,'hookstride_data','CREATE,USAGE WITH GRANT OPTION')
-       OR has_schema_privilege(caller,'public','CREATE,USAGE WITH GRANT OPTION')
+       OR EXISTS(SELECT FROM pg_namespace n WHERE n.nspname NOT IN('pg_catalog','information_schema')
+           AND n.nspname !~ '^pg_(toast|temp)(_|$)'
+           AND has_schema_privilege(caller,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
+       OR coalesce(has_function_privilege(caller,to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid,
+           'EXECUTE WITH GRANT OPTION'),false)
+       OR coalesce(has_function_privilege(caller,to_regprocedure('hookstride_data.versioned_billing_role_heartbeat(text,uuid,text)')::oid,
+           'EXECUTE WITH GRANT OPTION'),false)
        OR has_function_privilege(caller,
            'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid,boolean)'::regprocedure::oid,
            'EXECUTE WITH GRANT OPTION')
        OR EXISTS(
            SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-           WHERE CASE WHEN n.nspname IN('hookstride_data','public')
+           WHERE CASE WHEN n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp)(_|$)'
                             AND c.relkind IN('r','p','v','m','f')
              THEN has_table_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                   OR has_any_column_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
@@ -145,17 +150,22 @@ BEGIN
        )
        OR EXISTS(
            SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-           WHERE CASE WHEN n.nspname IN('hookstride_data','public') AND c.relkind='S'
+           WHERE CASE WHEN n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp)(_|$)' AND c.relkind='S'
                THEN has_sequence_privilege(caller,c.oid,'SELECT,USAGE,UPDATE') ELSE false END
        )
        OR EXISTS(
            SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-           WHERE n.nspname IN('hookstride_data','public')
+           WHERE n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp)(_|$)'
              AND p.oid<>'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid,boolean)'::regprocedure::oid
+             AND p.oid IS DISTINCT FROM to_regprocedure('hookstride_data.versioned_billing_role_heartbeat(text,uuid,text)')::oid
+             AND p.oid IS DISTINCT FROM to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid
              AND ((p.prosecdef AND has_function_privilege(caller,p.oid,'EXECUTE'))
                   OR EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=caller))
        )
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned runtime unavailable';
+    END IF;
+    IF to_regprocedure('hookstride_data.versioned_billing_connection_identity()') IS NOT NULL THEN
+        EXECUTE 'SELECT * FROM hookstride_data.versioned_billing_connection_identity()';
     END IF;
     SELECT id INTO target FROM hookstride_data.workspace_escrow_authority WHERE singleton;
     IF target IS DISTINCT FROM role_pin.target_id THEN
@@ -188,6 +198,10 @@ BEGIN
       AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp())
     FOR SHARE OF k,p,b,s,a NOWAIT;
     IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid event scope';
+    END IF;
+    IF to_regclass('hookstride_data.versioned_billing_router_runtime') IS NOT NULL THEN
+        PERFORM hookstride_data.versioned_billing_assert_source_key(key_digest,tenant,
+            CASE WHEN requested_replay IS NULL THEN 'events:write' ELSE 'events:replay' END);
     END IF;
     IF role_pin.authority_until<=clock_timestamp() THEN
         RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned runtime unavailable';
@@ -259,6 +273,18 @@ BEGIN
             END IF;
             IF jsonb_typeof(output) IS DISTINCT FROM 'array' OR jsonb_array_length(output)=0 THEN
                 RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='receipt unavailable';
+            END IF;
+            IF role_pin.authority_until<=clock_timestamp()
+               OR NOT EXISTS(SELECT FROM hookstride_data.api_keys k
+                   WHERE k.digest=key_digest AND k.project_id=tenant AND k.revoked_at IS NULL
+                     AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp()))
+               OR NOT EXISTS(SELECT FROM hookstride_data.projects p
+                   WHERE p.id=tenant AND p.active AND p.config_expires_at>clock_timestamp())
+            THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned authority expired';
+            END IF;
+            IF to_regclass('hookstride_data.versioned_billing_router_runtime') IS NOT NULL THEN
+                PERFORM hookstride_data.versioned_billing_assert_source_key(key_digest,tenant,
+                    CASE WHEN requested_replay IS NULL THEN 'events:write' ELSE 'events:replay' END);
             END IF;
             RETURN QUERY SELECT output,true,clock_timestamp(),NULL::jsonb;
             RETURN;
@@ -383,6 +409,10 @@ BEGIN
         VALUES (tenant,CASE WHEN requested_replay IS NULL THEN 'versioned-outbound'
                             ELSE 'versioned-replay' END,new_event::text,fingerprint,output);
     END IF;
+    IF to_regclass('hookstride_data.versioned_billing_router_runtime') IS NOT NULL THEN
+        PERFORM hookstride_data.versioned_billing_assert_source_key(key_digest,tenant,
+            CASE WHEN requested_replay IS NULL THEN 'events:write' ELSE 'events:replay' END);
+    END IF;
     FOR locked_item IN SELECT value FROM jsonb_array_elements(output) LOOP
         endpoint:=(locked_item->>'endpoint')::uuid;
         new_event:=(locked_item->>'id')::uuid;
@@ -435,6 +465,10 @@ BEGIN
                 tenant,endpoint,target,role_pin.runtime_manifest_digest,true);
         END IF;
     END LOOP;
+    IF to_regclass('hookstride_data.versioned_billing_router_runtime') IS NOT NULL THEN
+        PERFORM hookstride_data.versioned_billing_assert_source_key(key_digest,tenant,
+            CASE WHEN requested_replay IS NULL THEN 'events:write' ELSE 'events:replay' END);
+    END IF;
     RETURN QUERY SELECT output,false,accepted_at,
         CASE WHEN requested_replay IS NOT NULL AND can_read THEN replay_body ELSE NULL::jsonb END;
 EXCEPTION WHEN lock_not_available THEN
