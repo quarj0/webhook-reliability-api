@@ -452,7 +452,7 @@ def _testing_backup_default(reviewed):
     selected = {(item["app"], item["name"]) for item in reviewed["migrations"]}
     if not selected & TESTING_CREATE_NODES:
         return None
-    if not TESTING_CREATE_NODES <= selected:
+    if not selected >= TESTING_CREATE_NODES:
         raise CommandError("Reviewed initial Testing tables require their exact creation chain.")
     _verify_testing_legacy_rls()
     with connection.cursor() as cursor:
