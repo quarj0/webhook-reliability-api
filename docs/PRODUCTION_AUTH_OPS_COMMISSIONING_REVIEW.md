@@ -33,7 +33,9 @@ access to the new auth tables/sequences with no writes/Go/Ops access, TLS
 Ops reader access to only the bounded aggregate (all new auth objects and
 seven existing Go invoker functions directly denied), unchanged existing Go
 ACLs, pinned definer and scope-revocation negatives. These synthetic tests
-are not live owner authority.
+are not live owner authority. The exact combined review branch also runs the
+existing nonpublishing GitHub-hosted rootless production topology/backup restore
+rehearsal; no registry credential or production Docker access is permitted.
 
 ## One future protected owner action
 

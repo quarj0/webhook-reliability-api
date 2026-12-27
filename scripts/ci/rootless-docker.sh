@@ -54,7 +54,8 @@ if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
       "$GITHUB_REF" != refs/heads/ops/ci-optimization &&
       "$GITHUB_REF" != refs/heads/ops/full-stack-graceful-drain &&
       "$GITHUB_REF" != refs/heads/review/main-schema-restore-constraint-equivalence-20261227 &&
-      "$GITHUB_REF" != refs/heads/review/main-go-forward-verified-tls-20261227 ]]; then
+      "$GITHUB_REF" != refs/heads/review/main-go-forward-verified-tls-20261227 &&
+      "$GITHUB_REF" != refs/heads/review/main-auth-ops-commissioning-20261227 ]]; then
   echo "Refusing production isolation tests from an unexpected branch." >&2
   exit 1
 fi
@@ -74,7 +75,8 @@ if [[ "$mode" == organization-ci || "$mode" == backend-dev ]]; then
 fi
 # These exact one-off reviewed rehearsals are hosted and nonpublishing only.
 if [[ ( "$GITHUB_REF" == refs/heads/review/main-schema-restore-constraint-equivalence-20261227 ||
-        "$GITHUB_REF" == refs/heads/review/main-go-forward-verified-tls-20261227 ) &&
+        "$GITHUB_REF" == refs/heads/review/main-go-forward-verified-tls-20261227 ||
+        "$GITHUB_REF" == refs/heads/review/main-auth-ops-commissioning-20261227 ) &&
       "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
   echo "Reviewed rehearsal requires a disposable hosted VM." >&2
   exit 1
@@ -96,7 +98,7 @@ if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
     refs/heads/main)
       [[ -n "$production_registry_token" ]] || { echo "Main requires a scoped registry token." >&2; exit 1; }
       ;;
-    refs/heads/release/backend-intake-stability|refs/heads/release/backend-dashboard-parity|refs/heads/release/backend-dev-reconciliation|refs/heads/ops/full-stack-graceful-drain|refs/heads/review/main-schema-restore-constraint-equivalence-20261227|refs/heads/review/main-go-forward-verified-tls-20261227)
+    refs/heads/release/backend-intake-stability|refs/heads/release/backend-dashboard-parity|refs/heads/release/backend-dev-reconciliation|refs/heads/ops/full-stack-graceful-drain|refs/heads/review/main-schema-restore-constraint-equivalence-20261227|refs/heads/review/main-go-forward-verified-tls-20261227|refs/heads/review/main-auth-ops-commissioning-20261227)
       [[ -z "$production_registry_token" ]] || { echo "Branch rehearsal cannot publish." >&2; exit 1; }
       ;;
     *) echo "Hosted production build is not authorized for this branch." >&2; exit 1 ;;
