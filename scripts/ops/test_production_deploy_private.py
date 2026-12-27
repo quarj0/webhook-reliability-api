@@ -6,7 +6,9 @@ from unittest.mock import patch
 
 from production_deploy_private import (
     MANAGED_LABEL,
+    REVIEWED_TESTING_BACKUP_MANIFEST,
     _env,
+    _expansion_report,
     _host_settings,
     _ready,
     _runtime_flags,
@@ -115,6 +117,26 @@ class PrivateRuntimeTests(unittest.TestCase):
                 private_network="private",
             ))
         docker.assert_not_called()
+
+    def test_exact_approved_backup_report_only_accepts_true_extension(self):
+        manifest = {"database": "fixture"}
+        payload = {"database": "fixture", "migrations": [["ingress", "0011_fixture"]]}
+        fingerprint = {**payload, "reviewed_manifest_sha256": REVIEWED_TESTING_BACKUP_MANIFEST}
+        def report(value):
+            return canonical({**payload, "applied": False, "plan_sha256":
+                              hashlib.sha256(canonical(value).encode()).hexdigest()}).encode()
+        with patch("production_deploy_private.manifest_digest",
+                   return_value=REVIEWED_TESTING_BACKUP_MANIFEST):
+            good = report({**fingerprint, "testing_backup_default": True})
+            self.assertEqual(_expansion_report(good, "fixture", applied=False,
+                                               reviewed_manifest=manifest), json.loads(good))
+            for other in (fingerprint, {**fingerprint, "testing_backup_default": False},
+                          {**fingerprint, "testing_backup_default": "true"}):
+                with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+                    _expansion_report(report(other), "fixture", applied=False,
+                                      reviewed_manifest=manifest)
+        with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+            _expansion_report(good, "fixture", applied=False, reviewed_manifest=manifest)
 
     @patch("production_deploy_private._docker")
     @patch("production_deploy_private._ready")

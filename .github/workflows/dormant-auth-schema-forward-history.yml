@@ -48,10 +48,11 @@ jobs:
           [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_auth_main -c 'CREATE DATABASE hookstride_auth_dev'
           uv run python manage.py makemigrations --check --dry-run
-      - name: Rehearse exact main and DEV paid-security auth prefixes without enabling SAML
+      - name: Rehearse reviewed auth, paid security and CLI schema on exact main and DEV prefixes
         run: |
           set -euo pipefail
           AUTH_SCHEMA_CI_HISTORY=main uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_auth_schema_histories.py").read())' | tee "$RUNNER_TEMP/auth-main.log"
           AUTH_SCHEMA_CI_HISTORY=dev DATABASE_URL=postgresql://ci:disposable-auth-history-ci@127.0.0.1:55432/hookstride_auth_dev uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_auth_schema_histories.py").read())' | tee "$RUNNER_TEMP/auth-dev.log"
+          grep -F 'PASS exact auth controller plan/apply/empty, old-writer default and backup ACL' "$RUNNER_TEMP/auth-main.log"
           grep -F 'PASS: main branch auth history' "$RUNNER_TEMP/auth-main.log"
           grep -F 'PASS: dev branch auth history' "$RUNNER_TEMP/auth-dev.log"

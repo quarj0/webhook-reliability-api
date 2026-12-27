@@ -84,6 +84,9 @@ class ControlToken(models.Model):
         related_name="webhook_control_tokens",
     )
     name = models.CharField(max_length=120, default="Dashboard session")
+    purpose = models.CharField(
+        max_length=20, blank=True, default="", db_default="", editable=False,
+    )
     prefix = models.CharField(max_length=16, unique=True, editable=False)
     token_hash = models.CharField(max_length=64, unique=True, editable=False)
     last_four = models.CharField(max_length=4, editable=False)
@@ -159,6 +162,45 @@ class ControlToken(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} / {self.name} ({self.masked_token})"
+
+
+class CLIDeviceGrant(models.Model):
+    """Short-lived device challenge; a consumed grant confines its CLI token."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    device_digest = models.CharField(max_length=64, unique=True, editable=False)
+    user_code_digest = models.CharField(max_length=64, unique=True, editable=False)
+    expires_at = models.DateTimeField(db_index=True)
+    next_poll_at = models.DateTimeField()
+    interval_seconds = models.PositiveSmallIntegerField(default=5)
+    inspected_session = models.ForeignKey(
+        ControlToken,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="cli_device_inspections",
+    )
+    membership = models.ForeignKey(
+        AccountMembership,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="cli_device_grants",
+    )
+    workspace_id = models.UUIDField(null=True, blank=True, editable=False)
+    inspected_memberships = models.JSONField(default=dict, blank=True, editable=False)
+    approved_role = models.CharField(max_length=20, blank=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    denied_at = models.DateTimeField(null=True, blank=True)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    token = models.OneToOneField(
+        ControlToken,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="cli_device_grant",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class ProjectSubscription(models.Model):

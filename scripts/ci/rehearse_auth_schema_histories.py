@@ -1,11 +1,17 @@
 """Disposable PostgreSQL auth history overlap; never a deployment command."""
 
 import hashlib
+import inspect
 import os
+import sys
 import uuid
 from datetime import timedelta
+from io import StringIO
+from pathlib import Path
 
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import IntegrityError, ProgrammingError, connection, transaction
 from django.db.migrations.exceptions import IrreversibleError
 from django.db.migrations.executor import MigrationExecutor
@@ -28,7 +34,11 @@ DEV = (CP, "0016_user_public_identity")
 LEGACY_DEFAULTS = (CP, "0014_legacy_overlap_defaults")
 AUTH_JOIN = (CP, "0017_join_legacy_defaults_and_login_histories")
 PAID = (CP, "0017_projectsubscription_security_entitlement_epoch")
-FINAL = (CP, "0020_join_dormant_auth_paid_security")
+PAID_JOIN = (CP, "0020_join_dormant_auth_paid_security")
+CLI_GRANT = (CP, "0018_clidevicegrant")
+CLI_FENCE = (CP, "0019_cli_device_revocation_fence")
+CLI_DEFAULT = (CP, "0021_clidevice_legacy_writer_default")
+FINAL = (CP, "0022_join_auth_paid_and_cli_histories")
 BILL_MAIN = (BILL, "0005_free_go_allocation")
 BILL_DEV = (BILL, "0006_workspaceenterprisecontract")
 SEC_DEV = (SEC, "0006_workspacesamlconfiguration_enterprise_contract")
@@ -56,7 +66,7 @@ def assert_denied(raw):
         ControlPlaneTokenAuthentication().authenticate(request)
     except AuthenticationFailed:
         return
-    raise AssertionError("Dormant SAML token was accepted as global authority")
+    raise AssertionError("Dormant scoped token was accepted as global authority")
 
 
 def assert_legacy_auth(raw, user_id):
@@ -105,6 +115,13 @@ def assert_restricted_revocation_scope(member, binding, new):
             cursor.execute(
                 "GRANT SELECT(id,role),UPDATE(role) ON public.controlplane_accountmembership "
                 "TO hookstride_auth_schema_writer"
+            )
+            # CLI revocation is a separate invoker trigger on the same
+            # membership row; allow only its exact read/update columns so
+            # this fixture still isolates the SAML search-path behavior.
+            cursor.execute(
+                "GRANT SELECT(membership_id,denied_at),UPDATE(denied_at) "
+                "ON public.controlplane_clidevicegrant TO hookstride_auth_schema_writer"
             )
             cursor.execute(
                 "CREATE TEMP TABLE security_workspacesamlbinding "
@@ -166,6 +183,155 @@ def assert_restricted_revocation_scope(member, binding, new):
             cursor.execute("DROP ROLE hookstride_auth_schema_writer")
 
 
+def run_reviewed_main_expansion(executor, leafs):
+    from apps.controlplane.management.commands import production_expand_schema as command
+    from scripts.ops.production_forward_manifest import canonical
+
+    # This is a disposable hosted fixture only, not a live owner proof.
+    assert os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "CREATE ROLE hookstride_backup LOGIN NOINHERIT NOSUPERUSER "
+            "NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS"
+        )
+        cursor.execute("GRANT USAGE ON SCHEMA public TO hookstride_backup")
+        cursor.execute("GRANT SELECT ON ALL TABLES IN SCHEMA public TO hookstride_backup")
+        cursor.execute(
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO hookstride_backup"
+        )
+        cursor.execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO hookstride_backup")
+        cursor.execute(
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+            "GRANT SELECT ON SEQUENCES TO hookstride_backup"
+        )
+        for table in command.REVIEWED_LEGACY_RLS:
+            cursor.execute(f'ALTER TABLE public."{table}" ENABLE ROW LEVEL SECURITY')
+        cursor.execute(
+            "CREATE ROLE hookstride_auth_untrusted NOLOGIN NOINHERIT NOSUPERUSER "
+            "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+        )
+        cursor.execute(
+            "GRANT pg_read_all_data TO hookstride_auth_untrusted WITH INHERIT FALSE, SET TRUE"
+        )
+
+    entries = []
+    plan = executor.migration_plan(leafs)
+    for migration, backwards in plan:
+        assert not backwards
+        source = Path(inspect.getfile(type(migration))).read_bytes()
+        entries.append({
+            "app": migration.app_label, "name": migration.name,
+            "blob_sha": hashlib.sha1(
+                b"blob " + str(len(source)).encode() + b"\0" + source, usedforsecurity=False,
+            ).hexdigest(),
+            "source_sha256": hashlib.sha256(source).hexdigest(),
+            "operations": [type(operation).__name__ for operation in migration.operations],
+        })
+    assert len(entries) == 21, [(item["app"], item["name"]) for item in entries]
+    manifest = {
+        "schema_version": 1,
+        "old_revision": "ba046b6cd99fdf0f346d0474671cb80cff8cbadd",
+        "candidate_revision": os.environ["GITHUB_SHA"],
+        "database": connection.settings_dict["NAME"],
+        "compatibility_proof_sha256": hashlib.sha256(b"disposable auth fixture only").hexdigest(),
+        "migrations": entries,
+    }
+    # Use the real installed host parser protocol against actual candidate
+    # read-only, apply and empty-plan reports, without touching a live host.
+    sys.path.insert(0, str(Path("scripts/ops").resolve()))
+    from production_deploy_private import _expansion_report
+
+    def report(*, approval=None):
+        out = StringIO()
+        kwargs = {"expected_database": manifest["database"],
+                  "reviewed_forward_manifest": canonical(manifest), "stdout": out, "no_color": True}
+        if approval is not None:
+            kwargs["apply_plan"] = approval
+        call_command("production_expand_schema", **kwargs)
+        return _expansion_report(out.getvalue(), manifest["database"],
+                                 applied=approval is not None, reviewed_manifest=manifest)
+
+    try:
+        report()
+    except CommandError as error:
+        assert "Untrusted role can assume" in str(error), str(error)
+    else:
+        raise AssertionError("NOINHERIT broad data membership accepted")
+    with connection.cursor() as cursor:
+        cursor.execute("REVOKE pg_read_all_data FROM hookstride_auth_untrusted")
+
+    before = report()
+    assert before["migrations"] == [[item["app"], item["name"]] for item in entries]
+    applied = report(approval=before["plan_sha256"])
+    assert applied["migrations"] == before["migrations"]
+    assert report()["migrations"] == []
+    for table in command.AUTH_TABLES:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SET LOCAL ROLE hookstride_backup")
+            cursor.execute(f'SELECT count(*) FROM public."{table}"')
+            assert cursor.fetchone()[0] >= 0
+        for role, statement in (
+            ("hookstride_auth_untrusted", f'SELECT count(*) FROM public."{table}"'),
+            ("hookstride_backup", f'DELETE FROM public."{table}" WHERE false'),
+        ):
+            try:
+                with transaction.atomic(), connection.cursor() as cursor:
+                    cursor.execute(f"SET LOCAL ROLE {role}")
+                    cursor.execute(statement)
+            except ProgrammingError as error:
+                assert getattr(error.__cause__, "sqlstate", None) == "42501", str(error)
+            else:
+                raise AssertionError("Unexpected dormant auth table access")
+    for table in command.AUTH_IDENTITY_TABLES:
+        sequence = table + "_id_seq"
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SET LOCAL ROLE hookstride_backup")
+            cursor.execute(f'SELECT last_value FROM public."{sequence}"')
+            assert cursor.fetchone() is not None
+        for role, statement in (
+            ("hookstride_auth_untrusted", f'SELECT last_value FROM public."{sequence}"'),
+            ("hookstride_backup", f"SELECT nextval('public.{sequence}')"),
+        ):
+            try:
+                with transaction.atomic(), connection.cursor() as cursor:
+                    cursor.execute(f"SET LOCAL ROLE {role}")
+                    cursor.execute(statement)
+            except ProgrammingError as error:
+                assert getattr(error.__cause__, "sqlstate", None) == "42501", str(error)
+            else:
+                raise AssertionError("Unexpected dormant auth sequence access")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "GRANT SELECT ON public.controlplane_clidevicegrant TO hookstride_auth_untrusted"
+        )
+    try:
+        report()
+    except CommandError as error:
+        assert "ACL differs" in str(error), str(error)
+    else:
+        raise AssertionError("Unexpected dormant auth relation grant accepted")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "REVOKE SELECT ON public.controlplane_clidevicegrant FROM hookstride_auth_untrusted"
+        )
+        cursor.execute("DROP ROLE hookstride_auth_untrusted")
+        cursor.execute(
+            "ALTER TABLE public.controlplane_controltoken ALTER COLUMN purpose DROP DEFAULT"
+        )
+    try:
+        report()
+    except CommandError as error:
+        assert "legacy DB default differs" in str(error), str(error)
+    else:
+        raise AssertionError("Old-writer default drift accepted")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "ALTER TABLE public.controlplane_controltoken ALTER COLUMN purpose SET DEFAULT ''"
+        )
+    assert report()["migrations"] == []
+    print("PASS exact auth controller plan/apply/empty, old-writer default and backup ACL")
+    
+
 def run():
     history = os.environ["AUTH_SCHEMA_CI_HISTORY"]
     assert history in {"main", "dev"}
@@ -182,7 +348,7 @@ def run():
     assert [leaf for leaf in leafs if leaf[0] == BILL] == [BILL_DEV]
     others = [leaf for leaf in leafs if leaf[0] not in {CP, SEC, BILL}]
     initial = others + (
-        [MAIN, BILL_MAIN] if history == "main" else [PAID, BILL_DEV, SEC_PAID]
+        [MAIN, BILL_MAIN] if history == "main" else [CLI_FENCE, BILL_DEV, SEC_PAID]
     )
     executor.migrate(initial)
     old = executor.loader.project_state(initial).apps
@@ -219,11 +385,16 @@ def run():
     assert (SEC_DEV in applied) == (history == "dev")
 
     executor = MigrationExecutor(connection)
-    executor.migrate(leafs)
+    if history == "main":
+        run_reviewed_main_expansion(executor, leafs)
+        executor = MigrationExecutor(connection)
+    else:
+        executor.migrate(leafs)
     new = executor.loader.project_state(leafs).apps
     applied = MigrationRecorder(connection).applied_migrations()
-    assert {MAIN, DEV, LEGACY_DEFAULTS, AUTH_JOIN, PAID, FINAL, BILL_DEV,
-            SEC_DEV, SEC_HARDENED, SEC_PAID, SEC_FINAL} <= set(applied)
+    assert {MAIN, DEV, LEGACY_DEFAULTS, AUTH_JOIN, PAID, PAID_JOIN, CLI_GRANT,
+            CLI_FENCE, CLI_DEFAULT, FINAL, BILL_DEV, SEC_DEV, SEC_HARDENED,
+            SEC_PAID, SEC_FINAL} <= set(applied)
     Epoch = new.get_model(CP, "ProjectSubscriptionSecurityEpoch")
     epoch = Epoch.objects.get(subscription_id=subscription.pk).epoch
     if original_epoch:
@@ -240,6 +411,7 @@ def run():
     second, second_raw = fixture_token(OldToken, user)
     assert_legacy_auth(second_raw, user.pk)
     assert new.get_model(CP, "ControlToken").objects.get(pk=second.pk).login_method is None
+    assert new.get_model(CP, "ControlToken").objects.get(pk=second.pk).purpose == ""
     assert not new.get_model(BILL, "WorkspaceEnterpriseContract").objects.exists()
 
     # Exact older SQL column list omits the later optional MFA and login-method fields.
@@ -262,6 +434,7 @@ def run():
         )
         defaults = {(table, column): value for table, column, value in cursor.fetchall()}
     assert "false" in defaults[("controlplane_controltoken", "dashboard_without_mfa")]
+    assert "\'\'" in defaults[("controlplane_controltoken", "purpose")]
     assert "false" in defaults[("controlplane_usermfa", "enrollment_deferred")]
     assert "calendar_month" in defaults[("controlplane_billingrecord", "team_allowance_window")]
     assert "''" in defaults[("controlplane_billingrecord", "provider_status")]
@@ -312,6 +485,9 @@ def run():
     # Even a whrctl token with a correct digest must deny a SAML-labelled row.
     _, malformed = fixture_token(new.get_model(CP, "ControlToken"), user, method="saml")
     assert_denied(malformed)
+    purpose, purpose_raw = fixture_token(new.get_model(CP, "ControlToken"), user)
+    new.get_model(CP, "ControlToken").objects.filter(pk=purpose.pk).update(purpose="cli_device")
+    assert_denied(purpose_raw)
     assert_denied(raw.replace("whrsam_", "whrctl_", 1))
     assert_legacy_auth(legacy_raw, user.pk)
 

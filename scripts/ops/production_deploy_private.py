@@ -318,6 +318,15 @@ def compatible(active, candidate, slot, *, private_network=None):
     return True
 
 
+# Compatibility bridge for the exact owner-approved initial Testing schema
+# release whose candidate binds the existing read-only backup default in the
+# plan fingerprint. The protected manifest digest covers revisions, scope,
+# proof, and all ordered source entries. No other report gets this extension.
+REVIEWED_TESTING_BACKUP_MANIFEST = (
+    "a531dfd013d98058478441ecbc81dc2e86230dd9db128fc45b49a52cab5e63eb"
+)
+
+
 def _expansion_report(data, database, *, applied, reviewed_manifest=None):
     report = json.loads(data)
     if (
@@ -337,6 +346,8 @@ def _expansion_report(data, database, *, applied, reviewed_manifest=None):
     value = {"database": database, "migrations": report["migrations"]}
     if reviewed_manifest is not None:
         value["reviewed_manifest_sha256"] = manifest_digest(reviewed_manifest)
+        if value["reviewed_manifest_sha256"] == REVIEWED_TESTING_BACKUP_MANIFEST:
+            value["testing_backup_default"] = True
     payload = canonical(value)
     if report["plan_sha256"] != hashlib.sha256(payload.encode()).hexdigest():
         raise ValueError("Schema expansion plan fingerprint mismatch")

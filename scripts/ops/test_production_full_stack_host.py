@@ -138,6 +138,34 @@ class ScopeTests(unittest.TestCase):
                 new_migration_files(None, "a", "b", {path})
 
 
+    def test_exact_new_security_migration_package_marker_only_with_initial_node(self):
+        marker = "apps/security/migrations/__init__.py"
+        node = "apps/security/migrations/0001_workspace_saml_configuration.py"
+        blank = ("blob", "100644", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+        migration = ("blob", "100644", "a" * 40)
+        self.assertFalse(supported_paths({marker, node}))
+        self.assertTrue(supported_paths({marker, node}, allow_expansion=True))
+        self.assertFalse(supported_paths(
+            {"apps/other/migrations/__init__.py", node}, allow_expansion=True,
+        ))
+        with patch("production_full_stack_host._revision_tree", side_effect=[
+            {}, {marker: blank, node: migration},
+        ]):
+            self.assertEqual(new_migration_files(None, "a", "b", {marker, node}),
+                             {("security", "0001_workspace_saml_configuration")})
+        for old, new, paths in (
+            ({marker: blank}, {marker: blank, node: migration}, {marker, node}),
+            ({}, {marker: ("blob", "100644", "b" * 40), node: migration}, {marker, node}),
+            ({}, {marker: ("blob", "120000", blank[2]), node: migration}, {marker, node}),
+            ({}, {marker: blank}, {marker}),
+        ):
+            with (
+                patch("production_full_stack_host._revision_tree", side_effect=[old, new]),
+                self.assertRaises(ValueError),
+            ):
+                new_migration_files(None, "a", "b", paths)
+
+
 class RuntimeAdapterTests(unittest.TestCase):
     def setUp(self):
         # Exercise the bound coordinator interface without creating containers.
