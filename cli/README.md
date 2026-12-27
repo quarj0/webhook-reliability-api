@@ -2,20 +2,20 @@
 
 Send a webhook, see whether it arrived, and inspect delivery attempts without leaving your terminal. The official [Hookstride](https://hookstride.com) CLI also lets you manage projects and destinations, and preview supported changes before applying them.
 
-The CLI connects to production by default using API v1. It selects v2 for development by default. Use an explicit `--api-version` for a compatible origin; `--api-url` changes the origin, not the chosen API version. You can check service readiness without signing in. For commands that access a workspace, you need a Hookstride account and the appropriate credential.
+CLI 1.3 selects API v2 by default for both production and development. Use an explicit `--api-version` for a compatible origin; `--api-url` changes the origin, not the chosen API version. You can check service readiness without signing in. For commands that access a workspace, you need a Hookstride account and the appropriate credential.
 
 ## Installation
 
-Requires Python 3.11 or later. CLI 1.2.0 supports both API v1 and API v2. Production defaults to v1 and the development environment defaults to v2. Override the selected version explicitly with `--api-version v1` or `--api-version v2` when your environment supports it. The CLI never switches versions in response to errors and never automatically resubmits an uncertain event.
+Requires Python 3.11 or later. CLI 1.3 supports both API v1 and API v2. Both environments default to v2. If you are using CLI 1.2.0, production defaults to v1; explicitly select v2 for a verified v2 production origin. Check the installed version with hookstride --version. Override the selected version explicitly with `--api-version v1` or `--api-version v2` when your environment supports it. The CLI never switches versions in response to errors and never automatically resubmits an uncertain event.
 
 ```bash
-uv tool install hookstride-cli==1.2.0
+uv tool install hookstride-cli
 ```
 
 Alternatively, install with pipx:
 
 ```bash
-pipx install hookstride-cli==1.2.0
+pipx install hookstride-cli
 ```
 
 Check your installation and API connectivity:
@@ -26,29 +26,36 @@ hookstride status
 hookstride --env dev --api-version v2 status
 ```
 
-To upgrade an existing installation to this release, use `uv tool upgrade hookstride-cli==1.2.0` or `pipx install --force hookstride-cli==1.2.0`. To remove the CLI, use `uv tool uninstall hookstride-cli` or `pipx uninstall hookstride-cli`.
+To upgrade an existing installation to this release, use `uv tool upgrade hookstride-cli` or `pipx upgrade hookstride-cli`. To remove the CLI, use `uv tool uninstall hookstride-cli` or `pipx uninstall hookstride-cli`.
 
 ## Getting started
 
-Create a Control API token in your Hookstride dashboard after verifying with MFA. Open the interactive console:
+Sign in using your existing browser session and MFA. Choose the workspace you want to authorize:
 
 ```bash
-hookstride console
+hookstride auth login
+hookstride auth status
+hookstride projects list
+hookstride projects use PROJECT_UUID
 ```
 
-Sign in, list your projects, and select one. Replace `1` with the number of the project you want:
+The CLI opens the official verification page and displays a temporary code. Enter the code in the browser; the CLI never asks for your password or MFA code. Use `--no-browser` to open the displayed URL yourself. This requires canonical API v2 and a fresh browser sign-in with verified MFA. The credential is scoped to one workspace and its production-namespace projects, expires after eight hours, and is rechecked against your current role. Account security, team administration and payment actions remain in the dashboard. Run `hookstride auth logout` to revoke the saved CLI session, or revoke it in dashboard Login Sessions.
+
+The interactive console also supports this login:
 
 ```text
+hookstride console
 auth login
 show projects
 use 1
 show destinations
 show events
+auth logout
 ```
 
-Enter your token at the hidden prompt when you run `auth login`. Use `help` to see available commands and Tab for suggestions. Run `auth logout` to clear the console token or `exit` to leave. The console keeps its token in memory. It does not sign in separate terminal commands.
+Local interactive credentials require owner-only POSIX storage. Use managed environment credentials on other systems. Never share the temporary device code displayed by the CLI except on the official verification page.
 
-For standalone commands, set `HOOKSTRIDE_CONTROL_TOKEN` from a hidden prompt or inject it from your secret manager. For example, in Bash:
+For automation or legacy compatible deployments, set `HOOKSTRIDE_CONTROL_TOKEN` from a hidden prompt or inject it from your secret manager. For example, in Bash:
 
 ```bash
 read -rs -p "Control API token: " HOOKSTRIDE_CONTROL_TOKEN
@@ -59,7 +66,7 @@ hookstride projects list
 hookstride projects use PROJECT_UUID
 ```
 
-Use a **Control API token** (`whrctl_`) for management commands and a **project delivery API key** (`whrk_`) for sending events. They are not interchangeable. Don't put them in command arguments, shell history, logs, or support messages. Run `unset HOOKSTRIDE_CONTROL_TOKEN` when you're done with the terminal session.
+Use a **Control API token** (`whrctl_`) for management commands and a **project delivery API key** (`whrk_`) for sending events. They are not interchangeable. Don't put them in command arguments, shell history, logs, or support messages. Run `unset HOOKSTRIDE_CONTROL_TOKEN` when you're done with the terminal session. To enter a legacy management token in the console, explicitly use `auth login --with-token`. A managed token is not revoked by interactive CLI logout.
 
 ## Projects and destinations
 
@@ -101,7 +108,7 @@ To submit your own JSON object, save it in a file:
 hookstride events send DESTINATION_UUID --type order.paid --payload-file order.json --wait
 ```
 
-Use `--payload-file` for a UTF-8 JSON object up to 64 KiB with API v1 or 256 KiB with API v2. The default event type is `webhook.test`; change it with `--type`. Without `--wait`, an accepted event is not necessarily delivered. With API v2 only, a new HTTP 202 may mean durably held for credits; the receipt includes its expiry. Expired held events are not delivered or charged. The CLI uses an idempotency key on both versions (generating one unless you supply `--idempotency-key`) and negotiates held-event receipts on API v2 only. Retry an uncertain submission only with the same selected API version, origin, idempotency key and unchanged data. HTTP 429 is non-acceptance; the CLI does not automatically retry or fall back to another version. With `--wait`, a failure or timeout returns a nonzero exit code. A timeout doesn't cancel delivery. If an event ID was returned, inspect it with `events show` before sending again.
+Use `--payload-file` for a UTF-8 JSON object up to 64 KiB with API v1 or 256 KiB with API v2. The default event type is `webhook.test`; change it with `--type`. Without `--wait`, an accepted event is not necessarily delivered. With API v2 only, a new HTTP 202 may mean durably held for credits; the receipt includes its expiry. Expired held events are not delivered or charged. The CLI uses an idempotency key on both versions (generating one unless you supply `--idempotency-key`) and negotiates held-event receipts on API v2 only. Retry an uncertain submission only with the same selected API version, origin, idempotency key and unchanged data. In particular, an upgrade never authorizes switching an unresolved v1 submission to v2. HTTP 429 is non-acceptance; the CLI does not automatically retry or fall back to another version. With `--wait`, a failure or timeout returns a nonzero exit code. A timeout doesn't cancel delivery. If an event ID was returned, inspect it with `events show` before sending again.
 
 For non-interactive sends, inject `HOOKSTRIDE_PRODUCTION_API_KEY` from your secret manager. For `--env dev`, use `HOOKSTRIDE_DEV_API_KEY` for that environment. For a v2 development project and a disposable destination you control:
 

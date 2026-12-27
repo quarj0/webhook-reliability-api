@@ -47,8 +47,8 @@ def test_actions_apply_previews_then_confirms_exact_body_once(monkeypatch, tmp_p
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["status"] == "pending"
     assert [p for p, _ in calls] == [
-        "/control/v1/support/project-actions/preview/",
-        "/control/v1/support/project-actions/confirm/",
+        "/control/v2/support/project-actions/preview/",
+        "/control/v2/support/project-actions/confirm/",
     ]
     body = calls[0][1]["json_body"]
     assert body["project_id"] == PROJECT
@@ -135,7 +135,7 @@ def test_action_names_cannot_select_arbitrary_api_paths_and_history_stays_privat
         ],
     )
     assert result.exit_code == 0
-    assert calls[0][0] == "/control/v1/support/project-actions/preview/"
+    assert calls[0][0] == "/control/v2/support/project-actions/preview/"
     assert console._history_safe("actions list")
     assert not console._history_safe(
         "actions apply event.test --input-file /private/payload.json --confirm"
