@@ -125,7 +125,7 @@ assert public_api_rule.startswith("Host(`api-dev.hookstride.com`) &&")
 assert "Method(`GET`)" in public_api_rule and "Method(`POST`)" in public_api_rule
 assert "/go/health/" in public_api_rule and "/go/api/v1/events/" in public_api_rule
 assert "PathPrefix" not in public_api_rule and "export" not in public_api_rule
-assert api["environment"]["HOOKSTRIDE_GO_PUBLIC_API_ENABLED"] == "1"
+assert "HOOKSTRIDE_GO_PUBLIC_API_ENABLED" not in api["environment"]
 assert api["environment"]["HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR"] == "0.0.0.0:8092"
 assert "HOOKSTRIDE_GO_STUDIO_SIGNING_SEED" not in api["environment"]
 assert all("8092" not in value and "/internal/v2/dashboard/studio" not in value

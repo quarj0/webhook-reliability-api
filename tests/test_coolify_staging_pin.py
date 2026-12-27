@@ -231,7 +231,7 @@ def test_go_api_provisions_private_studio_listener(suffix):
     manifest = SCRIPT.parents[2] / f"docker-compose.go-staging{suffix}.yml"
     api = yaml.safe_load(manifest.read_text())["services"]["go-api"]
     env = api["environment"]
-    assert env["HOOKSTRIDE_GO_PROJECT_ADMISSION"] == "1"
+    assert "HOOKSTRIDE_GO_PROJECT_ADMISSION" not in env
     assert env["HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR"] == "0.0.0.0:8092"
     for key in ("HOOKSTRIDE_GO_FLEET_TARGET_ID", "HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS"):
         assert key in env[key]

@@ -39,7 +39,7 @@ class Command(BaseCommand):
             raise CommandError("Exact project and destination confirmation required.")
         dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL")
         publisher = os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN")
-        if os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS") != "1" or not dsn or not publisher:
+        if not dsn or not publisher:
             raise CommandError("Configure the separately approved staging runtime and publisher.")
         password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
         try:

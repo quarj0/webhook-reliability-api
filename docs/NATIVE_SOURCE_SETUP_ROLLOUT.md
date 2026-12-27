@@ -1,10 +1,12 @@
-# Native source setup rollout
+# Native source setup
 
-The public provider catalog is metadata, not a setup allowlist. The first
-managed rollout covers Checkout.com and Sumsub. Other entries stay catalog-only
-until the control-plane input, delivery receiver contract, authentication,
-payload parsing, and signed delivery are covered. Existing source types are
-unchanged.
+## Shared provider availability
+
+All projects use the same verified provider registry. The dashboard lists the entire
+catalog, including Braintree, which has no supported verifier. Go advertises
+verified native providers and handles Shopify and Custom HMAC separately.
+Django checks the edge response, project ownership, environment, source allowance
+and destination before accepting setup. Testing remains a local simulation.
 
 ## Project setup contract
 
@@ -81,29 +83,3 @@ catalog-only for managed setup. Before allowing provisioning, verify an
 actual callback from the named provider in a commissioned dev project and
 confirm delivery and replay behavior. Do not claim real provider support in
 the picker while setup is unavailable.
-
-### Deployment-wide GitBucket development capability
-
-The staging Compose files forward the optional global provider selector
-`HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER` to Django API, config-sync,
-and Go ingress. The default remains empty until the deployment's native
-GitBucket receiver capability is commissioned. No project or workspace
-selector can limit provider access. Use `gitbucket` to commission the
-verified GitBucket provider for every eligible project in dev at once.
-Medusa Cloud remains catalog-only and is not advertised or projected.
-
-Django/config-sync require the canonical HTTPS development ingress origin
-(`https://api-dev.hookstride.com`), and Go requires commissioned
-`staging-serve-public-ingress`. Existing exact project/environment membership,
-source signature, route/destination, and Go authority rules still apply.
-Typed predicates additionally require an entitled workspace plan; basic
-routing on an enabled provider does not. An edge advertisement alone grants
-no access. Testing remains a separately isolated simulation environment.
-
-Verify the effective global selector on all three dev services, exact
-serving SHA, distinct disposable databases, approved TLS route and owned
-receiver. Verify two independent commissioned projects share the capability
-while foreign source/destination and uncommissioned projects remain denied.
-Use a real GitBucket push and byte-identical retry to prove a single receipt,
-debit and signed delivery. Remove only disposable fixtures after verification.
-Local interoperability does not establish actual hosted commissioning.

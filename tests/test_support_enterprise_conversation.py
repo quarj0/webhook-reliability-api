@@ -851,7 +851,7 @@ class EnterpriseSupportConversationTests(TestCase):
             ("how many native sources do you support?",
              ("102 entries", "100 verified native and standard integrations",
               "99 provider-specific", "Custom HMAC", "Braintree",
-              "development-only setup path", "not establish live production availability")),
+              "All projects share the same provider list", "New Source")),
             ("I mean the incoming connections",
              ("102 entries", "100 verified native and standard integrations")),
             ("can you help me troubleshoot my failed events?",

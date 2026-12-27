@@ -9,7 +9,7 @@ def test_mtls_staging_overlay_is_default_off_and_exact_tcp_passthrough():
     root = Path(__file__).resolve().parents[1]
     overlay = yaml.safe_load((root / "docker-compose.go-staging.mtls.yml").read_text())
     services = overlay["services"]
-    assert services["config-sync"]["environment"]["HOOKSTRIDE_GO_STAGING_MTLS"].endswith(":-0}")
+    assert "HOOKSTRIDE_GO_STAGING_MTLS" not in services["config-sync"]["environment"]
     for key in ("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN",
                 "HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN",
                 "HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN"):

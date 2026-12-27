@@ -112,7 +112,7 @@ func main() {
 	if err != nil || !schemaReady {
 		log.Fatal("data-plane schema is unavailable")
 	}
-	admissionEnabled := os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" ||
+	admissionEnabled := originalCommand == "staging-serve-public-ingress" || os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID") != "" ||
 		os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1"
 	historyMax, authMax, err := admissionReaderBudget(os.Getenv("HOOKSTRIDE_GO_AUTH_POOL_MAX_CONNS"), admissionEnabled)
 	if err != nil {
@@ -164,12 +164,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := addManagedNativePreview(managedSources,
-		os.Getenv("HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER"), originalCommand); err != nil {
-		log.Fatal(err)
-	}
-	if managedSources != nil && managedSources.commissioned &&
-		os.Getenv("HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT") == "1" {
+	if managedSources != nil && managedSources.commissioned {
 		var trustedReady bool
 		err = writer.QueryRow(startup, `
 			SELECT COALESCE(has_table_privilege(
@@ -238,7 +233,7 @@ func main() {
 			scopedKeyCapability:      (postgresStore{ingressReader}).scopedEventKeyCapability,
 			scopedProjectCapability:  (postgresStore{ingressReader}).scopedProjectKeyCapability,
 			scopedResourceCapability: (postgresStore{ingressReader}).scopedResourceKeyCapability,
-			publicProjectAPI:         !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
+			publicProjectAPI:         !idleSelection && fleet,
 			publicV2API:              publicV2,
 			pollingLease:             polling,
 			writes:                   intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),

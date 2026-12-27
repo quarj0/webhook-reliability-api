@@ -1,4 +1,3 @@
-import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
@@ -9,6 +8,7 @@ from django.db import connection, transaction
 
 from apps.api_keys.capabilities import scoped_go_digest, scoped_issuance_configured
 from apps.api_keys.scopes import issuable_project_scopes
+from apps.billing.plan_policy import FEATURE_PLANS
 from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
@@ -171,8 +171,9 @@ def read_locked_configuration(
     # policies. Commercial eligibility is derived uniformly from the
     # canonical workspace plan; global runtime commissioning is separate.
     plan = workspace_entitlement(project).plan
+    extended = fleet and plan in FEATURE_PLANS["advanced_recovery"]
     selected = {}
-    if fleet and os.environ.get("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY") == "1":
+    if fleet:
         epochs = replay_epochs(destinations, available=plan in AUTO_REPLAY_PLANS)
         for endpoint in destinations:
             epoch = epochs.get(endpoint.pk)
@@ -196,7 +197,7 @@ def read_locked_configuration(
             ),
             delivery_key,
             contracts=contracts,
-            auto_replay=selected,
+            auto_replay=selected, extended_recovery=extended,
         )
     except ValidationError as exc:
         return IntakeConfiguration(disabled_reason=exc.messages[0])
@@ -211,6 +212,7 @@ def read_locked_configuration(
                     endpoint.signing_protocol, endpoint.standard_signing_secret_ciphertext,
                 )],
                 delivery_key, contracts=contracts, auto_replay=selected,
+                extended_recovery=extended,
             )
             required_configs.extend(sealed)
         except ValidationError:

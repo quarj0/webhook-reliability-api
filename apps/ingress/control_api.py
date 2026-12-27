@@ -43,6 +43,7 @@ from apps.ingress.models import (
     new_source_secret,
 )
 from apps.ingress.native_setup import (
+    CLASSIC_PROVIDERS,
     NATIVE_SETUP_HEADER,
     NATIVE_SETUP_PROVIDERS,
     setup_providers_for_origin,
@@ -63,7 +64,7 @@ _ingress_edge = httpx.Client(timeout=1.0, follow_redirects=False, trust_env=Fals
 class SourceInput(serializers.Serializer):
     name = serializers.CharField(max_length=120)
     provider = serializers.ChoiceField(
-        choices=[*IncomingSource.Provider.choices, *NATIVE_SETUP_PROVIDERS.items()],
+        choices=IncomingSource._meta.get_field("provider").choices,
     )
     routing = serializers.ChoiceField(choices=IncomingSource.Routing.choices)
     default_destination = serializers.UUIDField(required=False)
@@ -371,7 +372,7 @@ def shopify_setup_available(project):
 def _go_reference_setup_available(project, origin):
     if (
         not origin or not settings.GO_TRUSTED_REFERENCE_ROLLOUT
-        or project.environment != Project.Environment.PRODUCTION
+        or getattr(project, "environment", None) != Project.Environment.PRODUCTION
         or not project.django_admission_epoch or reference_target() is None
     ):
         return False
@@ -661,7 +662,9 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
-        native_provider = data["provider"] in NATIVE_SETUP_PROVIDERS
+        native_provider = data["provider"] in NATIVE_SETUP_PROVIDERS and (
+            data["provider"] not in CLASSIC_PROVIDERS or bool(project.django_admission_epoch)
+        )
         go_origin = (
             shopify_ingest_origin(project)
             if native_provider or data["provider"] in ("custom", "shopify") else ""
@@ -699,10 +702,11 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             )
             if default_destination else None
         )
-        secret = data.pop("signing_secret", "") or new_source_secret()
+        provided_secret = data.pop("signing_secret", "")
+        secret = provided_secret or new_source_secret()
         active = not (
             data["provider"] == "stripe"
-            and not serializer.validated_data.get("signing_secret")
+            and not provided_secret
         ) and (endpoint is not None or not (native_provider or data["provider"] == "shopify"))
         with transaction.atomic():
             from apps.ingress.source_lifecycle import _authorize_locked
@@ -781,7 +785,7 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         secret = serializer.validated_data["signing_secret"]
         if source.provider == "stripe" and not secret.startswith("whsec_"):
             raise ValidationError("Stripe secrets must start with whsec_.")
-        native_provider = source.provider in NATIVE_SETUP_PROVIDERS
+        native_provider = source.uses_go and source.provider in NATIVE_SETUP_PROVIDERS
         if native_provider:
             _require_native_credential(
                 project, source.provider, secret, origin=shopify_ingest_origin(project),

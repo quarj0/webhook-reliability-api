@@ -31,8 +31,8 @@ func TestNewVendorSignedJSONCallbacks(t *testing.T) {
 				sources: map[string]inboundSource{sourceID: src},
 				inbound: receiver,
 			}).routes()
-			if validManagedProvider(src, true) {
-				t.Fatal("fixture acceptance must not turn on managed provisioning")
+			if !validManagedProvider(src, true) {
+				t.Fatal("verified provider missing from managed provisioning")
 			}
 			send := func(key string, stamp int64) int {
 				body := []byte(tc.body)

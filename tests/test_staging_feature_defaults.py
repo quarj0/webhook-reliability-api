@@ -61,13 +61,9 @@ def test_production_manifest_does_not_default_to_dev_saml_origin():
         "docker-compose.coolify.staging.registry.yml",
     ],
 )
-def test_development_passkey_recovery_is_explicit_opt_in(manifest):
+def test_development_passkey_recovery_has_no_switch(manifest):
     root = Path(__file__).resolve().parents[1]
     config = yaml.safe_load((root / manifest).read_text())
     key = "HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED"
-    expected = "${HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED:-0}"
-    assert config["x-app-env"][key] == expected
-    assert config["services"]["api"]["environment"][key] == expected
-    assert key not in yaml.safe_load(
-        (root / "docker-compose.coolify.yml").read_text()
-    )["x-app-env"]
+    assert key not in config["x-app-env"]
+    assert key not in config["services"]["api"]["environment"]

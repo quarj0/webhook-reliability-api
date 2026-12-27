@@ -298,7 +298,7 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 	duration := time.Since(sentAt).Microseconds()
 	result.dispatchDurationUS = &duration
 	result.receiverRetryAfter = max(0, requestedDelay(retryAfter, headersAt))
-	if w.extendedRecovery {
+	if w.extendedRecovery || (w.commissioned && target.extendedRecovery && w.circuit && w.adaptiveDestination) {
 		result.classifyExtended(job.attempt, retryAfter, headersAt, job.createdAt)
 	} else {
 		result.classify(job.attempt, retryAfter, headersAt)

@@ -144,11 +144,9 @@ For an already commissioned staging fleet:
    with the pinned staging schema owner. It grants only named SECURITY DEFINER
    functions to the existing restricted worker and separate publisher, and rejects
    wrong targets and non-staging databases.
-2. Provision the separate existing publisher login credential via the deployment
-   secret manager if not already present. Configure HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN
-   on config-sync only; keep secrets out of logs and shell history. Set
-   HOOKSTRIDE_GO_STAGING_AUTO_REPLAY=1 on config-sync and worker together, then
-   deploy the reviewed Development image. Do not use this installer on production.
+2. Config-sync uses the restricted replay publisher connection, falling back to
+   the existing polling publisher after verifying its replay authority and target.
+   Workers detect replay database permissions on startup. No feature toggle is needed.
 3. Verify worker preflight/receipt, sync readiness and the scoped project recovery-settings
    API response. Configurable is false until the live worker and source projection agree.
    Available modes and maximum cap derive from current paid plan. Configuration PATCH

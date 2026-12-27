@@ -6,7 +6,6 @@ from pathlib import Path
 
 from apps.ingress.native_setup import (
     BASE_NATIVE_SETUP_PROVIDERS,
-    PREVIEW_NATIVE_SETUP_PROVIDERS,
 )
 
 _CATALOG = json.loads(
@@ -74,13 +73,9 @@ def native_catalog_reply(question, previous_question=""):
         f"{len(custom)} Custom HMAC option, and {len(catalog_only)} catalog-only entry "
         f"({metadata_names}; without a supported verifier). "
         "Examples include Stripe, Paystack, GitHub, Shopify, Checkout.com and Sumsub.\n\n"
-        "The catalog describes verifier support, not a count of configured project "
-        "sources or a promise every integration can be onboarded in every environment. "
-        "Production and development setup options are checked in the project's "
-        "Connections picker. For managed v2 native setup, the supported base options "
-        f"include {setup_examples} where the environment is commissioned; "
-        f"{PREVIEW_NATIVE_SETUP_PROVIDERS['gitbucket']} has a development-only setup path. "
-        "This does not establish live production availability for every provider. "
+        "The catalog describes verifier support. All projects share the same provider list. "
+        f"Managed setup includes {setup_examples}, GitBucket and Medusa Cloud. "
+        "Use New Source to check the receiving service and your workspace allowance. "
         "You do not need to select a project to ask about the product catalog. "
         "Which incoming provider are you connecting? "
         "[Integrations](https://hookstride.com/integrations).",

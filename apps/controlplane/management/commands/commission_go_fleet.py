@@ -23,10 +23,16 @@ WORKSPACE_BATCH_SIZE = 100
 
 def active_workspace_ids():
     """Enumerate bounded pages; no named cursor across workspace transactions."""
-    eligible = Account.objects.filter(
-        is_active=True, projects__is_active=True,
-        projects__environment=Project.Environment.PRODUCTION,
-    ).order_by("pk").values_list("pk", flat=True).distinct()
+    eligible = (
+        Account.objects.filter(
+            is_active=True,
+            projects__is_active=True,
+            projects__environment=Project.Environment.PRODUCTION,
+        )
+        .order_by("pk")
+        .values_list("pk", flat=True)
+        .distinct()
+    )
     after = None
     while True:
         page = eligible if after is None else eligible.filter(pk__gt=after)
@@ -44,7 +50,9 @@ class Command(BaseCommand):
         mode = parser.add_mutually_exclusive_group(required=True)
         mode.add_argument("--apply", action="store_true")
         mode.add_argument(
-            "--check", action="store_true", help="Check fleet prerequisites without writes.",
+            "--check",
+            action="store_true",
+            help="Check fleet prerequisites without writes.",
         )
         parser.add_argument("--expected-target-id", required=True, type=UUID)
 
@@ -65,9 +73,6 @@ class Command(BaseCommand):
         password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
         kwargs = {"password": password} if password else {}
         counts = {"activated": 0, "draining": 0, "refreshed": 0, "blocked": 0}
-        replay_mode = os.environ.get("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY", "")
-        if replay_mode not in {"", "0", "1"}:
-            raise CommandError("Invalid staging Auto-Replay setting.")
         publisher = None
         polling_publisher = None
         polling_publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_POLLING_PUBLISHER_DSN", "")
@@ -84,19 +89,32 @@ class Command(BaseCommand):
                         or params.get("user") != "hookstride_go_fleet_publisher"
                         or roles["publisher_login"] != params["user"]
                         or not params.get("password")
-                        or not params.get("host") or "," in params["host"]
-                        or set(params) - {
-                            "host", "port", "dbname", "user", "password", "sslmode", "sslrootcert",
+                        or not params.get("host")
+                        or "," in params["host"]
+                        or set(params)
+                        - {
+                            "host",
+                            "port",
+                            "dbname",
+                            "user",
+                            "password",
+                            "sslmode",
+                            "sslrootcert",
                         }
-                        or (params.get("sslmode") != "verify-full" and not (
-                            params["host"] in {"127.0.0.1", "::1"}
-                            and params.get("sslmode") == "disable"
-                        ))
+                        or (
+                            params.get("sslmode") != "verify-full"
+                            and not (
+                                params["host"] in {"127.0.0.1", "::1"}
+                                and params.get("sslmode") == "disable"
+                            )
+                        )
                     ):
                         raise CommandError("Polling requires a pinned, separate staging publisher.")
                     polling_publisher = connections.enter_context(
                         psycopg.connect(
-                            polling_publisher_dsn, autocommit=True, connect_timeout=5,
+                            polling_publisher_dsn,
+                            autocommit=True,
+                            connect_timeout=5,
                         )
                     )
                     receipt = polling_publisher.execute(
@@ -109,27 +127,19 @@ class Command(BaseCommand):
                         or receipt != (True,)
                     ):
                         raise CommandError("The polling publisher identity does not match staging.")
-                except (ValueError, TypeError, psycopg.Error):
+                except ValueError, TypeError, psycopg.Error:
                     raise CommandError("Polling publisher preflight failed.") from None
-            mtls_mode = os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS", "")
-            if mtls_mode not in {"", "0", "1"}:
-                raise CommandError("Invalid staging mTLS setting.")
-            if mtls_mode == "1" and (
-                target.info.dbname != "hookstride_go_staging"
-                or not os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN")
-            ):
-                raise CommandError(
-                    "Staging mTLS requires its pinned target and restricted publisher."
-                )
-            if replay_mode == "1":
-                publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN", "")
-                if not publisher_dsn or target.info.dbname != "hookstride_go_staging":
-                    raise CommandError(
-                        "Staging Auto-Replay requires the separate staging publisher."
-                    )
+            publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN")
+            if publisher_dsn or polling_publisher is not None:
+                if target.info.dbname != "hookstride_go_staging":
+                    raise CommandError("Replay requires a pinned staging publisher.")
                 try:
-                    publisher = connections.enter_context(
-                        psycopg.connect(publisher_dsn, autocommit=True, connect_timeout=5)
+                    publisher = (
+                        polling_publisher
+                        if not publisher_dsn
+                        else connections.enter_context(
+                            psycopg.connect(publisher_dsn, autocommit=True, connect_timeout=5)
+                        )
                     )
                     with publisher.cursor() as publisher_cursor:
                         publisher_cursor.execute(
@@ -139,13 +149,15 @@ class Command(BaseCommand):
                     if (
                         publisher.info.user != "hookstride_go_fleet_publisher"
                         or publisher.info.dbname != "hookstride_go_staging"
-                        or receipt is None or receipt[0] != options["expected_target_id"]
+                        or receipt is None
+                        or receipt[0] != options["expected_target_id"]
                     ):
                         raise CommandError("The replay publisher identity does not match staging.")
-                except psycopg.Error as exc:
-                    raise CommandError(
-                        f"Staging replay publisher preflight failed ({exc.sqlstate or 'unknown'})."
-                    ) from None
+                except psycopg.Error:
+                    if publisher_dsn:
+                        raise CommandError("Replay publisher preflight failed.") from None
+                    publisher = None
+                    self.stderr.write("Restricted polling publisher lacks replay capability.")
             try:
                 if _target_identity(target) != options["expected_target_id"]:
                     raise GoEscrowConflict("Go target identity does not match.")
@@ -180,10 +192,13 @@ class Command(BaseCommand):
             for workspace in active_workspace_ids():
                 try:
                     state = commission_workspace(
-                        target, workspace_id=workspace,
+                        target,
+                        workspace_id=workspace,
                         expected_target_id=options["expected_target_id"],
-                        delivery_key=delivery, inbound_key=inbound,
-                        polling_publisher=polling_publisher, **roles,
+                        delivery_key=delivery,
+                        inbound_key=inbound,
+                        polling_publisher=polling_publisher,
+                        **roles,
                     )
                     if publisher is not None and state in {"activated", "refreshed"}:
                         publish_workspace_replay(target, publisher, workspace, delivery)
@@ -191,7 +206,7 @@ class Command(BaseCommand):
                 except (GoEscrowConflict, AdmissionFreezeConflict, ProjectSyncConflict) as exc:
                     counts["blocked"] += 1
                     self.stderr.write(f"Workspace {workspace} blocked: {exc}")
-                except (DatabaseError, psycopg.Error):
+                except DatabaseError, psycopg.Error:
                     counts["blocked"] += 1
                     self.stderr.write(f"Workspace {workspace} blocked by database guard.")
         self.stdout.write(str(counts))

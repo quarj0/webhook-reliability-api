@@ -248,12 +248,23 @@ class GoDashboardReplayTests(TestCase):
             self.assertEqual(result.data["results"][1]["code"], "EVENT_QUOTA_EXCEEDED")
         self.assertEqual(Event.objects.count(), 0)
 
-    @override_settings(GO_DASHBOARD_REPLAY_TOKEN="")
+    @override_settings(GO_DASHBOARD_REPLAY_TOKEN="", WEBHOOK_INGRESS_ENCRYPTION_KEY="")
     def test_missing_separate_secret_never_calls_go(self):
         with self.bridge_client():
             result = self.client.post(self.single, {"request_id": self.request_id}, format="json")
             self.assertEqual(result.status_code, 503)
         self.assertEqual(self.sent, [])
+
+    @override_settings(
+        GO_DASHBOARD_REPLAY_TOKEN="",
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+    )
+    def test_automatic_replay_credential_is_stable_and_handoff_bound(self):
+        scope = (self.project.pk, self.account.pk, self.project.django_admission_epoch)
+        result = replay_credential(*scope)
+        self.assertEqual(result, replay_credential(*scope))
+        self.assertNotEqual(result, replay_credential(*scope[:2], uuid4()))
+        self.assertNotEqual(result, replay_credential(*scope, SECRET))
 
     def test_projection_binds_distinct_credential_and_deletes_on_missing_secret(self):
         token, digest = replay_credential(
@@ -276,7 +287,7 @@ class GoDashboardReplayTests(TestCase):
         self.assertEqual(cursor.execute.call_args.args[1], (
             digest, False, self.project.pk, self.account.pk, self.project.django_admission_epoch,
         ))
-        with override_settings(GO_DASHBOARD_REPLAY_TOKEN=""):
+        with override_settings(GO_DASHBOARD_REPLAY_TOKEN="", WEBHOOK_INGRESS_ENCRYPTION_KEY=""):
             publish_dashboard_replay_key(
                 cursor, self.project.pk, self.account.pk, self.project.django_admission_epoch,
                 bulk_allowed=True,

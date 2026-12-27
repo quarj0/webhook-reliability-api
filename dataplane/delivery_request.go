@@ -17,6 +17,7 @@ import (
 )
 
 type deliveryTarget struct {
+	extendedRecovery bool
 	mtls             *sealedMTLSMaterial
 	scope            destinationScope
 	url              string

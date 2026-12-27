@@ -110,9 +110,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
         compose = (
             Path(__file__).resolve().parents[1] / "docker-compose.coolify.yml"
         ).read_text()
-        self.assertIn(
-            'WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose
-        )
+        self.assertNotIn("WEBHOOK_INGRESS_ENABLED:", compose)
         self.assertIn(
             'WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"',
             compose,

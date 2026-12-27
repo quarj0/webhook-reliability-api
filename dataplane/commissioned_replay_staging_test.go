@@ -5,22 +5,15 @@ import (
 	"testing"
 )
 
-func TestCommissionedReplayRequiresExplicitRestrictedStagingRuntime(t *testing.T) {
+func TestCommissionedReplayRequiresRestrictedStagingRuntime(t *testing.T) {
 	ctx := context.Background()
-	for _, flag := range []string{"", "0"} {
-		enabled, err := commissionedReplayMode(ctx, nil, flag, true)
-		if enabled || err != nil {
-			t.Fatalf("unexpected default mode %q: %v %v", flag, enabled, err)
-		}
-	}
-	for _, flag := range []string{"1", "yes", "production"} {
-		enabled, err := commissionedReplayMode(ctx, nil, flag, false)
-		if enabled || err == nil {
-			t.Fatalf("unsupported mode %q should fail closed", flag)
+	for _, fleet := range []bool{false, true} {
+		if enabled, err := commissionedReplayMode(ctx, nil, fleet); enabled || err == nil {
+			t.Fatal("missing worker authority should fail closed")
 		}
 	}
 	ctx, admin := deliveryTestDatabase(t)
-	if enabled, err := commissionedReplayMode(ctx, admin, "1", true); enabled || err == nil {
-		t.Fatal("explicit flag must not authorize a non-staging owner connection")
+	if enabled, err := commissionedReplayMode(ctx, admin, true); enabled || err == nil {
+		t.Fatal("must not authorize a non-staging owner connection")
 	}
 }

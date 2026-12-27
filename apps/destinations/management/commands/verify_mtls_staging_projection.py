@@ -50,7 +50,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL")
-        if os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS") != "1" or not dsn:
+        if not dsn:
             raise CommandError("The separately commissioned staging mTLS runtime is unavailable.")
         project = Project.objects.filter(
             pk=opts["project"],

@@ -126,19 +126,22 @@ def _workspace_plan_access(project, notification_credits):
         require_django_delivery(project.pk)
         django_delivery = True
     except DjangoDeliveryDisabled:
-        # The current Go pilot does not synchronize paid workspaces.
         django_delivery = False
-    ingress = django_delivery and settings.WEBHOOK_INGRESS_ENABLED
+    fleet = (
+        bool(project.django_admission_epoch)
+        and project.environment == Project.Environment.PRODUCTION
+    )
+    delivery = django_delivery or fleet
+    ingress = delivery and settings.WEBHOOK_INGRESS_ENABLED
     available = {
         "advanced_routing": ingress and legacy_advanced_route_plan_available(project.account_id),
         "payload_transformations": ingress,
         "slack_alerts": "slack" in channels,
         "paid_notification_credits": notification_credits["offer"] is not None,
         "custom_webhook_alerts": "webhook" in channels,
-        # Circuit recovery and Go bulk replay still need the paid Go rollout.
-        "bulk_replay": django_delivery,
-        "advanced_recovery": False,
-        "advanced_analytics": django_delivery,
+        "bulk_replay": delivery,
+        "advanced_recovery": fleet,
+        "advanced_analytics": delivery,
     }
     features["available"] = {
         name: included and available[name] for name, included in features["included"].items()

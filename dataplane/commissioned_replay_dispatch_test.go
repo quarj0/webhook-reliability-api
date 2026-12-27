@@ -55,7 +55,7 @@ func TestCommissionedReplayActualClaimDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restricted.Close()
-	enabled, err := commissionedReplayMode(ctx, restricted, "1", true)
+	enabled, err := commissionedReplayMode(ctx, restricted, true)
 	if err != nil || !enabled {
 		t.Fatalf("restricted replay startup: %v", err)
 	}

@@ -40,10 +40,10 @@ func TestInboundRecognizesDocumentedSingleEventShapes(t *testing.T) {
 	}
 }
 
-func TestDocumentedSingleEventShapesRemainCatalogOnlyForManagedSetup(t *testing.T) {
+func TestDocumentedSingleEventShapesSupportManagedSetup(t *testing.T) {
 	for _, provider := range []string{"razorpay", "monnify", "telnyx", "grafana", "cloudinary", "mailgun", "postmark", "dropbox_sign"} {
-		if validManagedProvider(inboundSource{Provider: provider, Routes: []inboundRoute{{Pattern: "*"}}}, true) {
-			t.Fatalf("%s was promoted from catalog metadata to live setup", provider)
+		if !validManagedProvider(inboundSource{Provider: provider, Routes: []inboundRoute{{Pattern: "*"}}}, true) {
+			t.Fatalf("%s verified provider missing from managed setup", provider)
 		}
 	}
 }

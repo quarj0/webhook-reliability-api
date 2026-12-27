@@ -170,9 +170,9 @@ MIDDLEWARE = [
 
 # Temporary compatibility for existing clients during the control v2 rollout.
 # Disable at deployment startup after the dashboard and CLI have migrated.
-CONTROL_V1_COMPAT_ENABLED = env_bool("HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED", True)
+CONTROL_V1_COMPAT_ENABLED = True
 # Retire legacy public execution only after the Go cutover and drain are verified.
-LEGACY_WEBHOOK_API_ENABLED = env_bool("HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED", True)
+LEGACY_WEBHOOK_API_ENABLED = True
 
 ROOT_URLCONF = (
     "config.api_urls" if env_bool("HOOKSTRIDE_API_DEV", False) else "config.urls"
@@ -446,9 +446,7 @@ WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS"
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
-HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED = env_bool(
-    "HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED", False,
-)
+HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED = True
 # Pinned HTTPS origin (never derive an ACS from an untrusted Host header).
 HOOKSTRIDE_SAML_SP_ORIGIN = os.getenv("HOOKSTRIDE_SAML_SP_ORIGIN", "").rstrip("/")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
@@ -574,7 +572,7 @@ WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
 )
 WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
 WEBHOOK_EGRESS_PROXY = os.getenv("WEBHOOK_EGRESS_PROXY", "").strip()
-WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
+WEBHOOK_INGRESS_ENABLED = bool(WEBHOOK_INGRESS_ENCRYPTION_KEY)
 # Explicit opt-in for existing public HTTP and nonstandard-port destinations.
 # The production proxy still blocks non-public IPs and metadata addresses.
 WEBHOOK_EGRESS_LEGACY_DESTINATIONS = env_optional_bool(
@@ -737,17 +735,14 @@ GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
 GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 # Global readiness fences must not be tied to a single workspace or project.
-GO_TRUSTED_REFERENCE_ROLLOUT = env_optional_bool("HOOKSTRIDE_GO_TRUSTED_REFERENCE_ROLLOUT")
+GO_TRUSTED_REFERENCE_ROLLOUT = True
 GO_TRUSTED_REFERENCE_DATABASE_URL = env_optional_text(
     "HOOKSTRIDE_GO_TRUSTED_REFERENCE_DATABASE_URL", "",
 )
 GO_TRUSTED_REFERENCE_TARGET_ID = env_optional_text(
     "HOOKSTRIDE_GO_TRUSTED_REFERENCE_TARGET_ID", "",
 )
-GO_SCOPED_EVENT_KEYS_ENABLED = env_bool("HOOKSTRIDE_GO_SCOPED_EVENT_KEYS_ENABLED", False)
-GO_NATIVE_SOURCE_PREVIEW_PROVIDER = env_optional_text(
-    "HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER", "",
-)
+GO_SCOPED_EVENT_KEYS_ENABLED = True
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
 GO_DASHBOARD_REPLAY_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN", "")
 GO_STUDIO_PRIVATE_ORIGIN = env_optional_text("HOOKSTRIDE_GO_STUDIO_PRIVATE_ORIGIN", "")
@@ -759,8 +754,8 @@ GO_POLLING_CONTROL_DATABASE_URL = env_optional_text(
 )
 GO_POLLING_TARGET_ID = env_optional_text("HOOKSTRIDE_GO_FLEET_TARGET_ID", "")
 # Alert availability is further gated by project ownership, plan and preference.
-GO_RECOVERY_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)
-GO_TERMINAL_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", True)
+GO_RECOVERY_ALERTS_ENABLED = True
+GO_TERMINAL_ALERTS_ENABLED = True
 if GO_RECOVERY_ALERTS_ENABLED or GO_TERMINAL_ALERTS_ENABLED:
     CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
 if GO_RECOVERY_ALERTS_ENABLED:
@@ -776,8 +771,8 @@ if GO_TERMINAL_ALERTS_ENABLED:
     }
 DASHBOARD_OPTIONAL_MFA = env_bool("HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA", default=False)
 
-# Unreleased opt-in local preview; independent of destination delivery.
-WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)
+# Local forwarding sessions are independent of destination delivery.
+WEBHOOK_LOCAL_FORWARDING_ENABLED = True
 
 # Schedule bounded preview cleanup only in deployments with both features enabled.
 if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
@@ -797,11 +792,10 @@ ACCOUNT_ERASURE_GO_DATABASE_URL = env_optional_text(
 ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS = env_optional_int(
     "HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS", 0,
 )
-ACCOUNT_ERASURE_ENABLED = env_bool(
-    "HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED",
-    bool(ACCOUNT_ERASURE_JOURNAL_DSN and ACCOUNT_ERASURE_JOURNAL_KEY
-         and ACCOUNT_ERASURE_JOURNAL_ID and ACCOUNT_ERASURE_GO_DATABASE_URL
-         and ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS > 0),
+ACCOUNT_ERASURE_ENABLED = bool(
+    ACCOUNT_ERASURE_JOURNAL_DSN and ACCOUNT_ERASURE_JOURNAL_KEY
+    and ACCOUNT_ERASURE_JOURNAL_ID and ACCOUNT_ERASURE_GO_DATABASE_URL
+    and ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS > 0
 )
 if ACCOUNT_ERASURE_ENABLED and (
     not HOOKSTRIDE_FRONTEND_ORIGIN.startswith("https://")

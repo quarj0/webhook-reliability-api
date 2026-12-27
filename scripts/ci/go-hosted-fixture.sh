@@ -102,11 +102,11 @@ case "$mode" in
       # Do not let database-backed Auto-Replay tests silently skip in the
       # race-only invocation. Require a positive PostgreSQL test receipt.
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run '^Test(AutoReplayAfterReceiverRecovery|ScheduledReservationRestrictedWorker|CommissionedReplayRequiresExplicitRestrictedStagingRuntime)$' \
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run '^Test(AutoReplayAfterReceiverRecovery|ScheduledReservationRestrictedWorker|CommissionedReplayRequiresRestrictedStagingRuntime)$' \
         -test.timeout=3m -test.v | tee "$base/auto-replay.log"
       grep -F -- '--- PASS: TestAutoReplayAfterReceiverRecovery' "$base/auto-replay.log"
       grep -F -- '--- PASS: TestScheduledReservationRestrictedWorker' "$base/auto-replay.log"
-      grep -F -- '--- PASS: TestCommissionedReplayRequiresExplicitRestrictedStagingRuntime' "$base/auto-replay.log"
+      grep -F -- '--- PASS: TestCommissionedReplayRequiresRestrictedStagingRuntime' "$base/auto-replay.log"
       # Test the exact operator renderer, not merely the experimental DDL.
       docker -H "$DOCKER_HOST" exec "$go_load_db" createdb -U postgres hookstride_go_staging
       docker -H "$DOCKER_HOST" cp "$base/hookstride-data-plane" "$go_load_db:/tmp/hookstride-data-plane"

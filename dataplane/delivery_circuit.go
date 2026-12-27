@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,10 +17,6 @@ type circuitPermit struct {
 	project, destination string
 	generation int64
 	probe string
-}
-
-func circuitBreakerEnabled() bool {
-	return os.Getenv("HOOKSTRIDE_GO_CIRCUIT_BREAKER") == "1"
 }
 
 // PostgreSQL is the shared coordination authority. Never hold a connection

@@ -9,16 +9,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func commissionedReplayMode(ctx context.Context, pool *pgxpool.Pool, flag string, fleet bool) (bool, error) {
-	switch flag {
-	case "", "0":
-		return false, nil
-	case "1":
-		if !fleet || pool == nil {
-			return false, errors.New("staging auto-replay requires pinned fleet authority")
-		}
-	default:
-		return false, errors.New("invalid staging auto-replay setting")
+func commissionedReplayMode(ctx context.Context, pool *pgxpool.Pool, fleet bool) (bool, error) {
+	if !fleet || pool == nil {
+		return false, errors.New("replay requires pinned fleet authority")
 	}
 	var permitted bool
 	err := pool.QueryRow(ctx, `

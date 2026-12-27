@@ -18,41 +18,30 @@ type managedInboundSources struct {
 	project               string
 	cipher                cipher.AEAD
 	commissioned          bool
-	gitbucketPreview      bool
 	trustedReferenceReady bool
 }
 
-// Keep the rollout set narrower than the public verifier registry.
-var managedNativeSetupProviders = []string{"checkout", "sumsub", "standard_webhooks"}
+// Advertise only registered, verified sources. Custom and Shopify have
+// separate setup flows and credentials.
+var managedNativeSetupProviders = func() []string {
+	var providers []string
+	for _, spec := range defaultSourceReg.Catalog() {
+		if spec.Verified && spec.Slug != "custom" && spec.Slug != "shopify" {
+			providers = append(providers, spec.Slug)
+		}
+	}
+	return providers
+}()
 
 func (s *managedInboundSources) nativeSetupHeader() string {
-	if s.gitbucketPreview {
-		return strings.Join(managedNativeSetupProviders, ",") + ",gitbucket"
+	if !s.commissioned {
+		return ""
 	}
 	return strings.Join(managedNativeSetupProviders, ",")
 }
 
-func addManagedNativePreview(s *managedInboundSources, provider, command string) error {
-	if provider == "" {
-		return nil
-	}
-	// The provider capability is global for the commissioned dev ingress.
-	// Source lookup and intake still enforce its own exact project authority.
-	if provider != "gitbucket" || command != "staging-serve-public-ingress" ||
-		s == nil || !s.commissioned {
-		return errors.New("GitBucket preview requires commissioned staging ingress")
-	}
-	s.gitbucketPreview = true
-	return nil
-}
-
 func (s *managedInboundSources) acceptsProvider(source inboundSource, project string) bool {
-	if source.Provider != "gitbucket" {
-		return validManagedProvider(source, s.commissioned)
-	}
-	spec, registered := defaultSourceReg.Get(source.Provider)
-	return s.commissioned && s.gitbucketPreview &&
-		source.Project == project && len(source.Routes) > 0 && registered && spec.Verified
+	return source.Project == project && validManagedProvider(source, s.commissioned)
 }
 
 func validManagedProvider(source inboundSource, commissioned bool) bool {

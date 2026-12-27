@@ -138,7 +138,7 @@ def test_mtls_scoped_fleet_projection_and_revoke(
     role = f"mtls_fixture_{uuid4().hex[:14]}"
     auth_role = f"mtls_auth_fixture_{uuid4().hex[:14]}"
     worker_role = f"mtls_worker_fixture_{uuid4().hex[:14]}"
-    monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_MTLS", "1")
+    monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN", "1")
     target = mtls_go_target
     with target.cursor() as cursor:
         cursor.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(role)))
@@ -283,12 +283,12 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         endpoint.save(update_fields=["is_active"])
         # Global rollout off: sticky destination is omitted from ordinary signing
         # even when both the project contract and credential are valid.
-        monkeypatch.delenv("HOOKSTRIDE_GO_STAGING_MTLS", raising=False)
+        monkeypatch.delenv("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN", raising=False)
         disabled = snapshot()
         assert {pk for pk, _ in disabled.delivery} == {normal.pk}
         assert disabled.mtls.required[0].ciphertext == b""
         assert not disabled.mtls.inbound_runtime
-        monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_MTLS", "1")
+        monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN", "1")
         prepared = snapshot()
         assert {pk for pk, _ in prepared.delivery} == {normal.pk}
         assert prepared.mtls.required[0].ciphertext

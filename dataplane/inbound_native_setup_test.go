@@ -30,7 +30,7 @@ func TestManagedNativeSetupRollout(t *testing.T) {
 		}
 	}
 	if validManagedProvider(inboundSource{
-		Provider: "cloudinary", Routes: []inboundRoute{{Pattern: "*"}},
+		Provider: "braintree", Routes: []inboundRoute{{Pattern: "*"}},
 	}, true) {
 		t.Fatal("read-only catalog entries must not be provisioned")
 	}
@@ -41,9 +41,6 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{11}, 32))
 	managed, err := configureRuntimeManagedInbound(pool, "", key, true, true, true, false)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := addManagedNativePreview(managed, "gitbucket", "staging-serve-public-ingress"); err != nil {
 		t.Fatal(err)
 	}
 	handler := (api{
@@ -189,43 +186,15 @@ func TestManagedNewProviderSetupIsDeploymentWideAndSourceBound(t *testing.T) {
 	const other = "00000000-0000-0000-0000-000000000044"
 	receiver := &managedInboundSources{commissioned: true}
 	src := inboundSource{Provider: "gitbucket", Project: allowed, Routes: []inboundRoute{{Pattern: "*"}}}
-	if err := addManagedNativePreview(receiver, "", "staging-serve-public-ingress"); err != nil {
-		t.Fatal(err)
-	}
-	if receiver.acceptsProvider(src, allowed) || receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
-		t.Fatal("managed provider preview unexpectedly enabled by default")
-	}
-	if addManagedNativePreview(receiver, "gitbucket", "serve-public-ingress") == nil {
-		t.Fatal("a non-staging receiver accepted preview settings")
-	}
-	if addManagedNativePreview(&managedInboundSources{}, "gitbucket", "staging-serve-public-ingress") == nil {
-		t.Fatal("an uncommissioned receiver accepted preview settings")
-	}
-	for _, provider := range []string{"medusa_cloud", "gitbucket,medusa_cloud"} {
-		if addManagedNativePreview(receiver, provider, "staging-serve-public-ingress") == nil {
-			t.Fatal("unqualified provider selection was accepted")
+	for _, provider := range strings.Split(receiver.nativeSetupHeader(), ",") {
+		src.Provider = provider
+		if !receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
+			t.Fatalf("invalid project authority for %s", provider)
 		}
-	}
-	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
-		t.Fatal("invalid selectors changed the default provider advertisement")
-	}
-	if err := addManagedNativePreview(receiver, "gitbucket", "staging-serve-public-ingress"); err != nil {
-		t.Fatal(err)
-	}
-	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks,gitbucket" ||
-		!receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
-		t.Fatal("deployment readiness or exact source boundary failed")
-	}
-	src.Provider = "medusa_cloud"
-	if receiver.acceptsProvider(src, allowed) {
-		t.Fatal("GitBucket preview admitted an unqualified Medusa callback")
-	}
-	src.Provider = "gitbucket"
-	src.Project = other
-	if !receiver.acceptsProvider(src, other) {
-		t.Fatal("independent commissioned sources must share deployment capability")
-	}
-	if receiver.acceptsProvider(src, allowed) {
-		t.Fatal("foreign sealed project scope accepted")
+		src.Project = other
+		if !receiver.acceptsProvider(src, other) || receiver.acceptsProvider(src, allowed) {
+			t.Fatalf("invalid second project authority for %s", provider)
+		}
+		src.Project = allowed
 	}
 }

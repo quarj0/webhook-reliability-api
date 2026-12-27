@@ -89,24 +89,16 @@ def test_native_setup_never_uses_production_capability_for_testing():
     cache_lookup.assert_not_called()
     edge_probe.assert_not_called()
 
-def test_native_provider_preview_is_global_to_the_qualified_dev_origin(settings):
+def test_verified_providers_are_deployment_wide():
+    import json
+    from pathlib import Path
+
     from apps.ingress.native_setup import setup_providers_for_origin
 
-    dev = "https://api-dev.hookstride.com"
-    prod = "https://api.hookstride.com"
-    base = {"checkout", "sumsub", "standard_webhooks"}
-
-    settings.GO_INBOUND_ORIGIN = dev
-    for unwanted in ("", "medusa_cloud", "gitbucket,medusa_cloud"):
-        settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER = unwanted
-        assert set(setup_providers_for_origin(dev)) == base
-
-    settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER = "gitbucket"
-    assert set(setup_providers_for_origin(dev)) == {*base, "gitbucket"}
-    for inconsistent in (prod, dev + "?foreign=1", dev + "/not-ingress"):
-        assert set(setup_providers_for_origin(inconsistent)) == base
-    settings.GO_INBOUND_ORIGIN = prod
-    assert set(setup_providers_for_origin(dev)) == base
+    catalog = Path("apps/support/native_source_catalog.json")
+    verified = {entry["slug"] for entry in json.loads(catalog.read_text()) if entry["verified"]}
+    for origin in ("https://api-dev.hookstride.com", "https://api.hookstride.com"):
+        assert set(setup_providers_for_origin(origin)) == verified - {"custom", "shopify"}
 
 
 def test_native_setup_probe_cache_shares_provider_readiness_not_project_authority(settings):
@@ -136,7 +128,7 @@ def test_native_setup_probe_cache_shares_provider_readiness_not_project_authorit
         stream.return_value.__enter__.return_value = response
         for _ in range(2):
             assert set(_native_setup(make_project(), origin)[1]) == {
-                "checkout", "sumsub", "gitbucket",
+                "checkout", "sumsub", "gitbucket", "medusa_cloud",
             }
         assert _native_setup(make_project(commissioned=False), origin) == ("", ())
         testing = make_project(environment=Project.Environment.TESTING)

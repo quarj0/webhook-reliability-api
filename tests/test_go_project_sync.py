@@ -1429,9 +1429,8 @@ def test_native_source_rollout_does_not_expand_legacy_create_serializer():
 
     legacy = IncomingSourceCreateSerializer().fields["provider"].choices
     managed = control_api.SourceInput().fields["provider"].choices
-    assert set(managed) - set(legacy) == {
-        "checkout", "sumsub", "gitbucket", "medusa_cloud", "standard_webhooks",
-    }
+    assert set(managed) == set(legacy) | set(control_api.NATIVE_SETUP_PROVIDERS)
+    assert "braintree" not in managed
     assert "gitbucket" not in legacy and "medusa_cloud" not in legacy
 
 
@@ -1728,10 +1727,10 @@ def test_customer_auto_replay_is_plan_wide_and_not_pilot_selected(
 
     assert len(set(policies.values())) == 4  # each tenant's policy is separately bound
     monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY", "0")
-    for project, _ in projects:
+    for project, plan in projects:
         config = read_locked_configuration(project.pk, b"x" * 32, None, fleet=True)
         assert config.disabled_reason is None
-        assert config.delivery_replay_policies == {}
+        assert bool(config.delivery_replay_policies) == (plan != "free")
 
 
 @pytest.mark.django_db(transaction=True)

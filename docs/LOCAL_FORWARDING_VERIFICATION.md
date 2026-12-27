@@ -107,7 +107,7 @@ No production/customer source or destination received synthetic traffic.
 ## Automatic cleanup and production configuration
 
 Celery Beat schedules local-forwarding cleanup once a minute when both
-`WEBHOOK_INGRESS_ENABLED` and `WEBHOOK_LOCAL_FORWARDING_ENABLED` are set.
+the ingress encryption key and production egress proxy are configured.
 The worker rechecks both flags before cleanup. Each run removes up to 500
 stopped or expired sessions and their preview entries, skipping rows held by
 other transactions on PostgreSQL. The management command remains available

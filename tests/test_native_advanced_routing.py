@@ -217,7 +217,7 @@ class ManagedNativeAdvancedRoutingTests(TestCase):
         source = self.source("gitbucket")
         sibling = self.source("gitbucket", project=self.foreign)
         medusa = self.source("medusa_cloud")
-        self.assertFalse(advanced_route_available(source))
+        self.assertTrue(advanced_route_available(source))
         independent = Account.objects.create(name="Independent Flex", slug="independent-flex")
         other_project = Project.objects.create(
             account=independent, name="Independent", slug="independent",
@@ -260,7 +260,7 @@ class ManagedNativeAdvancedRoutingTests(TestCase):
             self.assertTrue(advanced_route_available(other))
             self.assertTrue(advanced_route_available(peer_source))
             self.assertFalse(advanced_route_available(free_source))
-            self.assertFalse(advanced_route_available(medusa))
+            self.assertTrue(advanced_route_available(medusa))
             self.assertEqual(create_route(other, other_endpoint, self.conditions).status_code, 404)
             AccountMembership.objects.create(account=independent, user=self.user, role="developer")
             AccountMembership.objects.create(account=free, user=self.user, role="developer")

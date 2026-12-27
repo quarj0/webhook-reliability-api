@@ -81,32 +81,28 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		}
 	}
 
-	goReplay, err := commissionedReplayMode(startup, pool, os.Getenv("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY"), fleet)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if goReplay {
-		if err := refreshReplayWorkerReceipt(startup, pool); err != nil {
-			log.Fatal(err)
+	goReplay := false
+	if fleet {
+		goReplay, err = commissionedReplayMode(startup, pool, fleet)
+		if err == nil {
+			err = refreshReplayWorkerReceipt(startup, pool)
+		}
+		if err != nil {
+			goReplay = false
+			log.Print("Restricted replay worker unavailable; continuing ordinary delivery")
 		}
 	}
 
-	extendedRecovery := os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
-	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
-		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
-	}
 	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
 	worker := deliveryWorker{
 		store:  postgresStore{pool},
 		client: client, mtlsProxy: proxy, notify: deliveryNotificationsEnabled(),
-		circuit:                 circuitBreakerEnabled(),
+		circuit:                 fleet,
 		commissioned:            epoch != "",
 		networkIsolationChecked: fleet && isolated,
 		commissionedReplay:      goReplay,
-		limitDestination:        os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
-		adaptiveDestination:     os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
-		extendedRecovery:        extendedRecovery,
+		adaptiveDestination:     fleet,
 		terminalNotices:         true,
 		observeHTTP:             configuredDeliveryHTTPObserver(),
 	}
@@ -198,6 +194,7 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 			AuthMode         string                   `json:"auth_mode"`
 			Credential       string                   `json:"credential"`
 			AutoReplayPolicy string                   `json:"auto_replay_policy"`
+			ExtendedRecovery bool                     `json:"extended_recovery"`
 		}
 		if err := json.Unmarshal(raw, &config); err != nil || !validReceiverURL(config.URL) || config.Secret == "" ||
 			(version == 2 && config.Contract == nil) ||
@@ -220,7 +217,7 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 		return deliveryTarget{
 			scope: destinationScope{project: project, destination: job.destination},
 			url:   config.URL, secret: []byte(config.Secret), signingProtocol: config.SigningProtocol, payloadContract: config.Contract,
-			authMode: config.AuthMode, credential: config.Credential, autoReplayPolicy: policy,
+			authMode: config.AuthMode, credential: config.Credential, autoReplayPolicy: policy, extendedRecovery: config.ExtendedRecovery,
 		}, nil
 	}
 	return func(job deliveryJob) (deliveryTarget, error) {

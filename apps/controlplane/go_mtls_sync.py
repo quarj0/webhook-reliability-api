@@ -47,7 +47,7 @@ class MTLSConfiguration:
 
 
 def staging_mtls_enabled():
-    return os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS") == "1"
+    return bool(os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN"))
 
 
 def mtls_snapshot(

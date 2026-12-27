@@ -8,10 +8,12 @@ and unsuccessful/unconfirmed items individually. It never claims delivery from
 an acceptance receipt. Automatic replay remains a separate, no-extra-charge
 recovery mechanism and is not granted by this credential.
 
-## Operator-only activation in Development
+## Service authentication in Development
 
+By default, Django and config-sync derive a separate replay key from the shared
+32-byte ingress encryption root using a replay-specific HMAC domain.
 Only the isolated Coolify development resources (Django API and Go config-sync)
-receive the optional `HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN`. Provision a separate
+receive the optional `HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN`. For an override, provision a separate
 `whrr_` followed by 64 lowercase hex digits, using the deployment secret manager
 to put the same high-entropy value on those two resources. Do not store it in
 source, command history, chat, client JavaScript, the public API or worker
@@ -33,7 +35,7 @@ Flex and Team additionally include bulk. Never select particular workspace or
 project IDs as a commercial allowlist: each exact scoped credential is derived
 automatically by the recurring fleet sync.
 
-If the variable is absent/malformed, schema not initialized, credentials
+If the override is malformed, key material unavailable, schema not initialized, credentials
 mismatch or the project is not currently commissioned with an unsealed,
 unexpired finite grant, dashboard replay stays unavailable. Older
 uncommissioned deployments continue using their existing behavior.
@@ -55,9 +57,8 @@ uncommissioned deployments continue using their existing behavior.
    events consumed allowance, including retry of the exact partial request.
 4. Deny foreign workspace/project, Viewer role, revoked session/grant, stale
    handoff, and non-terminal events; verify no new event or meter change.
-5. Remove the optional replay secret from both development services and redeploy
-   to revoke the projection; the dashboard fails closed and previously accepted
-   events continue through normal delivery. No existing event/history is deleted.
+5. Verify that a handoff change invalidates previously issued credentials.
+   Removing an override restores automatic derivation on the next deployment.
 
 Local and hosted PostgreSQL tests use a disposable database and show grant
 scope, per-item receipts, key revocation between authorization and mutation,

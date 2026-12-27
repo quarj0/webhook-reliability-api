@@ -27,6 +27,7 @@ def delivery_config_key(value: str) -> bytes:
 
 def seal_destinations(
     project_id: UUID, destinations, key: bytes, *, contracts=None, auto_replay=None,
+    extended_recovery=False,
 ) -> tuple[tuple[tuple[UUID, bytes], ...], dict[UUID, bytes]]:
     cipher = AESGCM(key)
     sealed = []
@@ -102,6 +103,8 @@ def seal_destinations(
             policy = hmac.digest(key, message.encode(), "sha256")
             replay_policies[destination_id] = policy
             config["auto_replay_policy"] = policy.hex()
+        if extended_recovery:
+            config["extended_recovery"] = True
         payload = json.dumps(config).encode()
         sealed.append((destination_id, nonce + cipher.encrypt(nonce, payload, aad)))
     return tuple(sealed), replay_policies
