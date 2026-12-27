@@ -1,0 +1,101 @@
+name: Dormant common Custom and EventPlan restricted outbound and inbound PostgreSQL and Go
+on:
+  push:
+    branches: ['review/dev-common-custom-inbound-20261227']
+    paths:
+      - .github/workflows/common-custom-outbound.yml
+      - dataplane/custom_inbound_meter.sql
+      - dataplane/event_plan_inbound_acceptance.sql
+      - dataplane/event_plan_inbound_acceptance_test.go
+      - dataplane/custom_period_meter.sql
+      - dataplane/event_plan_outbound_acceptance.sql
+      - dataplane/event_plan_outbound_acceptance_test.go
+      - dataplane/versioned_outbound_acceptance_witness.sql
+      - tests/test_custom_period_meter.py
+  pull_request:
+    branches: ['review/dev-event-plan-restricted-inbound-20261227']
+    paths:
+      - .github/workflows/common-custom-outbound.yml
+      - dataplane/custom_inbound_meter.sql
+      - dataplane/event_plan_inbound_acceptance.sql
+      - dataplane/event_plan_inbound_acceptance_test.go
+      - dataplane/custom_period_meter.sql
+      - dataplane/event_plan_outbound_acceptance.sql
+      - dataplane/event_plan_outbound_acceptance_test.go
+      - dataplane/versioned_outbound_acceptance_witness.sql
+      - tests/test_custom_period_meter.py
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  foundation:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: synthetic-custom-foundation
+          POSTGRES_DB: hookstride_source_test
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_source_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:synthetic-custom-foundation@127.0.0.1:55432/hookstride_source_test?sslmode=disable
+    steps:
+      - name: Require disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Verify isolated database and model graph
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor=="postgresql"; assert connection.pg_version==180007; assert connection.settings_dict["HOST"]=="127.0.0.1"; assert connection.settings_dict["NAME"]=="hookstride_source_test"'
+          uv run python manage.py makemigrations --check --dry-run
+          uv run ruff check tests/test_custom_period_meter.py
+      - name: Build actual Go schema before dormant fixture installation
+        working-directory: dataplane
+        run: |
+          go build -o "$RUNNER_TEMP/custom-go-fixture" .
+          go test -c -o "$RUNNER_TEMP/versioned-outbound-test" .
+      - name: Prove actual scoped Custom debit and refusal
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_CUSTOM_TEST_GO_BINARY="$RUNNER_TEMP/custom-go-fixture"
+          export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/versioned-outbound-test"
+          export HOOKSTRIDE_VERSIONED_INBOUND_TEST_BINARY="$RUNNER_TEMP/versioned-outbound-test"
+          uv run pytest -q -rs tests/test_custom_period_meter.py::CustomDebitRuntimeTests::test_actual_custom_meter_scope_atomicity_and_funded_retention --junitxml="$RUNNER_TEMP/custom-source.xml"
+          python3 - "$RUNNER_TEMP/custom-source.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases=ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          required={"test_actual_custom_meter_scope_atomicity_and_funded_retention"}
+          assert required <= {case.attrib["name"] for case in cases if not list(case)}
+          assert not any(case.find("skipped") is not None for case in cases)
+          PY
+
+
