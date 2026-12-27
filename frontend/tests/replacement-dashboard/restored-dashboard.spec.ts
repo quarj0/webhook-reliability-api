@@ -28,6 +28,8 @@ test("both restored preview routes keep the current sign-in guard", async ({requ
 test("restored entry initializes team state before rendering every non-live workspace branch", async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/api/dashboard/account?page=1', route => route.fulfill({json:accountFixture()}));
+  await mockEmptyProductionInventory(page);
   for (const path of [
     '/dashboard',
     '/dashboard-test',
@@ -352,6 +354,7 @@ test('project deletion in Production cannot erase Testing projects, and both per
 
 test('project configuration stays isolated across projects and environments after reload', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
+  await mockEmptyProductionInventory(page);
   await page.goto('/dashboard');
   await navigate(page,'Routing & Transforms');
   const topic=page.getByLabel('Mapped Topic:');
@@ -616,6 +619,20 @@ for (const [name, viewport, mobile] of [
     const project = {id:projectId,account_id:workspaceId,account_name:workspace.account_name,
       name:'Production acceptance',slug:'production-acceptance',environment:'production',role:'owner',is_active:true};
     const allowance = {effective_plan:'team',event_quota:250000,events_used:0,events_remaining:250000};
+    const reads = new Map<string,unknown>([
+      ['/api/support/human?page=1',{tickets:[],next_page:null}],
+      ['/api/support/announcements',{announcements:[]}],
+      ['/api/control/security/management-tokens?page=1',{tokens:[],has_more:false}],
+      ['/api/control/workspaces/'+workspaceId+'/saml',{enabled:false}],
+      ...['alerts/activity','alerts/channels','alerts','recovery-alerts','alerts/activity/recent','alerts/issues/mutes']
+        .map(path => ['/api/projects/'+projectId+'/'+path, []] as [string,unknown]),
+    ]);
+    for (const [path,json] of reads) {
+      await page.route(url => url.pathname + url.search === path, route => {
+        expect(route.request().method()).toBe('GET');
+        return route.fulfill({json});
+      });
+    }
     let provisioned = false;
     let provisionRequests = 0;
     const scopedReads = new Set<string>();
@@ -644,6 +661,7 @@ for (const [name, viewport, mobile] of [
         case 'logs':return route.fulfill({json:{results:[],count:0,hasNext:false,hasPrevious:false}});
         case 'destinations':return route.fulfill({json:{results:[],count:0,hasNext:false,hasPrevious:false,capabilities:{}}});
         case 'sources':case 'routing':return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
+        case 'reference-routing':return route.fulfill({json:{sources:[],bindings:[],keys:[],destinations:[],capabilities:{}}});
         case 'replay-capabilities':return route.fulfill({json:{project:projectId,capabilities:{manual_available:true,available:false,max_batch:25}}});
         case 'recovery-settings':return route.fulfill({status:503,json:{detail:'No recovery policy fixture'}});
         case 'throughput':{
@@ -699,7 +717,7 @@ for (const [name, viewport, mobile] of [
     expect(provisionRequests).toBe(1);
     for(const [nav,heading] of screens){
       await navigate(page,nav,mobile);
-      await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
+      await expect(page.getByRole('heading',{name:heading,level:1,exact:true})).toBeVisible();
       await assertCardSpacing(page);
       await assertThemeAndViewport(page, colorScheme);
     }
@@ -728,6 +746,7 @@ test('invalid credit quantities do not create billing records and valid local pu
   await page.setViewportSize({width:1366,height:768});
   const requests:string[]=[];
   await page.route('**/api/**',route=>{requests.push(route.request().url());return route.abort();});
+  await mockEmptyProductionInventory(page);
   await page.goto('/dashboard');
   await navigate(page,'Billing & Quota');
   await page.getByRole('button',{name:'Production',exact:true}).click();
@@ -762,6 +781,7 @@ test('preview billing stays in memory, isolates modes and clears legacy receipts
     }
     localStorage.setItem('preview-nonbilling-sentinel', 'keep');
   });
+  await mockEmptyProductionInventory(page);
   await page.goto('/dashboard');
   await navigate(page, 'Billing & Quota');
   await expect(page.getByText('LEGACY_PRIVATE_RECEIPT_FIXTURE')).toHaveCount(0);

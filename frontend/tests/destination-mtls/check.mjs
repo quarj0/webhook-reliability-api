@@ -12,6 +12,7 @@ const destination="55555555-5555-5555-5555-555555555555";
 const other="66666666-6666-6666-6666-666666666666";
 const token="whrctl_fixture_not_a_real_token";
 const root=`/control/v2/projects/${project}/destinations/${destination}/`;
+const publicLeaf="-----BEGIN CERTIFICATE-----\nSYNTHETIC_PUBLIC_FIXTURE\n-----END CERTIFICATE-----";
 const inboundRoot=`/control/v2/projects/${project}/mtls/inbound/`;
 const inboundId="77777777-7777-7777-7777-777777777777";
 const inboundToken="whmtls_"+"a".repeat(64);
@@ -30,7 +31,7 @@ const fixture=createServer(async(req,res)=>{
   if(path===root&&method==="GET")return send(200,{id:destinationId,transport});
   if(path===inboundRoot&&method==="GET")return send(200,{project_id:inboundWrong?other:project,environment:"production",entitled:true,runtime_available:false,credentials:inboundIssued?[{...inboundCredential,revoked_at:inboundRevoked?"2026-12-21T00:00:00Z":null,token:"MUST_NOT_RELAY"}]:[]});
   if(path===inboundRoot&&method==="POST"){
-    assert.deepEqual(body,{name:"QA client",certificate_pem:"SYNTHETIC_PUBLIC_FIXTURE",expires_days:90});
+    assert.deepEqual(body,{name:"QA client",certificate_pem:publicLeaf,expires_days:90});
     inboundIssued=true;
     return send(201,{credential:inboundCredential,token:inboundBadToken?"whmtls_"+"b".repeat(64):inboundToken,runtime_available:false});
   }
@@ -78,7 +79,7 @@ try{
   assert.equal(calls.filter(c=>c.path.endsWith("/mtls/")&&c.method==="PUT").length,1);
   assert.equal(calls.filter(c=>c.path.endsWith("/mtls/")&&c.method==="DELETE").length,1);
   const inbound=origin+`/api/projects/${project}/mtls/inbound`;
-  const credentialRequest={name:"QA client",certificate_pem:"SYNTHETIC_PUBLIC_FIXTURE",expires_days:90};
+  const credentialRequest={name:"QA client",certificate_pem:publicLeaf,expires_days:90};
   const issue=(payload=credentialRequest,source=origin)=>fetch(inbound,{method:"POST",headers:{...headers,Origin:source},body:JSON.stringify(payload)});
   const revokeInbound=()=>fetch(inbound+"/credentials/"+inboundId,{method:"DELETE",headers});
   assert.equal((await fetch(inbound)).status,401);
@@ -86,6 +87,7 @@ try{
   role="viewer";assert.equal((await issue()).status,403);role="owner";
   projectVisible=false;assert.equal((await issue()).status,404);projectVisible=true;
   assert.equal((await issue({...credentialRequest,private_key_pem:"MUST_NOT_SEND"})).status,400);
+  assert.equal((await issue({...credentialRequest,certificate_pem:publicLeaf+"\n-----BEGIN PRIVATE KEY-----"})).status,400);
   assert.equal((await issue({...credentialRequest,expires_days:366})).status,400);
   inboundWrong=true;assert.equal((await fetch(inbound,{headers})).status,503);inboundWrong=false;
   const preparedInbound=await issue();assert.equal(preparedInbound.status,201);assert.equal((await preparedInbound.json()).token,inboundToken);
