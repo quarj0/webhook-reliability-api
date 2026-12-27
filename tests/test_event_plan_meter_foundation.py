@@ -3300,16 +3300,20 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         inbound_event_type,receipt_scope,receipt_key,fingerprint,items,
                         stored_bytes,accepted_at,expires_at)
                        VALUES(%s,%s,%s,%s,%s,'inbound',%s,%s,%s,0,'fixture.zero',
-                              'inbound-notice','zero-notice',%s,1,1024,%s,%s)""",
-                    (hold,workspace,tenant,self.target,"b"*64,receipt,source,len(raw),
+                              %s,'zero-notice',%s,1,1024,%s,%s)""",
+                    (hold,workspace,tenant,self.target,"b"*64,receipt,source,len(raw),f"inbound:{source}",
                      fingerprint,accepted,deadline),
                 )
                 cursor.execute(
                     """INSERT INTO hookstride_data.inbound_receipts
-                       (project_id,source_id,external_id,id,fingerprint,routed,accepted_at,
-                        versioned_hold_id,credit_hold_status,credit_hold_expires_at)
-                       VALUES(%s,%s,'zero-notice',%s,%s,0,%s,%s,'held_for_credits',%s)""",
-                    (tenant,source,receipt,fingerprint,accepted,hold,deadline),
+                       (project_id,source_id,external_id,id,fingerprint,routed,accepted_at)
+                       VALUES(%s,%s,'zero-notice',%s,%s,0,%s)""",
+                    (tenant,source,receipt,fingerprint,accepted),
+                )
+                cursor.execute(
+                    """UPDATE hookstride_data.inbound_receipts
+                       SET versioned_hold_id=%s,credit_hold_status='held_for_credits',
+                           credit_hold_expires_at=%s WHERE id=%s""",(hold,deadline,receipt),
                 )
                 cursor.execute(
                     "UPDATE hookstride_data.credit_hold_runtime "
@@ -3353,17 +3357,21 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                                 inbound_event_type,receipt_scope,receipt_key,fingerprint,items,
                                 stored_bytes,accepted_at,expires_at)
                                VALUES(%s,%s,%s,%s,%s,'inbound',%s,%s,%s,0,'fixture.zero',
-                                      'inbound-notice',%s,%s,1,1024,%s,%s)""",
+                                      %s,%s,%s,1,1024,%s,%s)""",
                             (next_hold,workspace,tenant,self.target,"b"*64,next_receipt,source,
-                             len(raw),external,fingerprint,accepted,deadline),
+                             len(raw),f"inbound:{source}",external,fingerprint,accepted,deadline),
                         )
                         cursor.execute(
                             """INSERT INTO hookstride_data.inbound_receipts
-                               (project_id,source_id,external_id,id,fingerprint,routed,accepted_at,
-                                versioned_hold_id,credit_hold_status,credit_hold_expires_at)
-                               VALUES(%s,%s,%s,%s,%s,0,%s,%s,'held_for_credits',%s)""",
-                            (tenant,source,external,next_receipt,fingerprint,accepted,next_hold,
-                             deadline),
+                               (project_id,source_id,external_id,id,fingerprint,routed,accepted_at)
+                               VALUES(%s,%s,%s,%s,%s,0,%s)""",
+                            (tenant,source,external,next_receipt,fingerprint,accepted),
+                        )
+                        cursor.execute(
+                            """UPDATE hookstride_data.inbound_receipts
+                               SET versioned_hold_id=%s,credit_hold_status='held_for_credits',
+                                   credit_hold_expires_at=%s WHERE id=%s""",
+                            (next_hold,deadline,next_receipt),
                         )
                         cursor.execute(
                             "UPDATE hookstride_data.credit_hold_runtime "
@@ -3401,6 +3409,22 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 finally:
                     release.set()
                 future.result(timeout=30)
+            first_notice=VersionedCreditHoldExpiryNotice.objects.get(workspace_id=workspace)
+            with (
+                self.assertRaisesMessage(DatabaseError,"fresh source outbox absent"),
+                transaction.atomic(),connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    """UPDATE hookstride_data.versioned_hold_expiry_notice
+                       SET notified_at=clock_timestamp(),batch_digest=%s,disposition='outbox'
+                       WHERE notified_at IS NULL AND target_id=%s AND workspace_id=%s""",
+                    (first_notice.batch_digest,self.target,workspace),
+                )
+            with (
+                self.assertRaisesMessage(DatabaseError,"versioned notice outbox retained"),
+                transaction.atomic(),
+            ):
+                first_notice.delete()
             self.assertEqual(dispatch_versioned_hold_notices(),2)
             self.assertEqual(dispatch_versioned_hold_notices(),0)
             payload=send.call_args.kwargs["json"]

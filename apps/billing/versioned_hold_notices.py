@@ -238,10 +238,16 @@ def dispatch_versioned_hold_notices():
     else:
         VersionedHoldNoticeHealth.objects.filter(pk=1).delete()
     # Retain unsent outboxes; clean only completed/abandoned operational history.
-    old=list(VersionedCreditHoldExpiryNotice.objects.filter(
-        bucket__lt=now-timedelta(days=90),
-    ).exclude(sent_at__isnull=True,abandoned_at__isnull=True)
-      .order_by("bucket").values_list("pk",flat=True)[:100])
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT n.id FROM public.billing_versionedcreditholdexpirynotice n
+               WHERE greatest(n.sent_at,n.abandoned_at)<clock_timestamp()-interval '90 days'
+                 AND NOT EXISTS(SELECT FROM hookstride_data.versioned_hold_expiry_notice r
+                   WHERE r.target_id=n.target_id AND r.workspace_id=n.workspace_id
+                     AND r.batch_digest=n.batch_digest AND r.disposition='outbox')
+               ORDER BY n.bucket,n.id LIMIT 100""",
+        )
+        old=[row[0] for row in cursor.fetchall()]
     VersionedCreditHoldExpiryNotice.objects.filter(pk__in=old).delete()
     with connection.cursor() as cursor:
         cursor.execute(

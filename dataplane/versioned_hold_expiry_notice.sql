@@ -95,6 +95,10 @@ CREATE TRIGGER record_versioned_hold_expiry_notice AFTER UPDATE OF state
 -- A closed bucket is only an advisory delay, not a claim that no late
 -- transaction can commit. Each bounded immutable batch has an exact digest of
 -- sorted receipt IDs and typed counters; later commits get a new batch.
+-- Physical source insertion stamp, not a caller-supplied batch authority.
+ALTER TABLE public.billing_versionedcreditholdexpirynotice
+ ADD COLUMN versioned_notice_creation_xid xid8 NOT NULL DEFAULT pg_current_xact_id();
+
 CREATE FUNCTION hookstride_data.verify_versioned_notice_batch()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $notice$
 DECLARE proof record;
@@ -126,6 +130,19 @@ CREATE CONSTRAINT TRIGGER verify_versioned_notice_batch AFTER INSERT
 CREATE FUNCTION hookstride_data.guard_versioned_notice_outbox()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $notice$
 BEGIN
+ IF TG_OP='INSERT' THEN
+   IF NEW.versioned_notice_creation_xid IS DISTINCT FROM pg_current_xact_id()
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned notice creation differs'; END IF;
+   RETURN NEW;
+ ELSIF TG_OP='DELETE' THEN
+   IF (OLD.sent_at IS NULL AND OLD.abandoned_at IS NULL)
+      OR greatest(OLD.sent_at,OLD.abandoned_at)>clock_timestamp()-interval '90 days'
+      OR EXISTS(SELECT FROM hookstride_data.versioned_hold_expiry_notice r
+         WHERE r.target_id=OLD.target_id AND r.workspace_id=OLD.workspace_id
+           AND r.batch_digest=OLD.batch_digest AND r.disposition='outbox')
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned notice outbox retained'; END IF;
+   RETURN OLD;
+ END IF;
  IF (to_jsonb(NEW)-ARRAY['recipient_digest','attempts','next_attempt_at','claim_token','sent_at','abandoned_at'])
       IS DISTINCT FROM (to_jsonb(OLD)-ARRAY['recipient_digest','attempts','next_attempt_at','claim_token','sent_at','abandoned_at'])
     OR (OLD.recipient_digest<>'' AND NEW.recipient_digest<>OLD.recipient_digest)
@@ -134,7 +151,7 @@ BEGIN
 END;
 $notice$;
 REVOKE ALL ON FUNCTION hookstride_data.guard_versioned_notice_outbox() FROM PUBLIC;
-CREATE TRIGGER guard_versioned_notice_outbox BEFORE UPDATE
+CREATE TRIGGER guard_versioned_notice_outbox BEFORE INSERT OR UPDATE OR DELETE
  ON public.billing_versionedcreditholdexpirynotice FOR EACH ROW
  EXECUTE FUNCTION hookstride_data.guard_versioned_notice_outbox();
 
@@ -145,8 +162,9 @@ BEGIN
  IF NEW.disposition='outbox' THEN
    IF NOT EXISTS(SELECT FROM public.billing_versionedcreditholdexpirynotice n
       WHERE n.target_id=NEW.target_id AND n.workspace_id=NEW.workspace_id
-      AND n.bucket=NEW.bucket AND n.batch_digest=NEW.batch_digest)
-   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned notice source outbox absent'; END IF;
+      AND n.bucket=NEW.bucket AND n.batch_digest=NEW.batch_digest
+      AND n.versioned_notice_creation_xid=pg_current_xact_id())
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned notice fresh source outbox absent'; END IF;
  ELSIF EXISTS(SELECT FROM public.webhooks_account a
              WHERE a.id=NEW.workspace_id AND a.is_active) THEN
    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='active workspace notice cannot be abandoned';
