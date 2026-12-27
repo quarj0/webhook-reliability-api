@@ -260,13 +260,14 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     (project,destination),
                 )
             for name,scope,revoked in (
-                ("write","events:write",False),("read","events:read",False),
-                ("revoked","events:write",True),
+                ("write",["events:write"],False),("read",["events:read"],False),
+                ("revoked",["events:write"],True),("replay",["events:replay"],False),
+                ("replay_read",["events:read","events:replay"],False),
             ):
                 key=hashlib.sha256(f"whrk_synthetic_event_plan_{name}".encode()).digest()
                 cursor.execute(
                     """INSERT INTO hookstride_data.api_keys(digest,project_id,scopes,revoked_at)
-                       VALUES(%s,%s,ARRAY[%s]::text[],CASE WHEN %s THEN clock_timestamp() END)""",
+                       VALUES(%s,%s,%s::text[],CASE WHEN %s THEN clock_timestamp() END)""",
                     (key,self.project.pk,scope,revoked),
                 )
             cursor.execute(
@@ -280,7 +281,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 )
                 cursor.execute(
                     "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_outbound"
-                    "(bytea,text,text,text,jsonb) TO event_plan_outbound_fixture",
+                    "(bytea,text,text,text,jsonb,uuid) TO event_plan_outbound_fixture",
                 )
                 cursor.execute(
                     """INSERT INTO hookstride_data.event_plan_outbound_runtime
@@ -301,6 +302,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 user="event_plan_outbound_fixture",password="synthetic-event-plan-outbound",
                 sslmode="disable",
             )
+            replay_source=""
+
             def invoke(test_mode):
                 result=subprocess.run(
                     [runner,"-test.run","^TestVersionedOutboundRestrictedHTTPS$","-test.v"],
@@ -312,6 +315,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         "HOOKSTRIDE_VERSIONED_OUTBOUND_SECOND":str(second),
                         "HOOKSTRIDE_VERSIONED_OUTBOUND_FOREIGN":str(foreign),
                         "HOOKSTRIDE_VERSIONED_OUTBOUND_MODE":test_mode,
+                        "HOOKSTRIDE_VERSIONED_REPLAY_SOURCE":str(replay_source),
                     },
                 )
                 self.assertEqual(result.returncode,0,result.stdout[-4000:])
@@ -365,10 +369,11 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     ),
                     (
                         "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_outbound"
-                        "(bytea,text,text,text,jsonb) TO event_plan_outbound_fixture "
+                        "(bytea,text,text,text,jsonb,uuid) TO event_plan_outbound_fixture "
                         "WITH GRANT OPTION",
                         "REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION "
-                        "hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb) "
+                        "hookstride_data.event_plan_accept_outbound"
+                        "(bytea,text,text,text,jsonb,uuid) "
                         "FROM event_plan_outbound_fixture",
                     ),
                     (
@@ -422,6 +427,19 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 finally:
                     with connection.cursor() as cursor:
                         cursor.execute("ALTER ROLE event_plan_outbound_fixture NOINHERIT")
+            if mode=="replay":
+                invoke("replay-seed")
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE hookstride_data.events SET status='delivered' "
+                        "WHERE project_id=%s AND idempotency_key='replay-source' RETURNING id",
+                        (self.project.pk,),
+                    )
+                    replay_source=cursor.fetchone()[0]
+                    cursor.execute(
+                        "DELETE FROM hookstride_data.delivery_outbox WHERE event_id=%s",
+                        (replay_source,),
+                    )
             invoke(mode)
         finally:
             with connection.cursor() as cursor:
@@ -483,6 +501,43 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 (purchase.pk,),
             )
             self.assertEqual(cursor.fetchone()[0],25000)
+
+    def test_restricted_actual_https_manual_replay_scope_and_exact_debit(self):
+        purchase=self.make_purchase()
+        with patch("apps.billing.event_plan_runtime.activation_runtime_ready",return_value=True):
+            activate_paid_event_plan(
+                workspace_id=self.project.account_id,purchase_id=purchase.pk,target_id=self.target,
+            )
+        self._run_restricted_outbound("replay")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT kind,count(*),sum(units)
+                   FROM hookstride_data.event_plan_meter_receipts GROUP BY kind ORDER BY kind"""
+            )
+            self.assertEqual(cursor.fetchall(),[("manual_replay",3,3),("outbound",1,2)])
+            cursor.execute(
+                """SELECT bool_and(m.payload_bytes=octet_length(original.payload::text))
+                   FROM hookstride_data.event_plan_meter_receipts m
+                   JOIN hookstride_data.events replayed ON replayed.id=m.receipt_id
+                   JOIN hookstride_data.events original ON original.id=replayed.replayed_from
+                   WHERE m.kind='manual_replay'"""
+            )
+            self.assertTrue(cursor.fetchone()[0])
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.events WHERE replayed_from IS NOT NULL"
+            )
+            self.assertEqual(cursor.fetchone()[0],3)
+            cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox")
+            self.assertEqual(cursor.fetchone()[0],3)
+            cursor.execute("SELECT count(*) FROM hookstride_data.monthly_usage")
+            self.assertEqual(cursor.fetchone()[0],0)
+            cursor.execute("SELECT count(*) FROM hookstride_data.acceptance_receipts")
+            self.assertEqual(cursor.fetchone()[0],4)
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.acceptance_receipts "
+                "WHERE scope='versioned-replay'"
+            )
+            self.assertEqual(cursor.fetchone()[0],1)
 
     def test_restricted_outbound_actual_https_grandfathered_event_credit(self):
         subscription,old=self.legacy_balance()
