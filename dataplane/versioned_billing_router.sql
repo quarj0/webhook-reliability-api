@@ -390,7 +390,13 @@ BEGIN
    AND p.active AND p.environment='production' AND p.config_expires_at>clock_timestamp()
    AND source_key.is_active AND source_key.revoked_at IS NULL
    AND (source_key.expires_at IS NULL OR source_key.expires_at>clock_timestamp())
-   AND k.revoked_at IS NULL AND k.expires_at IS NOT DISTINCT FROM source_key.expires_at
+   AND k.revoked_at IS NULL
+   AND ((source_key.scopes IS NULL AND k.expires_at IS NOT DISTINCT FROM source_key.expires_at)
+     OR (source_key.scopes IS NOT NULL AND source_key.expires_at IS NOT NULL
+         AND isfinite(source_key.expires_at) AND k.expires_at IS NOT NULL
+         AND isfinite(k.expires_at) AND k.expires_at>clock_timestamp()
+         AND k.expires_at<=source_key.expires_at
+         AND k.expires_at<=clock_timestamp()+interval '2 minutes'))
    AND to_jsonb(k.scopes) IS NOT DISTINCT FROM source_key.scopes
    AND CASE WHEN source_key.key_hash ~ '^[0-9a-f]{64}$' THEN
        CASE WHEN source_key.scopes IS NULL THEN decode(source_key.key_hash,'hex')
@@ -402,8 +408,15 @@ BEGIN
  -- Check the actual clock again after acquiring all source and target locks.
  IF NOT EXISTS(SELECT FROM public.webhooks_apikey k
     JOIN hookstride_data.projects p ON p.id=k.project_id
-    WHERE k.id=matched AND k.is_active AND k.revoked_at IS NULL
+    JOIN hookstride_data.api_keys g ON g.project_id=p.id AND g.digest=key_digest
+    WHERE k.id=matched AND k.is_active AND k.revoked_at IS NULL AND g.revoked_at IS NULL
       AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp())
+      AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp())
+      AND ((k.scopes IS NULL AND g.expires_at IS NOT DISTINCT FROM k.expires_at)
+        OR (k.scopes IS NOT NULL AND k.expires_at IS NOT NULL
+            AND isfinite(k.expires_at) AND g.expires_at IS NOT NULL
+            AND isfinite(g.expires_at) AND g.expires_at<=k.expires_at
+            AND g.expires_at<=clock_timestamp()+interval '2 minutes'))
       AND p.config_expires_at>clock_timestamp())
  THEN RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid API credential'; END IF;
 EXCEPTION WHEN no_data_found OR too_many_rows THEN

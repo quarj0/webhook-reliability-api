@@ -3265,7 +3265,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             cursor.execute(
                 """INSERT INTO hookstride_data.api_keys(digest,project_id,scopes,expires_at)
                    VALUES(%s,%s,ARRAY['events:write'],%s)""",
-                (scoped_digest,self.project.pk,scoped_key.expires_at),
+                (scoped_digest,self.project.pk,timezone.now()+timedelta(seconds=90)),
             )
             cursor.execute(
                 "CREATE ROLE event_plan_router_fixture LOGIN NOINHERIT "
@@ -3424,9 +3424,42 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
             self.assertEqual(actual.returncode,0,actual.stdout[-4000:]+actual.stderr[-1000:])
             self.assertIn("--- PASS: TestMixedBillingRouterRestrictedHTTPS",actual.stdout)
+            # A normal short target lease deliberately differs from the
+            # original one-hour scoped key expiry.
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE hookstride_data.api_keys SET expires_at=clock_timestamp()+"
+                    "interval '90 seconds' WHERE digest=%s",(scoped_digest,),
+                )
             self.assertEqual(router.execute(
                 "SELECT hookstride_data.versioned_billing_route_key(%s)",(scoped_digest,),
             ).fetchone(),("versioned",))
+            for offset in (-1,180):
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.api_keys
+                           SET expires_at=clock_timestamp()+make_interval(secs=>%s)
+                           WHERE digest=%s""",(offset,scoped_digest),
+                    )
+                with self.assertRaises(Error) as invalid_lease:
+                    router.execute(
+                        "SELECT hookstride_data.versioned_billing_route_key(%s)",(scoped_digest,),
+                    )
+                self.assertEqual(invalid_lease.exception.sqlstate,"HS401")
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE hookstride_data.api_keys SET expires_at=clock_timestamp()+"
+                    "interval '90 seconds' WHERE digest=%s",(scoped_digest,),
+                )
+            APIKey.objects.filter(pk=scoped_key.pk).update(
+                expires_at=timezone.now()-timedelta(seconds=1),
+            )
+            with self.assertRaises(Error) as expired_source:
+                router.execute(
+                    "SELECT hookstride_data.versioned_billing_route_key(%s)",(scoped_digest,),
+                )
+            self.assertEqual(expired_source.exception.sqlstate,"HS401")
+            APIKey.objects.filter(pk=scoped_key.pk).update(expires_at=scoped_key.expires_at)
             # Revoking only the authoritative source row must immediately fence
             # the still-fresh target projection; no unscoped downgrade.
             scoped_key.revoke()
