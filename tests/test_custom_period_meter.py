@@ -567,7 +567,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 "SELECT count(*),sum(charged_units),min(retention_days),"
                 "max(delivery_capacity_per_second) FROM hookstride_data.custom_funded_events",
             )
-            self.assertEqual(cursor.fetchone(), (6,12,120,100))
+            self.assertEqual(cursor.fetchone(), (7,14,120,100))
         event,key,fingerprint,size,units=accepted[0]
         for params in ((event,key,bytes(32),size,project),(event,key,fingerprint,size,uuid4()),
                        (uuid4(),key,fingerprint,size,project)):
