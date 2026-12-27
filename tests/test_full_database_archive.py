@@ -108,21 +108,39 @@ def test_real_full_archive_snapshot_restore_and_restricted_reader(tmp_path, monk
     admin = os.environ["HOOKSTRIDE_FULL_ARCHIVE_FIXTURE_ADMIN"]
     params = conninfo_to_dict(admin)
     assert params["host"] == "127.0.0.1" and params["dbname"] == SOURCE
-    assert params["port"] == "55432" and params["sslmode"] == "require"
-    admin_target = dsn_from(admin, dbname=TARGET)
+    assert params["port"] == "55432" and params["sslmode"] == "verify-full"
+    target_admin = os.environ["HOOKSTRIDE_FULL_ARCHIVE_FIXTURE_TARGET_ADMIN"]
+    target_params = conninfo_to_dict(target_admin)
+    assert target_params["host"] == "127.0.0.1" and target_params["port"] == "55433"
+    assert target_params["sslmode"] == "verify-full"
+    assert target_params["sslrootcert"] != params["sslrootcert"]
+    admin_target = dsn_from(target_admin, dbname=TARGET)
     reader = dsn_from(admin, user=BACKUP, password=PASSWORD)
-    target = dsn_from(admin, dbname=TARGET, user=OWNER, password=PASSWORD)
+    target = dsn_from(target_admin, dbname=TARGET, user=OWNER, password=PASSWORD)
+    with psycopg.connect(target_admin, autocommit=True) as connection:
+        target_id = connection.execute(
+            "SELECT system_identifier::text FROM pg_control_system()",
+        ).fetchone()[0]
+        connection.execute("CREATE ROLE hookstride_full_restore LOGIN NOINHERIT "
+                           "PASSWORD 'synthetic-fixture-only'")
+        connection.execute("CREATE DATABASE hookstride_full_restore_fixture "
+                           "OWNER hookstride_full_restore CONNECTION LIMIT 1")
+        connection.execute("REVOKE CONNECT ON DATABASE hookstride_full_restore_fixture FROM PUBLIC")
+    with psycopg.connect(admin_target, autocommit=True) as connection:
+        connection.execute("GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() "
+                           "TO hookstride_full_restore")
     with psycopg.connect(admin, autocommit=True) as connection:
         assert connection.info.server_version == 180007 and connection.pgconn.ssl_in_use
         assert connection.execute("SELECT current_database()").fetchone()[0] == SOURCE
         # Disposable-only fixture: does not provision real infrastructure.
         connection.execute("CREATE ROLE hookstride_backup LOGIN NOINHERIT "
                            "PASSWORD 'synthetic-fixture-only'")
-        connection.execute("CREATE ROLE hookstride_full_restore LOGIN NOINHERIT "
-                           "PASSWORD 'synthetic-fixture-only'")
-        connection.execute("CREATE DATABASE hookstride_full_restore_fixture "
-                           "OWNER hookstride_full_restore")
-        connection.execute("REVOKE CONNECT ON DATABASE hookstride_full_restore_fixture FROM PUBLIC")
+        connection.execute("GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() "
+                           "TO hookstride_backup")
+        source_id = connection.execute(
+            "SELECT system_identifier::text FROM pg_control_system()",
+        ).fetchone()[0]
+        assert source_id != target_id
         connection.execute("GRANT USAGE ON SCHEMA public TO hookstride_backup")
         connection.execute("GRANT SELECT ON ALL TABLES IN SCHEMA public TO hookstride_backup")
         connection.execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO hookstride_backup")
@@ -163,12 +181,18 @@ def test_real_full_archive_snapshot_restore_and_restricted_reader(tmp_path, monk
         connection.execute("GRANT SELECT ON public.full_backup_fixture TO hookstride_backup")
         connection.execute("GRANT SELECT ON public.full_backup_fixture_id_seq TO hookstride_backup")
     with psycopg.connect(target, autocommit=True) as connection:
+        connection.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
         connection.execute("ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC")
     identity, recipient = keypair(tmp_path, "fixture-age.key")
     wrong_identity, _ = keypair(tmp_path, "wrong-age.key")
     monkeypatch.setenv("HOOKSTRIDE_SOURCE_DATABASE_URL", reader)
     monkeypatch.setenv("HOOKSTRIDE_TARGET_DATABASE_URL", target)
     monkeypatch.setenv("HOOKSTRIDE_FULL_RECOVERY_DATABASE", TARGET)
+    monkeypatch.setenv("HOOKSTRIDE_FULL_SOURCE_DATABASE", SOURCE)
+    monkeypatch.setenv("HOOKSTRIDE_FULL_SOURCE_SYSTEM_IDENTIFIER", source_id)
+    monkeypatch.setenv("HOOKSTRIDE_FULL_TARGET_SYSTEM_IDENTIFIER", target_id)
+    monkeypatch.setenv("HOOKSTRIDE_FULL_RECOVERY_MAX_DUMP_BYTES", "67108864")
+    monkeypatch.setenv("HOOKSTRIDE_FULL_RECOVERY_MAX_SQL_BYTES", "134217728")
     monkeypatch.setenv("HOOKSTRIDE_BACKUP_AGE_RECIPIENT", recipient)
     monkeypatch.setenv("HOOKSTRIDE_BACKUP_AGE_IDENTITY_FILE", str(identity))
     path = tmp_path / "fixture.full.dump.age"
@@ -209,8 +233,11 @@ def test_real_full_archive_snapshot_restore_and_restricted_reader(tmp_path, monk
         full.create(path)
     assert not path.exists()
     with psycopg.connect(admin, autocommit=True) as connection:
-        connection.execute("ALTER TABLE public.full_backup_fixture DISABLE ROW LEVEL SECURITY")
+        connection.execute("ALTER ROLE hookstride_backup BYPASSRLS")
     with psycopg.connect(reader, autocommit=True) as connection:
+        assert connection.execute(
+            "SELECT secret FROM public.full_backup_fixture",
+        ).fetchone() == (SECRET,)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute("UPDATE hookstride_data.events SET payload='null'::jsonb")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -250,16 +277,34 @@ def test_real_full_archive_snapshot_restore_and_restricted_reader(tmp_path, monk
     with psycopg.connect(target, autocommit=True) as connection:
         connection.execute("CREATE TABLE public.occupied_fixture(id int)")
         connection.execute("INSERT INTO public.occupied_fixture VALUES(1)")
-    with pytest.raises(full.checks.CheckFailed, match="occupied"):
+    with pytest.raises(full.checks.CheckFailed, match="Database/archive operation failed"):
         full.restore(path, receipt["sha256"])
     with psycopg.connect(target, autocommit=True) as connection:
         assert connection.execute("SELECT id FROM public.occupied_fixture").fetchone() == (1,)
         connection.execute("DROP TABLE public.occupied_fixture")
+    monkeypatch.setenv("HOOKSTRIDE_FULL_TARGET_SYSTEM_IDENTIFIER", source_id)
+    with pytest.raises(full.checks.CheckFailed, match="Distinct"):
+        full.restore(path, receipt["sha256"])
+    monkeypatch.setenv("HOOKSTRIDE_FULL_TARGET_SYSTEM_IDENTIFIER", target_id)
+    with psycopg.connect(target_admin, autocommit=True) as connection:
+        connection.execute("CREATE ROLE fixture_intruder NOLOGIN")
+        connection.execute("GRANT hookstride_full_restore TO fixture_intruder")
+    with pytest.raises(full.checks.CheckFailed):
+        full.restore(path, receipt["sha256"])
+    assert_empty(admin_target)
+    with psycopg.connect(target_admin, autocommit=True) as connection:
+        connection.execute("REVOKE hookstride_full_restore FROM fixture_intruder")
+        connection.execute("DROP ROLE fixture_intruder")
     result = full.restore(path, receipt["sha256"])
     assert result["restored"] and result["single_transaction"] and not result["runtime_authorized"]
     assert actual_fingerprint(admin_target) == before
     with psycopg.connect(target) as connection:
         assert connection.execute("SELECT consumed FROM hookstride_data.workspace_intake_grants "
                                   "WHERE allocation_id=%s", (ALLOCATION,)).fetchone() == (7,)
-        assert not connection.execute("SELECT has_database_privilege('hookstride_backup', "
-                                      "current_database(),'CONNECT')").fetchone()[0]
+        assert connection.execute("SELECT relrowsecurity FROM pg_class "
+                                  "WHERE oid='public.full_backup_fixture'::regclass").fetchone()[0]
+        assert connection.execute(
+            "SELECT secret FROM public.full_backup_fixture",
+        ).fetchone() == (SECRET,)
+        assert not connection.execute("SELECT EXISTS(SELECT FROM pg_roles "
+                                      "WHERE rolname='hookstride_backup')").fetchone()[0]

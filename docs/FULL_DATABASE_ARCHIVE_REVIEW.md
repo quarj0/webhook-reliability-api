@@ -26,17 +26,25 @@ authority. Existing public-only grants are insufficient. No grants are
 applied by these scripts. The source requires exact known schema scope,
 all known core tables (all tables in both schemas are dumped), and refuses
 unsupported global large objects, event triggers, extensions, foreign tables,
-partitions and publications. RLS cannot be silently bypassed or filtered:
-if the read-only role cannot observe every row, stop and review a separate
-least-privilege backup strategy. Never grant BYPASSRLS or a broad runtime role
-just to make a routine backup pass. Read connection uses the existing TLS
-boundary; keep provider credentials server-only and do not print them.
+partitions and publications. RLS must never silently filter rows. This candidate permits the existing, separately
+authorized exact backup login with BYPASSRLS only after the effective read-only
+ACL and role-assumption checks pass; without it, any RLS table causes refusal.
+Do not grant new BYPASSRLS or broad roles merely to make backup run. Use direct
+hostname-verified TLS (sslmode=verify-full and explicit sslrootcert). Supply
+independently verified HOOKSTRIDE_FULL_SOURCE_DATABASE and
+HOOKSTRIDE_FULL_SOURCE_SYSTEM_IDENTIFIER. The exact read-only login needs
+permission to inspect pg_control_system(), reviewed separately; keep credentials private.
 
 Restore is deliberately a **rehearsal in an isolated separate recovery
 instance**, not a production restore command. Create a dedicated restricted
 owner/database `hookstride_full_restore_<identifier>` in the isolated
 instance, deny all other application CONNECT, do not attach runtime workers,
-and revoke PUBLIC default function EXECUTE for that owner. Supply its exact
+configure database CONNECTION LIMIT 1, revoke PUBLIC schema access and default
+function EXECUTE for that owner, and deny untrusted role membership/assumption.
+The isolated instance administrator must not be running competing sessions.
+Supply its distinct, independently verified HOOKSTRIDE_FULL_TARGET_SYSTEM_IDENTIFIER
+and hostname-verified TLS connection with explicit trusted CA. The exact
+owner needs pg_control_system() visibility. Supply its exact
 name in `HOOKSTRIDE_FULL_RECOVERY_DATABASE`, private target URL and offline
 age identity. Use the trusted original ciphertext digest from the verified
 backup receipt:
@@ -46,21 +54,32 @@ backup receipt:
 The digest is checked while copying only ciphertext into a private temporary
 file, so a changed archive cannot masquerade as the reviewed one. Ensure
 local encrypted spool disk capacity and appropriately sized private mode-0700
-`/run/recovery` tmpfs for the authenticated plaintext archive. A valid age
+`/run/recovery` tmpfs for the authenticated plaintext archive and generated restore SQL. Set
+HOOKSTRIDE_FULL_RECOVERY_MAX_DUMP_BYTES and HOOKSTRIDE_FULL_RECOVERY_MAX_SQL_BYTES
+to bounded, capacity-tested byte limits. Each file has a hard size limit and
+free-capacity check; insufficient capacity refuses rather than writes to disk. A valid age
 recipient alone does not authenticate backup provenance. Both schemas and all
 ordinary table data are checked in the encrypted catalog, restored in a
-single transaction to an empty exclusive target without source ACLs/owners,
+single psql transaction to an empty exclusive target without source ACLs/owners.
+The guard and restore run in the same connection with a transaction advisory
+lease, exact role/system ID/ACL checks and one-connection staging database; no
+other application logins are allowed. A trusted separate superuser must enforce
+isolation (superusers can bypass connection limits). No live target is allowed.
+The restored scope is
 then table scope is verified. Source master keys/signing keyring, runtime
 role ownership/ACL/defaults, external provider configuration, stable ingress
 receipts, actual delivery continuity and a fresh isolated restore rehearsal
 remain separate release requirements. Do not serve the restored database or
 copy its temporary owner privileges to production.
 
-Native isolated fixture tests migrate exact Django, initialize actual Go,
+Native isolated fixture tests use two independently initialized PostgreSQL 18.7
+instances with distinct system IDs and separate trusted TLS certificates, migrate
+exact Django, initialize actual Go,
 create representative durable events/receipts/outbox/grants and a cross-schema
 FK, prove a concurrent post-snapshot write in both schemas is excluded from
 the encrypted archive, and compare restored row/sequence/function/constraint
 fingerprints without exposing contents. Negative cases cover missing grants,
-unsafe definer execution, inherited broad role, RLS, wrong digest/identity,
+unsafe definer execution, inherited broad role, RLS refusal and authorized
+complete RLS backup, wrong digest/identity, same-instance pin, assumable owner,
 occupied target and preserving existing public archive tests. No real customer
 rows, provider credentials, role grants or production writes are involved.

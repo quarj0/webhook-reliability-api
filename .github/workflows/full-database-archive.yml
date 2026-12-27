@@ -24,8 +24,6 @@ jobs:
     timeout-minutes: 30
     env:
       DJANGO_DEBUG: '1'
-      DATABASE_URL: postgresql://postgres:synthetic-fixture-only@127.0.0.1:55432/hookstride_full_backup_fixture?sslmode=require
-      HOOKSTRIDE_FULL_ARCHIVE_FIXTURE_ADMIN: postgresql://postgres:synthetic-fixture-only@127.0.0.1:55432/hookstride_full_backup_fixture?sslmode=require
     steps:
       - run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -52,29 +50,47 @@ jobs:
           echo "deb [signed-by=/usr/share/keyrings/hookstride-pgdg.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" | sudo tee /etc/apt/sources.list.d/hookstride-pgdg.list >/dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql-client-18
+          export PATH="/usr/lib/postgresql/18/bin:$PATH"
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
           test "$(pg_dump --version | cut -d' ' -f3 | cut -d. -f1)" = 18
           test "$(pg_restore --version | cut -d' ' -f3 | cut -d. -f1)" = 18
       - name: Start private-loopback TLS fixture and private recovery tmpfs
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/full-backup-tls"
-          openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=localhost \
-            -keyout "$RUNNER_TEMP/full-backup-tls/server.key" \
-            -out "$RUNNER_TEMP/full-backup-tls/server.crt" 2>/dev/null
           pg_uid="$(docker run --rm --entrypoint id postgres:18.7 -u postgres)"
           [[ "$pg_uid" =~ ^[0-9]+$ ]]
-          sudo chown "$pg_uid" "$RUNNER_TEMP/full-backup-tls/server.key" "$RUNNER_TEMP/full-backup-tls/server.crt"
-          sudo chmod 0600 "$RUNNER_TEMP/full-backup-tls/server.key"
-          docker run --rm -d --name full-archive-pg-fixture -p 127.0.0.1:55432:5432 \
-            -e POSTGRES_PASSWORD=synthetic-fixture-only -e POSTGRES_DB=hookstride_full_backup_fixture \
-            --mount "type=bind,src=$RUNNER_TEMP/full-backup-tls,dst=/tls,readonly" \
-            postgres:18.7 -c ssl=on -c ssl_cert_file=/tls/server.crt -c ssl_key_file=/tls/server.key >/dev/null
-          test "$(docker port full-archive-pg-fixture 5432/tcp)" = '127.0.0.1:55432'
-          for _ in $(seq 1 60); do
-            if docker exec full-archive-pg-fixture pg_isready -U postgres -d hookstride_full_backup_fixture >/dev/null; then break; fi
-            sleep 1
+          for role in source target; do
+            dir="$RUNNER_TEMP/full-backup-$role-tls"
+            mkdir -p "$dir"
+            openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=localhost \
+              -addext 'subjectAltName=IP:127.0.0.1' \
+              -keyout "$dir/server.key" -out "$dir/server.crt" 2>/dev/null
+            sudo chown "$pg_uid" "$dir/server.key" "$dir/server.crt"
+            sudo chmod 0600 "$dir/server.key"
+            if [[ "$role" == source ]]; then
+              port=55432; db=hookstride_full_backup_fixture
+            else
+              port=55433; db=postgres
+            fi
+            name="full-archive-$role-fixture"
+            docker run --rm -d --name "$name" -p "127.0.0.1:$port:5432" \
+              -e POSTGRES_PASSWORD=synthetic-fixture-only -e "POSTGRES_DB=$db" \
+              --mount "type=bind,src=$dir,dst=/tls,readonly" \
+              postgres:18.7 -c ssl=on -c ssl_cert_file=/tls/server.crt -c ssl_key_file=/tls/server.key >/dev/null
+            test "$(docker port "$name" 5432/tcp)" = "127.0.0.1:$port"
+            for _ in $(seq 1 60); do
+              if docker exec "$name" pg_isready -U postgres -d "$db" >/dev/null; then break; fi
+              sleep 1
+            done
+            docker exec "$name" pg_isready -U postgres -d "$db"
+            url="postgresql://postgres:synthetic-fixture-only@127.0.0.1:$port/$db?sslmode=verify-full&sslrootcert=$dir/server.crt"
+            if [[ "$role" == source ]]; then
+              echo "DATABASE_URL=$url" >> "$GITHUB_ENV"
+              echo "HOOKSTRIDE_FULL_ARCHIVE_FIXTURE_ADMIN=$url" >> "$GITHUB_ENV"
+            else
+              echo "HOOKSTRIDE_FULL_ARCHIVE_FIXTURE_TARGET_ADMIN=$url" >> "$GITHUB_ENV"
+            fi
           done
-          docker exec full-archive-pg-fixture pg_isready -U postgres -d hookstride_full_backup_fixture
           sudo install -d -m 0700 /run/recovery
           sudo mount -t tmpfs -o "size=256m,mode=0700,uid=$(id -u),gid=$(id -g),nosuid,nodev,noexec" tmpfs /run/recovery
       - name: Install exact current Django and Go schemas in the synthetic source
@@ -100,5 +116,5 @@ jobs:
       - name: Remove only disposable runner fixture
         if: always()
         run: |
-          docker rm -f full-archive-pg-fixture >/dev/null 2>&1 || true
+          docker rm -f full-archive-source-fixture full-archive-target-fixture >/dev/null 2>&1 || true
           if mountpoint -q /run/recovery; then sudo umount /run/recovery; fi
