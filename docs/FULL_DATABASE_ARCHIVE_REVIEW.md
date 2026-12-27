@@ -66,8 +66,7 @@ The guard and restore run in the same connection with a transaction advisory
 lease, exact role/system ID/ACL checks and one-connection staging database; no
 other application logins are allowed. A trusted separate superuser must enforce
 isolation (superusers can bypass connection limits). No live target is allowed.
-The restored scope is
-then table scope is verified. Source master keys/signing keyring, runtime
+The restored table scope is then verified. Source master keys/signing keyring, runtime
 role ownership/ACL/defaults, external provider configuration, stable ingress
 receipts, actual delivery continuity and a fresh isolated restore rehearsal
 remain separate release requirements. Do not serve the restored database or

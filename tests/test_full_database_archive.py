@@ -324,7 +324,26 @@ def test_real_full_archive_snapshot_restore_and_restricted_reader(tmp_path, monk
     with psycopg.connect(target_admin, autocommit=True) as connection:
         connection.execute("REVOKE hookstride_full_restore FROM fixture_intruder")
         connection.execute("DROP ROLE fixture_intruder")
-    result = full.restore(path, receipt["sha256"])
+    # Fixture-only diagnostics. Production archive.run never emits raw SQL or
+    # database errors. This wrapper runs only for the synthetic final restore
+    # and exposes the first PostgreSQL error, without query/detail/context rows.
+    original_run = full.archive.run
+
+    def fixture_run(command, *, environment=None, stdout=subprocess.PIPE):
+        if command[0] != "psql":
+            return original_run(command, environment=environment, stdout=stdout)
+        completed = subprocess.run(command, env=environment, stdout=stdout,
+                                   stderr=subprocess.PIPE, timeout=900, check=False)
+        if completed.returncode:
+            errors = [
+                line for line in completed.stderr.decode(errors="replace").splitlines()
+                if line.startswith("psql:") and "ERROR:" in line
+            ]
+            pytest.fail("Synthetic guarded restore failed: " + " ".join(errors[:1]))
+        return completed.stdout
+
+    with patch.object(full.archive, "run", side_effect=fixture_run):
+        result = full.restore(path, receipt["sha256"])
     assert result["restored"] and result["single_transaction"] and not result["runtime_authorized"]
     assert actual_fingerprint(admin_target) == before
     with psycopg.connect(target) as connection:
