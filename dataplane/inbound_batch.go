@@ -78,7 +78,7 @@ func parseInboundBatch(src inboundSource, body []byte) ([]inboundMessage, error)
 		if json.Unmarshal(raw, &fields) != nil {
 			return nil, invalid
 		}
-		msg := inboundMessage{Body: raw}
+		msg := inboundMessage{Body: raw, rawPayloadSize: measureRawPayload(raw, inboundRawPayloadOrigin(src.Provider, "application/json", true))}
 		switch src.Provider {
 		case "gocardless":
 			resource := signedStringAt(fields, "resource_type")

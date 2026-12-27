@@ -239,6 +239,353 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
             return cursor.fetchone()[0]
 
+    def _run_restricted_outbound(self, mode):
+        # Exact synthetic source/target only. The Go test uses a separate
+        # actual restricted login, no owner credentials or production DSN.
+        runner=os.environ.get("HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY")
+        self.assertTrue(runner and Path(runner).is_file())
+        first,second,foreign,foreign_project=uuid4(),uuid4(),uuid4(),uuid4()
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
+            cursor.execute(
+                "INSERT INTO hookstride_data.projects(id,config_expires_at) "
+                "VALUES(%s,clock_timestamp()+interval '2 hours')",(foreign_project,),
+            )
+            for project,destination in (
+                (self.project.pk,first),(self.project.pk,second),(foreign_project,foreign),
+            ):
+                cursor.execute(
+                    "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                    (project,destination),
+                )
+            for name,scope,revoked in (
+                ("write","events:write",False),("read","events:read",False),
+                ("revoked","events:write",True),
+            ):
+                key=hashlib.sha256(f"whrk_synthetic_event_plan_{name}".encode()).digest()
+                cursor.execute(
+                    """INSERT INTO hookstride_data.api_keys(digest,project_id,scopes,revoked_at)
+                       VALUES(%s,%s,ARRAY[%s]::text[],CASE WHEN %s THEN clock_timestamp() END)""",
+                    (key,self.project.pk,scope,revoked),
+                )
+            cursor.execute(
+                "CREATE ROLE event_plan_outbound_fixture LOGIN NOINHERIT "
+                "PASSWORD 'synthetic-event-plan-outbound'",
+            )
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "GRANT USAGE ON SCHEMA hookstride_data TO event_plan_outbound_fixture",
+                )
+                cursor.execute(
+                    "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_outbound"
+                    "(bytea,text,text,text,jsonb) TO event_plan_outbound_fixture",
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_outbound_runtime
+                       (singleton,login_oid,target_id,runtime_manifest_digest,authority_until)
+                       VALUES(true,'event_plan_outbound_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()+interval '100 seconds')""",
+                    (self.target,"b"*64),
+                )
+                cursor.execute(
+                    """UPDATE hookstride_data.event_plan_meter_lots
+                       SET authority_until=clock_timestamp()+interval '100 seconds'
+                       WHERE workspace_id=%s AND sealed_at IS NULL""",(self.project.account_id,),
+                )
+            cfg=connection.settings_dict
+            self.assertEqual(cfg["NAME"],"test_hookstride_ci")
+            dsn=make_conninfo(
+                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                user="event_plan_outbound_fixture",password="synthetic-event-plan-outbound",
+                sslmode="disable",
+            )
+            def invoke(test_mode):
+                result=subprocess.run(
+                    [runner,"-test.run","^TestVersionedOutboundRestrictedHTTPS$","-test.v"],
+                    timeout=50,check=False,capture_output=True,text=True,
+                    env={
+                        "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_DSN":dsn,
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_FIRST":str(first),
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_SECOND":str(second),
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_FOREIGN":str(foreign),
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_MODE":test_mode,
+                    },
+                )
+                self.assertEqual(result.returncode,0,result.stdout[-4000:])
+                self.assertIn("--- PASS: TestVersionedOutboundRestrictedHTTPS",result.stdout)
+
+            if mode=="new":
+                for target,manifest,fresh in (
+                    (uuid4(),"b"*64,True),(self.target,"c"*64,True),
+                    (self.target,"b"*64,False),
+                ):
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """UPDATE hookstride_data.event_plan_outbound_runtime
+                               SET target_id=%s,runtime_manifest_digest=%s,
+                                   authority_until=clock_timestamp()+CASE WHEN %s
+                                       THEN interval '100 seconds' ELSE interval '-1 second' END""",
+                            (target,manifest,fresh),
+                        )
+                    invoke("drift")
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_outbound_runtime
+                           SET target_id=%s,runtime_manifest_digest=%s,
+                               authority_until=clock_timestamp()+interval '100 seconds'""",
+                        (self.target,"b"*64),
+                    )
+                drifts=(
+                    (
+                        "GRANT SELECT ON hookstride_data.event_plan_meter_lots "
+                        "TO event_plan_outbound_fixture",
+                        "REVOKE SELECT ON hookstride_data.event_plan_meter_lots "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT EXECUTE ON FUNCTION "
+                        "hookstride_data.event_plan_meter_conflicting_grant(uuid) "
+                        "TO event_plan_outbound_fixture",
+                        "REVOKE EXECUTE ON FUNCTION "
+                        "hookstride_data.event_plan_meter_conflicting_grant(uuid) "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT CREATE ON SCHEMA hookstride_data TO event_plan_outbound_fixture",
+                        "REVOKE CREATE ON SCHEMA hookstride_data FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT USAGE ON SCHEMA hookstride_data TO event_plan_outbound_fixture "
+                        "WITH GRANT OPTION",
+                        "REVOKE GRANT OPTION FOR USAGE ON SCHEMA hookstride_data "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_outbound"
+                        "(bytea,text,text,text,jsonb) TO event_plan_outbound_fixture "
+                        "WITH GRANT OPTION",
+                        "REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION "
+                        "hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb) "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT CONNECT ON DATABASE test_hookstride_ci "
+                        "TO event_plan_outbound_fixture WITH GRANT OPTION",
+                        "REVOKE GRANT OPTION FOR CONNECT ON DATABASE test_hookstride_ci "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT TEMP ON DATABASE test_hookstride_ci "
+                        "TO event_plan_outbound_fixture WITH GRANT OPTION",
+                        "REVOKE GRANT OPTION FOR TEMP ON DATABASE test_hookstride_ci "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                )
+                for grant,revoke in drifts:
+                    with connection.cursor() as cursor:
+                        cursor.execute(grant)
+                    try:
+                        invoke("drift")
+                    finally:
+                        with connection.cursor() as cursor:
+                            cursor.execute(revoke)
+                with connection.cursor() as cursor:
+                    cursor.execute("CREATE ROLE event_plan_outbound_extra NOLOGIN")
+                try:
+                    for grant,revoke in (
+                        (
+                            "GRANT event_plan_outbound_extra TO event_plan_outbound_fixture",
+                            "REVOKE event_plan_outbound_extra FROM event_plan_outbound_fixture",
+                        ),
+                        (
+                            "GRANT event_plan_outbound_fixture TO event_plan_outbound_extra",
+                            "REVOKE event_plan_outbound_fixture FROM event_plan_outbound_extra",
+                        ),
+                    ):
+                        with connection.cursor() as cursor:
+                            cursor.execute(grant)
+                        try:
+                            invoke("drift")
+                        finally:
+                            with connection.cursor() as cursor:
+                                cursor.execute(revoke)
+                finally:
+                    with connection.cursor() as cursor:
+                        cursor.execute("DROP ROLE event_plan_outbound_extra")
+                with connection.cursor() as cursor:
+                    cursor.execute("ALTER ROLE event_plan_outbound_fixture INHERIT")
+                try:
+                    invoke("drift")
+                finally:
+                    with connection.cursor() as cursor:
+                        cursor.execute("ALTER ROLE event_plan_outbound_fixture NOINHERIT")
+            invoke(mode)
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("DROP OWNED BY event_plan_outbound_fixture")
+                cursor.execute("DROP ROLE event_plan_outbound_fixture")
+
+    def test_restricted_outbound_actual_https_atomic_meter_and_idempotency(self):
+        purchase=self.make_purchase()
+        with patch("apps.billing.event_plan_runtime.activation_runtime_ready",return_value=True):
+            purchase=activate_paid_event_plan(
+                workspace_id=self.project.account_id,purchase_id=purchase.pk,target_id=self.target,
+            )
+        # Real owner-only primitive prefill leaves six units for exact HTTPS
+        # funding, fanout rollback, optional key, and final exhaustion tests.
+        for index in range(6248):
+            if index%500==0:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_meter_lots
+                           SET authority_until=clock_timestamp()+interval '90 seconds'
+                           WHERE purchase_id=%s""",(purchase.pk,),
+                    )
+            self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+        self.assertEqual(self.debit(size=65537),("payload-64kib-v1",2,False))
+        self._run_restricted_outbound("new")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT count(*),sum(m.units) FROM hookstride_data.event_plan_meter_receipts m
+                   JOIN hookstride_data.events e ON e.id=m.receipt_id
+                   AND e.project_id=m.project_id"""
+            )
+            self.assertEqual(cursor.fetchone(),(5,6))
+            cursor.execute(
+                """SELECT m.payload_bytes,m.units,m.policy
+                   FROM hookstride_data.event_plan_meter_receipts m
+                   JOIN hookstride_data.events e ON e.id=m.receipt_id
+                   WHERE e.idempotency_key='stable-raw'"""
+            )
+            self.assertEqual(cursor.fetchone(),(65537,2,"payload-64kib-v1"))
+            cursor.execute("SELECT count(*) FROM hookstride_data.events")
+            self.assertEqual(cursor.fetchone()[0],5)
+            cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox")
+            self.assertEqual(cursor.fetchone()[0],5)
+            cursor.execute("SELECT count(*) FROM hookstride_data.monthly_usage")
+            self.assertEqual(cursor.fetchone()[0],0)
+            cursor.execute("SELECT count(*) FROM hookstride_data.acceptance_receipts")
+            self.assertEqual(cursor.fetchone()[0],4)
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.acceptance_receipts "
+                "WHERE scope='versioned-outbound'"
+            )
+            self.assertEqual(cursor.fetchone()[0],2)
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.versioned_outbound_acceptance_witness",
+            )
+            self.assertEqual(cursor.fetchone()[0],0)
+            cursor.execute(
+                "SELECT consumed FROM hookstride_data.event_plan_meter_lots WHERE purchase_id=%s",
+                (purchase.pk,),
+            )
+            self.assertEqual(cursor.fetchone()[0],25000)
+
+    def test_restricted_outbound_actual_https_grandfathered_event_credit(self):
+        subscription,old=self.legacy_balance()
+        purchase=self.make_purchase()
+        new_lot,legacy_lot,_=self.handoff(purchase,subscription,old)
+        self._run_restricted_outbound("legacy")
+        self.assertEqual(self.consumed(legacy_lot),1)
+        self.assertEqual(self.consumed(new_lot),0)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT payload_bytes,units,policy FROM hookstride_data.event_plan_meter_receipts"
+            )
+            self.assertEqual(cursor.fetchone(),(65537,1,"event-v1"))
+            cursor.execute("SELECT accepted FROM hookstride_data.monthly_usage")
+            self.assertEqual(cursor.fetchone()[0],3)
+            cursor.execute("SELECT count(*) FROM hookstride_data.events")
+            self.assertEqual(cursor.fetchone()[0],1)
+            cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox")
+            self.assertEqual(cursor.fetchone()[0],1)
+
+    def test_versioned_witness_rejects_committed_event_and_unconsumed_marker(self):
+        destination=uuid4()
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            cursor.execute(
+                "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                (self.project.pk,destination),
+            )
+
+        def create(cursor,event_id):
+            fingerprint=hashlib.sha256(event_id.bytes).digest()
+            cursor.execute(
+                """INSERT INTO hookstride_data.events
+                   (id,project_id,destination_id,event_type,payload)
+                   VALUES(%s,%s,%s,'fixture.orphan','null'::jsonb)""",
+                (event_id,self.project.pk,destination),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.delivery_outbox "
+                "(event_id,scope_project,scope_destination) "
+                "VALUES(%s,%s,%s)",(event_id,self.project.pk,destination),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.acceptance_receipts
+                   (project_id,scope,idempotency_key,fingerprint,result)
+                   VALUES(%s,'versioned-outbound',%s,%s,jsonb_build_array(jsonb_build_object(
+                    'id',%s::uuid,'endpoint',%s::uuid,'event_type','fixture.orphan',
+                    'status','pending')))""",
+                (self.project.pk,str(event_id),fingerprint,event_id,destination),
+            )
+            return fingerprint
+
+        def witness(cursor,event_id,fingerprint):
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_outbound_acceptance_witness
+                   (event_id,workspace_id,project_id,destination_id,target_id,receipt_scope,
+                    receipt_key,receipt_fingerprint,raw_payload_bytes)
+                   VALUES(%s,%s,%s,%s,%s,'versioned-outbound',%s,%s,4)""",
+                (event_id,self.project.account_id,self.project.pk,destination,self.target,
+                 str(event_id),fingerprint),
+            )
+
+        orphan=uuid4()
+        with transaction.atomic(),connection.cursor() as cursor:
+            fingerprint=create(cursor,orphan)
+        with (
+            self.assertRaisesMessage(DatabaseError,"acceptance is not from this transaction"),
+            connection.cursor() as cursor,
+        ):
+            witness(cursor,orphan,fingerprint)
+        with (
+            self.assertRaisesMessage(DatabaseError,"acceptance creation transaction is immutable"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                "UPDATE hookstride_data.events SET versioned_acceptance_xid=pg_current_xact_id() "
+                "WHERE id=%s",(orphan,),
+            )
+        with (
+            self.assertRaisesMessage(DatabaseError,"acceptance witness has no fresh debit"),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            fresh=uuid4()
+            witness(cursor,fresh,create(cursor,fresh))
+            cursor.execute(
+                "DELETE FROM hookstride_data.versioned_outbound_acceptance_witness "
+                "WHERE event_id=%s",
+                (fresh,),
+            )
+        with (
+            self.assertRaisesMessage(DatabaseError,"unconsumed acceptance transaction witness"),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            fresh=uuid4()
+            witness(cursor,fresh,create(cursor,fresh))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.versioned_outbound_acceptance_witness",
+            )
+            self.assertEqual(cursor.fetchone()[0],0)
+
     def test_actual_custom_preparation_blocks_with_versioned_lot(self):
         purchase = self.make_purchase()
         with transaction.atomic():
