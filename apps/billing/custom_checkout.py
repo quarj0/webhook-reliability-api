@@ -360,6 +360,9 @@ def revoke_custom_period(record):
     if period and period.revoked_at is None:
         period.revoked_at = now
         period.save(update_fields=["revoked_at"])
+        from .custom_runtime import request_custom_seal
+
+        request_custom_seal(workspace_id=period.workspace_id, period_id=period.pk)
         WorkspaceEnterpriseContract.objects.filter(
             pk=period.contract_id,
             workspace_id=period.workspace_id,

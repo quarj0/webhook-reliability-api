@@ -1,0 +1,215 @@
+"""Disposable PostgreSQL + actual Go schema pending/atomic activation proof."""
+import os
+import subprocess
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+from unittest import skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.db import DatabaseError, IntegrityError, connection, transaction
+from psycopg.conninfo import make_conninfo
+
+from apps.billing.custom_periods import active_custom_period, pending_custom_period
+from apps.billing.custom_runtime import (
+    activate_paid_custom_period,
+    checkout_runtime_ready,
+    legacy_intake_allowed,
+    legacy_purchase_allowed,
+    paid_period_activation_confirmed,
+    reserve_pending_custom_period,
+)
+from apps.billing.go_escrow import GoEscrowConflict
+from apps.billing.models import (
+    CustomGoPeriodAllocation,
+    WorkspaceEnterpriseContract,
+    WorkspaceGoAllocation,
+)
+from apps.billing.usd_pricing import RateObservation
+from apps.billing.views import _reconcile_verified_payment
+from apps.controlplane.models import BillingRecord, ProjectSubscription
+from tests import test_custom_checkout_authority as checkout
+from tests.test_billing_payment_intents import initialize
+
+
+class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
+    @skipUnless(
+        os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"),
+        "Provide the actual disposable Go schema fixture binary",
+    )
+    @patch(checkout.RUNTIME, return_value=True)
+    @patch(checkout.INITIALIZE, side_effect=initialize)
+    @patch(checkout.RATE)
+    def test_pending_preparation_and_atomic_source_target_activation(self, rate, provider, runtime):
+        # Use the actual reviewed Go schema binary on a named disposable
+        # Django test database, never a caller-supplied live DSN.
+        binary = os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY")
+        self.assertTrue(binary and Path(binary).is_file())
+        cfg = connection.settings_dict
+        self.assertEqual(cfg["HOST"], "127.0.0.1")
+        self.assertEqual(cfg["NAME"], "test_hookstride_source_test")
+        dsn = make_conninfo(
+            host=cfg["HOST"], port=cfg["PORT"], dbname=cfg["NAME"],
+            user=cfg["USER"], password=cfg["PASSWORD"], sslmode="disable",
+        )
+        subprocess.run(
+            [binary, "init-schema"], check=True, timeout=20,
+            env={"HOOKSTRIDE_DATA_PLANE_DATABASE_URL": dsn, "PATH": os.defpath},
+            capture_output=True,
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(Path("dataplane/custom_period_foundation.sql").read_text())
+            cursor.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+            )
+            target = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO hookstride_data.projects(id,active,monthly_limit) "
+                "VALUES(%s,true,50000)", (self.project.pk,),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) "
+                "VALUES(%s,%s)", (self.project.pk, self.project.account_id),
+            )
+        workspace = self.project.account_id
+        old = WorkspaceGoAllocation.objects.create(
+            workspace_id=workspace, target_id=target, epoch=1,
+            month=self.now.date().replace(day=1), source=WorkspaceGoAllocation.Source.FREE,
+            expires_at=self.now + timedelta(days=10), units=50_000,
+            project_ids=[str(self.project.pk)],
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id,month,allocation_id,allocation_epoch,allocated,expires_at)
+                   VALUES(%s,%s,%s,%s,%s,%s)""",
+                (workspace, old.month, old.pk, old.epoch, old.units, old.expires_at),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_grant_projects "
+                "(allocation_id,project_id) VALUES(%s,%s)", (old.pk, self.project.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.monthly_usage(project_id,month,accepted) "
+                "VALUES(%s,%s,7)", (self.project.pk, old.month),
+            )
+        subscription = self.project.subscription
+        subscription.provider = ProjectSubscription.Provider.DIRECT
+        subscription.plan_code = "flex"
+        subscription.status = ProjectSubscription.Status.ACTIVE
+        subscription.metadata = {"flex_credits": 0}
+        subscription.save(update_fields=["provider", "plan_code", "status", "metadata"])
+        rate.return_value = RateObservation(Decimal("10"), self.now)
+        quoted = self.quote()
+        self.assertEqual(quoted.status_code, 201, quoted.data)
+        self.assertEqual(self.intent(quoted.data).status_code, 201)
+        charge = BillingRecord.objects.get()
+        runtime.return_value = False
+        with patch(checkout.VERIFY, return_value=self.provider_verification(charge)):
+            self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
+        period = pending_custom_period(workspace)
+        self.assertIsNotNone(period)
+        self.assertIsNone(period.starts_at)
+        self.assertTrue(legacy_intake_allowed(workspace))
+        self.assertFalse(legacy_purchase_allowed(workspace))
+        self.assertFalse(checkout_runtime_ready(self.project, self.policy, checkout.SELECTION))
+        with self.assertRaises(GoEscrowConflict):
+            reserve_pending_custom_period(
+                workspace_id=workspace, period_id=period.pk, target_id=uuid4(),
+            )
+        allocation = reserve_pending_custom_period(
+            workspace_id=workspace, period_id=period.pk, target_id=target,
+        )
+        self.assertEqual(allocation.units, 3_000_000)
+        self.assertEqual(
+            reserve_pending_custom_period(
+                workspace_id=workspace, period_id=period.pk, target_id=target,
+            ).pk, allocation.pk,
+        )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CustomGoPeriodAllocation.objects.filter(pk=allocation.pk).update(units=4_000_000)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CustomGoPeriodAllocation.objects.filter(pk=allocation.pk).delete()
+        with self.assertRaises(GoEscrowConflict):
+            activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+
+        def prepare(projects):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO hookstride_data.custom_period_preparations
+                       (period_id,workspace_id,target_id,billing_record_id,project_ids,allocated,
+                        project_limit,retention_days,delivery_capacity_per_second,payload_policy,
+                        terms_sha256,runtime_manifest_digest,expires_at)
+                       VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                             clock_timestamp()+interval '5 minutes')""",
+                    (period.pk, workspace, target, period.record_id, projects,
+                     period.credit_units, period.project_limit, period.retention_days,
+                     period.delivery_capacity_per_second, period.payload_policy,
+                     allocation.terms_digest, allocation.runtime_manifest_digest),
+                )
+
+        for invalid in ([self.project.pk, uuid4()], [self.project.pk, self.project.pk]):
+            with self.assertRaises(DatabaseError) as error, transaction.atomic():
+                prepare(invalid)
+            self.assertEqual(error.exception.__cause__.sqlstate, "HSB02")
+        prepare([self.project.pk])
+        runtime_gate = "apps.billing.custom_runtime.activation_runtime_ready"
+        subscription.metadata = {"flex_credits": 1}
+        subscription.save(update_fields=["metadata"])
+        with patch(runtime_gate, return_value=True), self.assertRaises(GoEscrowConflict):
+            activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+        subscription.metadata = {"flex_credits": 0}
+        subscription.save(update_fields=["metadata"])
+        manual = WorkspaceEnterpriseContract.objects.create(
+            workspace_id=workspace, reference="synthetic-unrelated-agreement",
+            valid_from=self.now-timedelta(days=1), valid_until=self.now+timedelta(days=1),
+        )
+        with patch(runtime_gate, return_value=True), self.assertRaises(GoEscrowConflict):
+            activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+        manual.status = WorkspaceEnterpriseContract.Status.REVOKED
+        manual.save(update_fields=["status"])
+
+        # Inject target failure after tentative source stamp and old seal.
+        # Every change must roll back atomically on actual PostgreSQL.
+        with patch(runtime_gate, return_value=True), patch(
+            "apps.billing.custom_runtime._publish_same_database_grant",
+            side_effect=GoEscrowConflict("synthetic publication failure"),
+        ), self.assertRaises(GoEscrowConflict):
+            activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+        period.refresh_from_db()
+        old.refresh_from_db()
+        self.assertIsNone(period.starts_at)
+        self.assertIsNone(period.contract_id)
+        self.assertIsNone(old.consumed)
+        self.assertTrue(legacy_intake_allowed(workspace))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT sealed_at,consumed FROM hookstride_data.workspace_intake_grants "
+                "WHERE allocation_id=%s", (old.pk,),
+            )
+            self.assertEqual(cursor.fetchone(), (None, 7))
+
+        # Only this disposable test supplies a synthetic readiness stub.
+        with patch(runtime_gate, return_value=True):
+            activated = activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+        period.refresh_from_db()
+        old.refresh_from_db()
+        self.assertEqual(old.consumed, 7)
+        self.assertEqual(period.ends_at-period.starts_at, timedelta(days=30))
+        self.assertEqual(activated.activation_digest, period.activation_digest)
+        self.assertEqual(activated.activation_confirmed_at, period.starts_at)
+        self.assertIsNotNone(active_custom_period(workspace))
+        self.assertTrue(paid_period_activation_confirmed(period))
+        self.assertFalse(legacy_intake_allowed(workspace))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT starts_at,ends_at,published_at,activation_digest,allocated,consumed "
+                "FROM hookstride_data.custom_period_grants WHERE period_id=%s", (period.pk,),
+            )
+            self.assertEqual(cursor.fetchone(), (
+                period.starts_at, period.ends_at, period.starts_at, period.activation_digest,
+                period.credit_units, 0,
+            ))
+        with self.assertRaises(GoEscrowConflict):
+            activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
