@@ -18,7 +18,7 @@ from apps.webhooks.models import Account, Endpoint, Project
 
 class AutoReplayPlanPolicyTests(SimpleTestCase):
     def test_approved_plan_ceilings_and_trigger_modes(self):
-        self.assertEqual(AUTO_REPLAY_PLANS, {"flex", "team"})
+        self.assertEqual(AUTO_REPLAY_PLANS, {"flex", "team", "custom"})
         self.assertEqual(auto_replay_plan_limits("free").max_replays_per_event, 0)
         self.assertEqual(auto_replay_plan_limits("free").triggers, ())
         self.assertEqual(auto_replay_plan_limits("flex").max_replays_per_event, 3)
@@ -28,6 +28,7 @@ class AutoReplayPlanPolicyTests(SimpleTestCase):
             auto_replay_plan_limits("team").triggers,
             (AUTO_REPLAY_ON_RECOVERY, AUTO_REPLAY_SCHEDULED),
         )
+        self.assertEqual(auto_replay_plan_limits("custom"), auto_replay_plan_limits("team"))
         for plan in ("unknown", "enterprise", "", None):
             self.assertEqual(auto_replay_plan_limits(plan).max_replays_per_event, 0)
 
@@ -37,6 +38,7 @@ class AutoReplayPlanPolicyTests(SimpleTestCase):
             ("flex", AUTO_REPLAY_ON_RECOVERY, 4),
             ("flex", AUTO_REPLAY_SCHEDULED, 1),
             ("team", AUTO_REPLAY_SCHEDULED, 11),
+            ("custom", AUTO_REPLAY_SCHEDULED, 11),
             ("team", "unrecognized", 1),
             ("team", AUTO_REPLAY_ON_RECOVERY, True),
             ("team", AUTO_REPLAY_ON_RECOVERY, "3"),
@@ -51,6 +53,7 @@ class AutoReplayPlanPolicyTests(SimpleTestCase):
             ("flex", AUTO_REPLAY_ON_RECOVERY, 3),
             ("team", AUTO_REPLAY_ON_RECOVERY, 5),
             ("team", AUTO_REPLAY_SCHEDULED, 10),
+            ("custom", AUTO_REPLAY_SCHEDULED, 10),
         ):
             with self.subTest(plan=plan, trigger=trigger, cap=cap):
                 config = validate_auto_replay_configuration(plan, trigger, cap)
@@ -63,6 +66,7 @@ class AutoReplayPlanPolicyTests(SimpleTestCase):
             auto_replay_trigger=AUTO_REPLAY_SCHEDULED, auto_replay_max_replays=10,
         )
         self.assertEqual(configured_auto_replay(endpoint, "team").max_replays_per_event, 10)
+        self.assertEqual(configured_auto_replay(endpoint, "custom").max_replays_per_event, 10)
         self.assertIsNone(configured_auto_replay(endpoint, "flex"))
         self.assertIsNone(configured_auto_replay(endpoint, "free"))
         endpoint.auto_replay_enabled = False

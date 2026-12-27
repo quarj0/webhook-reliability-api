@@ -1,10 +1,29 @@
 """Keep accepted commercial terms independent of later catalog edits."""
 
+import re
+
 from django.conf import settings
 
+PAYMENT_INTENT_PREFIX = "whr-intent-"
+EVENT_PLAN_INTENT_PREFIX = "whr-plan-v2-"
+_EVENT_PLAN_INTENT_REFERENCE = re.compile(EVENT_PLAN_INTENT_PREFIX + r"[0-9a-f]{32}")
+_PAYMENT_INTENT_REFERENCE = re.compile(PAYMENT_INTENT_PREFIX + r"[0-9a-f]{32}")
 FLEX_MAX_BUNDLES_PER_CHECKOUT = 20
 # Use a common safe integer bound for gateway amounts and the grant ledger.
 _MAX_FLEX_TOTAL = 2_147_483_647
+
+
+def is_event_plan_reference(value):
+    return isinstance(value, str) and _EVENT_PLAN_INTENT_REFERENCE.fullmatch(value) is not None
+
+
+def is_billing_provider_reference(value):
+    # Keep established references and use Paystack's documented allowed
+    # characters for new intents. Settlement still requires a recorded charge.
+    return isinstance(value, str) and (
+        value.startswith("whr_") or _PAYMENT_INTENT_REFERENCE.fullmatch(value) is not None
+        or is_event_plan_reference(value)
+    )
 
 
 def flex_bundle_limit(plan):

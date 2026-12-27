@@ -85,6 +85,7 @@ def read_configuration(
 
 def read_locked_configuration(
     project_id, delivery_key, inbound_key, *, fleet=False, mtls_authority_deadline=None,
+    versioned_plan=None,
 ):
     """Read within the caller's source transaction; a fleet grant supplies its own quota."""
     project = (
@@ -170,7 +171,11 @@ def read_locked_configuration(
     # The fleet reader is the only publisher of customer Auto-Replay
     # policies. Commercial eligibility is derived uniformly from the
     # canonical workspace plan; global runtime commissioning is separate.
-    plan = workspace_entitlement(project).plan
+    if versioned_plan is not None and (
+        not fleet or versioned_plan not in {"free","flex","team","custom","unavailable"}
+    ):
+        return IntakeConfiguration(disabled_reason="Invalid versioned fleet plan witness.")
+    plan = versioned_plan if versioned_plan is not None else workspace_entitlement(project).plan
     extended = fleet and plan in FEATURE_PLANS["advanced_recovery"]
     selected = {}
     if fleet:
@@ -220,6 +225,7 @@ def read_locked_configuration(
     mtls = mtls_snapshot(
         project, destinations, required_configs, delivery_key, fleet=fleet,
         authority_deadline=mtls_authority_deadline,
+        **({"versioned_plan": versioned_plan} if versioned_plan is not None else {}),
     )
     trusted_reference_ids = set()
     trusted_reference_inert_ids = set()
@@ -432,3 +438,4 @@ def sync_destinations(cursor, project_id, destinations):
              AND NOT (id = ANY(%s::uuid[]))""",
         (project_id, ids),
     )
+

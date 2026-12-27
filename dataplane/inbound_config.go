@@ -29,6 +29,7 @@ type inboundSource struct {
 	Transforms       map[string][]payloadField `json:"transforms,omitempty"`
 	snapshot         []byte
 	activation       string // database ownership fence; never accepted from a request
+	billingRouteMode string // trusted classifier result; never decoded from a request
 }
 
 var routePattern = regexp.MustCompile(`^([a-zA-Z0-9._:-]+\*?|\*)$`)
