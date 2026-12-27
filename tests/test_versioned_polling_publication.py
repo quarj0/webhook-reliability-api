@@ -76,7 +76,9 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
                 )
             cursor.execute(
                 "ALTER TABLE hookstride_data.destinations "
-                "DROP CONSTRAINT go_destination_http_transport_only"
+                "DROP CONSTRAINT go_destination_http_transport_only, "
+                "ADD CONSTRAINT go_destination_transport_valid "
+                "CHECK (transport IN ('http','polling'))"
             )
         try:
             self._exercise_polling(
@@ -218,6 +220,16 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
                     "REVOKE SELECT ON hookstride_data.versioned_polling_runtime_evidence "
                     f"FROM {legacy}"
                 )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT hookstride_data.versioned_polling_pins_private(),"
+                "hookstride_data.versioned_delivery_configuration_fresh(%s,false),"
+                "hookstride_data.versioned_polling_runtime_fresh(%s::regrole::oid,%s,%s),"
+                "(SELECT count(*) FROM "
+                "hookstride_data.versioned_polling_current_funding(%s,%s,%s))",
+                (project.pk, runtime, self.target, "b" * 64, project.pk, self.target, "b" * 64),
+            )
+            self.assertEqual(cursor.fetchone(), (True, True, True, 1))
         self.assertEqual(publish(), 1)
         with connection.cursor() as cursor:
             cursor.execute(

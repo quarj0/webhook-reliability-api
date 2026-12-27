@@ -601,6 +601,10 @@ BEGIN
     FOR SHARE OF data,b,source,account,c NOWAIT;
     IF FOUND THEN
         PERFORM hookstride_data.versioned_polling_role_pin('polling_control',authority.target,authority.manifest);
+        PERFORM 1 FROM public.webhooks_endpoint source_endpoint WHERE source_endpoint.id=target_destination
+          AND source_endpoint.project_id=target_project AND source_endpoint.transport='polling'
+          AND (NOT need_active OR source_endpoint.is_active) FOR SHARE NOWAIT;
+        IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned polling endpoint scope unavailable'; END IF;
         IF need_active AND hookstride_data.versioned_polling_control_capacity(target_project,authority.workspace_id,authority.target,authority.handoff)=0 THEN
             RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned polling control funding unavailable';
         END IF;
