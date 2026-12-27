@@ -435,8 +435,11 @@ class CLIDevicePollView(PrivateResponseMixin, APIView):
                 )
         except DatabaseError:
             # A concurrent revoke, membership update or MFA change must not
-            # race a new independent CLI token; fail closed without deadlock.
-            authorized = False
+            # race a new independent CLI token. Roll back even the earlier
+            # polling timestamp: deferred FK checks at commit could otherwise
+            # wait for the contested session/membership lock.
+            transaction.set_rollback(True)
+            return Response({"error": "access_denied"}, status=400)
         if not authorized:
             grant.denied_at = timezone.now()
             grant.save(update_fields=["denied_at"])

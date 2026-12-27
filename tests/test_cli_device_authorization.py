@@ -451,7 +451,8 @@ class CLIDeviceConcurrentExchangeTests(DeviceFixture, TransactionTestCase):
                 cursor.execute("GRANT USAGE ON SCHEMA public TO hookstride_cli_fence_fixture")
                 cursor.execute(
                     "GRANT SELECT, UPDATE ON public.controlplane_accountmembership, "
-                    "public.controlplane_clidevicegrant TO hookstride_cli_fence_fixture"
+                    "public.controlplane_clidevicegrant, public.security_workspacesamlbinding "
+                    "TO hookstride_cli_fence_fixture"
                 )
                 cursor.execute("SET LOCAL ROLE hookstride_cli_fence_fixture")
                 cursor.execute(
