@@ -77,6 +77,98 @@ def paid_period_activation_confirmed(period):
         return False
 
 
+
+def custom_workspace_active_terms(workspace_id):
+    """Exact paid commercial terms; never infer them from a legacy subscription.
+
+    Missing target proof remains unavailable. A short publisher lease outage
+    does not change the purchased plan. Runtime availability remains false
+    until the complete role/route/hold/replay/poll contract is commissioned.
+    """
+    period = active_custom_period(workspace_id)
+    if period is None:
+        return None
+    allocation = CustomGoPeriodAllocation.objects.filter(
+        period_id=period.pk, workspace_id=workspace_id, reconciled_at__isnull=True,
+        activation_confirmed_at=period.starts_at, activation_digest=period.activation_digest,
+    ).first()
+    if allocation is None or not paid_period_activation_confirmed(period):
+        return None
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT g.consumed,g.allocated-g.consumed
+                    FROM hookstride_data.custom_period_grants g
+                    WHERE g.period_id=%s AND g.workspace_id=%s AND g.target_id=%s
+                    AND g.allocated=%s AND g.consumed BETWEEN 0 AND g.allocated
+                    AND g.sealed_at IS NULL AND g.published_at=g.starts_at
+                    AND g.starts_at<=clock_timestamp() AND g.ends_at>clock_timestamp()
+                    AND NOT hookstride_data.custom_conflicting_event_plan_lot(g.workspace_id)
+                    AND NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_grants old
+                        WHERE old.workspace_id=g.workspace_id AND old.sealed_at IS NULL)""",
+                (period.pk, workspace_id, allocation.target_id, period.credit_units),
+            )
+            balance = cursor.fetchone()
+            if balance is None:
+                return None
+    except DatabaseError:
+        return None
+    return {
+        "period_id": period.pk,
+        "project_limit": period.project_limit,
+        "credit_units": period.credit_units,
+        "consumed_units": balance[0],
+        "remaining_units": balance[1],
+        "retention_days": period.retention_days,
+        "delivery_capacity_per_second": period.delivery_capacity_per_second,
+        "starts_at": period.starts_at,
+        "ends_at": period.ends_at,
+        "payload_policy": period.payload_policy,
+        "runtime_available": paid_period_runtime_ready(period),
+    }
+
+
+def custom_workspace_resource_plan(workspace_id):
+    """Commercial scope only; pending checkout cannot interrupt existing Free."""
+    terms = custom_workspace_active_terms(workspace_id)
+    if terms is not None:
+        return "custom", terms["project_limit"]
+    history = CustomWorkspacePeriod.objects.filter(
+        workspace_id=workspace_id, starts_at__isnull=False,
+    )
+    if not history.exists():
+        return None
+    if history.filter(revoked_at__isnull=True, ends_at__gt=timezone.now()).exists():
+        return "unavailable", None
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT NOT EXISTS(
+                    SELECT FROM public.billing_customworkspaceperiod p
+                    LEFT JOIN public.billing_customgoperiodallocation a
+                        ON a.period_id=p.id AND a.workspace_id=p.workspace_id
+                    LEFT JOIN hookstride_data.custom_period_grants g
+                        ON g.period_id=p.id AND g.workspace_id=p.workspace_id
+                    LEFT JOIN hookstride_data.workspace_escrow_authority target
+                        ON target.singleton AND target.id=g.target_id
+                    WHERE p.workspace_id=%s AND p.starts_at IS NOT NULL
+                      AND (a.reconciled_at IS NULL OR a.sealed_at IS NULL OR g.sealed_at IS NULL
+                        OR target.id IS NULL OR a.target_id IS DISTINCT FROM g.target_id
+                        OR a.terms_digest IS DISTINCT FROM g.terms_sha256
+                        OR a.activation_digest IS DISTINCT FROM g.activation_digest
+                        OR a.runtime_manifest_digest IS DISTINCT FROM g.runtime_manifest_digest
+                        OR a.sealed_at IS DISTINCT FROM g.sealed_at
+                        OR a.consumed IS DISTINCT FROM g.consumed
+                        OR g.authority_until IS NOT NULL))""",
+                (workspace_id,),
+            )
+            if cursor.fetchone()[0] is True:
+                return None
+    except DatabaseError:
+        pass
+    return "unavailable", None
+
+
 def legacy_purchase_allowed(workspace_id):
     # This dormant foundation has no exact financial settlement/erasure
     # witness. No source timestamp alone can reopen legacy purchase paths.
@@ -132,6 +224,30 @@ def _digest(value):
     ).hexdigest()
 
 
+def _prior_custom_financially_closed(cursor, workspace_id, period_id):
+    prior = CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exclude(pk=period_id)
+    if prior.filter(starts_at__isnull=True).exists():
+        return False
+    last = None
+    while True:
+        page = prior if last is None else prior.filter(pk__gt=last)
+        ids = list(page.order_by("pk").values_list("pk", flat=True)[:100])
+        if not ids:
+            return True
+        for old_id in ids:
+            cursor.execute(
+                """SELECT hookstride_data.custom_assert_financial_reconciliation(
+                    period_id,workspace_id,target_id,terms_digest,runtime_manifest_digest,
+                    activation_digest,seal_requested_at,sealed_at,consumed,project_usage,reconciled_at)
+                    FROM public.billing_customgoperiodallocation
+                    WHERE period_id=%s AND workspace_id=%s AND reconciled_at IS NOT NULL""",
+                (old_id, workspace_id),
+            )
+            if cursor.fetchone() is None:
+                return False
+        last = ids[-1]
+
+
 @transaction.atomic(durable=True)
 def reserve_pending_custom_period(*, workspace_id, period_id, target_id):
     workspace_id, period_id, target_id = map(UUID, map(str, (workspace_id, period_id, target_id)))
@@ -145,10 +261,11 @@ def reserve_pending_custom_period(*, workspace_id, period_id, target_id):
         workspace_id=workspace_id, consumed__isnull=True,
     ).exclude(source=WorkspaceGoAllocation.Source.FREE, target_id=target_id).exists():
         raise GoEscrowConflict("Paid or unbound legacy grant requires exact reconciliation.")
-    if CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exclude(
-        pk=period_id,
-    ).exists():
-        raise GoEscrowConflict("Prior Custom period requires independent sealed reconciliation.")
+    with connection.cursor() as cursor:
+        if not _prior_custom_financially_closed(cursor, workspace_id, period_id):
+            raise GoEscrowConflict(
+                "Prior Custom period requires independently sealed reconciliation.",
+            )
     fields = {
         "workspace_id": workspace_id, "target_id": target_id,
         "terms_digest": period.quote.terms_digest,
@@ -313,12 +430,28 @@ def activate_paid_custom_period(*, workspace_id, period_id):
         )
         if not custom_commercial_eligible(project, now, pending_period_id=period.pk):
             raise GoEscrowConflict("Existing commercial authority prevents transition.")
-        if expired_self_service_contract(workspace_id, now) is not None:
+        if not _prior_custom_financially_closed(cursor, workspace_id, period_id):
             raise GoEscrowConflict("Historical Custom settlement witness unavailable.")
+        expired = expired_self_service_contract(workspace_id, now)
         if not activation_runtime_ready(period, row):
             raise GoEscrowConflict("Full pending Custom runtime readiness unavailable.")
         prepared, expires, prep_digest = _read_preparation(cursor, period, row)
         receipts = _settle_old_free(cursor, row)
+        cursor.execute("SELECT to_regclass('public.billing_eventplanfreeperiod')")
+        free_transition = None
+        if cursor.fetchone()[0] is not None:
+            # The optional sibling source authority is never inferred when
+            # present: the exact reviewed reciprocal transition must exist.
+            from .event_plan_free import seal_free_for_custom
+
+            free_transition = seal_free_for_custom(cursor,workspace_id,row.target_id,period_id)
+        if expired is not None:
+            changed = WorkspaceEnterpriseContract.objects.filter(
+                pk=expired.pk,workspace_id=workspace_id,
+                status=WorkspaceEnterpriseContract.Status.APPROVED,valid_until__lte=now,
+            ).update(status=WorkspaceEnterpriseContract.Status.SUPERSEDED,status_changed_at=now)
+            if changed != 1:
+                raise GoEscrowConflict("Exact expired Custom agreement changed.")
         # Existing hold admission takes a share lock on the very legacy grant
         # rows now sealed under our exclusive lock. This final read sees any
         # old hold committed before the seal. A held-but-logically-expired row
@@ -341,6 +474,7 @@ def activate_paid_custom_period(*, workspace_id, period_id):
         digest = _digest({
             "preparation": prep_digest, "period": str(period.pk), "contract": str(contract.pk),
             "start": started.isoformat(), "end": end.isoformat(), "legacy_receipts": receipts,
+            "versioned_free_transition": free_transition,
         })
         period.contract = contract
         period.starts_at, period.ends_at, period.activation_digest = started, end, digest
@@ -364,4 +498,9 @@ def activate_paid_custom_period(*, workspace_id, period_id):
             "prepared_at", "preparation_expires_at", "preparation_digest",
             "activation_confirmed_at", "activation_digest",
         ])
+        cursor.execute("SELECT to_regprocedure('hookstride_data.wake_event_plan_holds(uuid,uuid)')")
+        if cursor.fetchone()[0] is not None:
+            cursor.execute("SELECT hookstride_data.wake_event_plan_holds(%s,%s)",
+                           (workspace_id,row.target_id))
         return row
+

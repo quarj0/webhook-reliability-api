@@ -21,6 +21,7 @@ on:
       - review/dev-event-plan-inbound-retention-composition-20261227
       - review/dev-event-plan-inbound-polling-20261227
       - review/dev-event-plan-inbound-holds-20261227
+      - review/dev-versioned-free-custom-source-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
