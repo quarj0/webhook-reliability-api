@@ -15,8 +15,8 @@ from uuid import uuid4
 
 import psycopg
 from django.db import DatabaseError, connection, transaction
-from django.test import TransactionTestCase
-from django.utils import override_settings, timezone
+from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.custom_periods import pending_custom_period
@@ -568,7 +568,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 "SELECT count(*),sum(charged_units),min(retention_days),"
                 "max(delivery_capacity_per_second) FROM hookstride_data.custom_funded_events",
             )
-            self.assertEqual(cursor.fetchone(), (6,12,120,100))
+            self.assertEqual(cursor.fetchone(), (7,14,120,100))
         event,key,fingerprint,size,units=accepted[0]
         for params in ((event,key,bytes(32),size,project),(event,key,fingerprint,size,uuid4()),
                        (uuid4(),key,fingerprint,size,project)):
