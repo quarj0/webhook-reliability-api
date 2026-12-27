@@ -39,6 +39,9 @@ class Migration(migrations.Migration):
                 )),
                 ("target_id", models.UUIDField()),
                 ("bucket", models.DateTimeField()),
+                ("batch_digest", models.CharField(max_length=64)),
+                ("receipt_count", models.PositiveSmallIntegerField()),
+                ("recipient_digest", models.CharField(max_length=64, blank=True)),
                 ("expired_outbound_events", models.PositiveBigIntegerField()),
                 ("expired_inbound_notifications", models.PositiveBigIntegerField()),
                 ("expired_routed_items", models.PositiveBigIntegerField()),
@@ -51,7 +54,7 @@ class Migration(migrations.Migration):
             options={
                 "constraints": [
                     models.UniqueConstraint(
-                        fields=("target_id", "workspace", "bucket"),
+                        fields=("target_id", "workspace", "batch_digest"),
                         name="unique_versioned_hold_notice",
                     ),
                     models.CheckConstraint(
@@ -61,6 +64,10 @@ class Migration(migrations.Migration):
                             & models.Q(
                                 expired_routed_items__gte=models.F("expired_outbound_events"),
                             )
+                            & models.Q(receipt_count__gte=1, receipt_count__lte=250)
+                            & models.Q(batch_digest__regex=r"^[a-f0-9]{64}$")
+                            & (models.Q(recipient_digest="")
+                               | models.Q(recipient_digest__regex=r"^[a-f0-9]{64}$"))
                         ),
                         name="versioned_hold_notice_counts",
                     ),
