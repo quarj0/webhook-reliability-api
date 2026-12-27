@@ -240,7 +240,7 @@ CREATE CONSTRAINT TRIGGER event_plan_hold_transition_witness AFTER INSERT OR UPD
 -- Held event rows cannot be queued, edited or removed outside the exact
 -- held transition. Funded rows return to normal delivery lifecycle after commit.
 CREATE FUNCTION hookstride_data.guard_event_plan_held_event()
-RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $hold$
 DECLARE h hookstride_data.event_plan_holds%ROWTYPE;
 BEGIN
  IF TG_OP='INSERT' THEN
@@ -256,7 +256,9 @@ BEGIN
   END IF;
   IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
  END IF;
- SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=OLD.versioned_hold_id;
+ SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=OLD.versioned_hold_id
+   AND project_id=OLD.project_id;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold lineage unavailable'; END IF;
  IF h.state='held' THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='unfunded hold immutable'; END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  IF NEW.versioned_hold_id IS DISTINCT FROM OLD.versioned_hold_id
