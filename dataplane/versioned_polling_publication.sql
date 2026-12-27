@@ -58,6 +58,36 @@ END;
 $role$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_polling_role_acl(oid,text) FROM PUBLIC;
 
+CREATE FUNCTION hookstride_data.versioned_polling_pins_private()
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $private$
+DECLARE owner_oid oid; candidate oid;
+BEGIN
+ SELECT nspowner INTO owner_oid FROM pg_namespace WHERE nspname='hookstride_data';
+ IF EXISTS(SELECT FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+   WHERE d.defaclrole=owner_oid AND d.defaclnamespace IN(0,'hookstride_data'::regnamespace::oid)
+     AND d.defaclobjtype IN('r','f') AND a.grantee<>owner_oid) THEN RETURN false; END IF;
+ FOREACH candidate IN ARRAY ARRAY[
+   'hookstride_data.versioned_polling_runtime_evidence'::regclass::oid,
+   'hookstride_data.event_plan_polling_projection'::regclass::oid,
+   'hookstride_data.polling_runtime_receipts'::regclass::oid
+ ] LOOP
+   IF NOT EXISTS(SELECT FROM pg_class c WHERE c.oid=candidate AND c.relowner=owner_oid AND c.relkind='r')
+     OR EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+       WHERE c.oid=candidate AND a.grantee<>owner_oid)
+     OR EXISTS(SELECT FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
+       WHERE c.attrelid=candidate AND a.grantee<>owner_oid)
+     OR EXISTS(SELECT FROM pg_roles role_row WHERE role_row.oid<>owner_oid AND NOT role_row.rolsuper
+       AND role_row.rolname NOT IN('pg_read_all_data','pg_write_all_data')
+       AND (pg_has_role(role_row.oid,owner_oid,'MEMBER')
+         OR has_table_privilege(role_row.oid,candidate,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+         OR has_any_column_privilege(role_row.oid,candidate,'SELECT,INSERT,UPDATE,REFERENCES')))
+   THEN RETURN false; END IF;
+ END LOOP;
+ RETURN true;
+END;
+$private$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_polling_pins_private() FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.versioned_polling_role_pin(role_kind text,expected_target uuid,manifest text)
 RETURNS timestamptz LANGUAGE plpgsql SET search_path=pg_catalog AS $role$
 DECLARE pin hookstride_data.versioned_billing_role_commission%ROWTYPE; actual_target uuid;
@@ -68,6 +98,7 @@ BEGIN
    AND c.commissioning_until>clock_timestamp() FOR SHARE NOWAIT;
  IF NOT FOUND OR current_setting('role',true) IS DISTINCT FROM 'none'
    OR NOT hookstride_data.versioned_polling_role_acl(pin.login_oid,role_kind)
+   OR NOT hookstride_data.versioned_polling_pins_private()
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned polling role unavailable'; END IF;
  SELECT identity.target_id INTO actual_target FROM hookstride_data.versioned_billing_connection_identity() identity;
  IF actual_target IS DISTINCT FROM expected_target THEN
@@ -138,7 +169,8 @@ RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $ready$
      AND target=(SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
      AND e.expires_at>clock_timestamp() AND c.commissioning_until>clock_timestamp()
      AND r.expires_at=e.expires_at AND r.protocol='lease_v1'
-     AND hookstride_data.versioned_polling_role_acl(caller,'polling_runtime'))
+     AND hookstride_data.versioned_polling_role_acl(caller,'polling_runtime')
+     AND hookstride_data.versioned_polling_pins_private())
 $ready$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_polling_runtime_fresh(oid,uuid,text) FROM PUBLIC;
 
@@ -607,6 +639,9 @@ BEGIN
  deadline:=hookstride_data.versioned_polling_role_pin('polling_publisher',NEW.target_id,NEW.runtime_manifest_digest);
  IF NEW.expires_at<=clock_timestamp() OR NEW.expires_at>least(deadline,clock_timestamp()+interval '90 seconds')
    OR NOT hookstride_data.versioned_polling_runtime_fresh(NEW.runtime_login_oid,NEW.target_id,NEW.runtime_manifest_digest)
+   OR NOT EXISTS(SELECT FROM hookstride_data.versioned_polling_runtime_evidence e
+      WHERE e.login_oid=NEW.runtime_login_oid AND e.target_id=NEW.target_id
+        AND e.runtime_manifest_digest=NEW.runtime_manifest_digest AND NEW.expires_at<=e.expires_at)
    OR NOT hookstride_data.versioned_delivery_configuration_fresh(NEW.project_id,false)
    OR NOT hookstride_data.versioned_polling_historical_funding(NEW)
    OR NOT EXISTS(SELECT FROM hookstride_data.projects p

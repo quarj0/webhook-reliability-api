@@ -16,7 +16,7 @@ from apps.billing.event_plan_authority import revoke_event_plan_purchase
 from apps.billing.event_plan_runtime import activate_paid_event_plan
 from apps.controlplane.go_fleet_commission import commission_workspace
 from apps.controlplane.go_versioned_polling_refresh import publish_versioned_workspace_polling
-from apps.webhooks.models import APIKey, Endpoint
+from apps.webhooks.models import APIKey, Endpoint, Project
 from tests.test_versioned_auto_replay import ROOT, VersionedAutoReplayTests
 
 
@@ -122,7 +122,12 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
                 workspace_id=project.account_id, purchase_id=purchase.pk, target_id=self.target
             )
         endpoint = Endpoint.objects.create(
-            project=project, name="Versioned polling fixture", url="", transport="polling"
+            project=project,
+            name="Versioned polling fixture",
+            url="",
+            transport="polling",
+            auto_replay_epoch=None,
+            auto_replay_preference=False,
         )
         _, raw = APIKey.issue(project=project, name="Versioned polling acceptance")
         key = hashlib.sha256(raw.encode()).digest()
@@ -201,6 +206,18 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
             self.assertIn("--- PASS: TestActualVersionedPollingPublication", result.stdout)
 
         run("heartbeat")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"GRANT SELECT ON hookstride_data.versioned_polling_runtime_evidence TO {legacy}"
+            )
+        try:
+            self.assertEqual(publish(), 0)
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "REVOKE SELECT ON hookstride_data.versioned_polling_runtime_evidence "
+                    f"FROM {legacy}"
+                )
         self.assertEqual(publish(), 1)
         with connection.cursor() as cursor:
             cursor.execute(
@@ -290,6 +307,33 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
         run("active", consumer, first)
         with transaction.atomic():
             revoke_event_plan_purchase(purchase.record)
+        # A source project created just before the commercial stop still has
+        # only an inert target shell. It must not block existing funded reads.
+        inert = Project.objects.create(
+            account_id=project.account_id, name="Pending race", slug="pending-race"
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hookstride_data.projects(id,active,monthly_limit,config_expires_at) "
+                "VALUES(%s,false,0,TIMESTAMPTZ '1970-01-01 00:00:00+00')",
+                (inert.pk,),
+            )
+        with connect(owner, autocommit=True) as target:
+            self.assertEqual(
+                commission_workspace(
+                    target,
+                    workspace_id=project.account_id,
+                    expected_target_id=self.target,
+                    worker_login=worker,
+                    legacy_login=legacy,
+                    publisher_login=publisher,
+                    delivery_key=b"d" * 32,
+                    inbound_key=b"i" * 32,
+                ),
+                "draining",
+            )
+        inert.refresh_from_db()
+        self.assertIsNone(inert.django_admission_epoch)
         run("heartbeat")
         self.assertEqual(publish(), 1)
         with connect(tls(control), autocommit=True) as ctl:

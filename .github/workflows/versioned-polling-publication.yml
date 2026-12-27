@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/versioned-polling-publication.yml
       - apps/controlplane/go_versioned_polling_refresh.py
+      - apps/controlplane/go_versioned_project_commission.py
       - dataplane/versioned_polling_publication.sql
       - dataplane/versioned_polling_publication_test.go
       - tests/test_versioned_polling_publication.py

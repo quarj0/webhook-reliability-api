@@ -177,12 +177,20 @@ def prepare_versioned_workspace_configuration(
             )
             row = cursor.fetchone()
             if row is None:
+                if plan is None:
+                    # An uncommissioned source project must never prevent
+                    # refreshed delivery/read authority for already-funded work.
+                    pending = True
+                    continue
                 raise GoEscrowConflict(
                     "Fleet discovery must prepare the inert project shell."
                 )
             initial = not row[0]
             if initial:
-                if plan is None or project.django_admission_epoch is not None:
+                if plan is None:
+                    pending = True
+                    continue
+                if project.django_admission_epoch is not None:
                     raise GoEscrowConflict(
                         "Pristine source project or current paid scope unavailable."
                     )
