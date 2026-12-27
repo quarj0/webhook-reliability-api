@@ -772,8 +772,8 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             self.assertEqual(cursor.fetchone(),(3,3))
         # Actual Custom polling uses the Team10 baseline independent of
         # configurable project capacity. No fake queue or grant reuse.
-        source_epoch=uuid4()
-        Project.objects.filter(pk=project).update(django_admission_epoch=source_epoch)
+        source_epoch=Project.objects.get(pk=project).django_admission_epoch
+        self.assertIsNotNone(source_epoch)
         polling_destination=Endpoint.objects.create(
             project=self.project,name="Custom polling fixture",transport="polling",url="",
             auto_replay_epoch=None,auto_replay_preference=False,
@@ -891,7 +891,9 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             account_id=workspace,name="Replacement paid project",slug="replacement-paid",
             django_admission_epoch=uuid4(),
         )
-        Project.objects.filter(pk=project).update(django_admission_epoch=uuid4())
+        with self.assertRaises(DatabaseError),transaction.atomic():
+            Project.objects.filter(pk=project).update(django_admission_epoch=uuid4())
+        self.assertEqual(Project.objects.get(pk=project).django_admission_epoch,source_epoch)
         new_destination=uuid4()
         new_key=hashlib.sha256(b"synthetic-custom-replacement").digest()
         publisher_login="custom_scope_publisher_fixture"
