@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_inbound_source_projection 
     target_id uuid NOT NULL,
     lot_id uuid NOT NULL,
     activation_id uuid NOT NULL,
-    provider text NOT NULL CHECK(provider='custom'),
+    provider text NOT NULL CHECK(provider IN('custom','shopify','checkout','sumsub','standard_webhooks','gitbucket')),
     source_revision timestamptz NOT NULL,
     snapshot_sha256 bytea NOT NULL CHECK(octet_length(snapshot_sha256)=32),
     expires_at timestamptz NOT NULL CHECK(isfinite(expires_at))
@@ -241,8 +241,8 @@ BEGIN
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
-      AND src.provider='custom' AND src.provider=r.provider AND src.routing='rules'
-      AND src.reference_path='' AND src.go_managed AND src.is_active
+      AND src.provider IN('custom','shopify','checkout','sumsub','standard_webhooks','gitbucket') AND src.provider=r.provider AND src.routing='rules'
+      AND src.reference_path='' AND (src.provider='shopify' OR src.go_managed) AND src.is_active
       AND src.updated_at=r.source_revision AND c.control_revision=r.source_revision
       AND sha256(c.config)=r.snapshot_sha256 AND c.expires_at>clock_timestamp()
       AND s.environment='production' AND p.environment='production'
@@ -288,8 +288,8 @@ BEGIN
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
-      AND src.provider='custom' AND src.provider=r.provider AND src.routing='rules'
-      AND src.reference_path='' AND src.go_managed AND src.is_active
+      AND src.provider IN('custom','shopify','checkout','sumsub','standard_webhooks','gitbucket') AND src.provider=r.provider AND src.routing='rules'
+      AND src.reference_path='' AND (src.provider='shopify' OR src.go_managed) AND src.is_active
       AND src.updated_at=r.source_revision AND c.control_revision=r.source_revision
       AND sha256(c.config)=r.snapshot_sha256 AND c.expires_at>clock_timestamp()
       AND s.environment='production' AND p.environment='production'
@@ -382,17 +382,36 @@ BEGIN
     END IF;
     body_digest:=sha256(convert_to(raw_json,'UTF8'));
     verified_key:=encode(body_digest,'hex');
-    IF original ? 'id' AND original->'id'<>'null'::jsonb THEN
-        IF jsonb_typeof(original->'id') IS DISTINCT FROM 'string'
-           OR octet_length(original->>'id') NOT BETWEEN 1 AND 255
-        THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid signed event identity';
+    IF source_scope.provider='shopify' THEN
+        -- Shopify's HMAC does not bind delivery ID or topic headers.
+        verified_type:='shopify.event';
+    ELSIF source_scope.provider='gitbucket' THEN
+        -- GitBucket's HMAC does not bind Github-style headers.
+        verified_type:='gitbucket.event';
+    ELSIF source_scope.provider='standard_webhooks' THEN
+        -- Trusted restricted Go ingress has verified the canonical
+        -- Webhook-Id/timestamp/body signature; it is not an unsigned body ID.
+        IF external_key IS NULL OR octet_length(external_key) NOT BETWEEN 1 AND 255
+           OR external_key COLLATE "C" !~ '^[!-~]+$'
+           OR position('.' in external_key)>0 OR position(',' in external_key)>0
+        THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid signed event identity'; END IF;
+        verified_key:=external_key;
+        verified_type:=CASE WHEN jsonb_typeof(original->'type')='string' AND original->>'type'<>''
+                          THEN original->>'type' ELSE 'standard_webhooks.event' END;
+    ELSE
+        -- The current managed Custom, Checkout.com and Sumsub contracts
+        -- bind the entire JSON body and use its signed string ID/type.
+        IF original ? 'id' AND original->'id'<>'null'::jsonb THEN
+            IF jsonb_typeof(original->'id') IS DISTINCT FROM 'string'
+               OR octet_length(original->>'id') NOT BETWEEN 1 AND 255
+            THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid signed event identity'; END IF;
+            verified_key:=original->>'id';
         END IF;
-        verified_key:=original->>'id';
-    END IF;
-    verified_type:=CASE WHEN jsonb_typeof(original->'type')='string' THEN original->>'type' ELSE '' END;
-    IF verified_type='' THEN
-        verified_type:=CASE WHEN jsonb_typeof(original->'event_type')='string'
-                            THEN original->>'event_type' ELSE '' END;
+        verified_type:=CASE WHEN jsonb_typeof(original->'type')='string' THEN original->>'type' ELSE '' END;
+        IF verified_type='' THEN
+            verified_type:=CASE WHEN jsonb_typeof(original->'event_type')='string'
+                                THEN original->>'event_type' ELSE '' END;
+        END IF;
     END IF;
     IF verified_key IS DISTINCT FROM external_key OR verified_type IS DISTINCT FROM requested_type
        OR verified_type COLLATE "C" !~ '^[ -~]{1,160}$'

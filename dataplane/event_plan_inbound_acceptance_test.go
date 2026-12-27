@@ -42,6 +42,10 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 	}
 	defer db.Close()
 	mode := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_MODE")
+	provider := strings.TrimPrefix(mode, "provider-")
+	if !strings.HasPrefix(mode, "provider-") {
+		provider = "custom"
+	}
 	source, foreign, foreignDestination := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_SOURCE"),
 		os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_SOURCE"),
 		os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_DESTINATION")
@@ -55,6 +59,11 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal("isolated encrypted source reader unavailable")
 	}
+	if provider == "gitbucket" {
+		if err := addManagedNativePreview(managed, provider, "staging-serve-public-ingress"); err != nil {
+			t.Fatal("exact isolated provider preview unavailable")
+		}
+	}
 	server := httptest.NewTLSServer((api{
 		managedSources: managed, publicManagedIngress: true, publicV2API: true,
 		inbound: eventPlanInboundStore{db: db},
@@ -63,6 +72,7 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 	client := server.Client()
 	client.Timeout = 12 * time.Second
 	const secret = "synthetic-versioned-custom-source-secret"
+	sequence:=0
 	send := func(id, body string, valid bool, expected int) []byte {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
@@ -71,15 +81,59 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 			t.Fatal("cannot build fixture request")
 		}
 		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte(timestamp + "." + body))
-		signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-		if !valid {
-			signature = "sha256=" + strings.Repeat("0", 64)
-		}
+		sequence++
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Webhook-Timestamp", timestamp)
-		req.Header.Set("X-Webhook-Signature", signature)
+		switch provider {
+		case "shopify", "checkout", "sumsub", "gitbucket":
+			mac := hmac.New(sha256.New, []byte(secret))
+			mac.Write([]byte(body))
+			if !valid {
+				mac.Reset()
+				mac.Write([]byte("wrong-body"))
+			}
+			switch provider {
+			case "shopify":
+				req.Header.Set("X-Shopify-Hmac-Sha256", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+				req.Header.Set("X-Shopify-Topic", "unsigned.topic."+strconv.Itoa(sequence))
+				req.Header.Set("X-Shopify-Webhook-Id", "unsigned-delivery-id-"+strconv.Itoa(sequence))
+			case "checkout":
+				req.Header.Set("Cko-Signature", hex.EncodeToString(mac.Sum(nil)))
+			case "sumsub":
+				req.Header.Set("X-Payload-Digest", hex.EncodeToString(mac.Sum(nil)))
+				req.Header.Set("X-Payload-Digest-Alg", "HMAC_SHA256_HEX")
+			case "gitbucket":
+				req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+				req.Header.Set("X-Github-Event", "unsigned.topic."+strconv.Itoa(sequence))
+			}
+		case "standard_webhooks":
+			var data map[string]json.RawMessage
+			if json.Unmarshal([]byte(body), &data) != nil {
+				t.Fatal("invalid fixture body")
+			}
+			var id string
+			if json.Unmarshal(data["id"], &id) != nil || id == "" {
+				t.Fatal("missing synthetic signed header ID")
+			}
+			id="header-"+id // signed header deliberately differs from JSON id
+			mac := hmac.New(sha256.New, bytes.Repeat([]byte("c"),32))
+			mac.Write([]byte(id+"."+timestamp+"."+body))
+			if !valid {
+				mac.Reset()
+				mac.Write([]byte("wrong-body"))
+			}
+			req.Header.Set("Webhook-Id", id)
+			req.Header.Set("Webhook-Timestamp", timestamp)
+			req.Header.Set("Webhook-Signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+		default:
+			mac := hmac.New(sha256.New, []byte(secret))
+			mac.Write([]byte(timestamp + "." + body))
+			signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+			if !valid {
+				signature = "sha256=" + strings.Repeat("0", 64)
+			}
+			req.Header.Set("X-Webhook-Timestamp", timestamp)
+			req.Header.Set("X-Webhook-Signature", signature)
+		}
 		response, err := client.Do(req)
 		if err != nil {
 			t.Fatal("restricted inbound HTTPS unavailable")
@@ -99,6 +153,32 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 			t.Fatal("invalid inbound receipt")
 		}
 		return receipt
+	}
+	if strings.HasPrefix(mode, "provider-") {
+		prefix := `{"id":"fanout-one","type":"fixture.fanout","n":`
+		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
+		send(source, body, false, 401)
+		send(foreign, body, true, 404)
+		first := parse(send(source, body, true, 200), 2, false)
+		if parse(send(source, body, true, 200), 2, true).ID != first.ID {
+			t.Fatal("provider duplicate receipt changed")
+		}
+		if provider == "shopify" || provider == "gitbucket" {
+			if first.Type != provider+".event" {
+				t.Fatal("unsigned provider header influenced event type")
+			}
+			next := parse(send(source, `{"id":"fanout-one","type":"fixture.fanout","n":2}`, true, 200),2,false)
+			if next.ID == first.ID {
+				t.Fatal("distinct signed body reused unsigned identity")
+			}
+		} else {
+			send(source, `{"id":"fanout-one","type":"fixture.fanout","n":2}`, true, 409)
+			next := parse(send(source, `{"id":"zero-route","type":"fixture.unmatched"}`, true, 200),0,false)
+			if next.ID == first.ID {
+				t.Fatal("distinct zero-route provider notification lost identity")
+			}
+		}
+		return
 	}
 	if mode == "hold-inbound" || mode == "hold-released" {
 		prefix := `{"id":"fanout-one","type":"fixture.fanout","n":`
