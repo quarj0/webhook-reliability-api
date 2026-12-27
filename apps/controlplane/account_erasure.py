@@ -73,6 +73,10 @@ def workspace_scope(user):
 
 
 def unsettled_go_escrow(accounts, *, allow_bound_go=False):
+    from apps.billing.custom_runtime import legacy_purchase_allowed
+
+    if any(not legacy_purchase_allowed(account) for account in accounts):
+        return True
     allocations = WorkspaceGoAllocation.objects.filter(
         workspace_id__in=accounts, consumed__isnull=True,
     )
