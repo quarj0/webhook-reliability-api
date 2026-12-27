@@ -11,5 +11,5 @@ export function isManagedSourceProvider(slug: unknown): boolean {
 
 export function managedSourceSetup(value: unknown): string[] {
   if (!Array.isArray(value) || !value.every(slug => typeof slug === "string")) return [];
-  return MANAGED_SOURCE_OPTIONS.filter(([id]) => value.includes(id)).map(([id]) => id);
+  return MANAGED_SOURCE_OPTIONS.filter(([id]) => value.includes(id)).map(([id]) => id).sort();
 }
