@@ -32,14 +32,16 @@ test("local preview only uses confirmed development availability", async () => {
   }, 15), false);
   assert.equal(signal.aborted, true);
 });
-test("source-scoped commands reject paused, Go-managed and invalid sources", () => {
+test("source-scoped commands reject paused, unknown and invalid sources", () => {
   assert.equal(lib.eligiblePreviewSource(source), true);
-  for (const bad of [{ ...source, runtime: "go" }, { ...source, is_active: false }, { ...source, provider: "shopify" }, { ...source, id: "invalid; echo x" }]) {
+  assert.equal(lib.eligiblePreviewSource({...source,runtime:"go"}), true);
+  assert.equal(lib.eligiblePreviewSource({...source,runtime:"go",provider:"shopify"}), true);
+  for (const bad of [{ ...source, runtime: "unknown" }, { ...source, is_active: false }, { ...source, provider: "shopify" }, { ...source, id: "invalid; echo x" }]) {
     assert.equal(lib.eligiblePreviewSource(bad), false);
   }
   assert.equal(lib.previewCommand(project, source.id), "hookstride --env dev --project " + project + " listen 8000 --path /webhooks --source " + source.id);
   assert.equal(lib.previewCommand(project, "invalid; echo x"), null);
-  const markup = renderToStaticMarkup(React.createElement(LocalPreviewGuide, { projectId: project, sources: [source, { ...source, id: project, runtime: "go", name: "Excluded source" }] }));
+  const markup = renderToStaticMarkup(React.createElement(LocalPreviewGuide, { projectId: project, sources: [source, { ...source, id: project, runtime: "unknown", name: "Excluded source" }] }));
   assert.match(markup, /Preview source/);
   assert.doesNotMatch(markup, /Excluded source|Copy command/);
   assert.match(markup, /not the original provider signature/);
@@ -47,7 +49,7 @@ test("source-scoped commands reject paused, Go-managed and invalid sources", () 
 test("Local Development stays discoverable without exposing unavailable commands", () => {
   for (const [status, sources, message] of [
     ["ready", [], /Add an inbound source/],
-    ["ready", [{...source, runtime:"go"}], /Go-managed/],
+    ["ready", [{...source, is_active:false}], /active source/],
     ["restricted", [source], /developer role/],
     ["unavailable", [source], /Check again/],
     ["checking", [source], /Checking local forwarding/],
@@ -55,6 +57,7 @@ test("Local Development stays discoverable without exposing unavailable commands
     const html = renderToStaticMarkup(React.createElement(LocalPreviewGuide,
       {projectId:project, sources, status, retry:()=>{}}));
     assert.match(html, /Local Development/);
+    assert.doesNotMatch(html, /<details|<summary/);
     assert.match(html, message);
     assert.doesNotMatch(html, /Copy command|Choose a source|hookstride --env/);
   }

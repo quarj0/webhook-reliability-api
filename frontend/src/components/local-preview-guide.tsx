@@ -31,11 +31,11 @@ export function LocalPreviewGuide({ projectId, sources, status = "ready", retry 
     : status === "unavailable"
       ? "Couldn’t verify local forwarding for this project."
       : !sources.length ? "Add an inbound source to start local forwarding."
-      : !eligible.length ? "Local forwarding requires an active source. Go-managed sources and Shopify are not supported by this listener."
+      : !eligible.length ? "Local forwarding requires an active source. Choose a supported source or resume a paused one."
       : null;
   return (
-    <details className="rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-3 text-xs text-zinc-300">
-      <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Local Development · Local forwarding</summary>
+    <section aria-label="Local Development" className="rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-3 text-xs text-zinc-300">
+      <h3 className="text-sm font-semibold text-zinc-100">Local Development</h3>
       {status === "checking" ? <div role="status" aria-label="Checking local forwarding" className="hs-source-shimmer h-4 w-2/3 rounded" />
         : reason ? <div className="space-y-2"><p>{reason}</p>
           {status === "unavailable" && retry && <button type="button" className="text-indigo-300" onClick={retry}>Check again</button>}
@@ -48,6 +48,7 @@ export function LocalPreviewGuide({ projectId, sources, status = "ready", retry 
         </select>
       </label>
       {command && <>
+        {selected?.runtime === "go" && <p>Go forwarding previews newly accepted webhooks. Restart the listener after a delivery service restart.</p>}
         <p>Start a receiver at <code>127.0.0.1:8000/webhooks</code>, then run this command in your terminal.</p>
         <code className="block break-all rounded-lg bg-[#09090b] p-3 select-all">{command}</code>
         <button type="button" className="rounded-lg bg-indigo-600 text-white px-3 py-2" onClick={()=>void copy()}>Copy command</button>
@@ -55,6 +56,6 @@ export function LocalPreviewGuide({ projectId, sources, status = "ready", retry 
       </>}
       <p className="text-zinc-400">Use test data only. The listener receives a JSON envelope, not the original provider signature or authorization headers. Deduplicate by event ID. Press Ctrl+C to stop. Normal ingress usage applies.</p>
       </>}
-    </details>
+    </section>
   );
 }

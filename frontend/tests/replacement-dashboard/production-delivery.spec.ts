@@ -273,26 +273,34 @@ test("Production links connect routing, notifications, support and account token
   await expect(page.getByText("Delivery Transformations",{exact:true})).toBeVisible();
   await expect(page.getByText("Reference Routing",{exact:true})).toBeVisible();
   const nav=page.locator("aside nav");
+  await page.route("**/api/dashboard/live?section=local-preview&**",route=>route.fulfill({json:{available:true}}));
   await page.route("**/api/dashboard/live?section=sources&**",route=>{
     const params=new URL(route.request().url()).searchParams;
     const name=[params.get("sourceStatus"),params.get("sourceSort"),params.get("sourceQuery")].join("-");
-    return route.fulfill({json:{sources:[{id:projectId,name,provider:"github",is_active:true}],
-      sourcePagination:{count:1,page:1,limit:10,providerCounts:{github:1}},routes:[],capabilities:{}}});
+    return route.fulfill({json:{sources:[{id:projectId,name,provider:"github",runtime:"go",is_active:true}],
+      sourcePagination:{count:1,page:1,limit:10,providerCounts:{github:1}},routes:[],capabilities:{localPreview:true}}});
   });
   await nav.getByRole("button",{name:/Inbound Sources/}).click();
-  await expect(page.getByText("-volume-",{exact:true})).toBeVisible();
+  await expect(page.locator("tr").getByText("-volume-",{exact:true})).toBeVisible();
+  const guide=page.getByRole("region",{name:"Local Development"});
+  await expect(guide).toHaveCount(1);
+  await expect(guide.locator("summary")).toHaveCount(0);
+  await guide.locator("select").selectOption(projectId);
+  await expect(guide.getByText(/listen 8000/)).toBeVisible();
   const search=page.getByPlaceholder(/Filter sources by name/);
   const provider=page.getByRole("button",{name:/^GitHub.*1/});
   await provider.click();
   await provider.click();
   await page.getByRole("button",{name:"All (1)",exact:true}).click();
   await page.locator("select").filter({hasText:"Status: All"}).selectOption("Active");
-  await expect(page.getByText("active-volume-",{exact:true})).toBeVisible();
+  await expect(page.locator("tr").getByText("active-volume-",{exact:true})).toBeVisible();
   await page.locator("select").filter({hasText:"Sort: Name"}).selectOption("name");
-  await expect(page.getByText("active-name-",{exact:true})).toBeVisible();
+  await expect(page.locator("tr").getByText("active-name-",{exact:true})).toBeVisible();
   await search.fill("needle");
   await expect(page.locator("tr").filter({hasText:"active-name-needle"})).toBeVisible();
   await expect(search).toBeFocused();
+  await expect(guide).toHaveCount(1);
+  await expect(guide.getByText(/listen 8000/)).toBeVisible();
   await page.route(url=>url.pathname.includes("/alerts"),route=>{
     const path=new URL(route.request().url()).pathname;
     if(path.endsWith("/test"))return route.fulfill({status:429,json:{detail:"Test email limit reached (1 per hour). Try again next UTC hour."}});

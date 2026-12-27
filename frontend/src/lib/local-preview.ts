@@ -5,7 +5,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function eligiblePreviewSource(source: IncomingSource): boolean {
   return source.is_active === true && uuid.test(source.id) &&
-    source.runtime === undefined && source.provider !== "shopify";
+    (source.runtime === "go" || (source.runtime === undefined && source.provider !== "shopify"));
 }
 
 export function previewCommand(projectId: string, sourceId: string): string | null {
