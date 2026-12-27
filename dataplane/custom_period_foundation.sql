@@ -217,6 +217,19 @@ BEGIN
     ) THEN
         RAISE insufficient_privilege USING MESSAGE='Custom foundation default ACL is not owner-only';
     END IF;
+    -- PostgreSQL predefined all-data roles inherently have broad effective
+    -- rights; they are NOLOGIN. No other role may inherit or SET ROLE into
+    -- either role or the actual owner. Explicit ACLs are still inspected for
+    -- every grantee, including predefined roles.
+    IF EXISTS(
+        SELECT FROM pg_roles r WHERE r.oid<>operator_oid AND NOT r.rolsuper
+          AND r.rolname NOT IN('pg_read_all_data','pg_write_all_data')
+          AND (pg_has_role(r.oid,operator_oid,'MEMBER')
+            OR pg_has_role(r.oid,'pg_read_all_data'::regrole::oid,'MEMBER')
+            OR pg_has_role(r.oid,'pg_write_all_data'::regrole::oid,'MEMBER'))
+    ) THEN
+        RAISE insufficient_privilege USING MESSAGE='Custom foundation broad role membership';
+    END IF;
     FOREACH object_oid IN ARRAY ARRAY[
         'hookstride_data.custom_period_preparations'::regclass::oid,
         'hookstride_data.custom_period_grants'::regclass::oid,
@@ -225,7 +238,16 @@ BEGIN
         IF (SELECT relowner FROM pg_class WHERE oid=object_oid) IS DISTINCT FROM operator_oid THEN
             RAISE insufficient_privilege USING MESSAGE='Custom foundation table owner differs';
         END IF;
-        FOR candidate IN SELECT oid FROM pg_roles WHERE oid<>operator_oid AND NOT rolsuper LOOP
+        IF EXISTS(SELECT FROM pg_class c
+            CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+            WHERE c.oid=object_oid AND a.grantee<>operator_oid)
+            OR EXISTS(SELECT FROM pg_attribute c
+                CROSS JOIN LATERAL aclexplode(c.attacl) a
+                WHERE c.attrelid=object_oid AND a.grantee<>operator_oid) THEN
+            RAISE insufficient_privilege USING MESSAGE='Custom foundation explicit table ACL';
+        END IF;
+        FOR candidate IN SELECT oid FROM pg_roles WHERE oid<>operator_oid AND NOT rolsuper
+            AND rolname NOT IN('pg_read_all_data','pg_write_all_data') LOOP
             IF has_table_privilege(candidate.oid,object_oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                OR has_any_column_privilege(candidate.oid,object_oid,'SELECT,INSERT,UPDATE,REFERENCES') THEN
                 RAISE insufficient_privilege USING MESSAGE='Custom foundation has non-owner table access';
@@ -241,6 +263,11 @@ BEGIN
     ] LOOP
         IF (SELECT proowner FROM pg_proc WHERE oid=object_oid) IS DISTINCT FROM operator_oid THEN
             RAISE insufficient_privilege USING MESSAGE='Custom foundation function owner differs';
+        END IF;
+        IF EXISTS(SELECT FROM pg_proc p
+            CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+            WHERE p.oid=object_oid AND a.grantee<>operator_oid) THEN
+            RAISE insufficient_privilege USING MESSAGE='Custom foundation explicit function ACL';
         END IF;
         FOR candidate IN SELECT oid FROM pg_roles WHERE oid<>operator_oid AND NOT rolsuper LOOP
             IF has_function_privilege(candidate.oid,object_oid,'EXECUTE') THEN

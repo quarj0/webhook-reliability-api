@@ -78,6 +78,16 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
                 "ALTER DEFAULT PRIVILEGES IN SCHEMA hookstride_data "
                 "REVOKE SELECT ON TABLES FROM custom_fixture_untrusted",
             )
+            cursor.execute("GRANT pg_read_all_data TO custom_fixture_untrusted")
+        with (
+            self.assertRaises(DatabaseError) as error,
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(schema)
+        self.assertEqual(error.exception.__cause__.sqlstate, "42501")
+        with connection.cursor() as cursor:
+            cursor.execute("REVOKE pg_read_all_data FROM custom_fixture_untrusted")
             cursor.execute(schema)
             cursor.execute(
                 "SELECT has_table_privilege('custom_fixture_untrusted', "
