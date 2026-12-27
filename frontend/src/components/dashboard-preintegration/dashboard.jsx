@@ -1735,6 +1735,13 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
     void import('../new-dashboard/dashboard').catch(() => {});
   }, []);
   const [resourceCache] = useState(() => new Map());
+  const [supportSession] = useState(() => ({ threads: new Map() }));
+  useEffect(() => {
+    if (activeEnvironment === 'Production' && activeNav !== 'support') {
+      supportSession.section = activeNav;
+      supportSession.project = productionProject;
+    }
+  }, [activeEnvironment, activeNav, productionProject, supportSession]);
   const [profile, setProfile] = useState(initialProfile);
   const account = useLiveAccount(activeNav === 'account');
   // Retain only the latest verified identity when leaving Account Settings.
@@ -1743,7 +1750,7 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
   const previewBilling = usePreviewBillingState(activeEnvironment, INITIAL_BILLING_RECORDS);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
   if (isDelivery) {
-    return <ProductionDelivery inventory={inventory} resourceCache={resourceCache} activeNav={activeNav} setActiveNav={setActiveNav}
+    return <ProductionDelivery supportSession={supportSession} inventory={inventory} resourceCache={resourceCache} activeNav={activeNav} setActiveNav={setActiveNav}
       setActiveEnvironment={setActiveEnvironment} productionProject={productionProject}
       setProductionProject={setProductionProject} billingReturn={billingReturn} clearBillingReturn={clearBillingReturn} />;
   }

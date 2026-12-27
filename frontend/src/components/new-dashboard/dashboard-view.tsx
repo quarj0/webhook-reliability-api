@@ -83,7 +83,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     clearBillingReturn,
     activeEnvironment,
     setActiveEnvironment,
-    activeNav,
+    supportSession, activeNav,
     setActiveNav,
     live,
     authenticated,
@@ -490,7 +490,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
           {authenticated && activeNav === "support" && liveInventory.status === "ready" &&
-            <SupportSection key={userAccount.id+":"+activeProjectId} live activeProjectId={live ? activeProjectId : undefined} activeEnvironment={activeEnvironment}
+            <SupportSection navigate={setActiveNav} session={supportSession} actor={userAccount.id} key={userAccount.id+":"+activeProjectId} live activeProjectId={live ? activeProjectId : undefined} activeEnvironment={activeEnvironment}
               selectProject={live ? setActiveProjectId : undefined} projects={liveInventory.projects} />}
           {testing && activeNav === "alerts" && <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-2">
             <h2 className="text-sm font-semibold text-zinc-100">Alerts in Testing</h2>

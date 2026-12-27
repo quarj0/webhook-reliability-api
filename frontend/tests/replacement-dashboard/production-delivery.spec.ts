@@ -319,11 +319,16 @@ test("Production links connect routing, notifications, support and account token
   await expect(page.getByText("Open Destinations.")).toBeVisible();
   await page.route("**/api/support/ai",route=>{
     expect(route.request().postDataJSON()).toMatchObject({conversation:"fixture",project_id:projectId,guidance_only:true});
-    return route.fulfill({contentType:"text/event-stream",body:'event: delta\ndata: {"text":"Check its status."}\n\nevent: done\ndata: {"id":"answer"}\n\n'});
+    return route.fulfill({contentType:"text/event-stream",body:'event: delta\ndata: {"text":"Check its status. Open Delivery Inspector."}\n\nevent: done\ndata: {"id":"answer"}\n\n'});
   });
   await page.getByPlaceholder(/Ask about delivery errors/).fill("What next?");
   await page.getByRole("button",{name:"Ask AI"}).click();
-  await expect(page.getByText("Check its status.")).toBeVisible();
+  await expect(page.getByText("Check its status. Open Delivery Inspector.")).toBeVisible();
+  await expect(page.locator("article").getByRole("button",{name:"Delivery Inspector"}).last()).toBeVisible();
+  await page.locator("article").getByRole("button",{name:"Delivery Inspector"}).last().click();
+  await expect(page).toHaveURL(/section=logs/);
+  await nav.getByRole("button",{name:/Support & Docs/}).click();
+  await expect(page.getByText("Open Destinations.")).toBeVisible();
   await page.getByRole("button",{name:/More options for My delivery/}).click();
   await expect(page.getByRole("button",{name:"Copy link"})).toBeVisible();
   await expect(page.getByRole("button",{name:"Share",exact:true})).toBeVisible();

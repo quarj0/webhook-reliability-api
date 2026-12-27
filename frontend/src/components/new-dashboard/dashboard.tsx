@@ -72,11 +72,11 @@ export default function App({
 }
 
 // Keep authenticated delivery reads and one-time secrets out of preview storage.
-export function ProductionDelivery({inventory, resourceCache, activeNav, setActiveNav, setActiveEnvironment, productionProject, setProductionProject, billingReturn, clearBillingReturn}) {
+export function ProductionDelivery({supportSession, inventory, resourceCache, activeNav, setActiveNav, setActiveEnvironment, productionProject, setProductionProject, billingReturn, clearBillingReturn}) {
   const billing = usePreviewBillingState("Production", INITIAL_BILLING_RECORDS, false);
   return (
     <LiveStateContext.Provider value={true}>
-      <EnvironmentDashboard inventory={inventory} resourceCache={resourceCache} activeEnvironment="Production" live authenticated managedTesting={false}
+      <EnvironmentDashboard supportSession={supportSession} inventory={inventory} resourceCache={resourceCache} activeEnvironment="Production" live authenticated managedTesting={false}
         activeNav={activeNav} setActiveNav={setActiveNav} setActiveEnvironment={setActiveEnvironment}
         productionProject={productionProject} setProductionProject={setProductionProject}
         previewBilling={billing} billingReturn={billingReturn} clearBillingReturn={clearBillingReturn} />
@@ -85,7 +85,7 @@ export function ProductionDelivery({inventory, resourceCache, activeNav, setActi
 }
 
 function EnvironmentDashboard({
-  inventory, resourceCache,
+  supportSession, inventory, resourceCache,
   productionProject,
   setProductionProject,
   previewBilling,
@@ -910,6 +910,7 @@ function EnvironmentDashboard({
     !workspaceWideNavs.has(activeNav);
 
   return <DashboardView dashboard={{
+    supportSession,
     testing: managedTesting ? testing : null,
     previewProviders,
     envScopedEvents,

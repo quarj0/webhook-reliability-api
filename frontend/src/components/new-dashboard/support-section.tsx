@@ -10,9 +10,36 @@ import { SupportMarkdown } from "../support-markdown";
 import { Sparkles } from 'lucide-react';
 import { SupportTickets } from './support-tickets';
 
+const pages = {
+  logs:"Delivery Inspector", destinations:"Destinations", sources:"Inbound Sources",
+  "test-studio":"Test Webhook Studio", dlq:"DLQ & Auto-Replay", workspace:"Workspace & Team",
+  projects:"Projects", billing:"Billing & Quota", security:"API Keys & Security",
+  alerts:"Alerts & Issues", routing:"Routing & Transforms", portal:"Customer Portal",
+  account:"Account Settings", overview:"Overview",
+};
+
+function DashboardAnswer({content,navigate,contact}){
+  const clean=content.replace(/\[([^\]]+)\]\([^)]+\)/g,"$1");
+  const targets=new Set(Object.keys(pages).filter(key=>clean.includes(pages[key])));
+  if(/delivery|attempt|HTTP [45]\d\d/i.test(clean)) targets.add("logs");
+  if(/replay/i.test(clean)) targets.add("dlq");
+  if(/billing|quota|upgrade/i.test(clean)) targets.add("billing");
+  if(/api keys?/i.test(clean)) targets.add("security");
+  if(/destination/i.test(clean)) targets.add("destinations");
+  if(/inbound source/i.test(clean)) targets.add("sources");
+  return <><SupportMarkdown content={clean}/>
+    <div className="flex flex-wrap gap-3 text-indigo-300">
+      {[...targets].map(key=><button key={key} type="button" onClick={()=>navigate(key)}>{pages[key]}</button>)}
+      {clean.includes("Contact support below")&&<button type="button" onClick={contact}>Contact support</button>}
+    </div></>;
+}
+
 export function SupportSection({
+  actor,session,navigate,
   projects, selectProject, live, supportReply: previewReply, supportPrompt: previewPrompt, setSupportPrompt: previewSetPrompt, setSupportReply, activeProject, activeEnvironment, events, autoReplayEnabledCount, endpoints, supportTickets, setSupportTickets, activeProjectId,
 }) {
+  const [contact,setContact]=useState(false);
+  const scopeKey=JSON.stringify([actor,activeEnvironment,activeProjectId]);
   const [question,setQuestion] = useState("");
   const [answer,setAnswer] = useState("Ask about webhook delivery, retries or signature verification.");
   const [busy,setBusy] = useState(false);
@@ -81,7 +108,7 @@ export function SupportSection({
   useEffect(()=>{
     if(!live)return;
     const hash=new URLSearchParams(location.hash.slice(1));
-    const id=hash.get("conversation");
+    const id=hash.get("conversation") || session?.threads.get(scopeKey);
     const project=hash.get("project_id");
     if(id&&project&&project!==activeProjectId&&selectProject&&projects?.some(p=>p.id===project)){
       selectProject(project);
@@ -89,7 +116,7 @@ export function SupportSection({
     }
     void recents();
     if(id){
-      window.history.replaceState(window.history.state,"",location.pathname+location.search);
+      if(hash.has("conversation")) window.history.replaceState(window.history.state,"",location.pathname+location.search);
       void readHistory(id);
     }
   },[live,activeProjectId]);
@@ -101,14 +128,14 @@ export function SupportSection({
     }).catch(()=>{});
     return ()=>controller.abort();
   },[live]);
-  function startConversation(){conversation.current=undefined;threadId.current=undefined;transcript.current=[];setMenu("");setQuestion("");setAnswer("Ask a new question.");setNotice("");setMessageId("");}
+  function startConversation(){session?.threads.delete(scopeKey);conversation.current=undefined;threadId.current=undefined;transcript.current=[];setMenu("");setQuestion("");setAnswer("Ask a new question.");setNotice("");setMessageId("");}
   async function readHistory(id){
     if(busy)return;
     setBusy(true);
     setNotice("");
     try{
       const result=await load(id);
-      conversation.current=id;threadId.current=result.id;
+      session?.threads.set(scopeKey,id);conversation.current=id;threadId.current=result.id;
       transcript.current=result.messages;
       setAnswer(transcript.current);
       setQuestion("");setMenu("");
@@ -144,7 +171,7 @@ export function SupportSection({
     try {
       const response = await fetch("/api/support/ai", {
         method:"POST", headers:{"Content-Type":"application/json",...headers},
-        body:JSON.stringify({...scope,guidance_only:true,message:question.trim(),conversation:conversation.current}),
+        body:JSON.stringify({...scope,dashboard_section:session && session.project===activeProjectId ? pages[session.section] : undefined,guidance_only:true,message:question.trim(),conversation:conversation.current}),
         signal:AbortSignal.any([controller.signal,AbortSignal.timeout(60000)])
       });
       if (!response.ok || !response.body) throw Error();
@@ -162,7 +189,7 @@ export function SupportSection({
           const data = JSON.parse(line);
           if (event === "done" && typeof data.id === "string")setMessageId(data.id);
           if (event === "error") throw Error();
-          if (event === "start" && typeof data.conversation === "string") {conversation.current=data.conversation;threadId.current=data.id;}
+          if (event === "start" && typeof data.conversation === "string") {session?.threads.set(scopeKey,data.conversation);conversation.current=data.conversation;threadId.current=data.id;}
           if (event === "delta" && typeof data.text === "string") {
             reply += data.text;
             setAnswer(withReply(reply));
@@ -194,11 +221,17 @@ export function SupportSection({
                         {Array.isArray(supportReply) ? supportReply.map((turn,index)=>(
                           <article key={index} className="py-3 first:pt-0 last:pb-0 border-b last:border-0 border-zinc-800">
                             <h3 className="font-semibold mb-1.5 text-zinc-100">{turn.role==="user"?"You":"Assistant"}</h3>
-                            {turn.role==="user"?turn.content:<SupportMarkdown content={turn.content}/>}
+                            {turn.role==="user"?turn.content:live?<DashboardAnswer content={turn.content} navigate={navigate} contact={()=>setContact(true)}/>:<SupportMarkdown content={turn.content}/>}
                           </article>
                         )) : supportReply}
 
                       </div>
+                      {contact && <div className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center">
+                        <div role="dialog" aria-label="Contact support" className="w-full max-w-lg max-h-[85vh] overflow-auto rounded-xl bg-[#111113] p-4">
+                          <button className="text-indigo-300 mb-2" onClick={()=>setContact(false)}>Back to conversation</button>
+                          <SupportTickets live projectId={activeProjectId} environment={activeEnvironment}/>
+                        </div>
+                      </div>}
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
