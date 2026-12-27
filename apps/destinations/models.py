@@ -150,3 +150,25 @@ class StudioVerifier(models.Model):
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     public_key = models.BinaryField(max_length=32)
+
+
+class PortalBrand(models.Model):
+    workspace = models.OneToOneField("webhooks.Account", on_delete=models.CASCADE)
+    name = models.CharField(max_length=64)
+    accent = models.CharField(max_length=7)
+    logo = models.TextField(blank=True)
+    hostname = models.CharField(max_length=245, blank=True)
+    challenge = models.UUIDField(default=uuid.uuid4)
+    verified_until = models.DateTimeField(null=True)
+
+
+class PortalSession(models.Model):
+    """At most one short-lived customer delegation per destination."""
+    destination = models.OneToOneField(Endpoint, on_delete=models.CASCADE)
+    issuer = models.ForeignKey("controlplane.ControlToken", on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64, unique=True)
+    scope_digest = models.CharField(max_length=64)
+    route_ids = models.JSONField(default=list)
+    expires_at = models.DateTimeField()
+    test_id = models.UUIDField(default=uuid.uuid4)
+    test_receipt = models.UUIDField(null=True)
