@@ -204,6 +204,33 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
             return cursor.fetchone()[0]
 
+    def test_actual_custom_preparation_blocks_with_versioned_lot(self):
+        purchase = self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+            self.publish_fixture_lot(purchase)
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT / "dataplane/custom_period_foundation.sql").read_text())
+            cursor.execute(
+                "SELECT hookstride_data.custom_conflicting_event_plan_lot(%s)",
+                (self.project.account_id,),
+            )
+            self.assertTrue(cursor.fetchone()[0])
+        with (
+            self.assertRaisesMessage(DatabaseError, "custom preparation scope unavailable"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                """INSERT INTO hookstride_data.custom_period_preparations
+                   (period_id,workspace_id,target_id,billing_record_id,project_ids,
+                    allocated,project_limit,retention_days,delivery_capacity_per_second,
+                    payload_policy,terms_sha256,runtime_manifest_digest,expires_at)
+                   VALUES(%s,%s,%s,%s,ARRAY[%s]::uuid[],1000000,10,90,50,
+                          'payload-64kib-v1',%s,%s,clock_timestamp()+interval '5 minutes')""",
+                (uuid4(),self.project.account_id,self.target,uuid4(),self.project.pk,
+                 "a"*64,"b"*64),
+            )
+
     def test_new_team_clock_without_same_db_target_is_rolled_back(self):
         purchase = self.make_purchase("team",250_000)
         with self.assertRaises(DatabaseError), transaction.atomic():
@@ -423,17 +450,9 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         with transaction.atomic():
             self.stamp_fixture_activation(first)
             first_lot = self.publish_fixture_lot(first)
-        # The executable checkout runtime is deliberately absent; future-purchase
-        # eligibility stays closed after first history until its own witness exists.
-        # Model the already independently paid second lot in this isolated owner
-        # meter fixture without changing the commercial guard in release source.
-        with patch(
-            "apps.billing.event_plan_authority.legacy_event_purchase_allowed",
-            return_value=True,
-        ):
-            # Distinct pack size issues a fresh signed preview. Two identical
-            # previews in the same second intentionally share a consumed digest.
-            second = self.make_purchase(units=100_000)
+        # A distinct pack size issues a fresh signed preview; identical
+        # previews in the same second intentionally share a consumed digest.
+        second = self.make_purchase(units=100_000)
         with transaction.atomic():
             self.stamp_fixture_activation(second)
             second_lot = self.publish_fixture_lot(second)

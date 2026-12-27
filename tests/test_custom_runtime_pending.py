@@ -437,6 +437,28 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         self.assertEqual(period.ends_at-period.starts_at, timedelta(days=30))
         self.assertEqual(activated.activation_digest, period.activation_digest)
         self.assertEqual(activated.activation_confirmed_at, period.starts_at)
+        # Install the real sibling authority, not the earlier synthetic table,
+        # and prove an active Custom grant blocks a new versioned lot.
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            cursor.execute(Path("dataplane/event_plan_meter.sql").read_text())
+            cursor.execute(
+                "SELECT hookstride_data.event_plan_meter_conflicting_grant(%s)", (workspace,),
+            )
+            self.assertTrue(cursor.fetchone()[0])
+        with (
+            self.assertRaisesMessage(DatabaseError, "event plan lot source unavailable"),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_meter_lots
+                   (lot_id,workspace_id,target_id,purchase_id,kind,policy,
+                    terms_sha256,runtime_manifest_digest,activation_digest,allocated,activated_at)
+                   VALUES(%s,%s,%s,%s,'flex','payload-64kib-v1',%s,%s,%s,25000,
+                          clock_timestamp())""",
+                (uuid4(),workspace,target,uuid4(),"a"*64,"b"*64,"c"*64),
+            )
         self.assertIsNotNone(active_custom_period(workspace))
         self.assertTrue(paid_period_activation_confirmed(period))
         self.assertFalse(legacy_intake_allowed(workspace))

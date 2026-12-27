@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - review/dev-event-plan-meter-foundation-20261227
+      - review/dev-billing-runtime-composition-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -131,6 +132,7 @@ jobs:
           from xml.etree import ElementTree
           rows = ElementTree.parse(sys.argv[1]).findall(".//testcase")
           required = {
+              "test_actual_custom_preparation_blocks_with_versioned_lot",
               "test_new_team_clock_without_same_db_target_is_rolled_back",
               "test_source_debit_rolls_back_without_exact_both_target_lots",
               "test_mixed_legacy_and_payload_exact_once_across_concurrent_receipts",
