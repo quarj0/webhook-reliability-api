@@ -163,8 +163,9 @@ def test_real_full_archive_snapshot_restore_and_restricted_reader(tmp_path, monk
             (id,project_id,destination_id,event_type,payload,idempotency_key)
             VALUES(%s,%s,%s,'fixture.backup',jsonb_build_object('fixture',%s::text),'stable-receipt')""",
                            (EVENT, PROJECT, DESTINATION, SECRET))
-        connection.execute("INSERT INTO hookstride_data.delivery_outbox(event_id) VALUES(%s)",
-                           (EVENT,))
+        connection.execute("INSERT INTO hookstride_data.delivery_outbox"
+                           "(event_id,scope_project,scope_destination) VALUES(%s,%s,%s)",
+                           (EVENT, PROJECT, DESTINATION))
         connection.execute("""INSERT INTO hookstride_data.acceptance_receipts
             (project_id,scope,idempotency_key,fingerprint,result)
             VALUES(%s,%s,'stable-receipt',%s,jsonb_build_array(jsonb_build_object('id',%s::text)))""",
