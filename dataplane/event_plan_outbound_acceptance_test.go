@@ -39,19 +39,22 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		t.Fatal("restricted fixture connection unavailable")
 	}
 	defer db.Close()
-	// Actual login has no direct read/write rights to protected ledgers.
-	for _, query := range []string{
-		"SELECT count(*) FROM hookstride_data.event_plan_meter_lots",
-		"SELECT count(*) FROM hookstride_data.events",
-		"SELECT count(*) FROM hookstride_data.event_plan_outbound_runtime",
-		"SELECT count(*) FROM hookstride_data.versioned_outbound_acceptance_witness",
-		"SELECT hookstride_data.event_plan_debit_outbound(NULL,NULL,NULL,NULL,NULL,NULL)",
-		"UPDATE hookstride_data.event_plan_meter_lots SET consumed=0 WHERE false",
-	} {
-		_, err = db.Exec(ctx, query)
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-			t.Fatal("restricted role acquired direct ledger access")
+	mode := os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_MODE")
+	if mode != "drift" {
+		// Actual login has no direct read/write rights to protected ledgers.
+		for _, query := range []string{
+			"SELECT count(*) FROM hookstride_data.event_plan_meter_lots",
+			"SELECT count(*) FROM hookstride_data.events",
+			"SELECT count(*) FROM hookstride_data.event_plan_outbound_runtime",
+			"SELECT count(*) FROM hookstride_data.versioned_outbound_acceptance_witness",
+			"SELECT hookstride_data.event_plan_debit_outbound(NULL,NULL,NULL,NULL,NULL,NULL)",
+			"UPDATE hookstride_data.event_plan_meter_lots SET consumed=0 WHERE false",
+		} {
+			_, err = db.Exec(ctx, query)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+				t.Fatal("restricted role acquired direct ledger access")
+			}
 		}
 	}
 	first, second, foreign := os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_FIRST"),
@@ -61,16 +64,18 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 			t.Fatal("invalid disposable destination")
 		}
 	}
-	// A restricted runtime cannot present a measured string that disagrees
-	// with the actual canonical event, even if it possesses the exact key.
-	digest := sha256.Sum256([]byte("whrk_synthetic_event_plan_write"))
-	canonical := fmt.Sprintf(`[{"endpoint":%q,"event_type":"fixture.mismatch","payload":1}]`, first)
-	mismatchedRaw := fmt.Sprintf(`{%q:"2"}`, first)
-	_, err = db.Exec(ctx, "SELECT * FROM hookstride_data.event_plan_accept_outbound($1,$2,$3,$4,$5::jsonb)",
-		digest[:], first, "raw-mismatch", canonical, mismatchedRaw)
-	var mismatch *pgconn.PgError
-	if !errors.As(err, &mismatch) || mismatch.Code != "22023" {
-		t.Fatal("restricted raw evidence mismatch was not rejected")
+	if mode != "drift" {
+		// A restricted runtime cannot present a measured string that disagrees
+		// with the actual canonical event, even if it possesses the exact key.
+		digest := sha256.Sum256([]byte("whrk_synthetic_event_plan_write"))
+		canonical := fmt.Sprintf(`[{"endpoint":%q,"event_type":"fixture.mismatch","payload":1}]`, first)
+		mismatchedRaw := fmt.Sprintf(`{%q:"2"}`, first)
+		_, err = db.Exec(ctx, "SELECT * FROM hookstride_data.event_plan_accept_outbound($1,$2,$3,$4,$5::jsonb)",
+			digest[:], first, "raw-mismatch", canonical, mismatchedRaw)
+		var mismatch *pgconn.PgError
+		if !errors.As(err, &mismatch) || mismatch.Code != "22023" {
+			t.Fatal("restricted raw evidence mismatch was not rejected")
+		}
 	}
 	store := eventPlanOutboundStore{postgresStore{db: db}}
 	server := httptest.NewTLSServer((api{writes: store, publicV2API: true}).routes())
@@ -123,7 +128,11 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		return result.ID
 	}
 
-	if os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_MODE") == "legacy" {
+	if mode == "drift" {
+		assertStatus(single, token, "role-drift", item(first, `null`), 503)
+		return
+	}
+	if mode == "legacy" {
 		// A grandfathered event-v1 lot consumes one unit even at this size.
 		original := receiptID(assertStatus(single, token, "legacy-raw", item(first, payload(65537)), 201))
 		if receiptID(assertStatus(single, token, "legacy-raw", item(first, `{"n":1}`), 200)) != original {

@@ -12,6 +12,8 @@ on:
       - apps/controlplane/account_erasure.py
       - apps/webhooks/usage.py
       - dataplane/custom_period_foundation.sql
+      - dataplane/versioned_outbound_acceptance_witness.sql
+      - dataplane/event_plan_outbound_acceptance.sql
       - tests/test_custom_runtime_pending.py
   pull_request:
     branches: ['review/dev-custom-runtime-foundation-20261227']

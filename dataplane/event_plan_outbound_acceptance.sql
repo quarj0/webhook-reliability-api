@@ -97,7 +97,8 @@ DECLARE
 BEGIN
     SELECT oid INTO caller FROM pg_roles
     WHERE rolname=session_user AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
-      AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication;
+      AND NOT rolinherit AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication
+      AND (rolvaliduntil IS NULL OR rolvaliduntil>clock_timestamp());
     SELECT * INTO role_pin FROM hookstride_data.event_plan_outbound_runtime
     WHERE singleton AND login_oid=caller FOR SHARE NOWAIT;
     IF NOT FOUND OR caller IS NULL OR current_setting('role',true) IS DISTINCT FROM 'none'
@@ -106,17 +107,27 @@ BEGIN
        OR pg_has_role(caller,current_user::regrole::oid,'MEMBER')
        OR pg_has_role(caller,'pg_read_all_data'::regrole::oid,'MEMBER')
        OR pg_has_role(caller,'pg_write_all_data'::regrole::oid,'MEMBER')
-       OR EXISTS(SELECT FROM unnest(ARRAY[
-           'hookstride_data.events'::regclass::oid,
-           'hookstride_data.delivery_outbox'::regclass::oid,
-           'hookstride_data.acceptance_receipts'::regclass::oid,
-           'hookstride_data.event_plan_meter_lots'::regclass::oid,
-           'hookstride_data.event_plan_meter_parts'::regclass::oid,
-           'hookstride_data.event_plan_meter_receipts'::regclass::oid,
-           'hookstride_data.event_plan_outbound_runtime'::regclass::oid,
-           'hookstride_data.versioned_outbound_acceptance_witness'::regclass::oid
-       ]) object(id) WHERE has_table_privilege(caller,object.id,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
-           OR has_any_column_privilege(caller,object.id,'INSERT,UPDATE'))
+       OR EXISTS(SELECT FROM pg_auth_members WHERE member=caller OR roleid=caller)
+       OR has_schema_privilege(caller,'hookstride_data','CREATE')
+       OR has_schema_privilege(caller,'public','CREATE')
+       OR EXISTS(
+           SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname IN('hookstride_data','public') AND c.relkind IN('r','p','v','m','f')
+             AND (has_table_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                  OR has_any_column_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+       )
+       OR EXISTS(
+           SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname IN('hookstride_data','public') AND c.relkind='S'
+             AND has_sequence_privilege(caller,c.oid,'SELECT,USAGE,UPDATE')
+       )
+       OR EXISTS(
+           SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+           WHERE n.nspname IN('hookstride_data','public')
+             AND p.oid<>'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)'::regprocedure::oid
+             AND ((p.prosecdef AND has_function_privilege(caller,p.oid,'EXECUTE'))
+                  OR EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=caller))
+       )
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned runtime unavailable';
     END IF;
     SELECT id INTO target FROM hookstride_data.workspace_escrow_authority WHERE singleton;

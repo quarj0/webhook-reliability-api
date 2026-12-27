@@ -9,6 +9,10 @@ on:
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
+      - 'dataplane/event_plan_outbound_acceptance*'
+      - 'dataplane/versioned_outbound_acceptance_witness.sql'
+      - 'dataplane/intake.go'
+      - 'dataplane/raw_payload_measurement*'
       - 'dataplane/schema.sql'
       - 'dataplane/workspace_budget.sql'
       - 'tests/test_event_plan_meter_foundation.py'

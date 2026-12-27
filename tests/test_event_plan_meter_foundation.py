@@ -300,20 +300,82 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 user="event_plan_outbound_fixture",password="synthetic-event-plan-outbound",
                 sslmode="disable",
             )
-            result=subprocess.run(
-                [runner,"-test.run","^TestVersionedOutboundRestrictedHTTPS$","-test.v"],
-                timeout=50,check=False,capture_output=True,text=True,
-                env={
-                    "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
-                    "HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_DSN":dsn,
-                    "HOOKSTRIDE_VERSIONED_OUTBOUND_FIRST":str(first),
-                    "HOOKSTRIDE_VERSIONED_OUTBOUND_SECOND":str(second),
-                    "HOOKSTRIDE_VERSIONED_OUTBOUND_FOREIGN":str(foreign),
-                    "HOOKSTRIDE_VERSIONED_OUTBOUND_MODE":mode,
-                },
-            )
-            self.assertEqual(result.returncode,0,result.stdout[-4000:])
-            self.assertIn("--- PASS: TestVersionedOutboundRestrictedHTTPS",result.stdout)
+            def invoke(test_mode):
+                result=subprocess.run(
+                    [runner,"-test.run","^TestVersionedOutboundRestrictedHTTPS$","-test.v"],
+                    timeout=50,check=False,capture_output=True,text=True,
+                    env={
+                        "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_DSN":dsn,
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_FIRST":str(first),
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_SECOND":str(second),
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_FOREIGN":str(foreign),
+                        "HOOKSTRIDE_VERSIONED_OUTBOUND_MODE":test_mode,
+                    },
+                )
+                self.assertEqual(result.returncode,0,result.stdout[-4000:])
+                self.assertIn("--- PASS: TestVersionedOutboundRestrictedHTTPS",result.stdout)
+
+            if mode=="new":
+                drifts=(
+                    (
+                        "GRANT SELECT ON hookstride_data.event_plan_meter_lots "
+                        "TO event_plan_outbound_fixture",
+                        "REVOKE SELECT ON hookstride_data.event_plan_meter_lots "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT EXECUTE ON FUNCTION "
+                        "hookstride_data.event_plan_meter_conflicting_grant(uuid) "
+                        "TO event_plan_outbound_fixture",
+                        "REVOKE EXECUTE ON FUNCTION "
+                        "hookstride_data.event_plan_meter_conflicting_grant(uuid) "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT CREATE ON SCHEMA hookstride_data TO event_plan_outbound_fixture",
+                        "REVOKE CREATE ON SCHEMA hookstride_data FROM event_plan_outbound_fixture",
+                    ),
+                )
+                for grant,revoke in drifts:
+                    with connection.cursor() as cursor:
+                        cursor.execute(grant)
+                    try:
+                        invoke("drift")
+                    finally:
+                        with connection.cursor() as cursor:
+                            cursor.execute(revoke)
+                with connection.cursor() as cursor:
+                    cursor.execute("CREATE ROLE event_plan_outbound_extra NOLOGIN")
+                try:
+                    for grant,revoke in (
+                        (
+                            "GRANT event_plan_outbound_extra TO event_plan_outbound_fixture",
+                            "REVOKE event_plan_outbound_extra FROM event_plan_outbound_fixture",
+                        ),
+                        (
+                            "GRANT event_plan_outbound_fixture TO event_plan_outbound_extra",
+                            "REVOKE event_plan_outbound_fixture FROM event_plan_outbound_extra",
+                        ),
+                    ):
+                        with connection.cursor() as cursor:
+                            cursor.execute(grant)
+                        try:
+                            invoke("drift")
+                        finally:
+                            with connection.cursor() as cursor:
+                                cursor.execute(revoke)
+                finally:
+                    with connection.cursor() as cursor:
+                        cursor.execute("DROP ROLE event_plan_outbound_extra")
+                with connection.cursor() as cursor:
+                    cursor.execute("ALTER ROLE event_plan_outbound_fixture INHERIT")
+                try:
+                    invoke("drift")
+                finally:
+                    with connection.cursor() as cursor:
+                        cursor.execute("ALTER ROLE event_plan_outbound_fixture NOINHERIT")
+            invoke(mode)
         finally:
             with connection.cursor() as cursor:
                 cursor.execute("DROP OWNED BY event_plan_outbound_fixture")
