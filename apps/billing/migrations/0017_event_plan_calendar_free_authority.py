@@ -78,12 +78,12 @@ def install(apps, editor):
           MESSAGE='Free exact single project unavailable'; END IF;
       -- Preserve every old current-calendar source/target record. Previously
       -- admitted old funded deliveries may remain queued; no drain or reset.
-      IF EXISTS(SELECT FROM public.billing_workspacegoallocation old
-           WHERE old.workspace_id=NEW.workspace_id AND (old.month=NEW.calendar_month OR
-          old.consumed IS NULL))
-         OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants old
-           WHERE old.workspace_id=NEW.workspace_id AND (old.month=NEW.calendar_month OR
-          old.sealed_at IS NULL))
+      IF EXISTS(SELECT FROM public.billing_workspacegoallocation legacy_source
+           WHERE legacy_source.workspace_id=NEW.workspace_id AND (legacy_source.month=NEW.calendar_month OR
+          legacy_source.consumed IS NULL))
+         OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants legacy_target
+           WHERE legacy_target.workspace_id=NEW.workspace_id AND (legacy_target.month=NEW.calendar_month OR
+          legacy_target.sealed_at IS NULL))
          OR EXISTS(SELECT FROM public.webhooks_usagemonthly u
            JOIN public.webhooks_project p ON p.id=u.project_id
            WHERE p.account_id=NEW.workspace_id AND p.environment='production'
@@ -96,15 +96,121 @@ def install(apps, editor):
           AND state='held')
       THEN RAISE EXCEPTION USING ERRCODE='HSB02',
           MESSAGE='Current calendar or legacy holds retain previous terms'; END IF;
-      IF EXISTS(SELECT FROM public.billing_workspacegoallocation old
-          LEFT JOIN hookstride_data.workspace_intake_grants g ON g.allocation_id=old.id
-             AND g.workspace_id=old.workspace_id AND g.month=old.month
-          WHERE old.workspace_id=NEW.workspace_id AND (
-             old.target_id<>NEW.target_id OR g.allocation_id IS NULL OR g.sealed_at IS NULL
-             OR old.consumed IS DISTINCT FROM g.consumed OR old.units IS DISTINCT FROM g.allocated
-             OR old.epoch IS DISTINCT FROM g.allocation_epoch))
-      THEN RAISE EXCEPTION USING ERRCODE='HSB02',
-          MESSAGE='Historical calendar reconciliation differs'; END IF;
+      IF (
+        EXISTS(SELECT FROM public.billing_workspacegoallocation s
+          WHERE s.workspace_id=NEW.workspace_id AND (
+            s.consumed IS NULL OR s.observed_consumed IS NOT NULL OR s.usage_observed_at IS NULL
+            OR (s.target_id IS NOT NULL AND s.target_id IS DISTINCT FROM NEW.target_id)
+            OR jsonb_typeof(s.project_ids) IS DISTINCT FROM 'array'
+            OR jsonb_array_length(s.project_ids)=0
+            OR jsonb_array_length(s.project_ids)<>(SELECT count(DISTINCT item.id)
+                FROM jsonb_array_elements_text(s.project_ids) item(id))
+            OR EXISTS(SELECT FROM jsonb_array_elements_text(s.project_ids) item(id)
+              WHERE NOT EXISTS(SELECT FROM public.webhooks_project wp
+               WHERE wp.id::text=item.id AND wp.account_id=NEW.workspace_id
+                 AND wp.environment='production'))
+            OR (s.target_id IS NULL AND (s.consumed<>0
+                OR s.project_usage IS DISTINCT FROM '{}'::jsonb
+                OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants g
+                    WHERE g.workspace_id=s.workspace_id AND g.month=s.month)
+                OR EXISTS(SELECT FROM hookstride_data.monthly_usage u
+                    JOIN hookstride_data.workspace_intake_projects b ON b.project_id=u.project_id
+                    WHERE b.workspace_id=s.workspace_id AND u.month=s.month AND u.accepted>0)
+                OR EXISTS(SELECT FROM public.webhooks_usagemonthly u
+                    JOIN public.webhooks_project wp ON wp.id=u.project_id
+                    WHERE wp.account_id=s.workspace_id AND wp.environment='production'
+                      AND u.period_start=s.month AND u.go_events_ingested>0)))
+          ))
+                OR EXISTS(SELECT FROM public.billing_workspacegoallocation s
+                    WHERE s.workspace_id=NEW.workspace_id
+                      AND s.target_id=NEW.target_id AND NOT EXISTS(
+                        SELECT FROM hookstride_data.workspace_intake_grants prior
+                        WHERE prior.allocation_id=s.id AND prior.workspace_id=s.workspace_id))
+                OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants prior
+                    LEFT JOIN public.billing_workspacegoallocation s ON s.id=prior.allocation_id
+                    WHERE prior.workspace_id=NEW.workspace_id AND (
+                        prior.sealed_at IS NULL OR s.id IS NULL
+                        OR s.workspace_id<>prior.workspace_id
+                        OR s.target_id IS DISTINCT FROM NEW.target_id
+                        OR s.epoch IS DISTINCT FROM prior.allocation_epoch
+                        OR s.month<>prior.month OR s.units<>prior.allocated
+                        OR s.expires_at<>prior.expires_at
+                        OR s.consumed IS DISTINCT FROM prior.consumed
+                        OR s.observed_consumed IS NOT NULL OR s.usage_observed_at IS NULL
+                        OR s.usage_observed_at<prior.sealed_at
+                        OR jsonb_typeof(s.project_ids) IS DISTINCT FROM 'array'
+                        OR jsonb_array_length(s.project_ids)=0
+                        OR EXISTS(SELECT FROM jsonb_array_elements_text(s.project_ids) item(id)
+                            WHERE NOT EXISTS(SELECT FROM public.webhooks_project wp
+                                WHERE wp.id::text=item.id AND wp.account_id=NEW.workspace_id
+                                  AND wp.environment='production'))
+                        OR (SELECT jsonb_agg(gp.project_id::text ORDER BY gp.project_id::text)
+                            FROM hookstride_data.workspace_intake_grant_projects gp
+                            WHERE gp.allocation_id=prior.allocation_id) IS DISTINCT FROM
+                           (SELECT jsonb_agg(item.id ORDER BY item.id)
+                            FROM jsonb_array_elements_text(s.project_ids) item(id))
+                        OR s.project_usage IS DISTINCT FROM (SELECT coalesce(
+                            jsonb_object_agg(gp.project_id::text,u.accepted),'{}'::jsonb)
+                            FROM hookstride_data.workspace_intake_grant_projects gp
+                            JOIN hookstride_data.monthly_usage u ON u.project_id=gp.project_id
+                            WHERE gp.allocation_id=prior.allocation_id AND u.month=prior.month
+                              AND u.accepted>0)
+                        OR prior.consumed<>(SELECT coalesce(sum(u.accepted),0)
+                            FROM hookstride_data.workspace_intake_grant_projects gp
+                            JOIN hookstride_data.monthly_usage u ON u.project_id=gp.project_id
+                            WHERE gp.allocation_id=prior.allocation_id AND u.month=prior.month
+                              AND u.accepted>0)
+                        OR EXISTS(SELECT FROM hookstride_data.workspace_intake_projects b
+                            JOIN hookstride_data.monthly_usage u ON u.project_id=b.project_id
+                            WHERE b.workspace_id=prior.workspace_id AND u.month=prior.month
+                              AND u.accepted>0 AND NOT EXISTS(
+                                SELECT FROM hookstride_data.workspace_intake_grant_projects gp
+                                WHERE gp.allocation_id=prior.allocation_id
+                                  AND gp.project_id=b.project_id))
+                        OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grant_projects gp
+                            JOIN hookstride_data.monthly_usage u ON u.project_id=gp.project_id
+                            WHERE gp.allocation_id=prior.allocation_id AND u.month=prior.month
+                              AND u.accepted>0 AND NOT EXISTS(
+                                SELECT FROM public.webhooks_usagemonthly source_usage
+                                WHERE source_usage.project_id=gp.project_id
+                                  AND source_usage.period_start=prior.month
+                                  AND source_usage.go_events_ingested=u.accepted))
+                        OR EXISTS(SELECT FROM public.webhooks_usagemonthly su
+                            JOIN public.webhooks_project wp ON wp.id=su.project_id
+                            WHERE wp.account_id=prior.workspace_id AND wp.environment='production'
+                              AND su.period_start=prior.month AND su.go_events_ingested>0
+                              AND NOT EXISTS(SELECT FROM
+          hookstride_data.workspace_intake_grant_projects gp
+                                JOIN hookstride_data.monthly_usage u ON u.project_id=gp.project_id
+                                WHERE gp.allocation_id=prior.allocation_id AND u.month=prior.month
+                                  AND gp.project_id=su.project_id AND
+          u.accepted=su.go_events_ingested))
+                    ))
+                OR EXISTS(SELECT FROM public.webhooks_usagemonthly su
+                    JOIN public.webhooks_project wp ON wp.id=su.project_id
+                    WHERE wp.account_id=NEW.workspace_id AND wp.environment='production'
+                      AND su.go_events_ingested>0 AND NOT EXISTS(
+                        SELECT FROM hookstride_data.workspace_intake_grants g
+                        JOIN hookstride_data.workspace_intake_grant_projects gp ON
+          gp.allocation_id=g.allocation_id
+                        JOIN hookstride_data.monthly_usage u ON u.project_id=gp.project_id AND
+          u.month=g.month
+                        WHERE g.workspace_id=NEW.workspace_id AND g.month=su.period_start
+                          AND g.sealed_at IS NOT NULL AND gp.project_id=su.project_id
+                          AND u.accepted=su.go_events_ingested))
+                OR EXISTS(SELECT FROM hookstride_data.monthly_usage u
+                    JOIN hookstride_data.workspace_intake_projects b ON b.project_id=u.project_id
+                    WHERE b.workspace_id=NEW.workspace_id AND u.accepted>0 AND NOT EXISTS(
+                      SELECT FROM hookstride_data.workspace_intake_grants g
+                      JOIN hookstride_data.workspace_intake_grant_projects gp ON
+          gp.allocation_id=g.allocation_id
+                      WHERE g.workspace_id=NEW.workspace_id AND g.month=u.month
+                        AND g.sealed_at IS NOT NULL AND gp.project_id=u.project_id))
+            ) THEN
+                RAISE EXCEPTION USING ERRCODE='23514',
+                    MESSAGE='Historical calendar reconciliation differs';
+            END IF;
+
       IF EXISTS(SELECT FROM public.controlplane_projectsubscription s
           JOIN public.webhooks_project p ON p.id=s.project_id
           WHERE p.account_id=NEW.workspace_id AND p.environment='production' AND (

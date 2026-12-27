@@ -394,6 +394,100 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             workspace_id=self.project.account_id,
         ).exists())
 
+    def _past_calendar_month(self):
+        return (timezone.now().date().replace(day=1)-timedelta(days=1)).replace(day=1)
+
+    def test_versioned_free_refuses_orphan_historical_target_grant(self):
+        month=self._past_calendar_month()
+        orphan=uuid4()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id,month,allocated,expires_at,allocation_id,allocation_epoch,
+                    sealed_at)
+                   VALUES(%s,%s,50000,clock_timestamp()-interval '1 day',%s,1,clock_timestamp())""",
+                (self.project.account_id,month,orphan),
+            )
+        with self.assertRaisesMessage(
+                DatabaseError,"Historical calendar reconciliation differs",
+            ):
+            self._activate_free()
+        self.project.refresh_from_db()
+        self.assertIsNone(self.project.django_admission_epoch)
+        self.assertFalse(EventPlanFreePeriod.objects.filter(
+            workspace_id=self.project.account_id,
+        ).exists())
+
+    def test_versioned_free_historical_usage_exact_both_directions(self):
+        month=self._past_calendar_month()
+        old=WorkspaceGoAllocation.objects.create(
+            workspace_id=self.project.account_id,subscription=self.project.subscription,
+            target_id=self.target,epoch=1,month=month,source=WorkspaceGoAllocation.Source.TEAM,
+            expires_at=timezone.now()+timedelta(hours=1),units=250000,
+            project_ids=[str(self.project.pk)],
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id,month,allocated,expires_at,allocation_id,allocation_epoch)
+                   VALUES(%s,%s,%s,%s,%s,%s)""",
+                (old.workspace_id,old.month,old.units,old.expires_at,old.pk,old.epoch),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_grant_projects"
+                "(allocation_id,project_id) VALUES(%s,%s)",(old.pk,self.project.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.monthly_usage(project_id,month,accepted) "
+                "VALUES(%s,%s,3)",
+                (self.project.pk,month),
+            )
+            cursor.execute(
+                "UPDATE hookstride_data.workspace_intake_grants SET sealed_at=clock_timestamp() "
+                "WHERE allocation_id=%s RETURNING sealed_at",(old.pk,),
+            )
+            sealed=cursor.fetchone()[0]
+        _settle(old.workspace_id,old.pk,3,{str(self.project.pk):3},observed_at=sealed)
+        source=UsageMonthly.objects.get(project=self.project,period_start=month)
+        self.assertEqual(source.go_events_ingested,3)
+        for mismatch in (2,4):
+            source.go_events_ingested=mismatch
+            source.save(update_fields=["go_events_ingested"])
+            with self.assertRaisesMessage(
+                DatabaseError,"Historical calendar reconciliation differs",
+            ):
+                self._activate_free()
+            source.refresh_from_db()
+            self.assertEqual(source.go_events_ingested,mismatch)
+        source.go_events_ingested=3
+        source.save(update_fields=["go_events_ingested"])
+        period=self._activate_free()
+        self.assertEqual(period.units,50000)
+        source.refresh_from_db()
+        self.assertEqual(source.go_events_ingested,3)
+        old.refresh_from_db()
+        self.assertEqual(old.consumed,3)
+
+    def test_versioned_free_prior_source_only_zero_is_not_a_second_grant(self):
+        month=self._past_calendar_month()
+        old=WorkspaceGoAllocation.objects.create(
+            workspace_id=self.project.account_id,subscription=self.project.subscription,
+            epoch=1,month=month,source=WorkspaceGoAllocation.Source.FREE,
+            expires_at=timezone.now()-timedelta(days=1),units=50000,
+            project_ids=[str(self.project.pk)],
+        )
+        _settle(old.workspace_id,old.pk,0,{})
+        old.refresh_from_db()
+        self.assertIsNone(old.target_id)
+        self.assertEqual(old.consumed,0)
+        self.assertEqual(old.project_usage,{})
+        self.assertIsNotNone(old.usage_observed_at)
+        period=self._activate_free()
+        self.assertEqual(period.units,50000)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM hookstride_data.workspace_intake_grants")
+            self.assertEqual(cursor.fetchone()[0],0)
+
     def _new_scope_project(self,index):
         project=create_project(
             account_id=self.project.account_id,name=f"Publisher project {index}",
