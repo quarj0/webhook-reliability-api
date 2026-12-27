@@ -707,3 +707,43 @@ class EventPlanFreePeriod(models.Model):
                 name="event_plan_free_calendar_bounds",
             ),
         ]
+
+
+class EventPlanLotReconciliation(models.Model):
+    """Immutable exact source witness for a terminal versioned target lot."""
+
+    lot_id = models.UUIDField(primary_key=True, editable=False)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.PROTECT)
+    target_id = models.UUIDField()
+    purchase = models.OneToOneField(EventPlanPurchase, null=True, on_delete=models.PROTECT)
+    legacy_reservation = models.OneToOneField(
+        EventPlanLegacyReservation, null=True, on_delete=models.PROTECT,
+    )
+    policy = models.CharField(max_length=32)
+    reason = models.CharField(
+        max_length=12,
+        choices=[("consumed", "Consumed"), ("expired", "Expired"), ("revoked", "Revoked")],
+    )
+    allocated = models.PositiveBigIntegerField()
+    consumed = models.PositiveBigIntegerField()
+    project_usage = models.JSONField()
+    sealed_at = models.DateTimeField()
+    reconciled_at = models.DateTimeField()
+    evidence_sha256 = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    (models.Q(purchase__isnull=False, legacy_reservation__isnull=True,
+                              policy="payload-64kib-v1")
+                     | models.Q(purchase__isnull=True, legacy_reservation__isnull=False,
+                                policy="event-v1"))
+                    & models.Q(allocated__gt=0, consumed__lte=models.F("allocated"))
+                    & models.Q(sealed_at__lte=models.F("reconciled_at"))
+                    & models.Q(reason__in=["consumed", "expired", "revoked"])
+                    & models.Q(evidence_sha256__regex=r"^[a-f0-9]{64}$")
+                ),
+                name="event_plan_lot_exact_settlement",
+            ),
+        ]

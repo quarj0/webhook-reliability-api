@@ -1,4 +1,5 @@
 name: Event plan mixed-lot PostgreSQL foundation
+# Rehearse both exact immutable source histories in the composition.
 on:
   push:
     branches:
@@ -7,10 +8,13 @@ on:
       - review/dev-event-plan-source-activation-20261227
       - review/dev-event-plan-effective-scope-publisher-20261227
       - review/dev-versioned-calendar-free-authority-20261227
+      - review/dev-event-plan-source-financial-composition-20261227
+      - review/dev-event-plan-financial-reconciliation-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
       - 'dataplane/event_plan_scope_publisher.sql'
+      - 'dataplane/event_plan_financial_reconciliation.sql'
       - 'dataplane/schema.sql'
       - 'dataplane/workspace_budget.sql'
       - 'tests/test_event_plan_meter_foundation.py'
@@ -164,6 +168,9 @@ jobs:
               "test_team_period_first_then_old_credit_and_immediate_source_stop",
               "test_account_deactivation_and_lock_wait_expiry_are_fail_closed",
               "test_many_receipts_adjacent_delta_and_same_policy_split",
+              "test_financial_scope_churn_compact_historical_summary",
+              "test_financial_revoked_pack_and_unexpired_team_are_exact",
+              "test_financial_grandfathered_lot_settlement_preserves_active_payload_pack",
               "test_dormant_no_normal_initializer_or_runtime_role_grant",
           }
           assert required <= {row.attrib["name"] for row in rows}
