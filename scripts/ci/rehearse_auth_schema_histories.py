@@ -1,0 +1,246 @@
+"""Disposable PostgreSQL auth history overlap; never a deployment command."""
+
+import hashlib
+import os
+import uuid
+from datetime import timedelta
+
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.exceptions import IrreversibleError
+from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.recorder import MigrationRecorder
+from django.urls import Resolver404, resolve
+from django.utils import timezone
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.test import APIRequestFactory
+
+from apps.controlplane.authentication import ControlPlaneTokenAuthentication
+from apps.controlplane.models import ControlToken
+
+CP = "controlplane"
+SEC = "security"
+BILL = "billing"
+MAIN = (CP, "0013_account_email_change")
+DEV = (CP, "0016_user_public_identity")
+LEGACY_DEFAULTS = (CP, "0014_legacy_overlap_defaults")
+FINAL = (CP, "0017_join_legacy_defaults_and_login_histories")
+BILL_MAIN = (BILL, "0005_free_go_allocation")
+BILL_DEV = (BILL, "0006_workspaceenterprisecontract")
+SEC_DEV = (SEC, "0006_workspacesamlconfiguration_enterprise_contract")
+
+
+def fixture_token(model, user, *, family="whrctl", method=None):
+    prefix = uuid.uuid4().hex[:16]
+    raw = f"{family}_{prefix}_synthetic-fixture-only"
+    fields = {
+        "user_id": user.pk, "name": "Dashboard session",
+        "prefix": prefix, "token_hash": hashlib.sha256(raw.encode()).hexdigest(),
+        "last_four": raw[-4:], "expires_at": timezone.now() + timedelta(hours=1),
+    }
+    if method is not None:
+        fields["login_method"] = method
+    return model.objects.create(**fields), raw
+
+
+def assert_denied(raw):
+    request = APIRequestFactory().get("/", HTTP_AUTHORIZATION=f"Bearer {raw}")
+    try:
+        ControlPlaneTokenAuthentication().authenticate(request)
+    except AuthenticationFailed:
+        return
+    raise AssertionError("Dormant SAML token was accepted as global authority")
+
+
+def assert_legacy_auth(raw, user_id):
+    request = APIRequestFactory().get("/", HTTP_AUTHORIZATION=f"Bearer {raw}")
+    user, token = ControlPlaneTokenAuthentication().authenticate(request)
+    assert user.pk == user_id and token.login_method is None
+
+
+def create_synthetic_saml(apps, user, account, membership):
+    configuration = apps.get_model(SEC, "WorkspaceSAMLConfiguration").objects.create(
+        account_id=account.pk,
+    )
+    binding = apps.get_model(SEC, "WorkspaceSAMLBinding").objects.create(
+        membership_id=membership.pk, configuration=configuration,
+        configuration_revision=configuration.revision,
+        trust_updated_at=configuration.updated_at,
+        subject_digest=hashlib.sha256(b"synthetic subject").hexdigest(),
+        membership_updated_at=membership.updated_at,
+    )
+    token, raw = fixture_token(
+        apps.get_model(CP, "ControlToken"), user, family="whrsam", method="saml",
+    )
+    apps.get_model(SEC, "WorkspaceSAMLSession").objects.create(
+        token_id=token.pk, binding_id=binding.pk,
+        configuration_revision=configuration.revision,
+    )
+    return configuration, binding, token, raw
+
+
+def run():
+    history = os.environ["AUTH_SCHEMA_CI_HISTORY"]
+    assert history in {"main", "dev"}
+    connection.ensure_connection()
+    assert connection.vendor == "postgresql" and connection.pg_version == 180007
+    assert connection.settings_dict["HOST"] == "127.0.0.1"
+    assert str(connection.settings_dict["PORT"]) == "55432"
+    assert connection.settings_dict["NAME"] == f"hookstride_auth_{history}"
+    assert not MigrationRecorder(connection).has_table()
+    executor = MigrationExecutor(connection)
+    leafs = executor.loader.graph.leaf_nodes()
+    assert [leaf for leaf in leafs if leaf[0] == CP] == [FINAL]
+    assert [leaf for leaf in leafs if leaf[0] == SEC] == [SEC_DEV]
+    assert [leaf for leaf in leafs if leaf[0] == BILL] == [BILL_DEV]
+    others = [leaf for leaf in leafs if leaf[0] not in {CP, SEC, BILL}]
+    initial = others + (
+        [MAIN, BILL_MAIN] if history == "main" else [DEV, BILL_DEV, SEC_DEV]
+    )
+    executor.migrate(initial)
+    old = executor.loader.project_state(initial).apps
+    User = old.get_model("auth", "User")
+    OldAccount = old.get_model("webhooks", "Account")
+    OldMember = old.get_model(CP, "AccountMembership")
+    OldToken = old.get_model(CP, "ControlToken")
+    user = User.objects.create(username=f"fixture-{history}")
+    account = OldAccount.objects.create(name="Fixture", slug=f"fixture-{history}")
+    member = OldMember.objects.create(account_id=account.pk, user_id=user.pk, role="developer")
+    legacy, legacy_raw = fixture_token(OldToken, user)
+    prior_identity = None
+    prior_saml = None
+    if history == "dev":
+        prior_identity = old.get_model(CP, "UserPublicIdentity").objects.create(user_id=user.pk)
+        prior_saml = create_synthetic_saml(old, user, account, member)
+    applied = MigrationRecorder(connection).applied_migrations()
+    assert FINAL not in applied and LEGACY_DEFAULTS not in applied
+    assert (DEV in applied) == (history == "dev")
+    assert (SEC_DEV in applied) == (history == "dev")
+
+    executor = MigrationExecutor(connection)
+    executor.migrate(leafs)
+    new = executor.loader.project_state(leafs).apps
+    applied = MigrationRecorder(connection).applied_migrations()
+    assert {MAIN, DEV, LEGACY_DEFAULTS, FINAL, BILL_DEV, SEC_DEV} <= set(applied)
+    Identity = new.get_model(CP, "UserPublicIdentity")
+    identity = Identity.objects.get(user_id=user.pk)
+    if prior_identity:
+        assert identity.public_id == prior_identity.public_id
+    assert_legacy_auth(legacy_raw, user.pk)
+    assert new.get_model(CP, "ControlToken").objects.get(pk=legacy.pk).login_method is None
+    # Previous runtime inserts omit the future login_method column.
+    second, second_raw = fixture_token(OldToken, user)
+    assert_legacy_auth(second_raw, user.pk)
+    assert new.get_model(CP, "ControlToken").objects.get(pk=second.pk).login_method is None
+    assert not new.get_model(BILL, "WorkspaceEnterpriseContract").objects.exists()
+
+    # Exact older SQL column list omits the later optional MFA and login-method fields.
+    prefix = uuid.uuid4().hex[:16]
+    raw_old = f"whrctl_{prefix}_synthetic-old-sql-only"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO controlplane_controltoken
+               (id,user_id,name,prefix,token_hash,last_four,is_active,expires_at,created_at)
+               VALUES (%s,%s,%s,%s,%s,%s,true,%s,%s)""",
+            [uuid.uuid4(), user.pk, "Dashboard session", prefix,
+             hashlib.sha256(raw_old.encode()).hexdigest(), raw_old[-4:],
+             timezone.now() + timedelta(hours=1), timezone.now()],
+        )
+        cursor.execute(
+            """SELECT table_name,column_name,column_default
+               FROM information_schema.columns WHERE table_schema=current_schema()
+               AND table_name IN ('controlplane_controltoken','controlplane_usermfa',
+                                 'controlplane_billingrecord')"""
+        )
+        defaults = {(table, column): value for table, column, value in cursor.fetchall()}
+    assert "false" in defaults[("controlplane_controltoken", "dashboard_without_mfa")]
+    assert "false" in defaults[("controlplane_usermfa", "enrollment_deferred")]
+    assert "calendar_month" in defaults[("controlplane_billingrecord", "team_allowance_window")]
+    assert "''" in defaults[("controlplane_billingrecord", "provider_status")]
+    assert "''" in defaults[("controlplane_billingrecord", "unissued_checkout_identity")]
+    assert_legacy_auth(raw_old, user.pk)
+
+    if prior_saml:
+        config, binding, saml, raw = prior_saml
+        assert new.get_model(SEC, "WorkspaceSAMLConfiguration").objects.get(
+            pk=config.pk,
+        ).revision == config.revision
+        assert new.get_model(SEC, "WorkspaceSAMLSession").objects.filter(token_id=saml.pk).exists()
+    else:
+        config, binding, saml, raw = create_synthetic_saml(new, user, account, member)
+    assert config.enterprise_contract_id is None
+    assert_denied(raw)
+    # Even a whrctl token with a correct digest must deny a SAML-labelled row.
+    _, malformed = fixture_token(new.get_model(CP, "ControlToken"), user, method="saml")
+    assert_denied(malformed)
+    assert_denied(raw.replace("whrsam_", "whrctl_", 1))
+    assert_legacy_auth(legacy_raw, user.pk)
+
+    # Database trigger protects against old ORM/bulk membership updates.
+    OldMember.objects.filter(pk=member.pk).update(role="viewer")
+    Binding = new.get_model(SEC, "WorkspaceSAMLBinding")
+    invalidated = Binding.objects.get(pk=binding.pk).invalidated_at
+    assert invalidated is not None
+    OldMember.objects.filter(pk=member.pk).update(role="developer")
+    assert Binding.objects.get(pk=binding.pk).invalidated_at == invalidated
+    assert_denied(raw)
+
+    try:
+        with transaction.atomic():
+            new.get_model(SEC, "WorkspaceSAMLConfiguration").objects.filter(pk=config.pk).update(
+                contract_expires_at=timezone.now() + timedelta(days=1),
+            )
+    except IntegrityError:
+        pass
+    else:
+        raise AssertionError("Retired legacy pilot grant accepted")
+
+    # Existing runtime can still delete an ordinary empty user after schema expansion.
+    spare = User.objects.create(username="old-empty-user")
+    spare_id = spare.pk
+    Identity.objects.create(user_id=spare_id)
+    spare.delete()
+    assert not Identity.objects.filter(user_id=spare_id).exists()
+
+    # Identity assignment is deliberately irreversible; never drop identifiers.
+    executor = MigrationExecutor(connection)
+    target = (CP, "0015_saml_login_method")
+    plan = executor.migration_plan([target])
+    assert (DEV, True) in [((m.app_label, m.name), back) for m, back in plan]
+    try:
+        executor.migrate([target], plan=plan)
+    except IrreversibleError:
+        pass
+    else:
+        raise AssertionError("Assigned public identity rollback unexpectedly succeeded")
+    assert Identity.objects.get(user_id=user.pk).public_id == identity.public_id
+    assert DEV in MigrationRecorder(connection).applied_migrations()
+    # An empty join may have unapplied; restore it without changing assigned identity.
+    MigrationExecutor(connection).migrate(leafs)
+    assert Identity.objects.get(user_id=user.pk).public_id == identity.public_id
+
+    # Schema only: no SAML start, ACS, discovery, completion or owner configuration.
+    for path in (
+        "/control/v2/auth/saml/discover/",
+        f"/control/v2/auth/saml/{account.pk}/start/",
+        f"/control/v2/auth/saml/{account.pk}/acs/",
+        "/control/v2/auth/saml/complete/",
+        f"/control/v2/workspaces/{account.pk}/saml/",
+    ):
+        try:
+            resolve(path)
+        except Resolver404:
+            pass
+        else:
+            raise AssertionError(f"Dormant schema unexpectedly mounted {path}")
+    # The current runtime issuance signature and family have not changed.
+    ordinary, ordinary_raw = ControlToken.issue(
+        user=get_user_model().objects.get(pk=user.pk),
+        name="Dashboard session", expires_at=timezone.now() + timedelta(hours=1),
+    )
+    assert ordinary_raw.startswith("whrctl_") and ordinary.login_method is None
+    assert_legacy_auth(ordinary_raw, user.pk)
+    print(f"PASS: {history} branch auth history")
+
+
+run()
