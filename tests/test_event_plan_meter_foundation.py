@@ -1693,6 +1693,81 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         workspace_id=self.project.account_id,purchase_id=second_purchase.pk,
                         target_id=self.target,
                     )
+                # Exercise expiry after the actual funded queue insertion,
+                # not an early source refusal. The whole debit/position must
+                # roll back when the dedicated polling projection expires.
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """CREATE FUNCTION hookstride_data.fixture_delay_hold_retention()
+                           RETURNS trigger LANGUAGE plpgsql AS $delay$
+                           BEGIN
+                             IF NEW.queue_kind='polling' THEN PERFORM pg_sleep(3); END IF;
+                             RETURN NEW;
+                           END;
+                           $delay$"""
+                    )
+                    cursor.execute(
+                        """CREATE TRIGGER fixture_delay_hold_retention BEFORE INSERT
+                           ON hookstride_data.event_plan_funded_retention FOR EACH ROW
+                           EXECUTE FUNCTION hookstride_data.fixture_delay_hold_retention()"""
+                    )
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_polling_projection
+                           SET expires_at=clock_timestamp()+interval '2 seconds'
+                           WHERE project_id=%s""",(self.project.pk,),
+                    )
+                    cursor.execute(
+                        "SELECT id FROM hookstride_data.event_plan_holds "
+                        "WHERE inbound_receipt_id=%s",(original_receipt,),
+                    )
+                    first_hold=cursor.fetchone()[0]
+                    cursor.execute(
+                        "SELECT sum(consumed) FROM hookstride_data.event_plan_meter_lots "
+                        "WHERE workspace_id=%s",(self.project.account_id,),
+                    )
+                    before_spent=cursor.fetchone()[0]
+                with connect(worker_dsn,autocommit=True) as worker:
+                    started=time.monotonic()
+                    with self.assertRaises(Error) as late_polling:
+                        worker.execute(
+                            "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",
+                            (self.project.pk,first_hold),
+                        )
+                    self.assertEqual(late_polling.exception.sqlstate,"HSB02")
+                    self.assertGreaterEqual(time.monotonic()-started,3)
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT sum(consumed) FROM hookstride_data.event_plan_meter_lots "
+                        "WHERE workspace_id=%s",(self.project.account_id,),
+                    )
+                    self.assertEqual(cursor.fetchone()[0],before_spent)
+                    cursor.execute(
+                        "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
+                        "WHERE kind='inbound'",
+                    )
+                    self.assertEqual(cursor.fetchone()[0],0)
+                    for query in (
+                        "SELECT count(*) FROM hookstride_data.delivery_outbox",
+                        "SELECT count(*) FROM hookstride_data.polling_items",
+                        "SELECT count(*) FROM hookstride_data.event_plan_funded_retention",
+                    ):
+                        cursor.execute(query)
+                        self.assertEqual(cursor.fetchone()[0],0)
+                    cursor.execute(
+                        "SELECT state FROM hookstride_data.event_plan_holds WHERE id=%s",
+                        (first_hold,),
+                    )
+                    self.assertEqual(cursor.fetchone(),("held",))
+                    cursor.execute(
+                        "DROP TRIGGER fixture_delay_hold_retention "
+                        "ON hookstride_data.event_plan_funded_retention",
+                    )
+                    cursor.execute("DROP FUNCTION hookstride_data.fixture_delay_hold_retention()")
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_polling_projection
+                           SET expires_at=clock_timestamp()+interval '90 seconds'
+                           WHERE project_id=%s""",(self.project.pk,),
+                    )
                 sweep(released=2)
                 invoke("hold-released")
                 with connection.cursor() as cursor:

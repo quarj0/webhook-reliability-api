@@ -51,8 +51,8 @@ BEGIN
       OR OLD.credit_hold_status IS DISTINCT FROM 'held_for_credits'
       OR OLD.credit_hold_expires_at IS DISTINCT FROM NEW.credit_hold_expires_at
       OR h.state NOT IN('released','expired') OR h.transition_xid IS DISTINCT FROM pg_current_xact_id()
-      OR NEW.credit_hold_status IS DISTINCT FROM CASE h.state
-           WHEN 'released' THEN 'released' ELSE 'expired_for_credits' END
+      OR NEW.credit_hold_status IS DISTINCT FROM (CASE h.state
+           WHEN 'released' THEN 'released' ELSE 'expired_for_credits' END)
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold receipt transition unavailable'; END IF;
  END IF;
  RETURN NEW;
@@ -366,6 +366,11 @@ BEGIN
        h.inbound_source_id,h.project_id,h.target_id,h.runtime_manifest_digest)).source_id IS NULL
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold source changed before commit'; END IF;
    PERFORM hookstride_data.event_plan_hold_authority(h.workspace_id,h.project_id,h.target_id,h.runtime_manifest_digest);
+   FOR item IN SELECT i.destination_id FROM hookstride_data.event_plan_hold_items i
+      WHERE i.hold_id=h.id AND i.queue_kind='polling' LOOP
+     PERFORM hookstride_data.assert_event_plan_polling(
+       h.project_id,item.destination_id,h.target_id,h.runtime_manifest_digest,true);
+   END LOOP;
  END IF;
  PERFORM hookstride_data.event_plan_hold_worker_pin(h.target_id,h.runtime_manifest_digest);
  RETURN final_state;
