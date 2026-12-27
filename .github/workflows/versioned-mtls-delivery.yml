@@ -1,9 +1,9 @@
-name: Dormant current DEV paid Flex Team Custom mTLS and real Go TLS worker
+name: Dormant exact funded mTLS continuity and real Go TLS worker
 on:
   push:
-    branches: ['review/dev-versioned-current-paid-mtls-compose-20261227']
+    branches: ['review/dev-versioned-funded-mtls-continuity-20261227']
   pull_request:
-    branches: ['review/dev-versioned-billing-current-dev-compose-20261227']
+    branches: ['review/dev-versioned-current-paid-mtls-compose-20261227']
     paths:
       - .github/workflows/versioned-mtls-delivery.yml
       - apps/controlplane/go_mtls_sync.py
@@ -15,6 +15,7 @@ on:
       - apps/controlplane/go_versioned_project_commission.py
       - apps/controlplane/go_versioned_mtls_refresh.py
       - dataplane/versioned_mtls_delivery_publication.sql
+      - dataplane/versioned_mtls_funded_continuity.sql
       - dataplane/versioned_inbound_scope_publisher.sql
       - dataplane/versioned_mtls_delivery_publication_test.go
       - dataplane/delivery_worker.go
@@ -161,7 +162,7 @@ jobs:
           assert all(not row.findall("skipped") for row in rows)
           PY
 
-      - name: Exercise exact Flex Team Custom mTLS source, publisher and real scoped TLS worker
+      - name: Exercise exact paid source and real funded period-lapse mTLS continuity
         env:
           HOOKSTRIDE_TEST_EVENT_PLAN_METER: '1'
         run: |
@@ -173,8 +174,8 @@ jobs:
           import sys
           from xml.etree import ElementTree
           rows=ElementTree.parse(sys.argv[1]).findall(".//testcase")
-          assert len(rows)==3
-          assert {row.attrib["name"] for row in rows}=={"test_actual_"+plan+"_mtls_source_publisher_leaf_revoke_and_worker" for plan in ("flex","team","custom")}
+          assert len(rows)==4
+          assert {row.attrib["name"] for row in rows}==({"test_actual_"+plan+"_mtls_source_publisher_leaf_revoke_and_worker" for plan in ("flex","team","custom")} | {"test_actual_team_mtls_funded_entitlement_after_period_lapse"})
           assert all(not list(row) for row in rows)
           PY
 

@@ -19,10 +19,23 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from psycopg.conninfo import make_conninfo
 
+from apps.billing.custom_checkout import digest, terms_for
 from apps.billing.custom_periods import pending_custom_period
 from apps.billing.custom_runtime import activate_paid_custom_period, reserve_pending_custom_period
-from apps.billing.event_plan_runtime import activate_paid_event_plan
-from apps.billing.models import EventPlanPurchase, WorkspaceGoAllocation
+from apps.billing.event_plan_authority import plan_price_snapshot, versioned_purchase_terms
+from apps.billing.event_plan_runtime import (
+    _publish_lot,
+    _settle_previous_grants,
+    activate_paid_event_plan,
+)
+from apps.billing.models import (
+    BillingCheckoutIntent,
+    EventPlanCheckoutPolicy,
+    EventPlanCheckoutQuote,
+    EventPlanPurchase,
+    WorkspaceGoAllocation,
+)
+from apps.billing.purchase_terms import snapshot_plan
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.go_fleet_commission import commission_workspace
@@ -35,7 +48,7 @@ from apps.destinations.mtls_credentials import (
     validate_client_identity,
 )
 from apps.destinations.mtls_entitlement import binding_fields, mtls_contract
-from apps.webhooks.models import APIKey, Endpoint
+from apps.webhooks.models import Account, APIKey, Endpoint
 from tests import test_custom_checkout_authority as checkout
 from tests import test_event_plan_checkout_authority as event_checkout
 from tests.test_billing_payment_intents import initialize
@@ -65,6 +78,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
         if self._testMethodName in (
             "test_actual_flex_mtls_source_publisher_leaf_revoke_and_worker",
             "test_actual_team_mtls_source_publisher_leaf_revoke_and_worker",
+            "test_actual_team_mtls_funded_entitlement_after_period_lapse",
         ):
             event_checkout.EventPlanFixture.setUp(self)
             self.preview = event_checkout.EventPlanFixture.preview.__get__(self)
@@ -100,7 +114,87 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
     def test_actual_team_mtls_source_publisher_leaf_revoke_and_worker(self):
         self._prove_actual_mtls("team")
 
-    def _prove_actual_mtls(self, plan):
+    @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires actual disposable Go")
+    def test_actual_team_mtls_funded_entitlement_after_period_lapse(self):
+        self._prove_actual_mtls("team", lapse=True)
+
+    def _historical_team_purchase(self, project, target):
+        # Same immutable source/target historical fixture pattern as reviewed
+        # receipt-time retention: no disabled guards or historical provider call.
+        with (
+            patch(event_checkout.RUNTIME, return_value=True),
+            patch(
+                event_checkout.RATE,
+                return_value=RateObservation(Decimal("10"), timezone.now()),
+            ),
+        ):
+            response = self.quote("team", 250_000)
+        self.assertEqual(response.status_code, 201, response.data)
+        current = EventPlanCheckoutQuote.objects.get(pk=response.data["quote_id"])
+        history = timezone.now() - timedelta(days=30) + timedelta(seconds=25)
+        observed = history - timedelta(seconds=2)
+        policy = EventPlanCheckoutPolicy.objects.create(
+            plan_code="team", revision=2, approval_reference="synthetic-mtls-history",
+            approved_at=history-timedelta(hours=2), effective_from=history-timedelta(hours=1),
+            effective_until=history+timedelta(hours=1),
+            catalog_revision=current.policy.catalog_revision,
+            terms_version=current.policy.terms_version, settlement_currency=current.currency,
+            fx_source=current.policy.fx_source, tax_mode=current.policy.tax_mode,
+            integration_identity=current.policy.integration_identity,
+            runtime_manifest_digest=current.policy.runtime_manifest_digest,
+        )
+        quote = EventPlanCheckoutQuote(
+            workspace_id=current.workspace_id, project_id=current.project_id,
+            owner_id=current.owner_id, policy=policy, preview_digest=uuid4().hex*2,
+            owner_identity=current.owner_identity, selection=current.selection,
+            amount_usd_cents=current.amount_usd_cents, amount_minor=current.amount_minor,
+            currency=current.currency, fx_ghs_per_usd=current.fx_ghs_per_usd,
+            fx_observed_at=observed-timedelta(seconds=2),
+            issued_at=observed-timedelta(seconds=1), expires_at=observed+timedelta(minutes=5),
+        )
+        quote.terms_digest = digest(terms_for(quote))
+        quote.save()
+        with patch("django.utils.timezone.now", return_value=observed):
+            record = BillingRecord.objects.create(
+                subscription=project.subscription, provider="direct",
+                external_id=f"whr-plan-v2-{uuid4().hex}", plan_code="team",
+                amount_minor=quote.amount_minor, currency=quote.currency,
+                status="succeeded", provider_status="success", occurred_at=observed,
+                reserved_plan=snapshot_plan(plan_price_snapshot(quote)),
+                purchase_terms=versioned_purchase_terms(quote),
+            )
+            intent = BillingCheckoutIntent.objects.create(
+                subscription=project.subscription, owner=self.owner, charge=record,
+                key_digest=uuid4().hex*2, request_digest=uuid4().hex*2,
+                integration_identity=policy.integration_identity, state="ready",
+                authorization_url="https://example.invalid/synthetic",
+            )
+        quote.intent = intent
+        quote.save(update_fields=["intent"])
+        purchase = EventPlanPurchase.objects.create(
+            workspace_id=current.workspace_id, quote=quote, record=record, plan_code="team",
+            credit_units=250_000, project_limit=10, retention_days=90,
+            payload_policy="payload-64kib-v1", provider_paid_at=observed, verified_at=observed,
+            activation_deadline=observed+timedelta(minutes=15),
+        )
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                (f"hookstride-go-escrow:{project.account_id}",),
+            )
+            Account.objects.select_for_update().get(pk=project.account_id)
+            _settle_previous_grants(cursor, project.account_id, target)
+            purchase.activated_at = history
+            purchase.period_starts_at = history
+            purchase.period_ends_at = history + timedelta(hours=720)
+            purchase.activation_digest = hashlib.sha256(purchase.pk.bytes).hexdigest()
+            purchase.save(update_fields=[
+                "activated_at", "period_starts_at", "period_ends_at", "activation_digest",
+            ])
+            _publish_lot(cursor, purchase, target, [project.pk])
+        return purchase
+
+    def _prove_actual_mtls(self, plan, *, lapse=False):
         publisher, worker, legacy, config_publisher, base, outbound = ROLES
         cfg = connection.settings_dict
         self.assertEqual((cfg["HOST"], cfg["NAME"]), ("127.0.0.1", "test_hookstride_source_test"))
@@ -162,6 +256,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 "inbound_mtls_publish.sql",
                 "delivery_mtls_authority.sql",
                 "versioned_mtls_delivery_publication.sql",
+                "versioned_mtls_funded_continuity.sql",
             ):
                 cursor.execute((ROOT / "dataplane" / filename).read_text())
             for login in ROLES:
@@ -346,6 +441,8 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
             period.refresh_from_db()
             self.assertIsNotNone(period.contract_id)
+        elif lapse:
+            purchase = self._historical_team_purchase(project, target)
         else:
             with (
                 patch(event_checkout.RUNTIME, return_value=True),
@@ -528,6 +625,36 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 return result[0][0]["id"]
 
         first, second = accepted("actual-mtls-one"), accepted("actual-mtls-two")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.versioned_mtls_funded_entitlement "
+                "WHERE event_id IN (%s,%s)", (first, second)
+            )
+            self.assertEqual(cursor.fetchone(), (2,))
+        with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM hookstride_data.versioned_mtls_funded_entitlement WHERE event_id=%s",
+                (first,),
+            )
+        if lapse:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_sleep(greatest(0,extract(epoch FROM %s-clock_timestamp()))+0.1)",
+                    (purchase.period_ends_at,),
+                )
+            self.assertIsNone(mtls_contract(project))
+            self.assertEqual(commission(), "draining")
+            self.assertEqual(publish(), 1)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT funded_only,hookstride_data.versioned_mtls_delivery_current(%s,%s) "
+                    "FROM hookstride_data.versioned_mtls_delivery_receipt "
+                    "WHERE project_id=%s AND destination_id=%s",
+                    (project.pk, endpoint.pk, project.pk, endpoint.pk),
+                )
+                self.assertEqual(cursor.fetchone(), (True, False))
+            with self.assertRaises(psycopg.Error):
+                accepted("post-paid-period-lapse-no-debit")
         runner = os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"]
         result = subprocess.run(
             [runner, "-test.run", "^TestActualVersionedMTLSDelivery$", "-test.v"],
