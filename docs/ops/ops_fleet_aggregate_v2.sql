@@ -1,7 +1,9 @@
 -- Explicit reviewed private setup only. Does not change the existing queue-page
 -- contract, authorize a new login or install automatically on application startup.
 BEGIN;
-CREATE FUNCTION hookstride_data.ops_fleet_aggregate_v2(
+CREATE SCHEMA hookstride_ops AUTHORIZATION CURRENT_USER;
+REVOKE ALL ON SCHEMA hookstride_ops FROM PUBLIC;
+CREATE FUNCTION hookstride_ops.ops_fleet_aggregate_v2(
     expected_target uuid, selected_days integer, excluded_workspaces uuid[]
 ) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
@@ -23,9 +25,26 @@ BEGIN
        )
        OR has_database_privilege(session_user,current_database(),
            'CREATE,CONNECT WITH GRANT OPTION,TEMPORARY WITH GRANT OPTION')
-       OR NOT has_schema_privilege(session_user, 'hookstride_data', 'USAGE')
-       OR has_schema_privilege(session_user, 'hookstride_data', 'CREATE')
-       OR has_schema_privilege(session_user, 'hookstride_data', 'USAGE WITH GRANT OPTION')
+       OR NOT has_schema_privilege(session_user, 'hookstride_ops', 'USAGE')
+       OR has_schema_privilege(session_user, 'hookstride_data', 'USAGE')
+       OR has_schema_privilege(session_user, 'hookstride_ops', 'CREATE')
+       OR has_schema_privilege(session_user, 'hookstride_ops', 'USAGE WITH GRANT OPTION')
+       OR NOT EXISTS(SELECT FROM pg_namespace n WHERE n.nspname='hookstride_ops'
+           AND n.nspowner=current_user::regrole::oid)
+       OR EXISTS(SELECT FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
+           WHERE n.nspname='hookstride_ops' AND a.grantee<>n.nspowner
+             AND (a.grantee<>session_user::regrole::oid OR a.privilege_type<>'USAGE'
+                  OR a.is_grantable OR a.grantor<>n.nspowner))
+       OR EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname='hookstride_ops')
+       OR EXISTS(SELECT FROM pg_proc f JOIN pg_namespace n ON n.oid=f.pronamespace
+           WHERE n.nspname='hookstride_ops'
+             AND f.oid<>'hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure)
+       OR EXISTS(SELECT FROM pg_proc f CROSS JOIN LATERAL aclexplode(f.proacl) a
+           WHERE f.oid='hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure
+             AND a.grantee<>f.proowner
+             AND (a.grantee<>session_user::regrole::oid OR a.privilege_type<>'EXECUTE'
+                  OR a.is_grantable OR a.grantor<>f.proowner))
        OR EXISTS (SELECT FROM pg_namespace n WHERE n.nspname <> 'information_schema'
            AND left(n.nspname,3) <> 'pg_'
            AND has_schema_privilege(session_user,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
@@ -46,14 +65,17 @@ BEGIN
        OR EXISTS (
            SELECT FROM pg_proc f JOIN pg_namespace n ON n.oid=f.pronamespace
            WHERE n.nspname <> 'information_schema' AND left(n.nspname,3) <> 'pg_'
-             AND (n.nspname='hookstride_data'
-                 OR (f.prosecdef AND f.prorettype NOT IN
-                     ('pg_catalog.trigger'::regtype,'pg_catalog.event_trigger'::regtype)))
-             AND f.oid <> 'hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure::oid
-             AND has_function_privilege(session_user,f.oid,'EXECUTE')
+             AND f.oid <> 'hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure::oid
+             AND (
+                 (has_schema_privilege(session_user,n.oid,'USAGE')
+                  AND (n.nspname IN ('hookstride_data','hookstride_ops') OR f.prosecdef)
+                  AND has_function_privilege(session_user,f.oid,'EXECUTE'))
+                 OR EXISTS(SELECT FROM aclexplode(f.proacl) a
+                           WHERE a.grantee=session_user::regrole::oid)
+             )
        )
        OR has_function_privilege(session_user,
-           'hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])','EXECUTE WITH GRANT OPTION')
+           'hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])','EXECUTE WITH GRANT OPTION')
        OR NOT EXISTS (
            SELECT FROM hookstride_data.workspace_escrow_authority
            WHERE singleton AND id = expected_target
@@ -154,5 +176,5 @@ BEGIN
     RETURN result;
 END;
 $$;
-REVOKE ALL ON FUNCTION hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[]) FROM PUBLIC;
 COMMIT;

@@ -182,7 +182,7 @@ PUBLIC_API = "https://api.hookstride.com"
 OPS_READER_DSN = "HOOKSTRIDE_OPS_GO_FLEET_READ_DSN"
 OPS_READER_TARGET = "HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID"
 OPS_READER_ROLE = "hookstride_ops_fleet_reader"
-OPS_READER_SQL_SHA256 = "73fc1c25baeff7f40456081cc3d25de54544dd14fbc4105891b0d654296ae6f1"
+OPS_READER_SQL_SHA256 = "75e0dc886cc1d578d4fe33514ee9d9f56192faf05f2a1c8e3b8f72acf16831ef"
 OPS_READER_CHECKS = {
     "tls_verify_full_channel_binding", "exact_login_and_database", "exact_escrow_target",
     "function_only_effective_acl", "no_untrusted_members",

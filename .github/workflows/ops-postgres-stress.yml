@@ -118,10 +118,18 @@ jobs:
             docker exec -i --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1
           cat dataplane/production_timing_history_v2_draft.sql dataplane/production_delivery_security_posture_draft.sql |
             docker exec -i --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 --single-transaction -f -
+          go_acl() {
+            exact_admin -Atc "SELECT 'function',p.oid::regprocedure::text,coalesce(p.proacl::text,''),r.rolname,has_function_privilege(r.oid,p.oid,'EXECUTE') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace CROSS JOIN pg_roles r WHERE n.nspname='hookstride_data' AND r.rolname IN ('hookstride_prod_go_api','hookstride_prod_go_legacy','hookstride_prod_go_publisher','hookstride_prod_go_worker') ORDER BY 2,4"
+            exact_admin -Atc "SELECT 'relation',c.relname,coalesce(c.relacl::text,'') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='hookstride_data' ORDER BY 2"
+            exact_admin -Atc "SELECT 'schema',coalesce(nspacl::text,'') FROM pg_namespace WHERE nspname='hookstride_data'"
+          }
+          prior_go_acl="$(go_acl | sha256sum | cut -d' ' -f1)"
           exact_admin -c "CREATE ROLE hookstride_ops_fleet_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'synthetic-exact-reader'"
           exact_admin -c 'GRANT CONNECT ON DATABASE ops_exact TO hookstride_ops_fleet_reader'
           docker exec -i --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 -f - < docs/ops/ops_fleet_aggregate_v2.sql
-          docker exec --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA hookstride_data TO hookstride_ops_fleet_reader; GRANT EXECUTE ON FUNCTION hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[]) TO hookstride_ops_fleet_reader'
+          docker exec --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA hookstride_ops TO hookstride_ops_fleet_reader; GRANT EXECUTE ON FUNCTION hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[]) TO hookstride_ops_fleet_reader'
+          test "$(go_acl | sha256sum | cut -d' ' -f1)" = "$prior_go_acl"
+          echo 'PASS existing Go runtime ACLs unchanged'
           export HOOKSTRIDE_OPS_GO_FLEET_READ_DSN="postgresql://hookstride_ops_fleet_reader:synthetic-exact-reader@127.0.0.1:$POSTGRES_PORT/ops_exact?sslmode=verify-full&sslrootcert=$tls_dir/ca.crt&channel_binding=require"
           export HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID="$target"
           DATABASE_URL="$owner_dsn" uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_ops_exact_schema.py").read())' | tee "$tls_dir/ops-exact.log"

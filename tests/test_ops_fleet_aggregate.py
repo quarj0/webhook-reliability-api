@@ -269,10 +269,10 @@ class FleetFunctionTests(TransactionTestCase):
                     [event, p, destination],
                 )
             cursor.execute(Path("docs/ops/ops_fleet_aggregate_v2.sql").read_text())
-            cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO hookstride_ops_fleet_reader")
+            cursor.execute("GRANT USAGE ON SCHEMA hookstride_ops TO hookstride_ops_fleet_reader")
             cursor.execute(
                 "GRANT EXECUTE ON FUNCTION "
-                "hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[]) "
+                "hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[]) "
                 "TO hookstride_ops_fleet_reader"
             )
             # Actual restricted TCP login on this disposable local PostgreSQL.
@@ -284,7 +284,7 @@ class FleetFunctionTests(TransactionTestCase):
                     db.execute("SELECT session_user,current_user").fetchone(), (role, role)
                 )
                 observed = db.execute(
-                    "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,%s::uuid[])",
+                    "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,%s::uuid[])",
                     [target, [excluded]],
                 ).fetchone()[0]
                 self.assertEqual(observed["projects"], 2)
@@ -318,7 +318,7 @@ class FleetFunctionTests(TransactionTestCase):
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 cursor.execute(
-                    "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,%s::uuid[])",
+                    "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,%s::uuid[])",
                     [target, [excluded]],
                 )
                 value = cursor.fetchone()[0]
@@ -331,7 +331,7 @@ class FleetFunctionTests(TransactionTestCase):
                     cursor.execute("SELECT * FROM hookstride_data.events")
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [uuid4()],
                     )
             finally:
@@ -350,13 +350,13 @@ class FleetFunctionTests(TransactionTestCase):
                 try:
                     with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                         retained_reader.execute(
-                            "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                            "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                             [target],
                         )
                 finally:
                     cursor.execute("ALTER ROLE hookstride_ops_fleet_reader VALID UNTIL 'infinity'")
                 self.assertEqual(retained_reader.execute(
-                    "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                    "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                     [target],
                 ).fetchone()[0]["projects"], 2)
                 for authority in ("hookstride_prod_go_worker", "hookstride_prod_go_publisher"):
@@ -365,7 +365,7 @@ class FleetFunctionTests(TransactionTestCase):
                     ))
                     try:
                         coverage = retained_reader.execute(
-                            "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                            "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                             [target],
                         ).fetchone()[0]
                         self.assertEqual(coverage["projects"], 0)
@@ -376,7 +376,7 @@ class FleetFunctionTests(TransactionTestCase):
                             sql.Identifier(authority),
                         ))
                     self.assertEqual(retained_reader.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     ).fetchone()[0]["projects"], 2)
             cursor.execute(
@@ -390,7 +390,7 @@ class FleetFunctionTests(TransactionTestCase):
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 cursor.execute(
-                    "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,%s::uuid[])",
+                    "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,%s::uuid[])",
                     [target, [excluded]],
                 )
                 data = cursor.fetchone()[0]
@@ -409,14 +409,14 @@ class FleetFunctionTests(TransactionTestCase):
             cursor.execute(
                 "SELECT has_function_privilege(%s,%s,'EXECUTE')",
                 ["hookstride_ops_fleet_negative",
-                 "hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])"],
+                 "hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])"],
             )
             self.assertFalse(cursor.fetchone()[0])
             cursor.execute("SET SESSION AUTHORIZATION hookstride_ops_fleet_negative")
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
@@ -429,7 +429,7 @@ class FleetFunctionTests(TransactionTestCase):
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
@@ -444,7 +444,7 @@ class FleetFunctionTests(TransactionTestCase):
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
@@ -463,7 +463,7 @@ class FleetFunctionTests(TransactionTestCase):
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
@@ -480,7 +480,7 @@ class FleetFunctionTests(TransactionTestCase):
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
@@ -496,38 +496,98 @@ class FleetFunctionTests(TransactionTestCase):
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute("DROP FUNCTION public.ops_confidential_fixture_read()")
-            cursor.execute("CREATE FUNCTION hookstride_data.unrelated() RETURNS int "
-                           "LANGUAGE sql AS 'SELECT 1'")
+            cursor.execute(
+                "CREATE FUNCTION public.ops_confidential_trigger() RETURNS trigger "
+                "LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN RETURN NEW; END;'"
+            )
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("DROP FUNCTION public.ops_confidential_trigger()")
+            cursor.execute("CREATE TABLE hookstride_ops.unexpected(id int)")
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    cursor.execute(
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("DROP TABLE hookstride_ops.unexpected")
+
+            cursor.execute("CREATE FUNCTION hookstride_data.unrelated() RETURNS int "
+                           "LANGUAGE sql AS 'SELECT 1'")
+            # Existing PUBLIC invoker functions are inaccessible without Go
+            # schema USAGE; do not revoke the current runtime's privileges.
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    cursor.execute("SELECT hookstride_data.unrelated()")
+                cursor.execute(
+                    "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                    [target],
+                )
+                self.assertIsNotNone(cursor.fetchone())
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("GRANT EXECUTE ON FUNCTION hookstride_data.unrelated() "
+                           "TO hookstride_ops_fleet_reader")
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    cursor.execute(
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute("DROP FUNCTION hookstride_data.unrelated()")
+            for grantee, schema in (
+                (role, "hookstride_data"),
+                ("hookstride_ops_fleet_negative", "hookstride_ops"),
+            ):
+                cursor.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                    sql.Identifier(schema), sql.Identifier(grantee),
+                ))
+                cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+                try:
+                    with self.assertRaises(DatabaseError):
+                        cursor.execute(
+                            "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                            [target],
+                        )
+                finally:
+                    cursor.execute("RESET SESSION AUTHORIZATION")
+                cursor.execute(sql.SQL("REVOKE USAGE ON SCHEMA {} FROM {}").format(
+                    sql.Identifier(schema), sql.Identifier(grantee),
+                ))
             cursor.execute("GRANT EXECUTE ON FUNCTION "
-                           "hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[]) "
+                           "hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[]) "
                            "TO hookstride_ops_fleet_reader WITH GRANT OPTION")
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute("REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION "
-                           "hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[]) "
+                           "hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[]) "
                            "FROM hookstride_ops_fleet_reader")
             cursor.execute(
                 "GRANT USAGE ON SEQUENCE hookstride_data.private_sequence TO "
@@ -537,7 +597,7 @@ class FleetFunctionTests(TransactionTestCase):
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
@@ -551,7 +611,7 @@ class FleetFunctionTests(TransactionTestCase):
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
@@ -566,7 +626,7 @@ class FleetFunctionTests(TransactionTestCase):
             try:
                 with self.assertRaises(DatabaseError):
                     cursor.execute(
-                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
                         [target],
                     )
             finally:
@@ -577,6 +637,7 @@ class FleetFunctionTests(TransactionTestCase):
         with connection.cursor() as cursor:
             cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute("DROP FUNCTION IF EXISTS public.ops_confidential_fixture_read()")
+            cursor.execute("DROP FUNCTION IF EXISTS public.ops_confidential_trigger()")
             cursor.execute("DROP TABLE IF EXISTS public.ops_confidential_fixture")
 
     @staticmethod
@@ -590,6 +651,7 @@ class FleetFunctionTests(TransactionTestCase):
     def cleanup_fixture():
         with connection.cursor() as cursor:
             cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("DROP SCHEMA IF EXISTS hookstride_ops CASCADE")
             cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
             cursor.execute("DROP OWNED BY hookstride_ops_fleet_reader")
             cursor.execute("DROP ROLE hookstride_ops_fleet_reader")

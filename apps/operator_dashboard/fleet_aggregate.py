@@ -80,7 +80,7 @@ def read_go(days, excluded):
                 raise HistoryUnavailable
             db.execute("SET LOCAL statement_timeout = '2000ms'")
             row = db.execute(
-                "SELECT hookstride_data.ops_fleet_aggregate_v2(%s::uuid,%s::integer,%s::uuid[])",
+                "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s::uuid,%s::integer,%s::uuid[])",
                 (target, days, list(excluded)),
             ).fetchone()
             if row is None:

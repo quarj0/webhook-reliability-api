@@ -30,7 +30,7 @@ def run():
             "SELECT pg_get_functiondef(p.oid),p.prosecdef,p.proconfig,"
             "p.proowner=current_user::regrole::oid "
             "FROM pg_proc p WHERE p.oid="
-            "'hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure"
+            "'hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure"
         )
         definition, definer, config, owned = cursor.fetchone()
         assert definer is True and config == ["search_path=pg_catalog"] and owned is True
@@ -46,10 +46,14 @@ def run():
                 p.prosecdef,format_type(p.prorettype,NULL)
             FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
             WHERE n.nspname<>'information_schema' AND left(n.nspname,3)<>'pg_'
-              AND (n.nspname='hookstride_data' OR (p.prosecdef AND p.prorettype NOT IN
-                ('pg_catalog.trigger'::regtype,'pg_catalog.event_trigger'::regtype)))
-              AND p.oid<>'hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure
-              AND has_function_privilege('hookstride_ops_fleet_reader',p.oid,'EXECUTE')
+              AND p.oid<>'hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure
+              AND (
+                  (has_schema_privilege('hookstride_ops_fleet_reader',n.oid,'USAGE')
+                   AND (n.nspname IN ('hookstride_data','hookstride_ops') OR p.prosecdef)
+                   AND has_function_privilege('hookstride_ops_fleet_reader',p.oid,'EXECUTE'))
+                  OR EXISTS(SELECT FROM aclexplode(p.proacl) a
+                       WHERE a.grantee='hookstride_ops_fleet_reader'::regrole::oid)
+              )
             ORDER BY 1,2,3
         """)
         print("Ops exact unexpected callable inventory:", cursor.fetchall())
@@ -82,6 +86,11 @@ def run():
                         OR roleid='hookstride_ops_fleet_reader'::regrole::oid)
         """)
         print("Ops exact unexpected database/membership:", cursor.fetchone())
+        cursor.execute("""
+            SELECT has_schema_privilege('hookstride_ops_fleet_reader','hookstride_data','USAGE'),
+                   has_schema_privilege('hookstride_ops_fleet_reader','hookstride_ops','USAGE')
+        """)
+        assert cursor.fetchone() == (False, True)
 
     report = read_go(1, ())
     assert report["coverage"] == "active_commissioned_production_projects"
@@ -98,7 +107,15 @@ def run():
         for query, args in (
             ("SELECT count(*) FROM public.auth_user", ()),
             ("SELECT count(*) FROM hookstride_data.events", ()),
-            ("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,1,ARRAY[]::uuid[])", (uuid4(),)),
+            ("SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,1,ARRAY[]::uuid[])", (uuid4(),)),
+            ("SELECT hookstride_data.accept_single_event(NULL::bytea,NULL::text,NULL::text,"
+             "NULL::bytea,NULL::text,NULL::jsonb)", ()),
+            ("SELECT hookstride_data.check_delivery_authority_change()", ()),
+            ("SELECT hookstride_data.guard_legacy_acceptance_receipt()", ()),
+            ("SELECT hookstride_data.guard_polling_item_owner()", ()),
+            ("SELECT hookstride_data.key_scope_allowed(ARRAY[]::text[],'synthetic')", ()),
+            ("SELECT hookstride_data.notify_delivery_ready()", ()),
+            ("SELECT hookstride_data.reserve_workspace_intake()", ()),
         ):
             try:
                 reader.execute(query, args)

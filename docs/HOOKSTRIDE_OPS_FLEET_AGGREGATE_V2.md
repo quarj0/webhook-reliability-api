@@ -39,11 +39,9 @@ only after verifying the authoritative delivery schema. Configure
 deployment secret mechanism. The DSN must specify a single verified TLS endpoint, `sslmode=verify-full`, the
 trusted `sslrootcert`, `channel_binding=require`, and the separately restricted
 `hookstride_ops_fleet_reader` login on the verified target. Grant only
-schema usage and execute on the specific function; never grant table
+USAGE on dedicated hookstride_ops schema and execute on the specific function; never grant table
 or column access, schema CREATE, role memberships, privileged login
-attributes, or unrelated security-definer functions. No unrelated Go function execution or callable security-definer access in any application schema
-(including inherited PUBLIC grants), direct table/column access in any application schema, sequence rights,
-role inheritance or grant options are permitted. The separate queue-page function
+attributes, or unrelated security-definer functions. No USAGE on hookstride_data, direct unrelated function grants, or actually callable unrelated Go/security-definer functions in any application schema are permitted. Existing inherited PUBLIC invoker ACLs in hookstride_data are inaccessible without schema USAGE and are not changed. Direct table/column access in any application schema, sequence rights, role inheritance or grant options are forbidden. The separate queue-page function
 would need its own reviewed role contract; it is not enabled here. Public execute is revoked. The caller verifies TLS in use and matching authenticated/effective login; the function verifies
 its actual session user, exact configured target and permissions before
 reading; the API validates version, target, observation times, coverage
@@ -61,7 +59,7 @@ data was accessed and no deployment or staff UI changes are included.
 The SQL file is an offline, separately approved operator action; it is **not**
 embedded in Go init-schema or accepted by the generic API SQL rollout profile.
 Its reviewed SHA256 is
-`73fc1c25baeff7f40456081cc3d25de54544dd14fbc4105891b0d654296ae6f1`.
+`75e0dc886cc1d578d4fe33514ee9d9f56192faf05f2a1c8e3b8f72acf16831ef`.
 Do not apply it until the exact current serving database/escrow identity, schema
 owner and immutable candidate are verified, and the owner explicitly approves
 the distinct reader role and function. Preserve the existing rollback route and
@@ -74,12 +72,13 @@ never reassign permissions from the production publisher or worker.
    with a securely generated private SCRAM credential (never echo it). Grant
    only CONNECT on the verified existing database. No role memberships in
    either direction and no database/schema CREATE or grant option.
-2. The existing authenticated schema owner runs only the exact reviewed SQL
-   transaction. Verify the function's owner, signature, SECURITY DEFINER,
-   fixed search_path and revoked PUBLIC execution, then grant only USAGE on
-   `hookstride_data` and EXECUTE on
-   `hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])` to the reader.
-   Do not change PUBLIC/default ACLs or grant unrelated schema/table/sequence/
+2. The existing authenticated schema owner verifies new `hookstride_ops`
+   schema absent and runs only the exact reviewed SQL transaction, which creates
+   the dedicated schema and one function (no data tables). Verify exact owner,
+   signature, SECURITY DEFINER, fixed search_path and revoked PUBLIC schema/
+   function access, then grant only USAGE on `hookstride_ops` and EXECUTE on
+   `hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])` to the reader.
+   Do not grant USAGE on hookstride_data, alter existing Go PUBLIC/default ACLs, or grant unrelated schema/table/sequence/
    function access. If independent effective ACL proof fails, stop; do not
    repair by broadening access.
 3. Authenticate with the new reader over the exact existing TLS endpoint,
