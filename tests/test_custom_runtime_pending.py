@@ -147,8 +147,12 @@ class CustomAutomaticActivationTests(TransactionTestCase):
                 "WHERE allocation_id=%s",(old.pk,),
             )
             self.assertEqual(cursor.fetchone(),(None,7))
+        from apps.billing.versioned_lifecycle import activate_verified_pending
+
         with patch(gate,return_value=True):
-            allocation=activate_paid_custom_period(**args)
+            self.assertEqual(activate_verified_pending(target,self.policy.runtime_manifest_digest),
+                             (1,0))
+        allocation=CustomGoPeriodAllocation.objects.get(period_id=period.pk)
         period.refresh_from_db()
         old.refresh_from_db()
         self.assertTrue(paid_period_activation_confirmed(period))

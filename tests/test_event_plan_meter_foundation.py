@@ -589,7 +589,9 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 )
         with transaction.atomic():
             revoke_event_plan_purchase(purchase.record)
-        self.assertEqual(self._reconcile_lot(lot),"revoked")
+        from apps.billing.versioned_lifecycle import reconcile_terminal
+
+        self.assertEqual(reconcile_terminal(self.target),(1,0))
         row=EventPlanLotReconciliation.objects.get(pk=lot)
         self.assertEqual(row.project_usage,{
             "format":"immutable-target-project-usage-v1","lot_id":str(lot),
@@ -4164,6 +4166,10 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 (purchase.pk,),
             )
             lot_id=cursor.fetchone()[0]
+        from apps.billing.versioned_lifecycle import reconcile_terminal
+
+        self.assertEqual(reconcile_terminal(self.target),(0,0))
+        self.assertEqual(effective_resource_plan(self.project.account_id),"flex")
         self.assertEqual(self._reconcile_lot(lot_id),"consumed")
         with self.assertRaises(WorkspacePlanUnavailable):
             effective_resource_plan(self.project.account_id)

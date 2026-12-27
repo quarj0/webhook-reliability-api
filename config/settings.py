@@ -627,6 +627,9 @@ if WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS not in {1800, 3600, 7200, 21600, 4320
 _database_maintenance_schedule = crontab(minute="*/30")
 
 CELERY_BEAT_SCHEDULE = {
+    "advance-versioned-billing-lifecycle": {
+        "task": "apps.billing.tasks.advance_versioned_billing_lifecycle", "schedule": 60.0,
+    },
     "deliver-versioned-hold-expiry-notices": {
         "task": "apps.billing.tasks.deliver_versioned_hold_expiry_notices", "schedule": 60.0,
     },
