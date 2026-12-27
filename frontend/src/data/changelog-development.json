@@ -21,7 +21,7 @@
     "date": "2026-12-25",
     "category": "Documentation",
     "title": "More focused developer resources",
-    "summary": "Dedicated CLI and SDK documentation pages make it easier to find installation guidance and API examples.",
+    "summary": "CLI and language SDK documentation makes it easier to find installation guidance and API examples.",
     "highlights": [
       "A unified footer links product information, documentation, status and support.",
       "The guides explain API version and package-release compatibility; they do not announce a package release."
@@ -33,7 +33,7 @@
       },
       {
         "label": "SDK guide",
-        "href": "/docs/sdks"
+        "href": "/docs#language-sdks"
       }
     ]
   }

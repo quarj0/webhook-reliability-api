@@ -17,6 +17,19 @@ test("published CLI 1.2 guide links from legacy docs and uses safe compatibility
   }
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(()=>window.innerWidth));
 });
+test("CLI guide links resolve to the actual existing documentation sections",async({page})=>{
+  for(const [name,path,anchor] of [
+    ["Authentication & API key scopes","/docs","#authentication"],
+    ["delivery recovery guidance","/docs","#delivery-recovery"],
+    ["Errors & limits","/docs/reference","#errors"],
+    ["Language SDKs","/docs","#language-sdks"],
+  ]){
+    await page.goto("/docs/cli");
+    await page.getByRole("main").getByRole("link",{name,exact:true}).click();
+    await expect(page).toHaveURL(url=>url.pathname===path && url.hash===anchor);
+    await expect(page.locator(anchor)).toBeVisible();
+  }
+});
 test("production changelog contains verified released entries, never development preview",async({page,request})=>{
   await page.goto("/changelog");
   await expect(page.getByRole("heading",{name:"What’s new at Hookstride."})).toBeVisible();

@@ -99,7 +99,7 @@ export default function CliDocsPage() {
         <p>CLI 1.2.0 selects API v2 for development by default. Verify the endpoint with your installed CLI; v2 readiness is checked alongside control readiness. With a matching development project and delivery key, send to a disposable active destination you control. Save the example JSON above as <code>order.json</code>.</p>
         <CodeBlock id="cli-v2-status" copyLabel="Copy v2 readiness command">{"hookstride --env dev --api-version v2 --json status"}</CodeBlock>
         <CodeBlock id="cli-v2-send-event" copyLabel="Copy v2 development send command">{"hookstride --env dev --api-version v2 --project PROJECT_UUID events send DESTINATION_UUID --type order.paid --payload-file order.json --idempotency-key order-12345-paid --wait --timeout 120"}</CodeBlock>
-        <p>API v2 accepts JSON object files up to 256 KiB and negotiates held credit receipts (HTTP 202), preserving the accepted event ID and hold deadline. Expired held events are not delivered or charged. Reuse the same origin, version and idempotency key with unchanged data after uncertain submission. A polling error or timeout is not cancellation. See <Link href="/docs#credit-metering" className="guide-link">credit metering &amp; delivery continuity</Link>.</p>
+        <p>API v2 accepts JSON object files up to 256 KiB and negotiates held credit receipts (HTTP 202), preserving the accepted event ID and hold deadline. Expired held events are not delivered or charged. Reuse the same origin, version and idempotency key with unchanged data after uncertain submission. A polling error or timeout is not cancellation. See <Link href="/docs#delivery-recovery" className="guide-link">delivery recovery guidance</Link>.</p>
         <p>Production currently uses API v1 by default. The production Go v2 health endpoint is available. Published CLI 1.2.0 still defaults to v1 in production. Choose v2 explicitly only for a confirmed compatible project and API operation. Development-only held-credit behavior and new device login are not production claims.</p>
       </ClientGuideSection>
       <ClientGuideSection id="troubleshooting" title="Troubleshooting">
@@ -110,7 +110,7 @@ export default function CliDocsPage() {
           <tr><td>Accepted, but not delivered</td><td>Inspect the returned event ID, destination status and receiver HTTP attempts.</td></tr>
           <tr><td>API unavailable</td><td>Check status, the service status page and current API version. The v1 status command does not prove v2 readiness. Select a compatible v2 origin to check its v2 health.</td></tr>
         </tbody></table></div>
-        <p>For persistent issues, contact <Link href="/support" className="guide-link">Support</Link> with the project and event IDs, UTC time and HTTP status. Do not share private payloads or credentials. <Link href="/docs/reference#errors" className="guide-link">Errors &amp; limits</Link> · <Link href="/docs/sdks" className="guide-link">Language SDKs</Link>.</p>
+        <p>For persistent issues, contact <Link href="/support" className="guide-link">Support</Link> with the project and event IDs, UTC time and HTTP status. Do not share private payloads or credentials. <Link href="/docs/reference#errors" className="guide-link">Errors &amp; limits</Link> · <Link href="/docs#language-sdks" className="guide-link">Language SDKs</Link>.</p>
       </ClientGuideSection>
     </DocsClientPage>
   );
