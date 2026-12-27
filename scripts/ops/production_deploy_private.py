@@ -182,14 +182,15 @@ PUBLIC_API = "https://api.hookstride.com"
 OPS_READER_DSN = "HOOKSTRIDE_OPS_GO_FLEET_READ_DSN"
 OPS_READER_TARGET = "HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID"
 OPS_READER_ROLE = "hookstride_ops_fleet_reader"
-OPS_READER_SQL_SHA256 = "9b3b4e685e4bb73797c65a2a3811c7cfc282154a4f84c576911d3759d3a89cea"
+OPS_READER_SQL_SHA256 = "73fc1c25baeff7f40456081cc3d25de54544dd14fbc4105891b0d654296ae6f1"
 OPS_READER_CHECKS = {
     "tls_verify_full_channel_binding", "exact_login_and_database", "exact_escrow_target",
     "function_only_effective_acl", "no_untrusted_members",
 }
 OPS_READER_PROBE = (
     "from apps.operator_dashboard.fleet_aggregate import read_go; "
-    "assert read_go(1, ())['coverage']=='active_commissioned_production_projects'"
+    "raise SystemExit(0 if read_go(1, ())['coverage']=="
+    "'active_commissioned_production_projects' else 1)"
 )
 
 

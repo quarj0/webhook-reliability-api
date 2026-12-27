@@ -336,6 +336,49 @@ class FleetFunctionTests(TransactionTestCase):
                     )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
+            # A retained authenticated session must lose aggregate access
+            # immediately when its reader login expires. Expired worker or
+            # publisher logins cannot count as covered project authority.
+            tls = ({"sslmode": "verify-full", "sslrootcert": ca, "channel_binding": "require"}
+                   if ca else {"sslmode": "disable"})
+            with psycopg.connect(
+                host=connection.settings_dict["HOST"], port=connection.settings_dict["PORT"],
+                dbname=connection.settings_dict["NAME"], user=role,
+                password="synthetic-ops-reader-only", autocommit=True, **tls,
+            ) as retained_reader:
+                cursor.execute("ALTER ROLE hookstride_ops_fleet_reader VALID UNTIL '2000-01-01'")
+                try:
+                    with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                        retained_reader.execute(
+                            "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                            [target],
+                        )
+                finally:
+                    cursor.execute("ALTER ROLE hookstride_ops_fleet_reader VALID UNTIL 'infinity'")
+                self.assertEqual(retained_reader.execute(
+                    "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                    [target],
+                ).fetchone()[0]["projects"], 2)
+                for authority in ("hookstride_prod_go_worker", "hookstride_prod_go_publisher"):
+                    cursor.execute(sql.SQL("ALTER ROLE {} VALID UNTIL '2000-01-01'").format(
+                        sql.Identifier(authority),
+                    ))
+                    try:
+                        coverage = retained_reader.execute(
+                            "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                            [target],
+                        ).fetchone()[0]
+                        self.assertEqual(coverage["projects"], 0)
+                        self.assertEqual(coverage["activeProductionOutsideCoverage"], 9)
+                        self.assertEqual(coverage["history"]["accepted"], 0)
+                    finally:
+                        cursor.execute(sql.SQL("ALTER ROLE {} VALID UNTIL 'infinity'").format(
+                            sql.Identifier(authority),
+                        ))
+                    self.assertEqual(retained_reader.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    ).fetchone()[0]["projects"], 2)
             cursor.execute(
                 """
                 INSERT INTO hookstride_data.events

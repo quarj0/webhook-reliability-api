@@ -34,7 +34,54 @@ def run():
         )
         definition, definer, config, owned = cursor.fetchone()
         assert definer is True and config == ["search_path=pg_catalog"] and owned is True
-        print("Ops exact function definition SHA256:", hashlib.sha256(definition.encode()).hexdigest())
+        print("Ops exact function definition SHA256:",
+              hashlib.sha256(definition.encode()).hexdigest())
+
+    # Dispose-only exact privilege diagnostics; print object identities,
+    # never customer rows or credentials. A non-empty unexpected inventory
+    # must be addressed by a separately exact reviewed grant contract.
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),
+                p.prosecdef,format_type(p.prorettype,NULL)
+            FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname<>'information_schema' AND left(n.nspname,3)<>'pg_'
+              AND (n.nspname='hookstride_data' OR (p.prosecdef AND p.prorettype NOT IN
+                ('pg_catalog.trigger'::regtype,'pg_catalog.event_trigger'::regtype)))
+              AND p.oid<>'hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure
+              AND has_function_privilege('hookstride_ops_fleet_reader',p.oid,'EXECUTE')
+            ORDER BY 1,2,3
+        """)
+        print("Ops exact unexpected callable inventory:", cursor.fetchall())
+        cursor.execute("""
+            SELECT n.nspname,c.relname,c.relkind FROM pg_class c
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname<>'information_schema' AND left(n.nspname,3)<>'pg_'
+              AND CASE WHEN c.relkind='S' THEN
+                 has_sequence_privilege('hookstride_ops_fleet_reader',c.oid,'USAGE,SELECT,UPDATE')
+                 WHEN c.relkind IN ('r','p','v','m','f') THEN
+                 (has_table_privilege('hookstride_ops_fleet_reader',c.oid,
+                    'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                  OR has_any_column_privilege('hookstride_ops_fleet_reader',c.oid,
+                    'SELECT,INSERT,UPDATE,REFERENCES')) ELSE false END
+            ORDER BY 1,2
+        """)
+        print("Ops exact unexpected relation inventory:", cursor.fetchall())
+        cursor.execute("""
+            SELECT nspname FROM pg_namespace WHERE nspname<>'information_schema'
+              AND left(nspname,3)<>'pg_'
+              AND has_schema_privilege('hookstride_ops_fleet_reader',oid,
+                'CREATE,USAGE WITH GRANT OPTION') ORDER BY 1
+        """)
+        print("Ops exact unexpected schema inventory:", cursor.fetchall())
+        cursor.execute("""
+            SELECT has_database_privilege('hookstride_ops_fleet_reader',current_database(),
+                        'CREATE,CONNECT WITH GRANT OPTION,TEMPORARY WITH GRANT OPTION'),
+                   EXISTS(SELECT FROM pg_auth_members WHERE
+                        member='hookstride_ops_fleet_reader'::regrole::oid
+                        OR roleid='hookstride_ops_fleet_reader'::regrole::oid)
+        """)
+        print("Ops exact unexpected database/membership:", cursor.fetchone())
 
     report = read_go(1, ())
     assert report["coverage"] == "active_commissioned_production_projects"

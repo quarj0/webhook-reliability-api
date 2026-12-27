@@ -14,7 +14,8 @@ BEGIN
        OR NOT EXISTS (
            SELECT FROM pg_roles
            WHERE rolname = session_user
-             AND rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole
+             AND rolcanlogin AND (rolvaliduntil IS NULL OR rolvaliduntil>observed_at)
+             AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole
                                       OR rolreplication OR rolinherit)
              AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid)
              AND NOT EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles member
@@ -85,11 +86,13 @@ BEGIN
           AND p.delivery_authority_handoff_epoch<>'00000000-0000-0000-0000-000000000000'::uuid
           AND g.sealed_at IS NULL AND g.expires_at>observed_at
           AND EXISTS(SELECT FROM pg_roles r WHERE r.oid=p.delivery_authority_login
-            AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
+            AND r.rolcanlogin AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>observed_at)
+            AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
               OR r.rolreplication OR r.rolbypassrls OR r.rolinherit)
             AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid))
           AND EXISTS(SELECT FROM pg_roles r WHERE r.oid=p.delivery_publisher_login
-            AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
+            AND r.rolcanlogin AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>observed_at)
+            AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
               OR r.rolreplication OR r.rolbypassrls OR r.rolinherit)
             AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid))
     ), history AS MATERIALIZED (

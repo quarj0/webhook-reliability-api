@@ -10,7 +10,7 @@ The response includes two independent sources and **no combined total**:
 - Django: retained records for legacy Production projects without a Go
   handoff (including exclusion of the legacy configured Go dashboard project).
 - Go: retained records of currently active, commissioned Production projects
-  with mapped workspace, unexpired config, exact worker/publisher identities, current unsealed unexpired workspace grant,
+  with mapped workspace, unexpired config, exact unexpired worker/publisher identities, current unsealed unexpired workspace grant,
   exact allocation/epoch/project binding and nonzero handoff authority.
   The count of active Production projects outside this coverage is explicit.
   This is not a claim that all historical traffic is present. Go history
@@ -61,7 +61,7 @@ data was accessed and no deployment or staff UI changes are included.
 The SQL file is an offline, separately approved operator action; it is **not**
 embedded in Go init-schema or accepted by the generic API SQL rollout profile.
 Its reviewed SHA256 is
-`9b3b4e685e4bb73797c65a2a3811c7cfc282154a4f84c576911d3759d3a89cea`.
+`73fc1c25baeff7f40456081cc3d25de54544dd14fbc4105891b0d654296ae6f1`.
 Do not apply it until the exact current serving database/escrow identity, schema
 owner and immutable candidate are verified, and the owner explicitly approves
 the distinct reader role and function. Preserve the existing rollback route and
