@@ -320,6 +320,35 @@ def main():
             )
             docker("cp", folder / "server.crt", migration + ":/tmp/gateway-lab-ca.crt")
             docker("start", migration)
+            # Invoke the exact Go-forward TLS gate with the real psycopg 3
+            # runtime, not a fabricated ConnectionInfo or SSL flag.
+            tls_guard = """
+import os
+import psycopg
+from django.db import connection, transaction
+from apps.controlplane.management.commands.production_expand_go_schema import (
+    require_verified_postgres_tls,
+)
+connection.ensure_connection()
+with transaction.atomic(), connection.cursor() as cursor:
+    cursor.execute("SET TRANSACTION READ ONLY")
+    require_verified_postgres_tls(connection.connection, cursor)
+with psycopg.connect(os.environ["DATABASE_URL"], sslmode="require") as raw:
+    with raw.cursor() as cursor:
+        cursor.execute("SET TRANSACTION READ ONLY")
+        cursor.execute("SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()")
+        assert cursor.fetchone() == (True,)
+        try:
+            require_verified_postgres_tls(raw, cursor)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Non-verify-full TLS was accepted")
+print("PASS actual psycopg3 verified TLS Go forward guard")
+"""
+            tls_proof = docker("exec", migration, "python", "manage.py", "shell", "-c", tls_guard)
+            assert "PASS actual psycopg3 verified TLS Go forward guard" in tls_proof.stdout
+            print("PASS actual psycopg3 verified TLS Go forward guard")
             fixture = (
                 "from datetime import date; "
                 "from apps.webhooks.models import Account,Project,Endpoint,Event,UsageMonthly; "

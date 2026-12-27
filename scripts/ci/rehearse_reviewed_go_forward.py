@@ -1,15 +1,21 @@
 """Disposable exact Go forward manifest/SQL rollback rehearsal."""
 
 import hashlib
+import json
 import os
+import sys
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.db import connection, transaction
 
 from apps.controlplane.management.commands.production_expand_go_schema import (
+    CATALOG_QUERIES,
     FILES,
     PROFILE,
+    ROLE_NAMES,
     apply_exact,
     catalog_digest,
     inspect,
@@ -23,6 +29,62 @@ from scripts.ops.production_go_forward_manifest import COMMAND_PATH, digest, sou
 def require(ok, message):
     if not ok:
         raise RuntimeError(message)
+
+
+def section_digests(cursor):
+    # Only canonical hashes of catalog metadata; no row data or credentials.
+    result = []
+    for query in CATALOG_QUERIES:
+        if "%s" in query:
+            cursor.execute(query, [list(ROLE_NAMES)])
+        else:
+            cursor.execute(query)
+        result.append(digest(cursor.fetchall()))
+    return result
+
+
+def match_reviewed_acl(cursor):
+    # Opt-in only for this exact owner-observed catalog rehearsal. Try the
+    # narrow owner/public/backup ACL patterns; never normalize an ACL or
+    # invent a match. All trial grants are disposable and transaction-bound.
+    expected_pre = os.getenv("GO_REVIEWED_LIVE_PRE")
+    expected_acl = os.getenv("GO_REVIEWED_LIVE_ACL")
+    if not expected_pre and not expected_acl:
+        return None
+    require(expected_pre and expected_acl, "Incomplete observed catalog proof")
+    base = catalog_digest(cursor)
+    for owner_grant, backup_public, backup_go in product(
+        ("", "CREATE", "USAGE", "USAGE, CREATE"),
+        (False, True),
+        ("", "USAGE", "USAGE+SELECT"),
+    ):
+        sid = transaction.savepoint()
+        if owner_grant:
+            cursor.execute({
+                "CREATE": "GRANT CREATE ON SCHEMA public TO ci",
+                "USAGE": "GRANT USAGE ON SCHEMA public TO ci",
+                "USAGE, CREATE": "GRANT USAGE, CREATE ON SCHEMA public TO ci",
+            }[owner_grant])
+        if backup_public:
+            cursor.execute("GRANT USAGE ON SCHEMA public TO hookstride_backup")
+        if backup_go:
+            cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO hookstride_backup")
+        if backup_go == "USAGE+SELECT":
+            cursor.execute("GRANT SELECT ON ALL TABLES IN SCHEMA hookstride_data "
+                           "TO hookstride_backup")
+        cursor.execute(CATALOG_QUERIES[4])
+        acl = digest(cursor.fetchall())
+        if acl == expected_acl:
+            actual = catalog_digest(cursor)
+            require(actual == expected_pre,
+                    "Exact ACL matches but complete live pre catalog differs")
+            transaction.savepoint_commit(sid)
+            return {"matched": True, "owner_public": owner_grant,
+                    "backup_public_usage": backup_public, "backup_go": backup_go,
+                    "pre": actual, "acl": acl}
+        transaction.savepoint_rollback(sid)
+        require(catalog_digest(cursor) == base, "ACL trial leaked outside savepoint")
+    return {"matched": False, "pre": base}
 
 
 def run():
@@ -43,13 +105,16 @@ def run():
             cursor.execute("SELECT current_database(),session_user,id::text "
                            "FROM hookstride_data.workspace_escrow_authority WHERE singleton")
             database, role, pin = cursor.fetchone()
-            require(database == "hookstride_production_fixture" and role == "ci",
-                    "Wrong disposable bootstrap")
+            protocol_proof = os.getenv("HOST_TESTING_PLAN_PROTOCOL_PROOF") == "1"
+            expected_database = "hookstride" if protocol_proof else "hookstride_production_fixture"
+            require(database == expected_database and role == "ci", "Wrong disposable bootstrap")
             cursor.execute("SELECT count(*) FROM hookstride_data.projects")
             require(cursor.fetchone() == (0,), "Bootstrap fixture is not empty")
             cursor.execute("SET LOCAL search_path=pg_catalog")
             verify_legacy_inventory(cursor)
+            acl_match = match_reviewed_acl(cursor)
             before = catalog_digest(cursor)
+            before_sections = section_digests(cursor)
             # Same-name RLS policy expression, view, sequence/namespace rights and
             # explicit grant-option drift must all change the exact digest.
             sid = transaction.savepoint()
@@ -101,6 +166,7 @@ def run():
                 cursor.execute(statement)
             verify_legacy_inventory(cursor)
             after = catalog_digest(cursor)
+            after_sections = section_digests(cursor)
             transaction.savepoint_rollback(sid)
             require(catalog_digest(cursor) == before, "Fixture rollback changed catalog")
             contract = profile_contract()
@@ -150,8 +216,51 @@ def run():
             else:
                 raise RuntimeError("Wrong post-catalog accepted")
             require(catalog_digest(cursor) == before, "Failed apply left schema mutations")
-            require(apply_exact(cursor, manifest, statements)["state"] == "installed",
-                    "Exact profile not applied")
+            if protocol_proof:
+                # Exercise the actual installed host Go report parser and
+                # exact candidate SQL functions against this disposable DB.
+                sys.path.insert(0, str(Path.cwd() / "scripts/ops"))
+                import production_full_stack_host as host
+                active = {"slot": "fixture-old", "revision": manifest["old_revision"]}
+                candidate = {"revision": manifest["candidate_revision"]}
+                slot = "fixture-new"
+                def active_revision(selected, **kwargs):
+                    return (active["revision"] if selected == active["slot"]
+                            else candidate["revision"])
+                def actual_report(args, timeout):
+                    if "--apply-manifest" in args:
+                        require(args[-1]==digest(manifest), "Host Go manifest changed")
+                        result = apply_exact(cursor, manifest, statements)
+                    else:
+                        result = inspect(cursor, manifest)
+                    return json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+                wrong = {**inspect(cursor, manifest), "catalog_sha256": "0"*64}
+                with (
+                    patch.object(host, "_active_revision", side_effect=active_revision),
+                    patch.object(host, "_docker",
+                                 return_value=json.dumps(wrong).encode()) as refused,
+                ):
+                    try:
+                        host.expand_candidate_go_schema(
+                            active, candidate, slot, fresh=lambda: True,
+                            private_network="fixture", manifest=manifest,
+                        )
+                    except ValueError:
+                        pass
+                    else:
+                        raise RuntimeError("Host accepted incorrect Go catalog report")
+                    require(refused.call_count==1, "Host attempted write after bad Go report")
+                with (
+                    patch.object(host, "_active_revision", side_effect=active_revision),
+                    patch.object(host, "_docker", side_effect=actual_report),
+                ):
+                    host.expand_candidate_go_schema(active, candidate, slot, fresh=lambda: True,
+                                                    private_network="fixture", manifest=manifest)
+                print("PASS installed Go host report parser with real inspect/apply/post; "
+                      "bad refused")
+            else:
+                require(apply_exact(cursor, manifest, statements)["state"] == "installed",
+                        "Exact profile not applied")
             require(apply_exact(cursor, manifest, statements)["state"] == "installed",
                     "Exact completed profile not recognized")
             # Actual DB session identity demonstrates unchanged legacy API
@@ -182,4 +291,9 @@ def run():
                            "FROM hookstride_data.delivery_attempts")
             require(cursor.fetchall() == [(None, None)], "Old worker fabricated observation")
             transaction.set_rollback(True)
+    print("GO_FORWARD_ISOLATED_CATALOG " + json.dumps({
+        "pre": before, "post": after, "pre_sections": before_sections,
+        "post_sections": after_sections, "semantic_contract": digest(contract),
+        "candidate_command": command_entry, "observed_acl_match": acl_match,
+    }, sort_keys=True, separators=(",", ":")))
     print("PASS exact atomic Go schema; stale post-state rollback; old worker/API compatible")

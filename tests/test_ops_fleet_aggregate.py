@@ -12,6 +12,7 @@ import pytest
 from django.db import DatabaseError, connection
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
+from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from apps.operator_dashboard.fleet_aggregate import read_django, read_go, validate_go
@@ -267,7 +268,7 @@ class FleetFunctionTests(TransactionTestCase):
                     "INSERT INTO hookstride_data.delivery_outbox VALUES(%s,%s,%s,now(),NULL)",
                     [event, p, destination],
                 )
-            cursor.execute(Path("dataplane/ops_fleet_aggregate_v2_draft.sql").read_text())
+            cursor.execute(Path("docs/ops/ops_fleet_aggregate_v2.sql").read_text())
             cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO hookstride_ops_fleet_reader")
             cursor.execute(
                 "GRANT EXECUTE ON FUNCTION "
@@ -377,6 +378,37 @@ class FleetFunctionTests(TransactionTestCase):
                     )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute(
+                "GRANT hookstride_ops_fleet_reader TO hookstride_ops_fleet_negative "
+                "WITH INHERIT FALSE, SET TRUE"
+            )
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute(
+                "REVOKE hookstride_ops_fleet_reader FROM hookstride_ops_fleet_negative"
+            )
+            cursor.execute(sql.SQL("GRANT CREATE ON DATABASE {} TO {}").format(
+                sql.Identifier(connection.settings_dict["NAME"]), sql.Identifier(role),
+            ))
+            cursor.execute(f"SET SESSION AUTHORIZATION {role}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
+            finally:
+                cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute(sql.SQL("REVOKE CREATE ON DATABASE {} FROM {}").format(
+                sql.Identifier(connection.settings_dict["NAME"]), sql.Identifier(role),
+            ))
             # Even authenticated exact reader must fail with an unsafe grant.
             cursor.execute("CREATE TABLE public.ops_confidential_fixture (secret text)")
             self.addCleanup(self.cleanup_public_fixture)

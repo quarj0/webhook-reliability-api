@@ -17,7 +17,11 @@ BEGIN
              AND rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole
                                       OR rolreplication OR rolinherit)
              AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid)
+             AND NOT EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles member
+                 ON member.oid=m.member WHERE m.roleid=pg_roles.oid AND NOT member.rolsuper)
        )
+       OR has_database_privilege(session_user,current_database(),
+           'CREATE,CONNECT WITH GRANT OPTION,TEMPORARY WITH GRANT OPTION')
        OR NOT has_schema_privilege(session_user, 'hookstride_data', 'USAGE')
        OR has_schema_privilege(session_user, 'hookstride_data', 'CREATE')
        OR has_schema_privilege(session_user, 'hookstride_data', 'USAGE WITH GRANT OPTION')
@@ -26,16 +30,17 @@ BEGIN
            AND has_schema_privilege(session_user,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
        OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
            WHERE n.nspname <> 'information_schema' AND left(n.nspname,3) <> 'pg_'
-           AND c.relkind='S' AND has_sequence_privilege(session_user,c.oid,'USAGE,SELECT,UPDATE'))
+           AND CASE WHEN c.relkind='S' THEN
+               has_sequence_privilege(session_user,c.oid,'USAGE,SELECT,UPDATE')
+               ELSE false END)
        OR EXISTS (
            SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
            WHERE n.nspname <> 'information_schema' AND left(n.nspname,3) <> 'pg_'
-             AND c.relkind IN ('r','p','v','m','f')
-             AND (
+             AND CASE WHEN c.relkind IN ('r','p','v','m','f') THEN (
                has_table_privilege(session_user,c.oid,
                                    'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                OR has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
-             )
+             ) ELSE false END
        )
        OR EXISTS (
            SELECT FROM pg_proc f JOIN pg_namespace n ON n.oid=f.pronamespace

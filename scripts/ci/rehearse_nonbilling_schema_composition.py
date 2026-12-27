@@ -3,11 +3,13 @@ import hashlib
 import inspect
 import json
 import os
+import sys
 from datetime import date
 from io import StringIO
 from pathlib import Path
 
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import DatabaseError, connection
 from django.db.migrations.executor import MigrationExecutor
 from psycopg import sql
@@ -164,9 +166,11 @@ def old_rows(label):
 def run():
     require(os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.getenv("GITHUB_ACTIONS") == "true", "Disposable hosted fixture only")
+    protocol_proof = os.getenv("HOST_TESTING_PLAN_PROTOCOL_PROOF") == "1"
+    fixture_database = "hookstride" if protocol_proof else "hookstride_production_fixture"
     with connection.cursor() as cursor:
         cursor.execute("SELECT current_database(),session_user")
-        require(cursor.fetchone() == ("hookstride_production_fixture", "ci"),
+        require(cursor.fetchone() == (fixture_database, "ci"),
                 "Unexpected disposable fixture database")
         cursor.execute("""SELECT count(*) FROM pg_default_acl d
             CROSS JOIN LATERAL aclexplode(d.defaclacl) a
@@ -204,22 +208,121 @@ def run():
                                           for item in entries} == set(PINS),
             "Exact combined 21-node plan missing")
     manifest = validate({
-        "schema_version": 1, "old_revision": OLD, "candidate_revision": "b" * 40,
-        "database": "hookstride_production_fixture",
-        "compatibility_proof_sha256": hashlib.sha256(b"disposable integration only").hexdigest(),
+        "schema_version": 1, "old_revision": OLD,
+        "candidate_revision": ("69795aba4a685462885b9fd600a953e993ca7c23"
+                               if protocol_proof else "b" * 40),
+        "database": fixture_database,
+        "compatibility_proof_sha256": (
+            "47476c6b9625d8f9cf7709c07d93675b614ca6c0275f2d8011114478b672e08c"
+            if protocol_proof else hashlib.sha256(b"disposable integration only").hexdigest()
+        ),
         "migrations": entries,
     })
+    if protocol_proof:
+        sys.path.insert(0, str(Path.cwd() / "scripts/ops"))
+        from production_deploy_private import _expansion_report
+
+        from scripts.ops.production_forward_manifest import manifest_digest
+        require(manifest_digest(manifest)==
+                "a531dfd013d98058478441ecbc81dc2e86230dd9db128fc45b49a52cab5e63eb",
+                "Approved exact manifest differs")
+        def verify_host_report(report, applied, *, reviewed=manifest, accepted=True):
+            try:
+                verified = _expansion_report(
+                    canonical(report).encode(), fixture_database,
+                    applied=applied, reviewed_manifest=reviewed,
+                )
+            except ValueError:
+                require(not accepted, "Patched installed host refused exact candidate report")
+            else:
+                require(accepted and verified==report, "Host accepted unauthorized report")
+
     def execute(**kwargs):
         out = StringIO()
         call_command("production_expand_schema", expected_database=manifest["database"],
                      reviewed_forward_manifest=canonical(manifest), stdout=out, **kwargs)
         return json.loads(out.getvalue())
+    without_backup = execute()
+    if protocol_proof:
+        verify_host_report(without_backup, False, accepted=False)
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE ROLE hookstride_backup LOGIN NOINHERIT BYPASSRLS")
+        cursor.execute("CREATE ROLE hookstride_ci_default_negative NOLOGIN")
+        cursor.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+                       "GRANT SELECT ON TABLES TO hookstride_backup")
+        cursor.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+                       "GRANT SELECT ON TABLES TO hookstride_ci_default_negative")
+    try:
+        execute()
+    except CommandError:
+        pass
+    else:
+        raise RuntimeError("Unreviewed extra Testing default grant accepted")
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+                       "REVOKE SELECT ON TABLES FROM hookstride_ci_default_negative")
+        cursor.execute("GRANT pg_read_all_data TO hookstride_ci_default_negative "
+                       "WITH INHERIT FALSE, SET TRUE")
+        cursor.execute("SELECT pg_has_role('hookstride_ci_default_negative',"
+                       "'pg_read_all_data','USAGE'),"
+                       "pg_has_role('hookstride_ci_default_negative','pg_read_all_data','MEMBER')")
+        require(cursor.fetchone()==(False,True), "Fixture lacks non-inherited role membership")
+    try:
+        execute()
+    except CommandError:
+        pass
+    else:
+        raise RuntimeError("Untrusted SET ROLE path to broad data authority accepted")
+    with connection.cursor() as cursor:
+        cursor.execute("REVOKE pg_read_all_data FROM hookstride_ci_default_negative")
+        cursor.execute("DROP ROLE hookstride_ci_default_negative")
+    with connection.cursor() as cursor:
+        cursor.execute("GRANT UPDATE ON public.webhooks_project TO hookstride_backup")
+    try:
+        execute()
+    except CommandError:
+        pass
+    else:
+        raise RuntimeError("Backup role with direct write authority accepted")
+    with connection.cursor() as cursor:
+        cursor.execute("REVOKE UPDATE ON public.webhooks_project FROM hookstride_backup")
+        cursor.execute("CREATE SEQUENCE public.hookstride_ci_backup_seq")
+        cursor.execute("GRANT USAGE ON SEQUENCE public.hookstride_ci_backup_seq "
+                       "TO hookstride_backup")
+    try:
+        execute()
+    except CommandError:
+        pass
+    else:
+        raise RuntimeError("Backup role with mutable sequence authority accepted")
+    with connection.cursor() as cursor:
+        cursor.execute("REVOKE USAGE ON SEQUENCE public.hookstride_ci_backup_seq "
+                       "FROM hookstride_backup")
+        cursor.execute("DROP SEQUENCE public.hookstride_ci_backup_seq")
+    try:
+        execute(apply_plan=without_backup["plan_sha256"])
+    except CommandError:
+        pass
+    else:
+        raise RuntimeError("Stale plan accepted changed backup default grant")
     first = execute()
+    require(first["plan_sha256"] != without_backup["plan_sha256"],
+            "Backup default authority omitted from plan fingerprint")
     require(len(first["migrations"]) == 21 and not first["applied"], "Not exact inspect plan")
+    if protocol_proof:
+        verify_host_report(first, False)
+        verify_host_report({**first, "plan_sha256": "0"*64}, False, accepted=False)
+        verify_host_report(first, False, reviewed={**manifest,"candidate_revision":"e"*40},
+                           accepted=False)
     applied = execute(apply_plan=first["plan_sha256"])
+    if protocol_proof:
+        verify_host_report(applied, True)
     require(applied["migrations"] == first["migrations"] and applied["applied"],
             "Combined exact forward plan not applied")
-    require(execute()["migrations"] == [], "Pending reviewed migrations remain")
+    final = execute()
+    require(final["migrations"] == [], "Pending reviewed migrations remain")
+    if protocol_proof:
+        verify_host_report(final, False)
 
     require(rls_profile() == expected, "Forward schema changed existing RLS flags")
     for obj in before:
@@ -237,12 +340,15 @@ def run():
         cursor.execute("GRANT SELECT ON public.webhooks_project TO hookstride_ci_rls_reader")
         cursor.execute("""SELECT c.relname,
             NOT EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
-                       WHERE a.grantee<>c.relowner)
+                       WHERE a.grantee<>c.relowner AND NOT (
+                           a.grantee=to_regrole('hookstride_backup')::oid AND
+                           a.privilege_type='SELECT' AND NOT a.is_grantable
+                           AND a.grantor=c.relowner))
             FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='public' AND c.relkind='r' AND c.relname=ANY(%s)
             ORDER BY c.relname""", [list(TESTING_TABLES)])
         require(cursor.fetchall()==[(table,True) for table in sorted(TESTING_TABLES)],
-                "New dormant Testing table ACL is not owner-only")
+                "New dormant Testing table ACL exceeds exact backup read-only exception")
         cursor.execute("""SELECT count(*) FROM pg_roles r CROSS JOIN pg_class c
             JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE r.rolname IN ('hookstride_ci_rls_reader','hookstride_prod_go_api',
@@ -253,6 +359,32 @@ def run():
                 OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))""",
             [list(TESTING_TABLES)])
         require(cursor.fetchone()==(0,), "Dormant Testing exposed to untrusted runtime role")
+        # The existing backup authority can read the new tables, but cannot
+        # write or widen access. Ordinary application/runtime roles cannot read.
+        cursor.execute("SET SESSION AUTHORIZATION hookstride_backup")
+        for table in TESTING_TABLES:
+            cursor.execute(sql.SQL("SELECT count(*) FROM public.{}").format(
+                sql.Identifier(table)))
+            require(cursor.fetchone() == (0,), "Backup could not read dormant table")
+            try:
+                cursor.execute(sql.SQL("DELETE FROM public.{} WHERE false").format(
+                    sql.Identifier(table)))
+            except DatabaseError as exc:
+                require(getattr(exc.__cause__, "sqlstate", None)=="42501",
+                        "Unexpected backup write refusal")
+            else:
+                raise RuntimeError("Backup can write a dormant Testing table")
+        cursor.execute("RESET SESSION AUTHORIZATION")
+        cursor.execute(sql.SQL("GRANT SELECT ON public.{} TO hookstride_ci_rls_reader").format(
+            sql.Identifier(TESTING_TABLES[0])))
+        try:
+            execute()
+        except CommandError:
+            pass
+        else:
+            raise RuntimeError("Unreviewed post-catalog Testing ACL accepted")
+        cursor.execute(sql.SQL("REVOKE SELECT ON public.{} FROM hookstride_ci_rls_reader").format(
+            sql.Identifier(TESTING_TABLES[0])))
         cursor.execute("SET SESSION AUTHORIZATION hookstride_ci_rls_reader")
         cursor.execute("SELECT count(*) FROM public.webhooks_project")
         require(cursor.fetchone() == (0,), "Explicit SELECT bypassed RLS")
@@ -272,5 +404,11 @@ def run():
     # Go proof uses exact schema-only profile on the same disposable database
     # after BOTH Django histories are applied; real restricted legacy role
     # readiness and old worker behavior proven, no new wrappers granted.
+    if protocol_proof:
+        print("PASS exact approved Testing plan host report inspection, apply and empty check; "
+              "false backup, arbitrary and other candidate refused")
     rehearse_go()
+    print("DJANGO_FORWARD_ISOLATED_ORDER " + json.dumps(entries, sort_keys=True,
+                                                       separators=(",", ":")))
+    print("PASS exact backup SELECT only, stale plan and unexpected default/post ACL refused")
     print("PASS both exact 21 Django nodes, real retained RLS, old writes and same DB Go profile")

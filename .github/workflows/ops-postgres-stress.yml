@@ -7,7 +7,10 @@ on:
       - 'apps/support/**'
       - 'tests/test_operator_dashboard.py'
       - 'tests/test_ops_fleet_aggregate.py'
-      - 'dataplane/ops_fleet_aggregate_v2_draft.sql'
+      - 'docs/ops/ops_fleet_aggregate_v2.sql'
+      - 'scripts/ci/rehearse_ops_exact_schema.py'
+      - 'scripts/ops/production_deploy_private.py'
+      - 'scripts/ops/test_production_deploy_private.py'
       - 'tests/test_support_system.py'
       - 'tests/test_support_scope_stress.py'
       - 'scripts/ci/rootless-docker.sh'
@@ -25,7 +28,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18.7
         env:
           POSTGRES_USER: ops_ci
           POSTGRES_DB: ops_ci
@@ -52,6 +55,10 @@ jobs:
           enable-cache: false
       - run: uv python install 3.14.6
       - run: uv sync --frozen --all-groups
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
       - name: Exercise isolated PostgreSQL contention and authorization
         env:
           POSTGRES_PORT: ${{ job.services.postgres.ports[5432] }}
@@ -93,3 +100,30 @@ jobs:
             tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable or in_app_ops_reply_claim'
           uv run pytest -q -rs -s tests/test_ops_fleet_aggregate.py | tee "$tls_dir/ops-test.log"
           grep -Fx 'PASS actual restricted TLS verify-full channel-binding Ops adapter' "$tls_dir/ops-test.log"
+          # Second isolated database: actual current Django and Go schema,
+          # split runtime roles and exact dormant SQL, not the reduced fixture.
+          pg -c "CREATE ROLE ops_exact_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'synthetic-exact-owner'"
+          pg -c 'CREATE DATABASE ops_exact OWNER ops_exact_owner'
+          pg -c 'REVOKE CONNECT ON DATABASE ops_exact FROM PUBLIC'
+          owner_dsn="postgresql://ops_exact_owner:synthetic-exact-owner@127.0.0.1:$POSTGRES_PORT/ops_exact?sslmode=verify-full&sslrootcert=$tls_dir/ca.crt"
+          DATABASE_URL="$owner_dsn" uv run python manage.py migrate --noinput --verbosity 0
+          (cd dataplane && go build -o "$RUNNER_TEMP/ops-exact-go" .)
+          HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$owner_dsn" "$RUNNER_TEMP/ops-exact-go" init-schema
+          exact_admin() { docker exec --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_ci -d ops_exact -v ON_ERROR_STOP=1 "$@"; }
+          target="$(exact_admin -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
+          [[ "$target" =~ ^[a-f0-9-]{36}$ ]]
+          sh deploy/go-production/render-fleet-bootstrap.sh ops_exact "$target" --create-roles |
+            docker exec -i --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_ci -d ops_exact -v ON_ERROR_STOP=1
+          sh deploy/go-production/render-fleet-bootstrap.sh ops_exact "$target" --precreated-roles |
+            docker exec -i --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1
+          cat dataplane/production_timing_history_v2_draft.sql dataplane/production_delivery_security_posture_draft.sql |
+            docker exec -i --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 --single-transaction -f -
+          exact_admin -c "CREATE ROLE hookstride_ops_fleet_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'synthetic-exact-reader'"
+          exact_admin -c 'GRANT CONNECT ON DATABASE ops_exact TO hookstride_ops_fleet_reader'
+          docker exec -i --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 -f - < docs/ops/ops_fleet_aggregate_v2.sql
+          docker exec --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA hookstride_data TO hookstride_ops_fleet_reader; GRANT EXECUTE ON FUNCTION hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[]) TO hookstride_ops_fleet_reader'
+          export HOOKSTRIDE_OPS_GO_FLEET_READ_DSN="postgresql://hookstride_ops_fleet_reader:synthetic-exact-reader@127.0.0.1:$POSTGRES_PORT/ops_exact?sslmode=verify-full&sslrootcert=$tls_dir/ca.crt&channel_binding=require"
+          export HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID="$target"
+          DATABASE_URL="$owner_dsn" uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_ops_exact_schema.py").read())' | tee "$tls_dir/ops-exact.log"
+          grep -Fx 'PASS actual current full Django/Go schema restricted Ops reader' "$tls_dir/ops-exact.log"
+

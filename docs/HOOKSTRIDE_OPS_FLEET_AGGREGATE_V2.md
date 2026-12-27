@@ -31,8 +31,8 @@ payloads, receiver URLs or credentials in the response.
 ## Private Go commissioning contract
 
 No automatic schema initialization, login creation, grants, deployment
-or rollout flag is introduced. The reviewed operator applies the separate
-`dataplane/ops_fleet_aggregate_v2_draft.sql` in the existing Go database
+or customer feature flag is introduced. The reviewed operator applies the separate
+`docs/ops/ops_fleet_aggregate_v2.sql` in the existing Go database
 only after verifying the authoritative delivery schema. Configure
 `HOOKSTRIDE_OPS_GO_FLEET_READ_DSN` and the canonical escrow UUID
 `HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID` through the existing
@@ -54,3 +54,65 @@ is an explicit unavailable Go response rather than a cross-source fallback.
 This draft extends but does not duplicate the separate older bounded
 per-project fleet queue page and protected operator action work. No customer
 data was accessed and no deployment or staff UI changes are included.
+
+
+### Exact one-time owner commissioning (not automatic DDL)
+
+The SQL file is an offline, separately approved operator action; it is **not**
+embedded in Go init-schema or accepted by the generic API SQL rollout profile.
+Its reviewed SHA256 is
+`9b3b4e685e4bb73797c65a2a3811c7cfc282154a4f84c576911d3759d3a89cea`.
+Do not apply it until the exact current serving database/escrow identity, schema
+owner and immutable candidate are verified, and the owner explicitly approves
+the distinct reader role and function. Preserve the existing rollback route and
+never reassign permissions from the production publisher or worker.
+
+1. The authenticated existing administrator verifies the exact current database
+   and escrow UUID, existing schema owner, no prior reader or unexpected
+   permissions, and creates only `hookstride_ops_fleet_reader` as LOGIN,
+   NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS, NOINHERIT,
+   with a securely generated private SCRAM credential (never echo it). Grant
+   only CONNECT on the verified existing database. No role memberships in
+   either direction and no database/schema CREATE or grant option.
+2. The existing authenticated schema owner runs only the exact reviewed SQL
+   transaction. Verify the function's owner, signature, SECURITY DEFINER,
+   fixed search_path and revoked PUBLIC execution, then grant only USAGE on
+   `hookstride_data` and EXECUTE on
+   `hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[])` to the reader.
+   Do not change PUBLIC/default ACLs or grant unrelated schema/table/sequence/
+   function access. If independent effective ACL proof fails, stop; do not
+   repair by broadening access.
+3. Authenticate with the new reader over the exact existing TLS endpoint,
+   explicit port, verified CA, verify-full and channel_binding=require. Prove
+   authenticated and effective role, database, escrow singleton and actual
+   bounded read; prove direct public/Go data access and wrong target are denied,
+   no unrelated callable functions or role assumption. Record only booleans
+   and nonsecret identities; never print the DSN or aggregate customer data.
+4. After exact candidate source/immutable image, place two separately protected
+   root-owned regular 0600 JSON files in the existing controller configuration
+   directory (never a repo, process argv, logs or public artifact):
+   `reviewed-ops-reader.json` has exactly schema_version=1, old_revision,
+   candidate_revision, dsn, target_id, proof_sha256. The DSN is a direct
+   PostgreSQL URI for the separate reader; verified endpoint must equal the
+   current Django database host/effective port/database and CA is exactly
+   `/run/hookstride-db/ca.crt`. The proof is
+   `reviewed-ops-reader-proof.json` with exactly schema_version=1, those two
+   revisions and target_id, database, reader_role, sql_sha256, checks.
+   Checks are actual true booleans tls_verify_full_channel_binding,
+   exact_login_and_database, exact_escrow_target, function_only_effective_acl,
+   no_untrusted_members. Hash the exact proof bytes into proof_sha256.
+   The controller admits only that exact new generation and initial two-key
+   API environment overlay. It never changes a previously commissioned secret,
+   never injects into a background service, and never injects stale or unsafe authority.
+   Existing anonymous private Docker env-file preserves credential privacy.
+   Before route staging the candidate independently invokes the real restricted
+   reader; no aggregate is emitted. Terminal public-route recovery remains
+   independent of optional reporting availability. Keep the protected authority
+   until terminal rollout reconciliation; future ordinary clone generations
+   retain the exact existing two environment values.
+
+The hosted reduced-scope fixture and separate real current Django/Go schema
+fixture prove source contracts in disposable databases. Neither is authority
+to create a login, install SQL, grant access, change a secret or switch a
+production route. Actual owner-approved role and profile evidence remains
+required. The endpoint continues to report Go unavailable when not commissioned.

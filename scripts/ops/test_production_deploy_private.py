@@ -1,13 +1,23 @@
 import hashlib
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from production_deploy_private import (
     MANAGED_LABEL,
+    OPS_READER_CHECKS,
+    OPS_READER_DSN,
+    OPS_READER_PROBE,
+    OPS_READER_SQL_SHA256,
+    OPS_READER_TARGET,
+    REVIEWED_TESTING_BACKUP_MANIFEST,
     _env,
+    _expansion_report,
     _host_settings,
+    _ops_reader_environment,
     _ready,
     _runtime_flags,
     compatible,
@@ -23,6 +33,148 @@ HOST_CONFIG = {
     "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"], "Memory": 512 * 1024 * 1024,
     "PidsLimit": 200, "OomKillDisable": None,
 }
+
+
+class OpsReaderProfileTests(unittest.TestCase):
+    old = "a" * 40
+    new = "b" * 40
+    target = "033df557-2e64-4691-a2d6-32d58541b9df"
+    dsn = (
+        "postgresql://hookstride_ops_fleet_reader:synthetic-only@db.example:5432/hookstride"
+        "?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt&channel_binding=require"
+    )
+    base = {"DATABASE_URL": "postgresql://schema:synthetic-old@db.example:5432/hookstride"}
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.patch = patch("production_deploy_private.HOST_HOME", self.home)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def write_authority(self, **changes):
+        proof = {
+            "schema_version": 1, "old_revision": self.old, "candidate_revision": self.new,
+            "database": "hookstride", "target_id": self.target,
+            "reader_role": "hookstride_ops_fleet_reader", "sql_sha256": OPS_READER_SQL_SHA256,
+            "checks": dict.fromkeys(OPS_READER_CHECKS, True),
+        }
+        proof.update(changes.pop("proof", {}))
+        raw = canonical(proof).encode()
+        profile = {
+            "schema_version": 1, "old_revision": self.old, "candidate_revision": self.new,
+            "dsn": self.dsn, "target_id": self.target,
+            "proof_sha256": hashlib.sha256(raw).hexdigest(),
+        }
+        profile.update(changes)
+        for name, value in (
+            ("reviewed-ops-reader.json", canonical(profile).encode()),
+            ("reviewed-ops-reader-proof.json", raw),
+        ):
+            path = self.home / name
+            path.write_bytes(value)
+            path.chmod(0o600)
+
+    def profile(self, *, values=None, old=None, new=None, background=False):
+        return _ops_reader_environment(
+            self.base if values is None else values, old or self.old, new or self.new,
+            background=background,
+        )
+
+    def test_only_exact_initial_api_profile_and_no_rotation(self):
+        self.assertEqual(self.profile(), self.base)
+        self.write_authority()
+        expected = {**self.base, OPS_READER_DSN: self.dsn, OPS_READER_TARGET: self.target}
+        self.assertEqual(self.profile(), expected)
+        self.assertEqual(self.profile(background=True), self.base)
+        self.assertEqual(self.profile(new="c" * 40), self.base)
+        self.assertEqual(self.profile(old=self.old, new=self.old), self.base)
+        self.assertEqual(self.profile(values=expected, old=self.new, new="c" * 40), expected)
+        self.write_authority(dsn=self.dsn.replace("synthetic-only", "different"))
+        self.assertEqual(self.profile(values=expected), expected)
+        with self.assertRaisesRegex(ValueError, "isolated"):
+            self.profile(values=expected, background=True)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.profile(values={**self.base, OPS_READER_DSN: self.dsn})
+
+    def test_bad_role_endpoint_tls_proof_and_permissions_fail_closed(self):
+        for dsn in (
+            self.dsn.replace("hookstride_ops_fleet_reader", "hookstride_prod_go_publisher"),
+            self.dsn.replace("db.example", "other.example"),
+            self.dsn.replace(":5432", ":5433"),
+            self.dsn.replace("/hookstride?", "/other?"),
+            self.dsn.replace("verify-full", "require"),
+            self.dsn.replace("/run/hookstride-db/ca.crt", "/other/ca.crt"),
+            self.dsn + "&sslmode=verify-full",
+            self.dsn + "&options=-crole%3Dschema",
+            self.dsn.replace("synthetic-only", "bad%FF"),
+        ):
+            self.write_authority(dsn=dsn)
+            with self.assertRaisesRegex(ValueError, "Untrusted reviewed Ops reader authority"):
+                self.profile()
+        for proof in (
+            {"reader_role": "hookstride_prod_go_publisher"},
+            {"target_id": "633df557-2e64-4691-a2d6-32d58541b9df"},
+            {"sql_sha256": "0" * 64},
+            {"checks": dict.fromkeys(OPS_READER_CHECKS, False)},
+        ):
+            self.write_authority(proof=proof)
+            with self.assertRaisesRegex(ValueError, "Untrusted reviewed Ops reader authority"):
+                self.profile()
+        self.write_authority()
+        with self.assertRaisesRegex(ValueError, "Untrusted reviewed Ops reader authority"):
+            self.profile(values={**self.base, "PGHOSTADDR": "192.0.2.1"})
+        path = self.home / "reviewed-ops-reader.json"
+        path.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "Untrusted reviewed Ops reader authority"):
+            self.profile()
+
+
+    def test_actual_private_staging_runs_read_only_reader_probe(self):
+        self.write_authority()
+        old_values = {
+            **self.base,
+            "HOOKSTRIDE_GO_DASHBOARD_ORIGIN":
+                "http://hookstride-prod-managed-go-api-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN":
+                "http://hookstride-prod-managed-go-destination-probe-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_EVENT_API_ORIGIN": "https://api.hookstride.com",
+            "HOOKSTRIDE_GO_INBOUND_ORIGIN": "https://api.hookstride.com/go",
+        }
+        expected = generation_environment(old_values, self.old, self.new)
+        image = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "d" * 64
+        active = {"slot": "hookstride-prod-private-candidate-aaaaaaa", "revision": self.old}
+        candidate = {"revision": self.new, "image": image}
+        slot = "hookstride-prod-private-candidate-bbbbbbb"
+        profiles = [
+            {"Config": {"User": ""}, "HostConfig": HOST_CONFIG},
+            {"Id": "imm", "RepoDigests": [image], "Config": {
+                "Labels": {"org.opencontainers.image.revision": self.new}, "WorkingDir": "/app",
+            }},
+            {"Id": "isolated", "Image": "imm", "State": {"Running": True},
+             "Config": {"User": "", "Labels": {MANAGED_LABEL: "true"}},
+             "NetworkSettings": {"Networks": dict.fromkeys(NETWORKS | {"private"})},
+             "HostConfig": HOST_CONFIG},
+        ]
+        with (
+            patch("production_deploy_private._runtime_network"),
+            patch("production_deploy_private._active_revision", side_effect=[self.old, self.new]),
+            patch("production_deploy_private._inspect", side_effect=profiles),
+            patch("production_deploy_private._profile",
+                  side_effect=[(old_values, "/data/ca.crt"), (expected, "/data/ca.crt")]),
+            patch("production_deploy_private._ready") as ready,
+            patch("production_deploy_private._docker", return_value=b"isolated") as docker,
+        ):
+            stage_private(active, candidate, slot, private_network="private")
+        ready.assert_called_once_with(slot, runtime=True)
+        docker.assert_called_with(
+            ["exec", slot, "python", "manage.py", "shell", "-c", OPS_READER_PROBE], 12,
+        )
+        self.assertFalse(any(self.dsn in " ".join(call.args[0]) for call in docker.call_args_list))
+        self.assertEqual(
+            [call.args[0][0] for call in docker.call_args_list], ["pull", "ps", "exec"],
+        )
 
 
 class PrivateRuntimeTests(unittest.TestCase):
@@ -115,6 +267,26 @@ class PrivateRuntimeTests(unittest.TestCase):
                 private_network="private",
             ))
         docker.assert_not_called()
+
+    def test_exact_approved_backup_report_only_accepts_true_extension(self):
+        manifest = {"database": "fixture"}
+        payload = {"database": "fixture", "migrations": [["ingress", "0011_fixture"]]}
+        fingerprint = {**payload, "reviewed_manifest_sha256": REVIEWED_TESTING_BACKUP_MANIFEST}
+        def report(value):
+            return canonical({**payload, "applied": False, "plan_sha256":
+                              hashlib.sha256(canonical(value).encode()).hexdigest()}).encode()
+        with patch("production_deploy_private.manifest_digest",
+                   return_value=REVIEWED_TESTING_BACKUP_MANIFEST):
+            good = report({**fingerprint, "testing_backup_default": True})
+            self.assertEqual(_expansion_report(good, "fixture", applied=False,
+                                               reviewed_manifest=manifest), json.loads(good))
+            for other in (fingerprint, {**fingerprint, "testing_backup_default": False},
+                          {**fingerprint, "testing_backup_default": "true"}):
+                with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+                    _expansion_report(report(other), "fixture", applied=False,
+                                      reviewed_manifest=manifest)
+        with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+            _expansion_report(good, "fixture", applied=False, reviewed_manifest=manifest)
 
     @patch("production_deploy_private._docker")
     @patch("production_deploy_private._ready")

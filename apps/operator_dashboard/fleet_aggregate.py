@@ -1,5 +1,6 @@
 """Independent, explicitly source-covered Ops aggregate; no cross-source sum."""
 
+import os
 from datetime import UTC, datetime, time, timedelta
 from uuid import UUID
 
@@ -31,10 +32,16 @@ _STATES = (
 _QUEUE = ("due", "scheduled", "delivering", "expired")
 
 
+def _reader_setting(name):
+    # Separate protected API-only credential. Do not change global settings or
+    # give a background runtime the restricted operator reader.
+    return getattr(settings, name, os.environ.get(name, "")).strip()
+
+
 def _canonical_target():
-    value = settings.HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID
+    value = _reader_setting("HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID")
     target = UUID(value)
-    if str(target) != value:
+    if str(target) != value or not target.int:
         raise ValueError
     return target
 
@@ -42,14 +49,19 @@ def _canonical_target():
 def read_go(days, excluded):
     try:
         target = _canonical_target()
-        dsn = settings.HOOKSTRIDE_OPS_GO_FLEET_READ_DSN
+        dsn = _reader_setting("HOOKSTRIDE_OPS_GO_FLEET_READ_DSN")
         parameters = conninfo_to_dict(dsn)
         if (
             set(parameters) - {"host", "port", "dbname", "user", "password", "sslmode",
                                "sslrootcert", "channel_binding"}
             or parameters.get("user") != "hookstride_ops_fleet_reader"
-            or not all(parameters.get(key) for key in ("host", "dbname", "password"))
+            or not all(parameters.get(key) for key in ("host", "port", "dbname", "password"))
+            or not parameters["port"].isascii() or not parameters["port"].isdecimal()
+            or not 1 <= int(parameters["port"]) <= 65535
             or "," in parameters["host"] or parameters["host"].startswith("/")
+            or any(os.environ.get(key) for key in (
+                "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS",
+            ))
             or parameters.get("sslmode") != "verify-full"
             or not parameters.get("sslrootcert")
             or parameters.get("channel_binding") != "require"
@@ -57,9 +69,14 @@ def read_go(days, excluded):
             raise ValueError
         with psycopg.connect(**parameters, connect_timeout=3, options="") as db:
             db.execute("SET TRANSACTION READ ONLY")
-            identity = db.execute("SELECT session_user,current_user,ssl FROM pg_stat_ssl "
-                                  "WHERE pid=pg_backend_pid()").fetchone()
-            if identity != ("hookstride_ops_fleet_reader", "hookstride_ops_fleet_reader", True):
+            identity = db.execute(
+                "SELECT session_user,current_user,current_database(),ssl "
+                "FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()"
+            ).fetchone()
+            if identity != (
+                "hookstride_ops_fleet_reader", "hookstride_ops_fleet_reader",
+                parameters["dbname"], True,
+            ):
                 raise HistoryUnavailable
             db.execute("SET LOCAL statement_timeout = '2000ms'")
             row = db.execute(

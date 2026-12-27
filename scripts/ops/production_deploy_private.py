@@ -2,17 +2,20 @@
 
 import hashlib
 import json
+import os
 import re
 import stat
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import parse_qsl, unquote, urlsplit
+from uuid import UUID
 
 from discover_production_candidate import SHA
 from production_candidate_admission import IMAGE
-from production_deploy_shadow import NETWORKS, _active_revision
-from production_forward_manifest import canonical, manifest_digest
+from production_deploy_shadow import HOST_HOME, NETWORKS, _active_revision
+from production_forward_manifest import _private_bytes, _unique, canonical, manifest_digest
 
 DOCKER = ["/usr/bin/docker", "--host", "unix:///var/run/docker.sock"]
 NAME = re.compile(r"hookstride-prod-private-candidate-([a-f0-9]{7})")
@@ -176,6 +179,113 @@ PUBLIC_GO_ORIGINS = ("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "HOOKSTRIDE_GO_INBOUND_OR
 PUBLIC_API = "https://api.hookstride.com"
 
 
+OPS_READER_DSN = "HOOKSTRIDE_OPS_GO_FLEET_READ_DSN"
+OPS_READER_TARGET = "HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID"
+OPS_READER_ROLE = "hookstride_ops_fleet_reader"
+OPS_READER_SQL_SHA256 = "9b3b4e685e4bb73797c65a2a3811c7cfc282154a4f84c576911d3759d3a89cea"
+OPS_READER_CHECKS = {
+    "tls_verify_full_channel_binding", "exact_login_and_database", "exact_escrow_target",
+    "function_only_effective_acl", "no_untrusted_members",
+}
+OPS_READER_PROBE = (
+    "from apps.operator_dashboard.fleet_aggregate import read_go; "
+    "assert read_go(1, ())['coverage']=='active_commissioned_production_projects'"
+)
+
+
+def _ops_reader_endpoint(values, dsn, target):
+    """Only the exact existing DB endpoint, distinct TLS reader and canonical target."""
+    try:
+        if (not isinstance(dsn, str) or not dsn.startswith(("postgresql://", "postgres://"))
+                or not 0 < len(dsn) <= 4096 or re.search(r"%(?![0-9a-fA-F]{2})", dsn)
+                or any(ord(c) <= 32 or ord(c) == 127 for c in dsn)):
+            raise ValueError
+        uri = urlsplit(dsn)
+        source = urlsplit(values["DATABASE_URL"])
+        query = parse_qsl(uri.query, keep_blank_values=True, strict_parsing=True, errors="strict")
+        pin = UUID(target)
+        username = unquote(uri.username or "", errors="strict")
+        password = unquote(uri.password or "", errors="strict")
+        if (
+            not pin.int or str(pin) != target or not uri.hostname or "," in uri.hostname
+            or not uri.path.startswith("/") or "/" in unquote(uri.path[1:], errors="strict")
+            or not unquote(uri.path[1:], errors="strict") or uri.fragment or not uri.port
+            or username != OPS_READER_ROLE or not password
+            or any(ord(c) < 32 or ord(c) == 127 for c in password)
+            or len(query) != 3 or len({key for key, _ in query}) != 3
+            or dict(query) != {"sslmode": "verify-full", "sslrootcert": DB_CA,
+                               "channel_binding": "require"}
+            or uri.hostname != source.hostname or uri.port != (source.port or 5432)
+            or unquote(uri.path[1:], errors="strict") != unquote(source.path[1:])
+            or any(values.get(key) for key in (
+                "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS",
+            ))
+        ):
+            raise ValueError
+        existing_pin = values.get("HOOKSTRIDE_GO_FLEET_TARGET_ID")
+        if existing_pin and existing_pin != target:
+            raise ValueError
+        return unquote(uri.path[1:], errors="strict")
+    except (ValueError, TypeError, KeyError, UnicodeError, AttributeError):
+        raise ValueError("Invalid exact Ops reader connection profile") from None
+
+
+def _ops_reader_environment(values, old_revision, revision, *, background):
+    """A root-approved initial API-only injection, never arbitrary env or rotation."""
+    dsn, target = values.get(OPS_READER_DSN), values.get(OPS_READER_TARGET)
+    if background:
+        if dsn or target:
+            raise ValueError("Ops reader must remain isolated from background runtimes")
+        return values
+    if dsn or target:
+        if not dsn or not target:
+            raise ValueError("Incomplete existing Ops reader profile")
+        _ops_reader_endpoint(values, dsn, target)
+        # Subsequent ordinary API generations retain the already commissioned
+        # credential byte-for-byte. A manifest cannot replace it.
+        return values
+    if old_revision == revision:
+        return values
+    path = HOST_HOME / "reviewed-ops-reader.json"
+    if not os.path.lexists(path):
+        return values
+    try:
+        profile = json.loads(_private_bytes(path).decode(), object_pairs_hook=_unique)
+        if type(profile) is not dict or set(profile) != {
+            "schema_version", "old_revision", "candidate_revision", "dsn", "target_id",
+            "proof_sha256",
+        } or type(profile["schema_version"]) is not int or profile["schema_version"] != 1:
+            raise ValueError
+        if (not SHA.fullmatch(profile["old_revision"])
+                or not SHA.fullmatch(profile["candidate_revision"])):
+            raise ValueError
+        if profile["old_revision"] != old_revision or profile["candidate_revision"] != revision:
+            return values
+        raw = _private_bytes(HOST_HOME / "reviewed-ops-reader-proof.json")
+        if hashlib.sha256(raw).hexdigest() != profile["proof_sha256"]:
+            raise ValueError
+        proof = json.loads(raw.decode(), object_pairs_hook=_unique)
+        db = _ops_reader_endpoint(values, profile["dsn"], profile["target_id"])
+        if type(proof) is not dict or set(proof) != {
+            "schema_version", "old_revision", "candidate_revision", "database", "target_id",
+            "reader_role", "sql_sha256", "checks",
+        } or type(proof["schema_version"]) is not int or proof["schema_version"] != 1:
+            raise ValueError
+        if (
+            any(proof[key] != profile[key] for key in (
+                "old_revision", "candidate_revision", "target_id",
+            ))
+            or proof["database"] != db or proof["reader_role"] != OPS_READER_ROLE
+            or proof["sql_sha256"] != OPS_READER_SQL_SHA256
+            or type(proof["checks"]) is not dict or set(proof["checks"]) != OPS_READER_CHECKS
+            or any(value is not True for value in proof["checks"].values())
+        ):
+            raise ValueError
+        return {**values, OPS_READER_DSN: profile["dsn"], OPS_READER_TARGET: profile["target_id"]}
+    except (OSError, ValueError, TypeError, UnicodeError, KeyError):
+        raise ValueError("Untrusted reviewed Ops reader authority") from None
+
+
 def generation_environment(values, old_revision, revision, *, background=False):
     """Change only the exact commissioned private Go origins."""
     if not SHA.fullmatch(old_revision) or not SHA.fullmatch(revision):
@@ -197,7 +307,7 @@ def generation_environment(values, old_revision, revision, *, background=False):
         if result.get(key) != old:
             raise ValueError("Go origin does not match commissioned generation")
         result[key] = f"http://hookstride-prod-managed-{role}-{revision[:7]}:8088"
-    return result
+    return _ops_reader_environment(result, old_revision, revision, background=background)
 
 
 def _runtime_kwargs(private_network):
@@ -291,6 +401,10 @@ def stage_private(active, candidate, slot, *, before_ready=None, private_network
         _ready(slot)
     else:
         _ready(slot, runtime=True)
+        if values.get(OPS_READER_DSN):
+            # Actual private pre-staging proof. Keep optional reporting
+            # availability out of terminal public-route recovery.
+            _docker(["exec", slot, "python", "manage.py", "shell", "-c", OPS_READER_PROBE], 12)
 
 
 def compatible(active, candidate, slot, *, private_network=None):
@@ -318,6 +432,15 @@ def compatible(active, candidate, slot, *, private_network=None):
     return True
 
 
+# Compatibility bridge for the exact owner-approved initial Testing schema
+# release whose candidate binds the existing read-only backup default in the
+# plan fingerprint. The protected manifest digest covers revisions, scope,
+# proof, and all ordered source entries. No other report gets this extension.
+REVIEWED_TESTING_BACKUP_MANIFEST = (
+    "a531dfd013d98058478441ecbc81dc2e86230dd9db128fc45b49a52cab5e63eb"
+)
+
+
 def _expansion_report(data, database, *, applied, reviewed_manifest=None):
     report = json.loads(data)
     if (
@@ -337,6 +460,8 @@ def _expansion_report(data, database, *, applied, reviewed_manifest=None):
     value = {"database": database, "migrations": report["migrations"]}
     if reviewed_manifest is not None:
         value["reviewed_manifest_sha256"] = manifest_digest(reviewed_manifest)
+        if value["reviewed_manifest_sha256"] == REVIEWED_TESTING_BACKUP_MANIFEST:
+            value["testing_backup_default"] = True
     payload = canonical(value)
     if report["plan_sha256"] != hashlib.sha256(payload.encode()).hexdigest():
         raise ValueError("Schema expansion plan fingerprint mismatch")

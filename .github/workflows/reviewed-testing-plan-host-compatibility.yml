@@ -1,0 +1,80 @@
+name: Exact reviewed Testing plan host compatibility
+on:
+  push:
+    branches: [review/production-initial-testing-plan-host-compat-20261227]
+permissions:
+  contents: read
+jobs:
+  real-report-protocol:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-bootstrap-fixture
+          POSTGRES_DB: hookstride
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      WEBHOOK_SIGNING_KEYS: '{"fixture":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
+      WEBHOOK_SIGNING_ACTIVE_KEY_ID: fixture
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bbb59396beee553357ea8e169c853a1adf58c666
+          path: old-runtime-proof
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: old-runtime-proof/dataplane/go.mod
+          cache-dependency-path: old-runtime-proof/dataplane/go.sum
+      - name: Exact owner-manifest protocol against disposable old/current PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ && "$PG_PORT" =~ ^[0-9]+$ ]]
+          export HOST_TESTING_PLAN_PROTOCOL_PROOF=1
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride"
+          export NONBILLING_CANDIDATE="$PWD"
+          export GO_TIMING_PROOF="$PWD"
+          export GO_POSTURE_PROOF="$PWD"
+          export GO_REVIEWED_LIVE_PRE=14e354aed562f3248aa93c10fc2808c910c375924d188ac9a1d3a5eeac7ab062
+          export GO_REVIEWED_LIVE_ACL=9921ceea2d7cec68574773e7a5c4dfb88b82e5998cc8eb159e98467c05ff8e70
+          test "$(git -C old-runtime-proof rev-parse HEAD)" = bbb59396beee553357ea8e169c853a1adf58c666
+          cp scripts/ci/rehearse_nonbilling_schema_composition.py old-runtime-proof/scripts/ci/
+          cp scripts/ci/rehearse_reviewed_go_forward.py old-runtime-proof/scripts/ci/
+          cp scripts/ops/production_deploy_private.py old-runtime-proof/scripts/ops/
+          cp apps/controlplane/management/commands/production_expand_go_schema.py old-runtime-proof/apps/controlplane/management/commands/
+          cp apps/controlplane/management/commands/production_expand_schema.py old-runtime-proof/apps/controlplane/management/commands/
+          cd old-runtime-proof
+          uv sync --frozen --all-groups
+          uv run --frozen python manage.py migrate --noinput
+          (cd dataplane && go build -o "$RUNNER_TEMP/hookstride-old-go" .)
+          HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$DATABASE_URL?sslmode=disable" "$RUNNER_TEMP/hookstride-old-go" init-schema
+          sql() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride "$@"; }
+          pin="$(sql -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
+          sh deploy/go-production/render-fleet-bootstrap.sh hookstride "$pin" | sql
+          uv run --frozen python manage.py shell -c 'from scripts.ci.rehearse_nonbilling_schema_composition import run; run()'
+          # Restore the old migration source graph, then check both immutable
+          # old and candidate ORM entry points against the actual migrated DB.
+          uv run --frozen python manage.py shell -c 'from pathlib import Path; import scripts.ci.rehearse_nonbilling_schema_composition as r; [Path(p).unlink() for p in r.PINS]'
+          uv run --frozen python manage.py migrate --check --noinput --verbosity 0
+          old_python="$PWD/.venv/bin/python"
+          cd "$NONBILLING_CANDIDATE"
+          "$old_python" manage.py migrate --check --noinput --verbosity 0
+          echo 'PASS old and current candidate migrate --check after exact expansion'
