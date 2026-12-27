@@ -1,4 +1,4 @@
--- Review-only outbound mTLS projection for a versioned paid Custom workspace.
+-- Review-only outbound mTLS projection for versioned paid Flex, Team and Custom workspaces.
 -- Exact encrypted owner-prepared v4 material, independently authenticated
 -- restricted publisher and source-current leaf/contract proof at admission
 -- and the actual worker verification. No role, CA, DNS or listener install.
@@ -17,8 +17,9 @@ CREATE TABLE hookstride_data.versioned_mtls_delivery_preparation(
  runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest~'^[a-f0-9]{64}$'),
  config_generation bigint NOT NULL CHECK(config_generation>0),
  source_generation uuid NOT NULL,
- period_id uuid,
- contract_id uuid,
+ authority_kind text,
+ authority_id uuid,
+ authority_binding text,
  source_digest bytea,
  sealed_blob bytea NOT NULL DEFAULT ''::bytea,
  sealed_digest bytea,
@@ -26,8 +27,8 @@ CREATE TABLE hookstride_data.versioned_mtls_delivery_preparation(
  replay_policy bytea,
  transaction_id xid8 NOT NULL DEFAULT pg_current_xact_id(),
  PRIMARY KEY(project_id,destination_id),
- CHECK((octet_length(sealed_blob)=0 AND num_nonnulls(period_id,contract_id,source_digest,sealed_digest,expires_at,replay_policy)=0)
- OR (octet_length(sealed_blob) BETWEEN 29 AND 262144 AND period_id IS NOT NULL AND contract_id IS NOT NULL
+ CHECK((octet_length(sealed_blob)=0 AND num_nonnulls(authority_kind,authority_id,authority_binding,source_digest,sealed_digest,expires_at,replay_policy)=0)
+ OR (octet_length(sealed_blob) BETWEEN 29 AND 262144 AND authority_kind IN ('custom','paid_purchase','legacy_flex') AND authority_id IS NOT NULL AND authority_binding IS NOT NULL
    AND octet_length(source_digest)=32 AND sealed_digest=sha256(sealed_blob)
    AND expires_at IS NOT NULL AND isfinite(expires_at)
    AND (replay_policy IS NULL OR octet_length(replay_policy)=32)))
@@ -39,8 +40,9 @@ CREATE TABLE hookstride_data.versioned_mtls_delivery_receipt(
  target_id uuid NOT NULL,
  runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest~'^[a-f0-9]{64}$'),
  source_generation uuid NOT NULL,
- period_id uuid NOT NULL,
- contract_id uuid NOT NULL,
+ authority_kind text NOT NULL CHECK(authority_kind IN ('custom','paid_purchase','legacy_flex')),
+ authority_id uuid NOT NULL,
+ authority_binding text NOT NULL,
  source_digest bytea NOT NULL CHECK(octet_length(source_digest)=32),
  leaf_fingerprint text NOT NULL CHECK(leaf_fingerprint~'^[a-f0-9]{64}$'),
  sealed_digest bytea NOT NULL CHECK(octet_length(sealed_digest)=32),
@@ -104,24 +106,95 @@ END;
 $role$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_publisher_pin(uuid,text) FROM PUBLIC;
 
--- The commercial entitlement is the exact active self-service Custom
--- period and its own approved agreement, never a Team alias or a runtime
--- per-workspace switch. No grant from an unavailable optional target family.
-CREATE FUNCTION hookstride_data.versioned_mtls_workspace_until(workspace uuid,target uuid,manifest text)
-RETURNS timestamptz LANGUAGE plpgsql SET search_path=pg_catalog AS $paid$
-DECLARE deadline timestamptz;
+-- Current paid entitlement comes from the exact source family: a Custom
+-- agreement, an independently verified versioned Flex/Team purchase, or the
+-- separately reconciled original Flex reservation and its legacy security
+-- epoch. No family may manufacture an enterprise contract or legacy grant.
+CREATE FUNCTION hookstride_data.versioned_mtls_paid_scope(
+ tenant uuid,workspace uuid,target uuid,manifest text,require_current_roster boolean)
+RETURNS TABLE(authority_kind text,authority_id uuid,authority_binding text,authority_until timestamptz)
+LANGUAGE plpgsql SET search_path=pg_catalog AS $paid$
+DECLARE custom_present boolean; event_present boolean; event_count integer;
 BEGIN
- IF to_regclass('hookstride_data.custom_period_grants') IS NULL
-   OR to_regprocedure('hookstride_data.custom_scope_paid_source(uuid,uuid,uuid,text)') IS NULL
- THEN RETURN NULL; END IF;
- EXECUTE 'SELECT least(g.authority_until,g.ends_at,c.valid_until) FROM hookstride_data.custom_period_grants g
+ IF NOT EXISTS(SELECT FROM hookstride_data.workspace_escrow_authority a
+   WHERE a.singleton AND a.id=target FOR SHARE NOWAIT)
+   OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants g
+     WHERE g.workspace_id=workspace AND g.sealed_at IS NULL)
+ THEN RETURN; END IF;
+ SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+   WHERE g.workspace_id=workspace AND g.sealed_at IS NULL) INTO custom_present;
+ SELECT count(*) INTO event_count FROM (
+   SELECT 1 FROM hookstride_data.event_plan_meter_lots g
+   WHERE g.workspace_id=workspace AND g.sealed_at IS NULL LIMIT 65) scope;
+ event_present:=event_count>0;
+ IF event_count>64 OR (custom_present AND event_present) THEN RETURN; END IF;
+ IF custom_present THEN
+   RETURN QUERY SELECT 'custom'::text,g.period_id,g.contract_id::text,
+     least(g.authority_until,g.ends_at,c.valid_until)
+   FROM hookstride_data.custom_period_grants g
    JOIN public.billing_workspaceenterprisecontract c ON c.id=g.contract_id AND c.workspace_id=g.workspace_id
-   WHERE g.workspace_id=$1 AND g.target_id=$2 AND g.runtime_manifest_digest=$3
+   WHERE g.workspace_id=workspace AND g.target_id=target AND g.runtime_manifest_digest=manifest
      AND g.published_at=g.starts_at AND g.sealed_at IS NULL AND g.authority_until>clock_timestamp()
-     AND c.status=''approved'' AND c.approved_at<=clock_timestamp()
+     AND c.status='approved' AND c.approved_at<=clock_timestamp()
      AND c.valid_from<=clock_timestamp() AND c.valid_until>clock_timestamp()
      AND hookstride_data.custom_scope_paid_source(g.period_id,g.workspace_id,g.target_id,g.runtime_manifest_digest)
-   FOR SHARE OF g,c NOWAIT' INTO deadline USING workspace,target,manifest;
+     AND (NOT require_current_roster OR (
+       EXISTS(SELECT FROM hookstride_data.custom_period_current_projects cp
+          WHERE cp.period_id=g.period_id AND cp.workspace_id=g.workspace_id AND cp.project_id=tenant)
+       AND (SELECT array_agg(cp.project_id ORDER BY cp.project_id)
+         FROM hookstride_data.custom_period_current_projects cp
+         WHERE cp.period_id=g.period_id AND cp.workspace_id=g.workspace_id)
+         =hookstride_data.custom_exact_active_roster(g.workspace_id,g.period_id)))
+   FOR SHARE OF g,c NOWAIT;
+   RETURN;
+ END IF;
+ IF event_present THEN
+   RETURN QUERY SELECT 'paid_purchase'::text,l.purchase_id,l.activation_digest,
+     least(l.authority_until,coalesce(l.period_ends_at,'infinity'::timestamptz))
+   FROM hookstride_data.event_plan_meter_lots l
+   WHERE l.workspace_id=workspace AND l.target_id=target AND l.runtime_manifest_digest=manifest
+     AND l.kind IN('flex','team') AND l.policy='payload-64kib-v1' AND l.purchase_id IS NOT NULL
+     AND l.sealed_at IS NULL AND l.published_at=l.activated_at AND l.activated_at<=clock_timestamp()
+     AND l.authority_until>clock_timestamp()
+     AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
+     AND hookstride_data.event_plan_meter_source_matches(l)
+     AND (NOT require_current_roster OR (
+       EXISTS(SELECT FROM hookstride_data.event_plan_meter_current_projects cp
+         WHERE cp.lot_id=l.lot_id AND cp.workspace_id=l.workspace_id AND cp.project_id=tenant)
+       AND hookstride_data.event_plan_meter_current_scope_matches(l.lot_id,l.workspace_id,l.target_id)))
+   ORDER BY l.lot_id LIMIT 65 FOR SHARE OF l NOWAIT;
+   RETURN QUERY SELECT 'legacy_flex'::text,l.source_reservation_id,
+     sub.id::text||':'||epoch.epoch::text,
+     least(l.authority_until,coalesce(sub.current_period_end,'infinity'::timestamptz))
+   FROM hookstride_data.event_plan_meter_lots l
+   JOIN public.billing_eventplanlegacyreservation reservation ON reservation.id=l.source_reservation_id
+     AND reservation.workspace_id=l.workspace_id
+   JOIN public.controlplane_projectsubscription sub ON sub.id=reservation.subscription_id
+   JOIN public.controlplane_projectsubscriptionsecurityepoch epoch ON epoch.subscription_id=sub.id
+   WHERE l.workspace_id=workspace AND l.target_id=target AND l.runtime_manifest_digest=manifest
+     AND l.kind='flex' AND l.policy='event-v1' AND l.source_reservation_id IS NOT NULL
+     AND l.sealed_at IS NULL AND l.published_at=l.activated_at AND l.activated_at<=clock_timestamp()
+     AND l.authority_until>clock_timestamp()
+     AND sub.plan_code='flex' AND sub.status='active' AND sub.provider IN('direct','manual')
+     AND (sub.current_period_end IS NULL OR sub.current_period_end>clock_timestamp())
+     AND hookstride_data.event_plan_meter_source_matches(l)
+     AND (NOT require_current_roster OR (
+       EXISTS(SELECT FROM hookstride_data.event_plan_meter_current_projects cp
+         WHERE cp.lot_id=l.lot_id AND cp.workspace_id=l.workspace_id AND cp.project_id=tenant)
+       AND hookstride_data.event_plan_meter_current_scope_matches(l.lot_id,l.workspace_id,l.target_id)))
+   ORDER BY l.lot_id LIMIT 65 FOR SHARE OF l,reservation,sub,epoch NOWAIT;
+ END IF;
+END;
+$paid$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_paid_scope(uuid,uuid,uuid,text,boolean) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.versioned_mtls_workspace_until(workspace uuid,target uuid,manifest text)
+RETURNS timestamptz LANGUAGE plpgsql SET search_path=pg_catalog AS $paid$
+DECLARE deadline timestamptz; observed_count integer;
+BEGIN
+ SELECT max(scope.authority_until),count(*) INTO deadline,observed_count
+ FROM hookstride_data.versioned_mtls_paid_scope(NULL,workspace,target,manifest,false) scope;
+ IF observed_count>64 THEN RETURN NULL; END IF;
  RETURN deadline;
 END;
 $paid$;
@@ -129,15 +202,13 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_workspace_until(uuid,uuid,
 
 CREATE FUNCTION hookstride_data.versioned_mtls_current_terms(
  tenant uuid,destination uuid,workspace uuid,target uuid,manifest text,require_current_roster boolean)
-RETURNS TABLE(period_id uuid,contract_id uuid,source_generation uuid,source_digest bytea,
- leaf_fingerprint text,authority_until timestamptz)
+RETURNS TABLE(authority_kind text,authority_id uuid,authority_binding text,
+ source_generation uuid,source_digest bytea,leaf_fingerprint text,authority_until timestamptz)
 LANGUAGE plpgsql SET search_path=pg_catalog SET TimeZone='UTC' AS $terms$
-DECLARE leaf record; paid record; deadline timestamptz; current_member boolean;
+DECLARE leaf record; paid record; deadline timestamptz;
 BEGIN
- -- Source identity and exact destination/credential ownership. The
- -- certificate fingerprint and URL digest are source metadata, never
- -- inferred from a caller's ciphertext or a stale project-only grant.
- SELECT e.id,e.url,c.generation,c.enterprise_contract_id,c.certificate_fingerprint,c.receiver_url_digest,
+ SELECT e.id,e.url,c.generation,c.enterprise_contract_id,c.paid_subscription_id,c.paid_security_epoch,
+        c.versioned_purchase_id,c.versioned_activation_digest,c.certificate_fingerprint,c.receiver_url_digest,
         c.valid_from,c.valid_until,c.revoked_at,c.required_at,c.credential_ciphertext,p.config_expires_at,
         p.versioned_billing_target_id
  INTO leaf FROM public.webhooks_project source
@@ -156,32 +227,31 @@ BEGIN
    AND c.receiver_url_digest=encode(sha256(convert_to(e.url,'UTF8')),'hex')
  FOR SHARE OF source,a,e,c,p,b NOWAIT;
  IF NOT FOUND OR (require_current_roster AND leaf.versioned_billing_target_id IS DISTINCT FROM target)
-   OR to_regclass('hookstride_data.custom_period_grants') IS NULL
-   OR to_regclass('hookstride_data.custom_period_current_projects') IS NULL
  THEN RETURN; END IF;
- deadline:=hookstride_data.versioned_mtls_workspace_until(workspace,target,manifest);
- IF deadline IS NULL OR deadline<=clock_timestamp() THEN RETURN; END IF;
- EXECUTE 'SELECT g.period_id,g.contract_id FROM hookstride_data.custom_period_grants g
-   WHERE g.workspace_id=$1 AND g.target_id=$2 AND g.runtime_manifest_digest=$3
-     AND g.contract_id=$4 AND g.published_at=g.starts_at AND g.sealed_at IS NULL
-     AND g.authority_until>clock_timestamp() FOR SHARE NOWAIT'
- INTO paid USING workspace,target,manifest,leaf.enterprise_contract_id;
- IF paid.period_id IS NULL THEN RETURN; END IF;
- IF require_current_roster THEN
-   EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_period_current_projects cp
-     WHERE cp.period_id=$1 AND cp.workspace_id=$2 AND cp.project_id=$3 FOR SHARE NOWAIT)'
-    INTO current_member USING paid.period_id,workspace,tenant;
-   IF NOT current_member THEN RETURN; END IF;
- END IF;
- deadline:=least(deadline,leaf.valid_until,leaf.config_expires_at,clock_timestamp()+interval '5 minutes');
+ SELECT * INTO STRICT paid FROM hookstride_data.versioned_mtls_paid_scope(
+   tenant,workspace,target,manifest,require_current_roster) scope
+ WHERE (scope.authority_kind='custom' AND scope.authority_binding=leaf.enterprise_contract_id::text
+           AND leaf.paid_subscription_id IS NULL AND leaf.paid_security_epoch IS NULL
+           AND leaf.versioned_purchase_id IS NULL AND leaf.versioned_activation_digest IS NULL)
+    OR (scope.authority_kind='paid_purchase' AND scope.authority_id=leaf.versioned_purchase_id
+           AND scope.authority_binding=leaf.versioned_activation_digest
+           AND leaf.enterprise_contract_id IS NULL AND leaf.paid_subscription_id IS NULL
+           AND leaf.paid_security_epoch IS NULL)
+    OR (scope.authority_kind='legacy_flex'
+           AND scope.authority_binding=leaf.paid_subscription_id::text||':'||leaf.paid_security_epoch::text
+           AND leaf.enterprise_contract_id IS NULL
+           AND leaf.versioned_purchase_id IS NULL AND leaf.versioned_activation_digest IS NULL);
+
+ deadline:=least(paid.authority_until,leaf.valid_until,leaf.config_expires_at,clock_timestamp()+interval '5 minutes');
  IF deadline<=clock_timestamp() THEN RETURN; END IF;
- RETURN QUERY SELECT paid.period_id,paid.contract_id,leaf.generation,
+ RETURN QUERY SELECT paid.authority_kind,paid.authority_id,paid.authority_binding,leaf.generation,
    sha256(convert_to(jsonb_build_object('workspace',workspace,'project',tenant,'destination',destination,
-       'period',paid.period_id,'contract',paid.contract_id,'generation',leaf.generation,
-       'leaf_fingerprint',leaf.certificate_fingerprint,'receiver_url_digest',leaf.receiver_url_digest,
-       'valid_from',leaf.valid_from,'valid_until',leaf.valid_until,'required_at',leaf.required_at,
-       'source_ciphertext_sha256',encode(sha256(convert_to(leaf.credential_ciphertext,'UTF8')),'hex'))::text,'UTF8')),
+       'authority_kind',paid.authority_kind,'authority_id',paid.authority_id,'authority_binding',paid.authority_binding,
+       'generation',leaf.generation,'leaf_fingerprint',leaf.certificate_fingerprint,
+       'receiver_url_digest',leaf.receiver_url_digest,'valid_from',leaf.valid_from,'valid_until',leaf.valid_until,
+       'required_at',leaf.required_at,'source_ciphertext_sha256',encode(sha256(convert_to(leaf.credential_ciphertext,'UTF8')),'hex'))::text,'UTF8')),
    leaf.certificate_fingerprint::text,deadline;
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN;
 END;
 $terms$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_current_terms(uuid,uuid,uuid,uuid,text,boolean) FROM PUBLIC;
@@ -211,9 +281,9 @@ BEGIN
  IF NOT FOUND THEN RETURN false; END IF;
  SELECT * INTO observed FROM hookstride_data.versioned_mtls_current_terms(
    tenant,destination,receipt.workspace_id,receipt.target_id,receipt.runtime_manifest_digest,true);
- RETURN FOUND AND (observed.period_id,observed.contract_id,observed.source_generation,observed.source_digest,
+ RETURN FOUND AND (observed.authority_kind,observed.authority_id,observed.authority_binding,observed.source_generation,observed.source_digest,
                    observed.leaf_fingerprint)
-   IS NOT DISTINCT FROM (receipt.period_id,receipt.contract_id,receipt.source_generation,receipt.source_digest,
+   IS NOT DISTINCT FROM (receipt.authority_kind,receipt.authority_id,receipt.authority_binding,receipt.source_generation,receipt.source_digest,
                          receipt.leaf_fingerprint)
    AND receipt.expires_at<=observed.authority_until AND receipt.expires_at>clock_timestamp();
 EXCEPTION WHEN lock_not_available OR SQLSTATE 'HSB02' THEN RETURN false;
@@ -275,14 +345,15 @@ BEGIN
  END IF;
  INSERT INTO hookstride_data.versioned_mtls_delivery_preparation
   (project_id,destination_id,workspace_id,target_id,runtime_manifest_digest,config_generation,source_generation,
-   period_id,contract_id,source_digest,sealed_blob,sealed_digest,expires_at,replay_policy,transaction_id)
+   authority_kind,authority_id,authority_binding,source_digest,sealed_blob,sealed_digest,expires_at,replay_policy,transaction_id)
  VALUES(tenant,destination,workspace,target,manifest,generation,source_generation,
-   CASE WHEN usable THEN observed.period_id END,CASE WHEN usable THEN observed.contract_id END,
+   CASE WHEN usable THEN observed.authority_kind END,CASE WHEN usable THEN observed.authority_id END,
+   CASE WHEN usable THEN observed.authority_binding END,
    CASE WHEN usable THEN observed.source_digest END,CASE WHEN usable THEN sealed_blob ELSE ''::bytea END,
    CASE WHEN usable THEN sha256(sealed_blob) END,CASE WHEN usable THEN expires_at END,
    CASE WHEN usable THEN replay_policy END,pg_current_xact_id())
  ON CONFLICT(project_id,destination_id) DO UPDATE SET config_generation=EXCLUDED.config_generation,
-   source_generation=EXCLUDED.source_generation,period_id=EXCLUDED.period_id,contract_id=EXCLUDED.contract_id,
+   source_generation=EXCLUDED.source_generation,authority_kind=EXCLUDED.authority_kind,authority_id=EXCLUDED.authority_id,authority_binding=EXCLUDED.authority_binding,
    source_digest=EXCLUDED.source_digest,sealed_blob=EXCLUDED.sealed_blob,sealed_digest=EXCLUDED.sealed_digest,
    expires_at=EXCLUDED.expires_at,replay_policy=EXCLUDED.replay_policy,transaction_id=EXCLUDED.transaction_id
  WHERE versioned_mtls_delivery_preparation.workspace_id=EXCLUDED.workspace_id
@@ -337,10 +408,10 @@ BEGIN
  LOOP
    SELECT * INTO observed FROM hookstride_data.versioned_mtls_current_terms(
      tenant,prep.destination_id,workspace,expected_target,manifest,true);
-   IF NOT FOUND OR prep.period_id IS NULL OR prep.expires_at<=clock_timestamp()
+   IF NOT FOUND OR prep.authority_id IS NULL OR prep.expires_at<=clock_timestamp()
      OR prep.expires_at>least(observed.authority_until,deadline)
-     OR (prep.period_id,prep.contract_id,prep.source_generation,prep.source_digest)
-       IS DISTINCT FROM (observed.period_id,observed.contract_id,observed.source_generation,observed.source_digest)
+     OR (prep.authority_kind,prep.authority_id,prep.authority_binding,prep.source_generation,prep.source_digest)
+       IS DISTINCT FROM (observed.authority_kind,observed.authority_id,observed.authority_binding,observed.source_generation,observed.source_digest)
      OR prep.sealed_digest IS DISTINCT FROM sha256(prep.sealed_blob)
    THEN
      PERFORM hookstride_data.versioned_mtls_tombstone(tenant,prep.destination_id,workspace,prep.source_generation);
@@ -367,11 +438,11 @@ BEGIN
    WHERE destination_delivery.mtls_required AND destination_delivery.mtls_workspace=workspace;
    IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='required mTLS marker missing'; END IF;
    INSERT INTO hookstride_data.versioned_mtls_delivery_receipt
-   VALUES(tenant,prep.destination_id,workspace,expected_target,manifest,prep.source_generation,prep.period_id,
-      prep.contract_id,prep.source_digest,observed.leaf_fingerprint,prep.sealed_digest,
+   VALUES(tenant,prep.destination_id,workspace,expected_target,manifest,prep.source_generation,prep.authority_kind,prep.authority_id,
+      prep.authority_binding,prep.source_digest,observed.leaf_fingerprint,prep.sealed_digest,
       session_user::regrole::oid,prep.expires_at)
    ON CONFLICT(project_id,destination_id) DO UPDATE SET source_generation=EXCLUDED.source_generation,
-     period_id=EXCLUDED.period_id,contract_id=EXCLUDED.contract_id,source_digest=EXCLUDED.source_digest,
+     authority_kind=EXCLUDED.authority_kind,authority_id=EXCLUDED.authority_id,authority_binding=EXCLUDED.authority_binding,source_digest=EXCLUDED.source_digest,
      leaf_fingerprint=EXCLUDED.leaf_fingerprint,sealed_digest=EXCLUDED.sealed_digest,
      publisher_login=EXCLUDED.publisher_login,expires_at=EXCLUDED.expires_at
    WHERE versioned_mtls_delivery_receipt.workspace_id=EXCLUDED.workspace_id
@@ -398,8 +469,8 @@ BEGIN
  SELECT * INTO observed FROM hookstride_data.versioned_mtls_current_terms(
    NEW.project_id,NEW.destination_id,NEW.workspace_id,NEW.target_id,NEW.runtime_manifest_digest,true);
  IF NOT FOUND OR NEW.publisher_login<>session_user::regrole::oid
-   OR (NEW.period_id,NEW.contract_id,NEW.source_generation,NEW.source_digest,NEW.leaf_fingerprint)
-      IS DISTINCT FROM (observed.period_id,observed.contract_id,observed.source_generation,observed.source_digest,
+   OR (NEW.authority_kind,NEW.authority_id,NEW.authority_binding,NEW.source_generation,NEW.source_digest,NEW.leaf_fingerprint)
+      IS DISTINCT FROM (observed.authority_kind,observed.authority_id,observed.authority_binding,observed.source_generation,observed.source_digest,
                         observed.leaf_fingerprint)
    OR NEW.expires_at<=clock_timestamp() OR NEW.expires_at>least(deadline,observed.authority_until)
    OR NOT EXISTS(SELECT FROM hookstride_data.versioned_mtls_delivery_preparation prep
@@ -410,7 +481,8 @@ BEGIN
        WHERE prep.project_id=NEW.project_id AND prep.destination_id=NEW.destination_id
          AND prep.workspace_id=NEW.workspace_id AND prep.target_id=NEW.target_id
          AND prep.runtime_manifest_digest=NEW.runtime_manifest_digest
-         AND prep.period_id=NEW.period_id AND prep.contract_id=NEW.contract_id
+         AND prep.authority_kind=NEW.authority_kind AND prep.authority_id=NEW.authority_id
+   AND prep.authority_binding=NEW.authority_binding
          AND prep.source_generation=NEW.source_generation AND prep.source_digest=NEW.source_digest
          AND prep.sealed_digest=NEW.sealed_digest AND prep.expires_at=NEW.expires_at
          AND m.mtls_required AND m.mtls_generation=NEW.source_generation AND m.mtls_workspace=NEW.workspace_id
@@ -682,9 +754,9 @@ BEGIN
  END IF;
  SELECT * INTO observed FROM hookstride_data.versioned_mtls_current_terms(
    tenant,destination,workspace,prep.target_id,prep.runtime_manifest_digest,true);
- RETURN FOUND AND prep.period_id IS NOT NULL
-   AND (prep.period_id,prep.contract_id,prep.source_generation,prep.source_digest)
-     IS NOT DISTINCT FROM (observed.period_id,observed.contract_id,observed.source_generation,observed.source_digest)
+ RETURN FOUND AND prep.authority_id IS NOT NULL
+   AND (prep.authority_kind,prep.authority_id,prep.authority_binding,prep.source_generation,prep.source_digest)
+     IS NOT DISTINCT FROM (observed.authority_kind,observed.authority_id,observed.authority_binding,observed.source_generation,observed.source_digest)
    AND sealed_blob=prep.sealed_blob AND sha256(sealed_blob)=prep.sealed_digest
    AND replay_policy IS NOT DISTINCT FROM prep.replay_policy
    AND expiry=prep.expires_at AND mtls_expiry=expiry
