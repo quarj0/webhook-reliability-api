@@ -1,0 +1,182 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
+	dsn := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires disposable source/target PostgreSQL authority")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil || cfg.ConnConfig.Host != "127.0.0.1" ||
+		cfg.ConnConfig.User != "event_plan_inbound_fixture" ||
+		!strings.HasPrefix(cfg.ConnConfig.Database, "test_hookstride_ci") ||
+		os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Fatal("requires exact disposable restricted source role")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal("restricted inbound connection unavailable")
+	}
+	defer db.Close()
+	mode := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_MODE")
+	source, foreign, foreignDestination := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_SOURCE"),
+		os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_SOURCE"),
+		os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_DESTINATION")
+	for _, id := range []string{source, foreign, foreignDestination} {
+		if !uuidPattern.MatchString(id) {
+			t.Fatal("invalid isolated inbound source")
+		}
+	}
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("b"), 32))
+	managed, err := newEventPlanManagedInbound(db, key)
+	if err != nil {
+		t.Fatal("isolated encrypted source reader unavailable")
+	}
+	server := httptest.NewTLSServer((api{
+		managedSources: managed, publicManagedIngress: true, publicV2API: true,
+		inbound: eventPlanInboundStore{db: db},
+	}).routes())
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = 12 * time.Second
+	const secret = "synthetic-versioned-custom-source-secret"
+	send := func(id, body string, valid bool, expected int) []byte {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			server.URL+"/ingest/v2/"+id+"/", strings.NewReader(body))
+		if err != nil {
+			t.Fatal("cannot build fixture request")
+		}
+		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(timestamp + "." + body))
+		signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+		if !valid {
+			signature = "sha256=" + strings.Repeat("0", 64)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Webhook-Timestamp", timestamp)
+		req.Header.Set("X-Webhook-Signature", signature)
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatal("restricted inbound HTTPS unavailable")
+		}
+		defer response.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+		if err != nil || response.StatusCode != expected {
+			t.Fatalf("restricted inbound expected %d got %d", expected, response.StatusCode)
+		}
+		return data
+	}
+	parse := func(data []byte, routed int, duplicate bool) inboundResult {
+		t.Helper()
+		var receipt inboundResult
+		if json.Unmarshal(data, &receipt) != nil || !uuidPattern.MatchString(receipt.ID) ||
+			receipt.Routed != routed || receipt.Duplicate != duplicate {
+			t.Fatal("invalid inbound receipt")
+		}
+		return receipt
+	}
+	if mode == "sealed-duplicate" {
+		expectedID := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_ORIGINAL_RECEIPT")
+		if !uuidPattern.MatchString(expectedID) {
+			t.Fatal("historical inbound receipt identity required")
+		}
+		prefix := `{"id":"fanout-one","type":"fixture.fanout","n":`
+		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
+		send(source, body, false, 401)
+		if parse(send(source, body, true, 200), 2, true).ID != expectedID {
+			t.Fatal("sealed funding changed historical receipt")
+		}
+		send(source, `{"id":"fanout-one","type":"fixture.fanout","n":2}`, true, 409)
+		send(source, `{"id":"new-after-seal","type":"fixture.fanout"}`, true, 503)
+		return
+	}
+	if mode == "expiry" {
+		if _, found, err := managed.get(ctx, source); err != nil || !found {
+			t.Fatal("source authority expired before fixture request")
+		}
+		started := time.Now()
+		send(source, `{"id":"authority-expiry","type":"fixture.expiry"}`, true, 503)
+		if time.Since(started) < 3*time.Second {
+			t.Fatal("fixture failed before actual delivery insert delay")
+		}
+		return
+	}
+	if mode == "drift" {
+		send(source, `{"id":"role-drift","type":"fixture.fanout"}`, true, 503)
+		return
+	}
+	for _, query := range []string{
+		"SELECT count(*) FROM hookstride_data.inbound_source_configs",
+		"SELECT count(*) FROM hookstride_data.event_plan_inbound_source_projection",
+		"SELECT count(*) FROM hookstride_data.inbound_receipts",
+		"SELECT count(*) FROM hookstride_data.versioned_inbound_acceptance_witness",
+		"SELECT hookstride_data.event_plan_debit_inbound(NULL,NULL,NULL,NULL)",
+	} {
+		_, err = db.Exec(ctx, query)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatal("restricted inbound login acquired direct source/ledger access")
+		}
+	}
+	loaded, found, err := managed.get(ctx, source)
+	if err != nil || !found {
+		t.Fatal("actual scoped encrypted source snapshot unavailable")
+	}
+	digest := sha256.Sum256(loaded.snapshot)
+	_, err = db.Exec(ctx, `
+	    SELECT * FROM hookstride_data.event_plan_accept_inbound(
+	        $1,$2,$3,$4,$5,$6,$7,$8::text[])`,
+		loaded.ID, loaded.Project, loaded.activation, digest[:],
+		`{"id":"direct-mismatch","type":"fixture.fanout"}`, "direct-mismatch", "fixture.fanout",
+		[]string{foreignDestination})
+	var mismatch *pgconn.PgError
+	if !errors.As(err, &mismatch) || mismatch.Code != "HSB02" {
+		t.Fatal("foreign direct route was not refused")
+	}
+	// Actual raw notification is >64KiB but contains only one event.
+	prefix := `{"id":"fanout-one","type":"fixture.fanout","n":`
+	body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
+	send(source, body, false, 401)
+	send(foreign, body, true, 404)
+	receipt := parse(send(source, body, true, 200), 2, false)
+	if parse(send(source, body, true, 200), 2, true).ID != receipt.ID {
+		t.Fatal("duplicate notification changed receipt")
+	}
+	send(source, `{"id":"fanout-one","type":"fixture.fanout","n":2}`, true, 409)
+	if mode == "legacy" {
+		return
+	}
+	zero := parse(send(source, `{"id":"zero-route","type":"fixture.unmatched"}`, true, 200), 0, false)
+	if zero.ID == receipt.ID {
+		t.Fatal("distinct unrouted notification lost identity")
+	}
+	send(source, `{"id":"exhausted","type":"fixture.fanout"}`, true, 429)
+	if parse(send(source, body, true, 200), 2, true).ID != receipt.ID {
+		t.Fatal("exhaustion invalidated existing inbound receipt")
+	}
+}
