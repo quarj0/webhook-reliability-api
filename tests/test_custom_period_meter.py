@@ -204,6 +204,8 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 sslmode="disable",
             )
 
+            original_receipt=None
+
             def invoke(test_mode):
                 result=subprocess.run(
                     [runner,"-test.run","^TestVersionedInboundRestrictedHTTPS$","-test.v"],
@@ -215,6 +217,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                         "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_SOURCE":str(foreign_source.pk),
                         "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_DESTINATION":str(foreign_destination),
                         "HOOKSTRIDE_VERSIONED_INBOUND_MODE":test_mode,
+                        "HOOKSTRIDE_VERSIONED_INBOUND_ORIGINAL_RECEIPT":str(original_receipt or ""),
                     },
                 )
                 self.assertEqual(result.returncode,0,result.stdout[-4000:])
@@ -223,6 +226,12 @@ class CustomDebitRuntimeTests(TransactionTestCase):
 
             invoke("custom")
             with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM hookstride_data.inbound_receipts "
+                    "WHERE project_id=%s AND source_id=%s AND external_id='fanout-one'",
+                    (self.project.pk,source.pk),
+                )
+                original_receipt=cursor.fetchone()[0]
                 cursor.execute(
                     "SELECT count(*),sum(charged_units),sum(routed) "
                     "FROM hookstride_data.custom_funded_inbound_receipts",
