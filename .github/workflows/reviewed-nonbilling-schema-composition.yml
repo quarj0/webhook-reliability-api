@@ -1,12 +1,14 @@
 name: Reviewed nonbilling schema composition
 on:
   push:
-    branches: [review/main-nonbilling-schema-composition-20261226]
+    branches: [review/main-nonbilling-schema-composition-20261226, review/main-go-forward-verified-tls-20261227]
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/reviewed-nonbilling-schema-composition.yml
       - scripts/ci/rehearse_nonbilling_schema_composition.py
+      - scripts/ci/rehearse_reviewed_go_forward.py
+      - apps/controlplane/management/commands/production_expand_go_schema.py
       - apps/ingress/migrations/**
       - apps/webhooks/migrations/**
       - dataplane/production_timing_history_v2_draft.sql
@@ -63,6 +65,8 @@ jobs:
           export GO_POSTURE_PROOF="$PWD"
           test "$(git -C old-runtime-proof rev-parse HEAD)" = bbb59396beee553357ea8e169c853a1adf58c666
           cp scripts/ci/rehearse_nonbilling_schema_composition.py old-runtime-proof/scripts/ci/
+          cp scripts/ci/rehearse_reviewed_go_forward.py old-runtime-proof/scripts/ci/
+          cp apps/controlplane/management/commands/production_expand_go_schema.py old-runtime-proof/apps/controlplane/management/commands/
           cd old-runtime-proof
           uv sync --frozen --all-groups
           uv run --frozen python manage.py migrate --noinput

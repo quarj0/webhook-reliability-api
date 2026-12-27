@@ -273,4 +273,6 @@ def run():
     # after BOTH Django histories are applied; real restricted legacy role
     # readiness and old worker behavior proven, no new wrappers granted.
     rehearse_go()
+    print("DJANGO_FORWARD_ISOLATED_ORDER " + json.dumps(entries, sort_keys=True,
+                                                       separators=(",", ":")))
     print("PASS both exact 21 Django nodes, real retained RLS, old writes and same DB Go profile")

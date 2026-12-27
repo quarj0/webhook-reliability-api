@@ -1,6 +1,7 @@
 """Disposable exact Go forward manifest/SQL rollback rehearsal."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,8 +9,10 @@ from tempfile import TemporaryDirectory
 from django.db import connection, transaction
 
 from apps.controlplane.management.commands.production_expand_go_schema import (
+    CATALOG_QUERIES,
     FILES,
     PROFILE,
+    ROLE_NAMES,
     apply_exact,
     catalog_digest,
     inspect,
@@ -23,6 +26,18 @@ from scripts.ops.production_go_forward_manifest import COMMAND_PATH, digest, sou
 def require(ok, message):
     if not ok:
         raise RuntimeError(message)
+
+
+def section_digests(cursor):
+    # Only canonical hashes of catalog metadata; no row data or credentials.
+    result = []
+    for query in CATALOG_QUERIES:
+        if "%s" in query:
+            cursor.execute(query, [list(ROLE_NAMES)])
+        else:
+            cursor.execute(query)
+        result.append(digest(cursor.fetchall()))
+    return result
 
 
 def run():
@@ -50,6 +65,7 @@ def run():
             cursor.execute("SET LOCAL search_path=pg_catalog")
             verify_legacy_inventory(cursor)
             before = catalog_digest(cursor)
+            before_sections = section_digests(cursor)
             # Same-name RLS policy expression, view, sequence/namespace rights and
             # explicit grant-option drift must all change the exact digest.
             sid = transaction.savepoint()
@@ -101,6 +117,7 @@ def run():
                 cursor.execute(statement)
             verify_legacy_inventory(cursor)
             after = catalog_digest(cursor)
+            after_sections = section_digests(cursor)
             transaction.savepoint_rollback(sid)
             require(catalog_digest(cursor) == before, "Fixture rollback changed catalog")
             contract = profile_contract()
@@ -182,4 +199,9 @@ def run():
                            "FROM hookstride_data.delivery_attempts")
             require(cursor.fetchall() == [(None, None)], "Old worker fabricated observation")
             transaction.set_rollback(True)
+    print("GO_FORWARD_ISOLATED_CATALOG " + json.dumps({
+        "pre": before, "post": after, "pre_sections": before_sections,
+        "post_sections": after_sections, "semantic_contract": digest(contract),
+        "candidate_command": command_entry,
+    }, sort_keys=True, separators=(",", ":")))
     print("PASS exact atomic Go schema; stale post-state rollback; old worker/API compatible")
