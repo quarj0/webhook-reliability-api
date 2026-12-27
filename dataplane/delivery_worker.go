@@ -237,7 +237,7 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		verify := func(check context.Context) error {
 			gate, cancel := context.WithTimeout(check, deliveryDBTimeout)
 			defer cancel()
-			if material.ExpiresAt <= time.Now().Unix() || !w.store.verifyMTLSDeliveryClaim(gate, job, target.scope, digest) {
+			if material.ExpiresAt <= time.Now().Unix() || !w.store.verifyMTLSDeliveryClaim(gate, job, target.scope, digest, material.CertificateFingerprint) {
 				return errMTLSScope
 			}
 			return nil
@@ -330,15 +330,36 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 	return result, nil
 }
 
-func (s postgresStore) verifyMTLSDeliveryClaim(ctx context.Context, job deliveryJob, scope destinationScope, digest [32]byte) bool {
+func (s postgresStore) verifyMTLSDeliveryClaim(ctx context.Context, job deliveryJob, scope destinationScope, digest [32]byte, leafFingerprint string) bool {
 	if !job.mtlsRequired || scope.destination != job.destination || !uuidPattern.MatchString(job.mtlsWorkspace) || !uuidPattern.MatchString(job.mtlsGeneration) {
 		return false
 	}
+	// Older projects retain the exact existing verifier. Permanent
+	// versioned lineage requires a current source leaf and the new verifier;
+	// missing function/privilege can never fall back to legacy authority.
+	var versioned, proofAvailable bool
+	if err := s.db.QueryRow(ctx, `
+		SELECT coalesce(to_jsonb(p)->>'versioned_billing_target_id','')<>''
+		    OR coalesce(to_jsonb(p)->>'versioned_delivery_target_id','')<>'',
+		       to_regprocedure('hookstride_data.verify_versioned_mtls_delivery_claim(uuid,uuid,uuid,uuid,uuid,uuid,bytea,text)') IS NOT NULL
+		FROM hookstride_data.projects p WHERE p.id=$1::uuid
+	`, scope.project).Scan(&versioned, &proofAvailable); err != nil {
+		return false
+	}
 	var valid bool
+	if versioned {
+		if !proofAvailable {
+			return false
+		}
+		err := s.db.QueryRow(ctx,
+			"SELECT hookstride_data.verify_versioned_mtls_delivery_claim($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7,$8)",
+			scope.project, job.mtlsWorkspace, scope.destination, job.mtlsGeneration, job.id, job.lease, digest[:], leafFingerprint,
+		).Scan(&valid)
+		return err == nil && valid
+	}
 	err := s.db.QueryRow(ctx,
 		"SELECT hookstride_data.verify_mtls_delivery_claim($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7)",
 		scope.project, job.mtlsWorkspace, scope.destination, job.mtlsGeneration, job.id, job.lease, digest[:],
 	).Scan(&valid)
 	return err == nil && valid
 }
-

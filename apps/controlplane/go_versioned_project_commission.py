@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import connection, transaction
+from django.utils import timezone
 from psycopg.types.json import Jsonb
 
 from apps.billing.go_escrow import GoEscrowConflict
@@ -31,6 +32,7 @@ from apps.controlplane.go_project_sync import (
     sync_api_keys,
     sync_destinations,
 )
+from apps.destinations.models import InboundMTLSCredential
 from apps.webhooks.models import Project
 
 
@@ -156,6 +158,28 @@ def prepare_versioned_workspace_configuration(
         lock_workspace(workspace_id, require_active=True)
         _require_guards(cursor, worker_login)
         plan = _current_commercial_plan(cursor, workspace_id, expected_target_id)
+        cursor.execute(
+            "SELECT to_regprocedure('hookstride_data.stage_versioned_mtls_delivery("
+            "uuid,uuid,uuid,uuid,text,bigint,uuid,bytea,timestamptz,bytea)') IS NOT NULL"
+        )
+        mtls_installed = cursor.fetchone() == (True,)
+        mtls_manifest = mtls_deadline = None
+        if mtls_installed:
+            cursor.execute(
+                """SELECT runtime_manifest_digest
+                   FROM hookstride_data.versioned_billing_connection_pin
+                   WHERE singleton AND target_id=%s AND commissioning_until>clock_timestamp()""",
+                (expected_target_id,),
+            )
+            pin = cursor.fetchone()
+            if pin:
+                mtls_manifest = pin[0]
+                if plan == "custom":
+                    cursor.execute(
+                        "SELECT hookstride_data.versioned_mtls_workspace_until(%s,%s,%s)",
+                        (workspace_id, expected_target_id, mtls_manifest),
+                    )
+                    mtls_deadline = cursor.fetchone()[0]
         projects = list(
             Project.objects.select_for_update(nowait=True)
             .filter(
@@ -211,13 +235,21 @@ def prepare_versioned_workspace_configuration(
                 inbound_key,
                 initial=initial,
                 versioned_plan=plan or "unavailable",
+                mtls_authority_deadline=mtls_deadline or timezone.now(),
             )
-            if config.mtls.required:
-                # The separate restricted mTLS publisher must provide its
-                # own verified generation. Do not project ordinary HTTP.
-                raise GoEscrowConflict(
-                    "Versioned mTLS projection is not yet commissioned."
-                )
+            if InboundMTLSCredential.objects.filter(
+                project_id=project.pk,
+                account_id=workspace_id,
+                environment=Project.Environment.PRODUCTION,
+                revoked_at__isnull=True,
+                expires_at__gt=timezone.now(),
+                certificate_expires_at__gt=timezone.now(),
+            ).exists():
+                # A versioned outbound publisher does not authorize a
+                # separate inbound listener/internal-key audience.
+                raise GoEscrowConflict("Versioned inbound mTLS projection is not commissioned.")
+            if config.mtls.required and not (mtls_installed and mtls_manifest):
+                raise GoEscrowConflict("Versioned mTLS projection is not yet commissioned.")
             cursor.execute(
                 """SELECT hookstride_data.prepare_versioned_delivery_project(
                      %s,%s,%s,%s,%s::name,%s::name,%s::name)""",
@@ -286,6 +318,7 @@ def prepare_versioned_workspace_configuration(
                 project.pk,
                 config.delivery,
                 config.delivery_replay_policies,
+                preserve_required=tuple(record.destination for record in config.mtls.required),
             )
             if not sync_inbound_sources(
                 cursor,
@@ -297,6 +330,31 @@ def prepare_versioned_workspace_configuration(
             ):
                 raise GoEscrowConflict("An inbound source belongs to another project.")
             mark_scoped_event_key_projection(cursor, project.pk)
+            active_http = {destination for destination, _ in config.destinations}
+            for material in config.mtls.required:
+                cursor.execute(
+                    """SELECT hookstride_data.stage_versioned_mtls_delivery(
+                        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (
+                        project.pk,
+                        material.destination,
+                        workspace_id,
+                        expected_target_id,
+                        mtls_manifest,
+                        receipt_generation[0],
+                        material.generation,
+                        material.ciphertext or b"",
+                        material.expires_at,
+                        material.replay_policy or None,
+                    ),
+                )
+                cursor.fetchone()
+                if material.destination in active_http:
+                    cursor.execute(
+                        "SELECT hookstride_data.versioned_mtls_delivery_current(%s,%s)",
+                        (project.pk, material.destination),
+                    )
+                    pending |= cursor.fetchone() != (True,)
             cursor.execute(
                 """SELECT hookstride_data.finish_versioned_delivery_configuration(
                     %s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb)""",
