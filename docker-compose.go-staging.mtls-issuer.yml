@@ -1,0 +1,45 @@
+# DEV dedicated certificate issuer. No DB, public proxy, ordinary API network,
+# provider account or customer private key is needed by this service.
+services:
+  mtls-issuer:
+    image: ${HOOKSTRIDE_STAGING_GO_IMAGE:?Set verified Go image digest}
+    command: ["serve-mtls-issuer"]
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    labels:
+      traefik.enable: "false"
+    volumes:
+      - type: bind
+        source: /run/hookstride-mtls-issuer-staging/issuer.crt
+        target: /run/mtls-issuer/issuer.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/hookstride-mtls-issuer-staging/issuer.key
+        target: /run/mtls-issuer/issuer.key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/hookstride-mtls-issuer-staging/control-verifier
+        target: /run/mtls-issuer/control-verifier
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/hookstride-mtls-issuer-staging/replay
+        target: /run/mtls-issuer/replay
+        bind:
+          create_host_path: false
+    networks:
+      mtls-issuer-private:
+        aliases: [hookstride-mtls-issuer]
+    restart: unless-stopped
+
+networks:
+  mtls-issuer-private:
+    external: true
+    name: hookstride-mtls-issuer-staging
