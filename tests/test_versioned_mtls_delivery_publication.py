@@ -126,6 +126,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 "custom_scope_publisher.sql",
                 "custom_delivery_authority.sql",
                 "common_versioned_delivery_prune.sql",
+                "custom_billing_router_witness.sql",
                 "versioned_billing_router.sql",
                 "versioned_billing_role_heartbeat.sql",
                 "versioned_billing_connection_identity.sql",
@@ -399,6 +400,19 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
             )
             self.assertEqual(cursor.fetchone(), (True,))
         self.assertEqual(publish(), 1)
+        # Independent specialized login receives no ordinary table authority.
+        with psycopg.connect(tls(publisher), autocommit=True) as pub:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                pub.execute(
+                    "UPDATE hookstride_data.destination_delivery SET expires_at=expires_at "
+                    "WHERE project_id=%s AND destination_id=%s", (project.pk, ordinary.pk)
+                )
+        with psycopg.connect(tls(worker), autocommit=True) as claim:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                claim.execute(
+                    "SELECT hookstride_data.publish_versioned_mtls_delivery(%s,%s,%s,1)",
+                    (target, manifest, project.pk)
+                )
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT hookstride_data.versioned_mtls_delivery_current(%s,%s)",
