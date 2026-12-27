@@ -24,27 +24,48 @@ CREATE TABLE hookstride_data.event_plan_funded_retention(
 );
 REVOKE ALL ON TABLE hookstride_data.event_plan_funded_retention FROM PUBLIC;
 
-CREATE FUNCTION hookstride_data.event_plan_effective_retention(
- owner_id uuid,project_id uuid,receipt_id uuid,target uuid
-) RETURNS smallint LANGUAGE plpgsql SET search_path=pg_catalog AS $retention$
-DECLARE candidate hookstride_data.event_plan_meter_lots%ROWTYPE; used_kind text;
+CREATE FUNCTION hookstride_data.event_plan_lock_retention_plan(owner_id uuid,target uuid)
+RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $retention$
+DECLARE candidate hookstride_data.event_plan_meter_lots%ROWTYPE;
 BEGIN
- -- Team retention owns the paid period even if its allowance is exhausted
- -- and a separate eligible Flex pack funds this accepted event.
+ PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||owner_id::text,0));
  SELECT * INTO candidate FROM hookstride_data.event_plan_meter_lots l
  WHERE l.workspace_id=owner_id AND l.target_id=target AND l.kind='team'
    AND l.published_at=l.activated_at AND l.sealed_at IS NULL
    AND l.activated_at<=clock_timestamp() AND l.period_ends_at>clock_timestamp()
  FOR SHARE NOWAIT;
+ IF FOUND AND NOT hookstride_data.event_plan_meter_source_matches(candidate) THEN
+   RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current Team retention authority unavailable';
+ END IF;
+END;
+$retention$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_lock_retention_plan(uuid,uuid) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.event_plan_effective_retention(
+ owner_id uuid,project_id uuid,receipt_id uuid,target uuid
+) RETURNS smallint LANGUAGE plpgsql SET search_path=pg_catalog AS $retention$
+DECLARE candidate hookstride_data.event_plan_meter_lots%ROWTYPE; used_kind text; funded_at timestamptz;
+BEGIN
+ SELECT r.accepted_at INTO STRICT funded_at FROM hookstride_data.event_plan_meter_receipts r
+ WHERE r.workspace_id=owner_id AND r.project_id=event_plan_effective_retention.project_id
+   AND r.receipt_id=event_plan_effective_retention.receipt_id AND r.target_id=target
+   AND r.versioned_acceptance_xid=pg_current_xact_id() FOR SHARE NOWAIT;
+ -- Team retention owns the paid period even if its allowance is exhausted
+ -- and a separate eligible Flex pack funds this accepted event.
+ SELECT * INTO candidate FROM hookstride_data.event_plan_meter_lots l
+ WHERE l.workspace_id=owner_id AND l.target_id=target AND l.kind='team'
+   AND l.published_at=l.activated_at AND l.sealed_at IS NULL
+   AND l.activated_at<=funded_at AND l.period_ends_at>funded_at
+ FOR SHARE NOWAIT;
  IF FOUND AND hookstride_data.event_plan_meter_source_matches(candidate) THEN RETURN 90; END IF;
- SELECT CASE WHEN bool_and(l.kind='free') THEN 'free' ELSE 'flex' END INTO used_kind
+ SELECT CASE WHEN bool_or(l.kind='team') THEN 'team' WHEN bool_and(l.kind='free') THEN 'free' ELSE 'flex' END INTO used_kind
  FROM hookstride_data.event_plan_meter_parts part
  JOIN hookstride_data.event_plan_meter_lots l ON l.lot_id=part.lot_id AND l.workspace_id=part.workspace_id
  WHERE part.workspace_id=owner_id AND part.project_id=event_plan_effective_retention.project_id
    AND part.receipt_id=event_plan_effective_retention.receipt_id AND l.target_id=target
  HAVING count(*)>0;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='funded retention authority unavailable'; END IF;
- RETURN CASE used_kind WHEN 'free' THEN 7 ELSE 30 END;
+ RETURN CASE used_kind WHEN 'team' THEN 90 WHEN 'free' THEN 7 ELSE 30 END;
 END;
 $retention$;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_effective_retention(uuid,uuid,uuid,uuid) FROM PUBLIC;
@@ -118,8 +139,8 @@ REVOKE ALL ON FUNCTION hookstride_data.record_event_plan_funded_retention(uuid) 
 CREATE FUNCTION hookstride_data.event_plan_retention_elapsed(
  funded_at timestamptz,last_activity timestamptz,days integer,observed_at timestamptz
 ) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $retention$
- SELECT days>0 AND funded_at<observed_at-make_interval(days=>days)
-   AND last_activity<observed_at-make_interval(days=>days)
+ SELECT days>0 AND funded_at<observed_at-make_interval(secs=>days::double precision*86400)
+   AND last_activity<observed_at-make_interval(secs=>days::double precision*86400)
 $retention$;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_retention_elapsed(timestamptz,timestamptz,integer,timestamptz) FROM PUBLIC;
 
@@ -184,6 +205,7 @@ BEGIN
    THEN RAISE insufficient_privilege USING MESSAGE='funded retention role access unavailable'; END IF;
  END LOOP;
  FOREACH object_id IN ARRAY ARRAY[
+   'hookstride_data.event_plan_lock_retention_plan(uuid,uuid)'::regprocedure::oid,
    'hookstride_data.event_plan_effective_retention(uuid,uuid,uuid,uuid)'::regprocedure::oid,
    'hookstride_data.guard_event_plan_retention_snapshot()'::regprocedure::oid,
    'hookstride_data.record_event_plan_funded_retention(uuid)'::regprocedure::oid,

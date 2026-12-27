@@ -467,6 +467,7 @@ BEGIN
        WHERE stream.project_id=h.project_id AND stream.destination_id=item.destination_id FOR UPDATE NOWAIT;
        IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held polling stream unavailable'; END IF;
      END IF;
+     PERFORM hookstride_data.event_plan_lock_retention_plan(h.workspace_id,h.target_id);
      PERFORM hookstride_data.event_plan_meter_debit(h.workspace_id,h.target_id,h.project_id,item.event_id,
        'outbound',item.raw_bytes,
        encode(sha256(h.fingerprint||convert_to(item.destination_id::text,'UTF8')),'hex'));
