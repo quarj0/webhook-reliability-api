@@ -76,6 +76,8 @@ func (s eventPlanInboundStore) acceptInbound(ctx context.Context, source inbound
 				return inboundResult{}, errConflict
 			case "HS429":
 				return inboundResult{}, errQuota
+			case "HS430":
+				return inboundResult{}, errCreditHoldFull
 			}
 		}
 		return inboundResult{}, err
@@ -84,9 +86,16 @@ func (s eventPlanInboundStore) acceptInbound(ctx context.Context, source inbound
 	if err := json.Unmarshal(data, &result); err != nil {
 		return inboundResult{}, err
 	}
+	switch result.Status {
+	case "", heldCreditStatus, "released", "expired_for_credits":
+	default:
+		return inboundResult{}, errors.New("invalid versioned inbound receipt status")
+	}
 	if !uuidPattern.MatchString(result.ID) || result.Type != msg.Type ||
 		result.Routed < 0 || result.Routed > maxFanout ||
-		(!result.Duplicate && (result.Routed != len(destinations) || result.Status != "")) {
+		(!result.Duplicate && (result.Routed != len(destinations) ||
+			(result.Status != "" && result.Status != heldCreditStatus))) ||
+		(result.Status != "" && (result.CreditHoldExpiresAt == nil || result.CreditHoldExpiresAt.IsZero())) {
 		return inboundResult{}, errors.New("invalid versioned inbound receipt")
 	}
 	return result, nil

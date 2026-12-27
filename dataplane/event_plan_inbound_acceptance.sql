@@ -359,6 +359,8 @@ DECLARE
     accepted_event uuid;
     queue_kind text;
     routed integer;
+    older_waiting boolean:=false;
+    held_result jsonb;
 BEGIN
     pin:=hookstride_data.event_plan_inbound_pin();
     source_scope:=hookstride_data.event_plan_inbound_identity_scope(
@@ -427,10 +429,6 @@ BEGIN
          requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
        ) IS DISTINCT FROM source_scope
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound financial authority unavailable'; END IF;
-    IF hookstride_data.event_plan_older_hold_waiting(
-         source_scope.workspace_id,pin.target_id,pin.runtime_manifest_digest
-       )
-    THEN RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='older held events have funding priority'; END IF;
     -- Initial review-only Custom HMAC/basic rules: independently derive
     -- the exact active source routes, including commissioned polling. Advanced,
     -- reference and transformed routes still need their own exact authority.
@@ -453,6 +451,10 @@ BEGIN
     IF expected_destinations IS DISTINCT FROM submitted_destinations
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='source destination set differs';
     END IF;
+    BEGIN
+    older_waiting:=hookstride_data.event_plan_older_hold_waiting(
+       source_scope.workspace_id,pin.target_id,pin.runtime_manifest_digest);
+    IF older_waiting THEN RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='older held events have funding priority'; END IF;
     FOREACH destination IN ARRAY expected_destinations LOOP
         SELECT d.transport INTO queue_kind FROM hookstride_data.destinations d
         JOIN public.webhooks_endpoint e ON e.id=d.id AND e.project_id=d.project_id
@@ -501,6 +503,18 @@ BEGIN
                 requested_project,destination,pin.target_id,pin.runtime_manifest_digest,true);
         END IF;
     END LOOP;
+    EXCEPTION WHEN SQLSTATE 'HS429' THEN
+        held_result:=hookstride_data.event_plan_hold_inbound(
+           requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest,receipt,
+           body_digest,raw_json,external_key,verified_type,expected_destinations,older_waiting);
+        IF hookstride_data.event_plan_inbound_pin() IS DISTINCT FROM pin
+           OR hookstride_data.event_plan_inbound_scope(
+               requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
+           ) IS DISTINCT FROM source_scope
+        THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold authority expired'; END IF;
+        RETURN QUERY SELECT held_result;
+        RETURN;
+    END;
     RETURN QUERY SELECT jsonb_build_object(
         'id',receipt,'event_type',verified_type,'routed',routed,'duplicate',false);
 EXCEPTION WHEN lock_not_available THEN

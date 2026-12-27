@@ -92,7 +92,7 @@ BEGIN
    AND r.versioned_acceptance_xid=pg_current_xact_id()
  FOR SHARE NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='funded meter unavailable'; END IF;
- IF meter.kind='inbound' THEN
+ IF meter.kind='inbound' AND event_row.versioned_hold_id IS NULL THEN
    -- This statement is reached only when the separately installed inbound
    -- witness is present and the actual current receipt created its events.
    SELECT EXISTS(SELECT FROM hookstride_data.versioned_inbound_acceptance_witness w
@@ -104,6 +104,18 @@ BEGIN
        AND event_row.versioned_hold_id IS NULL AND event_row.replayed_from IS NULL
        AND w.routed>0 AND w.fingerprint=decode(meter.fingerprint_sha256,'hex')
        AND w.raw_payload_bytes=meter.payload_bytes) INTO origin_valid;
+ ELSIF meter.kind='inbound' THEN
+   SELECT EXISTS(SELECT FROM hookstride_data.event_plan_holds h
+     JOIN hookstride_data.event_plan_hold_items item ON item.hold_id=h.id AND item.event_id=NEW.event_id
+     WHERE h.id=event_row.versioned_hold_id AND h.hold_kind='inbound' AND h.state='released'
+       AND h.transition_xid=pg_current_xact_id() AND h.inbound_receipt_id=NEW.meter_receipt_id
+       AND h.inbound_source_id=event_row.source_id
+       AND h.workspace_id=NEW.workspace_id AND h.project_id=NEW.project_id AND h.target_id=NEW.target_id
+       AND item.destination_id=NEW.destination_id AND item.queue_kind=NEW.queue_kind
+       AND event_row.idempotency_key='inbound:'||h.inbound_receipt_id::text
+       AND event_row.versioned_acceptance_xid=h.creation_xid
+       AND h.fingerprint=decode(meter.fingerprint_sha256,'hex')
+       AND h.inbound_raw_bytes=meter.payload_bytes) INTO origin_valid;
  ELSIF NEW.event_id=NEW.meter_receipt_id AND meter.kind IN('outbound','manual_replay') THEN
    SELECT (
       (event_row.versioned_hold_id IS NULL AND event_row.versioned_acceptance_xid=pg_current_xact_id()
@@ -181,6 +193,30 @@ END;
 $retention$;
 REVOKE ALL ON FUNCTION hookstride_data.record_event_plan_inbound_funded_retention(uuid) FROM PUBLIC;
 
+CREATE FUNCTION hookstride_data.record_event_plan_inbound_held_retention(requested_hold uuid)
+RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $retention$
+DECLARE h hookstride_data.event_plan_holds%ROWTYPE; recorded integer;
+BEGIN
+ SELECT * INTO h FROM hookstride_data.event_plan_holds
+ WHERE id=requested_hold AND hold_kind='inbound' AND state='released'
+   AND transition_xid=pg_current_xact_id() FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound held retention unavailable'; END IF;
+ INSERT INTO hookstride_data.event_plan_funded_retention(event_id,workspace_id,project_id,
+   destination_id,target_id,meter_receipt_id,queue_kind,retention_days,funded_at)
+ SELECT item.event_id,r.workspace_id,r.project_id,item.destination_id,r.target_id,r.receipt_id,item.queue_kind,
+   hookstride_data.event_plan_effective_retention(r.workspace_id,r.project_id,r.receipt_id,r.target_id),
+   r.accepted_at
+ FROM hookstride_data.event_plan_meter_receipts r JOIN hookstride_data.event_plan_hold_items item
+   ON item.hold_id=h.id
+ WHERE r.receipt_id=h.inbound_receipt_id AND r.workspace_id=h.workspace_id
+   AND r.project_id=h.project_id AND r.target_id=h.target_id
+   AND r.kind='inbound' AND r.versioned_acceptance_xid=pg_current_xact_id();
+ GET DIAGNOSTICS recorded=ROW_COUNT;
+ IF recorded<>h.inbound_routed THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound held retention count differs'; END IF;
+END;
+$retention$;
+REVOKE ALL ON FUNCTION hookstride_data.record_event_plan_inbound_held_retention(uuid) FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.event_plan_retention_elapsed(
  funded_at timestamptz,last_activity timestamptz,days integer,observed_at timestamptz
 ) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $retention$
@@ -255,6 +291,7 @@ BEGIN
    'hookstride_data.guard_event_plan_retention_snapshot()'::regprocedure::oid,
    'hookstride_data.record_event_plan_funded_retention(uuid)'::regprocedure::oid,
    'hookstride_data.record_event_plan_inbound_funded_retention(uuid)'::regprocedure::oid,
+   'hookstride_data.record_event_plan_inbound_held_retention(uuid)'::regprocedure::oid,
    'hookstride_data.event_plan_retention_elapsed(timestamptz,timestamptz,integer,timestamptz)'::regprocedure::oid,
    'hookstride_data.guard_event_plan_funded_retention()'::regprocedure::oid
  ] LOOP

@@ -15,6 +15,12 @@ CREATE TABLE hookstride_data.event_plan_holds(
  project_id uuid NOT NULL,
  target_id uuid NOT NULL,
  runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[a-f0-9]{64}$'),
+ hold_kind text NOT NULL DEFAULT 'outbound' CHECK(hold_kind IN('outbound','inbound')),
+ inbound_receipt_id uuid UNIQUE,
+ inbound_source_id uuid,
+ inbound_raw_bytes integer,
+ inbound_routed smallint,
+ inbound_event_type text,
  receipt_scope text NOT NULL,
  receipt_key text NOT NULL CHECK(char_length(receipt_key) BETWEEN 1 AND 255),
  fingerprint bytea NOT NULL CHECK(octet_length(fingerprint)=32),
@@ -28,6 +34,13 @@ CREATE TABLE hookstride_data.event_plan_holds(
  creation_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
  CHECK((state='held')=(finalized_at IS NULL)),
  CHECK((state='held')=(transition_xid IS NULL)),
+ CHECK((hold_kind='outbound' AND inbound_receipt_id IS NULL AND inbound_source_id IS NULL
+          AND inbound_raw_bytes IS NULL AND inbound_routed IS NULL AND inbound_event_type IS NULL)
+       OR (hold_kind='inbound' AND inbound_receipt_id IS NOT NULL AND inbound_source_id IS NOT NULL
+          AND inbound_raw_bytes IS NOT NULL AND inbound_raw_bytes BETWEEN 1 AND 262144
+          AND inbound_routed IS NOT NULL AND inbound_routed BETWEEN 0 AND 25
+          AND inbound_event_type IS NOT NULL AND inbound_event_type COLLATE "C" ~ '^[ -~]{1,160}$'
+          AND items=greatest(1,inbound_routed) AND receipt_scope='inbound:'||inbound_source_id::text)),
  UNIQUE(project_id,receipt_scope,receipt_key)
 );
 CREATE INDEX event_plan_holds_active_workspace ON hookstride_data.event_plan_holds(workspace_id)
@@ -112,9 +125,13 @@ BEGIN
     OR NEW.transition_xid IS DISTINCT FROM pg_current_xact_id()
     OR NEW.finalized_at IS NULL
     OR (NEW.id,NEW.workspace_id,NEW.project_id,NEW.target_id,NEW.runtime_manifest_digest,
+        NEW.hold_kind,NEW.inbound_receipt_id,NEW.inbound_source_id,NEW.inbound_raw_bytes,
+        NEW.inbound_routed,NEW.inbound_event_type,
         NEW.receipt_scope,NEW.receipt_key,NEW.fingerprint,NEW.items,NEW.stored_bytes,
         NEW.accepted_at,NEW.expires_at,NEW.creation_xid) IS DISTINCT FROM
        (OLD.id,OLD.workspace_id,OLD.project_id,OLD.target_id,OLD.runtime_manifest_digest,
+        OLD.hold_kind,OLD.inbound_receipt_id,OLD.inbound_source_id,OLD.inbound_raw_bytes,
+        OLD.inbound_routed,OLD.inbound_event_type,
         OLD.receipt_scope,OLD.receipt_key,OLD.fingerprint,OLD.items,OLD.stored_bytes,
         OLD.accepted_at,OLD.expires_at,OLD.creation_xid)
     OR (NEW.state='released' AND (NEW.finalized_at>=NEW.expires_at OR clock_timestamp()>=NEW.expires_at))
@@ -135,6 +152,10 @@ RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
 DECLARE h hookstride_data.event_plan_holds%ROWTYPE; expected_status text;
 BEGIN
  SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=NEW.id;
+ IF FOUND AND h.hold_kind='inbound' THEN
+   PERFORM hookstride_data.verify_event_plan_inbound_hold_transition(h.id);
+   RETURN NULL;
+ END IF;
  expected_status:=CASE h.state WHEN 'held' THEN 'held_for_credits'
    WHEN 'released' THEN 'pending' ELSE 'expired_for_credits' END;
  IF NOT FOUND OR (SELECT count(*) FROM hookstride_data.event_plan_hold_items i WHERE i.hold_id=h.id)<>h.items
@@ -281,7 +302,15 @@ REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_worker_pin(uuid,text) FRO
 -- Earlier accepted, still-deliverable work reserves priority. Never block
 -- already-funded delivery; stale/paused/deactivated holds cannot take priority.
 -- Per-workspace physical bound is at most 1000 held destinations.
-CREATE FUNCTION hookstride_data.event_plan_older_hold_waiting(owner_id uuid,target uuid,manifest text)
+-- Dormant until the exact inbound hold adapter is installed. A valid
+-- inbound hold cannot commit without the independent transition witness.
+CREATE FUNCTION hookstride_data.event_plan_inbound_hold_eligible(requested_hold uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SET search_path=pg_catalog AS $hold$
+ SELECT false
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_inbound_hold_eligible(uuid) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.event_plan_prior_hold_waiting(owner_id uuid,target uuid,manifest text,before_at timestamptz,before_id uuid)
 RETURNS boolean LANGUAGE sql VOLATILE SET search_path=pg_catalog AS $hold$
  SELECT EXISTS(
    SELECT FROM hookstride_data.event_plan_holds h
@@ -291,6 +320,8 @@ RETURNS boolean LANGUAGE sql VOLATILE SET search_path=pg_catalog AS $hold$
    JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id AND b.workspace_id=h.workspace_id
    WHERE h.workspace_id=owner_id AND h.target_id=target AND h.runtime_manifest_digest=manifest
      AND h.state='held' AND h.expires_at>clock_timestamp()
+     AND (before_at IS NULL OR (h.accepted_at,h.id)<(before_at,before_id))
+     AND (h.hold_kind='outbound' OR hookstride_data.event_plan_inbound_hold_eligible(h.id))
      AND a.is_active AND s.is_active AND p.active
      AND s.environment='production' AND p.environment='production' AND p.config_expires_at>clock_timestamp()
      AND NOT EXISTS(SELECT FROM hookstride_data.event_plan_hold_items i
@@ -310,11 +341,17 @@ RETURNS boolean LANGUAGE sql VOLATILE SET search_path=pg_catalog AS $hold$
              AND hookstride_data.event_plan_polling_login_exact(q.runtime_login_oid)))))
  )
 $hold$;
-REVOKE ALL ON FUNCTION hookstride_data.event_plan_older_hold_waiting(uuid,uuid,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_prior_hold_waiting(uuid,uuid,text,timestamptz,uuid) FROM PUBLIC;
 
 -- Only called inside the exact restricted acceptance after HS429 rollback.
 -- Also proves insufficient current credits independently in a rolled-back
 -- subtransaction, so a direct owner call cannot reserve funded work as held.
+CREATE FUNCTION hookstride_data.event_plan_older_hold_waiting(owner_id uuid,target uuid,manifest text)
+RETURNS boolean LANGUAGE sql VOLATILE SET search_path=pg_catalog AS $hold$
+ SELECT hookstride_data.event_plan_prior_hold_waiting(owner_id,target,manifest,NULL,NULL)
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_older_hold_waiting(uuid,uuid,text) FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.event_plan_hold_outbound(
  owner_id uuid,tenant uuid,target uuid,manifest text,scope text,request_key text,
  canonical_json text,raw_payloads jsonb, priority_wait boolean DEFAULT false
@@ -445,10 +482,16 @@ BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||h.workspace_id::text,0));
  SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=requested_hold FOR UPDATE NOWAIT;
  IF h.state<>'held' THEN RETURN h.state; END IF;
+ IF h.hold_kind='inbound' THEN
+   RETURN hookstride_data.finalize_event_plan_inbound_hold(requested_hold,release_funded);
+ END IF;
  now_at:=clock_timestamp();
  IF now_at>=h.expires_at THEN final_state:='expired';
  ELSIF NOT release_funded THEN RETURN 'held';
  ELSE
+   IF hookstride_data.event_plan_prior_hold_waiting(
+      h.workspace_id,h.target_id,h.runtime_manifest_digest,h.accepted_at,h.id) THEN
+     RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='older held events have funding priority'; END IF;
    PERFORM hookstride_data.event_plan_hold_authority(h.workspace_id,h.project_id,h.target_id,h.runtime_manifest_digest);
    PERFORM hookstride_data.event_plan_hold_worker_pin(h.target_id,h.runtime_manifest_digest);
    FOR item IN SELECT i.*,e.event_type,e.payload FROM hookstride_data.event_plan_hold_items i
