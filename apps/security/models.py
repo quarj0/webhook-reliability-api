@@ -9,7 +9,7 @@ from apps.webhooks.models import Account
 
 
 class WorkspaceSAMLConfiguration(models.Model):
-    """A single owner-managed IdP configuration bound to a canonical Enterprise contract."""
+    """A single owner-managed IdP bound to the actual uninterrupted commercial authority."""
 
     account = models.OneToOneField(
         Account,
@@ -22,6 +22,11 @@ class WorkspaceSAMLConfiguration(models.Model):
     enterprise_contract = models.ForeignKey(
         "billing.WorkspaceEnterpriseContract", on_delete=models.SET_NULL, null=True, blank=True,
     )
+    # Immutable source identity, not a new commercial agreement. Keep the old
+    # identity if its paid subscription is removed so trust cannot reattach to
+    # a different subscription (or a recreated row with a new generation).
+    team_subscription_id = models.UUIDField(null=True, blank=True, editable=False)
+    team_subscription_epoch = models.UUIDField(null=True, blank=True, editable=False)
     idp_entity_id = models.CharField(max_length=1024, blank=True)
     idp_sso_url = models.URLField(max_length=2048, blank=True)
     # Pinned PUBLIC X.509 signing certificate, not an IdP private key. Kept
@@ -39,6 +44,15 @@ class WorkspaceSAMLConfiguration(models.Model):
             models.CheckConstraint(
                 condition=models.Q(contract_expires_at__isnull=True),
                 name="saml_legacy_pilot_entitlement_retired",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    team_subscription_id__isnull=True, team_subscription_epoch__isnull=True,
+                ) | models.Q(
+                    enterprise_contract__isnull=True,
+                    team_subscription_id__isnull=False, team_subscription_epoch__isnull=False,
+                ),
+                name="saml_single_security_authority",
             ),
         ]
 

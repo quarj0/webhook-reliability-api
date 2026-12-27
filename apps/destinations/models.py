@@ -22,7 +22,7 @@ class ProjectMTLSEntitlement(models.Model):
     """Historical project runtime configuration, never commercial entitlement.
 
     Existing rows are retained for staging audit and revocation; only the
-    canonical billing Enterprise agreement can authorize mTLS preparation.
+    canonical paid-plan authority or approved agreement can authorize preparation.
     """
 
     project = models.OneToOneField(
@@ -61,6 +61,11 @@ class EndpointMTLSCredential(models.Model):
         "billing.WorkspaceEnterpriseContract", on_delete=models.SET_NULL,
         null=True, blank=True, related_name="+",
     )
+    paid_subscription = models.ForeignKey(
+        "controlplane.ProjectSubscription", on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="+",
+    )
+    paid_security_epoch = models.UUIDField(null=True, blank=True, editable=False)
     generation = models.UUIDField(default=uuid.uuid4, editable=False)
     certificate_fingerprint = models.CharField(max_length=64, editable=False)
     receiver_url_digest = models.CharField(max_length=64, editable=False)
@@ -74,6 +79,13 @@ class EndpointMTLSCredential(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(paid_subscription__isnull=True, paid_security_epoch__isnull=True)
+                    | models.Q(enterprise_contract__isnull=True, paid_security_epoch__isnull=False)
+                ),
+                name="mtls_outbound_authority_binding",
+            ),
             models.CheckConstraint(
                 condition=models.Q(valid_until__gt=models.F("valid_from")),
                 name="ingress_mtls_credential_validity",
@@ -98,6 +110,11 @@ class InboundMTLSCredential(models.Model):
         "billing.WorkspaceEnterpriseContract", on_delete=models.SET_NULL,
         null=True, blank=True, related_name="+",
     )
+    paid_subscription = models.ForeignKey(
+        "controlplane.ProjectSubscription", on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="+",
+    )
+    paid_security_epoch = models.UUIDField(null=True, blank=True, editable=False)
     generation = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     external_digest = models.CharField(max_length=64, unique=True, editable=False)
     internal_digest = models.CharField(max_length=64, unique=True, editable=False)
@@ -110,6 +127,13 @@ class InboundMTLSCredential(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(paid_subscription__isnull=True, paid_security_epoch__isnull=True)
+                    | models.Q(enterprise_contract__isnull=True, paid_security_epoch__isnull=False)
+                ),
+                name="mtls_inbound_authority_binding",
+            ),
             models.CheckConstraint(
                 condition=~models.Q(external_digest=models.F("internal_digest")),
                 name="mtls_inbound_key_audiences",

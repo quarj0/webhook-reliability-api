@@ -18,7 +18,6 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
-from apps.billing.enterprise_contracts import contract_for_enterprise_feature
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
@@ -29,6 +28,7 @@ from apps.controlplane.models import (
 )
 from apps.security.models import WorkspaceSAMLConfiguration, WorkspaceSAMLDomain
 from apps.security.passwordless import require_secure_transport
+from apps.security.saml_entitlement import workspace_saml_authority
 
 FRESHNESS = timedelta(minutes=20)
 PEM_CERTIFICATE = re.compile(
@@ -180,20 +180,28 @@ def _authorize(request, account_id, *, lock=False):
     mfa = mfa.select_for_update()
     if not list(mfa[:1]):
         raise PermissionDenied("An active authenticator is required to manage SAML settings.")
-    contract = contract_for_enterprise_feature(membership.account_id, "saml_sso")
-    if not contract:
+    configurations = WorkspaceSAMLConfiguration.objects.select_for_update().filter(
+        account_id=membership.account_id,
+    )
+    result = configurations.first()
+    authority = workspace_saml_authority(membership.account_id, config=result)
+    if not authority:
         raise PermissionDenied({
-            "detail": "SAML requires an active Enterprise commercial agreement.",
+            "detail": "SAML SSO requires an active Team plan or approved Custom agreement.",
             "code": "PLAN_FEATURE_REQUIRED",
             "feature": "saml_sso",
         })
-    result, _ = WorkspaceSAMLConfiguration.objects.select_for_update().get_or_create(
-        account_id=membership.account_id,
-        defaults={"enterprise_contract": contract},
-    )
-    if result.enterprise_contract_id != contract.pk:
-        # A former pilot or superseded agreement never reactivates pinned trust.
-        result.enterprise_contract = contract
+    binding = authority.binding()
+    if result is None:
+        return WorkspaceSAMLConfiguration.objects.create(
+            account_id=membership.account_id, **binding,
+        )
+    if any(getattr(result, field) != value for field, value in binding.items()):
+        # Neither a superseded agreement nor an interrupted Team purchase
+        # reactivates pinned trust. Only the freshly authenticated owner can
+        # establish a new binding, reconfigure the IdP and map subjects.
+        for field, value in binding.items():
+            setattr(result, field, value)
         result.contract_expires_at = None
         result.revision = uuid.uuid4()
         result.idp_entity_id = result.idp_sso_url = result.idp_signing_certificate = ""

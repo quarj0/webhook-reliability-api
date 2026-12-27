@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -71,6 +72,42 @@ func (s *inboundMTLSFixtureStore) accept(_ context.Context, key [32]byte, input 
 	s.calls.Add(1)
 	return []event{{ID: inboundFixtureProject, Endpoint: input.Deliveries[0].Endpoint, Type: input.Deliveries[0].Type, Status: "pending"}}, false, nil
 }
+func TestInboundMTLSListenerRejectsUnverifiedConfiguredIdentity(t *testing.T) {
+	ca, signer := inboundTestCA(t)
+	serverPair := inboundTestLeaf(t, ca, signer, true, 2)
+	clientPair := inboundTestLeaf(t, ca, signer, false, 3)
+	bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw})
+	roots, err := inboundMTLSClientRoots(bundle, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = inboundMTLSTLSConfig(inboundFixtureHost, serverPair, roots); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = inboundMTLSTLSConfig("mtls-dev.other.example.com", serverPair, roots); err == nil {
+		t.Fatal("accepted wrong server certificate hostname")
+	}
+	if _, err = inboundMTLSTLSConfig(inboundFixtureHost, clientPair, roots); err == nil {
+		t.Fatal("accepted client-only certificate as server identity")
+	}
+	leaf := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: clientPair.Certificate[0]})
+	for _, raw := range [][]byte{
+		nil,
+		leaf,
+		append(append([]byte{}, bundle...), leaf...),
+		append(append([]byte{}, bundle...), []byte("malformed PEM")...),
+		append([]byte("-----BEGIN CERTIFICATE-----\nmalformed\n"), bundle...),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("synthetic")}),
+	} {
+		if _, err := inboundMTLSClientRoots(raw, time.Now()); err == nil {
+			t.Fatal("accepted a non-CA or malformed trust bundle")
+		}
+	}
+	if _, err = inboundMTLSClientRoots(bundle, time.Now().Add(2*time.Hour)); err == nil {
+		t.Fatal("accepted expired CA")
+	}
+}
+
 func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 	ca, signer := inboundTestCA(t)
 	other, otherSigner := inboundTestCA(t)

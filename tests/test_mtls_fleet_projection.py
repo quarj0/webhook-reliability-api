@@ -25,6 +25,7 @@ from apps.controlplane.go_project_sync import (
     sync_api_keys,
     sync_destinations,
 )
+from apps.controlplane.models import ProjectSubscription
 from apps.destinations.management.commands.prepare_mtls_staging_runtime import Command
 from apps.destinations.management.commands.verify_mtls_staging_projection import checked_projection
 from apps.destinations.models import (
@@ -37,6 +38,7 @@ from apps.destinations.mtls_credentials import (
     receiver_url_digest,
     validate_client_identity,
 )
+from apps.destinations.mtls_entitlement import binding_fields, mtls_contract
 from apps.webhooks.models import Endpoint
 from tests.enterprise_fixtures import enterprise_contract
 from tests.test_destination_mtls_preparation import identity
@@ -71,11 +73,13 @@ def mtls_go_target(go_intake):  # noqa: F811
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("plan", ["enterprise", "flex", "team"])
 def test_mtls_scoped_fleet_projection_and_revoke(
     staging_project,  # noqa: F811
     mtls_go_target,
     settings,
     monkeypatch,
+    plan,
 ):  # noqa: F811
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"m" * 32).decode()
     project = staging_project()
@@ -97,13 +101,25 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         auto_replay_epoch=None,
         auto_replay_preference=False,
     )
-    contract = enterprise_contract(project.account, expires_at=now + timedelta(hours=1))
+    sub = None
+    if plan == "enterprise":
+        contract = enterprise_contract(project.account, expires_at=now + timedelta(hours=1))
+    else:
+        sub = ProjectSubscription.objects.create(
+            project=project,
+            plan_code=plan,
+            provider=ProjectSubscription.Provider.DIRECT,
+            current_period_end=now + timedelta(hours=1) if plan == "team" else None,
+            metadata={"flex_credits": 25000},
+        )
+        contract = mtls_contract(project, now=now)
+    assert contract is not None
     material = identity()
     meta = validate_client_identity(**material, now=now)
     generation = uuid4()
     cred = EndpointMTLSCredential.objects.create(
         endpoint=endpoint,
-        enterprise_contract=contract,
+        **binding_fields(contract),
         generation=generation,
         certificate_fingerprint=meta.fingerprint,
         receiver_url_digest=receiver_url_digest(endpoint.url),
@@ -112,7 +128,7 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         credential_ciphertext=encrypt_client_identity(
             endpoint,
             generation,
-            enterprise_contract_id=contract.pk,
+            **binding_fields(contract),
             **material,
         ),
     )
@@ -122,7 +138,7 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         account=project.account,
         environment=project.environment,
         name="Fixture",
-        enterprise_contract=contract,
+        **binding_fields(contract),
         external_digest=external,
         internal_digest=internal,
         masked_key="whmtls_fixture",
@@ -403,11 +419,16 @@ def test_mtls_scoped_fleet_projection_and_revoke(
             (bytes.fromhex(internal),),
         ).fetchone() == (True,)
         # Revocation never falls back to ordinary signed delivery.
-        cred.revoked_at = timezone.now()
-        cred.credential_ciphertext = ""
-        cred.save(update_fields=["revoked_at", "credential_ciphertext"])
-        contract.status = contract.Status.REVOKED
-        contract.save(update_fields=["status"])
+        if sub is None:
+            cred.revoked_at = timezone.now()
+            cred.credential_ciphertext = ""
+            cred.save(update_fields=["revoked_at", "credential_ciphertext"])
+            contract.status = contract.Status.REVOKED
+            contract.save(update_fields=["status"])
+        else:
+            # Simulate the exact plan downgrade made by a reconciled full refund.
+            # Do not revoke the credential manually: authority loss must fence it.
+            ProjectSubscription.objects.filter(pk=sub.pk).update(plan_code="free")
         revoked = snapshot()
         assert {pk for pk, _ in revoked.delivery} == {normal.pk}
         assert revoked.mtls.required[0].ciphertext == b""
@@ -429,6 +450,13 @@ def test_mtls_scoped_fleet_projection_and_revoke(
             "SELECT revoked_at IS NOT NULL FROM hookstride_data.api_keys WHERE digest=%s",
             (bytes.fromhex(internal),),
         ).fetchone() == (True,)
+        if sub is not None:
+            ProjectSubscription.objects.filter(pk=sub.pk).update(plan_code=plan)
+            resurrected = snapshot()
+            assert resurrected.mtls.required[0].ciphertext == b""
+            assert not resurrected.mtls.inbound
+            publish(resurrected)
+            assert not checked_projection(target, **projection)
         assert target.execute(
             "SELECT mtls_required,octet_length(config)>0 FROM "
             "hookstride_data.destination_delivery "

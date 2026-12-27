@@ -1,10 +1,10 @@
 # Isolated inbound mutual TLS listener
 
-This development slice adds the opt-in Go command `serve-mtls-ingress`. It
-is not a new public route on the ordinary API or provider ingress listener;
-deploying the old commands does not enable it. Existing ordinary keys are
-unchanged, and the dedicated mTLS listener accepts only new, distinct
-`whmtls_` credentials.
+Inbound client authentication is available under the Flex, Team and Custom
+paid-plan contract once the shared dedicated TLS service is commissioned. The
+Go command `serve-mtls-ingress` is a separate infrastructure listener, not a
+customer feature toggle or a new route on the ordinary API. Existing ordinary
+keys are unchanged; this listener accepts only distinct `whmtls_` credentials.
 
 The listener requires a dedicated TLS endpoint named `mtls.<domain>` or
 `mtls-dev.<domain>`. Terminate TLS in Go, or use TCP passthrough to this Go
@@ -18,8 +18,11 @@ Configuration (none is required for existing runtime commands):
 - `HOOKSTRIDE_GO_MTLS_HOSTNAME`: fixed dedicated public DNS name.
 - `HOOKSTRIDE_GO_MTLS_LISTEN_ADDR`: dedicated TCP listen address.
 - `HOOKSTRIDE_GO_MTLS_SERVER_CERT_FILE` / `HOOKSTRIDE_GO_MTLS_SERVER_KEY_FILE`:
-  server certificate chain and private key; key file must be private.
-- `HOOKSTRIDE_GO_MTLS_CLIENT_CA_FILE`: operator-managed PEM trust roots.
+  server certificate chain and private key; key file must be private. The leaf
+  must be valid for the exact dedicated hostname and have server-auth EKU.
+- `HOOKSTRIDE_GO_MTLS_CLIENT_CA_FILE`: bounded operator-managed PEM CA trust
+  roots. Each root must be a current valid CA allowed to sign certificates;
+  a client leaf, key, malformed block or expired CA cannot become a root.
 - `HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL`: distinct direct database login for
   exact certificate/token proof only. Its only additional schema access is
   EXECUTE on `lookup_inbound_mtls_binding`; it must not have direct read
@@ -66,8 +69,17 @@ database or certificates.
 The project-scoped control API prepares a public client-authentication leaf
 certificate and a distinct one-time `whmtls_` token. A fresh local MFA
 workspace administrator session, exact Production project/workspace and
-current approved canonical Enterprise agreement are required; every eligible
-project of that plan can use it without a workspace deployment allowlist. Token readback is masked metadata only.
+current canonical paid workspace authority (Flex, Team, or approved Custom
+agreement) are required. Every eligible Production project of that workspace
+can use it without a workspace deployment allowlist. Archiving the paying
+project does not remove purchased workspace benefits, but an archived target
+project cannot prepare or publish credentials. The exact subscription
+and uninterrupted security epoch (or approved Custom agreement) bind each
+issued token; a lapse, cancellation, refund-driven plan downgrade, or
+replacement authority cannot revive an old token. The token expiry is bounded
+by the certificate and the paid period when finite. Renewal before expiry
+preserves the epoch but does not extend an already issued token. Token readback
+is masked metadata only.
 Revocation does not delete the existing project; no public listener activation
 or customer private key upload is part of this preparation slice.
 
@@ -89,7 +101,7 @@ trust, exact restricted reader/writer privileges and dev-only acceptance.
 No existing provider hostname, certificate or ordinary API key changes.
 
 The owner fleet transaction automatically derives the exact scoped Go authority
-for every current eligible Enterprise project when the global dev runtime and
+for every current eligible paid-plan project when the global dev runtime and
 role prerequisites are configured. No individual workspace commissioning list.
 Set the globally approved role names `HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN`
 and `HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN` alongside the restricted
@@ -104,6 +116,31 @@ for the approved and pinned staging target through the operator preparation and
 restricted publisher defined in OUTBOUND_MTLS_ROLLOUT.md. The listener trust,
 public hostname, server certificate, dedicated service login and real
 development website acceptance remain operator commissioning prerequisites.
+
+
+### Client ownership and rotation
+
+Use one shared TLS ingress hostname per deployment, not a paid per-customer
+hostname. The sender owns and keeps its private key. Generate the key and CSR
+locally, obtain a client-auth leaf from a CA trusted by that deployment, and
+upload only that leaf PEM to the authenticated project preparation endpoint.
+Do not upload a private key, arbitrary trust root, or a certificate chain to
+this endpoint. Registration is not a certificate issuer; arbitrary self-signed
+leaves do not gain trust. A production self-service issuing CA or customer CA
+registration service would require its own reviewed issuer/trust lifecycle;
+never add an unverified customer root to the global bundle. For an initial
+isolated dev rehearsal the operator can use a dedicated disposable CA and
+leaf, and retain keys only on the sender.
+
+Rotate by preparing a new leaf/token in the same eligible project, verifying
+its dedicated listener acceptance, switching the client, then revoking the
+old credential. The one-time token is a separate events-write audience and
+is never readable again. No session credential or normal project API key can
+replace it. A prepared receipt and fingerprint alone do not prove public TLS
+readiness: the readiness field stays unavailable until the independently
+commissioned listener, actual role/projection and real edge acceptance are
+verified. Do not infer readiness from a healthy ordinary API or a configured
+certificate file.
 
 ### Dev-only infrastructure overlay
 
@@ -144,7 +181,7 @@ ordinary ingress regression. Never enable this profile on the main release.
 After (and only after) the approved dedicated DNS, TCP passthrough, actual
 server certificate, client trust roots and restricted database roles are
 installed, run the following from an independent TLS client. Use a disposable
-dev Enterprise fixture with a projected active credential, a second valid leaf
+dev eligible paid-plan fixture with a projected active credential, a second valid leaf
 from the **same trusted CA** which is not bound to that token, and a leaf signed
 by an unrelated, deliberately untrusted test CA. Do not use customer certificates
 or tokens. Keep all private key and token files mode 0600 and never place them in
