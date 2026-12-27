@@ -200,7 +200,7 @@ def _prepare_versioned_workspace_configuration_locked(
             pin = cursor.fetchone()
             if pin:
                 mtls_manifest = pin[0]
-                if plan == "custom":
+                if plan in {"flex", "team", "custom"}:
                     cursor.execute(
                         "SELECT hookstride_data.versioned_mtls_workspace_until(%s,%s,%s)",
                         (workspace_id, expected_target_id, mtls_manifest),
