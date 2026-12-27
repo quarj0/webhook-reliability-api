@@ -384,7 +384,7 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await page.getByText(eventId,{exact:true}).click();
  await expect(page.getByText('idem-fixture',{exact:true})).toBeVisible();
  await expect(page.getByText(/Receiver 230.5ms/)).toBeVisible();
- await expect(page.getByText('{"id":9007199254740993,"token":"[REDACTED]"}',{exact:true})).toBeVisible();
+ await expect(page.getByTestId("inspector-payload")).toHaveText('{ "id": 9007199254740993, "token": "[REDACTED]" }');
  await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'Clear',exact:true}).click();
  for(const [id,caption,label,backendStatus,other] of [[heldId,'Accepted and waiting for credits. No delivery has been attempted.','Held for credits','held_for_credits',expiredId],[expiredId,'Expired without delivery or charge. The payload was removed; the receipt is kept.','Expired awaiting credits','expired_for_credits',heldId]]){

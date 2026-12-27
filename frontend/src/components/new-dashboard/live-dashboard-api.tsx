@@ -611,6 +611,7 @@ export function liveEventRecord(event, detail) {
     payload: creditHold ? null : (detail?.payload_json ?? "—"),
     payloadPreview: !creditHold && typeof event.payload_preview === "string" ? event.payload_preview : null,
     payloadIsRaw: !creditHold && typeof detail?.payload_json === "string",
+    payloadAvailable: !creditHold && detail?.payload_json != null,
     headers: last?.request_headers ?? {},
     responseHeaders: last?.response_headers ?? {},
     signingProtocol: last?.request_signing_protocol ?? null,
