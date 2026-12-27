@@ -178,8 +178,8 @@ BEGIN
        OR grant_row.authority_until IS NULL OR grant_row.authority_until<=checked_at
        OR NOT EXISTS(SELECT FROM hookstride_data.projects p WHERE p.id=NEW.project_id
                      AND p.config_expires_at>checked_at)
-       OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants old
-                  WHERE old.workspace_id=NEW.workspace_id AND old.sealed_at IS NULL)
+       OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants legacy_grant
+                  WHERE legacy_grant.workspace_id=NEW.workspace_id AND legacy_grant.sealed_at IS NULL)
        OR hookstride_data.custom_conflicting_event_plan_lot(NEW.workspace_id) THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom grant authority unavailable';
     END IF;
