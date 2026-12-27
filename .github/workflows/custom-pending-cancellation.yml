@@ -1,7 +1,7 @@
 name: Dormant Custom pending full-refund cancellation PostgreSQL
 on:
   push:
-    branches: ['review/dev-custom-pending-cancellation-20261227']
+    branches: ['review/dev-custom-pending-cancellation-20261227', 'review/dev-versioned-billing-complete-compose-20261227']
   pull_request:
     branches: ['review/dev-common-versioned-custom-runtime-20261227']
     paths:

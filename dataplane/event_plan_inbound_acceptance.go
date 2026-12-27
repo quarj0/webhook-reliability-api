@@ -41,10 +41,10 @@ func newEventPlanManagedInbound(db *pgxpool.Pool, encodedKey string) (*managedIn
 }
 
 func (s eventPlanInboundStore) acceptInbound(ctx context.Context, source inboundSource, msg inboundMessage) (inboundResult, error) {
-	// This initial authority is explicit: fully body-bound Custom HMAC JSON,
+	// The commissioned shapes are fully body-bound managed JSON with
 	// basic rule routing only. Do not silently bill partial/form/multipart
 	// receipts or reference/advanced/transformed routes.
-	if source.Provider != "custom" || source.ReferenceRouting || len(source.Transforms) != 0 ||
+	if !versionedManagedProvider(source.Provider) || source.ReferenceRouting || len(source.Transforms) != 0 ||
 		len(msg.Transformed) != 0 || !uuidPattern.MatchString(source.ID) ||
 		!uuidPattern.MatchString(source.Project) || !uuidPattern.MatchString(source.activation) ||
 		len(source.snapshot) == 0 || len(msg.Destinations) > maxFanout {
@@ -99,6 +99,18 @@ func (s eventPlanInboundStore) acceptInbound(ctx context.Context, source inbound
 		return inboundResult{}, errors.New("invalid versioned inbound receipt")
 	}
 	return result, nil
+}
+
+// The catalog alone is not setup authority. Only existing commissioned
+// managed verifier shapes are admitted here; GitBucket still needs the
+// normal exact preview scope, and all batch/form/reference cases fail closed.
+func versionedManagedProvider(provider string) bool {
+	switch provider {
+	case "custom", "shopify", "checkout", "sumsub", "standard_webhooks", "gitbucket":
+		return true
+	default:
+		return false
+	}
 }
 
 var _ inboundAcceptor = eventPlanInboundStore{}

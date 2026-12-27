@@ -36,6 +36,7 @@ from apps.billing.models import (
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord, ProjectSubscription
+from apps.webhooks.models import Project
 from tests import test_custom_checkout_authority as checkout
 from tests import test_event_plan_checkout_authority as event_checkout
 from tests.test_billing_payment_intents import initialize
@@ -442,6 +443,53 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         self.assertEqual(period.ends_at-period.starts_at, timedelta(days=30))
         self.assertEqual(activated.activation_digest, period.activation_digest)
         self.assertEqual(activated.activation_confirmed_at, period.starts_at)
+        from apps.billing.plan_policy import (
+            FEATURE_PLANS,
+            auto_replay_plan_limits,
+            plan_resource_limits,
+            polling_consumer_group_limit,
+        )
+        from apps.billing.versioned_balance_api import balance_snapshot
+        from apps.billing.workspace_entitlements import (
+            can_invite,
+            effective_resource_plan,
+            workspace_plan_features,
+            workspace_project_allowance,
+        )
+
+        self.assertEqual(effective_resource_plan(workspace),"custom")
+        self.assertTrue(can_invite(workspace))
+        self.assertEqual(workspace_project_allowance(workspace).limit,period.project_limit)
+        self.assertEqual(
+            workspace_project_allowance(
+                workspace,environment=Project.Environment.TESTING,
+            ).limit,period.project_limit,
+        )
+        included=workspace_plan_features(workspace)["included"]
+        self.assertEqual(
+            included,{feature:"team" in plans for feature,plans in FEATURE_PLANS.items()},
+        )
+        for resource,suffix in (
+            ("active_api_keys","ACTIVE_API_KEY_LIMIT"),
+            ("active_destinations","ACTIVE_DESTINATION_LIMIT"),
+            ("active_sources","ACTIVE_SOURCE_LIMIT"),
+            ("active_routes","ACTIVE_ROUTE_LIMIT"),
+            ("reference_bindings","REFERENCE_BINDING_LIMIT"),
+            ("registration_keys","REGISTRATION_KEY_LIMIT"),
+        ):
+            limits=plan_resource_limits(resource,suffix)
+            self.assertEqual(limits["custom"],limits["team"])
+            if resource=="active_sources":
+                self.assertIsNone(limits["custom"])
+        self.assertEqual(auto_replay_plan_limits("custom"),auto_replay_plan_limits("team"))
+        self.assertEqual(polling_consumer_group_limit("custom"),10)
+        balance=balance_snapshot(workspace)
+        self.assertEqual(balance["plan"],"custom")
+        self.assertEqual(balance["project_limit"],period.project_limit)
+        self.assertEqual(balance["balances"][0]["allocated"],period.credit_units)
+        self.assertEqual(balance["balances"][0]["remaining"],period.credit_units)
+        self.assertFalse(balance["runtime_available"])
+
         # Install the real sibling authority, not the earlier synthetic table,
         # and prove an active Custom grant blocks a new versioned lot.
         with connection.cursor() as cursor:

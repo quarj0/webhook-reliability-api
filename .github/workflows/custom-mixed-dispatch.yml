@@ -1,7 +1,7 @@
 name: Dormant Custom mixed-workspace dispatch cap PostgreSQL and Go
 on:
   push:
-    branches: ['review/dev-custom-mixed-dispatch-20261227']
+    branches: ['review/dev-custom-mixed-dispatch-20261227', 'review/dev-versioned-billing-complete-compose-20261227']
   pull_request:
     branches: ['review/dev-custom-pending-cancellation-20261227']
     paths:
