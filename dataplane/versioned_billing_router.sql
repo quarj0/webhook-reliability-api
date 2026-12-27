@@ -3,10 +3,18 @@
 DO $router$
 BEGIN
  IF EXISTS(SELECT FROM hookstride_data.event_plan_meter_current_projects)
+ OR EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots)
+ OR EXISTS(SELECT FROM public.billing_eventplanpurchase WHERE activated_at IS NOT NULL)
+ OR EXISTS(SELECT FROM public.billing_eventplanfreeperiod)
+ OR EXISTS(SELECT FROM public.billing_customworkspaceperiod WHERE starts_at IS NOT NULL)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned routing requires pristine authority or reviewed historical migration'; END IF;
  IF to_regclass('hookstride_data.custom_period_current_projects') IS NOT NULL THEN
    IF EXISTS(SELECT FROM hookstride_data.custom_period_current_projects)
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned routing requires pristine Custom authority'; END IF;
+ END IF;
+ IF to_regclass('hookstride_data.custom_period_grants') IS NOT NULL THEN
+   IF EXISTS(SELECT FROM hookstride_data.custom_period_grants)
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned routing requires pristine Custom history'; END IF;
  END IF;
 END;
 $router$;
@@ -113,19 +121,24 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_history(uuid) FROM PUBL
 -- events are unaffected: the constraint applies only to new event insertion.
 CREATE FUNCTION hookstride_data.guard_versioned_billing_event_commit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $router$
-DECLARE owner_id uuid; target uuid; event_row hookstride_data.events%ROWTYPE; exact boolean:=false;
+DECLARE owner_id uuid; source_owner uuid; binding_owner uuid; target uuid; event_row hookstride_data.events%ROWTYPE; exact boolean:=false;
 BEGIN
- SELECT p.versioned_billing_target_id,coalesce(b.workspace_id,source.account_id) INTO target,owner_id
+ SELECT p.versioned_billing_target_id,source.account_id,b.workspace_id INTO target,source_owner,binding_owner
  FROM hookstride_data.projects p
  LEFT JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
  LEFT JOIN public.webhooks_project source ON source.id=p.id
  WHERE p.id=NEW.project_id;
+ -- A mismatched target mapping must never mask the true source workspace.
+ IF source_owner IS NOT NULL AND binding_owner IS NOT NULL
+     AND source_owner IS DISTINCT FROM binding_owner
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing workspace scope differs'; END IF;
+ owner_id:=coalesce(source_owner,binding_owner);
  IF target IS NULL THEN
    IF owner_id IS NOT NULL AND hookstride_data.versioned_billing_history(owner_id)
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing lineage unavailable'; END IF;
    RETURN NULL;
  END IF;
- IF owner_id IS NULL OR target IS DISTINCT FROM
+ IF owner_id IS NULL OR source_owner IS DISTINCT FROM binding_owner OR target IS DISTINCT FROM
    (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing scope unavailable'; END IF;
  SELECT * INTO event_row FROM hookstride_data.events e WHERE e.id=NEW.id AND e.project_id=NEW.project_id;
@@ -165,19 +178,24 @@ CREATE CONSTRAINT TRIGGER guard_versioned_billing_event_commit AFTER INSERT
 -- receipt debit or durable held receipt, independent of event insertion.
 CREATE FUNCTION hookstride_data.guard_versioned_billing_inbound_commit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $router$
-DECLARE owner_id uuid; target uuid; receipt hookstride_data.inbound_receipts%ROWTYPE; exact boolean:=false;
+DECLARE owner_id uuid; source_owner uuid; binding_owner uuid; target uuid; receipt hookstride_data.inbound_receipts%ROWTYPE; exact boolean:=false;
 BEGIN
- SELECT p.versioned_billing_target_id,coalesce(b.workspace_id,source.account_id) INTO target,owner_id
+ SELECT p.versioned_billing_target_id,source.account_id,b.workspace_id INTO target,source_owner,binding_owner
  FROM hookstride_data.projects p
  LEFT JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
  LEFT JOIN public.webhooks_project source ON source.id=p.id
  WHERE p.id=NEW.project_id;
+ -- A mismatched target mapping must never mask the true source workspace.
+ IF source_owner IS NOT NULL AND binding_owner IS NOT NULL
+     AND source_owner IS DISTINCT FROM binding_owner
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing workspace scope differs'; END IF;
+ owner_id:=coalesce(source_owner,binding_owner);
  IF target IS NULL THEN
    IF owner_id IS NOT NULL AND hookstride_data.versioned_billing_history(owner_id)
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing lineage unavailable'; END IF;
    RETURN NULL;
  END IF;
- IF owner_id IS NULL OR target IS DISTINCT FROM
+ IF owner_id IS NULL OR source_owner IS DISTINCT FROM binding_owner OR target IS DISTINCT FROM
    (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound billing scope unavailable'; END IF;
  SELECT * INTO receipt FROM hookstride_data.inbound_receipts r
