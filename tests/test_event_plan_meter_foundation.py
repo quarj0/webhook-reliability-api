@@ -295,6 +295,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                        WHERE workspace_id=%s AND sealed_at IS NULL""",(self.project.account_id,),
                 )
             cfg=connection.settings_dict
+            self.assertEqual(cfg["NAME"],"test_hookstride_ci")
             dsn=make_conninfo(
                 host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
                 user="event_plan_outbound_fixture",password="synthetic-event-plan-outbound",
@@ -317,6 +318,26 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 self.assertIn("--- PASS: TestVersionedOutboundRestrictedHTTPS",result.stdout)
 
             if mode=="new":
+                for target,manifest,fresh in (
+                    (uuid4(),"b"*64,True),(self.target,"c"*64,True),
+                    (self.target,"b"*64,False),
+                ):
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """UPDATE hookstride_data.event_plan_outbound_runtime
+                               SET target_id=%s,runtime_manifest_digest=%s,
+                                   authority_until=clock_timestamp()+CASE WHEN %s
+                                       THEN interval '100 seconds' ELSE interval '-1 second' END""",
+                            (target,manifest,fresh),
+                        )
+                    invoke("drift")
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_outbound_runtime
+                           SET target_id=%s,runtime_manifest_digest=%s,
+                               authority_until=clock_timestamp()+interval '100 seconds'""",
+                        (self.target,"b"*64),
+                    )
                 drifts=(
                     (
                         "GRANT SELECT ON hookstride_data.event_plan_meter_lots "
@@ -335,6 +356,32 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     (
                         "GRANT CREATE ON SCHEMA hookstride_data TO event_plan_outbound_fixture",
                         "REVOKE CREATE ON SCHEMA hookstride_data FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT USAGE ON SCHEMA hookstride_data TO event_plan_outbound_fixture "
+                        "WITH GRANT OPTION",
+                        "REVOKE GRANT OPTION FOR USAGE ON SCHEMA hookstride_data "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_outbound"
+                        "(bytea,text,text,text,jsonb) TO event_plan_outbound_fixture "
+                        "WITH GRANT OPTION",
+                        "REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION "
+                        "hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb) "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT CONNECT ON DATABASE test_hookstride_ci "
+                        "TO event_plan_outbound_fixture WITH GRANT OPTION",
+                        "REVOKE GRANT OPTION FOR CONNECT ON DATABASE test_hookstride_ci "
+                        "FROM event_plan_outbound_fixture",
+                    ),
+                    (
+                        "GRANT TEMP ON DATABASE test_hookstride_ci "
+                        "TO event_plan_outbound_fixture WITH GRANT OPTION",
+                        "REVOKE GRANT OPTION FOR TEMP ON DATABASE test_hookstride_ci "
+                        "FROM event_plan_outbound_fixture",
                     ),
                 )
                 for grant,revoke in drifts:

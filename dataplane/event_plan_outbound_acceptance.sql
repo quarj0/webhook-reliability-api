@@ -108,18 +108,24 @@ BEGIN
        OR pg_has_role(caller,'pg_read_all_data'::regrole::oid,'MEMBER')
        OR pg_has_role(caller,'pg_write_all_data'::regrole::oid,'MEMBER')
        OR EXISTS(SELECT FROM pg_auth_members WHERE member=caller OR roleid=caller)
-       OR has_schema_privilege(caller,'hookstride_data','CREATE')
-       OR has_schema_privilege(caller,'public','CREATE')
+       OR has_database_privilege(caller,current_database(),'CREATE,CONNECT WITH GRANT OPTION,TEMP WITH GRANT OPTION')
+       OR has_schema_privilege(caller,'hookstride_data','CREATE,USAGE WITH GRANT OPTION')
+       OR has_schema_privilege(caller,'public','CREATE,USAGE WITH GRANT OPTION')
+       OR has_function_privilege(caller,
+           'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)'::regprocedure::oid,
+           'EXECUTE WITH GRANT OPTION')
        OR EXISTS(
            SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-           WHERE n.nspname IN('hookstride_data','public') AND c.relkind IN('r','p','v','m','f')
-             AND (has_table_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-                  OR has_any_column_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+           WHERE CASE WHEN n.nspname IN('hookstride_data','public')
+                            AND c.relkind IN('r','p','v','m','f')
+             THEN has_table_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                  OR has_any_column_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+             ELSE false END
        )
        OR EXISTS(
            SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-           WHERE n.nspname IN('hookstride_data','public') AND c.relkind='S'
-             AND has_sequence_privilege(caller,c.oid,'SELECT,USAGE,UPDATE')
+           WHERE CASE WHEN n.nspname IN('hookstride_data','public') AND c.relkind='S'
+               THEN has_sequence_privilege(caller,c.oid,'SELECT,USAGE,UPDATE') ELSE false END
        )
        OR EXISTS(
            SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
