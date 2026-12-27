@@ -1085,6 +1085,9 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                            "'hookstride_data.custom_dispatch_authorize(uuid,uuid,uuid,uuid)','EXECUTE')",
                            (worker_login,legacy_login))
             self.assertEqual(cursor.fetchone(),(False,False))
+            cursor.execute("SELECT has_table_privilege(%s,'hookstride_data.event_plan_holds',"
+                           "'SELECT,INSERT,UPDATE,DELETE')",(worker_login,))
+            self.assertEqual(cursor.fetchone(),(False,))
 
         def run_actual_worker(
             stopped=False, selected_destination=destination, stopped_event=delivery_id,

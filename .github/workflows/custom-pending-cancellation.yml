@@ -77,7 +77,7 @@ jobs:
           export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/versioned-outbound-test"
           export HOOKSTRIDE_VERSIONED_INBOUND_TEST_BINARY="$RUNNER_TEMP/versioned-outbound-test"
           export HOOKSTRIDE_CUSTOM_WORKER_TEST_BINARY="$RUNNER_TEMP/versioned-outbound-test"
-          uv run pytest -q -rs tests/test_custom_period_meter.py::CustomDebitRuntimeTests::test_actual_custom_meter_scope_atomicity_and_funded_retention tests/test_custom_pending_cancellation.py --junitxml="$RUNNER_TEMP/custom-source.xml"
+          uv run pytest -q -rs tests/test_custom_pending_cancellation.py tests/test_custom_period_meter.py::CustomDebitRuntimeTests::test_actual_custom_meter_scope_atomicity_and_funded_retention --junitxml="$RUNNER_TEMP/custom-source.xml"
           python3 - "$RUNNER_TEMP/custom-source.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
