@@ -172,6 +172,10 @@ BEGIN
        OR EXISTS(SELECT FROM pg_namespace n WHERE n.nspname NOT IN('pg_catalog','information_schema')
            AND n.nspname NOT LIKE 'pg\_%' ESCAPE '\'
            AND has_schema_privilege(caller,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
+       OR coalesce(has_function_privilege(caller,to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid,
+           'EXECUTE WITH GRANT OPTION'),false)
+       OR coalesce(has_function_privilege(caller,to_regprocedure('hookstride_data.versioned_billing_role_heartbeat(text,uuid,text)')::oid,
+           'EXECUTE WITH GRANT OPTION'),false)
        OR EXISTS(SELECT FROM unnest(ARRAY[
            'hookstride_data.event_plan_inbound_snapshot(uuid,uuid)'::regprocedure::oid,
            'hookstride_data.event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[])'::regprocedure::oid
@@ -193,6 +197,8 @@ BEGIN
        OR EXISTS(
            SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
            WHERE n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\_%' ESCAPE '\'
+             AND p.oid IS DISTINCT FROM to_regprocedure('hookstride_data.versioned_billing_role_heartbeat(text,uuid,text)')::oid
+             AND p.oid IS DISTINCT FROM to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid
              AND p.oid NOT IN(
                  'hookstride_data.event_plan_inbound_snapshot(uuid,uuid)'::regprocedure::oid,
                  'hookstride_data.event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[])'::regprocedure::oid
@@ -205,6 +211,9 @@ BEGIN
     IF role_pin.target_id IS DISTINCT FROM
         (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound target unavailable';
+    END IF;
+    IF to_regprocedure('hookstride_data.versioned_billing_connection_identity()') IS NOT NULL THEN
+        EXECUTE 'SELECT * FROM hookstride_data.versioned_billing_connection_identity()';
     END IF;
     RETURN role_pin;
 END;
