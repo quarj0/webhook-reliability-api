@@ -204,6 +204,7 @@ func main() {
 			log.Fatal("versioned billing role commissioning unavailable")
 		}
 		defer billingRuntime.Close()
+		intake = newGroupedIntake(postgresStore{billingRuntime.legacy})
 		router := postgresBillingRouteClassifier{db: billingRuntime.router}
 		if err := configureMixedBillingManagedSource(managedSources,billingRuntime.inbound,router); err != nil {
 			log.Fatal("versioned managed source authority unavailable")

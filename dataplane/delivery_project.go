@@ -87,7 +87,10 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	}
 	if goReplay {
 		if err := refreshReplayWorkerReceipt(startup, pool); err != nil {
-			log.Fatal(err)
+			if !versionedReplayInstalled(startup, pool) {
+				log.Fatal(err)
+			}
+			log.Print("Versioned auto-replay receipt unavailable; funded delivery continues")
 		}
 	}
 
@@ -268,3 +271,4 @@ func (s postgresStore) projectWorkerReady(ctx context.Context, projects []string
 		  ))`, projects, allowIdle).Scan(&ready)
 	return err == nil && ready
 }
+

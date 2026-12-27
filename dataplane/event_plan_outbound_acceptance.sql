@@ -132,6 +132,8 @@ BEGIN
        OR EXISTS(SELECT FROM pg_namespace n WHERE n.nspname NOT IN('pg_catalog','information_schema')
            AND n.nspname !~ '^pg_(toast|temp)(_|$)'
            AND has_schema_privilege(caller,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
+       OR coalesce(has_function_privilege(caller,to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid,
+           'EXECUTE WITH GRANT OPTION'),false)
        OR coalesce(has_function_privilege(caller,to_regprocedure('hookstride_data.versioned_billing_role_heartbeat(text,uuid,text)')::oid,
            'EXECUTE WITH GRANT OPTION'),false)
        OR has_function_privilege(caller,
@@ -155,10 +157,14 @@ BEGIN
            WHERE n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp)(_|$)'
              AND p.oid<>'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid,boolean)'::regprocedure::oid
              AND p.oid IS DISTINCT FROM to_regprocedure('hookstride_data.versioned_billing_role_heartbeat(text,uuid,text)')::oid
+             AND p.oid IS DISTINCT FROM to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid
              AND ((p.prosecdef AND has_function_privilege(caller,p.oid,'EXECUTE'))
                   OR EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=caller))
        )
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned runtime unavailable';
+    END IF;
+    IF to_regprocedure('hookstride_data.versioned_billing_connection_identity()') IS NOT NULL THEN
+        EXECUTE 'SELECT * FROM hookstride_data.versioned_billing_connection_identity()';
     END IF;
     SELECT id INTO target FROM hookstride_data.workspace_escrow_authority WHERE singleton;
     IF target IS DISTINCT FROM role_pin.target_id THEN

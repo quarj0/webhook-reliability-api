@@ -89,6 +89,10 @@ BEGIN
    ];
  ELSE RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='billing role unavailable';
  END CASE;
+ IF to_regprocedure('hookstride_data.versioned_billing_connection_identity()') IS NOT NULL THEN
+   allowed:=array_append(allowed,to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid);
+   EXECUTE 'SELECT * FROM hookstride_data.versioned_billing_connection_identity()';
+ END IF;
  IF NOT hookstride_data.versioned_billing_exact_role(pin.login_oid,allowed)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='billing role unavailable'; END IF;
  deadline:=least(pin.commissioning_until,clock_timestamp()+interval '90 seconds');

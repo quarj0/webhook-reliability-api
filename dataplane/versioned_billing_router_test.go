@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -92,6 +93,8 @@ func TestMixedBillingRouterRestrictedHTTPS(t *testing.T) {
 	outboundDSN := os.Getenv("HOOKSTRIDE_BILLING_ROUTER_OUTBOUND_DSN")
 	inboundDSN := os.Getenv("HOOKSTRIDE_BILLING_ROUTER_INBOUND_DSN")
 	baseDSN := os.Getenv("HOOKSTRIDE_BILLING_ROUTER_BASE_DSN")
+	ca:=os.Getenv("HOOKSTRIDE_BILLING_ROUTER_TEST_CA")
+	wrongCA:=os.Getenv("HOOKSTRIDE_BILLING_ROUTER_TEST_WRONG_CA")
 	destination := os.Getenv("HOOKSTRIDE_BILLING_ROUTER_TEST_DESTINATION")
 	target := os.Getenv("HOOKSTRIDE_BILLING_ROUTER_TEST_TARGET")
 	if routerDSN == "" {
@@ -140,6 +143,31 @@ func TestMixedBillingRouterRestrictedHTTPS(t *testing.T) {
 	if bad,err:=openCommissionedBillingRuntime(ctx,base,collision); err==nil {
 		bad.Close()
 		t.Fatal("same restricted role accepted for two runtime authorities")
+	}
+	if ca=="" || wrongCA=="" { t.Fatal("actual PostgreSQL TLS roots required") }
+	changeDSN:=func(name,value string) string {
+		t.Helper()
+		u,err:=url.Parse(outboundDSN)
+		if err!=nil { t.Fatal("invalid disposable connection URL") }
+		q:=u.Query()
+		q.Set(name,value)
+		u.RawQuery=q.Encode()
+		return u.String()
+	}
+	for label, value := range map[string]string{
+		"disable":changeDSN("sslmode","disable"),
+		"prefer":changeDSN("sslmode","prefer"),
+		"wrong CA":changeDSN("sslrootcert",wrongCA),
+		"multi-host":strings.Replace(outboundDSN,"@127.0.0.1:","@127.0.0.1,127.0.0.2:",1),
+		"ambient role":changeDSN("options","-c role=event_plan_inbound_fixture"),
+	} {
+		if value==outboundDSN { t.Fatalf("missing actual %s fixture substitution",label) }
+		wrong:=config
+		wrong.outboundDSN=value
+		if bad,err:=openCommissionedBillingRuntime(ctx,base,wrong); err==nil {
+			bad.Close()
+			t.Fatalf("weak %s role connection accepted",label)
+		}
 	}
 	runtime,err:=openCommissionedBillingRuntime(ctx,base,config)
 	if err!=nil || runtime.ready()!=nil {

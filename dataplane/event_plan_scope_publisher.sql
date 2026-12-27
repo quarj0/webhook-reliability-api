@@ -38,7 +38,9 @@ BEGIN
          AND n.nspname !~ '^pg_(toast|temp)(_|$)'
          AND has_schema_privilege(caller,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
     OR has_function_privilege(caller,own_function,'EXECUTE WITH GRANT OPTION')
-    OR coalesce(has_function_privilege(caller,to_regprocedure('hookstride_data.versioned_billing_role_heartbeat(text,uuid,text)')::oid,
+    OR coalesce(has_function_privilege(caller,to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid,
+           'EXECUTE WITH GRANT OPTION'),false)
+       OR coalesce(has_function_privilege(caller,to_regprocedure('hookstride_data.versioned_billing_role_heartbeat(text,uuid,text)')::oid,
        'EXECUTE WITH GRANT OPTION'),false)
     OR EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
        WHERE CASE WHEN n.nspname NOT IN('pg_catalog','information_schema')
@@ -53,9 +55,13 @@ BEGIN
        WHERE n.nspname NOT IN('pg_catalog','information_schema')
          AND n.nspname !~ '^pg_(toast|temp)(_|$)' AND p.oid<>own_function
          AND p.oid IS DISTINCT FROM to_regprocedure('hookstride_data.versioned_billing_role_heartbeat(text,uuid,text)')::oid
+             AND p.oid IS DISTINCT FROM to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid
          AND ((p.prosecdef AND has_function_privilege(caller,p.oid,'EXECUTE'))
               OR EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=caller)))
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned publisher unavailable'; END IF;
+ IF to_regprocedure('hookstride_data.versioned_billing_connection_identity()') IS NOT NULL THEN
+   EXECUTE 'SELECT * FROM hookstride_data.versioned_billing_connection_identity()';
+ END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||requested_workspace::text,0));
  PERFORM 1 FROM public.webhooks_account WHERE id=requested_workspace AND is_active FOR UPDATE NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned publisher workspace unavailable'; END IF;

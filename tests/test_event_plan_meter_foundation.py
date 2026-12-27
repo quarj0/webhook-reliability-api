@@ -3218,6 +3218,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     self.assertEqual(cursor.fetchone(),(False,True))
 
     def test_restricted_versioned_router_lineage_and_legacy_commit_fence(self):
+        from urllib.parse import quote, urlencode
+
         # Install only in the disposable same-DB fixture, before any authority.
         role="event_plan_router_fixture"
         password="synthetic-event-plan-router"
@@ -3235,6 +3237,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 "event_plan_outbound_acceptance.sql","event_plan_funded_retention.sql",
                 "event_plan_inbound_acceptance.sql","event_plan_inbound_holds.sql",
                 "versioned_billing_router.sql","versioned_billing_role_heartbeat.sql",
+                "versioned_billing_connection_identity.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute(
@@ -3252,6 +3255,27 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         self.addCleanup(self._drop_router_fixture_role)
         with connection.cursor() as cursor:
             cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO event_plan_router_fixture")
+            cursor.execute(
+                "CREATE ROLE billing_base_fixture LOGIN NOINHERIT "
+                "PASSWORD 'synthetic-billing-base'",
+            )
+            cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO billing_base_fixture")
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION hookstride_data."
+                    "versioned_billing_connection_identity() "
+                "TO billing_base_fixture,event_plan_router_fixture",
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_billing_connection_pin
+                   (singleton,base_login_oid,target_id,runtime_manifest_digest,database_oid,
+                    system_identifier_sha256,server_address,server_port,commissioning_until)
+                   SELECT true,'billing_base_fixture'::regrole::oid,%s,%s,d.oid,
+                      encode(sha256(convert_to(c.system_identifier::text,'UTF8')),'hex'),
+                      inet_server_addr(),inet_server_port(),clock_timestamp()+interval '1 hour'
+                   FROM pg_database d CROSS JOIN pg_control_system() c
+                   WHERE d.datname=current_database()""",(self.target,"b"*64),
+            )
+
             for signature in (
                 "versioned_billing_router_heartbeat(uuid,text)",
                 "versioned_billing_route_key(bytea)",
@@ -3271,10 +3295,17 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 (role,self.target,"b"*64),
             )
         cfg=connection.settings_dict
-        dsn=make_conninfo(
-            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
-            user=role,password=password,sslmode="disable",
-        )
+        ca=os.environ.get("HOOKSTRIDE_BILLING_ROUTER_TEST_CA")
+        wrong_ca=os.environ.get("HOOKSTRIDE_BILLING_ROUTER_TEST_WRONG_CA")
+        self.assertTrue(ca and Path(ca).is_file() and wrong_ca and Path(wrong_ca).is_file())
+        def billing_dsn(user,password):
+            query=urlencode({"sslmode":"verify-full","sslrootcert":ca})
+            return (
+                f"postgresql://{quote(user,safe='')}:{quote(password,safe='')}"
+                f"@{cfg['HOST']}:{cfg['PORT']}/{quote(cfg['NAME'],safe='')}?{query}"
+            )
+
+        dsn=billing_dsn(role,password)
         with connect(dsn,autocommit=True) as router:
             router.execute(
                 "SELECT hookstride_data.versioned_billing_router_heartbeat(%s,%s)",
@@ -3306,6 +3337,11 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     "(text,uuid,text) TO event_plan_outbound_fixture",
                 )
                 cursor.execute(
+                    "GRANT EXECUTE ON FUNCTION hookstride_data."
+                    "versioned_billing_connection_identity() "
+                    "TO event_plan_outbound_fixture",
+                )
+                cursor.execute(
                     """INSERT INTO hookstride_data.versioned_billing_role_commission
                        (kind,login_oid,target_id,runtime_manifest_digest,commissioning_until)
                        VALUES('outbound','event_plan_outbound_fixture'::regrole::oid,%s,%s,
@@ -3321,10 +3357,6 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 )
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "CREATE ROLE billing_base_fixture LOGIN NOINHERIT "
-                    "PASSWORD 'synthetic-billing-base'",
-                )
-                cursor.execute(
                     "CREATE ROLE event_plan_inbound_fixture LOGIN NOINHERIT "
                     "PASSWORD 'synthetic-event-plan-inbound'",
                 )
@@ -3335,6 +3367,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     "event_plan_inbound_snapshot(uuid,uuid)",
                     "event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[])",
                     "versioned_billing_role_heartbeat(text,uuid,text)",
+                    "versioned_billing_connection_identity()",
                 ):
                     cursor.execute(
                         f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} "
@@ -3354,21 +3387,9 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                               clock_timestamp()+interval '1 hour')""",
                     (self.target,"b"*64),
                 )
-            inbound_dsn=make_conninfo(
-                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
-                user="event_plan_inbound_fixture",password="synthetic-event-plan-inbound",
-                sslmode="disable",
-            )
-            base_dsn=make_conninfo(
-                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
-                user="billing_base_fixture",password="synthetic-billing-base",
-                sslmode="disable",
-            )
-            outbound_dsn=make_conninfo(
-                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
-                user="event_plan_outbound_fixture",password="synthetic-event-plan-outbound",
-                sslmode="disable",
-            )
+            inbound_dsn=billing_dsn("event_plan_inbound_fixture","synthetic-event-plan-inbound")
+            base_dsn=billing_dsn("billing_base_fixture","synthetic-billing-base")
+            outbound_dsn=billing_dsn("event_plan_outbound_fixture","synthetic-event-plan-outbound")
             actual=subprocess.run(
                 [runner,"-test.run","^TestMixedBillingRouterRestrictedHTTPS$","-test.v"],
                 timeout=35,check=False,capture_output=True,text=True,
@@ -3378,10 +3399,61 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                      "HOOKSTRIDE_BILLING_ROUTER_INBOUND_DSN":inbound_dsn,
                      "HOOKSTRIDE_BILLING_ROUTER_BASE_DSN":base_dsn,
                      "HOOKSTRIDE_BILLING_ROUTER_TEST_DESTINATION":str(destination.pk),
-                     "HOOKSTRIDE_BILLING_ROUTER_TEST_TARGET":str(self.target)},
+                     "HOOKSTRIDE_BILLING_ROUTER_TEST_TARGET":str(self.target),
+                     "HOOKSTRIDE_BILLING_ROUTER_TEST_CA":ca,
+                     "HOOKSTRIDE_BILLING_ROUTER_TEST_WRONG_CA":wrong_ca},
             )
             self.assertEqual(actual.returncode,0,actual.stdout[-4000:]+actual.stderr[-1000:])
             self.assertIn("--- PASS: TestMixedBillingRouterRestrictedHTTPS",actual.stdout)
+            for grant,revoke in (
+                (
+                    "GRANT SELECT ON hookstride_data.versioned_billing_connection_pin "
+                    "TO billing_base_fixture",
+                    "REVOKE SELECT ON hookstride_data.versioned_billing_connection_pin "
+                    "FROM billing_base_fixture",
+                ),
+                (
+                    "GRANT pg_read_all_data TO billing_base_fixture",
+                    "REVOKE pg_read_all_data FROM billing_base_fixture",
+                ),
+                (
+                    "GRANT EXECUTE ON FUNCTION hookstride_data."
+                    "versioned_billing_connection_identity() TO billing_base_fixture "
+                    "WITH GRANT OPTION",
+                    "REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION hookstride_data."
+                    "versioned_billing_connection_identity() FROM billing_base_fixture",
+                ),
+            ):
+                with connection.cursor() as cursor:
+                    cursor.execute(grant)
+                try:
+                    with self.assertRaises(Error) as forbidden_pin:
+                        router.execute(
+                            "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
+                        )
+                    self.assertEqual(forbidden_pin.exception.sqlstate,"HSB02")
+                finally:
+                    with connection.cursor() as cursor:
+                        cursor.execute(revoke)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE hookstride_data.versioned_billing_connection_pin "
+                    "SET system_identifier_sha256=%s",("f"*64,),
+                )
+            try:
+                with self.assertRaises(Error) as physical:
+                    router.execute(
+                        "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
+                    )
+                self.assertEqual(physical.exception.sqlstate,"HSB02")
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.versioned_billing_connection_pin
+                           SET system_identifier_sha256=(SELECT encode(
+                               sha256(convert_to(c.system_identifier::text,'UTF8')),'hex')
+                               FROM pg_control_system() c)""",
+                    )
             with self.assertRaises(Error):
                 router.execute("SELECT * FROM hookstride_data.events")
             with (
@@ -3476,6 +3548,49 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 if cursor.fetchone()[0]:
                     cursor.execute(f"DROP OWNED BY {role}")
                     cursor.execute(f"DROP ROLE {role}")
+
+    def test_identity_system_digest_non_super_owner_narrow_privilege(self):
+        # Actual disposable pg_control_system permission: a non-super schema
+        # owner receives only this exact built-in EXECUTE, never pg_monitor.
+        with transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute("CREATE ROLE billing_identity_owner_probe NOLOGIN NOINHERIT")
+            cursor.execute(
+                "CREATE SCHEMA billing_identity_owner_probe "
+                "AUTHORIZATION billing_identity_owner_probe",
+            )
+            cursor.execute("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_control_system() FROM PUBLIC")
+            cursor.execute(
+                """CREATE FUNCTION billing_identity_owner_probe.system_digest()
+                   RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
+                   AS $fixture$
+                   DECLARE digest text;
+                   BEGIN
+                      SELECT encode(sha256(convert_to(c.system_identifier::text,'UTF8')),'hex')
+                      INTO digest FROM pg_control_system() c;
+                      RETURN digest;
+                   END;
+                   $fixture$""",
+            )
+            cursor.execute(
+                "ALTER FUNCTION billing_identity_owner_probe.system_digest() "
+                "OWNER TO billing_identity_owner_probe",
+            )
+            cursor.execute(
+                "REVOKE ALL ON FUNCTION billing_identity_owner_probe.system_digest() FROM PUBLIC",
+            )
+            with self.assertRaises(DatabaseError),transaction.atomic():
+                cursor.execute("SELECT billing_identity_owner_probe.system_digest()")
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() "
+                "TO billing_identity_owner_probe",
+            )
+            cursor.execute("SELECT billing_identity_owner_probe.system_digest()")
+            self.assertRegex(cursor.fetchone()[0],r"^[a-f0-9]{64}$")
+            cursor.execute(
+                "SELECT pg_has_role('billing_identity_owner_probe','pg_monitor','MEMBER')",
+            )
+            self.assertEqual(cursor.fetchone(),(False,))
+            transaction.set_rollback(True)
 
     def test_router_pristine_install_refuses_sealed_history_without_current_roster(self):
         purchase=self.make_purchase()
