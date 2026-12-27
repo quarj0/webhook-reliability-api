@@ -94,7 +94,7 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		if idem != "" {
 			req.Header.Set("Idempotency-Key", idem)
 		}
-		if (mode == "hold" || mode == "hold-polling") && !strings.HasPrefix(idem, "no-hold-") {
+		if (mode == "hold" || mode == "hold-polling" || mode == "custom-pretransition-hold") && !strings.HasPrefix(idem, "no-hold-") {
 			req.Header.Set("X-Hookstride-Accept-Held-Events", "1")
 		}
 		response, err := client.Do(req)
@@ -142,10 +142,33 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		assertStatus(single, token, "custom-stopped-new", item(first, `null`), 503)
 		return
 	}
+	if mode == "custom-held-released" {
+		data := assertStatus(single, token, "custom-free-held", item(first, payload(65537)), 200)
+		var released event
+		if json.Unmarshal(data, &released) != nil || released.ID != os.Getenv("HOOKSTRIDE_CUSTOM_HELD_EVENT") ||
+			released.Status != "pending" {
+			t.Fatal("released Free hold retry lost original event")
+		}
+		return
+	}
 	if mode == "custom-polling" {
 		id := receiptID(assertStatus(single, token, "custom-polling", item(second, payload(65537)), 201))
 		if receiptID(assertStatus(single, token, "custom-polling", item(second, `{"n":1}`), 200)) != id {
 			t.Fatal("polling duplicate changed ID")
+		}
+		return
+	}
+	if mode == "custom-pretransition-hold" {
+		var held, repeated event
+		data := assertStatus(single, token, "custom-free-held", item(first, payload(65537)), 202)
+		if json.Unmarshal(data, &held) != nil || !uuidPattern.MatchString(held.ID) ||
+			held.Status != heldCreditStatus || held.CreditHoldExpiresAt == nil {
+			t.Fatal("actual Free held receipt invalid")
+		}
+		data = assertStatus(single, token, "custom-free-held", item(first, payload(65537)), 200)
+		if json.Unmarshal(data, &repeated) != nil || repeated.ID != held.ID ||
+			repeated.CreditHoldExpiresAt == nil || !repeated.CreditHoldExpiresAt.Equal(*held.CreditHoldExpiresAt) {
+			t.Fatal("actual Free held retry changed receipt")
 		}
 		return
 	}

@@ -35,6 +35,7 @@ CREATE TABLE hookstride_data.custom_funded_events (
         hookstride_data.custom_period_project_history(period_id,project_id)
 );
 CREATE INDEX custom_funded_events_period ON hookstride_data.custom_funded_events(period_id,event_id);
+CREATE INDEX custom_funded_events_hold ON hookstride_data.custom_funded_events(hold_id) WHERE hold_id IS NOT NULL;
 
 -- The immutable debit witness is independent of the payload row and survives
 -- payload retention. No raw payload, idempotency key or provider data kept.

@@ -139,8 +139,10 @@ BEGIN
                 sha256(convert_to(OLD.receipt_key,'UTF8')),OLD.receipt_fingerprint,
                 OLD.acceptance_kind,OLD.queue_kind,OLD.replayed_from;
         END IF;
-        IF proved=custom_proved THEN
-            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='acceptance witness lacks exclusive fresh debit';
+        IF NOT proved AND NOT custom_proved THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='acceptance witness has no fresh debit';
+        ELSIF proved AND custom_proved THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='acceptance witness has conflicting fresh debits';
         END IF;
         RETURN OLD;
     END IF;

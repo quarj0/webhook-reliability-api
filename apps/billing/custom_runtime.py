@@ -99,13 +99,52 @@ def custom_workspace_active_terms(workspace_id):
             cursor.execute(
                 """SELECT g.consumed,g.allocated-g.consumed
                     FROM hookstride_data.custom_period_grants g
+                    JOIN hookstride_data.workspace_escrow_authority target
+                        ON target.singleton AND target.id=g.target_id
+                    JOIN public.billing_customworkspaceperiod p
+                        ON p.id=g.period_id AND p.workspace_id=g.workspace_id
+                    JOIN public.billing_customgoperiodallocation a
+                        ON a.period_id=p.id AND a.workspace_id=p.workspace_id
+                    JOIN public.billing_customcheckoutquote q
+                        ON q.id=p.quote_id AND q.workspace_id=p.workspace_id
+                    JOIN public.billing_customcheckoutpolicy policy ON policy.id=q.policy_id
+                    JOIN public.billing_workspaceenterprisecontract c ON c.id=p.contract_id
+                    JOIN public.controlplane_billingrecord r ON r.id=p.record_id
+                    JOIN public.controlplane_projectsubscription sub ON sub.id=r.subscription_id
+                    JOIN public.webhooks_project pay ON pay.id=sub.project_id
+                    JOIN public.webhooks_account w ON w.id=p.workspace_id
                     WHERE g.period_id=%s AND g.workspace_id=%s AND g.target_id=%s
                     AND g.allocated=%s AND g.consumed BETWEEN 0 AND g.allocated
                     AND g.sealed_at IS NULL AND g.published_at=g.starts_at
                     AND g.starts_at<=clock_timestamp() AND g.ends_at>clock_timestamp()
+                    AND p.starts_at=g.starts_at AND p.ends_at=g.ends_at
+                    AND p.revoked_at IS NULL AND p.activation_review_at IS NULL AND w.is_active
+                    AND p.activation_digest=g.activation_digest
+                    AND a.activation_confirmed_at=p.starts_at
+                    AND a.activation_digest=p.activation_digest
+                    AND a.target_id=g.target_id AND a.terms_digest=q.terms_digest
+                    AND q.terms_digest=g.terms_sha256
+                    AND a.runtime_manifest_digest=g.runtime_manifest_digest
+                    AND policy.runtime_manifest_digest=g.runtime_manifest_digest
+                    AND a.reconciled_at IS NULL AND a.seal_requested_at IS NULL
+                    AND p.contract_id=g.contract_id AND p.record_id=g.billing_record_id
+                    AND p.credit_units=g.allocated AND p.project_limit=g.project_limit
+                    AND p.retention_days=g.retention_days
+                    AND p.delivery_capacity_per_second=g.delivery_capacity_per_second
+                    AND p.payload_policy=g.payload_policy
+                    AND c.workspace_id=p.workspace_id AND c.status='approved'
+                    AND c.valid_from=p.starts_at AND c.valid_until=p.ends_at
+                    AND c.approved_at=p.starts_at AND c.reference='self-service-custom:'||q.id::text
+                    AND r.status='succeeded' AND r.provider_status='success'
+                    AND r.plan_code='custom'
+                    AND r.provider='direct' AND r.amount_minor=q.amount_minor
+                    AND r.currency=q.currency
+                    AND pay.account_id=p.workspace_id AND pay.id=q.project_id
+                    AND pay.environment='production'
                     AND NOT hookstride_data.custom_conflicting_event_plan_lot(g.workspace_id)
                     AND NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_grants old
-                        WHERE old.workspace_id=g.workspace_id AND old.sealed_at IS NULL)""",
+                        WHERE old.workspace_id=g.workspace_id AND old.sealed_at IS NULL)
+                    FOR SHARE OF g,target,p,a,q,policy,c,r,sub,pay,w NOWAIT""",
                 (period.pk, workspace_id, allocation.target_id, period.credit_units),
             )
             balance = cursor.fetchone()
@@ -503,4 +542,5 @@ def activate_paid_custom_period(*, workspace_id, period_id):
             cursor.execute("SELECT hookstride_data.wake_event_plan_holds(%s,%s)",
                            (workspace_id,row.target_id))
         return row
+
 

@@ -64,14 +64,17 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 cursor.execute("DROP ROLE event_plan_outbound_fixture")
             for role in ("event_plan_inbound_fixture","event_plan_polling_fixture",
                          "custom_scope_publisher_fixture","custom_dispatch_fixture_worker",
-                         "custom_dispatch_fixture_legacy","custom_dispatch_fixture_publisher"):
+                         "custom_dispatch_fixture_legacy","custom_dispatch_fixture_publisher",
+                         "event_plan_hold_worker_fixture"):
                 cursor.execute("SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=%s)",(role,))
                 if cursor.fetchone()[0]:
                     cursor.execute(f"DROP OWNED BY {role}")
                     cursor.execute(f"DROP ROLE {role}")
         super().tearDown()
 
-    def _run_restricted_inbound(self, target, period_id, manifest, polling_destination=None):
+    def _run_restricted_inbound(
+        self,target,period_id,manifest,polling_destination=None,prior_plan_receipts=0,
+    ):
         runner=os.environ.get("HOOKSTRIDE_VERSIONED_INBOUND_TEST_BINARY")
         self.assertTrue(runner and Path(runner).is_file())
         encryption_key=b"b"*32
@@ -236,7 +239,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 )
                 self.assertEqual(cursor.fetchone()[0],0)
                 cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts")
-                self.assertEqual(cursor.fetchone()[0],0)
+                self.assertEqual(cursor.fetchone()[0],prior_plan_receipts)
         except BaseException:
             with connection.cursor() as cursor:
                 cursor.execute("DROP OWNED BY event_plan_inbound_fixture")
@@ -279,9 +282,9 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             ):
                 cursor.execute((Path("dataplane")/filename).read_text())
             cursor.execute(Path("dataplane/event_plan_holds.sql").read_text())
-            cursor.execute(Path("dataplane/event_plan_funded_retention.sql").read_text())
             cursor.execute(Path("dataplane/custom_period_meter.sql").read_text())
             cursor.execute(Path("dataplane/event_plan_outbound_acceptance.sql").read_text())
+            cursor.execute(Path("dataplane/event_plan_funded_retention.sql").read_text())
             cursor.execute(Path("dataplane/event_plan_inbound_acceptance.sql").read_text())
             cursor.execute(Path("dataplane/custom_inbound_meter.sql").read_text())
             cursor.execute(Path("dataplane/event_plan_inbound_holds.sql").read_text())
@@ -315,6 +318,110 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 runtime_manifest_digest=self.policy.runtime_manifest_digest,
             )
         self.assertIsNone(free_period.sealed_at)
+        # Seed an actual exhausted versioned Free calendar via its exact
+        # owner-only synthetic meter (not a forged counter write). 49,999
+        # leaves one credit; the two-unit real TLS hold cannot be funded.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT lot_id FROM hookstride_data.event_plan_meter_lots "
+                           "WHERE free_period_id=%s",(free_period.pk,))
+            free_lot=cursor.fetchone()[0]
+            for index in range(12500):
+                if index%500==0:
+                    cursor.execute("UPDATE hookstride_data.event_plan_meter_lots "
+                                   "SET authority_until=clock_timestamp()+interval '100 seconds' "
+                                   "WHERE lot_id=%s",(free_lot,))
+                measured=262144 if index<12499 else 131073
+                cursor.execute(
+                    "SELECT * FROM hookstride_data.event_plan_meter_debit(%s,%s,%s,%s,"
+                    "'outbound',%s,%s)",
+                    (workspace,target,project,uuid4(),measured,hashlib.sha256(str(index).encode()).hexdigest()),
+                )
+                self.assertEqual(cursor.fetchone(),
+                                 ("payload-64kib-v1",4 if index<12499 else 3,False))
+            cursor.execute("SELECT consumed FROM hookstride_data.event_plan_meter_lots "
+                           "WHERE lot_id=%s",
+                           (free_lot,))
+            self.assertEqual(cursor.fetchone()[0],49999)
+        Endpoint.objects.create(pk=destination,project=self.project,name="Free held fixture",
+                                url="https://example.invalid/free-held")
+        hold_runner=os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"]
+        hold_worker_login="event_plan_hold_worker_fixture"
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO hookstride_data.api_keys(digest,project_id,scopes) "
+                           "VALUES(%s,%s,ARRAY['events:write'])",
+                           (hashlib.sha256(b"whrk_synthetic_event_plan_write").digest(),project))
+            cursor.execute("CREATE ROLE event_plan_outbound_fixture LOGIN NOINHERIT "
+                           "PASSWORD 'synthetic-event-plan-outbound'")
+            cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO event_plan_outbound_fixture")
+            cursor.execute("GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_outbound"
+                           "(bytea,text,text,text,jsonb,uuid,boolean) "
+                           "TO event_plan_outbound_fixture")
+            cursor.execute("INSERT INTO hookstride_data.event_plan_outbound_runtime "
+                           "VALUES(true,'event_plan_outbound_fixture'::regrole::oid,%s,%s,"
+                           "clock_timestamp()+interval '100 seconds')",
+                           (target,self.policy.runtime_manifest_digest))
+            cursor.execute("CREATE ROLE event_plan_hold_worker_fixture LOGIN NOINHERIT "
+                           "PASSWORD 'synthetic-custom-hold-worker'")
+            cursor.execute("GRANT USAGE ON SCHEMA hookstride_data "
+                           "TO event_plan_hold_worker_fixture")
+            for grant in (
+                "GRANT EXECUTE ON FUNCTION hookstride_data.process_event_plan_hold"
+                "(uuid,uuid,boolean) TO event_plan_hold_worker_fixture",
+                "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_hold_heartbeat"
+                "(uuid,text) TO event_plan_hold_worker_fixture",
+                "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_due_holds"
+                "(uuid,text,integer,boolean) TO event_plan_hold_worker_fixture",
+                "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_defer_hold"
+                "(uuid,uuid) TO event_plan_hold_worker_fixture",
+            ):
+                cursor.execute(grant)
+            cursor.execute("INSERT INTO hookstride_data.event_plan_hold_runtime "
+                           "VALUES(true,%s,'event_plan_hold_worker_fixture'::regrole::oid,%s,"
+                           "clock_timestamp()-interval '1 second',"
+                           "clock_timestamp()+interval '10 minutes')",
+                           (target,self.policy.runtime_manifest_digest))
+        hold_writer_dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],user="event_plan_outbound_fixture",
+            password="synthetic-event-plan-outbound",sslmode="disable",
+        )
+        hold_worker_dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],user=hold_worker_login,
+            password="synthetic-custom-hold-worker",sslmode="disable",
+        )
+        with psycopg.connect(hold_worker_dsn,autocommit=True) as worker_conn:
+            worker_conn.execute("SELECT hookstride_data.event_plan_hold_heartbeat(%s,%s)",
+                                (target,self.policy.runtime_manifest_digest))
+        held_result=subprocess.run(
+            [hold_runner,"-test.run","^TestVersionedOutboundRestrictedHTTPS$","-test.v"],
+            timeout=50,check=False,capture_output=True,text=True,
+            env={
+                "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                "HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_DSN":hold_writer_dsn,
+                "HOOKSTRIDE_VERSIONED_OUTBOUND_FIRST":str(destination),
+                "HOOKSTRIDE_VERSIONED_OUTBOUND_SECOND":str(uuid4()),
+                "HOOKSTRIDE_VERSIONED_OUTBOUND_FOREIGN":str(uuid4()),
+                "HOOKSTRIDE_VERSIONED_OUTBOUND_MODE":"custom-pretransition-hold",
+            },
+        )
+        self.assertEqual(held_result.returncode,0,held_result.stdout[-4000:])
+        self.assertIn("--- PASS: TestVersionedOutboundRestrictedHTTPS",held_result.stdout)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT h.id,i.event_id,i.raw_bytes,h.state "
+                           "FROM hookstride_data.event_plan_holds h "
+                           "JOIN hookstride_data.event_plan_hold_items i "
+                           "ON i.hold_id=h.id WHERE h.receipt_key='custom-free-held'")
+            prior_hold,prior_held_event,held_bytes,held_state=cursor.fetchone()
+            self.assertEqual((held_bytes,held_state),(65537,"held"))
+            cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox WHERE event_id=%s",
+                           (prior_held_event,))
+            self.assertEqual(cursor.fetchone()[0],0)
+            cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
+                           "WHERE receipt_id=%s",(prior_held_event,))
+            self.assertEqual(cursor.fetchone()[0],0)
+            cursor.execute("DELETE FROM hookstride_data.event_plan_outbound_runtime "
+                           "WHERE singleton")
+            cursor.execute("DROP OWNED BY event_plan_outbound_fixture")
+            cursor.execute("DROP ROLE event_plan_outbound_fixture")
         rate.return_value = RateObservation(Decimal("10"), self.now)
         quoted = self.quote()
         self.assertEqual(quoted.status_code, 201)
@@ -353,13 +460,39 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         period.refresh_from_db()
         free_period.refresh_from_db()
         self.assertEqual(free_period.seal_reason,"custom_transfer")
-        self.assertEqual(free_period.consumed,0)
+        self.assertEqual(free_period.consumed,49999)
         self.assertLessEqual(free_period.sealed_at,period.starts_at)
         with connection.cursor() as cursor:
             cursor.execute("SELECT count(*) FROM public.billing_eventplanfreecustomtransition "
                            "WHERE free_period_id=%s AND custom_period_id=%s",
                            (free_period.pk,period.pk))
             self.assertEqual(cursor.fetchone()[0],1)
+        with psycopg.connect(hold_worker_dsn,autocommit=True) as worker_conn:
+            worker_conn.execute("SELECT hookstride_data.event_plan_hold_heartbeat(%s,%s)",
+                                (target,self.policy.runtime_manifest_digest))
+            with self.assertRaises(psycopg.Error):
+                worker_conn.execute("SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",
+                                    (uuid4(),prior_hold))
+            for _ in range(2):
+                self.assertEqual(worker_conn.execute(
+                    "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",
+                    (project,prior_hold),
+                ).fetchone(),("released",))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT f.charged_units,f.hold_id,e.status,"
+                           "EXISTS(SELECT FROM hookstride_data.delivery_outbox o "
+                           "WHERE o.event_id=e.id) "
+                           "FROM hookstride_data.custom_funded_events f "
+                           "JOIN hookstride_data.events e ON e.id=f.event_id WHERE e.id=%s",
+                           (prior_held_event,))
+            self.assertEqual(cursor.fetchone(),(2,prior_hold,"pending",True))
+            cursor.execute("SELECT consumed FROM hookstride_data.event_plan_meter_lots "
+                           "WHERE lot_id=%s",
+                           (free_lot,))
+            self.assertEqual(cursor.fetchone()[0],49999)
+            cursor.execute("DELETE FROM hookstride_data.event_plan_hold_runtime WHERE singleton")
+            cursor.execute("DROP OWNED BY event_plan_hold_worker_fixture")
+            cursor.execute("DROP ROLE event_plan_hold_worker_fixture")
 
         def create_accepted(cursor, event, key, fingerprint, *, no_key=False):
             cursor.execute(
@@ -428,7 +561,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 cursor,internal_event,str(internal_event),internal_fingerprint,20,no_key=True,
             ),1)
             consume_witness(cursor,internal_event)
-        self.assertEqual(consumed(),12)
+        self.assertEqual(consumed(),14)
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT count(*),sum(charged_units),min(retention_days),"
@@ -441,14 +574,14 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             with (self.assertRaises(DatabaseError), transaction.atomic(),
                   connection.cursor() as cursor):
                 debit(cursor,*params)
-        self.assertEqual(consumed(),12)
+        self.assertEqual(consumed(),14)
         bad_event,bad_key,bad_fingerprint=uuid4(),str(uuid4()),os.urandom(32)
         with self.assertRaises(RuntimeError), transaction.atomic(), connection.cursor() as cursor:
             create_accepted(cursor,bad_event,bad_key,bad_fingerprint)
             create_witness(cursor,bad_event,bad_key,bad_fingerprint,65537)
             self.assertEqual(debit(cursor,bad_event,bad_key,bad_fingerprint,65537),2)
             raise RuntimeError("synthetic acceptance transaction failed")
-        self.assertEqual(consumed(),12)
+        self.assertEqual(consumed(),14)
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT EXISTS(SELECT FROM hookstride_data.events WHERE id=%s)", (bad_event,),
@@ -473,11 +606,11 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                            "WHERE project_id=%s AND scope=%s AND idempotency_key=%s",
                            (project,str(destination),orphan_key))
             cursor.execute("DELETE FROM hookstride_data.events WHERE id=%s", (orphan,))
-        self.assertEqual(consumed(),12)
+        self.assertEqual(consumed(),14)
         with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("UPDATE hookstride_data.custom_period_grants SET consumed=consumed+1 "
                            "WHERE period_id=%s", (period.pk,))
-        self.assertEqual(consumed(),12)
+        self.assertEqual(consumed(),14)
 
         # Real row lock held by a second connection cannot authorize stale
         # source/project state. Retryable NOWAIT refusal rolls back all rows.
@@ -492,7 +625,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 create_witness(cursor,bad_event,bad_key,bad_fingerprint,1)
                 debit(cursor,bad_event,bad_key,bad_fingerprint,1)
             self.assertEqual(locked.exception.__cause__.sqlstate,"55P03")
-        self.assertEqual(consumed(),12)
+        self.assertEqual(consumed(),14)
 
         # Real advisory contention fails closed without waiting while holding
         # other acceptance locks. A separate fresh witness must then recheck
@@ -516,7 +649,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             waiting=pool.submit(wait_for_authority)
             self.assertTrue(started.wait(5))
             self.assertEqual(waiting.result(timeout=10),"HSB02")
-        self.assertEqual(consumed(),12)
+        self.assertEqual(consumed(),14)
         with (self.assertRaises(DatabaseError) as expired, transaction.atomic(),
               connection.cursor() as cursor):
             cursor.execute("UPDATE hookstride_data.projects SET config_expires_at="
@@ -526,7 +659,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             sleep(0.3)
             debit(cursor,bad_event,bad_key,bad_fingerprint,1)
         self.assertEqual(expired.exception.__cause__.sqlstate,"HSB02")
-        self.assertEqual(consumed(),12)
+        self.assertEqual(consumed(),14)
         # Exercise the same actual TLS event adapter and narrow DB runtime
         # login already proved for EventPlan. Route selection is financial
         # authority, not a workspace flag or a second backend path.
@@ -546,7 +679,8 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 api_digest=hashlib.sha256(f"whrk_synthetic_event_plan_{name}".encode()).digest()
                 cursor.execute(
                     """INSERT INTO hookstride_data.api_keys(digest,project_id,scopes,revoked_at)
-                       VALUES(%s,%s,%s::text[],CASE WHEN %s THEN clock_timestamp() END)""",
+                       VALUES(%s,%s,%s::text[],CASE WHEN %s THEN clock_timestamp() END)
+                       ON CONFLICT(digest) DO NOTHING""",
                     (api_digest,project,scope,revoked),
                 )
             cursor.execute("CREATE ROLE event_plan_outbound_fixture LOGIN NOINHERIT "
@@ -584,6 +718,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                     "HOOKSTRIDE_VERSIONED_OUTBOUND_SECOND":str(selected_second),
                     "HOOKSTRIDE_VERSIONED_REPLAY_SOURCE":str(replay_source or uuid4()),
                     "HOOKSTRIDE_VERSIONED_REPLAY_FOREIGN_EVENT":str(foreign_event),
+                    "HOOKSTRIDE_CUSTOM_HELD_EVENT":str(prior_held_event),
                     "HOOKSTRIDE_VERSIONED_OUTBOUND_FOREIGN":str(foreign),
                     "HOOKSTRIDE_VERSIONED_OUTBOUND_MODE":mode,
                 },
@@ -595,17 +730,19 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             cursor.execute("UPDATE hookstride_data.event_plan_outbound_runtime "
                            "SET runtime_manifest_digest=%s",("f"*64,))
         invoke("custom-drift")
-        self.assertEqual(consumed(),12)
+        self.assertEqual(consumed(),14)
         with connection.cursor() as cursor:
             cursor.execute("UPDATE hookstride_data.event_plan_outbound_runtime "
                            "SET runtime_manifest_digest=%s",(allocation.runtime_manifest_digest,))
+        invoke("custom-held-released")
+        self.assertEqual(consumed(),14)
         invoke("custom")
         # two units for original, two fan-out, one no-key, four maximum;
         # concurrent/canonical duplicate, foreign and malformed never debit.
-        self.assertEqual(consumed(),21)
+        self.assertEqual(consumed(),23)
         with connection.cursor() as cursor:
             cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts")
-            self.assertEqual(cursor.fetchone()[0],0)
+            self.assertEqual(cursor.fetchone()[0],12500)
             cursor.execute(
                 "SELECT count(*) FROM hookstride_data.versioned_outbound_acceptance_witness",
             )
@@ -626,7 +763,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 (foreign_event,foreign_project,foreign,json.dumps({"tenant":"foreign-fixture"})),
             )
         invoke("custom-replay")
-        self.assertEqual(consumed(),26)
+        self.assertEqual(consumed(),28)
         with connection.cursor() as cursor:
             cursor.execute("SELECT count(*),sum(charged_units) FROM "
                            "hookstride_data.custom_funded_events "
@@ -694,7 +831,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                  source_epoch,admission,lease),
             )
         invoke("custom-polling",selected_second=polling_destination)
-        self.assertEqual(consumed(),28)
+        self.assertEqual(consumed(),30)
         with psycopg.connect(poll_dsn,autocommit=True) as poller:
             receipt=poller.execute(
                 "SELECT * FROM hookstride_data.poll_runtime_lease_batch(%s,%s,%s,%s,10,262144)",
@@ -706,16 +843,16 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 "SELECT hookstride_data.poll_runtime_lease_ack(%s,%s,%s,%s,%s,%s)",
                 (poll_key,project,polling_destination,consumer,lease_id,position),
             )
-        self.assertEqual(consumed(),28)
+        self.assertEqual(consumed(),30)
         with connection.cursor() as cursor:
             cursor.execute("SELECT queue_kind,charged_units FROM "
                            "hookstride_data.custom_funded_events "
                            "WHERE event_id=%s",(polled_event,))
             self.assertEqual(cursor.fetchone(),("polling",2))
         inbound_invoke,inbound_source=self._run_restricted_inbound(
-            target,period.pk,allocation.runtime_manifest_digest,polling_destination,
+            target,period.pk,allocation.runtime_manifest_digest,polling_destination,12500,
         )
-        self.assertEqual(consumed(),31)
+        self.assertEqual(consumed(),33)
         with psycopg.connect(poll_dsn,autocommit=True) as poller:
             receipt=poller.execute(
                 "SELECT * FROM hookstride_data.poll_runtime_lease_batch(%s,%s,%s,%s,10,262144)",
@@ -727,7 +864,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 "SELECT hookstride_data.poll_runtime_lease_ack(%s,%s,%s,%s,%s,%s)",
                 (poll_key,project,polling_destination,consumer,lease_id,position),
             )
-        self.assertEqual(consumed(),31)
+        self.assertEqual(consumed(),33)
         with connection.cursor() as cursor:
             cursor.execute("SELECT m.queue_kind,r.charged_units "
                            "FROM hookstride_data.custom_inbound_funded_deliveries m "
@@ -737,11 +874,17 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             cursor.execute("DROP OWNED BY event_plan_polling_fixture")
             cursor.execute("DROP ROLE event_plan_polling_fixture")
 
+        with psycopg.connect(dsn) as competing:
+            competing.execute("SELECT id FROM public.billing_customworkspaceperiod "
+                              "WHERE id=%s FOR UPDATE",
+                              (period.pk,))
+            self.assertIsNone(custom_workspace_active_terms(workspace))
+            self.assertEqual(custom_workspace_resource_plan(workspace),("unavailable",None))
         self.assertEqual(custom_workspace_resource_plan(workspace),("custom",period.project_limit))
         terms=custom_workspace_active_terms(workspace)
         self.assertFalse(terms["runtime_available"])
         self.assertEqual((terms["consumed_units"],terms["remaining_units"]),
-                         (31,period.credit_units-31))
+                         (33,period.credit_units-33))
         # Current scope may change without rewriting the immutable activation
         # roster, original payment/project, or any historical funded debit.
         new_project=Project.objects.create(
@@ -821,7 +964,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                               "payload":1}]),json.dumps({str(new_destination):"1"})),
             ).fetchone()
             self.assertFalse(accepted[1])
-        self.assertEqual(consumed(),32)
+        self.assertEqual(consumed(),34)
         # Restore the original only in this disposable fixture so its
         # historical duplicate and source-stop regressions remain meaningful.
         Project.objects.filter(pk=project).update(is_active=True)
@@ -867,10 +1010,10 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             Project.objects.filter(pk=transient.pk).update(is_active=False)
         self.assertIsNotNone(refresh_scope())
         compact_usage={
-            "kind":"target-project-usage-v1","project_count":52,"consumed":82,
+            "kind":"target-project-usage-v1","project_count":52,"consumed":84,
             "period_id":str(period.pk),"target_id":str(target),
         }
-        self.assertEqual(consumed(),82)
+        self.assertEqual(consumed(),84)
         with connection.cursor() as cursor:
             cursor.execute("SELECT count(*) FROM hookstride_data.custom_period_project_history "
                            "WHERE period_id=%s",(period.pk,))
@@ -891,7 +1034,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 create_witness(cursor,delivery_id,delivery_key,delivery_fingerprint,1)
                 self.assertEqual(debit(cursor,delivery_id,delivery_key,delivery_fingerprint,1),1)
                 consume_witness(cursor,delivery_id)
-        expected_funded=187
+        expected_funded=189
         self.assertEqual(consumed(),expected_funded)
         worker_login="custom_dispatch_fixture_worker"
         legacy_login="custom_dispatch_fixture_legacy"
