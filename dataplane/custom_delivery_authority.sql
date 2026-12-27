@@ -6,8 +6,11 @@ CREATE TABLE hookstride_data.custom_dispatch_marks (
     event_id uuid NOT NULL,
     outbound_event_id uuid REFERENCES hookstride_data.custom_funded_events(event_id),
     inbound_event_id uuid REFERENCES hookstride_data.custom_inbound_funded_deliveries(event_id),
-    CHECK(num_nonnulls(outbound_event_id,inbound_event_id)=1
-        AND event_id=coalesce(outbound_event_id,inbound_event_id)),
+    -- A prior-plan mark limits the existing worker lease only; it is not
+    -- per-event historical funding evidence or new spend authority.
+    prior_delivery_event_id uuid,
+    CHECK(num_nonnulls(outbound_event_id,inbound_event_id,prior_delivery_event_id)=1
+        AND event_id=coalesce(outbound_event_id,inbound_event_id,prior_delivery_event_id)),
     workspace_id uuid NOT NULL,
     project_id uuid NOT NULL,
     destination_id uuid NOT NULL,
@@ -30,7 +33,7 @@ DECLARE
     source_state record;
     checked_at timestamptz;
 BEGIN
-    IF requested_workspace IS NULL OR funded_rate IS NULL OR funded_rate NOT IN(50,75,100,125,150,175,200) THEN
+    IF requested_workspace IS NULL OR funded_rate NOT IN(50,75,100,125,150,175,200) THEN
         RAISE insufficient_privilege USING MESSAGE='Custom funded rate scope unavailable';
     END IF;
     SELECT * INTO g FROM hookstride_data.custom_period_grants candidate
@@ -39,6 +42,12 @@ BEGIN
         AND candidate.starts_at<=clock_timestamp() AND candidate.ends_at>clock_timestamp()
       FOR SHARE NOWAIT;
     IF NOT FOUND THEN
+        IF EXISTS(SELECT FROM public.billing_customworkspaceperiod p
+          WHERE p.workspace_id=requested_workspace AND p.starts_at<=clock_timestamp()
+            AND p.ends_at>clock_timestamp() AND p.revoked_at IS NULL
+            AND p.activation_review_at IS NULL) THEN
+            RETURN 50::smallint;
+        END IF;
         RETURN funded_rate;
     END IF;
     PERFORM 1 FROM hookstride_data.workspace_escrow_authority a
@@ -112,6 +121,8 @@ DECLARE
     lease_expiry timestamptz;
     checked_at timestamptz;
     capacity smallint;
+    source_workspace uuid;
+    has_custom_funding boolean;
 BEGIN
     IF current_setting('transaction_isolation')<>'read committed'
        OR requested_project IS NULL OR requested_destination IS NULL
@@ -139,28 +150,56 @@ BEGIN
     IF NOT FOUND THEN
         RAISE insufficient_privilege USING MESSAGE='Custom dispatch lease unavailable';
     END IF;
-    SELECT * INTO funded FROM hookstride_data.custom_funded_delivery_terms WHERE event_id=requested_event;
-    IF NOT FOUND THEN
-        -- Already-funded legacy work retains its original delivery policy.
-        RETURN 'legacy';
+    IF EXISTS(SELECT FROM hookstride_data.custom_dispatch_marks m
+              WHERE m.lease_token=requested_lease) THEN
+        -- A previously reserved lease can never start again, even on downgrade.
+        RETURN 'already_reserved';
     END IF;
-    IF funded.project_id<>requested_project OR funded.destination_id<>requested_destination OR funded.queue_kind<>'http'
-       OR funded.delivery_capacity_per_second NOT IN(50,75,100,125,150,175,200) THEN
+    -- A currently eligible Custom workspace has one rate across all
+    -- authorized HTTP worker leases, including earlier purchased backlog.
+    -- Prior-plan leases do not acquire new event funding or change retention.
+    SELECT * INTO funded FROM hookstride_data.custom_funded_delivery_terms WHERE event_id=requested_event;
+    has_custom_funding:=FOUND;
+    IF has_custom_funding AND (
+       funded.project_id<>requested_project OR funded.destination_id<>requested_destination
+       OR funded.queue_kind<>'http'
+       OR funded.delivery_capacity_per_second NOT IN(50,75,100,125,150,175,200)) THEN
         RAISE insufficient_privilege USING MESSAGE='Custom funded dispatch scope differs';
     END IF;
-    PERFORM 1 FROM hookstride_data.workspace_intake_projects b
-      JOIN public.webhooks_project sp ON sp.id=b.project_id
-      JOIN public.webhooks_account w ON w.id=b.workspace_id AND w.is_active
-      WHERE b.project_id=funded.project_id AND b.workspace_id=funded.workspace_id
-        AND sp.account_id=b.workspace_id AND sp.is_active AND sp.environment='production'
-      FOR SHARE OF b,sp,w NOWAIT;
+    SELECT sp.account_id INTO source_workspace FROM public.webhooks_project sp
+      JOIN public.webhooks_account w ON w.id=sp.account_id AND w.is_active
+      WHERE sp.id=requested_project AND sp.is_active AND sp.environment='production'
+      FOR SHARE OF sp,w NOWAIT;
     IF NOT FOUND THEN
-        RAISE insufficient_privilege USING MESSAGE='Custom funded dispatch project unavailable';
+        IF has_custom_funding OR EXISTS(SELECT FROM hookstride_data.workspace_intake_projects b
+          JOIN hookstride_data.custom_period_grants g ON g.workspace_id=b.workspace_id
+          WHERE b.project_id=requested_project AND g.sealed_at IS NULL
+            AND g.published_at IS NOT NULL AND g.starts_at<=clock_timestamp()
+            AND g.ends_at>clock_timestamp()) THEN
+            RAISE insufficient_privilege USING MESSAGE='Custom funded dispatch project unavailable';
+        END IF;
+        RETURN 'legacy';
+    END IF;
+    IF has_custom_funding AND funded.workspace_id<>source_workspace THEN
+        RAISE insufficient_privilege USING MESSAGE='Custom funded workspace differs';
+    END IF;
+    -- Existing legacy pilots need no new binding unless a Custom grant exists.
+    PERFORM 1 FROM hookstride_data.workspace_intake_projects b
+      WHERE b.project_id=requested_project AND b.workspace_id=source_workspace
+      FOR SHARE NOWAIT;
+    IF NOT FOUND THEN
+        IF has_custom_funding OR EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+          WHERE g.workspace_id=source_workspace AND g.sealed_at IS NULL
+            AND g.published_at IS NOT NULL AND g.starts_at<=clock_timestamp()
+            AND g.ends_at>clock_timestamp()) THEN
+            RAISE insufficient_privilege USING MESSAGE='Custom dispatch workspace binding unavailable';
+        END IF;
+        RETURN 'legacy';
     END IF;
     -- Separate workspace dispatch lane. Credit exhaustion, source period
     -- sealing or a pending checkout cannot stop already-funded retries.
     IF NOT pg_try_advisory_xact_lock(hashtextextended(
-        'hookstride-custom-dispatch:'||funded.workspace_id::text,0)) THEN
+        'hookstride-custom-dispatch:'||source_workspace::text,0)) THEN
         RETURN 'rate_limited';
     END IF;
     checked_at:=clock_timestamp();
@@ -176,27 +215,31 @@ BEGIN
     -- keeps per-workspace dispatch rows proportional to live lease history.
     DELETE FROM hookstride_data.custom_dispatch_marks m USING (
         SELECT lease_token FROM hookstride_data.custom_dispatch_marks expired_mark
-        WHERE expired_mark.workspace_id=funded.workspace_id AND expired_mark.lease_expires_at<=checked_at
+        WHERE expired_mark.workspace_id=source_workspace AND expired_mark.lease_expires_at<=checked_at
           AND expired_mark.permitted_at<=checked_at-interval '1 second'
         ORDER BY expired_mark.lease_expires_at,expired_mark.lease_token LIMIT 250 FOR UPDATE SKIP LOCKED
     ) expired WHERE m.lease_token=expired.lease_token;
     capacity:=hookstride_data.custom_funded_current_rate(
-        funded.workspace_id,funded.delivery_capacity_per_second);
+        source_workspace,CASE WHEN has_custom_funding THEN funded.delivery_capacity_per_second END);
     checked_at:=clock_timestamp();
     IF lease_expiry<=checked_at OR lease_expiry>checked_at+interval '30 seconds' THEN
         RAISE insufficient_privilege USING MESSAGE='Custom dispatch lease expired during authority check';
     END IF;
+    IF capacity IS NULL THEN
+        RETURN 'legacy';
+    END IF;
     IF (SELECT count(*) FROM hookstride_data.custom_dispatch_marks m
-        WHERE m.workspace_id=funded.workspace_id
+        WHERE m.workspace_id=source_workspace
           AND m.permitted_at>checked_at-interval '1 second')>=capacity THEN
         RETURN 'rate_limited';
     END IF;
     INSERT INTO hookstride_data.custom_dispatch_marks(
-        lease_token,event_id,outbound_event_id,inbound_event_id,workspace_id,project_id,destination_id,permitted_at,lease_expires_at
+        lease_token,event_id,outbound_event_id,inbound_event_id,prior_delivery_event_id,workspace_id,project_id,destination_id,permitted_at,lease_expires_at
     ) VALUES(requested_lease,requested_event,
              CASE WHEN funded.funding_kind='outbound' THEN requested_event END,
              CASE WHEN funded.funding_kind='inbound' THEN requested_event END,
-             funded.workspace_id,requested_project,
+             CASE WHEN NOT has_custom_funding THEN requested_event END,
+             source_workspace,requested_project,
              requested_destination,checked_at,lease_expiry);
     RETURN 'permitted';
 EXCEPTION WHEN lock_not_available THEN
@@ -218,6 +261,30 @@ BEGIN
             RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom dispatch mark still active';
         END IF;
         RETURN OLD;
+    END IF;
+    IF NEW.prior_delivery_event_id IS NOT NULL THEN
+        IF EXISTS(SELECT FROM hookstride_data.custom_funded_delivery_terms f WHERE f.event_id=NEW.event_id)
+          OR NEW.event_id<>NEW.prior_delivery_event_id OR NOT EXISTS(
+          SELECT FROM hookstride_data.delivery_outbox o
+          JOIN hookstride_data.events e ON e.id=o.event_id
+          JOIN hookstride_data.projects p ON p.id=o.scope_project
+          JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(o.scope_project,o.scope_destination)
+          JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+          JOIN public.webhooks_project sp ON sp.id=p.id AND sp.account_id=b.workspace_id
+          JOIN public.webhooks_account w ON w.id=sp.account_id AND w.is_active
+          WHERE o.event_id=NEW.event_id AND o.scope_project=NEW.project_id
+            AND o.scope_destination=NEW.destination_id AND o.lease_token=NEW.lease_token
+            AND o.available_at=NEW.lease_expires_at AND o.available_at>clock_timestamp()
+            AND e.status='delivering' AND e.project_id=p.id AND e.destination_id=d.id
+            AND p.active AND d.active AND d.transport='http' AND sp.is_active AND sp.environment='production'
+            AND b.workspace_id=NEW.workspace_id
+            AND p.delivery_authority_login=session_user::regrole::oid
+            AND p.delivery_publisher_login<>p.delivery_authority_login
+            AND p.delivery_authority_epoch::text=current_setting('hookstride.delivery_epoch',true)
+        ) THEN
+            RAISE insufficient_privilege USING MESSAGE='Prior dispatch mark scope unavailable';
+        END IF;
+        RETURN NEW;
     END IF;
     IF NOT EXISTS(
         SELECT FROM hookstride_data.custom_funded_delivery_terms f

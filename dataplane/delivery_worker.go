@@ -119,13 +119,7 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 		}
 		cancelGate()
 	}
-	rateAllowed := true
-	if err == nil && allowed && w.customRate {
-		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
-		rateAllowed, err = w.store.authorizeCustomDispatch(gateCtx, w.target.scope.project, *job)
-		cancelGate()
-	}
-	if err == nil && allowed && rateAllowed && w.circuit {
+	if err == nil && allowed && w.circuit {
 		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
 		permit, err = w.store.acquireCircuit(gateCtx, w.target.scope.project, *job)
 		cancelGate()
@@ -133,8 +127,6 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	if err == nil {
 		if !allowed {
 			result = deliveryResult{outcome: "deferred", failureType: "destination_concurrency", retryDelay: deliveryPollInterval}
-		} else if !rateAllowed {
-			result = deliveryResult{outcome: "deferred", failureType: "workspace_delivery_rate", retryDelay: deliveryPollInterval}
 		} else if w.circuit && permit == nil {
 			result = deliveryResult{outcome: "deferred", failureType: "circuit_open", retryDelay: circuitCooldown}
 		} else {
@@ -236,10 +228,9 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		return result, err
 	}
 
-	sentAt := time.Now()
-	result.internalPreDispatchUS = sentAt.Sub(started).Microseconds()
-	req, trace := startDeliveryHTTPTrace(req, sentAt)
-	var response *http.Response
+	// Resolve the exact transport before reserving the workspace start.
+	// A slow mTLS credential check must not consume an earlier rolling slot.
+	var send func(*http.Request) (*http.Response, error)
 	if target.mtls != nil {
 		material := target.mtls
 		digest := sha256.Sum256(job.config)
@@ -260,11 +251,31 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 			}
 			if err == nil {
 				defer client.closeIdleConnections()
-				response, err = client.do(target.scope, req)
+				send = func(request *http.Request) (*http.Response, error) { return client.do(target.scope, request) }
 			}
 		}
 	} else {
-		response, err = w.client.Do(req)
+		send = w.client.Do
+	}
+	if err == nil && send != nil && w.customRate {
+		gateCtx, cancelGate := context.WithTimeout(ctx, deliveryDBTimeout)
+		allowed, gateErr := w.store.authorizeCustomDispatch(gateCtx, w.target.scope.project, job)
+		cancelGate()
+		if gateErr != nil {
+			return result, gateErr
+		}
+		if !allowed {
+			return deliveryResult{outcome: "deferred", failureType: "workspace_delivery_rate", retryDelay: deliveryPollInterval}, nil
+		}
+	}
+	sentAt := time.Now()
+	result.internalPreDispatchUS = sentAt.Sub(started).Microseconds()
+	req, trace := startDeliveryHTTPTrace(req, sentAt)
+	var response *http.Response
+	if err == nil && send != nil {
+		response, err = send(req)
+	}
+	if target.mtls == nil {
 		// Advisory observation only after the actual ordinary HTTP dispatch.
 		// Neither a deferred job nor a failed preparation is evidence, and
 		// mTLS readiness is never inferred from this transport observation.
