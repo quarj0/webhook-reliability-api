@@ -6,6 +6,7 @@ export default defineConfig({
     "restored-dashboard.spec.ts",
     "production-delivery.spec.ts",
     "mtls-destination.spec.ts",
+    "cli-device.spec.ts",
     "dashboard-test-studio.spec.ts",
     "delivery-stream.spec.ts",
     "dashboard-preflight-latency.spec.ts",

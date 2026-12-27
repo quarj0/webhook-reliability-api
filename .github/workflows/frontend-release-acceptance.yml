@@ -65,6 +65,8 @@ jobs:
         run: node tests/backup-passkey/check.mjs
       - name: Verify scoped routing lifecycle and raw preview adapter
         run: node tests/routing/check.mjs
+      - name: Verify CLI device authorization and management token relay
+        run: node tests/cli-device/check.mjs
       - name: Verify scoped HTTP client certificate relay
         run: node tests/destination-mtls/check.mjs
       - name: Verify scoped delivery SSE relay and revocation

@@ -267,7 +267,7 @@ test("Production links connect routing, notifications, support and account token
     }});
   });
   await page.route("**/api/dashboard/routing?**",route=>route.fulfill({json:{sources:[],routes:[],destinations:[],capabilities:{preview:true}}}));
-  await page.route("**/api/control/security/management-tokens?**",route=>route.fulfill({json:{tokens:[],has_more:false}}));
+  await page.route("**/api/control/security/management-tokens?**",route=>route.fulfill({json:{tokens:[],has_more:false,next_page:null}}));
   await page.route("**/api/support/ai?history=1",route=>route.fulfill({json:{conversations:[{conversation:"fixture",title:"My delivery question"}]}}));
   await page.goto("/dashboard?mode=production&section=routing");
   await expect(page.getByText("Delivery Transformations",{exact:true})).toBeVisible();

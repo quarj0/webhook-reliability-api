@@ -18,6 +18,7 @@ export function supportTicketDestination(
 }
 
 export function authenticatedReturnDestination(input: string | null | undefined): string | null {
+  if(input==="/cli/authorize")return input;
   return supportTicketDestination(input) ?? billingSignInDestination(input);
 }
 
