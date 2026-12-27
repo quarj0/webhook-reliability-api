@@ -284,6 +284,14 @@ def _prior_custom_financially_closed(cursor, workspace_id, period_id, *, started
 
 @transaction.atomic(durable=True)
 def reserve_pending_custom_period(*, workspace_id, period_id, target_id):
+    return _reserve_pending_custom_period_locked(
+        workspace_id=workspace_id,period_id=period_id,target_id=target_id,
+    )
+
+
+def _reserve_pending_custom_period_locked(*, workspace_id, period_id, target_id):
+    if not connection.in_atomic_block:
+        raise GoEscrowConflict("Custom source reservation requires a transaction.")
     workspace_id, period_id, target_id = map(UUID, map(str, (workspace_id, period_id, target_id)))
     if not target_id.int:
         raise GoEscrowConflict("A pinned Custom target is required.")
@@ -463,7 +471,7 @@ def activate_paid_custom_period(*, workspace_id, period_id, target_id=None):
             # The reservation, preparation, source clock, prior Free seal
             # and exact target grant commit together. Any failure leaves no
             # orphan immutable preparation or prematurely started paid time.
-            row=reserve_pending_custom_period(
+            row=_reserve_pending_custom_period_locked(
                 workspace_id=workspace_id,period_id=period_id,target_id=pinned_target,
             )
         else:
