@@ -551,7 +551,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     cursor.execute(
                         """INSERT INTO hookstride_data.event_plan_polling_projection
                            (project_id,workspace_id,target_id,lot_id,runtime_manifest_digest,
-                            config_generation,source_fence_epoch,admission_epoch,lease_epoch,runtime_login_oid,
+                            config_generation,source_fence_epoch,admission_epoch,lease_epoch,
+                            runtime_login_oid,
                             group_limit,expires_at)
                            SELECT %s,%s,%s,l.lot_id,%s,%s,%s,%s,%s,
                                   'event_plan_polling_fixture'::regrole::oid,
