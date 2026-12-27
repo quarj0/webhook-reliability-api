@@ -19,6 +19,7 @@ on:
       - review/dev-event-plan-calendar-runtime-composition-20261227
       - review/dev-event-plan-restricted-inbound-20261227
       - review/dev-event-plan-inbound-retention-composition-20261227
+      - review/dev-event-plan-inbound-polling-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -210,6 +211,7 @@ jobs:
               "test_versioned_free_real_https_retention_and_duplicate",
               "test_versioned_free_held_receipt_released_by_actual_paid_activation",
               "test_restricted_custom_inbound_actual_https_once_per_notification",
+              "test_restricted_inbound_mixed_http_polling_funds_one_notification",
               "test_restricted_custom_inbound_actual_https_grandfathered_event_credit",
               "test_restricted_inbound_late_source_authority_expiry_rolls_back",
           }
