@@ -24,7 +24,12 @@ from apps.controlplane.models import WorkspaceAuditEvent
 from apps.destinations.models import InboundMTLSCredential
 from apps.destinations.mtls_api import mtls_project_scope
 from apps.destinations.mtls_credentials import CERTIFICATE_LIMIT, _certificates, _extension
-from apps.destinations.mtls_entitlement import mtls_contract
+from apps.destinations.mtls_entitlement import (
+    authority_filter,
+    binding_fields,
+    mtls_authorities,
+    mtls_contract,
+)
 
 MAX_ACTIVE = 10
 PRIVATE = {"Cache-Control": "private, no-store"}
@@ -136,17 +141,20 @@ class InboundMTLSCredentialsView(ControlPlaneAuthenticatedView):
     @sensitive_variables("raw", "internal")
     def post(self, request, project_id):
         project = mtls_project_scope(request, project_id, write=True)
-        grant = mtls_contract(project)
+        authorities = mtls_authorities(project)
+        grant = mtls_contract(project, authorities=authorities)
         if grant is None:
-            raise PermissionDenied("An approved custom-contract mTLS entitlement is required.")
+            raise PermissionDenied(
+                "mTLS requires an active paid workspace plan or approved Custom agreement."
+            )
         data = InboundMTLSInput(data=request.data)
         data.is_valid(raise_exception=True)
         now = timezone.now()
         if (
             _credential_rows(project, lock=True)
             .filter(
+                authority_filter(authorities),
                 revoked_at__isnull=True,
-                enterprise_contract_id=grant.pk,
                 expires_at__gt=now,
             )
             .count()
@@ -168,7 +176,7 @@ class InboundMTLSCredentialsView(ControlPlaneAuthenticatedView):
             account_id=project.account_id,
             environment=project.environment,
             name=data.validated_data["name"],
-            enterprise_contract=grant,
+            **binding_fields(grant),
             external_digest=hashlib.sha256(raw.encode()).hexdigest(),
             internal_digest=internal,
             masked_key=raw[:15] + "…" + raw[-4:],
