@@ -179,6 +179,27 @@ $custom$;
 CREATE OR REPLACE TRIGGER custom_period_grant_guard BEFORE INSERT OR UPDATE OR DELETE
     ON hookstride_data.custom_period_grants FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_custom_period_grant();
 
+-- A target grant is only provisional inside the activation transaction.
+-- At commit it must have the exact reciprocal same-database source clock.
+-- Later historical target mutations do not rerun initial activation checks.
+CREATE OR REPLACE FUNCTION hookstride_data.guard_custom_target_publication()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
+BEGIN
+    IF TG_OP='INSERT' OR OLD.published_at IS NULL THEN
+        IF to_regprocedure('public.hookstride_assert_custom_activation_witness(uuid,boolean,boolean)') IS NULL THEN
+            RAISE insufficient_privilege USING MESSAGE='Custom source witness function unavailable';
+        END IF;
+        PERFORM public.hookstride_assert_custom_activation_witness(NEW.period_id,true,true);
+    END IF;
+    RETURN NULL;
+END;
+$custom$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_custom_target_publication() FROM PUBLIC;
+DROP TRIGGER IF EXISTS custom_target_publication_witness ON hookstride_data.custom_period_grants;
+CREATE CONSTRAINT TRIGGER custom_target_publication_witness
+    AFTER INSERT OR UPDATE ON hookstride_data.custom_period_grants
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_custom_target_publication();
+
 -- Existing monthly authority cannot overlap a Custom grant. These guards
 -- are installed only by the disposable rehearsal, not normal schema init.
 CREATE OR REPLACE FUNCTION hookstride_data.guard_legacy_against_custom()
@@ -274,6 +295,7 @@ BEGIN
         END LOOP;
     END LOOP;
     FOREACH object_oid IN ARRAY ARRAY[
+        'hookstride_data.guard_custom_target_publication()'::regprocedure::oid,
         'hookstride_data.custom_conflicting_event_plan_lot(uuid)'::regprocedure::oid,
         'hookstride_data.guard_custom_period_preparation()'::regprocedure::oid,
         'hookstride_data.guard_custom_period_project()'::regprocedure::oid,

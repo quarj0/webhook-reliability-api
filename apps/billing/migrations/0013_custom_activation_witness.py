@@ -7,15 +7,11 @@ def install(apps, editor):
     if editor.connection.vendor != "postgresql":
         return
     editor.execute("""
-        CREATE FUNCTION public.hookstride_custom_activation_witness() RETURNS trigger
-        LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
-        DECLARE pid uuid; source_period record; allocation record;
+        CREATE FUNCTION public.hookstride_assert_custom_activation_witness(
+            pid uuid, require_active boolean, first_activation boolean
+        ) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
+        DECLARE source_period record; allocation record;
         BEGIN
-            IF TG_TABLE_NAME='billing_customworkspaceperiod' THEN
-                pid:=NEW.id;
-            ELSE
-                pid:=NEW.period_id;
-            END IF;
             SELECT * INTO source_period FROM public.billing_customworkspaceperiod WHERE id=pid;
             IF NOT FOUND THEN
                 RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Custom period witness missing';
@@ -23,10 +19,11 @@ def install(apps, editor):
             SELECT * INTO allocation FROM public.billing_customgoperiodallocation
                 WHERE period_id=pid AND workspace_id=source_period.workspace_id;
             IF source_period.starts_at IS NULL THEN
-                IF FOUND AND allocation.activation_confirmed_at IS NOT NULL THEN
-                    RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Custom clock mismatch';
+                IF require_active OR (FOUND AND allocation.activation_confirmed_at IS NOT NULL) THEN
+                    RAISE EXCEPTION USING ERRCODE='23514',
+                        MESSAGE='Custom source witness unavailable';
                 END IF;
-                RETURN NULL;
+                RETURN;
             END IF;
             IF NOT FOUND
                OR allocation.activation_confirmed_at IS DISTINCT FROM source_period.starts_at
@@ -63,6 +60,74 @@ def install(apps, editor):
                       = allocation.project_ids) THEN
                 RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Exact Custom target witness differs';
             END IF;
+            -- First activation must actually be usable at the commit boundary.
+            -- Later historical refund/revoke/seal/expiry retains its receipt.
+            IF first_activation AND NOT EXISTS(
+                SELECT FROM hookstride_data.custom_period_grants g
+                JOIN hookstride_data.custom_period_preparations prep ON prep.period_id=g.period_id
+                JOIN public.webhooks_account w ON w.id=source_period.workspace_id AND w.is_active
+                JOIN public.billing_workspaceenterprisecontract c ON c.id=g.contract_id
+                JOIN public.billing_customcheckoutquote q ON q.id=source_period.quote_id
+                JOIN public.controlplane_billingrecord r ON r.id=g.billing_record_id
+                JOIN public.controlplane_projectsubscription sub ON sub.id=r.subscription_id
+                JOIN public.webhooks_project pay_project ON pay_project.id=sub.project_id
+                WHERE g.period_id=pid AND g.sealed_at IS NULL AND g.consumed=0
+                  AND g.authority_until>clock_timestamp() AND g.ends_at>clock_timestamp()
+                  AND source_period.revoked_at IS NULL
+                  AND source_period.activation_review_at IS NULL
+                  AND allocation.seal_requested_at IS NULL AND allocation.reconciled_at IS NULL
+                  AND c.workspace_id=source_period.workspace_id AND c.status='approved'
+                  AND c.valid_from=g.starts_at AND c.valid_until=g.ends_at
+                  AND c.approved_at=g.starts_at
+                  AND c.reference='self-service-custom:'||source_period.quote_id::text
+                  AND r.status='succeeded' AND r.provider_status='success'
+                  AND r.plan_code='custom' AND r.provider='direct'
+                  AND r.currency=q.currency AND r.amount_minor=q.amount_minor
+                  AND q.workspace_id=g.workspace_id AND q.project_id=pay_project.id
+                  AND pay_project.account_id=g.workspace_id
+                  AND pay_project.is_active AND pay_project.environment='production'
+                  AND prep.workspace_id=g.workspace_id AND prep.target_id=g.target_id
+                  AND prep.billing_record_id=g.billing_record_id AND prep.allocated=g.allocated
+                  AND prep.project_limit=g.project_limit AND prep.retention_days=g.retention_days
+                  AND prep.delivery_capacity_per_second=g.delivery_capacity_per_second
+                  AND prep.payload_policy=g.payload_policy
+                  AND prep.terms_sha256=g.terms_sha256
+                  AND prep.runtime_manifest_digest=g.runtime_manifest_digest
+                  AND prep.prepared_at=allocation.prepared_at
+                  AND prep.expires_at=allocation.preparation_expires_at
+                  AND prep.expires_at>clock_timestamp()
+                  AND prep.expires_at<=source_period.activation_deadline
+                  AND (SELECT jsonb_agg(item.id::text ORDER BY item.id)
+                       FROM unnest(prep.project_ids) item(id))=allocation.project_ids
+                  AND NOT EXISTS(SELECT FROM hookstride_data.custom_period_projects gp
+                    WHERE gp.period_id=pid AND NOT EXISTS(
+                       SELECT FROM hookstride_data.workspace_intake_projects b
+                       JOIN hookstride_data.projects p ON p.id=b.project_id
+                       JOIN public.webhooks_project sp ON sp.id=p.id
+                       WHERE b.project_id=gp.project_id AND b.workspace_id=g.workspace_id
+                         AND p.active AND p.environment='production'
+                         AND sp.is_active AND sp.environment='production'
+                         AND sp.account_id=g.workspace_id))
+            ) THEN
+                RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Custom first authority is unusable';
+            END IF;
+        END;
+        $custom$;
+        REVOKE ALL ON FUNCTION public.hookstride_assert_custom_activation_witness(
+            uuid,boolean,boolean) FROM PUBLIC;
+        CREATE FUNCTION public.hookstride_custom_activation_witness() RETURNS trigger
+        LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
+        DECLARE pid uuid; first_activation boolean;
+        BEGIN
+            IF TG_TABLE_NAME='billing_customworkspaceperiod' THEN
+                pid:=NEW.id;
+                first_activation:=CASE WHEN TG_OP='INSERT' THEN true ELSE OLD.starts_at IS NULL END;
+            ELSE
+                pid:=NEW.period_id;
+                first_activation:=CASE WHEN TG_OP='INSERT' THEN true
+                    ELSE OLD.activation_confirmed_at IS NULL END;
+            END IF;
+            PERFORM public.hookstride_assert_custom_activation_witness(pid,false,first_activation);
             RETURN NULL;
         END;
         $custom$;
@@ -91,6 +156,7 @@ def remove(apps, editor):
         DROP TRIGGER wh_custom_paid_clock_target_witness ON public.billing_customworkspaceperiod;
         DROP TRIGGER wh_custom_escrow_target_witness ON public.billing_customgoperiodallocation;
         DROP FUNCTION public.hookstride_custom_activation_witness();
+        DROP FUNCTION public.hookstride_assert_custom_activation_witness(uuid,boolean,boolean);
     """)
 
 

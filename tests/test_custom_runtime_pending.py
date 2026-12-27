@@ -14,6 +14,7 @@ from psycopg.conninfo import make_conninfo
 
 from apps.billing.custom_periods import active_custom_period, pending_custom_period
 from apps.billing.custom_runtime import (
+    _publish_same_database_grant,
     activate_paid_custom_period,
     checkout_runtime_ready,
     legacy_intake_allowed,
@@ -314,12 +315,79 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
                            "WHERE allocation_id=%s", (old.pk,))
             self.assertEqual(cursor.fetchone()[0],7)
 
+        # Even an owner-only target can neither persist an orphan publication
+        # nor start a paid period with no usable initial grant.
+        with self.assertRaises(IntegrityError) as orphan, transaction.atomic():
+            now = timezone.now()
+            fake = WorkspaceEnterpriseContract.objects.create(
+                workspace_id=workspace, reference=f"self-service-custom:{period.quote_id}",
+                valid_from=now, valid_until=now+timedelta(days=30), approved_at=now,
+            )
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE hookstride_data.workspace_intake_grants "
+                               "SET sealed_at=clock_timestamp() WHERE allocation_id=%s", (old.pk,))
+                _publish_same_database_grant(
+                    cursor, period, allocation, now, now+timedelta(days=30), fake, "c"*64,
+                )
+                cursor.execute("SET CONSTRAINTS hookstride_data.custom_target_publication_witness "
+                               "IMMEDIATE")
+        self.assertIn("Custom source witness unavailable", str(orphan.exception))
+
+        for mutation in ("sealed", "missing", "expired", "consumed"):
+            def invalid_publication(*args, mutation=mutation):
+                _publish_same_database_grant(*args)
+                cursor = args[0]
+                if mutation == "sealed":
+                    cursor.execute("UPDATE hookstride_data.custom_period_grants "
+                                   "SET sealed_at=clock_timestamp() WHERE period_id=%s",
+                                   (period.pk,))
+                elif mutation == "missing":
+                    cursor.execute("UPDATE hookstride_data.custom_period_grants "
+                                   "SET authority_until=NULL WHERE period_id=%s", (period.pk,))
+                elif mutation == "expired":
+                    cursor.execute("UPDATE hookstride_data.custom_period_grants "
+                                   "SET authority_until=clock_timestamp() "
+                                   "+ interval '100 milliseconds' "
+                                   "WHERE period_id=%s", (period.pk,))
+                    cursor.execute("SELECT pg_sleep(0.2)")
+                else:
+                    cursor.execute("UPDATE hookstride_data.custom_period_grants "
+                                   "SET consumed=1 WHERE period_id=%s", (period.pk,))
+
+            with (
+                self.subTest(mutation=mutation),
+                self.assertRaises(IntegrityError) as error,
+                transaction.atomic(),
+                patch(runtime_gate, return_value=True),
+                patch("apps.billing.custom_runtime._publish_same_database_grant",
+                      side_effect=invalid_publication),
+            ):
+                # Explicit savepoint owns the whole synthetic activation so
+                # forced commit-time constraints can roll back every mutation.
+                activate_paid_custom_period.__wrapped__(workspace_id=workspace, period_id=period.pk)
+                with connection.cursor() as cursor:
+                    cursor.execute("SET CONSTRAINTS wh_custom_paid_clock_target_witness, "
+                                   "wh_custom_escrow_target_witness, "
+                                   "hookstride_data.custom_target_publication_witness IMMEDIATE")
+            self.assertIn("Custom first authority is unusable", str(error.exception))
+            period.refresh_from_db()
+            old.refresh_from_db()
+            self.assertIsNone(period.starts_at)
+            self.assertIsNone(old.consumed)
+            self.assertTrue(legacy_intake_allowed(workspace))
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT sealed_at,consumed "
+                               "FROM hookstride_data.workspace_intake_grants "
+                               "WHERE allocation_id=%s", (old.pk,))
+                self.assertEqual(cursor.fetchone(), (None, 7))
+
         # Only this disposable test supplies a synthetic readiness stub.
         with patch(runtime_gate, return_value=True):
             activated = activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
         with connection.cursor() as cursor:
             cursor.execute("SET CONSTRAINTS wh_custom_paid_clock_target_witness, "
-                           "wh_custom_escrow_target_witness IMMEDIATE")
+                           "wh_custom_escrow_target_witness, "
+                           "hookstride_data.custom_target_publication_witness IMMEDIATE")
         period.refresh_from_db()
         old.refresh_from_db()
         self.assertEqual(old.consumed, 7)
@@ -347,3 +415,11 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
             ))
         with self.assertRaises(GoEscrowConflict):
             activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+
+        # Historical source/target receipt remains valid after a later stop.
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE hookstride_data.custom_period_grants "
+                           "SET sealed_at=clock_timestamp() WHERE period_id=%s", (period.pk,))
+        type(period).objects.filter(pk=period.pk).update(revoked_at=timezone.now())
+        period.refresh_from_db()
+        self.assertTrue(paid_period_activation_confirmed(period))
