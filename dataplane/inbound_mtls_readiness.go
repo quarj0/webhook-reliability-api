@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 const mtlsReadinessPath = "/private/v1/mtls-readiness"
 const mtlsReadinessHost = "hookstride-mtls-readiness:8095"
 const mtlsReadinessDomain = "hookstride:mtls-readiness:v1\x00"
+const mtlsReadinessReceiptDomain = "hookstride:mtls-readiness-receipt:v1\x00"
 
 type mtlsReadinessCredential struct {
 	Certificate string `json:"certificate"`
@@ -33,6 +35,7 @@ type mtlsReadinessCommand struct {
 	Handoff         string                    `json:"handoff"`
 	IssuedAt        int64                     `json:"issued_at"`
 	Project         string                    `json:"project"`
+	RequestID       string                    `json:"request_id"`
 	Target          string                    `json:"target"`
 	Workspace       string                    `json:"workspace"`
 }
@@ -44,9 +47,11 @@ type mtlsReadinessResult struct {
 
 type mtlsReadinessReceipt struct {
 	Credentials []mtlsReadinessResult `json:"credentials"`
+	ExpiresAt   int64                 `json:"expires_at"`
 	Instance    string                `json:"instance"`
 	Project     string                `json:"project"`
 	Ready       bool                  `json:"ready"`
+	Target      string                `json:"target"`
 	Workspace   string                `json:"workspace"`
 }
 
@@ -80,7 +85,7 @@ func parseMTLSReadiness(body []byte, now time.Time) (mtlsReadinessCommand, bool)
 		command.Credentials == nil || len(command.Credentials) > 10 {
 		return command, false
 	}
-	for _, id := range []string{command.Project, command.Workspace, command.Allocation, command.Target, command.Handoff} {
+	for _, id := range []string{command.Project, command.Workspace, command.Allocation, command.Target, command.Handoff, command.RequestID} {
 		if !validMTLSReadinessID(id) {
 			return command, false
 		}
@@ -102,7 +107,7 @@ func parseMTLSReadiness(body []byte, now time.Time) (mtlsReadinessCommand, bool)
 
 type mtlsReadinessResolver func(context.Context, mtlsReadinessCommand) (bool, []mtlsReadinessResult, error)
 
-func mtlsReadinessHandler(instance string, verifier ed25519.PublicKey, resolve mtlsReadinessResolver) http.Handler {
+func mtlsReadinessHandler(instance string, verifier ed25519.PublicKey, receiptSigner ed25519.PrivateKey, resolve mtlsReadinessResolver) http.Handler {
 	slots := make(chan struct{}, 4)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -150,11 +155,24 @@ func mtlsReadinessHandler(instance string, verifier ed25519.PublicKey, resolve m
 			writeStoreError(w, errAuthorization)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(mtlsReadinessReceipt{
-			Credentials: credentials, Instance: instance, Project: command.Project,
-			Ready: ready, Workspace: command.Workspace,
+		if len(receiptSigner) != ed25519.PrivateKeySize ||
+			hex.EncodeToString(receiptSigner.Public().(ed25519.PublicKey)) != instance {
+			writeError(w, http.StatusServiceUnavailable, "readiness unavailable")
+			return
+		}
+		receipt, err := json.Marshal(mtlsReadinessReceipt{
+			Credentials: credentials, ExpiresAt: command.ExpiresAt, Instance: instance,
+			Project: command.Project, Ready: ready, Target: command.Target, Workspace: command.Workspace,
 		})
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "readiness unavailable")
+			return
+		}
+		digest := sha256.Sum256(body)
+		proof := append(append([]byte(mtlsReadinessReceiptDomain), digest[:]...), receipt...)
+		w.Header().Set("X-Hookstride-MTLS-Readiness-Receipt-Signature", base64.RawURLEncoding.EncodeToString(ed25519.Sign(receiptSigner, proof)))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(receipt)
 	})
 }
 

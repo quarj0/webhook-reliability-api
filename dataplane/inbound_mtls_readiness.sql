@@ -25,6 +25,10 @@ CREATE OR REPLACE FUNCTION hookstride_data.check_inbound_mtls_readiness(
         AND g.allocation_epoch=target_epoch AND p.delivery_authority_handoff_epoch=target_handoff
         AND a.listener_login=to_regrole(session_user)::oid
         AND listener.rolcanlogin AND writer.rolcanlogin
+        AND (listener.rolvaliduntil IS NULL OR listener.rolvaliduntil>statement_timestamp())
+        AND (writer.rolvaliduntil IS NULL OR writer.rolvaliduntil>statement_timestamp())
+        AND NOT EXISTS(SELECT 1 FROM pg_auth_members m
+            WHERE m.member IN(listener.oid,writer.oid,publisher.oid))
         AND NOT (listener.rolsuper OR listener.rolbypassrls OR listener.rolcreaterole
                  OR listener.rolcreatedb OR listener.rolreplication)
         AND NOT (writer.rolsuper OR writer.rolbypassrls OR writer.rolcreaterole
@@ -46,12 +50,44 @@ CREATE OR REPLACE FUNCTION hookstride_data.check_inbound_mtls_readiness(
           'hookstride_data.publish_inbound_mtls_binding(uuid,uuid,bytea,bytea,bytea,uuid,timestamptz)','EXECUTE')
         AND has_function_privilege(a.publisher_login,
           'hookstride_data.revoke_missing_inbound_mtls_bindings(uuid,uuid,bytea[])','EXECUTE')
-        AND NOT has_table_privilege(a.listener_login,'hookstride_data.inbound_mtls_keys',
-          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-        AND NOT has_table_privilege(a.listener_login,'hookstride_data.projects','SELECT')
-        AND NOT has_table_privilege(a.listener_login,'hookstride_data.events','INSERT')
-        AND NOT has_table_privilege(a.listener_login,'hookstride_data.api_keys',
-          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        AND NOT EXISTS(
+          SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname='hookstride_data' AND c.relkind IN('r','p','v','m','f')
+            AND (has_table_privilege(listener.oid,c.oid,
+                    'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                 OR has_any_column_privilege(listener.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+                 OR has_table_privilege(publisher.oid,c.oid,
+                    'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                 OR has_any_column_privilege(publisher.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+        )
+        AND NOT has_schema_privilege(listener.oid,'hookstride_data','CREATE')
+        AND NOT has_schema_privilege(listener.oid,'hookstride_data','USAGE WITH GRANT OPTION')
+        AND NOT has_schema_privilege(publisher.oid,'hookstride_data','CREATE')
+        AND NOT has_function_privilege(listener.oid,
+          'hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)',
+          'EXECUTE WITH GRANT OPTION')
+        AND NOT has_function_privilege(listener.oid,
+          'hookstride_data.check_inbound_mtls_readiness(uuid,uuid,uuid,uuid,bigint,uuid)',
+          'EXECUTE WITH GRANT OPTION')
+        AND NOT has_function_privilege(writer.oid,
+          'hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)',
+          'EXECUTE WITH GRANT OPTION')
+        AND NOT has_function_privilege(publisher.oid,
+          'hookstride_data.publish_inbound_mtls_binding(uuid,uuid,bytea,bytea,bytea,uuid,timestamptz)',
+          'EXECUTE WITH GRANT OPTION')
+        AND NOT has_function_privilege(publisher.oid,
+          'hookstride_data.revoke_missing_inbound_mtls_bindings(uuid,uuid,bytea[])',
+          'EXECUTE WITH GRANT OPTION')
+        AND NOT EXISTS(
+          SELECT 1 FROM pg_proc f JOIN pg_namespace n ON n.oid=f.pronamespace
+          WHERE n.nspname='hookstride_data' AND f.prosecdef
+            AND f.prorettype<>'pg_catalog.trigger'::regtype
+            AND f.oid NOT IN(
+                to_regprocedure('hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)'),
+                to_regprocedure('hookstride_data.check_inbound_mtls_readiness(uuid,uuid,uuid,uuid,bigint,uuid)')
+            )
+            AND has_function_privilege(listener.oid,f.oid,'EXECUTE')
+        )
     )
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.check_inbound_mtls_readiness(

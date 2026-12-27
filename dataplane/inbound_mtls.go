@@ -170,6 +170,31 @@ func inboundMTLSTLSConfig(host string, pair tls.Certificate, roots *x509.CertPoo
 	}, nil
 }
 
+func checkedMTLSReadinessAddress(ips []net.IPAddr, local []net.Addr) (string, error) {
+	if len(ips) != 1 || !ips[0].IP.IsPrivate() || ips[0].IP.IsLoopback() {
+		return "", errMTLSInboundConfig
+	}
+	for _, address := range local {
+		ip, _, err := net.ParseCIDR(address.String())
+		if err == nil && ip.Equal(ips[0].IP) {
+			return net.JoinHostPort(ip.String(), "8095"), nil
+		}
+	}
+	return "", errMTLSInboundConfig
+}
+
+func privateMTLSReadinessAddress(ctx context.Context) (string, error) {
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, "hookstride-mtls-readiness")
+	if err != nil {
+		return "", errMTLSInboundConfig
+	}
+	local, err := net.InterfaceAddrs()
+	if err != nil {
+		return "", errMTLSInboundConfig
+	}
+	return checkedMTLSReadinessAddress(ips, local)
+}
+
 func mtlsEdgeWitness(instance string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Hookstride-MTLS-Edge-Instance", instance)
@@ -254,11 +279,11 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	admission.rate = func(ctx context.Context, project string) (bool, error) {
 		return (postgresStore{writer}).takeProjectToken(ctx, project, 100*time.Millisecond, 60)
 	}
-	var instanceBytes [32]byte
-	if _, err := rand.Read(instanceBytes[:]); err != nil {
+	instancePublic, instanceSigner, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
 		log.Fatal(errMTLSInboundConfig)
 	}
-	instance := hex.EncodeToString(instanceBytes[:])
+	instance := hex.EncodeToString(instancePublic)
 	apiHandler := api{
 		publicV2API: true,
 		writes:      postgresStore{writer},
@@ -285,9 +310,14 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	if public, err := readMTLSFile("/run/mtls-issuer/control-verifier", 128, false); err == nil {
 		key, err := base64.RawURLEncoding.Strict().DecodeString(string(bytes.TrimSpace(public)))
 		if err == nil && len(key) == ed25519.PublicKeySize {
-			if listener, err := net.Listen("tcp", "0.0.0.0:8095"); err == nil {
+			address, addressErr := privateMTLSReadinessAddress(startup)
+			if addressErr == nil {
+				listener, listenErr := net.Listen("tcp", address)
+				if listenErr != nil {
+					log.Print("private mTLS readiness listener unavailable")
+				} else {
 				readiness = &http.Server{
-					Handler: mtlsReadinessHandler(instance, ed25519.PublicKey(key), store.resolveMTLSReadiness),
+					Handler: mtlsReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, store.resolveMTLSReadiness),
 					ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
 					WriteTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second,
 					MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0),
@@ -297,6 +327,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 						log.Print("private mTLS readiness listener stopped")
 					}
 				}()
+				}
 			}
 		}
 	}

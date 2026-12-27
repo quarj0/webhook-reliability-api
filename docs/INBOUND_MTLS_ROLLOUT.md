@@ -302,8 +302,9 @@ false in this slice; the existing preparation endpoint's
 `runtime_available:false` remains compatible with the released UI. A
 non-event proof is not a delivery acceptance or receiver receipt.
 
-Each dedicated TLS process creates an unpredictable instance ID at startup.
-Its public edge header is emitted only *after* a real certificate/token binding
+Each dedicated TLS process creates an ephemeral Ed25519 keypair at startup.
+Its public edge instance is the hex public key; the private signing key exists
+only in that living process's memory. Its public edge header is emitted only *after* a real certificate/token binding
 lookup and never on an ordinary API route, missing/untrusted certificate or
 wrong token response. The existing actual non-event probe can optionally create
 a two-minute signed edge lease after all its real positive and negative
@@ -321,8 +322,9 @@ fail-closed. Keep its verifier and output in
 attestation material only, mounted read-only in Django.
 
 The same Go ingress process may serve a second private signed read endpoint
-on internal port 8095, with its existing restricted authentication login,
-and no public proxy router or host port. The dedicated external internal
+on internal port 8095, bound only to the unique private local address resolved
+for its dedicated readiness-network alias (never a wildcard/fallback), with
+its existing restricted authentication login, no public proxy router or host port. The dedicated external internal
 Docker bridge `hookstride-mtls-readiness-staging` joins only Django and the
 mTLS ingress; verify it is internal and isolated before setup. The
 domain-separated signed control command proves the original exact current
@@ -333,11 +335,17 @@ delivery and mTLS schemas, and grant EXECUTE on
 `check_inbound_mtls_readiness(uuid,uuid,uuid,uuid,bigint,uuid)` to the exact
 restricted listener login only. The function returns a boolean, pins
 session_user plus current listener/writer/publisher roles, target and project
-allocation. It grants no table access. Individual credential proof reuses the
+allocation. It rejects role-membership assumptions, expired logins, inherited
+or column-level application table access to execute-only roles, schema CREATE,
+grant-option drift, and unrelated privileged function execution by the listener.
+It grants no table access. Individual credential proof reuses the
 existing restricted certificate/token binding function and compares exact
 workspace/project/environment/generation/internal digest before reporting
-projection. No user-entered scope or arbitrary request header. Django matches
-the private receipt to the fresh externally attested instance and revalidates
+projection. No user-entered scope or arbitrary request header. The living process signs the canonical private receipt over the exact signed
+request SHA-256 (including a unique request ID), target/scope and expiry with
+its ephemeral private key. Django verifies that signature against the public
+key from the fresh externally attested instance, never trusting an unsigned
+HTTP reply or copied instance. It then revalidates
 the original bearer/SAML/role, local allocation and credential scope after
 the bounded read. A restart, expired edge lease, missing grant, stale scope or
 unavailable private endpoint produces no positive readiness.

@@ -558,6 +558,51 @@ def test_inbound_mtls_readiness_execute_only_exact_target(mtls_go_target):
                 args = list(exact)
                 args[index] = wrong
                 assert restricted.execute(query, args).fetchone() == (False,)
+            target.execute(sql.SQL("GRANT SELECT(id) ON hookstride_data.projects TO {}").format(
+                sql.Identifier(reader),
+            ))
+            assert restricted.execute(query, exact).fetchone() == (False,)
+            target.execute(sql.SQL("REVOKE SELECT(id) ON hookstride_data.projects FROM {}").format(
+                sql.Identifier(reader),
+            ))
+            assert restricted.execute(query, exact).fetchone() == (True,)
+            target.execute(sql.SQL("GRANT {} TO {}").format(
+                sql.Identifier(writer), sql.Identifier(reader),
+            ))
+            assert restricted.execute(query, exact).fetchone() == (False,)
+            target.execute(sql.SQL("REVOKE {} FROM {}").format(
+                sql.Identifier(writer), sql.Identifier(reader),
+            ))
+            assert restricted.execute(query, exact).fetchone() == (True,)
+            target.execute(sql.SQL(
+                f"GRANT EXECUTE ON FUNCTION hookstride_data.{proof} TO {{}} WITH GRANT OPTION"
+            ).format(sql.Identifier(reader)))
+            assert restricted.execute(query, exact).fetchone() == (False,)
+            target.execute(sql.SQL(
+                f"REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION hookstride_data.{proof} FROM {{}}"
+            ).format(sql.Identifier(reader)))
+            assert restricted.execute(query, exact).fetchone() == (True,)
+            target.execute(
+                "CREATE FUNCTION hookstride_data.readiness_fixture_unrelated() RETURNS boolean "
+                "LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS 'SELECT true'"
+            )
+            target.execute(
+                "REVOKE ALL ON FUNCTION hookstride_data.readiness_fixture_unrelated() FROM PUBLIC"
+            )
+            target.execute(sql.SQL(
+                "GRANT EXECUTE ON FUNCTION hookstride_data.readiness_fixture_unrelated() TO {}"
+            ).format(sql.Identifier(reader)))
+            assert restricted.execute(query, exact).fetchone() == (False,)
+            target.execute("DROP FUNCTION hookstride_data.readiness_fixture_unrelated()")
+            assert restricted.execute(query, exact).fetchone() == (True,)
+            target.execute(sql.SQL("ALTER ROLE {} VALID UNTIL '2000-01-01'").format(
+                sql.Identifier(writer),
+            ))
+            assert restricted.execute(query, exact).fetchone() == (False,)
+            target.execute(sql.SQL("ALTER ROLE {} VALID UNTIL 'infinity'").format(
+                sql.Identifier(writer),
+            ))
+            assert restricted.execute(query, exact).fetchone() == (True,)
             target.execute(sql.SQL(
                 f"REVOKE EXECUTE ON FUNCTION hookstride_data.{proof} FROM {{}}"
             ).format(sql.Identifier(writer)))

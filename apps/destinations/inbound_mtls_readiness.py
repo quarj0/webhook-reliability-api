@@ -3,7 +3,9 @@
 import base64
 import json
 import re
+from hashlib import sha256
 from pathlib import Path
+from uuid import uuid4
 
 import anyio
 import httpx
@@ -22,6 +24,7 @@ EDGE_HOST = "mtls-dev.hookstride.com"
 EDGE_DOMAIN = b"hookstride:mtls-edge-attestation:v1\x00"
 EDGE_VERSION = "hookstride.mtls-edge.v1"
 PRIVATE_DOMAIN = b"hookstride:mtls-readiness:v1\x00"
+RECEIPT_DOMAIN = b"hookstride:mtls-readiness-receipt:v1\x00"
 PRIVATE_URL = "http://hookstride-mtls-readiness:8095/private/v1/mtls-readiness"
 HEX = re.compile(r"[a-f0-9]{64}\Z")
 
@@ -141,12 +144,15 @@ async def _exchange(body, signature):
                     or reply.headers.get_list("Content-Encoding") not in ([], ["identity"])
                 ):
                     raise ValueError
+                signatures = reply.headers.get_list("X-Hookstride-MTLS-Readiness-Receipt-Signature")
+                if len(signatures) != 1:
+                    raise ValueError
                 raw = bytearray()
                 async for chunk in reply.aiter_raw():
                     if len(raw) + len(chunk) > 8192:
                         raise ValueError
                     raw.extend(chunk)
-                return json.loads(raw)
+                return bytes(raw), signatures[0]
 
 
 def unavailable():
@@ -166,12 +172,27 @@ def read_mtls_readiness(project):
         scope, ids = snapshot
         lease = verified_edge_lease()
         now = int(timezone.now().timestamp())
-        body = _canonical({**scope, "issued_at": now, "expires_at": now + 15})
+        body = _canonical({
+            **scope, "issued_at": now, "expires_at": now + 15, "request_id": str(uuid4()),
+        })
         signature = _b64(issuer_authorizer().sign(PRIVATE_DOMAIN + body))
-        receipt = async_to_sync(_exchange)(body, signature)
+        raw, proof = async_to_sync(_exchange)(body, signature)
+        # A signed command alone cannot authenticate a private HTTP reply.
+        # The real external TLS probe attests this living process public key;
+        # a different process or a replayed response to another request fails.
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(lease["instance"])).verify(
+            _decode(proof, 64), RECEIPT_DOMAIN + sha256(body).digest() + raw,
+        )
+        receipt = json.loads(raw)
         if (
             not isinstance(receipt, dict)
-            or set(receipt) != {"credentials", "instance", "project", "ready", "workspace"}
+            or set(receipt) != {
+                "credentials", "expires_at", "instance", "project", "ready", "target", "workspace",
+            }
+            or raw != _canonical(receipt)
+            or type(receipt["expires_at"]) is not int or receipt["expires_at"] != now + 15
+            or receipt["expires_at"] <= int(timezone.now().timestamp())
+            or receipt["target"] != scope["target"]
             or receipt["instance"] != lease["instance"]
             or receipt["project"] != scope["project"]
             or receipt["workspace"] != scope["workspace"]

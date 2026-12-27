@@ -2,6 +2,7 @@
 
 import json
 from datetime import timedelta
+from hashlib import sha256
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -13,12 +14,17 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.billing.models import WorkspaceGoAllocation
-from apps.controlplane.models import AccountMembership, ProjectSubscription
+from apps.controlplane.models import AccountMembership, ProjectSubscription, UserMFA
 from apps.destinations import inbound_mtls_readiness as readiness
 from apps.destinations.inbound_mtls_issuer import _b64
 from apps.destinations.models import InboundMTLSCredential
+from apps.security.models import WorkspaceSAMLBinding, WorkspaceSAMLConfiguration
+from apps.security.saml_identity import subject_digest
+from apps.security.saml_login import _issue_scoped_token
+from apps.webhooks.models import Account, Project
 from scripts.ops.mtls_staging_edge_probe import write_attestation
 from tests import test_inbound_mtls_credential_api as fixture_module
+from tests.enterprise_fixtures import enterprise_contract
 
 
 def test_signed_edge_lease_exact_instance_and_expiry(tmp_path, monkeypatch):
@@ -70,7 +76,12 @@ class InboundMTLSReadinessTests(TestCase):
         created = self.client.post(self.url(), self.input(), format="json", secure=True)
         self.assertEqual(created.status_code, 201, created.data)
         row = InboundMTLSCredential.objects.get(pk=created.data["credential"]["id"])
-        lease = {"instance": "a" * 64, "expires_at": int(now.timestamp()) + 120}
+        process_key = Ed25519PrivateKey.generate()
+        lease = {
+            "instance": process_key.public_key().public_bytes_raw().hex(),
+            "expires_at": int(now.timestamp()) + 120,
+        }
+        replies = []
         seen = []
 
         async def exchange(body, signature):
@@ -79,11 +90,16 @@ class InboundMTLSReadinessTests(TestCase):
             self.assertEqual(command["project"], str(self.project.pk))
             self.assertEqual(command["credentials"][0]["generation"], str(row.generation))
             seen.append(command)
-            return {
+            response = {
                 "instance": lease["instance"], "project": str(self.project.pk),
                 "workspace": str(self.account.pk), "ready": True,
+                "target": command["target"], "expires_at": command["expires_at"],
                 "credentials": [{"generation": str(row.generation), "projected": True}],
             }
+            raw = readiness._canonical(response)
+            proof = _b64(process_key.sign(readiness.RECEIPT_DOMAIN + sha256(body).digest() + raw))
+            replies.append((raw, proof))
+            return raw, proof
 
         route = self.url() + "readiness/"
         with (
@@ -107,15 +123,35 @@ class InboundMTLSReadinessTests(TestCase):
             self.assertEqual(len(seen), 1)
 
             async def wrong_instance(body, signature):
-                result = await exchange(body, signature)
+                raw, _ = await exchange(body, signature)
+                result = json.loads(raw)
                 result["instance"] = "b" * 64
-                return result
+                forged = readiness._canonical(result)
+                proof = _b64(process_key.sign(
+                    readiness.RECEIPT_DOMAIN + sha256(body).digest() + forged
+                ))
+                return forged, proof
 
-            with patch(
-                "apps.destinations.inbound_mtls_readiness._exchange", side_effect=wrong_instance,
-            ):
-                result = self.client.get(route, secure=True)
-                self.assertEqual(result.data, readiness.unavailable())
+            async def wrong_key(body, signature):
+                raw, _ = await exchange(body, signature)
+                proof = _b64(Ed25519PrivateKey.generate().sign(
+                    readiness.RECEIPT_DOMAIN + sha256(body).digest() + raw
+                ))
+                return raw, proof
+
+            async def tampered(body, signature):
+                raw, proof = await exchange(body, signature)
+                return raw + b" ", proof
+
+            async def replay(body, signature):
+                return replies[0]
+
+            for fake in (wrong_instance, wrong_key, tampered, replay):
+                with patch(
+                    "apps.destinations.inbound_mtls_readiness._exchange", side_effect=fake,
+                ):
+                    result = self.client.get(route, secure=True)
+                    self.assertEqual(result.data, readiness.unavailable())
 
         def revoked(project):
             projection = readiness.readiness_scope(project)
@@ -128,3 +164,47 @@ class InboundMTLSReadinessTests(TestCase):
             result = self.client.get(route, secure=True)
             self.assertIn(result.status_code, (401, 403, 404))
             self.assertNotIn("project_projected", str(result.data))
+
+
+    def test_real_workspace_saml_scope_and_revoked_binding_after_read(self):
+        now = timezone.now()
+        member = AccountMembership.objects.get(account=self.account, user=self.admin)
+        self.assertTrue(
+            UserMFA.objects.filter(user=self.admin, confirmed_at__isnull=False).exists()
+        )
+        config = WorkspaceSAMLConfiguration.objects.create(
+            account=self.account, enterprise_contract=enterprise_contract(self.account, now=now),
+            certificate_expires_at=now + timedelta(days=1),
+        )
+        binding = WorkspaceSAMLBinding.objects.create(
+            membership=member, configuration=config, subject_digest=subject_digest("fixture"),
+            configuration_revision=config.revision, trust_updated_at=config.updated_at,
+            membership_updated_at=member.updated_at,
+        )
+        foreign_account = Account.objects.create(
+            name="Another workspace", slug="other-saml-readiness",
+        )
+        foreign = Project.objects.create(account=foreign_account, name="Other", slug="other")
+        AccountMembership.objects.create(
+            account=foreign_account, user=self.admin, role=AccountMembership.Role.ADMIN,
+        )
+        raw = _issue_scoped_token(binding, None)["token"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+        route = self.url() + "readiness/"
+        result = self.client.get(route, secure=True)
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data, readiness.unavailable())
+        self.assertEqual(
+            self.client.get(self.url(foreign) + "readiness/", secure=True).status_code, 403,
+        )
+
+        def revoke_after_read(project):
+            WorkspaceSAMLBinding.objects.filter(pk=binding.pk).delete()
+            return readiness.unavailable(), None
+
+        with patch(
+            "apps.destinations.inbound_mtls_api.read_mtls_readiness", side_effect=revoke_after_read,
+        ):
+            result = self.client.get(route, secure=True)
+        self.assertIn(result.status_code, (401, 403))
+        self.assertNotIn("project_projected", str(result.data))
