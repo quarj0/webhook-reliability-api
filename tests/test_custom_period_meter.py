@@ -38,6 +38,22 @@ class CustomDebitRuntimeTests(TransactionTestCase):
     intent = checkout.CustomCheckoutAuthorityTests.intent
     provider_verification = checkout.CustomCheckoutAuthorityTests.provider_verification
 
+    def tearDown(self):
+        # Cross-schema foreign keys in the actual EventPlan fixture require
+        # removing only the disposable Go target before Django public flush.
+        cfg=connection.settings_dict
+        self.assertEqual((cfg["HOST"],cfg["NAME"]),("127.0.0.1","test_hookstride_source_test"))
+        self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"),"github-hosted")
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
+            cursor.execute(
+                "SELECT EXISTS(SELECT FROM pg_roles WHERE rolname='event_plan_outbound_fixture')",
+            )
+            if cursor.fetchone()[0]:
+                cursor.execute("DROP OWNED BY event_plan_outbound_fixture")
+                cursor.execute("DROP ROLE event_plan_outbound_fixture")
+        super().tearDown()
+
     @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires real Go fixture")
     @patch(checkout.RUNTIME, return_value=True)
     @patch(checkout.INITIALIZE, side_effect=initialize)
@@ -287,11 +303,11 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 ("write","events:write",False),("read","events:read",False),
                 ("revoked","events:write",True),
             ):
-                key=hashlib.sha256(f"whrk_synthetic_event_plan_{name}".encode()).digest()
+                api_digest=hashlib.sha256(f"whrk_synthetic_event_plan_{name}".encode()).digest()
                 cursor.execute(
                     """INSERT INTO hookstride_data.api_keys(digest,project_id,scopes,revoked_at)
                        VALUES(%s,%s,ARRAY[%s]::text[],CASE WHEN %s THEN clock_timestamp() END)""",
-                    (key,project,scope,revoked),
+                    (api_digest,project,scope,revoked),
                 )
             cursor.execute("CREATE ROLE event_plan_outbound_fixture LOGIN NOINHERIT "
                            "PASSWORD 'synthetic-event-plan-outbound'")
