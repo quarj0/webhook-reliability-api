@@ -330,7 +330,7 @@ def refresh_versioned_workspace(target, workspace_id, target_id, delivery_key, s
                 break
             for project, destination in endpoints:
                 cursor.execute(
-                    "SELECT hookstride_data.assert_event_plan_polling_meter_scope"
+                    "SELECT hookstride_data.assert_event_plan_polling"
                     "(%s,%s,%s,%s,true)",
                     (project,destination,target_id,manifest),
                 )
