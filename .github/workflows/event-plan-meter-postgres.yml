@@ -131,6 +131,7 @@ jobs:
           from xml.etree import ElementTree
           rows = ElementTree.parse(sys.argv[1]).findall(".//testcase")
           required = {
+              "test_new_team_clock_without_same_db_target_is_rolled_back",
               "test_source_debit_rolls_back_without_exact_both_target_lots",
               "test_mixed_legacy_and_payload_exact_once_across_concurrent_receipts",
               "test_team_period_first_then_old_credit_and_immediate_source_stop",

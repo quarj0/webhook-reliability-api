@@ -185,6 +185,36 @@ def install_guards(apps, editor):
             RETURN NEW;
         END;
         $guard$;
+        CREATE FUNCTION hookstride_event_plan_purchase_commit()
+        RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $guard$
+        BEGIN
+            -- Includes new purchases with no legacy balance: a source clock
+            -- alone must never commit without the exact same-DB target lot.
+            IF to_regclass('hookstride_data.event_plan_meter_lots') IS NULL OR NOT EXISTS(
+                SELECT FROM hookstride_data.event_plan_meter_lots n
+                JOIN public.billing_eventplanpurchase p ON p.id=n.purchase_id
+                JOIN public.billing_eventplancheckoutquote q ON q.id=p.quote_id
+                JOIN public.billing_eventplancheckoutpolicy cp ON cp.id=q.policy_id
+                JOIN hookstride_data.workspace_escrow_authority a
+                  ON a.singleton AND a.id=n.target_id
+                WHERE p.id=NEW.id AND p.workspace_id=NEW.workspace_id
+                  AND p.activated_at=NEW.activated_at AND p.revoked_at IS NULL
+                  AND p.seal_requested_at IS NULL AND p.activation_review_at IS NULL
+                  AND n.workspace_id=p.workspace_id AND n.kind=p.plan_code
+                  AND n.policy=p.payload_policy AND n.allocated=p.credit_units
+                  AND n.terms_sha256=q.terms_digest
+                  AND n.runtime_manifest_digest=cp.runtime_manifest_digest
+                  AND n.activation_digest=p.activation_digest
+                  AND n.activated_at=p.activated_at
+                  AND n.period_ends_at IS NOT DISTINCT FROM p.period_ends_at
+                  AND n.published_at=p.activated_at AND n.sealed_at IS NULL
+                  AND n.authority_until>clock_timestamp()
+            ) THEN RAISE EXCEPTION USING ERRCODE='HSB02',
+                MESSAGE='Paid clock requires atomic target activation';
+            END IF;
+            RETURN NEW;
+        END;
+        $guard$;
         CREATE TRIGGER wh_event_plan_legacy_immutable
             BEFORE INSERT OR UPDATE OR DELETE ON billing_eventplanlegacyreservation
             FOR EACH ROW EXECUTE FUNCTION hookstride_event_plan_reserve_legacy();
@@ -192,6 +222,12 @@ def install_guards(apps, editor):
             AFTER INSERT ON billing_eventplanlegacyreservation
             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
             EXECUTE FUNCTION hookstride_event_plan_legacy_commit();
+        CREATE CONSTRAINT TRIGGER wh_event_plan_purchase_same_db_commit
+            AFTER UPDATE ON billing_eventplanpurchase
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+            WHEN (OLD.activated_at IS NULL AND NEW.activated_at IS NOT NULL)
+            EXECUTE FUNCTION hookstride_event_plan_purchase_commit();
+        REVOKE ALL ON FUNCTION hookstride_event_plan_purchase_commit() FROM PUBLIC;
         REVOKE ALL ON TABLE public.billing_eventplanlegacyreservation FROM PUBLIC;
         REVOKE ALL ON FUNCTION hookstride_event_plan_reserve_legacy() FROM PUBLIC;
         REVOKE ALL ON FUNCTION hookstride_event_plan_legacy_commit() FROM PUBLIC;
@@ -202,10 +238,15 @@ def refuse_loss(apps, editor):
     if editor.connection.vendor == "postgresql":
         editor.execute("LOCK TABLE billing_eventplanlegacyreservation IN ACCESS EXCLUSIVE MODE")
     model = apps.get_model("billing", "EventPlanLegacyReservation")
-    if model.objects.using(editor.connection.alias).exists():
-        raise RuntimeError("Cannot reverse an existing legacy transfer reservation.")
+    purchases = apps.get_model("billing", "EventPlanPurchase")
+    if model.objects.using(editor.connection.alias).exists() or purchases.objects.using(
+        editor.connection.alias
+    ).filter(activated_at__isnull=False).exists():
+        raise RuntimeError("Cannot reverse an existing legacy transfer or activated purchase.")
     if editor.connection.vendor == "postgresql":
         editor.execute("""
+            DROP TRIGGER wh_event_plan_purchase_same_db_commit ON billing_eventplanpurchase;
+            DROP FUNCTION hookstride_event_plan_purchase_commit();
             DROP TRIGGER wh_event_plan_legacy_same_db_commit ON billing_eventplanlegacyreservation;
             DROP TRIGGER wh_event_plan_legacy_immutable ON billing_eventplanlegacyreservation;
             DROP FUNCTION hookstride_event_plan_legacy_commit();

@@ -204,6 +204,15 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
             return cursor.fetchone()[0]
 
+    def test_new_team_clock_without_same_db_target_is_rolled_back(self):
+        purchase = self.make_purchase("team",250_000)
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+        purchase.refresh_from_db()
+        self.assertIsNone(purchase.activated_at)
+        self.assertIsNone(purchase.period_starts_at)
+        self.assertIsNone(purchase.period_ends_at)
+
     def test_source_debit_rolls_back_without_exact_both_target_lots(self):
         subscription,old = self.legacy_balance()
         purchase = self.make_purchase()
@@ -381,7 +390,15 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         with transaction.atomic():
             self.stamp_fixture_activation(first)
             first_lot = self.publish_fixture_lot(first)
-        second = self.make_purchase()
+        # The executable checkout runtime is deliberately absent; future-purchase
+        # eligibility stays closed after first history until its own witness exists.
+        # Model the already independently paid second lot in this isolated owner
+        # meter fixture without changing the commercial guard in release source.
+        with patch(
+            "apps.billing.event_plan_authority.legacy_event_purchase_allowed",
+            return_value=True,
+        ):
+            second = self.make_purchase()
         with transaction.atomic():
             self.stamp_fixture_activation(second)
             second_lot = self.publish_fixture_lot(second)

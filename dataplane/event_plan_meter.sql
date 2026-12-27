@@ -684,6 +684,7 @@ BEGIN
     FOREACH object_oid IN ARRAY ARRAY[
         'public.hookstride_event_plan_reserve_legacy()'::regprocedure::oid,
         'public.hookstride_event_plan_legacy_commit()'::regprocedure::oid,
+        'public.hookstride_event_plan_purchase_commit()'::regprocedure::oid,
         'hookstride_data.event_plan_meter_source_matches(hookstride_data.event_plan_meter_lots)'::regprocedure::oid,
         'hookstride_data.event_plan_meter_conflicting_grant(uuid)'::regprocedure::oid,
         'hookstride_data.event_plan_meter_guard_lot()'::regprocedure::oid,

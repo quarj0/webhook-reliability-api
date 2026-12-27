@@ -15,7 +15,10 @@ subscription, original paid-record snapshots and observed balance. A source
 balance deduction is **not** committed separately: a deferred constraint
 requires the exact old and new target lots to be published atomically with
 the verified purchase activation, otherwise the old balance and source
-purchase roll back. No publisher or source command invokes this foundation.
+purchase roll back. Every new paid activation, even without a legacy
+transfer, has its own deferred same-DB exact target-lot proof; no source
+clock can commit without the published target. No publisher or source
+command invokes this foundation.
 
 Each receipt pins one policy; legacy event-v1 costs exactly one accepted unit,
 new payload-64kib-v1 costs ceil(uncompressed bytes / 64KiB), min 1 max 4,
