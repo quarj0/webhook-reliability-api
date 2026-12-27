@@ -181,7 +181,7 @@ BEGIN
        'leaf_fingerprint',leaf.certificate_fingerprint,'receiver_url_digest',leaf.receiver_url_digest,
        'valid_from',leaf.valid_from,'valid_until',leaf.valid_until,'required_at',leaf.required_at,
        'source_ciphertext_sha256',encode(sha256(convert_to(leaf.credential_ciphertext,'UTF8')),'hex'))::text,'UTF8')),
-   leaf.certificate_fingerprint,deadline;
+   leaf.certificate_fingerprint::text,deadline;
 END;
 $terms$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_current_terms(uuid,uuid,uuid,uuid,text,boolean) FROM PUBLIC;
