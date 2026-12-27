@@ -65,10 +65,13 @@ CREATE TRIGGER guard_versioned_inbound_held_receipt BEFORE INSERT OR UPDATE OR D
 
 CREATE FUNCTION hookstride_data.verify_event_plan_inbound_hold_transition(requested_hold uuid)
 RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
-DECLARE h hookstride_data.event_plan_holds%ROWTYPE; expected_status text; receipt_status text;
+DECLARE h hookstride_data.event_plan_holds%ROWTYPE; expected_status text; receipt_status text; custom_proved boolean:=false;
 BEGIN
  SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=requested_hold AND hold_kind='inbound';
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold unavailable'; END IF;
+ IF to_regprocedure('hookstride_data.custom_hold_transition_verified(uuid)') IS NOT NULL THEN
+   EXECUTE 'SELECT hookstride_data.custom_hold_transition_verified($1)' INTO custom_proved USING h.id;
+ END IF;
  expected_status:=CASE h.state WHEN 'held' THEN 'held_for_credits'
     WHEN 'released' THEN 'pending' ELSE 'expired_for_credits' END;
  receipt_status:=CASE h.state WHEN 'released' THEN 'released' ELSE expected_status END;
@@ -95,7 +98,8 @@ BEGIN
      OR e.credit_hold_id IS NOT NULL OR i.raw_bytes<>h.inbound_raw_bytes
      OR (h.state<>'expired' AND sha256(convert_to(e.payload::text,'UTF8'))<>i.body_digest)
      OR (h.state='expired' AND e.payload IS DISTINCT FROM 'null'::jsonb)
-     OR (h.state='released' AND (
+     OR (h.state='released' AND custom_proved AND f.event_id IS NOT NULL)
+     OR (h.state='released' AND NOT custom_proved AND (
        NOT hookstride_data.versioned_acceptance_queue_matches(
           i.event_id,h.project_id,i.destination_id,i.queue_kind,h.transition_xid)
        OR f.event_id IS NULL OR f.workspace_id<>h.workspace_id OR f.project_id<>h.project_id
@@ -105,7 +109,9 @@ BEGIN
      OR (h.state<>'released' AND (f.event_id IS NOT NULL
        OR EXISTS(SELECT FROM hookstride_data.delivery_outbox o WHERE o.event_id=i.event_id)
        OR EXISTS(SELECT FROM hookstride_data.polling_items pull WHERE pull.event_id=i.event_id)))))
- OR (h.state='released' AND NOT EXISTS(
+ OR (h.state='released' AND custom_proved AND EXISTS(SELECT FROM hookstride_data.event_plan_meter_receipts m
+       WHERE m.workspace_id=h.workspace_id AND m.project_id=h.project_id AND m.receipt_id=h.inbound_receipt_id))
+ OR (h.state='released' AND NOT custom_proved AND NOT EXISTS(
    SELECT FROM hookstride_data.event_plan_meter_receipts m
    WHERE m.workspace_id=h.workspace_id AND m.project_id=h.project_id AND m.target_id=h.target_id
      AND m.receipt_id=h.inbound_receipt_id AND m.kind='inbound'
@@ -211,6 +217,9 @@ BEGIN
  END LOOP;
  IF priority_wait AND hookstride_data.event_plan_older_hold_waiting(scope_row.workspace_id,target,manifest) THEN
    exhausted:=true;
+ ELSIF hookstride_data.versioned_hold_uses_custom(scope_row.workspace_id) THEN
+   EXECUTE 'SELECT NOT hookstride_data.custom_hold_affordable($1,$2,$3,$4,$5)'
+     INTO exhausted USING scope_row.workspace_id,tenant,target,manifest,greatest(1,(raw_bytes+65535)/65536)::integer;
  ELSE
    BEGIN
      PERFORM hookstride_data.event_plan_meter_debit(scope_row.workspace_id,target,tenant,gen_random_uuid(),
@@ -283,7 +292,7 @@ REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_inbound(uuid,uuid,uuid,te
 CREATE FUNCTION hookstride_data.finalize_event_plan_inbound_hold(requested_hold uuid,release_funded boolean)
 RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
 DECLARE h hookstride_data.event_plan_holds%ROWTYPE; item record; final_state text;
- charged record; locked_count integer:=0;
+ charged record; locked_count integer:=0; custom_funded boolean:=false;
 BEGIN
  SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=requested_hold AND hold_kind='inbound';
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold unavailable'; END IF;
@@ -300,6 +309,7 @@ BEGIN
    IF NOT hookstride_data.event_plan_inbound_hold_eligible(h.id)
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold source unavailable'; END IF;
    PERFORM hookstride_data.event_plan_hold_authority(h.workspace_id,h.project_id,h.target_id,h.runtime_manifest_digest);
+   custom_funded:=hookstride_data.versioned_hold_uses_custom(h.workspace_id);
    FOR item IN SELECT i.*,e.payload FROM hookstride_data.event_plan_hold_items i
      JOIN hookstride_data.events e ON e.id=i.event_id AND e.project_id=h.project_id
        AND e.destination_id=i.destination_id AND e.versioned_hold_id=h.id
@@ -321,11 +331,15 @@ BEGIN
      END IF;
    END LOOP;
    IF locked_count<>h.inbound_routed THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound held destination count differs'; END IF;
-   PERFORM hookstride_data.event_plan_lock_retention_plan(h.workspace_id,h.target_id);
-   SELECT * INTO charged FROM hookstride_data.event_plan_meter_debit(
-     h.workspace_id,h.target_id,h.project_id,h.inbound_receipt_id,'inbound',
-     h.inbound_raw_bytes,encode(h.fingerprint,'hex'));
-   IF NOT FOUND OR charged.duplicate THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold debit unavailable'; END IF;
+   IF custom_funded THEN
+     EXECUTE 'SELECT hookstride_data.custom_debit_held_inbound($1)' USING h.id;
+   ELSE
+     PERFORM hookstride_data.event_plan_lock_retention_plan(h.workspace_id,h.target_id);
+     SELECT * INTO charged FROM hookstride_data.event_plan_meter_debit(
+       h.workspace_id,h.target_id,h.project_id,h.inbound_receipt_id,'inbound',
+       h.inbound_raw_bytes,encode(h.fingerprint,'hex'));
+     IF NOT FOUND OR charged.duplicate THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold debit unavailable'; END IF;
+   END IF;
    IF clock_timestamp()>=h.expires_at OR NOT hookstride_data.event_plan_inbound_hold_eligible(h.id)
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold source changed during funding'; END IF;
    final_state:='released';
@@ -348,7 +362,7 @@ BEGIN
      PERFORM hookstride_data.assert_event_plan_polling(
        h.project_id,item.destination_id,h.target_id,h.runtime_manifest_digest,true);
    END LOOP;
-   PERFORM hookstride_data.record_event_plan_inbound_held_retention(h.id);
+   IF NOT custom_funded THEN PERFORM hookstride_data.record_event_plan_inbound_held_retention(h.id); END IF;
  END IF;
  UPDATE hookstride_data.inbound_receipts SET credit_hold_status=CASE final_state
     WHEN 'released' THEN 'released' ELSE 'expired_for_credits' END
@@ -408,3 +422,4 @@ BEGIN
  END LOOP;
 END;
 $acl$;
+

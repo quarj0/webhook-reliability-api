@@ -4,6 +4,7 @@
 -- install, role grant, provider key handling, or unverified raw count.
 CREATE TABLE hookstride_data.custom_funded_inbound_receipts (
     receipt_id uuid PRIMARY KEY,
+    hold_id uuid UNIQUE,
     versioned_acceptance_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
     period_id uuid NOT NULL,
     workspace_id uuid NOT NULL,
@@ -37,6 +38,7 @@ CREATE TABLE hookstride_data.custom_inbound_funded_deliveries (
     receipt_id uuid NOT NULL,
     project_id uuid NOT NULL,
     destination_id uuid NOT NULL,
+    queue_kind text NOT NULL CHECK(queue_kind IN('http','polling')),
     accepted_at timestamptz NOT NULL,
     FOREIGN KEY(receipt_id,project_id) REFERENCES
         hookstride_data.custom_funded_inbound_receipts(receipt_id,project_id)
@@ -45,22 +47,33 @@ CREATE INDEX custom_inbound_delivery_receipt ON hookstride_data.custom_inbound_f
 
 CREATE VIEW hookstride_data.custom_funded_delivery_terms AS
     SELECT event_id,period_id,workspace_id,project_id,destination_id,accepted_at,
-        retention_days,delivery_capacity_per_second,'outbound'::text AS funding_kind
+        retention_days,delivery_capacity_per_second,'outbound'::text AS funding_kind,queue_kind
     FROM hookstride_data.custom_funded_events
     UNION ALL
-    SELECT m.event_id,r.period_id,r.workspace_id,m.project_id,m.destination_id,m.accepted_at,
-        r.retention_days,r.delivery_capacity_per_second,'inbound'::text AS funding_kind
+    SELECT m.event_id,r.period_id,r.workspace_id,m.project_id,m.destination_id,r.accepted_at,
+        r.retention_days,r.delivery_capacity_per_second,'inbound'::text AS funding_kind,m.queue_kind
     FROM hookstride_data.custom_inbound_funded_deliveries m
     JOIN hookstride_data.custom_funded_inbound_receipts r
       ON r.receipt_id=m.receipt_id AND r.project_id=m.project_id;
 
 CREATE OR REPLACE FUNCTION hookstride_data.custom_guard_inbound_funded_insert()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
-DECLARE witness record; actual_routed bigint; scoped_routed bigint;
+DECLARE witness record; actual_routed bigint; scoped_routed bigint; current_target uuid;
 BEGIN
     IF NEW.versioned_acceptance_xid<>pg_current_xact_id()
        OR hookstride_data.custom_meter_workspace(NEW.project_id)<>NEW.workspace_id THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom inbound scope unavailable';
+    END IF;
+    IF NEW.hold_id IS NOT NULL THEN
+        SELECT target_id INTO current_target FROM hookstride_data.custom_period_grants
+          WHERE period_id=NEW.period_id AND workspace_id=NEW.workspace_id;
+        PERFORM hookstride_data.custom_assert_held_inbound_origin(
+            NEW.hold_id,NEW.receipt_id,NEW.workspace_id,NEW.project_id,NEW.source_id,
+            current_target,NEW.body_fingerprint,NEW.raw_bytes,NEW.routed);
+        PERFORM hookstride_data.custom_check_fresh_grant(
+            NEW.workspace_id,NEW.project_id,NEW.period_id,current_target,NEW.accepted_at,
+            NEW.consumed_before,NEW.consumed_after,NEW.retention_days,NEW.delivery_capacity_per_second);
+        RETURN NEW;
     END IF;
     SELECT * INTO witness FROM hookstride_data.versioned_inbound_acceptance_witness w
       WHERE w.receipt_id=NEW.receipt_id AND w.source_id=NEW.source_id
@@ -85,11 +98,11 @@ BEGIN
     -- delivery lineage key, and the initial scope supports HTTP only.
     SELECT count(*),count(*) FILTER(WHERE e.source_id=NEW.source_id AND e.replayed_from IS NULL
            AND e.status='pending' AND e.versioned_acceptance_xid=pg_current_xact_id()
-           AND o.versioned_acceptance_xid=pg_current_xact_id()
-           AND o.scope_project=e.project_id AND o.scope_destination=e.destination_id
-           AND o.lease_token IS NULL)
+           AND hookstride_data.versioned_acceptance_queue_matches(
+               e.id,e.project_id,e.destination_id,d.transport,pg_current_xact_id()))
       INTO actual_routed,scoped_routed
-      FROM hookstride_data.events e LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
+      FROM hookstride_data.events e LEFT JOIN hookstride_data.destinations d
+        ON d.id=e.destination_id AND d.project_id=e.project_id
       WHERE e.project_id=NEW.project_id AND e.idempotency_key='inbound:'||NEW.receipt_id::text;
     IF actual_routed<>NEW.routed OR scoped_routed<>NEW.routed THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom routed inbound scope differs';
@@ -113,21 +126,34 @@ CREATE TRIGGER custom_inbound_funded_apply AFTER INSERT
 CREATE OR REPLACE FUNCTION hookstride_data.custom_guard_inbound_delivery_mapping()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
 BEGIN
+    IF TG_OP='INSERT' AND EXISTS(
+        SELECT FROM hookstride_data.custom_funded_inbound_receipts r
+        JOIN hookstride_data.event_plan_holds h ON h.id=r.hold_id
+        JOIN hookstride_data.event_plan_hold_items i ON i.hold_id=h.id
+        JOIN hookstride_data.events e ON e.id=i.event_id AND e.versioned_hold_id=h.id
+        WHERE r.receipt_id=NEW.receipt_id AND r.project_id=NEW.project_id
+          AND r.versioned_acceptance_xid=pg_current_xact_id()
+          AND h.state='held' AND h.inbound_receipt_id=r.receipt_id AND h.hold_kind='inbound'
+          AND e.id=NEW.event_id AND e.project_id=NEW.project_id AND e.destination_id=NEW.destination_id
+          AND e.source_id=r.source_id AND e.status='held_for_credits'
+          AND i.queue_kind=NEW.queue_kind AND NEW.accepted_at=r.accepted_at
+          AND NOT EXISTS(SELECT FROM hookstride_data.custom_funded_events f WHERE f.event_id=e.id)
+    ) THEN RETURN NEW; END IF;
     IF TG_OP<>'INSERT' OR EXISTS(
         SELECT FROM hookstride_data.custom_funded_events existing WHERE existing.event_id=NEW.event_id
     ) OR NOT EXISTS(
         SELECT FROM hookstride_data.custom_funded_inbound_receipts r
         JOIN hookstride_data.events e ON e.project_id=r.project_id
           AND e.source_id=r.source_id AND e.idempotency_key='inbound:'||r.receipt_id::text
-        JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
+        JOIN hookstride_data.destinations d ON d.id=e.destination_id AND d.project_id=e.project_id
         WHERE r.receipt_id=NEW.receipt_id AND r.project_id=NEW.project_id
           AND r.versioned_acceptance_xid=pg_current_xact_id()
           AND e.id=NEW.event_id AND e.destination_id=NEW.destination_id
           AND e.created_at=NEW.accepted_at AND e.status='pending' AND e.replayed_from IS NULL
           AND e.versioned_acceptance_xid=r.versioned_acceptance_xid
-          AND o.versioned_acceptance_xid=r.versioned_acceptance_xid
-          AND o.scope_project=e.project_id AND o.scope_destination=e.destination_id
-          AND o.lease_token IS NULL
+          AND d.transport=NEW.queue_kind
+          AND hookstride_data.versioned_acceptance_queue_matches(
+              e.id,e.project_id,e.destination_id,NEW.queue_kind,r.versioned_acceptance_xid)
     ) THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom funded inbound delivery scope unavailable';
     END IF;
@@ -144,10 +170,21 @@ CREATE OR REPLACE FUNCTION hookstride_data.custom_map_inbound_deliveries()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
 DECLARE mapped bigint;
 BEGIN
+    IF NEW.hold_id IS NOT NULL THEN
+        INSERT INTO hookstride_data.custom_inbound_funded_deliveries(
+            event_id,receipt_id,project_id,destination_id,queue_kind,accepted_at)
+        SELECT i.event_id,NEW.receipt_id,NEW.project_id,i.destination_id,i.queue_kind,NEW.accepted_at
+        FROM hookstride_data.event_plan_hold_items i WHERE i.hold_id=NEW.hold_id;
+        GET DIAGNOSTICS mapped=ROW_COUNT;
+        IF mapped<>NEW.routed THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Custom held inbound delivery count differs'; END IF;
+        RETURN NULL;
+    END IF;
     INSERT INTO hookstride_data.custom_inbound_funded_deliveries(
-        event_id,receipt_id,project_id,destination_id,accepted_at)
-      SELECT e.id,NEW.receipt_id,e.project_id,e.destination_id,e.created_at
-      FROM hookstride_data.events e
+        event_id,receipt_id,project_id,destination_id,queue_kind,accepted_at)
+      SELECT e.id,NEW.receipt_id,e.project_id,e.destination_id,d.transport,e.created_at
+      FROM hookstride_data.events e JOIN hookstride_data.destinations d
+        ON d.id=e.destination_id AND d.project_id=e.project_id
       WHERE e.project_id=NEW.project_id AND e.source_id=NEW.source_id
         AND e.idempotency_key='inbound:'||NEW.receipt_id::text
         AND e.versioned_acceptance_xid=pg_current_xact_id();

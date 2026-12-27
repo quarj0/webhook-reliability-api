@@ -4,7 +4,9 @@ CREATE TABLE hookstride_data.event_plan_polling_projection(
  project_id uuid PRIMARY KEY,
  workspace_id uuid NOT NULL,
  target_id uuid NOT NULL,
- lot_id uuid NOT NULL,
+ lot_id uuid,
+ custom_period_id uuid,
+ CHECK(num_nonnulls(lot_id,custom_period_id)=1),
  runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[a-f0-9]{64}$'),
  config_generation bigint NOT NULL CHECK(config_generation>0),
  source_fence_epoch uuid NOT NULL,
@@ -91,6 +93,7 @@ CREATE FUNCTION hookstride_data.assert_event_plan_polling(
 ) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $poll$
 DECLARE q hookstride_data.event_plan_polling_projection%ROWTYPE;
  lot hookstride_data.event_plan_meter_lots%ROWTYPE;
+ custom_valid boolean:=false;
 BEGIN
  SELECT proj.* INTO q FROM hookstride_data.event_plan_polling_projection proj
  JOIN hookstride_data.projects p ON p.id=proj.project_id
@@ -117,7 +120,20 @@ BEGIN
           AND current_setting('role',true)='none'))
  FOR SHARE OF proj,p,s,a,b,d,e,stream,r NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned polling authority unavailable'; END IF;
- IF new_intake THEN
+ IF new_intake AND q.custom_period_id IS NOT NULL THEN
+    IF to_regclass('hookstride_data.custom_period_current_projects') IS NULL OR q.group_limit<>10
+    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Custom polling scope unavailable'; END IF;
+    EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+        JOIN hookstride_data.custom_period_current_projects cp ON cp.period_id=g.period_id
+          AND cp.workspace_id=g.workspace_id
+        WHERE g.period_id=$1 AND g.workspace_id=$2 AND g.target_id=$3 AND g.runtime_manifest_digest=$4
+          AND cp.project_id=$5 AND g.published_at=g.starts_at AND g.sealed_at IS NULL
+          AND g.starts_at<=clock_timestamp() AND g.ends_at>clock_timestamp() AND g.authority_until>clock_timestamp()
+          AND hookstride_data.custom_scope_paid_source(g.period_id,g.workspace_id,g.target_id,g.runtime_manifest_digest)
+        FOR SHARE OF g,cp NOWAIT)'
+    INTO custom_valid USING q.custom_period_id,q.workspace_id,q.target_id,q.runtime_manifest_digest,tenant;
+    IF NOT custom_valid THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Custom polling funding unavailable'; END IF;
+ ELSIF new_intake THEN
     SELECT l.* INTO lot FROM hookstride_data.event_plan_meter_lots l
     JOIN hookstride_data.event_plan_meter_current_projects b ON b.lot_id=l.lot_id AND b.workspace_id=l.workspace_id
     WHERE l.lot_id=q.lot_id AND l.workspace_id=q.workspace_id AND l.target_id=q.target_id
@@ -332,4 +348,5 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint) FROM PUBLIC;
+
 
