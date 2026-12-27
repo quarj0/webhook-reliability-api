@@ -88,6 +88,8 @@ class RegularAuthIssuerTests(TestCase):
 
     def test_email_mfa_records_actual_server_verified_method_not_spoofed_request(self):
         challenge = self.email_challenge()
+        self.assertTrue(challenge.startswith("mfa-primary."))
+        self.assertIsNone(cache.get("control:mfa-api:" + digest("control-mfa:" + challenge)))
         result = self.enroll_and_complete(challenge)
         self.assertEqual(result.status_code, 200, result.data)
         token = ControlToken.objects.get(user=self.user)
@@ -317,3 +319,25 @@ class RegularAuthIssuerTests(TestCase):
         # A genuine fresh sign-in can still complete the existing deferred
         # customer flow; the security change does not revoke the replacement session.
         self.assertTrue(ControlToken.objects.filter(user=self.user, is_active=True).exists())
+
+    @override_settings(DASHBOARD_OPTIONAL_MFA=True)
+    def test_mfa_disable_fails_closed_if_generation_rotation_is_not_persisted(self):
+        result = self.enroll_and_complete(self.email_challenge())
+        self.assertEqual(result.status_code, 200, result.data)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {result.data['token']}")
+        real_set = cache.set
+
+        def lose_generation(key, *args, **kwargs):
+            if key.startswith("control:mfa-generation:"):
+                return None
+            return real_set(key, *args, **kwargs)
+
+        with patch("apps.security.mfa_api.cache.set", side_effect=lose_generation):
+            denied = self.client.post(
+                "/control/v2/security/authenticator/disable/",
+                {"code": result.data["recovery_codes"][0]}, format="json", secure=True,
+            )
+        self.assertEqual(denied.status_code, 400, denied.data)
+        self.assertTrue(ControlToken.objects.filter(user=self.user, is_active=True).exists())
+        from apps.security.mfa import has_mfa
+        self.assertTrue(has_mfa(self.user))

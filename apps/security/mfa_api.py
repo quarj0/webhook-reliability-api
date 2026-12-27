@@ -39,6 +39,8 @@ SETTINGS_CHALLENGE_PREFIX = "mfa-settings."
 SETTINGS_CACHE_PREFIX = "control:mfa-settings-api:"
 GOOGLE_CHALLENGE_PREFIX = "mfa-google."
 GOOGLE_CACHE_PREFIX = "control:mfa-google-api:"
+PRIMARY_CHALLENGE_PREFIX = "mfa-primary."
+PRIMARY_CACHE_PREFIX = "control:mfa-primary-api:"
 
 
 def _mfa_generation_key(user):
@@ -81,7 +83,10 @@ def _cache_key(challenge):
         prefix = SETTINGS_CACHE_PREFIX
     elif challenge.startswith(GOOGLE_CHALLENGE_PREFIX):
         prefix = GOOGLE_CACHE_PREFIX
+    elif challenge.startswith(PRIMARY_CHALLENGE_PREFIX):
+        prefix = PRIMARY_CACHE_PREFIX
     else:
+        # Legacy cache records cannot carry the new proof generation.
         prefix = "control:mfa-api:"
     return prefix + digest("control-mfa:" + challenge)
 
@@ -104,6 +109,10 @@ def issue_api_challenge(user, *, login_method=None, settings_session=None, googl
         challenge = GOOGLE_CHALLENGE_PREFIX + challenge
         principal = {"user": str(user.pk), "identity": str(google_identity.pk),
                      "subject": google_identity.subject}
+    else:
+        # Older rolling images only read control:mfa-api; never permit them
+        # to consume a challenge issued with the new generation contract.
+        challenge = PRIMARY_CHALLENGE_PREFIX + challenge
     key = _cache_key(challenge)
     cache.set(key, principal, timeout=CHALLENGE_SECONDS)
     bind_api_challenge(key, user, timeout=CHALLENGE_SECONDS)
@@ -375,8 +384,11 @@ class MFASettingsDisableView(ControlPlaneAuthenticatedView):
         # Rotate the cache generation while the same exact user is locked;
         # any pre-disable proof (including an earlier unenrolled generation)
         # is invalid and a missing global cache value always fails closed.
-        cache.set(_mfa_generation_key(user), secrets.token_urlsafe(32),
-                  timeout=CHALLENGE_SECONDS * 2)
+        next_generation = secrets.token_urlsafe(32)
+        generation_key = _mfa_generation_key(user)
+        cache.set(generation_key, next_generation, timeout=CHALLENGE_SECONDS * 2)
+        if cache.get(generation_key) != next_generation:
+            raise ValidationError("Could not update authenticator security. Try again.")
         now = timezone.now()
         # Deliberate MFA disable also revokes backup factors and pending proofs.
         RecoveryPasskey.objects.filter(identity__user=user, revoked_at__isnull=True).update(
