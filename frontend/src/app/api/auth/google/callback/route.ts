@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import { googleSignInEnabled } from "@/lib/google-signin-policy";
 import { supportTicketDestination } from "@/lib/support-ticket";
 import {
@@ -112,7 +114,7 @@ export async function GET(request: NextRequest) {
 
     const django = await djangoFetch("/control/v1/auth/google/verify/", {
       method: "POST",
-      headers: { "X-Hookstride-MFA-Flow": "next" },
+      headers: new Headers([...browserLoginHeaders(request), ["X-Hookstride-MFA-Flow", "next"]]),
       body: JSON.stringify({
         id_token: token.id_token,
         nonce: state.nonce,
@@ -154,6 +156,7 @@ export async function GET(request: NextRequest) {
     const result = NextResponse.redirect(new URL(destination, request.url), {
       headers: { "Cache-Control": "no-store" },
     });
+    await attestLoginMetadata(request, verified.token);
     result.cookies.set(
       SESSION_COOKIE,
       sealSessionToken(verified.token, verified.expires_at),

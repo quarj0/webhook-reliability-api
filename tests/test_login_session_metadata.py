@@ -37,7 +37,7 @@ def session(db):
     return user, token, raw
 
 
-def signed_post(client, token_hash, *, ip="203.0.113.8", ua=UA, age=0, secret=KEY):
+def signed_post(client, token_hash, *, ip="1.1.1.1", ua=UA, age=0, secret=KEY):
     body = json.dumps({
         "timestamp": int(timezone.now().timestamp()) - age, "ip": ip, "user_agent": ua,
     }, separators=(",", ":")).encode()
@@ -53,14 +53,14 @@ def test_attestation_belongs_to_new_login_and_cannot_overwrite(session):
     client = client_for(raw)
     assert signed_post(client, token.token_hash).status_code == 204
     row = client.get(URL).json()["sessions"][0]
-    assert row["ip"] == "203.0.113.8"
+    assert row["ip"] == "1.1.1.1"
     assert row["device"] == "Chrome on Windows"
     assert row["metadata_source"] == "frontend_edge"
     assert UA not in json.dumps(row)
     assert token.token_hash not in json.dumps(row)
-    assert signed_post(client, token.token_hash, ip="203.0.113.9").status_code == 204
+    assert signed_post(client, token.token_hash, ip="8.8.8.8").status_code == 204
     token.refresh_from_db()
-    assert token.login_ip == "203.0.113.8"
+    assert token.login_ip == "1.1.1.1"
     another, other_raw = _issue_control_token(user)
     assert signed_post(client_for(other_raw), token.token_hash).status_code == 403
     another.refresh_from_db()
@@ -119,6 +119,7 @@ def test_actual_passwordless_login_captures_api_peer_not_spoofed_header(session)
     assert token.login_ip == "192.0.2.15"
     assert token.login_device == "Chrome on Windows"
     assert token.login_metadata_source == "api_peer"
+    assert client_for(raw).get(URL).json()["sessions"][0]["ip"] is None
 
 
 @override_settings(HOOKSTRIDE_LOGIN_METADATA_SECRET=KEY)
@@ -151,3 +152,25 @@ def test_device_hint_is_coarse_and_bounded():
     assert device_hint("injected\nChrome/130") is None
     assert device_hint("Chrome/130" * 100) is None
     assert device_hint("custom agent") is None
+
+
+@pytest.mark.parametrize("ip", ["10.0.8.7", "203.0.113.8", "224.0.0.1",
+                                  "2a06:98c0:3600::103", "::ffff:192.168.1.1"])
+@override_settings(HOOKSTRIDE_LOGIN_METADATA_SECRET=KEY)
+def test_non_public_attestation_and_historical_ip_are_hidden(session, ip):
+    _, token, raw = session
+    client = client_for(raw)
+    assert signed_post(client, token.token_hash, ip=ip).status_code == 204
+    token.refresh_from_db()
+    assert token.login_ip is None
+    assert client.get(URL).json()["sessions"][0]["ip"] is None
+    ControlToken.objects.filter(pk=token.pk).update(login_ip=ip)
+    assert client.get(URL).json()["sessions"][0]["ip"] is None
+
+
+def test_public_api_peer_is_not_disclosed_as_visitor(session):
+    _, token, raw = session
+    ControlToken.objects.filter(pk=token.pk).update(
+        login_ip="8.8.8.8", login_metadata_source="api_peer",
+    )
+    assert client_for(raw).get(URL).json()["sessions"][0]["ip"] is None

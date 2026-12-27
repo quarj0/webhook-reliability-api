@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -39,7 +41,7 @@ export async function POST(request: NextRequest) {
   try {
     const response = await djangoFetch("/control/v1/auth/email/verify/", {
       method: "POST",
-      headers: { "X-Hookstride-MFA-Flow": "next" },
+      headers: new Headers([...browserLoginHeaders(request), ["X-Hookstride-MFA-Flow", "next"]]),
       body: JSON.stringify({ challenge: body.challenge, code: body.code }),
     });
     const data = (await readResponse(response)) as Verified;
@@ -78,6 +80,7 @@ export async function POST(request: NextRequest) {
       { user: data.user },
       { headers: { "Cache-Control": "no-store" } },
     );
+    await attestLoginMetadata(request, data.token);
     result.cookies.set(
       SESSION_COOKIE,
       sealSessionToken(data.token, data.expires_at),
