@@ -56,7 +56,7 @@ export function InboundMTLS({projectId}:{projectId:string}){
       }else if(revoked&&revoked.id===id&&revoked.revoked_at){
         setStatus(prev=>prev?{...prev,credentials:prev.credentials.map(c=>c.id===id?revoked:c)}:null);
       }else{
-        setStatus(null);setError(response.status===403?"Sign in with your authenticator and confirm the custom contract.":"Credential change could not be confirmed. Reopen API Keys & Security to verify status.");
+        setStatus(null);setError(response.status===403?"Sign in with your authenticator and confirm your workspace’s mTLS entitlement.":"Credential change could not be confirmed. Reopen API Keys & Security to verify status.");
       }
     }catch{if(alive.current){setStatus(null);setError("Credential change could not be confirmed. Reopen API Keys & Security to verify status.");}}
     finally{pending.current=false;if(alive.current){setBusy(false);setConfirmation(null);}}
@@ -75,9 +75,9 @@ export function InboundMTLS({projectId}:{projectId:string}){
   const revoke=(credential:InboundMTLSMetadata)=>setConfirmation(credential.id);
   return <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-4" aria-label="Inbound mutual TLS">
     <div className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-indigo-300"/><h3 className="text-sm font-semibold text-zinc-100">Inbound client authentication (mTLS)</h3></div>
-    <p className="text-xs text-zinc-400">Prepare a client-authentication certificate and separate send-only credential for a dedicated enterprise TLS endpoint. This does not activate the listener. Never upload the client private key here.</p>
+    <p className="text-xs text-zinc-400">Prepare a client-authentication certificate and separate send-only credential for a dedicated mutual TLS endpoint. This does not activate the listener. Never upload the client private key here.</p>
     {status&&<>
-      {!status.entitled&&<p className="text-xs text-zinc-400">An approved custom contract is required to prepare new client credentials.</p>}
+      {!status.entitled&&<p className="text-xs text-zinc-400">An active Flex, Team or eligible Custom plan is required to prepare new client credentials.</p>}
       {status.credentials.length===0&&<p className="text-xs text-zinc-400">No inbound client credentials prepared.</p>}
       {status.credentials.map(credential=><div key={credential.id} className="rounded-lg border border-zinc-800 p-3 space-y-2">
         <p className="text-xs text-zinc-100 font-medium">{credential.name} · {credential.revoked_at?"Revoked":new Date(credential.expires_at)<=new Date()?"Expired":"Prepared"}</p>

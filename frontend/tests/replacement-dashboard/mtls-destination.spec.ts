@@ -43,6 +43,7 @@ test("Production destination certificate UI is capability gated, never persists 
   await expect(button).toBeVisible();
   await expect(page.getByRole("button",{name:"Client certificate Polling Receiver"})).toHaveCount(0);
   let state="not_configured";
+  let entitled=false;
   const certificate="-----BEGIN CERTIFICATE-----\nPUBLIC-FIXTURE\n-----END CERTIFICATE-----";
   const privateKey="-----BEGIN PRIVATE KEY-----\nSYNTHETIC-FIXTURE-ONLY\n-----END PRIVATE KEY-----";
   const writes:unknown[]=[];
@@ -50,11 +51,15 @@ test("Production destination certificate UI is capability gated, never persists 
     const req=route.request();
     if(req.method()==="PUT") {writes.push(req.postDataJSON());state="prepared";}
     if(req.method()==="DELETE") {writes.push("revoke");state="revoked";}
-    return route.fulfill({json:{entitled:true,state,activation_available:false,delivery_authentication_enforced:false,
+    return route.fulfill({json:{entitled,state,activation_available:false,delivery_authentication_enforced:false,
       fingerprint:state==="not_configured"?null:"a".repeat(64),valid_until:state==="not_configured"?null:"2030-01-01T00:00:00Z",updated_at:null}});
   });
   await button.click();
   const dialog=page.getByRole("dialog",{name:"Client certificate settings"});
+  await expect(dialog).toContainText("An active Flex, Team or eligible Custom plan is required");
+  await expect(dialog.getByRole("button",{name:"Prepare certificate",exact:true})).toHaveCount(0);
+  await dialog.getByRole("button",{name:"Done"}).click();
+  entitled=true;await button.click();
   await dialog.getByLabel("PEM certificate chain").fill(certificate);
   await dialog.getByLabel("Matching PEM private key").fill(privateKey);
   await dialog.getByRole("button",{name:"Prepare certificate",exact:true}).click();
@@ -90,6 +95,7 @@ test("inbound mTLS preparation stays scoped and reveals token once without activ
   const token="whmtls_"+"b".repeat(64);
   const credential={id:destinationId,name:"QA client",masked_key:token.slice(0,15)+"…"+token.slice(-4),certificate_fingerprint:"a".repeat(64),certificate_expires_at:"2030-01-01T00:00:00Z",expires_at:"2030-01-01T00:00:00Z",created_at:"2026-12-21T00:00:00Z",revoked_at:null as string|null};
   let credentials:typeof credential[]=[];
+  let entitled=false;
   const writes:unknown[]=[];
   await page.route("**/api/dashboard/live**",async route=>{
     const url=new URL(route.request().url());
@@ -101,13 +107,16 @@ test("inbound mTLS preparation stays scoped and reveals token once without activ
     const req=route.request();
     if(req.method()==="POST"){writes.push(req.postDataJSON());credentials=[credential];return route.fulfill({status:201,json:{credential,token,runtime_available:false}});}
     if(req.method()==="DELETE"){writes.push("revoke");credential.revoked_at="2026-12-21T01:00:00Z";return route.fulfill({json:credential});}
-    return route.fulfill({json:{project_id:projectId,environment:"production",entitled:true,runtime_available:false,credentials}});
+    return route.fulfill({json:{project_id:projectId,environment:"production",entitled,runtime_available:false,credentials}});
   });
   await page.goto("/dashboard?mode=production&section=overview");
   await page.locator("nav").getByRole("button",{name:/API Keys/}).click();
   const section=page.getByRole("region",{name:"Inbound mutual TLS"});
   await expect(section).toHaveCount(0);
   capability=true; await page.reload();await expect(section).toBeVisible();
+  await expect(section).toContainText("An active Flex, Team or eligible Custom plan is required");
+  await expect(section.getByRole("button",{name:"Prepare inbound credential"})).toHaveCount(0);
+  entitled=true;await page.reload();
   await section.getByLabel("Credential name").fill("QA client");
   const leaf=section.getByLabel("Public client-authentication leaf certificate (PEM)");
   await leaf.fill(cert+"\n-----BEGIN PRIVATE KEY-----");
