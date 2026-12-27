@@ -3217,6 +3217,198 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     )
                     self.assertEqual(cursor.fetchone(),(False,True))
 
+    def test_restricted_versioned_router_lineage_and_legacy_commit_fence(self):
+        # Install only in the disposable same-DB fixture, before any authority.
+        role="event_plan_router_fixture"
+        password="synthetic-event-plan-router"
+        digest_key=hashlib.sha256(b"synthetic-router-key").digest()
+        destination=Endpoint.objects.create(
+            project=self.project,name="Router witness",
+            url="https://example.invalid/router",
+        )
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            for filename in (
+                "polling_control_authority.sql","polling_runtime_authority.sql",
+                "polling_role_readiness.sql","polling_lease_schema.sql","polling_leases.sql",
+                "polling_projection.sql","event_plan_polling.sql","event_plan_holds.sql",
+                "event_plan_outbound_acceptance.sql","event_plan_funded_retention.sql",
+                "event_plan_inbound_acceptance.sql","event_plan_inbound_holds.sql",
+                "versioned_billing_router.sql",
+            ):
+                cursor.execute((ROOT/"dataplane"/filename).read_text())
+            cursor.execute(
+                "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                (self.project.pk,destination.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.api_keys(digest,project_id,scopes) "
+                "VALUES(%s,%s,ARRAY['events:write'])",(digest_key,self.project.pk),
+            )
+            cursor.execute(
+                "CREATE ROLE event_plan_router_fixture LOGIN NOINHERIT "
+                "PASSWORD 'synthetic-event-plan-router'",
+            )
+        self.addCleanup(self._drop_router_fixture_role)
+        with connection.cursor() as cursor:
+            cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO event_plan_router_fixture")
+            for signature in (
+                "versioned_billing_router_heartbeat(uuid,text)",
+                "versioned_billing_route_key(bytea)",
+                "versioned_billing_route_project(uuid)",
+                "versioned_billing_route_source(uuid,uuid)",
+            ):
+                cursor.execute(
+                    f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} "
+                    "TO event_plan_router_fixture",
+                )
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_billing_router_runtime
+                   (singleton,login_oid,target_id,runtime_manifest_digest,commissioning_until,
+                    authority_until)
+                   VALUES(true,%s::regrole::oid,%s,%s,clock_timestamp()+interval '1 hour',
+                          clock_timestamp()-interval '1 second')""",
+                (role,self.target,"b"*64),
+            )
+        cfg=connection.settings_dict
+        dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+            user=role,password=password,sslmode="disable",
+        )
+        with connect(dsn,autocommit=True) as router:
+            router.execute(
+                "SELECT hookstride_data.versioned_billing_router_heartbeat(%s,%s)",
+                (self.target,"b"*64),
+            )
+            self.assertEqual(router.execute(
+                "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
+            ).fetchone(),("legacy",))
+            self._activate_free()
+            self.assertEqual(router.execute(
+                "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
+            ).fetchone(),("versioned",))
+            with self.assertRaises(Error):
+                router.execute("SELECT * FROM hookstride_data.events")
+            with (
+                self.assertRaisesMessage(DatabaseError,"current funding or hold witness"),
+                transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    """INSERT INTO hookstride_data.events(id,project_id,destination_id,
+                       event_type,payload) VALUES(%s,%s,%s,'fixture.unfunded','{}')""",
+                    (uuid4(),self.project.pk,destination.pk),
+                )
+            foreign_owner=verified_user(
+                email=f"router-foreign-{uuid4()}@example.invalid",workspace_name="Other router",
+            )
+            foreign_project=create_test_project(foreign_owner)
+            sibling=Project.objects.create(
+                account_id=self.project.account_id,name="Router scope mismatch",
+                slug="router-mismapped-synthetic",environment=Project.Environment.PRODUCTION,
+            )
+            sibling_destination=uuid4()
+            sibling_source=uuid4()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO hookstride_data.projects(id,config_expires_at) "
+                    "VALUES(%s,clock_timestamp()+interval '1 hour')",(sibling.pk,),
+                )
+                cursor.execute(
+                    "INSERT INTO hookstride_data.workspace_intake_projects VALUES(%s,%s)",
+                    (sibling.pk,foreign_project.account_id),
+                )
+                cursor.execute(
+                    "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                    (sibling.pk,sibling_destination),
+                )
+            for query,args in (
+                (
+                    """INSERT INTO hookstride_data.events(id,project_id,destination_id,
+                       event_type,payload) VALUES(%s,%s,%s,'fixture.scope','{}')""",
+                    (uuid4(),sibling.pk,sibling_destination),
+                ),
+                (
+                    """INSERT INTO hookstride_data.inbound_receipts
+                       (project_id,source_id,external_id,fingerprint,routed)
+                       VALUES(%s,%s,'mismapped-zero',%s,0)""",
+                    (sibling.pk,sibling_source,digest_key),
+                ),
+            ):
+                with (
+                    self.assertRaisesMessage(DatabaseError,"billing workspace scope differs"),
+                    transaction.atomic(),
+                    connection.cursor() as cursor,
+                ):
+                    cursor.execute(query,args)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM hookstride_data.inbound_receipts")
+                self.assertEqual(cursor.fetchone()[0],0)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM hookstride_data.events")
+                self.assertEqual(cursor.fetchone()[0],0)
+                cursor.execute("SELECT sum(consumed) FROM hookstride_data.event_plan_meter_lots")
+                self.assertEqual(cursor.fetchone()[0],0)
+                cursor.execute("CREATE SCHEMA billing_router_drift_fixture")
+                cursor.execute("CREATE TABLE billing_router_drift_fixture.data(value integer)")
+                cursor.execute(
+                    "GRANT SELECT(value) ON billing_router_drift_fixture.data "
+                    "TO event_plan_router_fixture",
+                )
+            try:
+                with self.assertRaises(Error):
+                    router.execute(
+                        "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
+                    )
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute("DROP SCHEMA billing_router_drift_fixture CASCADE")
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE hookstride_data.api_keys SET revoked_at=clock_timestamp() "
+                    "WHERE digest=%s",(digest_key,),
+                )
+            with self.assertRaises(Error):
+                router.execute(
+                    "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
+                )
+
+    def _drop_router_fixture_role(self):
+        with connection.cursor() as cursor:
+            cursor.execute("DROP OWNED BY event_plan_router_fixture")
+            cursor.execute("DROP ROLE event_plan_router_fixture")
+
+    def test_router_pristine_install_refuses_sealed_history_without_current_roster(self):
+        purchase=self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+            lot=self.publish_fixture_lot(purchase)
+        with transaction.atomic():
+            revoke_event_plan_purchase(purchase.record)
+        self.assertEqual(self._reconcile_lot(lot),"revoked")
+        with connection.cursor() as cursor:
+            # Synthetic historical-only fixture, never a data migration:
+            # simulate a prior schema with no retained current roster.
+            cursor.execute("TRUNCATE hookstride_data.event_plan_meter_current_projects")
+            cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_current_projects")
+            self.assertEqual(cursor.fetchone()[0],0)
+            cursor.execute(
+                "SELECT sealed_at IS NOT NULL FROM hookstride_data.event_plan_meter_lots "
+                "WHERE lot_id=%s",(lot,),
+            )
+            self.assertEqual(cursor.fetchone(),(True,))
+        with (
+            self.assertRaisesMessage(DatabaseError,"requires pristine authority"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute((ROOT/"dataplane/versioned_billing_router.sql").read_text())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_attribute WHERE attrelid="
+                "'hookstride_data.projects'::regclass AND attname='versioned_billing_target_id'",
+            )
+            self.assertEqual(cursor.fetchone()[0],0)
+
     def test_versioned_free_real_https_retention_and_duplicate(self):
         period=self._activate_free()
         self._run_restricted_outbound("retention-free")

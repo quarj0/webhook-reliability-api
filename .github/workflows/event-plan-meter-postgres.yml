@@ -21,6 +21,7 @@ on:
       - review/dev-event-plan-inbound-retention-composition-20261227
       - review/dev-event-plan-inbound-polling-20261227
       - review/dev-event-plan-inbound-holds-20261227
+      - review/dev-versioned-billing-router-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -54,6 +55,7 @@ on:
       - 'dataplane/event_plan_financial_reconciliation.sql'
       - 'dataplane/event_plan_inbound_acceptance*'
       - 'dataplane/event_plan_inbound_holds.sql'
+      - 'dataplane/versioned_billing_router.sql'
       - 'dataplane/inbound_managed.go'
 permissions:
   contents: read
