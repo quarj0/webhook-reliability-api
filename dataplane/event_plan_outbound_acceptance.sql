@@ -180,7 +180,9 @@ BEGIN
            OR item->>'endpoint' IS NULL
            OR item->>'endpoint' !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
            OR jsonb_typeof(item->'event_type') IS DISTINCT FROM 'string'
-           OR (item->>'event_type') COLLATE "C" !~ '^[ -~]{1,160}           OR NOT item ? 'payload'
+           OR (item->>'event_type') COLLATE "C" !~ '^[ -~]{1,160}$'
+           OR (SELECT count(*) FROM jsonb_object_keys(item))<>3
+           OR NOT item ? 'payload'
            OR jsonb_typeof(raw_payloads->(item->>'endpoint')) IS DISTINCT FROM 'string'
         THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid event request';
         END IF;
@@ -287,97 +289,6 @@ BEGIN
        OR NOT EXISTS(SELECT FROM hookstride_data.projects p
                      WHERE p.id=tenant AND p.active AND p.config_expires_at>clock_timestamp())
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned authority expired';
-    END IF;
-    RETURN QUERY SELECT output,false,accepted_at;
-EXCEPTION WHEN lock_not_available THEN
-    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned scope busy; retry';
-END;
-$outbound$;
-REVOKE ALL ON FUNCTION hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)
-    FROM PUBLIC;
-
-           OR (SELECT count(*) FROM jsonb_object_keys(item))<>3
-           OR NOT item ? 'payload'
-           OR jsonb_typeof(raw_payloads->(item->>'endpoint')) IS DISTINCT FROM 'string'
-        THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid event request';
-        END IF;
-        original:=raw_payloads->>(item->>'endpoint');
-        IF octet_length(original) NOT BETWEEN 1 AND 262144
-           OR original::jsonb IS DISTINCT FROM item->'payload'
-        THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid measured event payload';
-        END IF;
-    END LOOP;
-    fingerprint:=sha256(convert_to(canonical_json,'UTF8'));
-    -- Return an existing exact receipt before any new meter or destination
-    -- action. Legacy-funded historical receipts are never charged again.
-    IF request_key<>'' THEN
-        INSERT INTO hookstride_data.acceptance_receipts
-            (project_id,scope,idempotency_key,fingerprint)
-        VALUES (tenant,request_scope,request_key,fingerprint)
-        ON CONFLICT DO NOTHING;
-        IF NOT FOUND THEN
-            SELECT r.fingerprint,r.result INTO prior_fingerprint,output
-            FROM hookstride_data.acceptance_receipts r
-            WHERE r.project_id=tenant AND r.scope=request_scope AND r.idempotency_key=request_key;
-            IF prior_fingerprint IS DISTINCT FROM fingerprint THEN
-                RAISE EXCEPTION USING ERRCODE='HS409',MESSAGE='idempotency differs';
-            END IF;
-            IF jsonb_typeof(output) IS DISTINCT FROM 'array' OR jsonb_array_length(output)=0 THEN
-                RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='receipt unavailable';
-            END IF;
-            RETURN QUERY SELECT output,true,clock_timestamp();
-            RETURN;
-        END IF;
-    END IF;
-    IF NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
-                  WHERE l.workspace_id=workspace AND l.target_id=target AND l.sealed_at IS NULL)
-       OR EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
-                 WHERE l.workspace_id=workspace AND l.sealed_at IS NULL
-                   AND (l.target_id<>target OR l.runtime_manifest_digest<>role_pin.runtime_manifest_digest))
-    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned authority unavailable';
-    END IF;
-    -- Lock each destination in deterministic order before accepting any event.
-    FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
-        endpoint:=(item->>'endpoint')::uuid;
-        SELECT d.transport INTO transport FROM hookstride_data.destinations d
-        WHERE d.project_id=tenant AND d.id=endpoint AND d.active FOR SHARE NOWAIT;
-        IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS400',MESSAGE='destination unavailable';
-        END IF;
-        IF transport<>'http' THEN
-            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned transport unavailable';
-        END IF;
-    END LOOP;
-    -- Events, exact per-destination versioned debit, outbox, and idempotency
-    -- result are one statement transaction. Any failed destination rolls back all.
-    accepted_at:=clock_timestamp();
-    FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
-        endpoint:=(item->>'endpoint')::uuid;
-        original:=raw_payloads->>(item->>'endpoint');
-        new_event:=gen_random_uuid();
-        IF role_pin.authority_until<=clock_timestamp() THEN
-            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned runtime unavailable';
-        END IF;
-        INSERT INTO hookstride_data.events
-            (id,project_id,destination_id,event_type,payload,idempotency_key,created_at)
-        VALUES(new_event,tenant,endpoint,item->>'event_type',item->'payload',
-               nullif(request_key,''),accepted_at);
-        PERFORM * FROM hookstride_data.event_plan_meter_debit(
-            workspace,target,tenant,new_event,'outbound',octet_length(original),
-            encode(sha256(fingerprint||convert_to(endpoint::text,'UTF8')),'hex')
-        );
-        IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='meter receipt unavailable';
-        END IF;
-        INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination)
-        VALUES(new_event,tenant,endpoint);
-        output:=output||jsonb_build_array(jsonb_build_object(
-            'id',new_event,'endpoint',endpoint,'event_type',item->>'event_type','status','pending'
-        ));
-    END LOOP;
-    IF request_key<>'' THEN
-        UPDATE hookstride_data.acceptance_receipts r SET result=output
-        WHERE r.project_id=tenant AND r.scope=request_scope AND r.idempotency_key=request_key;
-        IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='receipt unavailable';
-        END IF;
     END IF;
     RETURN QUERY SELECT output,false,accepted_at;
 EXCEPTION WHEN lock_not_available THEN
