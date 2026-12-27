@@ -18,13 +18,19 @@ from django.test import TransactionTestCase
 from django.utils import timezone
 from psycopg.conninfo import make_conninfo
 
+from apps.billing.event_plan_authority import revoke_event_plan_purchase
 from apps.billing.event_plan_runtime import (
     activate_paid_event_plan,
     legacy_intake_allowed,
     paid_purchase_activation_confirmed,
 )
 from apps.billing.go_escrow import GoEscrowConflict, _settle, require_legacy_intake_authority
-from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, WorkspaceGoAllocation
+from apps.billing.models import (
+    EventPlanLegacyReservation,
+    EventPlanLotReconciliation,
+    EventPlanPurchase,
+    WorkspaceGoAllocation,
+)
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord
@@ -611,7 +617,78 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts")
             self.assertEqual(cursor.fetchone()[0],0)
 
+    def _install_financial_reconciliation(self):
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/event_plan_financial_reconciliation.sql").read_text())
+
+    def _reconcile_lot(self,lot):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT hookstride_data.reconcile_event_plan_lot(%s,%s,%s)",
+                (self.project.account_id,self.target,lot),
+            )
+            return cursor.fetchone()[0]
+
+    def test_financial_revoked_pack_and_unexpired_team_are_exact(self):
+        self._install_financial_reconciliation()
+        purchase=self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+            lot=self.publish_fixture_lot(purchase)
+        self.assertEqual(self.debit(size=65537),("payload-64kib-v1",2,False))
+        with self.assertRaises(DatabaseError):
+            self._reconcile_lot(lot)
+        with self.assertRaises(DatabaseError),connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE hookstride_data.event_plan_meter_lots SET sealed_at=clock_timestamp() "
+                "WHERE lot_id=%s",
+                (lot,),
+            )
+        with self.assertRaises(DatabaseError),connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE hookstride_data.event_plan_lot_project_usage SET units=units+1 "
+                "WHERE lot_id=%s",
+                (lot,),
+            )
+        with transaction.atomic():
+            revoke_event_plan_purchase(purchase.record)
+        self.assertEqual(self._reconcile_lot(lot),"revoked")
+        self.assertEqual(self._reconcile_lot(lot),"revoked")
+        row=EventPlanLotReconciliation.objects.get(pk=lot)
+        self.assertEqual((row.purchase_id,row.consumed,row.allocated,row.policy),
+                         (purchase.pk,2,25000,"payload-64kib-v1"))
+        self.assertEqual(row.project_usage,{str(self.project.pk):2})
+        self.assertFalse(legacy_intake_allowed(self.project.account_id))
+        with self.assertRaises(DatabaseError):
+            EventPlanLotReconciliation.objects.filter(pk=lot).update(consumed=0)
+        team=self.make_purchase("team",250_000)
+        with transaction.atomic():
+            self.stamp_fixture_activation(team)
+            team_lot=self.publish_fixture_lot(team)
+        self.assertEqual(self.debit(size=1),("payload-64kib-v1",1,False))
+        with self.assertRaises(DatabaseError):
+            self._reconcile_lot(team_lot)
+        self.assertFalse(EventPlanLotReconciliation.objects.filter(pk=team_lot).exists())
+
+    def test_financial_grandfathered_lot_settlement_preserves_active_payload_pack(self):
+        self._install_financial_reconciliation()
+        subscription,old=self.legacy_balance()
+        purchase=self.make_purchase()
+        payload_lot,legacy_lot,reservation=self.handoff(purchase,subscription,old)
+        for _ in range(5):
+            self.assertEqual(self.debit(),("event-v1",1,False))
+        self.assertEqual(self._reconcile_lot(legacy_lot),"consumed")
+        row=EventPlanLotReconciliation.objects.get(pk=legacy_lot)
+        self.assertEqual((row.legacy_reservation_id,row.policy,row.allocated,row.consumed),
+                         (reservation.pk,"event-v1",5,5))
+        self.assertEqual(row.project_usage,{str(self.project.pk):5})
+        with self.assertRaises(DatabaseError):
+            self._reconcile_lot(payload_lot)
+        self.assertEqual(self.debit(size=65537),("payload-64kib-v1",2,False))
+        self.assertEqual(self.consumed(payload_lot),2)
+
     def test_many_receipts_adjacent_delta_and_same_policy_split(self):
+        self._install_financial_reconciliation()
         first = self.make_purchase()
         with transaction.atomic():
             self.stamp_fixture_activation(first)
@@ -658,6 +735,12 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                    SET consumed=consumed+1 WHERE lot_id=%s""",(second_lot,),
             )
         self.assertEqual(self.consumed(second_lot),2)
+        self.assertEqual(self._reconcile_lot(first_lot),"consumed")
+        row=EventPlanLotReconciliation.objects.get(pk=first_lot)
+        self.assertEqual(row.project_usage,{str(self.project.pk):25000})
+        self.assertEqual(row.consumed,25000)
+        with self.assertRaises(DatabaseError):
+            self._reconcile_lot(second_lot)
         print(f"Synthetic adjacent debit fixture: 6251 receipts in {time.monotonic()-started:.2f}s")
 
     def test_dormant_no_normal_initializer_or_runtime_role_grant(self):
