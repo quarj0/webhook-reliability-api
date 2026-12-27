@@ -1,0 +1,43 @@
+# Dormant mixed-lot same-database debit foundation
+
+This review unit is not installed by the Go initializer and has no runtime
+role grant, customer route or production activation. It shares the exact
+workspace advisory lock with legacy escrow and Custom. Actual source/target
+publication, activation, expiry, refund reconcile, hold and intake adapters
+remain separate release gates.
+
+Existing active eligible Flex residual is event-v1. A one-time reservation
+can transfer the whole exact source balance only after all old source grants
+are reconciled, the latest applicable old Flex target grant is exactly sealed
+and its project scope agrees, actual paid versioned funding is pending, and
+the target identity is the same database. A digest binds the actual source
+subscription, original paid-record snapshots and observed balance. A source
+balance deduction is **not** committed separately: a deferred constraint
+requires the exact old and new target lots to be published atomically with
+the verified purchase activation, otherwise the old balance and source
+purchase roll back. No publisher or source command invokes this foundation.
+
+Each receipt pins one policy; legacy event-v1 costs exactly one accepted unit,
+new payload-64kib-v1 costs ceil(uncompressed bytes / 64KiB), min 1 max 4,
+above 256KiB refused. Funding order: current Team included period first with
+compatible same-policy Flex units if sufficient, otherwise eligible legacy
+Flex before new Flex. Same-policy lots may jointly fund a receipt; never mix
+different credit policies for one receipt. Receipt identity, project,
+workspace, target, kind, exact raw size and digest are immutable. Automatic
+retry/recovery is not a charge; the future intake adapter must provide one
+canonical receipt per accepted outbound destination and one per inbound
+notification, and manual new replay only. This function alone is not an
+actual intake or delivery route, and a caller must never invoke it for an
+automatic retry. Duplicate exact receipts return their prior evidence with
+no debit. Incompatible old/Custom grant, expired authority, malformed scope
+or source stop refuses new debits. A source refund of the new purchase does
+not revoke the independently grandfathered old Flex balance.
+
+No direct runtime DML/EXECUTE grants. Actual restricted publisher, source
+reconciliation/old paid refund handling, mixed-lot activation and expiry
+worker, hold release, source entitlement and route integration must be
+reviewed before payment can be enabled. The source historical old allocation
+must be reconciled by existing exact escrow rules; this unit refuses a
+mismatched or unbound retained grant rather than guessing. Unexpired old Team
+periods remain on their original authority; this foundation does not migrate
+them unexpectedly. All tests are synthetic disposable PostgreSQL.

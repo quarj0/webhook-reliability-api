@@ -98,7 +98,8 @@ def install_guards(apps, editor):
                 THEN RAISE EXCEPTION USING ERRCODE='HSB02',
                     MESSAGE='Legacy source settlement differs';
                 END IF;
-                SELECT allocation_epoch,allocated,consumed,month,expires_at,sealed_at INTO target_row
+                SELECT allocation_epoch,allocated,consumed,month,expires_at,sealed_at
+                INTO target_row
                 FROM hookstride_data.workspace_intake_grants
                 WHERE allocation_id=prior.id AND workspace_id=NEW.workspace_id FOR SHARE;
                 IF NOT FOUND OR target_row.sealed_at IS NULL
@@ -141,7 +142,8 @@ def install_guards(apps, editor):
             NEW.reservation_digest := encode(sha256(convert_to(jsonb_build_object(
                 'reservation',NEW.id,'purchase',NEW.transition_purchase_id,
                 'workspace',NEW.workspace_id,'target',NEW.target_id,'subscription',sub.id,
-                'terms',NEW.terms_sha256,'units',NEW.units,'legacy_allocation',NEW.legacy_allocation_id,
+                'terms',NEW.terms_sha256,'units',NEW.units,
+                'legacy_allocation',NEW.legacy_allocation_id,
                 'legacy_allocated',NEW.legacy_allocated,'legacy_consumed',NEW.legacy_consumed,
                 'reserved_at',NEW.reserved_at
             )::text,'UTF8')),'hex');

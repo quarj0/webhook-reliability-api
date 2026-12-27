@@ -107,8 +107,26 @@ BEGIN
           AND r.purchase_terms->>'version'='2' AND r.purchase_terms->>'quote_id'=q.id::text
           AND r.purchase_terms->>'payload_policy'='payload-64kib-v1'
           AND r.purchase_terms->>'terms_digest'=q.terms_digest
+          AND r.purchase_terms->>'plan'=p.plan_code
+          AND r.purchase_terms->>'capacity_units'=p.credit_units::text
+          AND r.purchase_terms->>'project_limit'=p.project_limit::text
+          AND r.purchase_terms->>'retention_days'=p.retention_days::text
+          AND q.selection->>'plan'=p.plan_code
+          AND q.selection->>'credit_unit_policy_id'=p.payload_policy
+          AND q.selection->>'capacity_units'=p.credit_units::text
+          AND q.selection->>'workspace_projects'=p.project_limit::text
+          AND q.selection->>'retention_days'=p.retention_days::text
+          AND q.selection->>'catalog_revision'=cp.catalog_revision
           AND r.amount_minor=q.amount_minor AND r.currency=q.currency
+          AND i.subscription_id=r.subscription_id
+          AND i.owner_id IS NOT DISTINCT FROM q.owner_id
+          AND q.owner_identity<>''
+          AND (q.owner_id IS NULL OR q.owner_identity=q.owner_id::text)
           AND i.integration_identity=cp.integration_identity
+          AND (
+              (p.plan_code='team' AND r.reserved_plan->>'monthly_event_quota'=p.credit_units::text)
+              OR (p.plan_code='flex' AND r.reserved_plan->>'credits_per_purchase'=p.credit_units::text)
+          )
           AND p.plan_code=candidate.kind AND cp.plan_code=p.plan_code
           AND p.payload_policy=candidate.policy AND p.credit_units=candidate.allocated
           AND p.activated_at=candidate.activated_at
@@ -285,6 +303,49 @@ CREATE OR REPLACE TRIGGER event_plan_meter_part_immutable BEFORE UPDATE OR DELET
     ON hookstride_data.event_plan_meter_parts
     FOR EACH ROW EXECUTE FUNCTION hookstride_data.event_plan_meter_immutable_receipt();
 
+-- Receipt and lot sums are checked on commit, not on transient insertion order.
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_guard_commit()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $meter$
+DECLARE
+    expected integer;
+    actual numeric;
+    lot_expected bigint;
+    lot_actual numeric;
+BEGIN
+    SELECT units INTO expected FROM hookstride_data.event_plan_meter_receipts
+    WHERE workspace_id=NEW.workspace_id AND project_id=NEW.project_id
+      AND receipt_id=NEW.receipt_id;
+    SELECT coalesce(sum(p.units),0) INTO actual FROM hookstride_data.event_plan_meter_parts p
+    WHERE p.workspace_id=NEW.workspace_id AND p.project_id=NEW.project_id
+      AND p.receipt_id=NEW.receipt_id;
+    IF expected IS NULL OR actual<>expected THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan receipt parts differ';
+    END IF;
+    IF TG_TABLE_NAME='event_plan_meter_parts' THEN
+        SELECT consumed INTO lot_expected FROM hookstride_data.event_plan_meter_lots
+        WHERE lot_id=NEW.lot_id;
+        SELECT coalesce(sum(p.units),0) INTO lot_actual
+        FROM hookstride_data.event_plan_meter_parts p WHERE p.lot_id=NEW.lot_id;
+        IF lot_expected IS NULL OR lot_actual<>lot_expected THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan lot ledger differs';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$meter$;
+DROP TRIGGER IF EXISTS event_plan_meter_receipt_complete
+    ON hookstride_data.event_plan_meter_receipts;
+CREATE CONSTRAINT TRIGGER event_plan_meter_receipt_complete
+    AFTER INSERT ON hookstride_data.event_plan_meter_receipts
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+    EXECUTE FUNCTION hookstride_data.event_plan_meter_guard_commit();
+DROP TRIGGER IF EXISTS event_plan_meter_part_complete
+    ON hookstride_data.event_plan_meter_parts;
+CREATE CONSTRAINT TRIGGER event_plan_meter_part_complete
+    AFTER INSERT ON hookstride_data.event_plan_meter_parts
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+    EXECUTE FUNCTION hookstride_data.event_plan_meter_guard_commit();
+
 CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_debit(
     owner_id uuid, expected_target uuid, scoped_project uuid, acceptance_id uuid,
     acceptance_kind text, raw_bytes integer, request_digest text
@@ -296,6 +357,7 @@ DECLARE
     v_now timestamptz;
     payload_units integer;
     selected text;
+    policy_group text;
     team_policy text;
     legacy_available numeric := 0;
     payload_available numeric := 0;
@@ -346,17 +408,19 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='other grant authority is not sealed';
     END IF;
     payload_units := greatest(1,(raw_bytes+65535)/65536);
-    -- Lock all eligible lots in deterministic order; do not aggregate different policies.
+    -- A debit needs at most four nonempty lots. Bound examination of stale
+    -- projections per policy; exhausted rows never hide later funded lots.
+    FOREACH policy_group IN ARRAY ARRAY['event-v1','payload-64kib-v1'] LOOP
     FOR candidate IN SELECT l.* FROM hookstride_data.event_plan_meter_lots l
         JOIN hookstride_data.event_plan_meter_projects scope
           ON scope.lot_id=l.lot_id AND scope.workspace_id=l.workspace_id
         WHERE l.workspace_id=owner_id AND l.target_id=expected_target
-          AND scope.project_id=scoped_project
+          AND scope.project_id=scoped_project AND l.policy=policy_group
           AND l.sealed_at IS NULL AND l.published_at IS NOT NULL
           AND l.activated_at<=v_now AND l.authority_until>v_now
           AND (l.period_ends_at IS NULL OR l.period_ends_at>v_now)
           AND l.consumed<l.allocated
-        ORDER BY l.lot_id FOR UPDATE OF l
+        ORDER BY (l.kind='team') DESC,l.activated_at,l.lot_id LIMIT 64 FOR UPDATE OF l
     LOOP
         IF NOT hookstride_data.event_plan_meter_source_matches(candidate) THEN CONTINUE; END IF;
         IF candidate.policy='event-v1' THEN
@@ -365,6 +429,7 @@ BEGIN
             payload_available := payload_available+candidate.allocated-candidate.consumed;
         END IF;
         IF candidate.kind='team' THEN team_policy := candidate.policy; END IF;
+    END LOOP;
     END LOOP;
     IF team_policy='payload-64kib-v1' AND payload_available>=payload_units THEN
         selected := team_policy;
@@ -390,7 +455,7 @@ BEGIN
           AND l.activated_at<=v_now AND l.authority_until>clock_timestamp()
           AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
           AND l.consumed<l.allocated
-        ORDER BY (l.kind='team') DESC,l.activated_at,l.lot_id FOR UPDATE OF l
+        ORDER BY (l.kind='team') DESC,l.activated_at,l.lot_id LIMIT 64 FOR UPDATE OF l
     LOOP
         IF NOT hookstride_data.event_plan_meter_source_matches(candidate) THEN CONTINUE; END IF;
         taken := least(remaining::bigint,candidate.allocated-candidate.consumed)::integer;
@@ -424,6 +489,7 @@ REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_conflicting_grant(uuid) 
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_guard_lot() FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_guard_project() FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_immutable_receipt() FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_guard_commit() FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_debit(
     uuid,uuid,uuid,uuid,text,integer,text
 ) FROM PUBLIC;

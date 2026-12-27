@@ -1,0 +1,317 @@
+"""Real disposable same-DB source/target proof, never production grant or payment."""
+
+import hashlib
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+from unittest import skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.db import DatabaseError, close_old_connections, connection, connections, transaction
+from django.test import TransactionTestCase
+from django.utils import timezone
+
+from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, WorkspaceGoAllocation
+from apps.billing.usd_pricing import RateObservation
+from apps.billing.views import _reconcile_verified_payment
+from apps.controlplane.models import BillingRecord
+from tests.test_billing_payment_intents import CONFIG, initialize
+from tests.test_event_plan_checkout_authority import (
+    INITIALIZE,
+    RATE,
+    RUNTIME,
+    VERIFY,
+    EventPlanFixture,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+ENABLED = (
+    os.environ.get("HOOKSTRIDE_TEST_EVENT_PLAN_METER") == "1"
+    and connection.vendor == "postgresql"
+)
+
+
+@skipUnless(ENABLED, "requires dedicated disposable PostgreSQL proof")
+@CONFIG
+class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
+    def setUp(self):
+        super().setUp()
+        # Never install/drop target schema outside the dedicated real test DB.
+        self.assertEqual(connection.settings_dict["HOST"], "127.0.0.1")
+        self.assertTrue(connection.settings_dict["NAME"].startswith("test_hookstride_ci"))
+        self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"), "github-hosted")
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
+            for name in ("schema.sql", "workspace_budget.sql", "event_plan_meter.sql"):
+                cursor.execute((ROOT / "dataplane" / name).read_text())
+            cursor.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
+            )
+            self.target = cursor.fetchone()[0]
+            cursor.execute(
+                """INSERT INTO hookstride_data.projects(id,config_expires_at)
+                   VALUES(%s,clock_timestamp()+interval '2 hours')""",
+                (self.project.pk,),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id)
+                   VALUES(%s,%s)""",
+                (self.project.pk,self.project.account_id),
+            )
+        self.addCleanup(self.drop_target_schema)
+
+    def drop_target_schema(self):
+        if connection.settings_dict["NAME"].startswith("test_hookstride_ci"):
+            with connection.cursor() as cursor:
+                cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
+
+    def tearDown(self):
+        self.drop_target_schema()
+        super().tearDown()
+
+    def make_purchase(self, plan="flex", units=25_000):
+        with (
+            patch(RUNTIME, return_value=True),
+            patch(RATE, return_value=RateObservation(Decimal("10"), timezone.now())),
+            patch(INITIALIZE, side_effect=initialize),
+        ):
+            q = self.quote(plan, units)
+            self.assertEqual(q.status_code, 201, q.data)
+            initial = self.pay(q.data, key=f"meter-{uuid4()}")
+            self.assertEqual(initial.status_code, 201, initial.data)
+        charge = BillingRecord.objects.get(external_id=initial.data["reference"])
+        with patch(VERIFY, return_value=self.verified_payment(charge)):
+            self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
+        return EventPlanPurchase.objects.get(record=charge)
+
+    def legacy_balance(self):
+        subscription = self.project.subscription
+        subscription.plan_code = "flex"
+        subscription.provider = "direct"
+        subscription.metadata = {"flex_credits": 5}
+        subscription.save(update_fields=["plan_code","provider","metadata"])
+        now = timezone.now()
+        row = WorkspaceGoAllocation.objects.create(
+            workspace_id=self.project.account_id, subscription=subscription,
+            target_id=self.target, epoch=1, month=now.date().replace(day=1),
+            source=WorkspaceGoAllocation.Source.FLEX, expires_at=now+timedelta(days=5),
+            units=8, consumed=3, project_ids=[str(self.project.pk)],
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id,month,allocated,consumed,expires_at,allocation_id,
+                    allocation_epoch,sealed_at)
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,clock_timestamp())""",
+                (row.workspace_id,row.month,row.units,row.consumed,row.expires_at,row.pk,row.epoch),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grant_projects
+                   (allocation_id,project_id) VALUES(%s,%s)""",
+                (row.pk,self.project.pk),
+            )
+        return subscription,row
+
+    def reserve_legacy(self, subscription, old, purchase, **overrides):
+        data = {
+            "workspace_id": self.project.account_id, "subscription": subscription,
+            "transition_purchase": purchase, "legacy_allocation": old,
+            "target_id": self.target, "units": 5, "balance_before": 5,"balance_after": 0,
+            "legacy_allocated": old.units, "legacy_consumed": old.consumed,
+            "reserved_at": timezone.now(),
+        }
+        row = EventPlanLegacyReservation.objects.create(**{**data, **overrides})
+        row.refresh_from_db()
+        return row
+
+    def stamp_fixture_activation(self, purchase):
+        # Synthetic owner-only activation witness. No production writer/grant.
+        purchase.activated_at = timezone.now()
+        purchase.activation_digest = hashlib.sha256(purchase.pk.bytes).hexdigest()
+        if purchase.plan_code == "team":
+            purchase.period_starts_at = purchase.activated_at
+            purchase.period_ends_at = purchase.activated_at+timedelta(days=30)
+        purchase.save(update_fields=[
+            "activated_at","activation_digest","period_starts_at","period_ends_at",
+        ])
+
+    def publish_fixture_lot(self, purchase, legacy=None):
+        lot_id = uuid4()
+        if legacy:
+            policy, kind, units = "event-v1","flex",legacy.units
+            terms, digest = legacy.terms_sha256,legacy.reservation_digest
+            purchase_id, reservation_id, ends = None,legacy.pk,None
+        else:
+            policy,kind,units = purchase.payload_policy,purchase.plan_code,purchase.credit_units
+            terms,digest = purchase.quote.terms_digest,purchase.activation_digest
+            purchase_id,reservation_id,ends = purchase.pk,None,purchase.period_ends_at
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_meter_lots
+                   (lot_id,workspace_id,target_id,purchase_id,source_reservation_id,kind,policy,
+                    terms_sha256,runtime_manifest_digest,activation_digest,allocated,
+                    activated_at,period_ends_at)
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (lot_id,self.project.account_id,self.target,purchase_id,reservation_id,kind,policy,
+                 terms,purchase.quote.policy.runtime_manifest_digest,digest,units,
+                 purchase.activated_at,ends),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_meter_projects
+                   (lot_id,workspace_id,project_id) VALUES(%s,%s,%s)""",
+                (lot_id,self.project.account_id,self.project.pk),
+            )
+            cursor.execute(
+                """UPDATE hookstride_data.event_plan_meter_lots
+                   SET published_at=activated_at,
+                       authority_until=clock_timestamp()+interval '90 seconds'
+                   WHERE lot_id=%s""",
+                (lot_id,),
+            )
+        return lot_id
+
+    def handoff(self, purchase, subscription, old):
+        with transaction.atomic():
+            legacy = self.reserve_legacy(subscription,old,purchase)
+            self.stamp_fixture_activation(purchase)
+            payload_lot = self.publish_fixture_lot(purchase)
+            old_lot = self.publish_fixture_lot(purchase,legacy)
+        return payload_lot,old_lot,legacy
+
+    def debit(self, receipt_id=None, size=262144, kind="outbound", target=None, project=None,
+              digest=None):
+        receipt_id = receipt_id or uuid4()
+        digest = digest or hashlib.sha256(receipt_id.bytes).hexdigest()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT * FROM hookstride_data.event_plan_meter_debit(%s,%s,%s,%s,%s,%s,%s)""",
+                (self.project.account_id,target or self.target,project or self.project.pk,
+                 receipt_id,kind,size,digest),
+            )
+            return cursor.fetchone()
+
+    def consumed(self, lot_id):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT consumed FROM hookstride_data.event_plan_meter_lots WHERE lot_id=%s",
+                (lot_id,),
+            )
+            return cursor.fetchone()[0]
+
+    def test_source_debit_rolls_back_without_exact_both_target_lots(self):
+        subscription,old = self.legacy_balance()
+        purchase = self.make_purchase()
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                self.reserve_legacy(subscription,old,purchase,legacy_consumed=2)
+        subscription.refresh_from_db()
+        self.assertEqual(subscription.metadata["flex_credits"],5)
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                self.reserve_legacy(subscription,old,purchase)
+                self.stamp_fixture_activation(purchase)
+                self.publish_fixture_lot(purchase)  # no legacy target projection
+        purchase.refresh_from_db()
+        subscription.refresh_from_db()
+        self.assertEqual(subscription.metadata["flex_credits"],5)
+        self.assertIsNone(purchase.activated_at)
+        self.assertFalse(EventPlanLegacyReservation.objects.exists())
+
+    def test_mixed_legacy_and_payload_exact_once_across_concurrent_receipts(self):
+        subscription,old = self.legacy_balance()
+        purchase = self.make_purchase()
+        payload_lot,old_lot,legacy = self.handoff(purchase,subscription,old)
+        subscription.refresh_from_db()
+        self.assertEqual(subscription.metadata["flex_credits"],0)
+        self.assertEqual(legacy.units,5)
+        self.assertRegex(legacy.reservation_digest,r"^[a-f0-9]{64}$")
+        receipt = uuid4()
+        self.assertEqual(self.debit(receipt),("event-v1",1,False))
+        self.assertEqual(self.debit(receipt),("event-v1",1,True))
+        with self.assertRaises(DatabaseError):
+            self.debit(receipt,size=65537)
+        self.assertEqual(self.consumed(old_lot),1)
+        self.assertEqual(self.consumed(payload_lot),0)
+
+        def call(_):
+            close_old_connections()
+            try:
+                return self.debit()
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            result = list(pool.map(call,range(9)))
+        self.assertEqual(result.count(("event-v1",1,False)),4)
+        self.assertEqual(result.count(("payload-64kib-v1",4,False)),5)
+        self.assertEqual(self.consumed(old_lot),5)
+        self.assertEqual(self.consumed(payload_lot),20)
+        self.assertEqual(self.debit(size=0,kind="inbound"),("payload-64kib-v1",1,False))
+        self.assertEqual(self.debit(size=65536),("payload-64kib-v1",1,False))
+        self.assertEqual(self.debit(size=65537,kind="manual_replay"),
+                         ("payload-64kib-v1",2,False))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT consumed FROM hookstride_data.workspace_intake_grants "
+                "WHERE allocation_id=%s",
+                (old.pk,),
+            )
+            self.assertEqual(cursor.fetchone()[0],3)
+            cursor.execute(
+                "SELECT count(*),sum(units) FROM hookstride_data.event_plan_meter_receipts"
+            )
+            self.assertEqual(cursor.fetchone(),(13,29))
+        for kwargs in ({"size":262145},{"kind":"automatic_retry"},{"target":uuid4()},
+                       {"project":uuid4()}):
+            with self.assertRaises(DatabaseError):
+                self.debit(**kwargs)
+        self.assertEqual(self.consumed(payload_lot),24)
+
+    def test_team_period_first_then_old_credit_and_immediate_source_stop(self):
+        subscription,old = self.legacy_balance()
+        flex = self.make_purchase()
+        flex_lot,legacy_lot,_ = self.handoff(flex,subscription,old)
+        team = self.make_purchase("team",250_000)
+        with transaction.atomic():
+            self.stamp_fixture_activation(team)
+            team_lot = self.publish_fixture_lot(team)
+        self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+        self.assertEqual(self.consumed(team_lot),4)
+        self.assertEqual(self.consumed(legacy_lot),0)
+        team.seal_requested_at = timezone.now()
+        team.save(update_fields=["seal_requested_at"])
+        self.assertEqual(self.debit(),("event-v1",1,False))
+        self.assertEqual(self.consumed(team_lot),4)
+        self.assertEqual(self.consumed(legacy_lot),1)
+        self.assertEqual(self.consumed(flex_lot),0)
+
+    def test_dormant_no_normal_initializer_or_runtime_role_grant(self):
+        text = (ROOT / "dataplane" / "schema.go").read_text()
+        self.assertNotIn("event_plan_meter.sql",text)
+        with connection.cursor() as cursor:
+            cursor.execute("CREATE ROLE event_plan_meter_fixture_reader NOLOGIN")
+        try:
+            with (
+                self.assertRaises(DatabaseError),
+                transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute("SET LOCAL ROLE event_plan_meter_fixture_reader")
+                cursor.execute("SELECT * FROM hookstride_data.event_plan_meter_lots")
+            with (
+                self.assertRaises(DatabaseError),
+                transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute("SET LOCAL ROLE event_plan_meter_fixture_reader")
+                cursor.execute(
+                    """SELECT * FROM hookstride_data.event_plan_meter_debit(
+                    %s,%s,%s,%s,'outbound',1,%s)""",
+                    (self.project.account_id,self.target,self.project.pk,uuid4(),"a"*64),
+                )
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("DROP ROLE event_plan_meter_fixture_reader")
