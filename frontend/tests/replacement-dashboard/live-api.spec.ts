@@ -1291,7 +1291,7 @@ test('mounted security panel distinguishes real worker observation from Testing 
   await page.goto('/dashboard?mode=production&section=security');
   const panel=page.getByTestId('delivery-security-posture');
   await expect(panel).toContainText('Last checked');
-  await expect(panel).toContainText('This result applies to that worker, not the entire delivery network. Other security checks are not covered by this result.');
+  await expect(panel).toContainText('This check covers only the service tested, not the entire delivery network. Other security checks are not covered by this result.');
   await expect(panel.getByRole('button')).toHaveCount(0);
   await expect(panel.getByText('Required policy',{exact:true})).toHaveCount(2);
   await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
