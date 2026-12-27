@@ -145,8 +145,15 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		}
 		path := "/api/v2/events/" + source + "/replay/"
 		assertStatus(path, token, "write-only-replay", "", 401)
-		assertStatus("/api/v2/events/"+foreign+"/replay/", "whrk_synthetic_event_plan_replay",
-			"foreign-replay", "", 404)
+		foreignEvent := os.Getenv("HOOKSTRIDE_VERSIONED_REPLAY_FOREIGN_EVENT")
+		if !uuidPattern.MatchString(foreignEvent) {
+			t.Fatal("actual foreign retained event required")
+		}
+		foreignResult := assertStatus("/api/v2/events/"+foreignEvent+"/replay/",
+			"whrk_synthetic_event_plan_replay", "foreign-replay", "", 404)
+		if bytes.Contains(foreignResult, []byte("foreign-fixture")) || bytes.Contains(foreignResult, []byte(foreignEvent)) {
+			t.Fatal("foreign replay disclosed retained source event")
+		}
 		noRead := assertStatus(path, "whrk_synthetic_event_plan_replay", "replay-stable", "", 201)
 		var detail newEventRecord
 		if json.Unmarshal(noRead, &detail) != nil || detail.ReplayedFrom == nil ||

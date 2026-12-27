@@ -1,3 +1,13 @@
+-- No prior review-only overload may remain callable beside this exact role
+-- profile. Fail before changing any object; use a fresh disposable rehearsal.
+DO $prior_wrapper$
+BEGIN
+    IF to_regprocedure('hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)') IS NOT NULL
+    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='prior outbound wrapper is installed';
+    END IF;
+END;
+$prior_wrapper$;
+
 -- Review-only restricted outbound adapter for the same-DB versioned meter.
 -- Not embedded in initializeSchema; there is no installed role, pin, or GRANT.
 CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_outbound_runtime (

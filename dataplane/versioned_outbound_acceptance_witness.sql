@@ -1,3 +1,16 @@
+-- The previous review-only table was never deployed. Refuse a rehearsed
+-- older shape; any eventual upgrade needs its own reviewed migration.
+DO $prior_witness$
+BEGIN
+    IF to_regclass('hookstride_data.versioned_outbound_acceptance_witness') IS NOT NULL
+       AND (SELECT count(*) FROM pg_attribute
+            WHERE attrelid=to_regclass('hookstride_data.versioned_outbound_acceptance_witness')
+              AND attname IN('acceptance_kind','replayed_from') AND NOT attisdropped)<>2
+    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='prior outbound witness schema is installed';
+    END IF;
+END;
+$prior_witness$;
+
 -- Dormant shared transaction evidence. Never install through the ordinary
 -- schema initializer. Existing historical rows remain NULL, not backfilled.
 ALTER TABLE hookstride_data.events ADD COLUMN IF NOT EXISTS versioned_acceptance_xid xid8;

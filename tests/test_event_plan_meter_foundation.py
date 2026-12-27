@@ -28,7 +28,9 @@ from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, W
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord
+from apps.controlplane.passwordless import verified_user
 from apps.webhooks.models import Account, Project
+from tests.project_fixtures import create_test_project
 from tests.test_billing_payment_intents import CONFIG, initialize
 from tests.test_event_plan_checkout_authority import (
     INITIALIZE,
@@ -245,6 +247,17 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         runner=os.environ.get("HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY")
         self.assertTrue(runner and Path(runner).is_file())
         first,second,foreign,foreign_project=uuid4(),uuid4(),uuid4(),uuid4()
+        foreign_event=None
+        foreign_workspace=None
+        if mode=="replay":
+            foreign_owner=verified_user(
+                email=f"versioned-foreign-{uuid4()}@example.invalid",
+                workspace_name="Foreign versioned fixture",
+            )
+            other=create_test_project(foreign_owner)
+            foreign_project,foreign_workspace=other.pk,other.account_id
+            self.assertNotEqual(foreign_workspace,self.project.account_id)
+            foreign_event=uuid4()
         with connection.cursor() as cursor:
             cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
             cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
@@ -258,6 +271,19 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 cursor.execute(
                     "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
                     (project,destination),
+                )
+            if foreign_event:
+                cursor.execute(
+                    "INSERT INTO hookstride_data.workspace_intake_projects "
+                    "(project_id,workspace_id) "
+                    "VALUES(%s,%s)",(foreign_project,foreign_workspace),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.events
+                       (id,project_id,destination_id,event_type,payload,status)
+                       VALUES(%s,%s,%s,'fixture.foreign','{"tenant":"foreign-fixture"}'::jsonb,
+                              'delivered')""",
+                    (foreign_event,foreign_project,foreign),
                 )
             for name,scope,revoked in (
                 ("write",["events:write"],False),("read",["events:read"],False),
@@ -316,6 +342,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         "HOOKSTRIDE_VERSIONED_OUTBOUND_FOREIGN":str(foreign),
                         "HOOKSTRIDE_VERSIONED_OUTBOUND_MODE":test_mode,
                         "HOOKSTRIDE_VERSIONED_REPLAY_SOURCE":str(replay_source),
+                        "HOOKSTRIDE_VERSIONED_REPLAY_FOREIGN_EVENT":str(foreign_event or ""),
                     },
                 )
                 self.assertEqual(result.returncode,0,result.stdout[-4000:])
@@ -441,6 +468,24 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         (replay_source,),
                     )
             invoke(mode)
+            if foreign_event:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT status,payload FROM hookstride_data.events WHERE id=%s",
+                        (foreign_event,),
+                    )
+                    self.assertEqual(cursor.fetchone(),("delivered",{"tenant":"foreign-fixture"}))
+                    cursor.execute(
+                        "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
+                        "WHERE project_id=%s",(foreign_project,),
+                    )
+                    self.assertEqual(cursor.fetchone()[0],0)
+                    cursor.execute(
+                        "SELECT count(*) FROM hookstride_data.acceptance_receipts "
+                        "WHERE project_id=%s",
+                        (foreign_project,),
+                    )
+                    self.assertEqual(cursor.fetchone()[0],0)
         finally:
             with connection.cursor() as cursor:
                 cursor.execute("DROP OWNED BY event_plan_outbound_fixture")
@@ -501,6 +546,40 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 (purchase.pk,),
             )
             self.assertEqual(cursor.fetchone()[0],25000)
+
+    def test_replay_schema_refuses_prior_draft_without_mutation(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "CREATE TABLE hookstride_data.versioned_outbound_acceptance_witness "
+                "(event_id uuid PRIMARY KEY)"
+            )
+        with (
+            self.assertRaisesMessage(DatabaseError,"prior outbound witness schema is installed"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_attribute "
+                "WHERE attrelid='hookstride_data.events'::regclass "
+                "AND attname='versioned_acceptance_xid'"
+            )
+            self.assertEqual(cursor.fetchone()[0],0)
+            cursor.execute(
+                "CREATE FUNCTION hookstride_data.event_plan_accept_outbound"
+                "(bytea,text,text,text,jsonb) RETURNS boolean LANGUAGE sql AS 'SELECT false'"
+            )
+        with (
+            self.assertRaisesMessage(DatabaseError,"prior outbound wrapper is installed"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT to_regprocedure('hookstride_data.event_plan_accept_outbound"
+                "(bytea,text,text,text,jsonb)') IS NOT NULL"
+            )
+            self.assertTrue(cursor.fetchone()[0])
 
     def test_restricted_actual_https_manual_replay_scope_and_exact_debit(self):
         purchase=self.make_purchase()
