@@ -622,7 +622,7 @@ for (const [name, viewport, mobile] of [
     const reads = new Map<string,unknown>([
       ['/api/support/human?page=1',{tickets:[],next_page:null}],
       ['/api/support/announcements',{announcements:[]}],
-      ['/api/control/security/management-tokens?page=1',{tokens:[],has_more:false}],
+      ['/api/control/security/management-tokens?page=1',{tokens:[],has_more:false,next_page:null}],
       ['/api/control/workspaces/'+workspaceId+'/saml',{enabled:false}],
       ...['alerts/activity','alerts/channels','alerts','recovery-alerts','alerts/activity/recent','alerts/issues/mutes']
         .map(path => ['/api/projects/'+projectId+'/'+path, []] as [string,unknown]),
