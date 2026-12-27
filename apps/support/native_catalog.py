@@ -69,6 +69,7 @@ def native_catalog_reply(question, previous_question=""):
         f"({metadata_names}; without a supported verifier). "
         "Examples include Stripe, Paystack, GitHub, Shopify, Checkout.com and Sumsub.\n\n"
         "The catalog describes verifier support, not the number of configured sources. "
+        "All projects share the same provider list in the public catalog. "
         "Managed setup is available for verified providers advertised by the receiving service; "
         "Shopify uses its dedicated setup. "
         "Open New Source to see which providers your receiving service supports. "
