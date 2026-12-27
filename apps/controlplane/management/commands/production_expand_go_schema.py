@@ -308,6 +308,15 @@ def apply_exact(cursor, manifest, statements):
     return report
 
 
+def require_verified_postgres_tls(raw, cursor):
+    # psycopg 3 ConnectionInfo.get_parameters() is the effective libpq
+    # connection configuration; never print it or the connection string.
+    require(raw.info.get_parameters().get("sslmode") == "verify-full",
+            "Verified TLS PostgreSQL connection required")
+    cursor.execute("SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()")
+    require(cursor.fetchone() == (True,), "Verified TLS PostgreSQL connection required")
+
+
 class Command(BaseCommand):
     help = "Inspect or apply only the exact owner-reviewed dormant Go forward profile."
 
@@ -324,18 +333,19 @@ class Command(BaseCommand):
             source_bytes(root, manifest["candidate_command"], command=True)
             statements = [source_bytes(root, entry) for entry in manifest["files"]]
             connection.ensure_connection()
-            require(connection.vendor == "postgresql" and connection.connection.pgconn.ssl_in_use
-                    and connection.connection.info.dsn_parameters.get("sslmode") == "verify-full",
+            require(connection.vendor == "postgresql",
                     "Verified TLS PostgreSQL connection required")
             with transaction.atomic(), connection.cursor() as cursor:
                 if options["apply_manifest"] is None:
                     cursor.execute("SET TRANSACTION READ ONLY")
                     cursor.execute("SET LOCAL statement_timeout='15s'")
+                require_verified_postgres_tls(connection.connection, cursor)
+                if options["apply_manifest"] is None:
                     result = inspect(cursor, manifest)
                 else:
                     require(options["apply_manifest"] == digest(manifest),
                             "Go forward apply manifest changed")
                     result = apply_exact(cursor, manifest, statements)
-        except (OSError, ValueError, TypeError, DatabaseError) as exc:
+        except (OSError, ValueError, TypeError, AttributeError, DatabaseError) as exc:
             raise CommandError("Reviewed Go forward schema refused.") from exc
         self.stdout.write(dumps(result, sort_keys=True, separators=(",", ":")))
