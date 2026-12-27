@@ -49,3 +49,40 @@ def test_only_equivalent_known_array_casts_match(identity, column, members):
 
     for unknown in [(identity[0], "other_check"), ("other_table", identity[1])]:
         assert canonical_constraint(*unknown, expanded) == (*unknown, expanded)
+
+
+def test_enterprise_reference_and_status_both_preserved_in_exact_restore():
+    identity = ("billing_workspaceenterprisecontract", "enterprise_contract_reference_status")
+    original = (
+        "CHECK (((NOT ((reference)::text = ''::text)) AND ((status)::text = ANY "
+        "((ARRAY['approved'::character varying, 'revoked'::character varying, "
+        "'superseded'::character varying])::text[]))))"
+    )
+    restored = (
+        "CHECK (((NOT ((reference)::text = ''::text)) AND ((status)::text = ANY "
+        "(ARRAY[('approved'::character varying)::text, ('revoked'::character varying)::text, "
+        "('superseded'::character varying)::text]))))"
+    )
+    expected = (*identity, original)
+    assert canonical_constraint(*identity, original) == expected
+    assert canonical_constraint(*identity, restored) == expected
+
+    for changed in (
+        restored.replace("NOT ((reference)", "((reference)"),
+        restored.replace(" AND ", " OR "),
+        restored.replace("(reference)", "(other_reference)"),
+        restored.replace(" = ''::text", " <> ''::text"),
+        restored.replace("(status)", "(other_status)"),
+        restored.replace("'revoked'", "'other'"),
+        restored.replace(", ('superseded'::character varying)::text", ""),
+        restored.replace("ARRAY[", "ARRAY['extra'::text, "),
+        restored.replace(" = ANY", " <> ANY"),
+        restored + " NOT VALID",
+        restored + " NO INHERIT",
+        restored + " NOT ENFORCED",
+    ):
+        assert changed != restored
+        assert canonical_constraint(*identity, changed) == (*identity, changed)
+        assert canonical_constraint(*identity, changed) != expected
+    for unknown in [(identity[0], "other_check"), ("other_table", identity[1])]:
+        assert canonical_constraint(*unknown, restored) == (*unknown, restored)

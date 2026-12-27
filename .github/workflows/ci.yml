@@ -279,7 +279,8 @@ jobs:
        github.ref == 'refs/heads/ops/neon-primary-migration' ||
        github.ref == 'refs/heads/ops/neon-idle-mode' ||
        github.ref == 'refs/heads/review/main-schema-restore-constraint-equivalence-20261227' ||
-       github.ref == 'refs/heads/review/main-go-forward-verified-tls-20261227')
+       github.ref == 'refs/heads/review/main-go-forward-verified-tls-20261227' ||
+       github.ref == 'refs/heads/review/main-auth-ops-commissioning-20261227')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

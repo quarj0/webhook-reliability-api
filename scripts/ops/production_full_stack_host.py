@@ -26,10 +26,13 @@ from production_deploy_orchestration import (
 )
 from production_deploy_private import (
     MANAGED_LABEL,
+    OPS_READER_DSN,
+    OPS_READER_TARGET,
     _docker,
     _profile,
     compatible,
     expand_candidate_schema,
+    generation_environment,
     stage_private,
 )
 from production_deploy_shadow import HOST_HOME, RuntimeShadowHost, _active_revision
@@ -183,12 +186,18 @@ OFFLINE_REVIEW_FILES = frozenset({"scripts/ops/database_migration_check.py"})
 
 
 MIGRATION_PATH = re.compile(r"apps/([A-Za-z0-9_]+)/migrations/([0-9][A-Za-z0-9_]*)\.py")
+# Exact empty package marker for the newly reviewed security migration graph.
+# A marker alone is not a schema expansion and never becomes a manifest node.
+SECURITY_MIGRATION_MARKER = "apps/security/migrations/__init__.py"
+EMPTY_GIT_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 
 
 def supported_paths(paths, *, allow_expansion=False):
     """Allow guarded expansions, but not infrastructure or ownership changes."""
     for path in paths:
-        if allow_expansion and MIGRATION_PATH.fullmatch(path):
+        if allow_expansion and (
+            MIGRATION_PATH.fullmatch(path) or path == SECURITY_MIGRATION_MARKER
+        ):
             continue
         if (path in HOST_CONTROL or path in HOST_FILES or path in NON_RUNTIME
                 or path in OFFLINE_REVIEW_FILES):
@@ -215,6 +224,12 @@ def new_migration_files(github, before, after, paths):
     old_tree = _revision_tree(github, before)
     new_tree = _revision_tree(github, after)
     result = set()
+    if SECURITY_MIGRATION_MARKER in migrations:
+        require(SECURITY_MIGRATION_MARKER not in old_tree
+                and new_tree.get(SECURITY_MIGRATION_MARKER) == ("blob", "100644", EMPTY_GIT_BLOB)
+                and "apps/security/migrations/0001_workspace_saml_configuration.py" in migrations,
+                "Only the exact new empty security migration package is eligible")
+        migrations.remove(SECURITY_MIGRATION_MARKER)
     for path in migrations:
         match = MIGRATION_PATH.fullmatch(path)
         entry = new_tree.get(path)
@@ -827,7 +842,35 @@ def runtime_networks(engine, old_api, gateway, revision):
     return private, database
 
 
-def supported_runtime_paths(paths, *, go_manifest=None):
+# This exact offline SQL is an explicit protected commissioning gate, not an
+# API forward SQL input or a generic operations-path exemption. The previously
+# installed controller refuses it until the owner-approved profile is present.
+OPS_READER_SQL_PATH = "dataplane/ops_fleet_aggregate_v2_draft.sql"
+OPS_READER_SQL_BLOB = "e334f7c6df23558634a5d6063d8bb39f6e68153b"
+
+
+def reviewed_ops_profile(github, active, candidate, paths):
+    if OPS_READER_SQL_PATH not in paths:
+        return False
+    before = _revision_tree(github, active["revision"])
+    after = _revision_tree(github, candidate["revision"])
+    require(OPS_READER_SQL_PATH not in before
+            and after.get(OPS_READER_SQL_PATH) == ("blob", "100644", OPS_READER_SQL_BLOB),
+            "Ops reader commissioning requires the exact new offline SQL")
+    engine = DockerEngine(GO_PROJECT)
+    go = engine.inspect("hookstride-prod-managed-go-api-" + active["revision"][:7])
+    private = ingress_profile(engine, "go-api", go, active["revision"])
+    api = DockerEngine(PROJECT).inspect(active["slot"])
+    values, _ = _profile(api, private_network=private)
+    require(not values.get(OPS_READER_DSN) and not values.get(OPS_READER_TARGET),
+            "Initial Ops reader authority already exists without its exact source")
+    prepared = generation_environment(values, active["revision"], candidate["revision"])
+    require(prepared.get(OPS_READER_DSN) and prepared.get(OPS_READER_TARGET),
+            "Protected exact Ops reader authority is required before staging")
+    return True
+
+
+def supported_runtime_paths(paths, *, go_manifest=None, ops_reviewed=False):
     # Application Go code is eligible; schema, infrastructure, and ownership
     # protocol changes must still receive dedicated compatibility review.
     requested = go_forward.forward_paths(paths)
@@ -840,6 +883,8 @@ def supported_runtime_paths(paths, *, go_manifest=None):
             return False
     remaining = set()
     for path in paths:
+        if path == OPS_READER_SQL_PATH and ops_reviewed is True:
+            continue
         if path in requested and go_manifest is not None:
             continue
         if path.startswith("dataplane/"):
@@ -1132,9 +1177,23 @@ def run_runtime(host, github, *, apply_changes=False, explicit=None):
                 old_tree=_revision_tree(github, active["revision"]),
                 tree=_revision_tree(github, revision),
             )
-        require(supported_runtime_paths(paths, go_manifest=go_manifest),
+        ops_reviewed = reviewed_ops_profile(github, active, candidate, paths)
+        require(supported_runtime_paths(paths, go_manifest=go_manifest, ops_reviewed=ops_reviewed),
                 "Runtime diff requires compatibility review")
         migrations = new_migration_files(github, active["revision"], revision, paths)
+        if ops_reviewed and SECURITY_MIGRATION_MARKER in paths:
+            # The initial combined auth/reader source may only stage when
+            # both separately protected owner authorities are already exact.
+            # The ordinary apply path revalidates this manifest again before
+            # any candidate DDL under the same writer lease.
+            reviewed = load_host_manifest(
+                HOST_HOME / "reviewed-forward-migration.json",
+                HOST_HOME / "reviewed-forward-migration-proof.json",
+                active=active, candidate=candidate, allowed_migrations=migrations,
+                tree_loader=lambda: _revision_tree(github, revision),
+            )
+            require(bool(migrations) and reviewed is not None,
+                    "Exact combined auth and Ops authority is required before staging")
         if not apply_changes:
             return "eligible-for-runtime-staging"
         adapter, plan = (prepare_runtime(host, active, candidate, migrations) if go_manifest is None

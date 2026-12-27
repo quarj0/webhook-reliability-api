@@ -87,6 +87,114 @@ def _reviewed_legacy_usage_default(migration, operation, before):
     return (before_path, before_args, before_kwargs) == (after_path, after_args, after_kwargs)
 
 
+# Exact reviewed control-plane defaults preserve inserts from the old release.
+# They must not change any other field property or introduce a new application
+# default. The CLI purpose column and its database default are one atomic group.
+CONTROLPLANE_LEGACY_DEFAULT_SHA256 = (
+    "f0bd68bc559d14143a8d186134c60eadc755a4529a51cd24bffb18ed7c46cf33"
+)
+CLI_WRITER_DEFAULT_SHA256 = "04f59e4eb42f1c346e1e53d7ede9352970d8ff111a65748ff6adf4330d89eaa6"
+_CONTROLPLANE_LEGACY_DEFAULTS = {
+    ("billingrecord", "provider_status"): (models.CharField, ""),
+    ("billingrecord", "team_allowance_window"): (models.CharField, "calendar_month"),
+    ("billingrecord", "unissued_checkout_identity"): (models.CharField, ""),
+    ("controltoken", "dashboard_without_mfa"): (models.BooleanField, False),
+    ("usermfa", "enrollment_deferred"): (models.BooleanField, False),
+}
+_CLI_WRITER_CHAIN = (
+    ("controlplane", "0018_clidevicegrant",
+     "dd76e7fb87b528c30d470393b8a87484d6bf9b22285ace1f88a90a68590ced4f",
+     ("AddField", "CreateModel")),
+    ("controlplane", "0019_cli_device_revocation_fence",
+     "9175a76029ee8374ae7d5621ed813422b1f44a3d257a46187718fec4f3614ac4", ("RunPython",)),
+    ("controlplane", "0021_clidevice_legacy_writer_default", CLI_WRITER_DEFAULT_SHA256,
+     ("RunPython", "AlterField", "RunPython")),
+)
+
+
+def _reviewed_controlplane_default(migration, operation, before):
+    identity = migration.app_label, migration.name
+    field = operation.model_name_lower, operation.name
+    if identity == ("controlplane", "0014_legacy_overlap_defaults"):
+        expected = _CONTROLPLANE_LEGACY_DEFAULTS.get(field)
+        source = CONTROLPLANE_LEGACY_DEFAULT_SHA256
+        if tuple(type(op).__name__ for op in migration.operations) != ("AlterField",) * 5:
+            return False
+    elif identity == ("controlplane", "0021_clidevice_legacy_writer_default"):
+        expected = (models.CharField, "") if field == ("controltoken", "purpose") else None
+        source = CLI_WRITER_DEFAULT_SHA256
+        if tuple(type(op).__name__ for op in migration.operations) != (
+            "RunPython", "AlterField", "RunPython",
+        ):
+            return False
+    else:
+        return False
+    if expected is None or _source_sha256(migration) != source:
+        return False
+    kind, value = expected
+    if (type(before) is not kind or type(operation.field) is not kind
+            or type(before.default) is not type(value) or before.default != value
+            or type(operation.field.default) is not type(value) or operation.field.default != value
+            or before.has_db_default() or type(operation.field.db_default) is not type(value)
+            or operation.field.db_default != value):
+        return False
+    _, before_path, before_args, before_kwargs = before.deconstruct()
+    _, after_path, after_args, after_kwargs = operation.field.deconstruct()
+    after_kwargs.pop("db_default")
+    return (before_path, before_args, before_kwargs) == (after_path, after_args, after_kwargs)
+
+
+def _verify_cli_writer_chain(reviewed):
+    # 0018 has a non-null purpose field whose ORM default is not sufficient
+    # for older raw INSERTs. Never expose it without 0021 in the same atomic
+    # migration transaction (the exact PostgreSQL 0019 fences stay installed).
+    names = {(app, name) for app, name, _, _ in _CLI_WRITER_CHAIN}
+    selected = [
+        (item["app"], item["name"], item["source_sha256"], tuple(item["operations"]))
+        for item in reviewed["migrations"] if (item["app"], item["name"]) in names
+    ]
+    if selected and tuple(selected) != _CLI_WRITER_CHAIN:
+        raise CommandError("Reviewed CLI token writer migration chain differs.")
+    order = [(item["app"], item["name"]) for item in reviewed["migrations"]]
+    legacy = ("controlplane", "0014_legacy_overlap_defaults")
+    initial_cli = _CLI_WRITER_CHAIN[0][:2]
+    if selected and legacy in order and order.index(legacy) > order.index(initial_cli):
+        raise CommandError("Reviewed legacy writer defaults must precede CLI fences.")
+
+
+def _verify_controlplane_default_catalog(reviewed):
+    names = {(item["app"], item["name"]) for item in reviewed["migrations"]}
+    expected = {}
+    if ("controlplane", "0014_legacy_overlap_defaults") in names:
+        expected = {
+            ("controlplane_billingrecord", "provider_status"): "''::character varying",
+            ("controlplane_billingrecord", "team_allowance_window"):
+                "'calendar_month'::character varying",
+            ("controlplane_billingrecord", "unissued_checkout_identity"): "''::character varying",
+            ("controlplane_controltoken", "dashboard_without_mfa"): "false",
+            ("controlplane_usermfa", "enrollment_deferred"): "false",
+        }
+    if ("controlplane", "0021_clidevice_legacy_writer_default") in names:
+        expected[("controlplane_controltoken", "purpose")] = "''::character varying"
+    if not expected:
+        return
+    with connection.cursor() as cursor:
+        for (table, field), default in expected.items():
+            cursor.execute(
+                """
+                SELECT pg_get_expr(d.adbin,d.adrelid),a.attnotnull
+                FROM pg_attrdef d JOIN pg_attribute a
+                  ON a.attrelid=d.adrelid AND a.attnum=d.adnum
+                JOIN pg_class c ON c.oid=a.attrelid
+                JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname='public' AND c.relkind='r' AND c.relname=%s AND a.attname=%s
+                  AND NOT a.attisdropped
+                """, [table, field],
+            )
+            if cursor.fetchall() != [(default, True)]:
+                raise CommandError("Reviewed control-plane legacy DB default differs.")
+
+
 def _scope_check(scope_names):
     condition = models.Q(scopes__isnull=True)
     for length in range(1, len(scope_names) + 1):
@@ -132,7 +240,8 @@ def _reviewed_state_forwards(state, migration):
             new_kwargs.pop("choices", None)
             if ((old_path, old_args, old_kwargs) != (new_path, new_args, new_kwargs)
                     and not _reviewed_legacy_source_default(migration, operation, before)
-                    and not _reviewed_legacy_usage_default(migration, operation, before)):
+                    and not _reviewed_legacy_usage_default(migration, operation, before)
+                    and not _reviewed_controlplane_default(migration, operation, before)):
                 raise CommandError(
                     "Reviewed AlterField must be choices-only or an exact legacy default."
                 )
@@ -155,6 +264,7 @@ def expansion_plan(executor, reviewed=None):
     result = []
     reviewed_state = None
     if reviewed is not None:
+        _verify_cli_writer_chain(reviewed)
         expected = [(item["app"], item["name"]) for item in reviewed["migrations"]]
         pending = [(migration.app_label, migration.name) for migration, _ in plan]
         if not pending:
@@ -454,6 +564,12 @@ def _testing_backup_default(reviewed):
         return None
     if not selected >= TESTING_CREATE_NODES:
         raise CommandError("Reviewed initial Testing tables require their exact creation chain.")
+    return _public_backup_default()
+
+
+def _public_backup_default():
+    # Existing production posture: exact legacy RLS and only the approved
+    # separately isolated backup reader's default SELECT.
     _verify_testing_legacy_rls()
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -509,6 +625,126 @@ def _testing_backup_default(reviewed):
     return True
 
 
+# The initial auth batch creates these exact dormant private tables. No
+# customer role gets direct access, while the actual existing read-only backup
+# default remains intact. Do not use this profile for arbitrary future models.
+AUTH_CREATE_NODES = {
+    ("billing", "0006_workspaceenterprisecontract"),
+    ("controlplane", "0016_user_public_identity"),
+    ("controlplane", "0017_projectsubscription_security_entitlement_epoch"),
+    ("controlplane", "0018_clidevicegrant"),
+    ("security", "0001_workspace_saml_configuration"),
+    ("security", "0002_saml_admission_state"),
+    ("security", "0004_backup_passkey_recovery"),
+    ("security", "0005_workspacesamldomain"),
+}
+AUTH_TABLES = (
+    "billing_workspaceenterprisecontract",
+    "controlplane_clidevicegrant",
+    "controlplane_projectsubscriptionsecurityepoch",
+    "controlplane_userpublicidentity",
+    "security_recoveryidentity",
+    "security_recoverypasskey",
+    "security_recoverypasskeychallenge",
+    "security_workspacesamlbinding",
+    "security_workspacesamlconfiguration",
+    "security_workspacesamldomain",
+    "security_workspacesamlhandoff",
+    "security_workspacesamlreplayreceipt",
+    "security_workspacesamlsession",
+    "security_workspacesamltransaction",
+)
+
+
+AUTH_IDENTITY_TABLES = (
+    "security_recoveryidentity",
+    "security_workspacesamlbinding",
+    "security_workspacesamlconfiguration",
+    "security_workspacesamldomain",
+    "security_workspacesamlhandoff",
+    "security_workspacesamlreplayreceipt",
+    "security_workspacesamlsession",
+    "security_workspacesamltransaction",
+)
+
+
+def _verify_auth_sequence_default():
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT coalesce(n.nspname,'<global>'),
+                CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,
+                a.privilege_type,a.is_grantable,a.grantor=d.defaclrole
+            FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
+            CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+            WHERE d.defaclrole=current_user::regrole::oid AND d.defaclobjtype='S'
+              AND (d.defaclnamespace=0 OR n.nspname='public') AND a.grantee<>d.defaclrole
+            ORDER BY 1,2,3,4,5
+        """)
+        if cursor.fetchall() != [("public", "hookstride_backup", "SELECT", False, True)]:
+            raise CommandError("Reviewed auth identity sequences require backup SELECT only.")
+
+
+def _verify_auth_sequence_acl(auth_backup):
+    if auth_backup is None:
+        return
+    sequences = [name + "_id_seq" for name in AUTH_IDENTITY_TABLES]
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT t.relname,s.relname,a.attname,s.relowner=current_user::regrole::oid
+            FROM pg_depend d JOIN pg_class s ON s.oid=d.objid
+                JOIN pg_namespace sn ON sn.oid=s.relnamespace
+                JOIN pg_class t ON t.oid=d.refobjid
+                JOIN pg_namespace tn ON tn.oid=t.relnamespace
+                JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=d.refobjsubid
+            WHERE d.classid='pg_class'::regclass AND d.refclassid='pg_class'::regclass
+              AND d.deptype IN ('a','i') AND sn.nspname='public' AND tn.nspname='public'
+              AND s.relkind='S' AND t.relkind='r' AND t.relname=ANY(%s)
+            ORDER BY t.relname,s.relname
+        """, [list(AUTH_IDENTITY_TABLES)])
+        expected = [(name, name + "_id_seq", "id", True) for name in sorted(AUTH_IDENTITY_TABLES)]
+        if cursor.fetchall() != expected:
+            raise CommandError("Reviewed auth identity sequence inventory differs.")
+        cursor.execute("""
+            SELECT s.relname,
+                CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,
+                a.privilege_type,a.is_grantable,a.grantor=s.relowner
+            FROM pg_class s JOIN pg_namespace n ON n.oid=s.relnamespace
+            CROSS JOIN LATERAL aclexplode(s.relacl) a
+            WHERE n.nspname='public' AND s.relkind='S' AND s.relname=ANY(%s)
+              AND a.grantee<>s.relowner ORDER BY 1,2,3,4,5
+        """, [sequences])
+        if cursor.fetchall() != [
+            (name, "hookstride_backup", "SELECT", False, True) for name in sorted(sequences)
+        ]:
+            raise CommandError("Reviewed auth identity sequence ACL differs.")
+        cursor.execute("""
+            SELECT EXISTS(SELECT FROM pg_roles r CROSS JOIN pg_class s
+                JOIN pg_namespace n ON n.oid=s.relnamespace
+                WHERE n.nspname='public' AND s.relname=ANY(%s)
+                  AND NOT r.rolsuper AND left(r.rolname,3)<>'pg_' AND r.oid<>s.relowner
+                  AND r.rolname<>'hookstride_backup'
+                  AND CASE WHEN s.relkind='S' THEN
+                      has_sequence_privilege(r.oid,s.oid,'SELECT,USAGE,UPDATE')
+                    ELSE false END)
+        """, [sequences])
+        if cursor.fetchone() != (False,):
+            raise CommandError("Untrusted role can access dormant auth identity sequences.")
+
+
+def _auth_backup_default(reviewed):
+    selected = {(item["app"], item["name"]) for item in reviewed["migrations"]}
+    if not selected & AUTH_CREATE_NODES:
+        return None
+    if not selected >= AUTH_CREATE_NODES:
+        raise CommandError("Reviewed initial auth tables require their exact creation chain.")
+    if _public_backup_default() is not True:
+        raise CommandError(
+            "Reviewed initial auth tables require the existing isolated backup reader."
+        )
+    _verify_auth_sequence_default()
+    return True
+
+
 def _verify_testing_untrusted_memberships(backup_default):
     if backup_default is None:
         return
@@ -527,6 +763,10 @@ def _verify_testing_untrusted_memberships(backup_default):
 
 
 def _verify_testing_table_acl(backup_default):
+    _verify_dormant_table_acl(TESTING_TABLES, backup_default)
+
+
+def _verify_dormant_table_acl(table_names, backup_default, *, scope="Testing"):
     if backup_default is None:
         return
     _verify_testing_untrusted_memberships(backup_default)
@@ -536,9 +776,9 @@ def _verify_testing_table_acl(backup_default):
             FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
             WHERE n.nspname='public' AND t.relkind='r' AND t.relname=ANY(%s)
             ORDER BY t.relname
-        """, [list(TESTING_TABLES)])
-        if cursor.fetchall() != [(name, True) for name in sorted(TESTING_TABLES)]:
-            raise CommandError("Reviewed dormant Testing-table ownership differs.")
+        """, [list(table_names)])
+        if cursor.fetchall() != [(name, True) for name in sorted(table_names)]:
+            raise CommandError(f"Reviewed dormant {scope}-table ownership differs.")
         cursor.execute("""
             SELECT t.relname,
                 CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,
@@ -547,11 +787,11 @@ def _verify_testing_table_acl(backup_default):
             CROSS JOIN LATERAL aclexplode(coalesce(t.relacl,acldefault('r',t.relowner))) a
             WHERE n.nspname='public' AND t.relname=ANY(%s) AND a.grantee<>t.relowner
             ORDER BY 1,2,3,4,5
-        """, [list(TESTING_TABLES)])
+        """, [list(table_names)])
         expected = ([(name, "hookstride_backup", "SELECT", False, True)
-                     for name in sorted(TESTING_TABLES)] if backup_default else [])
+                     for name in sorted(table_names)] if backup_default else [])
         if cursor.fetchall() != expected:
-            raise CommandError("Reviewed dormant Testing-table ACL differs.")
+            raise CommandError(f"Reviewed dormant {scope}-table ACL differs.")
         cursor.execute("""
             SELECT EXISTS(SELECT FROM pg_roles r CROSS JOIN pg_class t
                 JOIN pg_namespace n ON n.oid=t.relnamespace
@@ -568,9 +808,9 @@ def _verify_testing_table_acl(backup_default):
                   CROSS JOIN LATERAL aclexplode(col.attacl) a
                   WHERE n.nspname='public' AND t.relname=ANY(%s)
                     AND col.attnum>0 AND NOT col.attisdropped AND a.grantee<>t.relowner)
-        """, [list(TESTING_TABLES), backup_default, list(TESTING_TABLES)])
+        """, [list(table_names), backup_default, list(table_names)])
         if cursor.fetchone() != (False,):
-            raise CommandError("Untrusted role can access dormant Testing tables.")
+            raise CommandError(f"Untrusted role can access dormant {scope} tables.")
 
 
 def fingerprint(database, result, reviewed=None, testing_backup_default=None):
@@ -624,6 +864,10 @@ class Command(BaseCommand):
                 _verify_initial_replacement_catalog(reviewed, applying=False)
             backup_default = _testing_backup_default(reviewed) if reviewed is not None else None
             _verify_testing_untrusted_memberships(backup_default)
+            auth_backup = _auth_backup_default(reviewed) if reviewed is not None else None
+            _verify_testing_untrusted_memberships(auth_backup)
+            # Auth requires the fixed existing backup authority, so there is
+            # no new dynamic report field or host fingerprint protocol.
             digest = fingerprint(database, result, reviewed, backup_default)
             if approval is not None:
                 if approval != digest:
@@ -636,9 +880,14 @@ class Command(BaseCommand):
                     raise CommandError("Schema expansion did not complete.")
             if reviewed is not None and (approval is not None or not plan):
                 _verify_reviewed_replacement_catalog(reviewed)
+                _verify_controlplane_default_catalog(reviewed)
                 if _testing_backup_default(reviewed) != backup_default:
                     raise CommandError("Reviewed Testing-table default grant changed.")
                 _verify_testing_table_acl(backup_default)
+                if _auth_backup_default(reviewed) != auth_backup:
+                    raise CommandError("Reviewed auth-table default grant changed.")
+                _verify_dormant_table_acl(AUTH_TABLES, auth_backup, scope="auth")
+                _verify_auth_sequence_acl(auth_backup)
             self.stdout.write(json.dumps({
                 "database": database, "migrations": result, "plan_sha256": digest,
                 "applied": approval is not None,
