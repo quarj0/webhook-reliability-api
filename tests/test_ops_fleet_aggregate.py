@@ -8,11 +8,11 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
-from psycopg.conninfo import make_conninfo
 import pytest
 from django.db import DatabaseError, connection
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
+from psycopg.conninfo import make_conninfo
 
 from apps.operator_dashboard.fleet_aggregate import read_django, read_go, validate_go
 from apps.operator_dashboard.go_diagnostics import HistoryUnavailable
@@ -109,14 +109,18 @@ class FleetAggregateTests(TransactionTestCase):
     def test_go_dsn_rejects_unverified_transport_or_role(self):
         for dsn in (
             "postgresql://other:synthetic@example.test:5432/hookstride?sslmode=verify-full",
-            "postgresql://hookstride_ops_fleet_reader:synthetic@example.test:5432/hookstride?sslmode=require",
-            "postgresql://hookstride_ops_fleet_reader:synthetic@example.test:5432/hookstride?sslmode=verify-full&sslrootcert=/ca&channel_binding=require&options=-crole%3Dother",
+            "postgresql://hookstride_ops_fleet_reader:synthetic@example.test:5432/hookstride"
+            "?sslmode=require",
+            "postgresql://hookstride_ops_fleet_reader:synthetic@example.test:5432/hookstride"
+            "?sslmode=verify-full&sslrootcert=/ca&channel_binding=require&options=-crole%3Dother",
         ):
-            with self.settings(HOOKSTRIDE_OPS_GO_FLEET_READ_DSN=dsn):
-                with patch("apps.operator_dashboard.fleet_aggregate.psycopg.connect") as connect:
-                    with self.assertRaises(HistoryUnavailable):
-                        read_go(7, [])
-                    connect.assert_not_called()
+            with (
+                self.settings(HOOKSTRIDE_OPS_GO_FLEET_READ_DSN=dsn),
+                patch("apps.operator_dashboard.fleet_aggregate.psycopg.connect") as connect,
+            ):
+                with self.assertRaises(HistoryUnavailable):
+                    read_go(7, [])
+                connect.assert_not_called()
 
     def test_go_receipt_rejects_wrong_target_and_bad_totals(self):
         now = timezone.now()
@@ -176,9 +180,13 @@ class FleetFunctionTests(TransactionTestCase):
         self.assertTrue(connection.settings_dict["NAME"].startswith("test_"))
         self.assertIn(connection.settings_dict["HOST"], {"localhost", "127.0.0.1"})
         target, workspace, excluded, project, internal, uncommissioned = (uuid4() for _ in range(6))
-        stale, foreign, sealed, expired, bad_handoff, missing_grant_project = (uuid4() for _ in range(6))
-        allocations = {key: uuid4() for key in (project, internal, uncommissioned, stale,
-                                                  foreign, sealed, expired, bad_handoff, missing_grant_project)}
+        stale, foreign, sealed, expired, bad_handoff, missing_grant_project = (
+            uuid4() for _ in range(6)
+        )
+        allocations = {key: uuid4() for key in (
+            project, internal, uncommissioned, stale,
+            foreign, sealed, expired, bad_handoff, missing_grant_project,
+        )}
         role = "hookstride_ops_fleet_reader"
         with connection.cursor() as cursor:
             cursor.execute("CREATE SCHEMA hookstride_data")
@@ -232,7 +240,8 @@ class FleetFunctionTests(TransactionTestCase):
                        'hookstride_prod_go_worker'::regrole::oid,
                        'hookstride_prod_go_publisher'::regrole::oid,%s,%s,1)
                 """,
-                    [p, epoch, uuid4() if p != bad_handoff else '00000000-0000-0000-0000-000000000000',
+                    [p, epoch,
+                     uuid4() if p != bad_handoff else '00000000-0000-0000-0000-000000000000',
                      allocations[p]],
                 )
                 cursor.execute(
@@ -245,8 +254,10 @@ class FleetFunctionTests(TransactionTestCase):
                 """, [allocations[p], uuid4() if p == foreign else w,
                        2 if p == stale else 1, p == sealed, p == expired])
                 if p != missing_grant_project:
-                    cursor.execute("INSERT INTO hookstride_data.workspace_intake_grant_projects VALUES(%s,%s)",
-                                   [allocations[p], p])
+                    cursor.execute(
+                        "INSERT INTO hookstride_data.workspace_intake_grant_projects VALUES(%s,%s)",
+                        [allocations[p], p],
+                    )
                 event, destination = uuid4(), uuid4()
                 cursor.execute(
                     "INSERT INTO hookstride_data.events VALUES(%s,%s,%s,'pending',now())",
@@ -268,7 +279,9 @@ class FleetFunctionTests(TransactionTestCase):
                                  port=connection.settings_dict["PORT"],
                                  dbname=connection.settings_dict["NAME"], user=role,
                                  password="synthetic-ops-reader-only", sslmode="disable") as db:
-                self.assertEqual(db.execute("SELECT session_user,current_user").fetchone(), (role, role))
+                self.assertEqual(
+                    db.execute("SELECT session_user,current_user").fetchone(), (role, role)
+                )
                 observed = db.execute(
                     "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,%s::uuid[])",
                     [target, [excluded]],
@@ -284,7 +297,8 @@ class FleetFunctionTests(TransactionTestCase):
                                     port=connection.settings_dict["PORT"],
                                     dbname=connection.settings_dict["NAME"], user=role,
                                     password="synthetic-ops-reader-only",
-                                    sslmode="verify-full", sslrootcert=ca, channel_binding="require")
+                                    sslmode="verify-full", sslrootcert=ca,
+                                    channel_binding="require")
                 with self.settings(HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID=str(target),
                                    HOOKSTRIDE_OPS_GO_FLEET_READ_DSN=dsn):
                     receipt = read_go(7, [excluded])
@@ -292,11 +306,14 @@ class FleetFunctionTests(TransactionTestCase):
                     self.assertEqual(receipt["active_production_outside_coverage"], 7)
                     self.assertEqual(receipt["history"]["accepted"], 1)
                 wrong_ca_dsn = make_conninfo(dsn, sslrootcert=ca + ".missing")
-                with self.settings(HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID=str(target),
-                                   HOOKSTRIDE_OPS_GO_FLEET_READ_DSN=wrong_ca_dsn):
-                    with self.assertRaises(HistoryUnavailable):
-                        read_go(7, [excluded])
-                print("\nPASS actual restricted TLS verify-full channel-binding Ops adapter", flush=True)
+                with (
+                    self.settings(HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID=str(target),
+                                  HOOKSTRIDE_OPS_GO_FLEET_READ_DSN=wrong_ca_dsn),
+                    self.assertRaises(HistoryUnavailable),
+                ):
+                    read_go(7, [excluded])
+                print("\nPASS actual restricted TLS verify-full channel-binding Ops adapter",
+                      flush=True)
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 cursor.execute(
@@ -363,28 +380,50 @@ class FleetFunctionTests(TransactionTestCase):
             # Even authenticated exact reader must fail with an unsafe grant.
             cursor.execute("CREATE TABLE public.ops_confidential_fixture (secret text)")
             self.addCleanup(self.cleanup_public_fixture)
-            cursor.execute("GRANT SELECT(secret) ON public.ops_confidential_fixture TO hookstride_ops_fleet_reader")
+            cursor.execute(
+                "GRANT SELECT(secret) ON public.ops_confidential_fixture TO "
+                "hookstride_ops_fleet_reader"
+            )
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 with self.assertRaises(DatabaseError):
-                    cursor.execute("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])", [target])
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
-            cursor.execute("REVOKE SELECT(secret) ON public.ops_confidential_fixture FROM hookstride_ops_fleet_reader")
-            cursor.execute("GRANT SELECT ON public.ops_confidential_fixture TO hookstride_ops_fleet_reader")
+            cursor.execute(
+                "REVOKE SELECT(secret) ON public.ops_confidential_fixture FROM "
+                "hookstride_ops_fleet_reader"
+            )
+            cursor.execute(
+                "GRANT SELECT ON public.ops_confidential_fixture TO "
+                "hookstride_ops_fleet_reader"
+            )
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 with self.assertRaises(DatabaseError):
-                    cursor.execute("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])", [target])
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
-            cursor.execute("REVOKE SELECT ON public.ops_confidential_fixture FROM hookstride_ops_fleet_reader")
+            cursor.execute(
+                "REVOKE SELECT ON public.ops_confidential_fixture FROM "
+                "hookstride_ops_fleet_reader"
+            )
             cursor.execute("CREATE FUNCTION public.ops_confidential_fixture_read() RETURNS text "
-                           "LANGUAGE sql SECURITY DEFINER AS 'SELECT secret FROM public.ops_confidential_fixture LIMIT 1'")
+                           "LANGUAGE sql SECURITY DEFINER AS "
+                           "'SELECT secret FROM public.ops_confidential_fixture LIMIT 1'")
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 with self.assertRaises(DatabaseError):
-                    cursor.execute("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])", [target])
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute("DROP FUNCTION public.ops_confidential_fixture_read()")
@@ -393,7 +432,10 @@ class FleetFunctionTests(TransactionTestCase):
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 with self.assertRaises(DatabaseError):
-                    cursor.execute("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])", [target])
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute("DROP FUNCTION hookstride_data.unrelated()")
@@ -403,20 +445,32 @@ class FleetFunctionTests(TransactionTestCase):
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 with self.assertRaises(DatabaseError):
-                    cursor.execute("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])", [target])
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute("REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION "
                            "hookstride_data.ops_fleet_aggregate_v2(uuid,integer,uuid[]) "
                            "FROM hookstride_ops_fleet_reader")
-            cursor.execute("GRANT USAGE ON SEQUENCE hookstride_data.private_sequence TO hookstride_ops_fleet_reader")
+            cursor.execute(
+                "GRANT USAGE ON SEQUENCE hookstride_data.private_sequence TO "
+                "hookstride_ops_fleet_reader"
+            )
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
                 with self.assertRaises(DatabaseError):
-                    cursor.execute("SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])", [target])
+                    cursor.execute(
+                        "SELECT hookstride_data.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                        [target],
+                    )
             finally:
                 cursor.execute("RESET SESSION AUTHORIZATION")
-            cursor.execute("REVOKE USAGE ON SEQUENCE hookstride_data.private_sequence FROM hookstride_ops_fleet_reader")
+            cursor.execute(
+                "REVOKE USAGE ON SEQUENCE hookstride_data.private_sequence FROM "
+                "hookstride_ops_fleet_reader"
+            )
             cursor.execute("GRANT CREATE ON SCHEMA hookstride_data TO hookstride_ops_fleet_reader")
             cursor.execute(f"SET SESSION AUTHORIZATION {role}")
             try:
