@@ -3,9 +3,11 @@
 import hashlib
 import json
 import os
+import sys
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.db import connection, transaction
 
@@ -103,8 +105,9 @@ def run():
             cursor.execute("SELECT current_database(),session_user,id::text "
                            "FROM hookstride_data.workspace_escrow_authority WHERE singleton")
             database, role, pin = cursor.fetchone()
-            require(database == "hookstride_production_fixture" and role == "ci",
-                    "Wrong disposable bootstrap")
+            protocol_proof = os.getenv("HOST_TESTING_PLAN_PROTOCOL_PROOF") == "1"
+            expected_database = "hookstride" if protocol_proof else "hookstride_production_fixture"
+            require(database == expected_database and role == "ci", "Wrong disposable bootstrap")
             cursor.execute("SELECT count(*) FROM hookstride_data.projects")
             require(cursor.fetchone() == (0,), "Bootstrap fixture is not empty")
             cursor.execute("SET LOCAL search_path=pg_catalog")
@@ -213,8 +216,51 @@ def run():
             else:
                 raise RuntimeError("Wrong post-catalog accepted")
             require(catalog_digest(cursor) == before, "Failed apply left schema mutations")
-            require(apply_exact(cursor, manifest, statements)["state"] == "installed",
-                    "Exact profile not applied")
+            if protocol_proof:
+                # Exercise the actual installed host Go report parser and
+                # exact candidate SQL functions against this disposable DB.
+                sys.path.insert(0, str(Path.cwd() / "scripts/ops"))
+                import production_full_stack_host as host
+                active = {"slot": "fixture-old", "revision": manifest["old_revision"]}
+                candidate = {"revision": manifest["candidate_revision"]}
+                slot = "fixture-new"
+                def active_revision(selected, **kwargs):
+                    return (active["revision"] if selected == active["slot"]
+                            else candidate["revision"])
+                def actual_report(args, timeout):
+                    if "--apply-manifest" in args:
+                        require(args[-1]==digest(manifest), "Host Go manifest changed")
+                        result = apply_exact(cursor, manifest, statements)
+                    else:
+                        result = inspect(cursor, manifest)
+                    return json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+                wrong = {**inspect(cursor, manifest), "catalog_sha256": "0"*64}
+                with (
+                    patch.object(host, "_active_revision", side_effect=active_revision),
+                    patch.object(host, "_docker",
+                                 return_value=json.dumps(wrong).encode()) as refused,
+                ):
+                    try:
+                        host.expand_candidate_go_schema(
+                            active, candidate, slot, fresh=lambda: True,
+                            private_network="fixture", manifest=manifest,
+                        )
+                    except ValueError:
+                        pass
+                    else:
+                        raise RuntimeError("Host accepted incorrect Go catalog report")
+                    require(refused.call_count==1, "Host attempted write after bad Go report")
+                with (
+                    patch.object(host, "_active_revision", side_effect=active_revision),
+                    patch.object(host, "_docker", side_effect=actual_report),
+                ):
+                    host.expand_candidate_go_schema(active, candidate, slot, fresh=lambda: True,
+                                                    private_network="fixture", manifest=manifest)
+                print("PASS installed Go host report parser with real inspect/apply/post; "
+                      "bad refused")
+            else:
+                require(apply_exact(cursor, manifest, statements)["state"] == "installed",
+                        "Exact profile not applied")
             require(apply_exact(cursor, manifest, statements)["state"] == "installed",
                     "Exact completed profile not recognized")
             # Actual DB session identity demonstrates unchanged legacy API
