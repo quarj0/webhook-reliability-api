@@ -42,7 +42,11 @@ func TestActualVersionedPollingPublication(t *testing.T) {
 	destination := os.Getenv("HOOKSTRIDE_VERSIONED_POLLING_DESTINATION")
 	consumer := os.Getenv("HOOKSTRIDE_VERSIONED_POLLING_CONSUMER")
 	expected := os.Getenv("HOOKSTRIDE_VERSIONED_POLLING_EVENT")
-	for _, id := range []string{project, destination, consumer, expected} {
+	identities := []string{project, destination, consumer}
+	if mode != "empty" {
+		identities = append(identities, expected)
+	}
+	for _, id := range identities {
 		if !uuidPattern.MatchString(id) {
 			t.Fatal("missing exact scoped synthetic polling identity")
 		}
@@ -51,6 +55,9 @@ func TestActualVersionedPollingPublication(t *testing.T) {
 	defer server.Close()
 	root := "/api/v2/polling/" + project + "/" + destination + "/" + consumer + "/"
 	token := "whpc_" + strings.Repeat("a", 64)
+	if os.Getenv("HOOKSTRIDE_VERSIONED_POLLING_SECONDARY") == "1" {
+		token = "whpc_" + strings.Repeat("c", 64)
+	}
 	request := func(path, credential, body string, want int) []byte {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+path, strings.NewReader(body))
@@ -78,7 +85,16 @@ func TestActualVersionedPollingPublication(t *testing.T) {
 			Lease string `json:"lease_id"`
 		} `json:"events"`
 	}
-	if json.Unmarshal(data, &body) != nil || len(body.Events) != 1 ||
+	if json.Unmarshal(data, &body) != nil {
+		t.Fatal("actual polling response not JSON")
+	}
+	if mode == "empty" {
+		if len(body.Events) != 0 {
+			t.Fatal("over-cap historical group received newly accepted positions")
+		}
+		return
+	}
+	if len(body.Events) != 1 ||
 		body.Events[0].ID != expected || !uuidPattern.MatchString(body.Events[0].Lease) ||
 		body.Events[0].Position == "" {
 		t.Fatal("actual accepted polling position/lease differs")

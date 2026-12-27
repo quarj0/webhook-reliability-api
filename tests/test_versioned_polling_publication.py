@@ -54,6 +54,7 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
         }
         with connection.cursor() as cursor:
             cursor.execute((ROOT / "dataplane/versioned_polling_publication.sql").read_text())
+            cursor.execute((ROOT / "dataplane/versioned_polling_group_scope.sql").read_text())
             for role, kind in zip(
                 roles, ("polling_runtime", "polling_publisher", "polling_control"), strict=True
             ):
@@ -185,7 +186,7 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
             )
         binary = os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"]
 
-        def run(mode, consumer=None, event=None):
+        def run(mode, consumer=None, event=None, secondary=False):
             result = subprocess.run(
                 [binary, "-test.run", "^TestActualVersionedPollingPublication$", "-test.v"],
                 env={
@@ -198,6 +199,7 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
                     "HOOKSTRIDE_VERSIONED_POLLING_DESTINATION": str(endpoint.pk),
                     "HOOKSTRIDE_VERSIONED_POLLING_CONSUMER": str(consumer),
                     "HOOKSTRIDE_VERSIONED_POLLING_EVENT": str(event),
+                    "HOOKSTRIDE_VERSIONED_POLLING_SECONDARY": "1" if secondary else "0",
                 },
                 capture_output=True,
                 text=True,
@@ -277,10 +279,21 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
                 ),
             )
             for index in range(9):
-                ctl.execute(
+                over_cap_group = ctl.execute(
                     "SELECT hookstride_data.polling_control_create_group(%s,%s,%s,10)",
                     (project.pk, endpoint.pk, f"fixture-{index}"),
-                )
+                ).fetchone()[0]
+            ctl.execute(
+                "SELECT hookstride_data.polling_control_issue(%s,%s,%s,%s,%s,true,true,"
+                "clock_timestamp()+interval '1 hour')",
+                (
+                    project.pk,
+                    endpoint.pk,
+                    over_cap_group,
+                    hashlib.sha256(("whpc_" + "c" * 64).encode()).digest(),
+                    "whpc_cccccccc...cccc",
+                ),
+            )
             with self.assertRaises(Error):
                 ctl.execute(
                     "SELECT hookstride_data.polling_control_create_group(%s,%s,'over-cap',10)",
@@ -377,3 +390,76 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
                 (project.pk, consumer),
             )
             self.assertEqual(cursor.fetchone(), (2,))
+
+        # Real paid downgrade: reconcile the exact revoked Team lot, then
+        # confirm and activate a separate synthetic Flex purchase. Existing
+        # 10 groups retain only their accepted Team positions beyond cap3.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE purchase_id=%s",
+                (purchase.pk,),
+            )
+            old_lot = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT hookstride_data.reconcile_event_plan_lot(%s,%s,%s)",
+                (project.account_id, self.target, old_lot),
+            )
+            self.assertEqual(cursor.fetchone(), ("revoked",))
+        Project.objects.filter(pk=inert.pk).update(is_active=False)
+        flex = self.make_purchase("flex", 25000)
+        with patch("apps.billing.event_plan_runtime.activation_runtime_ready", return_value=True):
+            flex = activate_paid_event_plan(
+                workspace_id=project.account_id, purchase_id=flex.pk, target_id=self.target
+            )
+        with connect(owner, autocommit=True) as target:
+            self.assertEqual(
+                commission_workspace(
+                    target,
+                    workspace_id=project.account_id,
+                    expected_target_id=self.target,
+                    worker_login=worker,
+                    legacy_login=legacy,
+                    publisher_login=publisher,
+                    delivery_key=b"d" * 32,
+                    inbound_key=b"i" * 32,
+                ),
+                "draining",
+            )
+        run("heartbeat")
+        self.assertEqual(publish(), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FILTER(WHERE read_through_position IS NULL),"
+                "count(*) FILTER(WHERE read_through_position=2) "
+                "FROM hookstride_data.versioned_polling_group_scope WHERE project_id=%s "
+                "AND destination_id=%s",
+                (project.pk, endpoint.pk),
+            )
+            self.assertEqual(cursor.fetchone(), (3, 7))
+            cursor.execute(
+                "SELECT lease_epoch FROM hookstride_data.event_plan_polling_projection "
+                "WHERE project_id=%s",
+                (project.pk,),
+            )
+            self.assertEqual(cursor.fetchone(), (epoch,))
+        with connect(tls(control), autocommit=True) as ctl:
+            inventory = ctl.execute(
+                "SELECT hookstride_data.polling_control_inventory(%s,%s)",
+                (project.pk, endpoint.pk),
+            ).fetchone()[0]
+            frozen = next(item for item in inventory["groups"] if item["id"] == str(over_cap_group))
+            self.assertFalse(frozen["accepts_new_positions"])
+            self.assertEqual(frozen["last_authorized_position"], "2")
+            self.assertEqual(inventory["group_limit"], 3)
+        third = accepted("poll-new-flex")
+        run("historical", over_cap_group, first, secondary=True)
+        run("historical", over_cap_group, second, secondary=True)
+        run("empty", over_cap_group, secondary=True)
+        run("active", consumer, third)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*),sum(units) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE project_id=%s",
+                (project.pk,),
+            )
+            self.assertEqual(cursor.fetchone(), (3, 3))
