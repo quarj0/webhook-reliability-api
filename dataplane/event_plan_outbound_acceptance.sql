@@ -108,6 +108,7 @@ DECLARE
     replay_status text;
     acceptance_kind text := 'outbound';
     expected_count integer;
+    older_waiting boolean:=false;
     internal_scope text;
     internal_key text;
     output jsonb := '[]'::jsonb;
@@ -303,6 +304,11 @@ BEGIN
     -- Event/outbox and canonical acceptance receipt precede the meter;
     -- every change is still part of one indivisible statement transaction.
     BEGIN
+    older_waiting:=hookstride_data.event_plan_older_hold_waiting(
+        workspace,target,role_pin.runtime_manifest_digest);
+    IF older_waiting THEN
+        RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='older held events have funding priority';
+    END IF;
     accepted_at:=clock_timestamp();
     FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
         endpoint:=(item->>'endpoint')::uuid;
@@ -360,7 +366,7 @@ BEGIN
         SELECT h.result,h.accepted_at INTO output,accepted_at
         FROM hookstride_data.event_plan_hold_outbound(
             workspace,tenant,target,role_pin.runtime_manifest_digest,request_scope,request_key,
-            canonical_json,raw_payloads) h;
+            canonical_json,raw_payloads,older_waiting) h;
     END;
     IF role_pin.authority_until<=clock_timestamp()
        OR NOT EXISTS(SELECT FROM hookstride_data.api_keys k

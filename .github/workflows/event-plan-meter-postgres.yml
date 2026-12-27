@@ -8,10 +8,12 @@ on:
       - review/dev-event-plan-restricted-outbound-20261227
       - review/dev-event-plan-restricted-replay-20261227
       - review/dev-event-plan-versioned-holds-20261227
+      - review/dev-versioned-hold-worker-priority-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
       - 'dataplane/event_plan_holds.sql'
+      - 'dataplane/event_plan_hold_worker*'
       - 'dataplane/event_plan_outbound_acceptance*'
       - 'dataplane/versioned_outbound_acceptance_witness.sql'
       - 'dataplane/intake.go'
