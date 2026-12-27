@@ -61,10 +61,10 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal("isolated encrypted source reader unavailable")
 	}
-	if provider == "gitbucket" {
-		if err := addManagedNativePreview(managed, provider, "staging-serve-public-ingress"); err != nil {
-			t.Fatal("exact isolated provider preview unavailable")
-		}
+	if provider == "gitbucket" && !strings.Contains(
+		","+managed.nativeSetupHeader()+",", ","+provider+",",
+	) {
+		t.Fatal("exact current verified provider unavailable")
 	}
 	server := httptest.NewTLSServer((api{
 		managedSources: managed, publicManagedIngress: true, publicV2API: true,
