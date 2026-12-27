@@ -109,16 +109,17 @@ No production/customer source or destination received synthetic traffic.
 
 ## Automatic cleanup and production configuration
 
-Celery Beat schedules local-forwarding cleanup once a minute when both
-the ingress encryption key and production egress proxy are configured.
-The worker rechecks both flags before cleanup. Each run removes up to 500
+Celery Beat schedules local-forwarding cleanup once a minute when ingress is
+configured, with the production egress proxy requirement preserved. Runtime
+cleanup rechecks the ingress/preview capability. Each run removes up to 500
 stopped or expired sessions and their preview entries, skipping rows held by
 other transactions on PostgreSQL. The management command remains available
-for manual cleanup, including after forwarding is turned off.
+for manual cleanup, including when ingress configuration is unavailable.
 
-Production Compose passes the forwarding flag to the API, worker and
-scheduler. It defaults to off. Keep it off until the release gates below
-have been met.
+Both Compose stacks use the application readiness contract rather than a
+manual local-forwarding deployment flag. The authenticated Django preview remains
+restricted to supported Django-managed sources; Go-managed sources need a
+separate verified runtime implementation.
 
 ## Remaining manual release gates
 
@@ -205,5 +206,5 @@ migration/feature, a development-only environment token and cleanup scheduling
 are available, retrieve or create those dedicated QA resources via existing
 supported APIs, then verify the full signed-event/listener/reconnect/ACK/expiry/
 revocation/cleanup flow. Do not reuse production identifiers or send synthetic
-events to customer sources/destinations. Keep the PR draft and the production
-flag disabled until all required checks and reviews pass.
+events to customer sources/destinations. Historical development verification
+is not evidence of current live Go preview support.
