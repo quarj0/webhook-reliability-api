@@ -435,7 +435,18 @@ export function ApiKeysSection({
   const [expiryOption, setExpiryOption] = useState<Expiry>("90d");
   const [customExpiry, setCustomExpiry] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const pendingLock = useRef(new Set<string>());
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  const hold = (id: string) => {
+    if (pendingLock.current.has(id)) return false;
+    pendingLock.current.add(id);
+    setPending(new Set(pendingLock.current));
+    return true;
+  };
+  const release = (id: string) => {
+    pendingLock.current.delete(id);
+    setPending(new Set(pendingLock.current));
+  };
   const [confirmation, setConfirmation] = useState<{
     action: "rotate" | "revoke" | "delete";
     key: ApiKeyRecord;
@@ -465,7 +476,7 @@ export function ApiKeysSection({
     if (
       !projectId ||
       !keyName.trim() ||
-      busy ||
+      pendingLock.current.has("create") ||
       (live
         ? !live.canCreate || (!fullAccess && !allowedSelection)
         : !fullAccess && !selectedScopes.length)
@@ -503,7 +514,7 @@ export function ApiKeysSection({
         setError("Choose an expiration between 1 and 3650 days.");
         return;
       }
-      setBusy(true);
+      if (!hold("create")) return;
       setError("");
       try {
         const result = await live.mutate("create", {
@@ -526,7 +537,7 @@ export function ApiKeysSection({
           error instanceof Error ? error.message : "Could not create key.",
         );
       } finally {
-        setBusy(false);
+        release("create");
       }
       return;
     }
@@ -559,13 +570,13 @@ export function ApiKeysSection({
     setCustomExpiry("");
   }
   async function confirm() {
-    if (!confirmation || busy) return;
+    if (!confirmation || pendingLock.current.has(confirmation.key.id)) return;
     const { key, action } = confirmation;
     if (!apiKeys.some((row) => row.id === key.id && row.name === key.name)) return;
     if (action === "delete" ? deleteName !== key.name : key.status !== "active") return;
     if (live) {
       if (!live.canManage || (action === "delete" && !live.canDelete) || (action === "rotate" && !canRotate(key))) return;
-      setBusy(true);
+      if (!hold(key.id)) return;
       setError("");
       try {
         const result = await live.mutate(action, { key_id: key.id, ...(action === "delete" ? { confirmation_name: deleteName } : {}) });
@@ -586,7 +597,7 @@ export function ApiKeysSection({
           error instanceof Error ? error.message : "Could not update key.",
         );
       } finally {
-        setBusy(false);
+        release(key.id);
       }
       return;
     }
@@ -641,7 +652,7 @@ export function ApiKeysSection({
         <button
           type="button"
           className={primary}
-          disabled={busy || (live ? !live.canCreate : false)}
+          disabled={pending.has("create") || (live ? !live.canCreate : false)}
           onClick={() => {
             dismiss();
             setKeyName("");
@@ -739,7 +750,7 @@ export function ApiKeysSection({
                     <div className="flex items-center gap-2 font-medium text-zinc-100">
                       <Key className="w-3.5 h-3.5 text-zinc-500" />
                       {k.name}
-                      <button type="button" aria-label={"Delete API key " + k.name} title="Delete API key" disabled={busy || (!!live && (!live.canManage || !live.canDelete))} className="rounded p-1 text-zinc-400 hover:text-rose-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400 disabled:opacity-40" onClick={() => { setError(""); setDeleteName(""); setConfirmation({action:"delete",key:k}); }}><Trash2 aria-hidden="true" className="w-3.5 h-3.5" /></button>
+                      <button type="button" aria-label={"Delete API key " + k.name} title="Delete API key" disabled={pending.has(k.id) || (!!live && (!live.canManage || !live.canDelete))} className="rounded p-1 text-zinc-400 hover:text-rose-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400 disabled:opacity-40" onClick={() => { setError(""); setDeleteName(""); setConfirmation({action:"delete",key:k}); }}><Trash2 aria-hidden="true" className="w-3.5 h-3.5" /></button>
                     </div>
                     <div className="font-mono text-zinc-500 text-[11px] mt-1">
                       {live ? (
@@ -791,7 +802,7 @@ export function ApiKeysSection({
                           type="button"
                           className={secondary}
                           disabled={
-                            busy ||
+                            pending.has(k.id) ||
                             (live ? !live.canManage || !canRotate(k) : false)
                           }
                           onClick={() => {
@@ -805,7 +816,7 @@ export function ApiKeysSection({
                         <button
                           type="button"
                           className={secondary + " text-rose-300"}
-                          disabled={busy || (live ? !live.canManage : false)}
+                          disabled={pending.has(k.id) || (live ? !live.canManage : false)}
                           onClick={() => {
                             setError("");
                             setConfirmation({ action: "revoke", key: k });
@@ -848,7 +859,7 @@ export function ApiKeysSection({
               <button
                 type="button"
                 aria-label="Close create key"
-                disabled={busy}
+                disabled={pending.has("create")}
                 onClick={() => setIsCreateOpen(false)}
               >
                 <X className="w-4 h-4 text-zinc-400" />
@@ -919,7 +930,7 @@ export function ApiKeysSection({
               <button
                 type="button"
                 className={secondary}
-                disabled={busy}
+                disabled={pending.has("create")}
                 onClick={() => setIsCreateOpen(false)}
               >
                 Cancel
@@ -928,7 +939,7 @@ export function ApiKeysSection({
                 type="submit"
                 className={primary}
                 disabled={
-                  busy ||
+                  pending.has("create") ||
                   !keyName.trim() ||
                   (live
                     ? !live.canCreate || (!fullAccess && !allowedSelection)
@@ -967,7 +978,7 @@ export function ApiKeysSection({
                     : "Permanently deactivate this preview key.") +
                   " No live services are affected."}
             </p>
-            {confirmation.action === "delete" && <label className="block text-xs text-zinc-400 space-y-1"><span>Type the key name to confirm deletion</span><input autoFocus aria-label="Confirm API key name" value={deleteName} onChange={e=>setDeleteName(e.target.value)} className={input} disabled={busy}/></label>}
+            {confirmation.action === "delete" && <label className="block text-xs text-zinc-400 space-y-1"><span>Type the key name to confirm deletion</span><input autoFocus aria-label="Confirm API key name" value={deleteName} onChange={e=>setDeleteName(e.target.value)} className={input} disabled={pending.has(confirmation.key.id)}/></label>}
             {error && (
               <p role="alert" className="text-xs text-rose-300">
                 {error}
@@ -976,7 +987,7 @@ export function ApiKeysSection({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                disabled={busy}
+                disabled={pending.has(confirmation.key.id)}
                 className={secondary}
                 onClick={() => setConfirmation(null)}
               >
@@ -989,7 +1000,7 @@ export function ApiKeysSection({
                     ? "rounded-lg bg-rose-600 px-3 py-2 text-xs text-white"
                     : primary
                 }
-                disabled={busy || (confirmation.action === "delete" && (deleteName !== confirmation.key.name || (!!live && (!live.canManage || !live.canDelete))))}
+                disabled={pending.has(confirmation.key.id) || (confirmation.action === "delete" && (deleteName !== confirmation.key.name || (!!live && (!live.canManage || !live.canDelete))))}
                 onClick={confirm}
               >
                 {confirmation.action === "rotate"

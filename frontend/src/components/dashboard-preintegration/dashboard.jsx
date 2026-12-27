@@ -2888,7 +2888,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
           {storageError && <p role="alert" className="p-3 rounded-xl border border-rose-500/30 text-rose-300 text-xs">Browser storage is unavailable. Recent changes may not survive a reload.</p>}
-          <p className="text-xs text-zinc-400" role="note">{liveWorkspaceEnabled ? 'Changes apply to the selected workspace.' : ['account','security'].includes(activeNav) ? 'Account and sign-in changes apply to both Testing and Production.' : <>Local {isSandboxEnv ? 'testing simulation' : 'dashboard preview'} · not connected to live delivery or billing.</>}</p>
+          <p className="text-xs text-zinc-400" role="note">{liveWorkspaceEnabled ? 'Changes apply to the selected workspace.' : ['account','security'].includes(activeNav) ? 'Account and sign-in changes apply to both Testing and Production.' : isSandboxEnv ? 'Testing is a local simulation. Events, replays, and billing on this page are not sent to the live service.' : 'This page is not connected to live delivery yet. Projects, keys, destinations, and history stay on their own screens.'}</p>
           {/* ZERO-PROJECT WORKSPACE EMPTY STATE */}
           {showNoProjectEmptyState && (
             <div className="rounded-2xl bg-[#111113] border border-zinc-800/90 p-8 sm:p-12 text-center max-w-2xl mx-auto my-8 space-y-5">

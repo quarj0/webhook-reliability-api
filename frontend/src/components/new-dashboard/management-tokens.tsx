@@ -15,7 +15,8 @@ export function ManagementTokens(){
   const [rows,setRows]=useState<ManagementCredential[]>();
   const [more,setMore]=useState(false);
   const [secret,setSecret]=useState("");
-  const [busy,setBusy]=useState(false);
+  const pendingLock=useRef(new Set<string>());
+  const [pending,setPending]=useState<ReadonlySet<string>>(()=>new Set());
   const [error,setError]=useState("");
   const [denial,setDenial]=useState<number|null>(null);
   const alive=useRef(false);
@@ -49,9 +50,11 @@ export function ManagementTokens(){
     refresh(v=>v+1);
   }
   async function write(body:object,id?:string){
-    if(busy||secret||!rows||denial)return;
+    const token=id??"create";
+    if(pendingLock.current.has(token)||secret||!rows||denial)return;
     if(id&&!window.confirm("Revoke this token? Applications using it will lose access."))return;
-    setBusy(true);
+    pendingLock.current.add(token);
+    setPending(new Set(pendingLock.current));
     setError("");
     try{
       const result=await liveRequest(id?root+"s/"+encodeURIComponent(id)+"/revoke":root,{method:"POST",body:JSON.stringify(body)});
@@ -69,7 +72,10 @@ export function ManagementTokens(){
       setRows(undefined);setMore(false);
       if(status===401||status===403){setSecret("");setDenial(status);setError("Sign in with your authenticator before managing credentials.");}
       else setError("Change unconfirmed. Refresh the list before retrying.");
-    }finally{if(alive.current)setBusy(false);}
+    }finally{
+      pendingLock.current.delete(token);
+      if(alive.current)setPending(new Set(pendingLock.current));
+    }
   }
   return <details className="rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-3 text-xs">
     <summary className="cursor-pointer font-semibold text-sm">Account management tokens</summary>
@@ -82,16 +88,16 @@ export function ManagementTokens(){
     }}>
       <input className={field} name="label" aria-label="Token name" placeholder="Token name" maxLength={80} required/>
       <label>Expires in <input className={field+" w-20"} name="days" type="number" defaultValue={30} min={1} max={365} required/> days</label>
-      <button className={field} disabled={busy||!rows}>Create token</button>
+      <button className={field} disabled={pending.has("create")||!rows}>Create token</button>
     </form>:null}
-    {error&&<div role="alert" className="space-y-2 text-zinc-300"><p>{error}</p>{denial===403&&<p>Turn on two-step verification in Authentication &amp; MFA below if needed, then sign in again. Your existing tokens are unchanged.</p>}{denial?<Link href="/login" className="text-indigo-300 underline">Sign in again</Link>:<button disabled={busy} onClick={()=>reload(page)} className="text-indigo-300 underline">Refresh</button>}</div>}
+    {error&&<div role="alert" className="space-y-2 text-zinc-300"><p>{error}</p>{denial===403&&<p>Turn on two-step verification in Authentication &amp; MFA below if needed, then sign in again. Your existing tokens are unchanged.</p>}{denial?<Link href="/login" className="text-indigo-300 underline">Sign in again</Link>:<button onClick={()=>reload(page)} className="text-indigo-300 underline">Refresh</button>}</div>}
     {!rows&&!error&&<div className="h-6 motion-safe:animate-pulse bg-zinc-800 rounded"/>}
     {rows?.length===0&&<p>No management tokens.</p>}
     {rows?.map(row=><div key={row.id} className="flex flex-wrap gap-3 items-center border-t border-zinc-800 pt-3">
       <span>{row.name}</span><code>{row.masked_token}</code><span>{row.status}</span><span>Expires <DashboardDate value={row.expires_at}/></span>
-      {row.status==="active"&&<button className="ml-auto text-rose-300" disabled={busy||!!secret} onClick={()=>void write({},row.id)}>Revoke</button>}
+      {row.status==="active"&&<button className="ml-auto text-rose-300" disabled={pending.has(row.id)||!!secret} onClick={()=>void write({},row.id)}>Revoke</button>}
     </div>)}
-    {rows&&page>1&&<button className={field} disabled={busy} onClick={()=>reload(page-1)}>Previous</button>}
-    {rows&&more&&<button className={field} disabled={busy} onClick={()=>reload(page+1)}>Next</button>}
+    {rows&&page>1&&<button className={field} onClick={()=>reload(page-1)}>Previous</button>}
+    {rows&&more&&<button className={field} onClick={()=>reload(page+1)}>Next</button>}
   </details>;
 }

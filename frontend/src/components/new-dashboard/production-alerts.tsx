@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {liveRequest} from "./live-dashboard-api";
 import {DashboardDate} from "../dashboard-date";
 import {AlertsSection} from "./alerts-section";
@@ -18,7 +18,10 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
   const base = "/api/projects/"+project;
   const root = base+"/alerts";
   const [version,refresh]=useState(0);
-  const [busy,setBusy]=useState(false);
+  const [pendingPaths,setPendingPaths]=useState<ReadonlySet<string>>(()=>new Set());
+  const pendingLock=useRef(new Set<string>());
+  const [settingsWrite,setSettingsWrite]=useState<null|"limit"|"paid">(null);
+  const settingsLock=useRef(false);
   const [notice,setNotice]=useState("");
   const [issues,setIssues]=useState<Issue[]>();
   const [channels,setChannels]=useState<ChannelRow[]>();
@@ -77,8 +80,9 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
   },[owner,base,root,version,before]);
 
   async function toggle(issue:Issue, action?: "snooze_1h"|"snooze_24h"){
-    if(busy)return;
-    setBusy(true);
+    if(pendingLock.current.has(issue.path))return;
+    pendingLock.current.add(issue.path);
+    setPendingPaths(new Set(pendingLock.current));
     try{
       await liveRequest(issue.path,issue.path.includes("/mutes/")?{method:"DELETE"}:
         {method:"PATCH",body:JSON.stringify({action:action??(issue.muted?"unmute":"ignore")})});
@@ -86,32 +90,37 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
       setIssues(undefined);
       refresh(v=>v+1);
     }catch{setNotice("Could not confirm the issue update.");}
-    finally{setBusy(false);}
+    finally{
+      pendingLock.current.delete(issue.path);
+      setPendingPaths(new Set(pendingLock.current));
+    }
   }
   if(!owner)return <p className="text-xs text-zinc-400">Only the workspace owner can manage project alerts.</p>;
   const rows=issues?.map(issue=>({...issue,firstSeen:issue.date,status:issue.muted?"Muted":"Active",
     destinationName:endpoints.find(ep=>ep.id===issue.destination)?.name??issue.destination,
     summary:"HTTP "+issue.code+" delivery failure"}))??[];
-  const live={root,channels,failure,recovery,busy,toggle,notice,issueError,loading:!issues&&!issueError,
+  const live={root,channels,failure,recovery,pendingPaths,toggle,notice,issueError,loading:!issues&&!issueError,
     refresh:()=>{setNotice("");refresh(v=>v+1);}};
   const budget=failure?.workspace_notification_budget;
   async function update(change:Partial<Rules>){
-    if(busy)return;
+    if(settingsLock.current)return;
+    const kind:"limit"|"paid"="paid_alerts_enabled" in change?"paid":"limit";
     if(change.paid_alerts_enabled && !window.confirm("Use paid notification credits when the included allowance runs out?"))return;
-    setBusy(true);
+    settingsLock.current=true;
+    setSettingsWrite(kind);
     try{
       const saved=await liveRequest(root,{method:"PATCH",body:JSON.stringify(change)});
       setFailure(old=>old&&({...old,...saved}));
       setNotice("");
       refresh(v=>v+1);
     }catch{setNotice("Could not confirm the alert setting. Refresh before trying again.");}
-    finally{setBusy(false);}
+    finally{settingsLock.current=false;setSettingsWrite(null);}
   }
   return <div className="space-y-6"><AlertsSection {...{live,issues:rows,scope:project,activeEnvironment:"Production",
     alertChannels:[],setAlertChannels:undefined,setIssues:undefined,triggerToast:undefined,currentPlanId:""}} />
     {(before.length>0||cursor!==null)&&<div className="flex gap-4 text-xs text-indigo-300">
-      <button disabled={busy||!issues||!before.length} onClick={()=>{setIssues(undefined);setBefore(before.slice(0,-1));}}>Previous mutes</button>
-      <button disabled={busy||!issues||cursor===null} onClick={()=>{if(cursor!==null){setIssues(undefined);setBefore([...before,cursor]);}}}>Older mutes</button>
+      <button disabled={!issues||!before.length} onClick={()=>{setIssues(undefined);setBefore(before.slice(0,-1));}}>Previous mutes</button>
+      <button disabled={!issues||cursor===null} onClick={()=>{if(cursor!==null){setIssues(undefined);setBefore([...before,cursor]);}}}>Older mutes</button>
     </div>}
     {recentRows && recentRows.length>0 && <section className="bg-[#111113] rounded-xl border border-zinc-800 overflow-hidden">
       <h2 className="p-4 text-sm font-semibold border-b border-zinc-800">Recent notifications</h2>
@@ -132,11 +141,11 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
           <div key={key} className="rounded-lg bg-[#09090b] border border-zinc-800 p-3"><dt className="capitalize text-zinc-400">{key}</dt><dd className="mt-1 font-mono text-base">{n}</dd></div>)}</dl>
       </>}
       {budget&&<p>Workspace reservations · Hour {budget.hour_reserved} / {budget.hour_limit??"unlimited"} · Month {budget.month_reserved} / {budget.month_limit??"unlimited"}</p>}
-      {failure?.alerts_per_hour&&failure.max_alerts_per_hour&&<label>Included alerts per hour <select className="bg-zinc-900 border border-zinc-800 rounded p-2" disabled={busy} value={failure.alerts_per_hour} onChange={e=>void update({alerts_per_hour:Number(e.target.value)})}>
+      {failure?.alerts_per_hour&&failure.max_alerts_per_hour&&<label>Included alerts per hour <select className="bg-zinc-900 border border-zinc-800 rounded p-2" disabled={settingsWrite!==null} value={failure.alerts_per_hour} onChange={e=>void update({alerts_per_hour:Number(e.target.value)})}>
         {Array.from({length:failure.max_alerts_per_hour},(_,i)=><option key={i}>{i+1}</option>)}
       </select></label>}
-      {(failure?.paid_alerts_enabled||failure?.notification_credits?.paid_admission_available)&&<button disabled={busy} className="block text-indigo-300" onClick={()=>void update({paid_alerts_enabled:!failure?.paid_alerts_enabled})}>{failure?.paid_alerts_enabled?"Pause":"Enable"} paid notification overflow</button>}
-      <button className="block text-indigo-300" disabled={busy} onClick={live.refresh}>Refresh activity</button>
+      {(failure?.paid_alerts_enabled||failure?.notification_credits?.paid_admission_available)&&<button disabled={settingsWrite!==null} className="block text-indigo-300" onClick={()=>void update({paid_alerts_enabled:!failure?.paid_alerts_enabled})}>{failure?.paid_alerts_enabled?"Pause":"Enable"} paid notification overflow</button>}
+      <button className="block text-indigo-300" onClick={live.refresh}>Refresh activity</button>
     </details>
   </div>;
 }
