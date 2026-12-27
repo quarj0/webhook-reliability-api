@@ -306,7 +306,7 @@ jobs:
               "test_paused_native_source_cannot_resume_with_only_unpublishable_routes",
               "test_native_global_capability_preserves_plan_and_project_scope",
               "test_native_pause_preserves_projection_and_resume_checks_current_provider",
-              "test_native_provider_preview_is_global_to_the_qualified_dev_origin",
+              "test_verified_providers_are_deployment_wide",
               "test_native_setup_probe_cache_shares_provider_readiness_not_project_authority",
               "test_scope_revalidation_and_opaque_receipt",
               "test_bad_receipts_and_uncommissioned_projects_fail_closed",

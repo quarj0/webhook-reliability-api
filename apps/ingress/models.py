@@ -117,6 +117,9 @@ class IncomingSource(models.Model):
         return f"{self.project_id} / {self.name} ({self.provider})"
 
 
+MANAGED_PROVIDER_CHOICES = IncomingSource._meta.get_field("provider").choices
+
+
 class EventRoute(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     source = models.ForeignKey(

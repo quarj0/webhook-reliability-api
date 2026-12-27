@@ -376,14 +376,7 @@ SPECTACULAR_SETTINGS = {
         # Explicit enum names avoid collisions between unrelated "provider" fields.
         # Keep these labels aligned with the corresponding model TextChoices.
         "IncomingSourceProviderEnum": _legacy_ingress_provider_choices,
-        "ManagedIncomingSourceProviderEnum": [
-            *_legacy_ingress_provider_choices,
-            ("checkout", "Checkout.com"),
-            ("sumsub", "Sumsub"),
-            ("standard_webhooks", "Standard Webhooks"),
-            ("gitbucket", "GitBucket"),
-            ("medusa_cloud", "Medusa Cloud"),
-        ],
+        "ManagedIncomingSourceProviderEnum": "apps.ingress.models.MANAGED_PROVIDER_CHOICES",
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
             ("rapidapi", "RapidAPI"),
