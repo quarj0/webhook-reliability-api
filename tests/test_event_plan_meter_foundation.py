@@ -283,28 +283,34 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         # An approved versioned lot must also fence the *old* publisher.
         # The legacy monthly-usage debit remains denied by the sealed grant
         # even before the new metered runtime is wired.
-        with self.assertRaisesMessage(DatabaseError, "event plan meter authority still open"):
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO hookstride_data.workspace_intake_grants
-                       (workspace_id,month,allocated,expires_at,allocation_id,allocation_epoch)
-                       VALUES(%s,%s,10,clock_timestamp()+interval '40 days',%s,2)""",
-                    (self.project.account_id,(old.month+timedelta(days=32)).replace(day=1),uuid4()),
-                )
-        with self.assertRaisesMessage(DatabaseError, "event plan meter authority still open"):
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "UPDATE hookstride_data.workspace_intake_grants "
-                    "SET sealed_at=NULL WHERE allocation_id=%s",
-                    (old.pk,),
-                )
-        with self.assertRaisesMessage(DatabaseError, "workspace intake grant unavailable"):
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "INSERT INTO hookstride_data.monthly_usage(project_id,month,accepted) "
-                    "VALUES(%s,%s,1)",
-                    (self.project.pk,old.month),
-                )
+        with (
+            self.assertRaisesMessage(DatabaseError, "event plan meter authority still open"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id,month,allocated,expires_at,allocation_id,allocation_epoch)
+                   VALUES(%s,%s,10,clock_timestamp()+interval '40 days',%s,2)""",
+                (self.project.account_id,(old.month+timedelta(days=32)).replace(day=1),uuid4()),
+            )
+        with (
+            self.assertRaisesMessage(DatabaseError, "event plan meter authority still open"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                "UPDATE hookstride_data.workspace_intake_grants "
+                "SET sealed_at=NULL WHERE allocation_id=%s",
+                (old.pk,),
+            )
+        with (
+            self.assertRaisesMessage(DatabaseError, "workspace intake grant unavailable"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                "INSERT INTO hookstride_data.monthly_usage(project_id,month,accepted) "
+                "VALUES(%s,%s,1)",
+                (self.project.pk,old.month),
+            )
         self.assertEqual(self.consumed(payload_lot),24)
 
     def test_team_period_first_then_old_credit_and_immediate_source_stop(self):
