@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -50,8 +49,7 @@ type mtlsManagedIssuer struct {
 	ca       *x509.Certificate
 	key      crypto.Signer
 	verifier ed25519.PublicKey
-	mu       sync.Mutex
-	seen     map[string]int64
+	replay   *mtlsIssuerReplay
 	slots    chan struct{}
 }
 
@@ -68,9 +66,9 @@ func validMTLSIssuerKey(key crypto.PublicKey) bool {
 	}
 }
 
-func newManagedMTLSIssuer(ca *x509.Certificate, signer crypto.Signer, verifier ed25519.PublicKey) (*mtlsManagedIssuer, error) {
+func newManagedMTLSIssuer(ca *x509.Certificate, signer crypto.Signer, verifier ed25519.PublicKey, replay *mtlsIssuerReplay) (*mtlsManagedIssuer, error) {
 	now := time.Now()
-	if ca == nil || signer == nil || len(verifier) != ed25519.PublicKeySize ||
+	if ca == nil || signer == nil || replay == nil || len(verifier) != ed25519.PublicKeySize ||
 		!ca.BasicConstraintsValid || !ca.IsCA || ca.KeyUsage&x509.KeyUsageCertSign == 0 ||
 		now.Before(ca.NotBefore) || !now.Before(ca.NotAfter) {
 		return nil, errors.New("invalid managed client CA")
@@ -84,24 +82,9 @@ func newManagedMTLSIssuer(ca *x509.Certificate, signer crypto.Signer, verifier e
 		return nil, errors.New("invalid managed client CA")
 	}
 	return &mtlsManagedIssuer{
-		ca: ca, key: signer, verifier: verifier, seen: make(map[string]int64),
+		ca: ca, key: signer, verifier: verifier, replay: replay,
 		slots: make(chan struct{}, 8),
 	}, nil
-}
-
-func (issuer *mtlsManagedIssuer) claim(requestID string, issued int64, now time.Time) bool {
-	issuer.mu.Lock()
-	defer issuer.mu.Unlock()
-	for id, deadline := range issuer.seen {
-		if deadline < now.Unix() {
-			delete(issuer.seen, id)
-		}
-	}
-	if _, exists := issuer.seen[requestID]; exists || len(issuer.seen) >= 1024 {
-		return false
-	}
-	issuer.seen[requestID] = issued + 15
-	return true
 }
 
 func parseMTLSIssuerCommand(body []byte, now time.Time) (mtlsIssuerCommand, *x509.CertificateRequest, error) {
@@ -179,7 +162,7 @@ func (issuer *mtlsManagedIssuer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 	expires := time.Unix(command.ExpiresAt, 0)
 	if now.Before(issuer.ca.NotBefore) || expires.After(issuer.ca.NotAfter) ||
-		!issuer.claim(command.RequestID, command.IssuedAt, now) {
+		!issuer.replay.claim(command.RequestID, now) {
 		http.Error(w, "issuer unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -238,7 +221,12 @@ func runManagedMTLSIssuer() {
 	if err != nil || !ok {
 		log.Fatal("managed mTLS issuer unavailable")
 	}
-	issuer, err := newManagedMTLSIssuer(ca, signer, ed25519.PublicKey(verifier))
+	replay, err := openMTLSIssuerReplay("/run/mtls-issuer/replay")
+	if err != nil {
+		log.Fatal("managed mTLS issuer unavailable")
+	}
+	defer replay.close()
+	issuer, err := newManagedMTLSIssuer(ca, signer, ed25519.PublicKey(verifier), replay)
 	if err != nil {
 		log.Fatal("managed mTLS issuer unavailable")
 	}

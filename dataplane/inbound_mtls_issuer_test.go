@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 )
@@ -73,13 +74,71 @@ func issueTestHTTP(t *testing.T, server *httptest.Server, signer ed25519.Private
 	return result
 }
 
+func issuerTestReplay(t *testing.T) *mtlsIssuerReplay {
+	t.Helper()
+	path := t.TempDir()
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := openMTLSIssuerReplay(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(replay.close)
+	return replay
+}
+
+func TestManagedMTLSIssuerReplaySurvivesRestart(t *testing.T) {
+	path := t.TempDir()
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ca, caKey := inboundTestCA(t)
+	verifier, authorizer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, _ := issuerTestCommand(t, issuerFixtureWorkspace, inboundFixtureProject)
+	replay, err := openMTLSIssuerReplay(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := newManagedMTLSIssuer(ca, caKey, verifier, replay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(issuer)
+	issueTestHTTP(t, server, authorizer, command, 201)
+	if overlapping, err := openMTLSIssuerReplay(path); err == nil {
+		overlapping.close()
+		t.Fatal("overlapping issuer instance acquired the same replay store")
+	}
+	server.Close()
+	replay.close()
+	reopened, err := openMTLSIssuerReplay(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.close()
+	restarted, err := newManagedMTLSIssuer(ca, caKey, verifier, reopened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := httptest.NewServer(restarted)
+	defer second.Close()
+	issueTestHTTP(t, second, authorizer, command, 503)
+	command.RequestID = "10000000-0000-4000-8000-000000000014"
+	issueTestHTTP(t, second, authorizer, command, 201)
+}
+
 func managedFixtureLeaf(t *testing.T, ca *x509.Certificate, signer crypto.Signer, workspace, project string) tls.Certificate {
 	t.Helper()
 	verifier, authorizer, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer, err := newManagedMTLSIssuer(ca, signer, verifier)
+	replay := issuerTestReplay(t)
+	issuer, err := newManagedMTLSIssuer(ca, signer, verifier, replay)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +167,8 @@ func TestManagedMTLSIssuerSignedCSRContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer, err := newManagedMTLSIssuer(ca, caKey, verifier)
+	replay := issuerTestReplay(t)
+	issuer, err := newManagedMTLSIssuer(ca, caKey, verifier, replay)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,6 +29,11 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: /run/hookstride-mtls-issuer-staging/replay
+        target: /run/mtls-issuer/replay
+        bind:
+          create_host_path: false
     networks:
       mtls-issuer-private:
         aliases: [hookstride-mtls-issuer]

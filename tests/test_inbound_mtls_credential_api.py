@@ -10,7 +10,6 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
-
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -288,6 +287,22 @@ class InboundMTLSCredentialTests(TestCase):
                 )
                 purchase.delete()
             self.assertEqual(issue.call_count, 2)
+            ProjectSubscription.objects.create(
+                project=self.project, provider="direct", plan_code="team", status="active",
+                current_period_end=now + timedelta(hours=2),
+            )
+
+            async def appended_receipt(body, signature):
+                return await synthetic_issuer(body, signature) + "unexpected trailing data"
+
+            with patch(
+                "apps.destinations.inbound_mtls_issuer._issue", side_effect=appended_receipt,
+            ):
+                result = self.client.post(self.url(), data, format="json", secure=True)
+                self.assertEqual(result.status_code, 503)
+                self.assertNotIn("whmtls_", str(result.data))
+                self.assertEqual(InboundMTLSCredential.objects.count(), 2)
+
 
     def test_managed_csr_validation_and_unavailable_issuer_no_token(self):
         self.grant()
@@ -317,3 +332,40 @@ class InboundMTLSCredentialTests(TestCase):
                 self.client.post(self.url(), data, format="json", secure=True).status_code, 403
             )
         self.assertFalse(InboundMTLSCredential.objects.exists())
+
+    def test_managed_csr_late_identity_changes_are_denied_before_token(self):
+        self.grant()
+        data, _ = self.csr_fixture()
+
+        def mutate(mode):
+            if mode == "expired":
+                ControlToken.objects.filter(user=self.admin).update(
+                    expires_at=timezone.now() - timedelta(seconds=1)
+                )
+            elif mode == "revoked":
+                ControlToken.objects.filter(user=self.admin).update(
+                    revoked_at=timezone.now()
+                )
+            elif mode == "stale_mfa":
+                ControlToken.objects.filter(user=self.admin).update(
+                    mfa_verified_at=timezone.now() - timedelta(minutes=21)
+                )
+            elif mode == "inactive":
+                get_user_model().objects.filter(pk=self.admin.pk).update(is_active=False)
+            elif mode == "role":
+                AccountMembership.objects.filter(account=self.account, user=self.admin).update(
+                    role=AccountMembership.Role.DEVELOPER
+                )
+            return "public fixture", "a" * 64, timezone.now() + timedelta(minutes=5), "1"
+
+        for mode in ("expired", "revoked", "stale_mfa", "inactive", "role"):
+            with self.subTest(mode=mode):
+                with patch(
+                    "apps.destinations.inbound_mtls_api.issue_client_certificate",
+                    side_effect=lambda *args, mode=mode, **kwargs: mutate(mode),
+                ) as issuer:
+                    result = self.client.post(self.url(), data, format="json", secure=True)
+                self.assertIn(result.status_code, (401, 403, 404), result.data)
+                self.assertEqual(issuer.call_count, 1)
+                self.assertNotIn("whmtls_", str(result.data))
+                self.assertFalse(InboundMTLSCredential.objects.exists())

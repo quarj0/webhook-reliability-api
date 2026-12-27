@@ -9,7 +9,8 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID
-from django.db import transaction
+from django.contrib.auth import get_user_model
+from django.db import DatabaseError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
@@ -141,6 +142,24 @@ def _credential_rows(project, *, lock=False):
     return rows.select_for_update() if lock else rows
 
 
+def _recheck_managed_scope(request, project):
+    # A command can take several seconds. Recheck the original token and
+    # fresh local MFA/SAML, project and membership under their existing locks.
+    # A concurrent account deactivator holding the user row cannot be allowed
+    # to block while waiting for the already locked workspace.
+    fresh = mtls_project_scope(request, project.pk, write=True)
+    try:
+        with transaction.atomic():
+            active_user = get_user_model().objects.select_for_update(nowait=True).filter(
+                pk=request.user.pk, is_active=True,
+            ).exists()
+    except DatabaseError:
+        raise PermissionDenied("The authenticated session is unavailable.") from None
+    if not active_user or fresh.account_id != project.account_id:
+        raise PermissionDenied("The authenticated session is unavailable.")
+    return fresh
+
+
 class InboundMTLSCredentialsView(ControlPlaneAuthenticatedView):
     parser_classes = [JSONParser]
 
@@ -193,6 +212,7 @@ class InboundMTLSCredentialsView(ControlPlaneAuthenticatedView):
             )
             # Never publish a grant whose commercial authority changed while
             # the isolated issuer was preparing the public certificate.
+            project = _recheck_managed_scope(request, project)
             fresh = mtls_contract(project)
             if (
                 fresh is None

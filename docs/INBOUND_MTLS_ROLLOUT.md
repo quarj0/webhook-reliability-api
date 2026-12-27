@@ -148,7 +148,15 @@ The optional development overlays
 `docker-compose.go-staging.mtls-issuer.yml` join a dedicated operator-created
 internal Docker bridge named `hookstride-mtls-issuer-staging` (verify
 `Internal:true`, no unrelated service). Only the Django API and the issuer
-join this network. The issuer has no host ports and no Traefik router. The
+join this network. The issuer has no host ports and no Traefik router. A dedicated persistent replay
+volume at `/run/hookstride-mtls-issuer-staging/replay` must be mode 0700, owned
+by UID 65532. Only this issuer receives a writable mount. Never scale or run
+an overlapping issuer on another volume; the service takes an exclusive lock
+and refuses to start if another process uses its replay volume. The bounded
+opaque nonce files are exclusively created and fsynced before signing, retained
+for 60 seconds (longer than signed command lifetime) and safely pruned. No
+CSR, certificate, token or user information is written there. Keep the same
+volume through restarts and do not delete it during an in-flight rollout. The
 Django client uses the exact private alias `hookstride-mtls-issuer:8094`,
 bounded total transport deadline and no environment proxy or redirects.
 
@@ -175,8 +183,9 @@ endpoint verifies an independently scoped, short-lived (15 seconds) canonical
 Ed25519 signed command, checks the CSR signature and allowable public key, denies
 replays, shares no database and signs only the constrained leaf. Django
 validates the returned leaf against the pinned public CA, exact CSR key, opaque
-subject and expiry, and rechecks the paid authority before persisting the
-credential. Unavailable or unverifiable issuance returns 503 and never issues
+subject and expiry, and rechecks the original authenticated token freshness,
+MFA/SAML, user's active account and exact workspace role and paid authority
+before persisting the credential. Unavailable or unverifiable issuance returns 503 and never issues
 a send token; no retry or fallback to uncontrolled CA trust. An orphan public
 leaf after an interrupted issuance has no token and cannot admit events.
 

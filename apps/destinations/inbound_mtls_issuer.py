@@ -132,7 +132,10 @@ def _issuer_ca():
 def _verified_receipt(pem, *, ca, csr, request_id, expires):
     if not isinstance(pem, str) or len(pem) > CSR_LIMIT:
         raise ValueError
-    cert = x509.load_pem_x509_certificate(pem.encode("ascii"))
+    raw = pem.encode("ascii").strip()
+    cert = x509.load_pem_x509_certificate(raw)
+    if raw != cert.public_bytes(serialization.Encoding.PEM).strip():
+        raise ValueError
     cert.verify_directly_issued_by(ca)
     now = timezone.now()
     usage = cert.extensions.get_extension_for_class(x509.KeyUsage).value
