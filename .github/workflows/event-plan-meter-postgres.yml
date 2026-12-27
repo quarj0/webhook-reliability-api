@@ -60,6 +60,7 @@ on:
       - 'dataplane/versioned_billing_router*'
       - 'dataplane/versioned_billing_runtime.go'
       - 'dataplane/versioned_billing_role_heartbeat.sql'
+      - 'dataplane/versioned_billing_connection_identity.sql'
       - 'dataplane/main.go'
       - 'dataplane/inbound_config.go'
       - 'dataplane/inbound_managed.go'
@@ -114,6 +115,49 @@ jobs:
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
+      - name: Enable exact disposable PostgreSQL verify-full TLS
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          cert_dir="$(mktemp -d "$RUNNER_TEMP/hookstride-billing-tls.XXXXXX")"
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+            -subj '/CN=Disposable Hookstride Billing CA' \
+            -keyout "$cert_dir/ca.key" -out "$cert_dir/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -sha256 -subj '/CN=localhost' \
+            -keyout "$cert_dir/server.key" -out "$cert_dir/server.csr" >/dev/null 2>&1
+          printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n' \
+            > "$cert_dir/server.ext"
+          openssl x509 -req -sha256 -days 1 -in "$cert_dir/server.csr" \
+            -CA "$cert_dir/ca.crt" -CAkey "$cert_dir/ca.key" -CAcreateserial \
+            -extfile "$cert_dir/server.ext" -out "$cert_dir/server.crt" >/dev/null 2>&1
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+            -subj '/CN=Untrusted synthetic CA' -keyout "$cert_dir/wrong.key" \
+            -out "$cert_dir/wrong.crt" >/dev/null 2>&1
+          docker exec -u root "$PG_CONTAINER" install -d -o postgres -g postgres -m 700 \
+            /tmp/hookstride-billing-tls
+          docker cp "$cert_dir/server.key" "$PG_CONTAINER:/tmp/hookstride-billing-tls/server.key"
+          docker cp "$cert_dir/server.crt" "$PG_CONTAINER:/tmp/hookstride-billing-tls/server.crt"
+          docker exec -u root "$PG_CONTAINER" chown postgres:postgres \
+            /tmp/hookstride-billing-tls/server.key /tmp/hookstride-billing-tls/server.crt
+          docker exec -u root "$PG_CONTAINER" chmod 600 /tmp/hookstride-billing-tls/server.key
+          docker exec "$PG_CONTAINER" psql -U ci -d hookstride_ci -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET ssl_cert_file='/tmp/hookstride-billing-tls/server.crt'"
+          docker exec "$PG_CONTAINER" psql -U ci -d hookstride_ci -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET ssl_key_file='/tmp/hookstride-billing-tls/server.key'"
+          docker exec "$PG_CONTAINER" psql -U ci -d hookstride_ci -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET ssl='on'"
+          docker restart "$PG_CONTAINER" >/dev/null
+          for attempt in $(seq 1 30); do
+            if docker exec "$PG_CONTAINER" pg_isready -U ci -d hookstride_ci >/dev/null; then break; fi
+            sleep 1
+          done
+          docker exec "$PG_CONTAINER" pg_isready -U ci -d hookstride_ci
+          printf 'HOOKSTRIDE_BILLING_ROUTER_TEST_CA=%s\n' "$cert_dir/ca.crt" >> "$GITHUB_ENV"
+          printf 'HOOKSTRIDE_BILLING_ROUTER_TEST_WRONG_CA=%s\n' "$cert_dir/wrong.crt" >> "$GITHUB_ENV"
       - name: Verify isolated PostgreSQL and migration graph
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -191,6 +235,8 @@ jobs:
               "test_restricted_actual_https_manual_replay_scope_and_exact_debit",
               "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
               "test_versioned_outbound_hold_tls_release_and_expiry",
+              "test_identity_system_digest_non_super_owner_narrow_privilege",
+              "test_restricted_versioned_router_lineage_and_legacy_commit_fence",
               "test_versioned_polling_funded_https_and_actual_lease_ack",
               "test_versioned_mixed_http_polling_hold_releases_no_position_before_funding",
               "test_versioned_team_retention_survives_project_downgrade_and_real_prune",

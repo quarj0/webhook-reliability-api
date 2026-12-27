@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"net/url"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -21,25 +25,26 @@ type billingDatabaseIdentity struct {
 	oid      uint32
 	address  string
 	port     int
+	systemDigest string
+	target string
 }
 
 func readBillingDatabaseIdentity(ctx context.Context, db *pgxpool.Pool) (billingDatabaseIdentity, error) {
 	var id billingDatabaseIdentity
 	err := db.QueryRow(ctx, `
-		SELECT pg_catalog.current_database(),oid,
-		       coalesce(pg_catalog.inet_server_addr()::text,'local'),coalesce(pg_catalog.inet_server_port(),0)
-		FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()`).Scan(&id.database,&id.oid,&id.address,&id.port)
+		SELECT database_name,database_oid,server_address,server_port,system_identifier_sha256,target_id::text
+		FROM hookstride_data.versioned_billing_connection_identity()`).Scan(&id.database,&id.oid,&id.address,&id.port,&id.systemDigest,&id.target)
 	return id,err
 }
 
 type commissionedBillingRuntime struct {
-	router, outbound, inbound *pgxpool.Pool
+	legacy,router, outbound, inbound *pgxpool.Pool
 	target, manifest          string
 	routerUntil, outboundUntil, inboundUntil atomic.Int64
 }
 
 func (r *commissionedBillingRuntime) Close() {
-	for _, db := range []*pgxpool.Pool{r.router,r.outbound,r.inbound} {
+	for _, db := range []*pgxpool.Pool{r.legacy,r.router,r.outbound,r.inbound} {
 		if db != nil {
 			db.Close()
 		}
@@ -112,30 +117,121 @@ func validBillingManifest(s string) bool {
 	return true
 }
 
+func strictBillingTLS(cfg *pgx.ConnConfig) bool {
+	tls := cfg.TLSConfig
+	if tls==nil || tls.InsecureSkipVerify || tls.RootCAs==nil ||
+		tls.ServerName!=cfg.Host || len(cfg.Fallbacks)!=0 {
+		return false
+	}
+	// Require explicit canonical URL connection parameters, not ambient
+	// PGSSLMODE/PGSSLROOTCERT/PGSERVICE or a fallback host. Never log this URL.
+	u,err:=url.Parse(cfg.ConnString())
+	if err!=nil || (u.Scheme!="postgresql" && u.Scheme!="postgres") ||
+		u.User==nil || u.Fragment!="" || u.Hostname()!=cfg.Host ||
+		u.Port()!=strconv.Itoa(int(cfg.Port)) || strings.TrimPrefix(u.Path,"/")!=cfg.Database ||
+		u.User.Username()!=cfg.User || strings.Contains(u.Host,",") {
+		return false
+	}
+	password,present:=u.User.Password()
+	if !present || password=="" { return false }
+	q,err:=url.ParseQuery(u.RawQuery)
+	if err!=nil || len(q["sslmode"])!=1 || q.Get("sslmode")!="verify-full" ||
+		len(q["sslrootcert"])!=1 || !filepath.IsAbs(q.Get("sslrootcert")) {
+		return false
+	}
+	for name,values:=range q {
+		if len(values)!=1 { return false }
+		switch name {
+		case "sslmode","sslrootcert","connect_timeout","application_name":
+		default:return false
+		}
+	}
+	return true
+}
+
+func sameBillingTLS(base, candidate *pgx.ConnConfig) bool {
+	if !strictBillingTLS(base) || !strictBillingTLS(candidate) ||
+		base.Host!=candidate.Host || base.Port!=candidate.Port || base.Database!=candidate.Database ||
+		!base.TLSConfig.RootCAs.Equal(candidate.TLSConfig.RootCAs) {
+		return false
+	}
+	for key,value:=range candidate.RuntimeParams {
+		if key!="application_name" || len(value)>64 {
+			return false
+		}
+	}
+	return true
+}
+
+func verifyBillingPhysicalConnection(ctx context.Context, conn *pgx.Conn, expected billingDatabaseIdentity) error {
+	var got billingDatabaseIdentity
+	err:=conn.QueryRow(ctx,`
+		SELECT database_name,database_oid,server_address,server_port,system_identifier_sha256,target_id::text
+		FROM hookstride_data.versioned_billing_connection_identity()`).Scan(
+			&got.database,&got.oid,&got.address,&got.port,&got.systemDigest,&got.target)
+	if err!=nil || got!=expected {
+		return errors.New("versioned billing physical connection differs")
+	}
+	return nil
+}
+
+func pinBillingPool(cfg *pgxpool.Config, expected billingDatabaseIdentity) {
+	after,before:=cfg.AfterConnect,cfg.BeforeAcquire
+	cfg.AfterConnect=func(ctx context.Context, conn *pgx.Conn) error {
+		if after!=nil {
+			if err:=after(ctx,conn);err!=nil { return err }
+		}
+		return verifyBillingPhysicalConnection(ctx,conn,expected)
+	}
+	cfg.BeforeAcquire=func(ctx context.Context, conn *pgx.Conn) bool {
+		return (before==nil || before(ctx,conn)) && verifyBillingPhysicalConnection(ctx,conn,expected)==nil
+	}
+}
+
 func openCommissionedBillingRuntime(ctx context.Context, base *pgxpool.Pool, config billingRuntimeConfig) (*commissionedBillingRuntime,error) {
 	if !uuidPattern.MatchString(config.target) || !validBillingManifest(config.manifest) {
 		return nil,errors.New("versioned billing target or manifest unavailable")
 	}
+	baseConfig:=base.Config().ConnConfig
+	if !strictBillingTLS(baseConfig) { return nil,errors.New("versioned billing requires pinned verify-full TLS") }
+	for key,value:=range baseConfig.RuntimeParams {
+		switch key {
+		case "synchronous_commit":
+			if value!="on" { return nil,errors.New("versioned billing connection durability differs") }
+		case "hookstride.delivery_wakeup":
+			if value!="on" { return nil,errors.New("versioned billing connection durability differs") }
+		case "application_name":
+			if len(value)>64 { return nil,errors.New("versioned billing connection metadata differs") }
+		default:
+			return nil,errors.New("versioned billing connection routing parameters unavailable")
+		}
+	}
 	expected,err:=readBillingDatabaseIdentity(ctx,base)
-	if err!=nil { return nil,errors.New("versioned billing database identity unavailable") }
+	if err!=nil || expected.target!=config.target || !validBillingManifest(expected.systemDigest) {
+		return nil,errors.New("versioned billing database identity unavailable")
+	}
 	r:=&commissionedBillingRuntime{target:config.target,manifest:config.manifest}
 	ok:=false
 	defer func(){ if !ok { r.Close() } }()
 	users:=map[string]bool{}
-	baseConfig:=base.Config().ConnConfig
+	guardedLegacy:=base.Config()
+	pinBillingPool(guardedLegacy,expected)
+	r.legacy,err=pgxpool.NewWithConfig(ctx,guardedLegacy)
+	if err!=nil { return nil,errors.New("versioned legacy connection proof unavailable") }
+	if err:=r.legacy.Ping(ctx);err!=nil { return nil,errors.New("versioned legacy identity unavailable") }
 	for _,entry:=range []struct{dsn string; dst **pgxpool.Pool}{
 		{config.routerDSN,&r.router},{config.outboundDSN,&r.outbound},{config.inboundDSN,&r.inbound},
 	} {
 		cfg,err:=pgxpool.ParseConfig(entry.dsn)
 		if entry.dsn=="" || err!=nil || cfg.ConnConfig.User==baseConfig.User || users[cfg.ConnConfig.User] ||
-			cfg.ConnConfig.Host!=baseConfig.Host || cfg.ConnConfig.Port!=baseConfig.Port ||
-			cfg.ConnConfig.Database!=baseConfig.Database {
+			!sameBillingTLS(baseConfig,cfg.ConnConfig) {
 			return nil,errors.New("versioned billing role database differs")
 		}
 		users[cfg.ConnConfig.User]=true
 		cfg.MaxConns=4
 		if cfg.ConnConfig.RuntimeParams==nil { cfg.ConnConfig.RuntimeParams=map[string]string{} }
 		cfg.ConnConfig.RuntimeParams["synchronous_commit"]="on"
+		pinBillingPool(cfg,expected)
 		pool,err:=pgxpool.NewWithConfig(ctx,cfg)
 		if err!=nil { return nil,errors.New("versioned billing role connection unavailable") }
 		*entry.dst=pool

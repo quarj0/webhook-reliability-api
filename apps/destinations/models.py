@@ -12,10 +12,28 @@ class ProjectReplayRuntime(models.Model):
         "webhooks.Project", primary_key=True, on_delete=models.CASCADE,
     )
     handoff_epoch = models.UUIDField()
-    plan = models.CharField(max_length=4)
+    plan = models.CharField(max_length=6)
     verified_until = models.DateTimeField()
     # Only saved preference identities, never sealed receiver configuration.
     policies = models.JSONField(default=dict)
+    versioned_target_id = models.UUIDField(null=True)
+    versioned_generation = models.PositiveBigIntegerField(null=True)
+    versioned_manifest_digest = models.CharField(max_length=64, null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(versioned_target_id__isnull=True, versioned_generation__isnull=True,
+                             versioned_manifest_digest__isnull=True)
+                    | models.Q(
+                        versioned_target_id__isnull=False,versioned_generation__isnull=False,
+                        versioned_manifest_digest__regex=r"^[a-f0-9]{64}$",
+                    )
+                ),
+                name="replay_versioned_readback_identity",
+            ),
+        ]
 
 
 class ProjectMTLSEntitlement(models.Model):
@@ -119,3 +137,4 @@ class InboundMTLSCredential(models.Model):
                 name="mtls_inbound_certificate_expiry",
             ),
         ]
+

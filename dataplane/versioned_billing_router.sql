@@ -252,6 +252,9 @@ DECLARE allowed oid[]:=ARRAY[
  'hookstride_data.versioned_billing_route_source(uuid,uuid)'::regprocedure::oid
 ];
 BEGIN
+ IF to_regprocedure('hookstride_data.versioned_billing_connection_identity()') IS NOT NULL THEN
+   allowed:=array_append(allowed,to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid);
+ END IF;
  RETURN EXISTS(SELECT FROM pg_roles r WHERE r.oid=caller AND rolcanlogin AND NOT rolsuper
    AND NOT rolbypassrls AND NOT rolinherit AND NOT rolcreatedb AND NOT rolcreaterole
    AND NOT rolreplication AND (rolvaliduntil IS NULL OR rolvaliduntil>clock_timestamp()))
@@ -297,6 +300,9 @@ BEGIN
     OR pin.authority_until>clock_timestamp()+interval '120 seconds'
     OR pin.target_id IS DISTINCT FROM (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing router unavailable'; END IF;
+ IF to_regprocedure('hookstride_data.versioned_billing_connection_identity()') IS NOT NULL THEN
+   EXECUTE 'SELECT * FROM hookstride_data.versioned_billing_connection_identity()';
+ END IF;
  RETURN pin;
 END;
 $router$;
@@ -314,6 +320,9 @@ BEGIN
     OR pin.runtime_manifest_digest IS DISTINCT FROM manifest
     OR target IS DISTINCT FROM (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing router unavailable'; END IF;
+ IF to_regprocedure('hookstride_data.versioned_billing_connection_identity()') IS NOT NULL THEN
+   EXECUTE 'SELECT * FROM hookstride_data.versioned_billing_connection_identity()';
+ END IF;
  deadline:=least(pin.commissioning_until,clock_timestamp()+interval '90 seconds');
  UPDATE hookstride_data.versioned_billing_router_runtime SET authority_until=deadline WHERE singleton;
  RETURN deadline;

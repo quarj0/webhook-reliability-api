@@ -177,7 +177,9 @@ def read_locked_configuration(
         return IntakeConfiguration(disabled_reason="Invalid versioned fleet plan witness.")
     plan = versioned_plan if versioned_plan is not None else workspace_entitlement(project).plan
     selected = {}
-    if fleet and os.environ.get("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY") == "1":
+    if fleet and (
+        versioned_plan is not None or os.environ.get("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY") == "1"
+    ):
         epochs = replay_epochs(destinations, available=plan in AUTO_REPLAY_PLANS)
         for endpoint in destinations:
             epoch = epochs.get(endpoint.pk)
