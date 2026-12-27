@@ -78,12 +78,19 @@ jobs:
               --mount "type=bind,src=$dir,dst=/tls,readonly" \
               postgres:18.7 -c ssl=on -c ssl_cert_file=/tls/server.crt -c ssl_key_file=/tls/server.key >/dev/null
             test "$(docker port "$name" 5432/tcp)" = "127.0.0.1:$port"
+            # The image starts a temporary Unix-socket server during initdb.
+            # Probe the final published TCP/TLS listener, never that transient
+            # server which can accept and immediately shut down.
+            url="postgresql://postgres:synthetic-fixture-only@127.0.0.1:$port/$db?sslmode=verify-full&sslrootcert=$dir/server.crt"
+            ready=false
             for _ in $(seq 1 60); do
-              if docker exec "$name" pg_isready -U postgres -d "$db" >/dev/null; then break; fi
+              if [[ "$(PGCONNECT_TIMEOUT=2 psql -X "$url" -Atqc 'SELECT 1' 2>/dev/null)" == 1 ]]; then
+                ready=true
+                break
+              fi
               sleep 1
             done
-            docker exec "$name" pg_isready -U postgres -d "$db"
-            url="postgresql://postgres:synthetic-fixture-only@127.0.0.1:$port/$db?sslmode=verify-full&sslrootcert=$dir/server.crt"
+            test "$ready" = true
             if [[ "$role" == source ]]; then
               echo "DATABASE_URL=$url" >> "$GITHUB_ENV"
               echo "HOOKSTRIDE_FULL_ARCHIVE_FIXTURE_ADMIN=$url" >> "$GITHUB_ENV"
