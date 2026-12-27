@@ -146,6 +146,7 @@ BEGIN
       LEFT JOIN hookstride_data.events e ON e.id=i.event_id
       LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
       LEFT JOIN hookstride_data.polling_items pull ON pull.event_id=e.id
+      LEFT JOIN hookstride_data.event_plan_funded_retention f ON f.event_id=e.id
       LEFT JOIN hookstride_data.event_plan_meter_receipts m ON m.workspace_id=h.workspace_id
         AND m.project_id=h.project_id AND m.receipt_id=i.event_id
       WHERE i.hold_id=h.id AND (
@@ -157,10 +158,13 @@ BEGIN
            WHERE (r.project_id,r.scope,r.idempotency_key)=(h.project_id,h.receipt_scope,h.receipt_key)
              AND item->>'id'=i.event_id::text AND item->>'endpoint'=i.destination_id::text
              AND item->>'event_type'=e.event_type AND item->>'status'=expected_status)<>1
-       OR (h.state='held' AND (o.event_id IS NOT NULL OR pull.event_id IS NOT NULL OR m.receipt_id IS NOT NULL
+       OR (h.state='held' AND (f.event_id IS NOT NULL OR o.event_id IS NOT NULL OR pull.event_id IS NOT NULL OR m.receipt_id IS NOT NULL
            OR sha256(convert_to(e.payload::text,'UTF8'))<>i.body_digest))
-       OR (h.state='expired' AND (o.event_id IS NOT NULL OR pull.event_id IS NOT NULL OR m.receipt_id IS NOT NULL OR e.payload<>'null'::jsonb))
-       OR (h.state='released' AND (m.receipt_id IS NULL
+       OR (h.state='expired' AND (f.event_id IS NOT NULL OR o.event_id IS NOT NULL OR pull.event_id IS NOT NULL OR m.receipt_id IS NOT NULL OR e.payload<>'null'::jsonb))
+       OR (h.state='released' AND (m.receipt_id IS NULL OR f.event_id IS NULL
+         OR f.acceptance_xid IS DISTINCT FROM h.transition_xid OR f.project_id IS DISTINCT FROM h.project_id
+         OR f.workspace_id IS DISTINCT FROM h.workspace_id OR f.target_id IS DISTINCT FROM h.target_id
+         OR f.queue_kind IS DISTINCT FROM i.queue_kind
          OR m.versioned_acceptance_xid IS DISTINCT FROM h.transition_xid
          OR (i.queue_kind='http' AND (o.event_id IS NULL OR pull.event_id IS NOT NULL
               OR o.versioned_acceptance_xid IS DISTINCT FROM h.transition_xid
@@ -463,6 +467,7 @@ BEGIN
        WHERE stream.project_id=h.project_id AND stream.destination_id=item.destination_id FOR UPDATE NOWAIT;
        IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held polling stream unavailable'; END IF;
      END IF;
+     PERFORM hookstride_data.event_plan_lock_retention_plan(h.workspace_id,h.target_id);
      PERFORM hookstride_data.event_plan_meter_debit(h.workspace_id,h.target_id,h.project_id,item.event_id,
        'outbound',item.raw_bytes,
        encode(sha256(h.fingerprint||convert_to(item.destination_id::text,'UTF8')),'hex'));
@@ -492,6 +497,9 @@ BEGIN
      END IF;
      PERFORM hookstride_data.assert_event_plan_polling(
        h.project_id,item.destination_id,h.target_id,h.runtime_manifest_digest,true);
+   END LOOP;
+   FOR item IN SELECT i.event_id FROM hookstride_data.event_plan_hold_items i WHERE i.hold_id=h.id LOOP
+     PERFORM hookstride_data.record_event_plan_funded_retention(item.event_id);
    END LOOP;
  END IF;
  UPDATE hookstride_data.acceptance_receipts r SET result=(

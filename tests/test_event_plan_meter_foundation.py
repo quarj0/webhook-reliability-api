@@ -19,13 +19,23 @@ from django.utils import timezone
 from psycopg import Error, connect
 from psycopg.conninfo import make_conninfo
 
+from apps.billing.custom_checkout import digest, terms_for
+from apps.billing.event_plan_authority import plan_price_snapshot, versioned_purchase_terms
 from apps.billing.event_plan_runtime import (
     activate_paid_event_plan,
     legacy_intake_allowed,
     paid_purchase_activation_confirmed,
 )
 from apps.billing.go_escrow import GoEscrowConflict, _settle, require_legacy_intake_authority
-from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, WorkspaceGoAllocation
+from apps.billing.models import (
+    BillingCheckoutIntent,
+    EventPlanCheckoutPolicy,
+    EventPlanCheckoutQuote,
+    EventPlanLegacyReservation,
+    EventPlanPurchase,
+    WorkspaceGoAllocation,
+)
+from apps.billing.purchase_terms import snapshot_plan
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord
@@ -208,7 +218,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             cursor.execute(
                 """UPDATE hookstride_data.event_plan_meter_lots
                    SET published_at=activated_at,
-                       authority_until=clock_timestamp()+interval '90 seconds'
+                       authority_until=least(clock_timestamp()+interval '90 seconds',period_ends_at)
                    WHERE lot_id=%s""",
                 (lot_id,),
             )
@@ -266,7 +276,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 auto_replay_epoch=None,auto_replay_preference=False,
             ).pk
             polling_consumer=uuid4()
-        if mode=="hold":
+        if mode in ("hold","retention-team"):
             first,second=(Endpoint.objects.create(
                 project=self.project,name=f"Held fixture {index}",
                 url=f"https://example.invalid/hold/{index}",
@@ -290,6 +300,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute((ROOT/"dataplane/event_plan_holds.sql").read_text())
             cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_funded_retention.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_delivery_prune.sql").read_text())
             cursor.execute(
                 "INSERT INTO hookstride_data.projects(id,config_expires_at) "
                 "VALUES(%s,clock_timestamp()+interval '2 hours')",(foreign_project,),
@@ -639,6 +651,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 # owner-written fake readiness.
                 sweep()
             invoke(mode)
+            if mode=="retention-team":
+                self._assert_commissioned_retention(cfg,first)
             if mode=="polling":
                 # Fully exhaust all remaining credit before reading a funded
                 # stream. Fetch/ack must not spend or require another unit.
@@ -655,6 +669,12 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         (self.project.pk,second),
                     )
                     self.assertEqual(cursor.fetchall(),[(1,2,True,True),(2,1,True,True)])
+                    cursor.execute(
+                        "SELECT count(*),min(retention_days),max(retention_days) "
+                        "FROM hookstride_data.event_plan_funded_retention "
+                        "WHERE queue_kind='polling'",
+                    )
+                    self.assertEqual(cursor.fetchone(),(2,30,30))
                     cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox")
                     self.assertEqual(cursor.fetchone()[0],1)
                     cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts")
@@ -773,6 +793,13 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         (event_id,),
                     )
                     self.assertEqual(cursor.fetchone(),("pending",2,65537,True,True))
+                    cursor.execute(
+                        """SELECT f.retention_days,f.funded_at>=e.created_at
+                           FROM hookstride_data.event_plan_funded_retention f
+                           JOIN hookstride_data.events e ON e.id=f.event_id WHERE f.event_id=%s""",
+                        (event_id,),
+                    )
+                    self.assertEqual(cursor.fetchone(),(30,True))
                     cursor.execute(
                         "SELECT active_items,active_bytes FROM hookstride_data.credit_hold_runtime "
                         "WHERE singleton",
@@ -1012,6 +1039,279 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         self.assertEqual(self.debit(size=131073),("payload-64kib-v1",3,False))
         self._run_restricted_outbound("hold-polling")
         self.assertEqual(self.consumed(lot),25000)
+
+    def _assert_commissioned_retention(self,cfg,destination):
+        worker="event_plan_retention_fixture_worker"
+        legacy="event_plan_retention_fixture_legacy"
+        publisher="event_plan_retention_fixture_publisher"
+        historical=uuid4()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT e.id,f.retention_days,
+                          hookstride_data.event_plan_retention_elapsed(
+                            f.funded_at,f.funded_at,f.retention_days,
+                            f.funded_at+interval '89 days'),
+                          hookstride_data.event_plan_retention_elapsed(
+                            f.funded_at,f.funded_at,f.retention_days,f.funded_at+interval '91 days')
+                   FROM hookstride_data.events e
+                   JOIN hookstride_data.event_plan_funded_retention f ON f.event_id=e.id
+                   WHERE e.idempotency_key='retention-funded'""",
+            )
+            event_id,retention,before,after=cursor.fetchone()
+            self.assertEqual((retention,before,after),(90,False,True))
+            cursor.execute(
+                "UPDATE hookstride_data.events SET status='delivered' WHERE id=%s",(event_id,),
+            )
+            cursor.execute(
+                "DELETE FROM hookstride_data.delivery_outbox WHERE event_id=%s",(event_id,),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.events
+                   (id,project_id,destination_id,event_type,payload,status,created_at)
+                   VALUES(%s,%s,%s,'fixture.legacy.retention','{"old":true}','delivered',
+                          clock_timestamp()-interval '3 days')""",
+                (historical,self.project.pk,destination),
+            )
+            cursor.execute(
+                "UPDATE hookstride_data.projects SET log_retention_days=1 WHERE id=%s",
+                (self.project.pk,),
+            )
+        with self.assertRaises(DatabaseError),connection.cursor() as cursor:
+            cursor.execute("DELETE FROM hookstride_data.events WHERE id=%s",(event_id,))
+        with self.assertRaises(DatabaseError),connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE hookstride_data.events SET payload='null'::jsonb WHERE id=%s",(event_id,),
+            )
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/delivery_claim_authority_draft.sql").read_text())
+            for login in (worker,legacy,publisher):
+                cursor.execute(
+                    f"CREATE ROLE {login} LOGIN NOINHERIT PASSWORD 'synthetic-retention-only'",
+                )
+                cursor.execute(f"GRANT USAGE ON SCHEMA hookstride_data TO {login}")
+        try:
+            with connection.cursor() as cursor:
+                for login in (worker,legacy):
+                    cursor.execute(
+                        "GRANT SELECT ON hookstride_data.projects,hookstride_data.destinations,"
+                        "hookstride_data.destination_delivery,hookstride_data.delivery_outbox,"
+                        f"hookstride_data.events TO {login}",
+                    )
+                    cursor.execute(
+                         "GRANT UPDATE(lease_token,available_at,completed_attempts,"
+                        "payload_contract_snapshot) "
+                        f"ON hookstride_data.delivery_outbox TO {login}",
+                    )
+                    cursor.execute(f"GRANT DELETE ON hookstride_data.delivery_outbox TO {login}")
+                    cursor.execute(f"GRANT INSERT ON hookstride_data.delivery_attempts TO {login}")
+                    cursor.execute(f"GRANT UPDATE(status) ON hookstride_data.events TO {login}")
+                cursor.execute("GRANT INSERT,SELECT,UPDATE ON hookstride_data.destination_delivery "
+                               f"TO {publisher}")
+                cursor.execute("GRANT EXECUTE ON FUNCTION "
+                               f"hookstride_data.prune_commissioned_history(uuid) TO {worker}")
+                cursor.execute(
+                    "INSERT INTO hookstride_data.compatible_delivery_logins SELECT oid "
+                    "FROM pg_roles WHERE rolname=%s",(worker,),
+                )
+                cursor.execute(
+                    "UPDATE hookstride_data.projects SET delivery_publisher_login="
+                    "%s::regrole::oid WHERE id=%s",(publisher,self.project.pk),
+                )
+                cursor.execute(
+                    "SELECT hookstride_data.commission_delivery_claim_login(%s,%s::name,%s::name)",
+                    (self.project.pk,worker,legacy),
+                )
+                cursor.execute(
+                    "SELECT delivery_authority_epoch FROM hookstride_data.projects WHERE id=%s",
+                    (self.project.pk,),
+                )
+                epoch=cursor.fetchone()[0]
+            dsn=make_conninfo(
+                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],user=worker,
+                password="synthetic-retention-only",sslmode="disable",
+            )
+            with connect(dsn,autocommit=True) as worker_connection:
+                worker_connection.execute(
+                    "SELECT set_config('hookstride.delivery_epoch',%s,false)",(str(epoch),),
+                )
+                with self.assertRaises(Error):
+                    worker_connection.execute(
+                        "SELECT count(*) FROM hookstride_data.event_plan_funded_retention",
+                    )
+                with self.assertRaises(Error):
+                    worker_connection.execute(
+                        "SELECT * FROM hookstride_data.prune_commissioned_history(%s)",(uuid4(),),
+                    )
+                self.assertEqual(worker_connection.execute(
+                    "SELECT events_deleted FROM hookstride_data.prune_commissioned_history(%s)",
+                    (self.project.pk,),
+                ).fetchone(),(1,))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM hookstride_data.events WHERE id=ANY(%s) ORDER BY id",
+                    ([event_id,historical],),
+                )
+                self.assertEqual(cursor.fetchall(),[(event_id,)])
+        finally:
+            with connection.cursor() as cursor:
+                for login in (worker,legacy,publisher):
+                    cursor.execute(f"DROP OWNED BY {login}")
+                    cursor.execute(f"DROP ROLE {login}")
+
+    def test_funded_team_retention_uses_actual_receipt_before_period_expiry(self):
+        # Reconstruct an exact historical synthetic payment, using the real
+        # catalog quote terms but no historical provider call or disabled guard.
+        flex=self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(flex)
+            flex_lot=self.publish_fixture_lot(flex)
+        with patch(RUNTIME,return_value=True),patch(
+            RATE,return_value=RateObservation(Decimal("10"),timezone.now()),
+        ):
+            response=self.quote("team",250_000)
+        self.assertEqual(response.status_code,201,response.data)
+        current=EventPlanCheckoutQuote.objects.get(pk=response.data["quote_id"])
+        historical=timezone.now()-timedelta(days=30)
+        policy=EventPlanCheckoutPolicy.objects.create(
+            plan_code="team",revision=2,approval_reference="synthetic-historical-team",
+            approved_at=historical-timedelta(hours=2),
+            effective_from=historical-timedelta(hours=1),
+            effective_until=historical+timedelta(hours=1),
+            catalog_revision=current.policy.catalog_revision,
+            terms_version=current.policy.terms_version,settlement_currency=current.currency,
+            fx_source=current.policy.fx_source,tax_mode=current.policy.tax_mode,
+            integration_identity=current.policy.integration_identity,
+            runtime_manifest_digest=current.policy.runtime_manifest_digest,
+        )
+        quote=EventPlanCheckoutQuote(
+            workspace_id=current.workspace_id,project_id=current.project_id,
+            owner_id=current.owner_id,policy=policy,preview_digest=uuid4().hex*2,
+            owner_identity=current.owner_identity,selection=current.selection,
+            amount_usd_cents=current.amount_usd_cents,amount_minor=current.amount_minor,
+            currency=current.currency,fx_ghs_per_usd=current.fx_ghs_per_usd,
+            fx_observed_at=historical-timedelta(seconds=2),
+            issued_at=historical-timedelta(seconds=1),expires_at=historical+timedelta(minutes=5),
+        )
+        quote.terms_digest=digest(terms_for(quote))
+        quote.save()
+        with patch("django.utils.timezone.now",return_value=historical):
+            record=BillingRecord.objects.create(
+                subscription=self.project.subscription,provider="direct",
+                external_id=f"whr-plan-v2-{uuid4().hex}",plan_code="team",
+                amount_minor=quote.amount_minor,currency=quote.currency,
+                status="succeeded",provider_status="success",occurred_at=historical,
+                reserved_plan=snapshot_plan(plan_price_snapshot(quote)),
+                purchase_terms=versioned_purchase_terms(quote),
+            )
+            intent=BillingCheckoutIntent.objects.create(
+                subscription=self.project.subscription,owner=self.owner,charge=record,
+                key_digest=uuid4().hex*2,request_digest=uuid4().hex*2,
+                integration_identity=policy.integration_identity,state="ready",
+                authorization_url="https://example.invalid/synthetic",
+            )
+        quote.intent=intent
+        quote.save(update_fields=["intent"])
+        purchase=EventPlanPurchase.objects.create(
+            workspace_id=current.workspace_id,quote=quote,record=record,plan_code="team",
+            credit_units=250_000,project_limit=10,retention_days=90,
+            payload_policy="payload-64kib-v1",provider_paid_at=historical,verified_at=historical,
+            activation_deadline=historical+timedelta(minutes=15),
+        )
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            for filename in (
+                "polling_control_authority.sql","polling_runtime_authority.sql",
+                "polling_role_readiness.sql","polling_lease_schema.sql","polling_leases.sql",
+                "polling_projection.sql","event_plan_polling.sql",
+            ):
+                cursor.execute((ROOT/"dataplane"/filename).read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_holds.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_funded_retention.sql").read_text())
+        with transaction.atomic(),connection.cursor() as cursor:
+            purchase.activated_at=timezone.now()-timedelta(days=30)+timedelta(seconds=4)
+            purchase.period_starts_at=purchase.activated_at
+            purchase.period_ends_at=purchase.activated_at+timedelta(hours=720)
+            purchase.activation_digest=hashlib.sha256(purchase.pk.bytes).hexdigest()
+            purchase.save(update_fields=[
+                "activated_at","period_starts_at","period_ends_at","activation_digest",
+            ])
+            team_lot=self.publish_fixture_lot(purchase)
+        with transaction.atomic(),connection.cursor() as cursor:
+            scope=(self.project.account_id,self.project.pk,self.target)
+            cursor.execute(
+                "SELECT hookstride_data.event_plan_lock_retention_plan(%s,%s)",
+                (scope[0],scope[2]),
+            )
+            team_receipt,flex_receipt=uuid4(),uuid4()
+            self.assertEqual(self.debit(receipt_id=team_receipt,size=1),("payload-64kib-v1",1,False))
+            # Exercise the real adjacent part trigger for a Flex-funded receipt
+            # while Team owns the period. No fabricated consumed counter.
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_meter_receipts(
+                   workspace_id,project_id,receipt_id,target_id,kind,payload_bytes,
+                   fingerprint_sha256,policy,units)
+                   VALUES(%s,%s,%s,%s,'outbound',1,%s,'payload-64kib-v1',1)""",
+                (scope[0],scope[1],flex_receipt,scope[2],"a"*64),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_meter_parts(
+                   workspace_id,project_id,receipt_id,lot_id,policy,units,
+                   consumed_before,consumed_after)
+                   VALUES(%s,%s,%s,%s,'payload-64kib-v1',1,0,1)""",
+                (scope[0],scope[1],flex_receipt,flex_lot),
+            )
+            cursor.execute(
+                """SELECT bool_and(accepted_at<%s) FROM hookstride_data.event_plan_meter_receipts
+                   WHERE receipt_id IN (%s,%s)""",
+                (purchase.period_ends_at,team_receipt,flex_receipt),
+            )
+            self.assertTrue(cursor.fetchone()[0])
+            cursor.execute(
+                "SELECT pg_sleep(greatest(0,extract(epoch FROM %s-clock_timestamp()))+0.1)",
+                (purchase.period_ends_at,),
+            )
+            for receipt in (team_receipt,flex_receipt):
+                cursor.execute(
+                    "SELECT hookstride_data.event_plan_effective_retention(%s,%s,%s,%s)",
+                    (scope[0],scope[1],receipt,scope[2]),
+                )
+                self.assertEqual(cursor.fetchone()[0],90)
+        self.assertEqual(self.consumed(team_lot),1)
+        self.assertEqual(self.consumed(flex_lot),1)
+
+    def test_retention_elapsed_is_fixed_utc_seconds_across_dst(self):
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            for filename in (
+                "polling_control_authority.sql","polling_runtime_authority.sql",
+                "polling_role_readiness.sql","polling_lease_schema.sql","polling_leases.sql",
+                "polling_projection.sql","event_plan_polling.sql",
+            ):
+                cursor.execute((ROOT/"dataplane"/filename).read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_holds.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_funded_retention.sql").read_text())
+            for zone in ("UTC","America/New_York"):
+                cursor.execute("SELECT set_config('TimeZone',%s,true)",(zone,))
+                for days in (7,30,90):
+                    cursor.execute(
+                        """SELECT hookstride_data.event_plan_retention_elapsed(
+                              funded,funded,%s,funded+make_interval(secs=>%s)),
+                            hookstride_data.event_plan_retention_elapsed(
+                              funded,funded,%s,funded+make_interval(secs=>%s))
+                           FROM (SELECT timestamptz '2026-03-05 12:00:00-05' funded) x""",
+                        (days,days*86400-1,days,days*86400+1),
+                    )
+                    self.assertEqual(cursor.fetchone(),(False,True))
+
+    def test_versioned_team_retention_survives_project_downgrade_and_real_prune(self):
+        purchase=self.make_purchase("team",250_000)
+        with transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+            lot=self.publish_fixture_lot(purchase)
+        self._run_restricted_outbound("retention-team")
+        self.assertEqual(self.consumed(lot),2)
 
     def test_restricted_outbound_actual_https_atomic_meter_and_idempotency(self):
         purchase=self.make_purchase()

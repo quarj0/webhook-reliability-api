@@ -61,6 +61,7 @@ BEGIN
                  AND item->>'event_type'=e.event_type AND item->>'status'='pending')=1
     ) THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current acceptance witness unavailable';
     END IF;
+    PERFORM hookstride_data.event_plan_lock_retention_plan(witness.workspace_id,witness.target_id);
     SELECT m.charged_units,m.duplicate INTO charged,repeated
     FROM hookstride_data.event_plan_meter_debit(
         witness.workspace_id,witness.target_id,witness.project_id,witness.event_id,
@@ -75,6 +76,7 @@ BEGIN
           AND r.versioned_acceptance_xid=witness.transaction_id
     ) THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current meter receipt unavailable';
     END IF;
+    PERFORM hookstride_data.record_event_plan_funded_retention(accepted_event);
     RETURN charged;
 END;
 $bound$;
