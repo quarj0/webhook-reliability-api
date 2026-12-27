@@ -38,6 +38,8 @@ IMAGE_ROLES = ("django", "django-egress", "go", "go-sync", "go-egress")
 IMAGE = re.compile(r"ghcr\.io/quarj0/hookstride-staging-[a-z-]+@sha256:[a-f0-9]{64}\Z")
 REVISION = re.compile(r"[a-f0-9]{40}\Z")
 CONTAINER_ID = re.compile(r"[a-f0-9]{12,64}\Z")
+IMAGE_ID = re.compile(r"sha256:[a-f0-9]{64}\Z")
+DASHBOARD_NETWORK = "hookstride-staging-go-history"
 PORT_CONFLICT = re.compile(r"(?:\]:|:)8443\Z")
 VERIFIER = re.compile(r"[a-zA-Z0-9_-]{43}\Z")
 
@@ -85,7 +87,7 @@ def verified_manifest(path, revision):
     return images
 
 
-def exact_container(project, service, image, revision, *, command=run):
+def exact_container(project, service, image, revision, *, networks, command=run):
     require(bool(IMAGE.fullmatch(image)), "Expected immutable DEV registry digest is required.")
     result = command(
         "docker", "ps", "--filter", f"label=com.docker.compose.project={project}",
@@ -96,15 +98,22 @@ def exact_container(project, service, image, revision, *, command=run):
     container = result[0]
     observed = command(
         "docker", "inspect", "--format",
-        '{{.Config.Image}}|{{.State.Running}}|'
+        '{{.Config.Image}}|{{.Image}}|{{.State.Running}}|'
         '{{index .Config.Labels "com.docker.compose.project"}}|'
         '{{index .Config.Labels "com.docker.compose.service"}}', container,
     )
-    require(observed == f"{image}|true|{project}|{service}",
-            "Running service identity or immutable digest does not match.")
-    actual_revision = command("docker", "image", "inspect", "--format",
-                              '{{index .Config.Labels "org.opencontainers.image.revision"}}', image)
-    require(actual_revision == revision, "Running immutable image revision does not match.")
+    pinned = command(
+        "docker", "image", "inspect", "--format",
+        '{{.Id}}|{{index .Config.Labels "org.opencontainers.image.revision"}}', image,
+    ).split("|")
+    require(len(pinned) == 2 and IMAGE_ID.fullmatch(pinned[0]) and pinned[1] == revision,
+            "Pinned immutable image identity or revision does not match.")
+    require(observed == f"{image}|{pinned[0]}|true|{project}|{service}",
+            "Running service identity or actual immutable image ID does not match.")
+    attached = json.loads(command("docker", "inspect", "--format",
+                                  "{{json .NetworkSettings.Networks}}", container))
+    require(isinstance(attached, dict) and set(attached) == set(networks),
+            "Running DEV service network role differs from reviewed topology.")
     return container
 
 
@@ -159,10 +168,28 @@ def preflight(args, *, command=run):
     }
     require(origin in actual, "Approved origin IP is not a local interface; review NAT separately.")
     images = verified_manifest(args.manifest, args.revision)
-    exact_container(GO_PROJECT, "go-api", images["go"], args.revision, command=command)
-    api = exact_container(DJANGO_PROJECT, "api", images["django"], args.revision, command=command)
+    go = GO_PROJECT
+    django = DJANGO_PROJECT
+    exact_container(
+        go, "go-api", images["go"], args.revision,
+        networks=(f"{go}_control-db", f"{go}_api-access", DASHBOARD_NETWORK),
+        command=command,
+    )
+    api = exact_container(
+        django, "api", images["django"], args.revision,
+        networks=(f"{django}_default", DASHBOARD_NETWORK), command=command,
+    )
     sync = exact_container(
-        GO_PROJECT, "config-sync", images["go-sync"], args.revision, command=command,
+        go, "config-sync", images["go-sync"], args.revision,
+        networks=(f"{go}_control-db", f"{go}_source-uplink"), command=command,
+    )
+    exact_container(
+        go, "egress-proxy", images["go-egress"], args.revision,
+        networks=(f"{go}_proxy-uplink", f"{go}_delivery-egress"), command=command,
+    )
+    exact_container(
+        django, "egress-proxy", images["django-egress"], args.revision,
+        networks=(f"{django}_proxy_uplink", f"{django}_egress"), command=command,
     )
     verify_dev_target(sync, args.target, command=command)
     require(command("docker", "inspect", "--format", "{{.State.Running}}", PROXY) == "true",
@@ -264,9 +291,22 @@ def prepare_material(output, verifier, repo):
     output = raw_output.parent.resolve(strict=True) / raw_output.name
     require(not output.is_relative_to(repo.resolve()),
             "Keep all material outside the source checkout.")
-    parent = output.parent.lstat()
-    require(stat.S_ISDIR(parent.st_mode) and parent.st_uid in (0, os.geteuid())
-            and not parent.st_mode & 0o022, "Material parent is not owner-controlled.")
+    reserved = PERSISTENT.resolve()
+    require(not output.is_relative_to(reserved) and not reserved.is_relative_to(output),
+            "Never prepare material in or above the reserved live commissioning mount.")
+    home = Path.home().resolve(strict=True)
+    require(output.is_relative_to(home) and output != home,
+            "Material output must stay within the executing owner's private home.")
+    current = output.parent
+    while True:
+        parent = current.lstat()
+        require(stat.S_ISDIR(parent.st_mode) and parent.st_uid == os.geteuid()
+                and not parent.st_mode & 0o022, "Material parent is not owner-controlled.")
+        if current == home:
+            break
+        current = current.parent
+    require(not output.parent.lstat().st_mode & 0o077,
+            "Material output requires a private parent directory (0700).")
     require(not output.exists() and not output.is_symlink(), "Material output must be new.")
     require(isinstance(verifier, bytes) and VERIFIER.fullmatch(verifier.decode("ascii").strip()),
             "A current exact DEV public control verifier is required.")

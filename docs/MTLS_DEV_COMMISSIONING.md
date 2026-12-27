@@ -13,7 +13,11 @@ After the final reviewed DEV source has merged and the normal paired Django/Go
 deployment is verified, obtain the immutable `hookstride-staging-images.json`
 artifact from that exact successful hosted workflow. Keep the artifact locally;
 the helper compares its revision and five immutable image references against
-the verified running DEV containers and their OCI revision labels.
+five exact running DEV roles (Go API, Django API, Go config-sync, Go egress,
+Django egress), their actual immutable image configuration IDs and OCI revisions.
+The container's declared image string alone is insufficient; the actual image ID
+must match the independently inspected pinned registry digest. The exact network
+attachments must also match the reviewed default Compose topology.
 
 Run from the owner-approved DEV host, not production:
 
@@ -39,15 +43,19 @@ identity is uncertain; do not force or bypass. It does **not** certify the actua
 origin firewall or modify Docker or DNS.
 
 To prepare the new local **disposable DEV** client CA, separate edge attestor
-and public control verifier in the same invocation, add:
+and public control verifier, rerun the above command with these additional
+arguments (first create a private parent in your own home):
 
 ```sh
-  --prepare-dir "$HOME/.config/hookstride/mtls-dev-material" \
-  --confirm-dev-material
+install -d -m0700 "$HOME/.config/hookstride"
+# Add these two arguments to the complete preflight command above:
+# --prepare-dir "$HOME/.config/hookstride/mtls-dev-material" --confirm-dev-material
 ```
 
-The output must be a new owner-controlled private directory outside the source
-checkout. It contains newly generated distinct Ed25519 CA and attestor key
+The output must be a new owner-controlled private directory within the executing
+owner's home, under a private 0700 parent, outside the source checkout. The
+reserved persistent commissioning mount and its ancestors/descendants are
+explicitly denied; this is local preparation, not installation. It contains newly generated distinct Ed25519 CA and attestor key
 files (0600), their public material, the exact current DEV Django *public*
 authorization verifier and an empty replay directory. No private key,
 Django secret, DSN or token is printed. Nothing is deployed or overwritten.
