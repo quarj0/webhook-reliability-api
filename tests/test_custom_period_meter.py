@@ -1,13 +1,18 @@
 """Synthetic same-database paid Custom meter proof, not live checkout readiness."""
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
+from time import sleep
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
+import psycopg
 from django.db import DatabaseError, connection, transaction
+from django.test import TransactionTestCase
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.custom_periods import pending_custom_period
@@ -23,7 +28,15 @@ from tests import test_custom_checkout_authority as checkout
 from tests.test_billing_payment_intents import initialize
 
 
-class CustomDebitRuntimeTests(checkout.CustomCheckoutAuthorityTests):
+@checkout.CONFIG
+class CustomDebitRuntimeTests(TransactionTestCase):
+    setUp = checkout.CustomCheckoutAuthorityTests.setUp
+    preview = checkout.CustomCheckoutAuthorityTests.preview
+    quote = checkout.CustomCheckoutAuthorityTests.quote
+    accepted = checkout.CustomCheckoutAuthorityTests.accepted
+    intent = checkout.CustomCheckoutAuthorityTests.intent
+    provider_verification = checkout.CustomCheckoutAuthorityTests.provider_verification
+
     @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires real Go fixture")
     @patch(checkout.RUNTIME, return_value=True)
     @patch(checkout.INITIALIZE, side_effect=initialize)
@@ -48,12 +61,14 @@ class CustomDebitRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         destination = uuid4()
         with connection.cursor() as cursor:
             cursor.execute(Path("dataplane/custom_period_foundation.sql").read_text())
+            cursor.execute(Path("dataplane/versioned_outbound_acceptance_witness.sql").read_text())
             cursor.execute(Path("dataplane/custom_period_meter.sql").read_text())
             cursor.execute(
                 "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
             )
             target = cursor.fetchone()[0]
-            cursor.execute("INSERT INTO hookstride_data.projects(id) VALUES(%s)", (project,))
+            cursor.execute("INSERT INTO hookstride_data.projects(id,config_expires_at) "
+                           "VALUES(%s,clock_timestamp()+interval '5 minutes')", (project,))
             cursor.execute("INSERT INTO hookstride_data.workspace_intake_projects VALUES(%s,%s)",
                            (project, workspace))
             cursor.execute("INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
@@ -97,10 +112,6 @@ class CustomDebitRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         with patch("apps.billing.custom_runtime.activation_runtime_ready", return_value=True):
             activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
         period.refresh_from_db()
-        with connection.cursor() as cursor:
-            cursor.execute("SET CONSTRAINTS wh_custom_paid_clock_target_witness, "
-                           "wh_custom_escrow_target_witness, "
-                           "hookstride_data.custom_target_publication_witness IMMEDIATE")
 
         def create_accepted(cursor, event, key, fingerprint, *, no_key=False):
             cursor.execute(
@@ -115,10 +126,26 @@ class CustomDebitRuntimeTests(checkout.CustomCheckoutAuthorityTests):
             cursor.execute(
                 """INSERT INTO hookstride_data.acceptance_receipts
                    (project_id,scope,idempotency_key,fingerprint,result)
-                   VALUES(%s,%s,%s,%s,jsonb_build_array(jsonb_build_object('id',%s::text)))""",
+                   VALUES(%s,%s,%s,%s,jsonb_build_array(jsonb_build_object(
+                      'id',%s::text,'endpoint',%s::text,
+                      'event_type','synthetic.custom','status','pending')))""",
                 (project, "versioned-outbound" if no_key else str(destination),
-                 key, fingerprint, event),
+                 key, fingerprint, event, destination),
             )
+
+        def create_witness(cursor, event, key, fingerprint, size, *, no_key=False):
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_outbound_acceptance_witness
+                   (event_id,workspace_id,project_id,destination_id,target_id,receipt_scope,
+                    receipt_key,receipt_fingerprint,raw_payload_bytes)
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (event,workspace,project,destination,target,
+                 "versioned-outbound" if no_key else str(destination),key,fingerprint,size),
+            )
+
+        def consume_witness(cursor,event):
+            cursor.execute("DELETE FROM hookstride_data.versioned_outbound_acceptance_witness "
+                           "WHERE event_id=%s", (event,))
 
         def debit(cursor, event, key, fingerprint, size, requested_project=project,
                   *, no_key=False):
@@ -139,16 +166,20 @@ class CustomDebitRuntimeTests(checkout.CustomCheckoutAuthorityTests):
             event, key, fingerprint = uuid4(), str(uuid4()), os.urandom(32)
             with transaction.atomic(), connection.cursor() as cursor:
                 create_accepted(cursor,event,key,fingerprint)
+                create_witness(cursor,event,key,fingerprint,size)
                 self.assertEqual(debit(cursor,event,key,fingerprint,size), units)
+                consume_witness(cursor,event)
                 self.assertEqual(debit(cursor,event,key,fingerprint,42), units)
             accepted.append((event,key,fingerprint,size,units))
         internal_event=uuid4()
         internal_fingerprint=os.urandom(32)
         with transaction.atomic(), connection.cursor() as cursor:
             create_accepted(cursor,internal_event,str(internal_event),internal_fingerprint,no_key=True)
+            create_witness(cursor,internal_event,str(internal_event),internal_fingerprint,20,no_key=True)
             self.assertEqual(debit(
                 cursor,internal_event,str(internal_event),internal_fingerprint,20,no_key=True,
             ),1)
+            consume_witness(cursor,internal_event)
         self.assertEqual(consumed(),12)
         with connection.cursor() as cursor:
             cursor.execute(
@@ -166,6 +197,7 @@ class CustomDebitRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         bad_event,bad_key,bad_fingerprint=uuid4(),str(uuid4()),os.urandom(32)
         with self.assertRaises(RuntimeError), transaction.atomic(), connection.cursor() as cursor:
             create_accepted(cursor,bad_event,bad_key,bad_fingerprint)
+            create_witness(cursor,bad_event,bad_key,bad_fingerprint,65537)
             self.assertEqual(debit(cursor,bad_event,bad_key,bad_fingerprint,65537),2)
             raise RuntimeError("synthetic acceptance transaction failed")
         self.assertEqual(consumed(),12)
@@ -174,11 +206,75 @@ class CustomDebitRuntimeTests(checkout.CustomCheckoutAuthorityTests):
                 "SELECT EXISTS(SELECT FROM hookstride_data.events WHERE id=%s)", (bad_event,),
             )
             self.assertFalse(cursor.fetchone()[0])
+        # The previous committed event/receipt/outbox cannot be retroactively
+        # stamped as a new current acceptance, even with valid scope/bytes.
+        orphan,orphan_key,orphan_fingerprint=uuid4(),str(uuid4()),os.urandom(32)
+        with transaction.atomic(), connection.cursor() as cursor:
+            create_accepted(cursor,orphan,orphan_key,orphan_fingerprint)
+        with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+            create_witness(cursor,orphan,orphan_key,orphan_fingerprint,1)
+        with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+            debit(cursor,orphan,orphan_key,orphan_fingerprint,1)
+        self.assertEqual(consumed(),12)
+        with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("UPDATE hookstride_data.custom_period_grants SET consumed=consumed+1 "
+                           "WHERE period_id=%s", (period.pk,))
+        self.assertEqual(consumed(),12)
+
+        # Real row lock held by a second connection cannot authorize stale
+        # source/project state. Retryable NOWAIT refusal rolls back all rows.
+        with psycopg.connect(dsn) as competing:
+            competing.execute("SELECT id FROM public.webhooks_project WHERE id=%s FOR UPDATE",
+                              (project,))
+            with (
+                self.assertRaises(DatabaseError) as locked,
+                transaction.atomic(), connection.cursor() as cursor,
+            ):
+                create_accepted(cursor,bad_event,bad_key,bad_fingerprint)
+                create_witness(cursor,bad_event,bad_key,bad_fingerprint,1)
+                debit(cursor,bad_event,bad_key,bad_fingerprint,1)
+            self.assertEqual(locked.exception.__cause__.sqlstate,"55P03")
+        self.assertEqual(consumed(),12)
+
+        # Real advisory contention fails closed without waiting while holding
+        # other acceptance locks. A separate fresh witness must then recheck
+        # configuration expiry immediately before debit.
+        started=Event()
+
+        def wait_for_authority():
+            try:
+                with psycopg.connect(dsn) as worker, worker.cursor() as cursor:
+                    create_accepted(cursor,bad_event,bad_key,bad_fingerprint)
+                    started.set()
+                    create_witness(cursor,bad_event,bad_key,bad_fingerprint,1)
+                    debit(cursor,bad_event,bad_key,bad_fingerprint,1)
+            except psycopg.Error as exc:
+                return exc.sqlstate
+            return "accepted"
+
+        with ThreadPoolExecutor(max_workers=1) as pool, psycopg.connect(dsn) as competing:
+            competing.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                              (f"hookstride-go-escrow:{workspace}",))
+            waiting=pool.submit(wait_for_authority)
+            self.assertTrue(started.wait(5))
+            self.assertEqual(waiting.result(timeout=10),"HSB02")
+        self.assertEqual(consumed(),12)
+        with (self.assertRaises(DatabaseError) as expired, transaction.atomic(),
+              connection.cursor() as cursor):
+            cursor.execute("UPDATE hookstride_data.projects SET config_expires_at="
+                           "clock_timestamp()+interval '200 milliseconds' WHERE id=%s", (project,))
+            create_accepted(cursor,bad_event,bad_key,bad_fingerprint)
+            create_witness(cursor,bad_event,bad_key,bad_fingerprint,1)
+            sleep(0.3)
+            debit(cursor,bad_event,bad_key,bad_fingerprint,1)
+        self.assertEqual(expired.exception.__cause__.sqlstate,"HSB02")
+        self.assertEqual(consumed(),12)
         # Current source stop blocks new debit although funded receipt survives.
         request_custom_seal(workspace_id=workspace, period_id=period.pk)
         with (self.assertRaises(DatabaseError) as denied, transaction.atomic(),
               connection.cursor() as cursor):
             create_accepted(cursor,bad_event,bad_key,bad_fingerprint)
+            create_witness(cursor,bad_event,bad_key,bad_fingerprint,1)
             debit(cursor,bad_event,bad_key,bad_fingerprint,1)
         self.assertEqual(denied.exception.__cause__.sqlstate,"HSB02")
         self.assertEqual(consumed(),12)

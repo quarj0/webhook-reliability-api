@@ -5,12 +5,14 @@ on:
     paths:
       - .github/workflows/custom-funded-meter.yml
       - dataplane/custom_period_meter.sql
+      - dataplane/versioned_outbound_acceptance_witness.sql
       - tests/test_custom_period_meter.py
   pull_request:
     branches: ['review/dev-billing-runtime-composition-20261227']
     paths:
       - .github/workflows/custom-funded-meter.yml
       - dataplane/custom_period_meter.sql
+      - dataplane/versioned_outbound_acceptance_witness.sql
       - tests/test_custom_period_meter.py
 permissions:
   contents: read
