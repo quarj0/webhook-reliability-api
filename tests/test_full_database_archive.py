@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 import subprocess
 from unittest.mock import patch
 
@@ -43,6 +44,32 @@ def dsn_from(admin, **changes):
     return make_conninfo(**(conninfo_to_dict(admin) | changes))
 
 
+def canonical_constraint(definition):
+    # PostgreSQL 18 deparses a varchar literal array casts differently after
+    # pg_dump/restore reparses the SQL. Normalize only the observed equivalent
+    # constant-array form, preserving every literal, order and surrounding
+    # expression, and compare all other definitions byte-for-byte.
+    literal = r"'[a-z0-9_]+'::character varying"
+    pattern = rf"\(\(ARRAY\[({literal}(?:, {literal})*)\]\)::text\[\]\)"
+    return re.sub(
+        pattern,
+        lambda match: "(ARRAY[" + ", ".join(
+            f"({item})::text" for item in match[1].split(", ")
+        ) + "])",
+        definition,
+    )
+
+
+def test_constraint_equivalence_is_narrow_and_preserves_literals():
+    original = "CHECK (((kind)::text = ANY ((ARRAY['email'::character varying])::text[])))"
+    reparsed = "CHECK (((kind)::text = ANY (ARRAY[('email'::character varying)::text])))"
+    assert canonical_constraint(original) == canonical_constraint(reparsed)
+    changed = reparsed.replace("email", "slack")
+    assert canonical_constraint(original) != canonical_constraint(changed)
+    assert canonical_constraint(original) != canonical_constraint(reparsed.replace("ANY", "ALL"))
+    assert canonical_constraint("CHECK (units >= 1)") != canonical_constraint("CHECK (units >= 2)")
+
+
 def actual_fingerprint(dsn):
     """Synthetic fixture only; never emit values or per-table fingerprints."""
     result = {}
@@ -79,12 +106,16 @@ def actual_fingerprint(dsn):
             "AND p.prokind IN ('f','p') ORDER BY n.nspname,p.proname,pg_get_functiondef(p.oid)",
             (list(full.SCHEMAS),),
         ).fetchall()
-        result["constraints"] = connection.execute(
-            "SELECT n.nspname,c.relname,k.conname,pg_get_constraintdef(k.oid) FROM pg_constraint k "
-            "JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace "
-            "WHERE n.nspname=ANY(%s) ORDER BY n.nspname,c.relname,k.conname",
-            (list(full.SCHEMAS),),
-        ).fetchall()
+        result["constraints"] = [
+            (*row[:-1], canonical_constraint(row[-1]))
+            for row in connection.execute(
+                "SELECT n.nspname,c.relname,k.conname,k.contype,k.convalidated,"
+                "k.condeferrable,k.condeferred,pg_get_constraintdef(k.oid) FROM pg_constraint k "
+                "JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "WHERE n.nspname=ANY(%s) ORDER BY n.nspname,c.relname,k.conname",
+                (list(full.SCHEMAS),),
+            )
+        ]
     return result
 
 
@@ -345,7 +376,10 @@ def test_real_full_archive_snapshot_restore_and_restricted_reader(tmp_path, monk
     with patch.object(full.archive, "run", side_effect=fixture_run):
         result = full.restore(path, receipt["sha256"])
     assert result["restored"] and result["single_transaction"] and not result["runtime_authorized"]
-    assert actual_fingerprint(admin_target) == before
+    restored = actual_fingerprint(admin_target)
+    assert restored.keys() == before.keys()
+    differing = [key for key in before if restored[key] != before[key]]
+    assert not differing, f"Restored synthetic fingerprint differs for {differing}"
     with psycopg.connect(target) as connection:
         assert connection.execute("SELECT consumed FROM hookstride_data.workspace_intake_grants "
                                   "WHERE allocation_id=%s", (ALLOCATION,)).fetchone() == (7,)
