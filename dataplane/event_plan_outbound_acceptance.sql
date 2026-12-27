@@ -94,6 +94,9 @@ DECLARE
     internal_scope text;
     internal_key text;
     output jsonb := '[]'::jsonb;
+    has_custom boolean := false;
+    custom_pin_valid boolean := false;
+    has_event_plan boolean := false;
 BEGIN
     SELECT oid INTO caller FROM pg_roles
     WHERE rolname=session_user AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
@@ -231,7 +234,33 @@ BEGIN
             RETURN;
         END IF;
     END IF;
-    IF NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
+    -- Select exactly one existing versioned financial authority, never a
+    -- workspace flag or fallback to the legacy monthly meter. An unsealed
+    -- Custom preparation/period excludes EventPlan, even if stale.
+    SELECT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
+                  WHERE l.workspace_id=workspace AND l.sealed_at IS NULL)
+      INTO has_event_plan;
+    IF to_regclass('hookstride_data.custom_period_grants') IS NOT NULL THEN
+        EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+                     WHERE g.workspace_id=$1 AND g.sealed_at IS NULL),
+                 EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+                     JOIN hookstride_data.custom_period_projects gp ON gp.period_id=g.period_id
+                       AND gp.workspace_id=g.workspace_id
+                     WHERE g.workspace_id=$1 AND g.target_id=$2 AND gp.project_id=$3
+                       AND g.runtime_manifest_digest=$4 AND g.sealed_at IS NULL
+                       AND g.published_at=g.starts_at AND g.starts_at<=clock_timestamp()
+                       AND g.ends_at>clock_timestamp() AND g.authority_until>clock_timestamp())'
+          INTO has_custom,custom_pin_valid USING workspace,target,tenant,role_pin.runtime_manifest_digest;
+    END IF;
+    IF has_custom=has_event_plan THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned exclusive authority unavailable';
+    END IF;
+    IF has_custom THEN
+        IF NOT custom_pin_valid OR
+           to_regprocedure('hookstride_data.custom_debit_outbound(uuid,uuid,text,text,bytea,integer)') IS NULL THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Custom authority unavailable';
+        END IF;
+    ELSIF NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
                   WHERE l.workspace_id=workspace AND l.target_id=target AND l.sealed_at IS NULL)
        OR EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
                  WHERE l.workspace_id=workspace AND l.sealed_at IS NULL
@@ -292,9 +321,15 @@ BEGIN
              receipt_key,receipt_fingerprint,raw_payload_bytes)
         VALUES(new_event,workspace,tenant,endpoint,target,internal_scope,internal_key,
                fingerprint,octet_length(original));
-        PERFORM hookstride_data.event_plan_debit_outbound(
-            tenant,new_event,internal_scope,internal_key,fingerprint,octet_length(original)
-        );
+        IF has_custom THEN
+            PERFORM hookstride_data.custom_debit_outbound(
+                tenant,new_event,internal_scope,internal_key,fingerprint,octet_length(original)
+            );
+        ELSE
+            PERFORM hookstride_data.event_plan_debit_outbound(
+                tenant,new_event,internal_scope,internal_key,fingerprint,octet_length(original)
+            );
+        END IF;
         DELETE FROM hookstride_data.versioned_outbound_acceptance_witness WHERE event_id=new_event;
         IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='meter witness unavailable';
         END IF;
@@ -361,3 +396,4 @@ BEGIN
     END LOOP;
 END;
 $authority$;
+

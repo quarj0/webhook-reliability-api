@@ -6,6 +6,7 @@ on:
       - review/dev-billing-runtime-composition-20261227
       - review/dev-event-plan-source-activation-20261227
       - review/dev-event-plan-restricted-outbound-20261227
+      - review/dev-common-custom-outbound-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -170,3 +171,4 @@ jobs:
           assert not any(row.findall("skipped") for row in rows)
           print("Mandatory mixed-lot same-database tests executed:", len(rows))
           PY
+
