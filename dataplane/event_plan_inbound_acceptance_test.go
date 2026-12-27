@@ -27,10 +27,13 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 	if dsn == "" {
 		t.Skip("requires disposable source/target PostgreSQL authority")
 	}
+	mode := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_MODE")
+	customMode := strings.HasPrefix(mode, "custom")
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil || cfg.ConnConfig.Host != "127.0.0.1" ||
 		cfg.ConnConfig.User != "event_plan_inbound_fixture" ||
-		!strings.HasPrefix(cfg.ConnConfig.Database, "test_hookstride_ci") ||
+		(!customMode && !strings.HasPrefix(cfg.ConnConfig.Database, "test_hookstride_ci")) ||
+		(customMode && cfg.ConnConfig.Database != "test_hookstride_source_test") ||
 		os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
 		t.Fatal("requires exact disposable restricted source role")
 	}
@@ -41,7 +44,6 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		t.Fatal("restricted inbound connection unavailable")
 	}
 	defer db.Close()
-	mode := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_MODE")
 	source, foreign, foreignDestination := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_SOURCE"),
 		os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_SOURCE"),
 		os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_DESTINATION")
@@ -140,7 +142,7 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		}
 		return
 	}
-	if mode == "sealed-duplicate" {
+	if mode == "sealed-duplicate" || mode == "custom-sealed-duplicate" {
 		expectedID := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_ORIGINAL_RECEIPT")
 		if !uuidPattern.MatchString(expectedID) {
 			t.Fatal("historical inbound receipt identity required")
@@ -215,8 +217,12 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 	if zero.ID == receipt.ID {
 		t.Fatal("distinct unrouted notification lost identity")
 	}
+	if mode == "custom" {
+		return
+	}
 	send(source, `{"id":"exhausted","type":"fixture.fanout"}`, true, 429)
 	if parse(send(source, body, true, 200), 2, true).ID != receipt.ID {
 		t.Fatal("exhaustion invalidated existing inbound receipt")
 	}
 }
+

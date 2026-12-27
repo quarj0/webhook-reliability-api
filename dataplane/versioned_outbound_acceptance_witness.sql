@@ -95,7 +95,7 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_acceptance_queue_matches(uuid,u
 
 CREATE OR REPLACE FUNCTION hookstride_data.guard_versioned_outbound_witness()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $witness$
-DECLARE proved boolean := false;
+DECLARE proved boolean := false; custom_proved boolean := false;
 BEGIN
     IF TG_OP='UPDATE' THEN
         RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='acceptance witness is immutable';
@@ -125,21 +125,22 @@ BEGIN
                 encode(sha256(OLD.receipt_fingerprint||convert_to(OLD.destination_id::text,'UTF8')),'hex'),
                 OLD.acceptance_kind;
         END IF;
-        IF NOT proved AND OLD.acceptance_kind='outbound' AND OLD.queue_kind='http' AND EXISTS(SELECT FROM pg_attribute
+        IF EXISTS(SELECT FROM pg_attribute
                   WHERE attrelid=to_regclass('hookstride_data.custom_funded_events')
-                    AND attname='versioned_acceptance_xid' AND NOT attisdropped) THEN
+                    AND attname='acceptance_kind' AND NOT attisdropped) THEN
             EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_funded_events e
                      JOIN hookstride_data.custom_period_grants g ON g.period_id=e.period_id
                      WHERE e.workspace_id=$1 AND e.project_id=$2 AND e.event_id=$3
                        AND g.target_id=$4 AND e.raw_bytes=$5 AND e.versioned_acceptance_xid=$6
                        AND e.destination_id=$7 AND e.acceptance_scope=$8
-                       AND e.key_digest=$9 AND e.acceptance_fingerprint=$10)'
-            INTO proved USING OLD.workspace_id,OLD.project_id,OLD.event_id,OLD.target_id,
+                       AND e.key_digest=$9 AND e.acceptance_fingerprint=$10\n                       AND e.acceptance_kind=$11 AND e.queue_kind=$12\n                       AND e.replayed_from IS NOT DISTINCT FROM $13)'
+            INTO custom_proved USING OLD.workspace_id,OLD.project_id,OLD.event_id,OLD.target_id,
                 OLD.raw_payload_bytes,OLD.transaction_id,OLD.destination_id,OLD.receipt_scope,
-                sha256(convert_to(OLD.receipt_key,'UTF8')),OLD.receipt_fingerprint;
+                sha256(convert_to(OLD.receipt_key,'UTF8')),OLD.receipt_fingerprint,
+                OLD.acceptance_kind,OLD.queue_kind,OLD.replayed_from;
         END IF;
-        IF NOT proved THEN
-            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='acceptance witness has no fresh debit';
+        IF proved=custom_proved THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='acceptance witness lacks exclusive fresh debit';
         END IF;
         RETURN OLD;
     END IF;
@@ -250,3 +251,4 @@ BEGIN
     END LOOP;
 END;
 $authority$;
+

@@ -11,6 +11,12 @@ CREATE TABLE hookstride_data.custom_funded_events (
     project_id uuid NOT NULL,
     destination_id uuid NOT NULL,
     acceptance_scope text NOT NULL,
+    acceptance_kind text NOT NULL DEFAULT 'outbound' CHECK(acceptance_kind IN('outbound','manual_replay')),
+    queue_kind text NOT NULL DEFAULT 'http' CHECK(queue_kind IN('http','polling')),
+    replayed_from uuid,
+    hold_id uuid,
+    CHECK((acceptance_kind='outbound' AND replayed_from IS NULL)
+        OR (acceptance_kind='manual_replay' AND replayed_from IS NOT NULL AND queue_kind='http')),
     key_digest bytea NOT NULL CHECK(octet_length(key_digest)=32),
     acceptance_fingerprint bytea NOT NULL CHECK(octet_length(acceptance_fingerprint)=32),
     raw_bytes integer NOT NULL CHECK(raw_bytes BETWEEN 1 AND 262144),
@@ -156,10 +162,25 @@ CREATE OR REPLACE FUNCTION hookstride_data.custom_guard_funded_insert()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
 DECLARE
     witness record;
+    current_target uuid;
 BEGIN
     IF NEW.versioned_acceptance_xid<>pg_current_xact_id()
        OR hookstride_data.custom_meter_workspace(NEW.project_id)<>NEW.workspace_id THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom project scope unavailable';
+    END IF;
+    IF NEW.hold_id IS NOT NULL THEN
+        IF NEW.acceptance_kind<>'outbound' OR NEW.replayed_from IS NOT NULL THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Invalid held Custom funding kind'; END IF;
+        SELECT target_id INTO current_target FROM hookstride_data.custom_period_grants
+          WHERE period_id=NEW.period_id AND workspace_id=NEW.workspace_id;
+        PERFORM hookstride_data.custom_assert_held_outbound_origin(
+            NEW.hold_id,NEW.event_id,NEW.workspace_id,NEW.project_id,NEW.destination_id,
+            current_target,NEW.acceptance_scope,NEW.key_digest,NEW.acceptance_fingerprint,
+            NEW.raw_bytes,NEW.queue_kind);
+        PERFORM hookstride_data.custom_check_fresh_grant(
+            NEW.workspace_id,NEW.project_id,NEW.period_id,current_target,NEW.accepted_at,
+            NEW.consumed_before,NEW.consumed_after,NEW.retention_days,NEW.delivery_capacity_per_second);
+        RETURN NEW;
     END IF;
     SELECT * INTO witness FROM hookstride_data.versioned_outbound_acceptance_witness w
       WHERE w.event_id=NEW.event_id AND w.workspace_id=NEW.workspace_id
@@ -168,6 +189,8 @@ BEGIN
         AND sha256(convert_to(w.receipt_key,'UTF8'))=NEW.key_digest
         AND w.receipt_fingerprint=NEW.acceptance_fingerprint
         AND w.raw_payload_bytes=NEW.raw_bytes
+        AND w.acceptance_kind=NEW.acceptance_kind AND w.queue_kind=NEW.queue_kind
+        AND w.replayed_from IS NOT DISTINCT FROM NEW.replayed_from
         AND w.transaction_id=pg_current_xact_id()
       FOR SHARE NOWAIT;
     IF NOT FOUND THEN
@@ -175,21 +198,21 @@ BEGIN
     END IF;
     IF NOT EXISTS(
         SELECT FROM hookstride_data.events e
-        JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
         JOIN hookstride_data.acceptance_receipts r ON r.project_id=e.project_id
         WHERE e.id=NEW.event_id AND e.project_id=NEW.project_id
           AND e.destination_id=NEW.destination_id AND e.created_at=NEW.accepted_at
-          AND e.status='pending' AND e.source_id IS NULL AND e.replayed_from IS NULL
-          AND o.scope_project=e.project_id AND o.scope_destination=e.destination_id
-          AND o.lease_token IS NULL AND r.scope=witness.receipt_scope
+          AND e.status='pending' AND e.source_id IS NULL
+          AND e.replayed_from IS NOT DISTINCT FROM NEW.replayed_from
+          AND r.scope=witness.receipt_scope
           AND r.idempotency_key=witness.receipt_key AND r.fingerprint=witness.receipt_fingerprint
           AND r.result @> jsonb_build_array(jsonb_build_object('id',e.id::text))
           AND ((e.idempotency_key=witness.receipt_key
-                AND r.scope IN(e.destination_id::text,'fanout'))
-               OR (e.idempotency_key IS NULL AND r.scope='versioned-outbound'
+                AND r.scope IN(e.destination_id::text,'fanout','replay:'||e.replayed_from::text))
+               OR (e.idempotency_key IS NULL AND r.scope IN('versioned-outbound','versioned-replay')
                    AND r.idempotency_key=e.id::text))
+          AND hookstride_data.versioned_acceptance_queue_matches(
+              e.id,e.project_id,e.destination_id,NEW.queue_kind,NEW.versioned_acceptance_xid)
           AND e.versioned_acceptance_xid=pg_current_xact_id()
-          AND o.versioned_acceptance_xid=pg_current_xact_id()
           AND r.versioned_acceptance_xid=pg_current_xact_id()
     ) THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom current acceptance witness unavailable';
@@ -260,6 +283,8 @@ DECLARE
     accepted_at timestamptz;
     grant_row hookstride_data.custom_period_grants%ROWTYPE;
     existing hookstride_data.custom_funded_events%ROWTYPE;
+    witness record;
+    replay_parent uuid;
     units smallint;
 BEGIN
     IF requested_project IS NULL OR accepted_event IS NULL
@@ -273,19 +298,18 @@ BEGIN
     -- A canonical accepted event must really belong to the exact scoped
     -- receipt, not a preallocated caller-provided ID. Only ordinary outbound
     -- events are allowed here; manual replay and inbound have separate proof.
-    SELECT e.destination_id,e.created_at
-      INTO destination,accepted_at
+    SELECT e.destination_id,e.created_at,e.replayed_from
+      INTO destination,accepted_at,replay_parent
       FROM hookstride_data.events e
       JOIN hookstride_data.acceptance_receipts r ON r.project_id=e.project_id
       WHERE e.id=accepted_event AND e.project_id=requested_project
         AND e.source_id IS NULL
-        AND e.replayed_from IS NULL
         AND r.scope=receipt_scope AND r.idempotency_key=receipt_key
         AND r.fingerprint=receipt_fingerprint
         AND jsonb_typeof(r.result)='array'
         AND r.result @> jsonb_build_array(jsonb_build_object('id',accepted_event::text))
-        AND ((e.idempotency_key=receipt_key AND r.scope IN(e.destination_id::text,'fanout'))
-             OR (e.idempotency_key IS NULL AND r.scope='versioned-outbound'
+        AND ((e.idempotency_key=receipt_key AND r.scope IN(e.destination_id::text,'fanout','replay:'||e.replayed_from::text))
+             OR (e.idempotency_key IS NULL AND r.scope IN('versioned-outbound','versioned-replay')
                  AND receipt_key=accepted_event::text));
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom canonical receipt unavailable';
@@ -302,6 +326,11 @@ BEGIN
         -- accepted measurement is authoritative; never debit twice.
         RETURN existing.charged_units;
     END IF;
+    SELECT * INTO witness FROM hookstride_data.versioned_outbound_acceptance_witness
+      WHERE event_id=accepted_event AND project_id=requested_project
+        AND workspace_id=requested_workspace AND transaction_id=pg_current_xact_id();
+    IF NOT FOUND OR witness.replayed_from IS DISTINCT FROM replay_parent THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Custom current replay or outbound origin missing'; END IF;
     SELECT g.* INTO grant_row FROM hookstride_data.custom_period_grants g
     JOIN hookstride_data.custom_period_current_projects gp ON gp.period_id=g.period_id
       AND gp.workspace_id=g.workspace_id
@@ -313,12 +342,13 @@ BEGIN
     units:=greatest(1,(measured_bytes+65535)/65536)::smallint;
     INSERT INTO hookstride_data.custom_funded_events(
         event_id,period_id,workspace_id,project_id,destination_id,acceptance_scope,
-        key_digest,acceptance_fingerprint,raw_bytes,charged_units,consumed_before,consumed_after,
+        acceptance_kind,queue_kind,replayed_from,key_digest,acceptance_fingerprint,raw_bytes,charged_units,consumed_before,consumed_after,
         accepted_at,
         retention_days,delivery_capacity_per_second
     ) VALUES(
         accepted_event,grant_row.period_id,requested_workspace,requested_project,destination,
-        receipt_scope,sha256(convert_to(receipt_key,'UTF8')),receipt_fingerprint,
+        receipt_scope,witness.acceptance_kind,witness.queue_kind,witness.replayed_from,
+        sha256(convert_to(receipt_key,'UTF8')),receipt_fingerprint,
         measured_bytes,units,grant_row.consumed,grant_row.consumed+units,accepted_at,
         grant_row.retention_days,grant_row.delivery_capacity_per_second
     );

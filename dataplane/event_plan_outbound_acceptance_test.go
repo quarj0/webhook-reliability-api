@@ -25,10 +25,13 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 	if dsn == "" {
 		t.Skip("requires disposable source/target PostgreSQL authority")
 	}
+	mode := os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_MODE")
+	customMode := strings.HasPrefix(mode, "custom")
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil || cfg.ConnConfig.Host != "127.0.0.1" ||
 		cfg.ConnConfig.User != "event_plan_outbound_fixture" ||
-		!strings.HasPrefix(cfg.ConnConfig.Database, "test_hookstride_ci") ||
+		(!customMode && !strings.HasPrefix(cfg.ConnConfig.Database, "test_hookstride_ci")) ||
+		(customMode && cfg.ConnConfig.Database != "test_hookstride_source_test") ||
 		os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
 		t.Fatal("requires exact disposable restricted role")
 	}
@@ -39,8 +42,7 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		t.Fatal("restricted fixture connection unavailable")
 	}
 	defer db.Close()
-	mode := os.Getenv("HOOKSTRIDE_VERSIONED_OUTBOUND_MODE")
-	if mode != "drift" {
+	if mode != "drift" && mode != "custom-drift" {
 		// Actual login has no direct read/write rights to protected ledgers.
 		for _, query := range []string{
 			"SELECT count(*) FROM hookstride_data.event_plan_meter_lots",
@@ -64,7 +66,7 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 			t.Fatal("invalid disposable destination")
 		}
 	}
-	if mode != "drift" {
+	if mode != "drift" && mode != "custom-drift" {
 		// A restricted runtime cannot present a measured string that disagrees
 		// with the actual canonical event, even if it possesses the exact key.
 		digest := sha256.Sum256([]byte("whrk_synthetic_event_plan_write"))
@@ -131,8 +133,20 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		return result.ID
 	}
 
-	if mode == "drift" {
+	if mode == "drift" || mode == "custom-drift" {
 		assertStatus(single, token, "role-drift", item(first, `null`), 503)
+		return
+	}
+	if mode == "custom-stop" {
+		receiptID(assertStatus(single, token, "stable-raw", item(first, `{"n":1}`), 200))
+		assertStatus(single, token, "custom-stopped-new", item(first, `null`), 503)
+		return
+	}
+	if mode == "custom-polling" {
+		id := receiptID(assertStatus(single, token, "custom-polling", item(second, payload(65537)), 201))
+		if receiptID(assertStatus(single, token, "custom-polling", item(second, `{"n":1}`), 200)) != id {
+			t.Fatal("polling duplicate changed ID")
+		}
 		return
 	}
 	if mode == "hold" {
@@ -218,13 +232,13 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		}
 		return
 	}
-	if mode == "replay-seed" {
+	if mode == "replay-seed" || mode == "custom-replay-seed" {
 		source := receiptID(assertStatus(single, token, "replay-source", item(first, payload(65537)), 201))
 		assertStatus("/api/v2/events/"+source+"/replay/", "whrk_synthetic_event_plan_replay",
 			"pending-replay", "", 409)
 		return
 	}
-	if mode == "replay" {
+	if mode == "replay" || mode == "custom-replay" {
 		source := os.Getenv("HOOKSTRIDE_VERSIONED_REPLAY_SOURCE")
 		if !uuidPattern.MatchString(source) {
 			t.Fatal("invalid replay fixture source")
@@ -317,8 +331,13 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 	// Two destinations, one unit each; a no-client-key single also works.
 	assertStatus(fanout, token, "fanout-funded", batch(`{"n":1}`), 201)
 	receiptID(assertStatus(single, token, "", item(first, `null`), 201))
+	if mode == "custom" {
+		receiptID(assertStatus(single, token, "custom-max", item(first, payload(262144)), 201))
+		return
+	}
 	// One unit remains, so the two-destination request must be wholly rolled back.
 	assertStatus(fanout, token, "fanout-unfunded", batch(`null`), 429)
 	receiptID(assertStatus(single, token, "", item(second, `null`), 201))
 	assertStatus(single, token, "exhausted", item(first, `null`), 429)
 }
+

@@ -12,7 +12,9 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_inbound_source_projection 
     project_id uuid NOT NULL,
     workspace_id uuid NOT NULL,
     target_id uuid NOT NULL,
-    lot_id uuid NOT NULL,
+    lot_id uuid,
+    custom_period_id uuid,
+    CHECK(num_nonnulls(lot_id,custom_period_id)=1),
     activation_id uuid NOT NULL,
     provider text NOT NULL CHECK(provider='custom'),
     source_revision timestamptz NOT NULL,
@@ -48,22 +50,35 @@ REVOKE ALL ON TABLE hookstride_data.versioned_inbound_acceptance_witness FROM PU
 
 CREATE OR REPLACE FUNCTION hookstride_data.guard_versioned_inbound_witness()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $inbound$
+DECLARE event_plan_proof boolean; custom_proof boolean:=false;
 BEGIN
     IF TG_OP='UPDATE' THEN
         RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound acceptance witness immutable';
     ELSIF TG_OP='DELETE' THEN
+        SELECT EXISTS(SELECT FROM hookstride_data.event_plan_meter_receipts r
+            WHERE r.workspace_id=OLD.workspace_id AND r.project_id=OLD.project_id
+              AND r.target_id=OLD.target_id AND r.receipt_id=OLD.receipt_id AND r.kind='inbound'
+              AND r.fingerprint_sha256=encode(OLD.fingerprint,'hex')
+              AND r.payload_bytes=OLD.raw_payload_bytes
+              AND r.versioned_acceptance_xid=OLD.transaction_id)
+            AND (SELECT count(*) FROM hookstride_data.event_plan_funded_retention f
+                 WHERE f.meter_receipt_id=OLD.receipt_id AND f.workspace_id=OLD.workspace_id
+                   AND f.project_id=OLD.project_id AND f.target_id=OLD.target_id
+                   AND f.acceptance_xid=OLD.transaction_id)=OLD.routed INTO event_plan_proof;
+        IF to_regclass('hookstride_data.custom_funded_inbound_receipts') IS NOT NULL THEN
+            EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_funded_inbound_receipts r
+                JOIN hookstride_data.custom_period_grants g ON g.period_id=r.period_id
+                WHERE r.receipt_id=$1 AND r.workspace_id=$2 AND r.project_id=$3 AND r.source_id=$4
+                AND r.body_fingerprint=$5 AND r.raw_bytes=$6 AND r.routed=$7
+                AND r.versioned_acceptance_xid=$8 AND g.target_id=$9
+                AND (SELECT count(*) FROM hookstride_data.custom_inbound_funded_deliveries d
+                     WHERE d.receipt_id=r.receipt_id)=r.routed)'
+            INTO custom_proof USING OLD.receipt_id,OLD.workspace_id,OLD.project_id,OLD.source_id,
+                OLD.fingerprint,OLD.raw_payload_bytes,OLD.routed,OLD.transaction_id,OLD.target_id;
+        END IF;
         IF NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||OLD.workspace_id::text,0))
            OR OLD.transaction_id IS DISTINCT FROM pg_current_xact_id()
-           OR NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_receipts r
-                WHERE r.workspace_id=OLD.workspace_id AND r.project_id=OLD.project_id
-                  AND r.target_id=OLD.target_id AND r.receipt_id=OLD.receipt_id AND r.kind='inbound'
-                  AND r.fingerprint_sha256=encode(OLD.fingerprint,'hex')
-                  AND r.payload_bytes=OLD.raw_payload_bytes
-                  AND r.versioned_acceptance_xid=OLD.transaction_id)
-           OR (SELECT count(*) FROM hookstride_data.event_plan_funded_retention f
-               WHERE f.meter_receipt_id=OLD.receipt_id AND f.workspace_id=OLD.workspace_id
-                 AND f.project_id=OLD.project_id AND f.target_id=OLD.target_id
-                 AND f.acceptance_xid=OLD.transaction_id)<>OLD.routed
+           OR event_plan_proof IS NOT DISTINCT FROM custom_proof
         THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound witness lacks fresh debit';
         END IF;
         RETURN OLD;
@@ -218,6 +233,7 @@ CREATE OR REPLACE FUNCTION hookstride_data.event_plan_inbound_identity_scope(
 ) RETURNS hookstride_data.event_plan_inbound_source_projection
 LANGUAGE plpgsql SET search_path=pg_catalog AS $inbound$
 DECLARE workspace uuid; projection hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
+    custom_valid boolean:=false;
 BEGIN
     SELECT r.workspace_id INTO workspace
     FROM hookstride_data.event_plan_inbound_source_projection r
@@ -234,10 +250,6 @@ BEGIN
     JOIN hookstride_data.managed_inbound_authority own ON own.project_id=p.id
         AND own.activation_id=r.activation_id AND own.prepared_allocation_id IS NULL
     JOIN hookstride_data.inbound_source_configs c ON c.id=r.source_id AND c.project_id=r.project_id
-    JOIN hookstride_data.event_plan_meter_lots l ON l.lot_id=r.lot_id
-        AND l.workspace_id=r.workspace_id AND l.target_id=r.target_id
-    JOIN hookstride_data.event_plan_meter_projects lp ON lp.lot_id=l.lot_id
-        AND lp.project_id=r.project_id AND lp.workspace_id=r.workspace_id
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
@@ -248,11 +260,31 @@ BEGIN
       AND s.environment='production' AND p.environment='production'
       AND s.is_active AND a.is_active AND p.active AND p.config_expires_at>clock_timestamp()
       AND own.expires_at>clock_timestamp()
-      AND l.policy='payload-64kib-v1' AND l.published_at=l.activated_at
-      AND l.runtime_manifest_digest=expected_manifest
-      AND l.activated_at<=clock_timestamp()
-    FOR SHARE OF r,src,s,a,p,b,own,c,l,lp NOWAIT;
+    FOR SHARE OF r,src,s,a,p,b,own,c NOWAIT;
     IF NOT FOUND THEN RETURN NULL; END IF;
+    IF projection.lot_id IS NOT NULL THEN
+        PERFORM 1 FROM hookstride_data.event_plan_meter_lots l
+        JOIN hookstride_data.event_plan_meter_projects lp ON lp.lot_id=l.lot_id
+          AND lp.project_id=projection.project_id AND lp.workspace_id=projection.workspace_id
+        WHERE l.lot_id=projection.lot_id AND l.workspace_id=projection.workspace_id
+          AND l.target_id=projection.target_id
+          AND l.policy='payload-64kib-v1' AND l.published_at=l.activated_at
+          AND l.runtime_manifest_digest=expected_manifest AND l.activated_at<=clock_timestamp()
+        FOR SHARE OF l,lp NOWAIT;
+        IF NOT FOUND THEN RETURN NULL; END IF;
+    ELSE
+        IF to_regclass('hookstride_data.custom_period_grants') IS NULL THEN RETURN NULL; END IF;
+        EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+            JOIN hookstride_data.custom_period_project_history cp
+              ON cp.period_id=g.period_id AND cp.workspace_id=g.workspace_id
+            WHERE g.period_id=$1 AND g.workspace_id=$2 AND g.target_id=$3
+              AND g.runtime_manifest_digest=$4 AND cp.project_id=$5 AND g.published_at=g.starts_at
+              AND g.starts_at<=clock_timestamp()
+            FOR SHARE OF g,cp NOWAIT)'
+            INTO custom_valid USING projection.custom_period_id,projection.workspace_id,projection.target_id,
+                expected_manifest,projection.project_id;
+        IF NOT custom_valid THEN RETURN NULL; END IF;
+    END IF;
     RETURN projection;
 EXCEPTION WHEN lock_not_available THEN
     RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound scope busy; retry';
@@ -265,6 +297,7 @@ CREATE OR REPLACE FUNCTION hookstride_data.event_plan_inbound_scope(
 ) RETURNS hookstride_data.event_plan_inbound_source_projection
 LANGUAGE plpgsql SET search_path=pg_catalog AS $inbound$
 DECLARE workspace uuid; projection hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
+    custom_valid boolean:=false;
 BEGIN
     SELECT r.workspace_id INTO workspace
     FROM hookstride_data.event_plan_inbound_source_projection r
@@ -281,10 +314,6 @@ BEGIN
     JOIN hookstride_data.managed_inbound_authority own ON own.project_id=p.id
         AND own.activation_id=r.activation_id AND own.prepared_allocation_id IS NULL
     JOIN hookstride_data.inbound_source_configs c ON c.id=r.source_id AND c.project_id=r.project_id
-    JOIN hookstride_data.event_plan_meter_lots l ON l.lot_id=r.lot_id
-        AND l.workspace_id=r.workspace_id AND l.target_id=r.target_id
-    JOIN hookstride_data.event_plan_meter_current_projects lp ON lp.lot_id=l.lot_id
-        AND lp.project_id=r.project_id AND lp.workspace_id=r.workspace_id
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
@@ -295,15 +324,38 @@ BEGIN
       AND s.environment='production' AND p.environment='production'
       AND s.is_active AND a.is_active AND p.active AND p.config_expires_at>clock_timestamp()
       AND own.expires_at>clock_timestamp()
-      AND l.policy='payload-64kib-v1' AND l.published_at=l.activated_at
-      AND l.sealed_at IS NULL AND l.authority_until>clock_timestamp()
-      AND l.activated_at<=clock_timestamp()
-      AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
-      AND l.runtime_manifest_digest=expected_manifest
-      AND hookstride_data.event_plan_meter_source_matches(l)
-      AND hookstride_data.event_plan_meter_current_scope_matches(l.lot_id,r.workspace_id,r.target_id)
-    FOR SHARE OF r,src,s,a,p,b,own,c,l,lp NOWAIT;
+    FOR SHARE OF r,src,s,a,p,b,own,c NOWAIT;
     IF NOT FOUND THEN RETURN NULL; END IF;
+    IF projection.lot_id IS NOT NULL THEN
+        PERFORM 1 FROM hookstride_data.event_plan_meter_lots l
+        JOIN hookstride_data.event_plan_meter_current_projects lp ON lp.lot_id=l.lot_id
+          AND lp.project_id=projection.project_id AND lp.workspace_id=projection.workspace_id
+        WHERE l.lot_id=projection.lot_id AND l.workspace_id=projection.workspace_id
+          AND l.target_id=projection.target_id
+          AND l.policy='payload-64kib-v1' AND l.published_at=l.activated_at
+          AND l.sealed_at IS NULL AND l.authority_until>clock_timestamp()
+          AND l.activated_at<=clock_timestamp()
+          AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
+          AND l.runtime_manifest_digest=expected_manifest
+          AND hookstride_data.event_plan_meter_source_matches(l)
+          AND hookstride_data.event_plan_meter_current_scope_matches(l.lot_id,projection.workspace_id,projection.target_id)
+        FOR SHARE OF l,lp NOWAIT;
+        IF NOT FOUND THEN RETURN NULL; END IF;
+    ELSE
+        IF to_regclass('hookstride_data.custom_period_grants') IS NULL THEN RETURN NULL; END IF;
+        EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+            JOIN hookstride_data.custom_period_current_projects cp
+              ON cp.period_id=g.period_id AND cp.workspace_id=g.workspace_id
+            WHERE g.period_id=$1 AND g.workspace_id=$2 AND g.target_id=$3
+              AND g.runtime_manifest_digest=$4 AND cp.project_id=$5 AND g.published_at=g.starts_at
+              AND g.starts_at<=clock_timestamp() AND g.ends_at>clock_timestamp()
+             AND g.sealed_at IS NULL AND g.authority_until>clock_timestamp()
+             AND hookstride_data.custom_scope_paid_source(g.period_id,g.workspace_id,g.target_id,g.runtime_manifest_digest)
+            FOR SHARE OF g,cp NOWAIT)'
+            INTO custom_valid USING projection.custom_period_id,projection.workspace_id,projection.target_id,
+                expected_manifest,projection.project_id;
+        IF NOT custom_valid THEN RETURN NULL; END IF;
+    END IF;
     RETURN projection;
 EXCEPTION WHEN lock_not_available THEN
     RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound scope busy; retry';
@@ -488,8 +540,14 @@ BEGIN
         (receipt_id,source_id,project_id,workspace_id,target_id,fingerprint,raw_payload_bytes,routed)
     VALUES(receipt,requested_source,requested_project,source_scope.workspace_id,pin.target_id,
            body_digest,octet_length(raw_json),routed);
-    PERFORM hookstride_data.event_plan_debit_inbound(
-        requested_project,receipt,body_digest,octet_length(raw_json));
+    IF source_scope.custom_period_id IS NOT NULL THEN
+        EXECUTE 'SELECT hookstride_data.custom_debit_inbound($1,$2,$3,$4)'
+            USING requested_project,receipt,body_digest,octet_length(raw_json);
+        DELETE FROM hookstride_data.versioned_inbound_acceptance_witness WHERE receipt_id=receipt;
+    ELSE
+        PERFORM hookstride_data.event_plan_debit_inbound(
+            requested_project,receipt,body_digest,octet_length(raw_json));
+    END IF;
     IF hookstride_data.event_plan_inbound_pin() IS DISTINCT FROM pin
        OR hookstride_data.event_plan_inbound_scope(
            requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
@@ -586,3 +644,4 @@ BEGIN
     END LOOP;
 END;
 $authority$;
+
