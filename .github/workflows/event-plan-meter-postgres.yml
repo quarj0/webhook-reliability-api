@@ -17,6 +17,8 @@ on:
       - review/dev-event-plan-source-financial-composition-20261227
       - review/dev-event-plan-financial-reconciliation-20261227
       - review/dev-event-plan-calendar-runtime-composition-20261227
+      - review/dev-event-plan-restricted-inbound-20261227
+      - review/dev-event-plan-inbound-retention-composition-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -48,6 +50,8 @@ on:
       - '.github/workflows/event-plan-meter-postgres.yml'
       - 'dataplane/event_plan_scope_publisher.sql'
       - 'dataplane/event_plan_financial_reconciliation.sql'
+      - 'dataplane/event_plan_inbound_acceptance*'
+      - 'dataplane/inbound_managed.go'
 permissions:
   contents: read
 concurrency:
@@ -161,6 +165,7 @@ jobs:
           set -euo pipefail
           export HOOKSTRIDE_EVENT_PLAN_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
           export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
+          export HOOKSTRIDE_VERSIONED_INBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
           uv run pytest -q -rs -s tests/test_event_plan_meter_foundation.py --junitxml="$RUNNER_TEMP/meter.xml"
           python3 - "$RUNNER_TEMP/meter.xml" <<'PY'
           import sys
@@ -204,6 +209,9 @@ jobs:
               "test_financial_grandfathered_lot_settlement_preserves_active_payload_pack",
               "test_versioned_free_real_https_retention_and_duplicate",
               "test_versioned_free_held_receipt_released_by_actual_paid_activation",
+              "test_restricted_custom_inbound_actual_https_once_per_notification",
+              "test_restricted_custom_inbound_actual_https_grandfathered_event_credit",
+              "test_restricted_inbound_late_source_authority_expiry_rolls_back",
           }
           assert required <= {row.attrib["name"] for row in rows}
           assert not any(row.findall("skipped") for row in rows)

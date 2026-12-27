@@ -5,6 +5,8 @@ BEGIN
  IF EXISTS(SELECT FROM hookstride_data.events e
    JOIN hookstride_data.event_plan_meter_receipts r ON r.project_id=e.project_id AND r.receipt_id=e.id
    WHERE r.versioned_acceptance_xid IS NOT NULL)
+ OR EXISTS(SELECT FROM hookstride_data.event_plan_meter_receipts r
+   WHERE r.kind='inbound' AND r.versioned_acceptance_xid IS NOT NULL)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='existing funded retention requires reviewed history'; END IF;
 END;
 $install$;
@@ -74,6 +76,7 @@ CREATE FUNCTION hookstride_data.guard_event_plan_retention_snapshot()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $retention$
 DECLARE event_row hookstride_data.events%ROWTYPE;
  meter hookstride_data.event_plan_meter_receipts%ROWTYPE;
+ origin_valid boolean:=false;
 BEGIN
  IF TG_OP<>'INSERT' THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='funded retention immutable'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||NEW.workspace_id::text,0));
@@ -88,15 +91,21 @@ BEGIN
    AND r.receipt_id=NEW.meter_receipt_id AND r.target_id=NEW.target_id
    AND r.versioned_acceptance_xid=pg_current_xact_id()
  FOR SHARE NOWAIT;
- IF NOT FOUND OR NEW.acceptance_xid IS DISTINCT FROM pg_current_xact_id()
-   OR NEW.funded_at IS DISTINCT FROM meter.accepted_at
-   OR NEW.meter_receipt_id IS DISTINCT FROM NEW.event_id
-   OR meter.kind NOT IN('outbound','manual_replay')
-   OR NEW.retention_days IS DISTINCT FROM hookstride_data.event_plan_effective_retention(
-       NEW.workspace_id,NEW.project_id,NEW.meter_receipt_id,NEW.target_id)
-   OR NOT hookstride_data.versioned_acceptance_queue_matches(
-       NEW.event_id,NEW.project_id,NEW.destination_id,NEW.queue_kind,NEW.acceptance_xid)
-   OR NOT (
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='funded meter unavailable'; END IF;
+ IF meter.kind='inbound' THEN
+   -- This statement is reached only when the separately installed inbound
+   -- witness is present and the actual current receipt created its events.
+   SELECT EXISTS(SELECT FROM hookstride_data.versioned_inbound_acceptance_witness w
+     WHERE w.receipt_id=NEW.meter_receipt_id AND w.source_id=event_row.source_id
+       AND w.workspace_id=NEW.workspace_id AND w.project_id=NEW.project_id
+       AND w.target_id=NEW.target_id AND w.transaction_id=pg_current_xact_id()
+       AND event_row.idempotency_key='inbound:'||w.receipt_id::text
+       AND event_row.versioned_acceptance_xid=pg_current_xact_id()
+       AND event_row.versioned_hold_id IS NULL AND event_row.replayed_from IS NULL
+       AND w.routed>0 AND w.fingerprint=decode(meter.fingerprint_sha256,'hex')
+       AND w.raw_payload_bytes=meter.payload_bytes) INTO origin_valid;
+ ELSIF NEW.event_id=NEW.meter_receipt_id AND meter.kind IN('outbound','manual_replay') THEN
+   SELECT (
       (event_row.versioned_hold_id IS NULL AND event_row.versioned_acceptance_xid=pg_current_xact_id()
        AND EXISTS(SELECT FROM hookstride_data.versioned_outbound_acceptance_witness w
           WHERE w.event_id=NEW.event_id AND w.workspace_id=NEW.workspace_id AND w.project_id=NEW.project_id
@@ -109,7 +118,15 @@ BEGIN
             AND h.project_id=NEW.project_id AND h.target_id=NEW.target_id
             AND h.state='released' AND h.transition_xid=pg_current_xact_id()
             AND i.destination_id=NEW.destination_id AND i.queue_kind=NEW.queue_kind))
-   )
+   ) INTO origin_valid;
+ END IF;
+ IF origin_valid IS DISTINCT FROM true OR NEW.acceptance_xid IS DISTINCT FROM pg_current_xact_id()
+   OR NEW.funded_at IS DISTINCT FROM meter.accepted_at
+   OR NEW.retention_days IS DISTINCT FROM hookstride_data.event_plan_effective_retention(
+       NEW.workspace_id,NEW.project_id,NEW.meter_receipt_id,NEW.target_id)
+   OR NOT hookstride_data.versioned_acceptance_queue_matches(
+       NEW.event_id,NEW.project_id,NEW.destination_id,NEW.queue_kind,NEW.acceptance_xid)
+
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current funded retention witness unavailable'; END IF;
  RETURN NEW;
 END;
@@ -135,6 +152,34 @@ BEGIN
 END;
 $retention$;
 REVOKE ALL ON FUNCTION hookstride_data.record_event_plan_funded_retention(uuid) FROM PUBLIC;
+
+-- Each notification is charged once, but all of its accepted destination
+-- deliveries retain the same exact purchased interval. Zero-routed receipts
+-- have no destination payload to retain.
+CREATE FUNCTION hookstride_data.record_event_plan_inbound_funded_retention(requested_receipt uuid)
+RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $retention$
+DECLARE witness record; recorded integer;
+BEGIN
+ SELECT * INTO witness FROM hookstride_data.versioned_inbound_acceptance_witness w
+ WHERE w.receipt_id=requested_receipt AND w.transaction_id=pg_current_xact_id() FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound retention witness unavailable'; END IF;
+ INSERT INTO hookstride_data.event_plan_funded_retention(event_id,workspace_id,project_id,
+   destination_id,target_id,meter_receipt_id,queue_kind,retention_days,funded_at)
+ SELECT e.id,r.workspace_id,e.project_id,e.destination_id,r.target_id,r.receipt_id,d.transport,
+   hookstride_data.event_plan_effective_retention(r.workspace_id,r.project_id,r.receipt_id,r.target_id),
+   r.accepted_at
+ FROM hookstride_data.event_plan_meter_receipts r JOIN hookstride_data.events e
+   ON e.project_id=r.project_id AND e.source_id=witness.source_id
+   AND e.idempotency_key='inbound:'||r.receipt_id::text
+ JOIN hookstride_data.destinations d ON d.id=e.destination_id AND d.project_id=e.project_id
+ WHERE r.receipt_id=requested_receipt AND r.workspace_id=witness.workspace_id
+   AND r.project_id=witness.project_id AND r.target_id=witness.target_id
+   AND r.kind='inbound' AND r.versioned_acceptance_xid=pg_current_xact_id();
+ GET DIAGNOSTICS recorded=ROW_COUNT;
+ IF recorded<>witness.routed THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound funded retention count differs'; END IF;
+END;
+$retention$;
+REVOKE ALL ON FUNCTION hookstride_data.record_event_plan_inbound_funded_retention(uuid) FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.event_plan_retention_elapsed(
  funded_at timestamptz,last_activity timestamptz,days integer,observed_at timestamptz
@@ -209,6 +254,7 @@ BEGIN
    'hookstride_data.event_plan_effective_retention(uuid,uuid,uuid,uuid)'::regprocedure::oid,
    'hookstride_data.guard_event_plan_retention_snapshot()'::regprocedure::oid,
    'hookstride_data.record_event_plan_funded_retention(uuid)'::regprocedure::oid,
+   'hookstride_data.record_event_plan_inbound_funded_retention(uuid)'::regprocedure::oid,
    'hookstride_data.event_plan_retention_elapsed(timestamptz,timestamptz,integer,timestamptz)'::regprocedure::oid,
    'hookstride_data.guard_event_plan_funded_retention()'::regprocedure::oid
  ] LOOP
