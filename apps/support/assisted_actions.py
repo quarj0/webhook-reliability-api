@@ -39,6 +39,7 @@ from apps.ingress.models import (
     new_source_secret,
 )
 from apps.ingress.verification import valid_match_path
+from apps.security.cli_device_scope import CLI_ACTIONS
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
@@ -621,6 +622,9 @@ class SupportWorkspacesView(ControlPlaneAuthenticatedView):
             user=request.user, is_active=True, account__is_active=True,
             role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
         ).order_by("account__name")
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        if cli_workspace_id is not None:
+            members = members.filter(account_id=cli_workspace_id)
         return Response({"workspaces": [
             {"id": str(m.account_id), "name": m.account.name, "role": m.role}
             for m in members
@@ -675,6 +679,10 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                     ).order_by("-created_at")[:10]
                 ],
             }
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        actions = available_actions(membership)
+        if cli_workspace_id is not None:
+            actions = [action for action in actions if action in CLI_ACTIONS]
         response = Response({
             "project": {
                 "id": str(project.pk),
@@ -688,15 +696,17 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
             "usage": usage_snapshot(project),
             "role": membership.role,
             "workspace": {"id": str(project.account_id), "name": project.account.name},
-            "available_actions": available_actions(membership),
+            "available_actions": actions,
             "team": (
                 user_actions.WorkspaceTeamView().get(request, project.account_id).data
-                if ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
+                if cli_workspace_id is None
+                and ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
                 else None
             ),
             "alerts": (
                 user_actions.ProjectFailureAlertsView().get(request, project.pk).data
-                if membership.role == AccountMembership.Role.OWNER else None
+                if cli_workspace_id is None and membership.role == AccountMembership.Role.OWNER
+                else None
             ),
             "bindings": [
                 {"id": str(item.pk), "source": str(item.source_id),

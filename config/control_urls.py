@@ -13,6 +13,22 @@ def control_urlpatterns():
             "control/v1/",
             include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
         ))
+    from apps.security.cli_device_api import (
+        CLIDeviceDecideView,
+        CLIDeviceInspectView,
+        CLIDevicePollView,
+        CLIDeviceStartView,
+    )
+    routes.extend([
+        path("control/v2/auth/cli/device/start/", CLIDeviceStartView.as_view(),
+             name="control-cli-device-start"),
+        path("control/v2/auth/cli/device/poll/", CLIDevicePollView.as_view(),
+             name="control-cli-device-poll"),
+        path("control/v2/auth/cli/device/inspect/", CLIDeviceInspectView.as_view(),
+             name="control-cli-device-inspect"),
+        path("control/v2/auth/cli/device/decide/", CLIDeviceDecideView.as_view(),
+             name="control-cli-device-decide"),
+    ])
     routes.append(path("control/v2/", include("apps.controlplane.urls")))
     return routes
 

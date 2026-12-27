@@ -6,14 +6,17 @@ from rest_framework.exceptions import AuthenticationFailed
 
 from apps.security.mfa_policy import deferred_enrollment
 
-from .models import AccountMembership, ControlToken, UserMFA
+from .models import CLI_DEVICE_TOKEN_PURPOSE, AccountMembership, ControlToken, UserMFA
 
 
 class ControlPlaneTokenAuthentication(BaseAuthentication):
     keyword = "Bearer"
 
     def authenticate(self, request):
-        header = get_authorization_header(request).decode("utf-8").strip()
+        try:
+            header = get_authorization_header(request).decode("utf-8").strip()
+        except UnicodeDecodeError as exc:
+            raise AuthenticationFailed("Invalid Authorization header.") from exc
         if not header:
             return None
 
@@ -35,9 +38,10 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
         except ControlToken.DoesNotExist as exc:
             raise AuthenticationFailed("Invalid control-plane token.") from exc
 
-        # Dormant SAML schema must not make a SAML-labelled token global.
-        # This runtime still accepts ordinary legacy tokens only; no SAML issuance.
-        if token.login_method == ControlToken.LoginMethod.SAML or token.purpose:
+        # Only explicitly scoped browser-authorized CLI tokens are activated.
+        # Dormant SAML and all unknown credential families remain denied.
+        if (token.login_method == ControlToken.LoginMethod.SAML
+                or token.purpose not in ("", CLI_DEVICE_TOKEN_PURPOSE)):
             raise AuthenticationFailed("Invalid control-plane token.")
         if not token.is_usable() or not token.matches(raw_token):
             raise AuthenticationFailed("Invalid or expired control-plane token.")
@@ -56,6 +60,11 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
             raise AuthenticationFailed(
                 "Privileged API access requires an MFA-verified token."
             )
+
+        if token.purpose == CLI_DEVICE_TOKEN_PURPOSE:
+            from apps.security.cli_device_scope import enforce_cli_device_scope
+
+            enforce_cli_device_scope(request, token)
 
         now = timezone.now()
         if token.last_used_at is None or token.last_used_at < now - timedelta(

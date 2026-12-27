@@ -126,10 +126,13 @@ class MeView(ControlPlaneAuthenticatedView):
             .filter(user=request.user, is_active=True, account__is_active=True)
             .order_by("account__name")
         )
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        if cli_workspace_id is not None:
+            memberships = memberships.filter(account_id=cli_workspace_id)
         return Response(
             {
                 "user": UserSerializer(request.user).data,
-                "support_staff": bool(request.user.is_staff),
+                "support_staff": bool(request.user.is_staff and cli_workspace_id is None),
                 "memberships": AccountMembershipSerializer(memberships, many=True).data,
             }
         )
