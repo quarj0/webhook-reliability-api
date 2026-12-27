@@ -1661,7 +1661,7 @@ function useScopedList(scope, field, seed) {
 
 const deliverySections = new Set([
   'overview', 'logs', 'dlq', 'destinations', 'projects', 'security',
-  'sources', 'test-studio', 'support', 'alerts', 'routing',
+  'sources', 'test-studio', 'support', 'alerts', 'routing', 'portal',
 ]);
 const dashboardSections = new Set([
   ...deliverySections, 'portal', 'billing', 'account', 'workspace',
@@ -2746,7 +2746,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
           id: 'portal',
           label: 'Customer Portal',
           icon: Layers,
-          badge: activeEnvironment === 'Production' ? 'N/A' : null,
+          badge: null,
         },
       ],
     },
@@ -3737,51 +3737,6 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
           {/* 8. INTERACTIVE CUSTOMER-FACING WEBHOOK PORTAL */}
           {!showNoProjectEmptyState && activeNav === 'portal' && (
             <div className="space-y-4">
-              {activeEnvironment === 'Production' ? (
-                <div className="rounded-2xl bg-[#111113] border border-amber-500/35 p-8 sm:p-10 text-center max-w-2xl mx-auto my-6 space-y-4">
-                  <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-300">
-                    <Layers className="w-6 h-6" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/12 border border-amber-500/30 font-mono text-[11px] text-amber-300">
-                      Unavailable in Production
-                    </span>
-                    <h3 className="text-base sm:text-lg font-semibold text-zinc-100">
-                      Customer-Facing Webhook Portal is currently unavailable.
-                    </h3>
-                    <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed max-w-lg mx-auto">
-                      White-label portal session currently unavailable. Switch to the Testing sandbox to preview the merchant portal
-                    </p>
-                  </div>
-                  <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedEventId(null);
-                        setRevealedSecrets({});
-                        setActiveEnvironment('Testing');
-                        triggerToast(
-                          'Switched to Testing',
-                          'Customer Webhook Portal sandbox preview is now unlocked.'
-                        );
-                      }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
-                    >
-                      Switch to Testing Sandbox
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <FeaturePendingNotice
-                    title="Embeddable White-Label Customer Webhook Portal"
-                    description="Preview and test the white-label customer portal experience below. Portal session tokens are unavailable in this local simulation."
-                    onProbeEndpoint={() =>
-                      handleProbeEndpointReadiness('/api/control/projects/{projectId}/portal-sessions')
-                    }
-                    probing={probingRoute}
-                  />
-
                   <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
                       <div>
@@ -3852,8 +3807,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                       </div>
                     </div>
                   </div>
-                </>
-              )}
+
             </div>
           )}
 

@@ -625,6 +625,7 @@ for (const [name, viewport, mobile] of [
       report:{synced_at:new Date().toISOString(),events:1456,destinations:2,sources:1,active_keys:0}};
     const allowance = {effective_plan:'team',event_quota:250000,events_used:0,events_remaining:250000};
     const reads = new Map<string,unknown>([
+      ['/api/control/projects/'+projectId+'/portal-sessions',{plan:'free',brand:{name:'Hookstride',accent:'#6366f1',logo:'',hostname:'',verified:false},destinations:[]}],
       ['/api/support/ai?history=1&project_id='+projectId,{conversations:[]}],
       ['/api/support/announcements',{announcements:[]}],
       ['/api/control/security/management-tokens?page=1',{tokens:[],has_more:false,next_page:null}],

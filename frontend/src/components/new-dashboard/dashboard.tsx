@@ -907,8 +907,7 @@ function EnvironmentDashboard({
   ]);
   const showNoProjectEmptyState =
     !hasProjects &&
-    !workspaceWideNavs.has(activeNav) &&
-    !(activeNav === "portal" && !isSandboxEnv);
+    !workspaceWideNavs.has(activeNav);
 
   return <DashboardView dashboard={{
     testing: managedTesting ? testing : null,

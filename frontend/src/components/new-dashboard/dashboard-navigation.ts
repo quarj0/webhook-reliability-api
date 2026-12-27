@@ -72,7 +72,7 @@ export function buildDashboardNavigation({
           id: "portal",
           label: "Customer Portal",
           icon: Layers,
-          badge: activeEnvironment === "Production" ? "N/A" : null,
+          badge: null,
         },
       ],
     },

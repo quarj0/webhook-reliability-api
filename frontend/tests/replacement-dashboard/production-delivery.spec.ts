@@ -333,3 +333,48 @@ test("Production links connect routing, notifications, support and account token
   await expect(page.getByText("No management tokens.")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("Production portal creates a private scoped link and renders the branded customer page", async({page,context})=>{
+  await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const brand={name:"Demo Store",accent:"#5555cc",hostname:"",logo:"",verified:false};
+  const token="X".repeat(43);
+  const expires=new Date(Date.now()+600000).toISOString();
+  await page.route("**/api/dashboard/live**",route=>route.fulfill({json:{
+    user:{public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"fixture@example.invalid"},
+    memberships:[{account_id:workspaceId,account_name:"Fixture",role:"owner"}],
+    projects:[{id:projectId,account_id:workspaceId,account_name:"Fixture",name:"Store",slug:"store",environment:"production",role:"owner",is_active:true}]
+  }}));
+  await page.route("**/api/control/projects/*/portal-sessions",route=>{
+    if(route.request().method()==="GET")return route.fulfill({json:{plan:"flex",brand,destinations:[
+      {name:"Merchant",id:workspaceId,routes:[{id:projectId,event:"order.paid",source:"Store",enabled:true}]}
+    ]}});
+    if(route.request().method()==="PUT"){
+      brand.name=route.request().postDataJSON().name;
+      return route.fulfill({json:brand});
+    }
+    expect(route.request().postDataJSON()).toEqual({action:"issue",destination:workspaceId,routes:[projectId]});
+    return route.fulfill({json:{token,expires}});
+  });
+  await page.goto("/dashboard?mode=production&section=portal");
+  await page.getByLabel("Portal Brand Name").fill("Merchant One");
+  await page.getByRole("button",{name:"Save branding"}).click();
+  await expect(page.getByText("Workspace branding saved.")).toBeVisible();
+  await page.getByRole("checkbox",{name:/order.paid/}).check();
+  await page.getByText("Create customer link").click();
+  const link=await page.getByLabel("Private portal link").inputValue();
+  await page.route("**/api/customer-portal",route=>{
+    expect(route.request().headers()["x-portal-session"]).toBe(token);
+    expect(route.request().headers().cookie).toBeUndefined();
+    const action=route.request().postDataJSON().action;
+    return route.fulfill({json:{brand,expires,receiver:"example.org",subscriptions:[
+      {id:projectId,event:"order.paid",enabled:action==="read"}
+    ],receipt:action==="test"?projectId:null}});
+  });
+  await page.goto(link);
+  await expect(page.getByRole("heading",{name:"Merchant One"})).toBeVisible();
+  expect(page.url()).not.toContain(token);
+  await page.getByRole("button",{name:/order.paid/}).click();
+  await expect(page.getByText(/Saved. Delivery settings/)).toBeVisible();
+  await page.getByRole("button",{name:"Send test event"}).click();
+  await expect(page.getByText(/Test accepted/)).toBeVisible();
+});
