@@ -1,7 +1,8 @@
 // Synthetic signed browser -> real BFF -> loopback TLS control fixture only.
 // Never invokes a payment service or accepts an actual credential.
 export async function billingFixture(request, response) {
-  if (request.headers.authorization !== "Bearer whrctl_billing_owner_fixture_only") return false;
+  const usdOnly = request.headers.authorization === "Bearer whrctl_billing_usd_owner_fixture_only";
+  if (!usdOnly && request.headers.authorization !== "Bearer whrctl_billing_owner_fixture_only") return false;
   const account = "22222222-2222-2222-2222-222222222222";
   const id = "11111111-1111-1111-1111-111111111111";
   const root = "/control/v2/projects/" + id + "/";
@@ -24,7 +25,11 @@ export async function billingFixture(request, response) {
       is_active:true, environment:"production",
     }]);
     case root + "usage/": return send(200, {allowance:usage});
-    case root + "billing/usd-quote/": return send(404, {});
+    case root + "billing/usd-quote/": return usdOnly ? send(200, {settlement_currency:"GHS",auto_renew:false,
+      rates_attribution_url:"https://www.exchangerate-api.com",offers:[
+        {plan_code:"flex",flex_bundles:1,list_amount_minor:299,list_currency:"USD",credits_per_purchase:25000,monthly_event_quota:null},
+        {plan_code:"team",flex_bundles:1,list_amount_minor:1699,list_currency:"USD",credits_per_purchase:0,monthly_event_quota:250000},
+      ]}) : send(404, {});
     case root + "billing/": return send(200, {
       plan_quote_verification:true, flex_max_bundles_per_checkout:4, free_monthly_event_quota:50000, workspace_allowance:usage,
       subscription:{plan_code:"free", provider:"direct", status:"active", current_period_end:null,
@@ -36,7 +41,7 @@ export async function billingFixture(request, response) {
       records:[],
     });
   }
-  if (request.method === "POST" && request.url === root + "billing/flex-checkout/") {
+  if (!usdOnly && request.method === "POST" && request.url === root + "billing/flex-checkout/") {
     let raw = "";
     for await (const part of request) {
       raw += part;

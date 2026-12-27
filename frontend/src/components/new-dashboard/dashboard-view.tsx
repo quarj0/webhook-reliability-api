@@ -921,14 +921,21 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
 
                 {/* Plans, prepaid credits and payment history */}
                 {activeNav === "billing" && (live ? (
-                  <ProductionBilling
-                    key={billingReturn?.project ?? activeProjectId}
-                    projectId={billingReturn?.project ?? activeProjectId}
-                    project={liveInventory.projects.find(p => p.id === (billingReturn?.project ?? activeProjectId))}
-                    reference={billingReturn?.reference ?? undefined}
-                    returnMode={Boolean(billingReturn)}
-                    onDismissReturn={clearBillingReturn}
-                  />
+                  liveInventory.status === "loading" ? <p role="status">Verifying your workspace and projects…</p>
+                    : liveInventory.status !== "ready" ? <p role="status">Workspace billing is temporarily unavailable. <button type="button" className="text-indigo-300 underline" onClick={liveInventory.refresh}>Retry</button></p>
+                    : <ProductionBilling
+                      key={JSON.stringify([
+                        liveInventory.account.id ?? liveInventory.account.email,
+                        liveInventory.projects.find(p => p.id === (billingReturn?.project ?? activeProjectId))?.accountId,
+                        liveInventory.projects.find(p => p.id === (billingReturn?.project ?? activeProjectId))?.role,
+                        billingReturn?.project ?? activeProjectId,
+                      ])}
+                      projectId={billingReturn?.project ?? activeProjectId}
+                      project={liveInventory.projects.find(p => p.id === (billingReturn?.project ?? activeProjectId))}
+                      reference={billingReturn?.reference ?? undefined}
+                      returnMode={Boolean(billingReturn)}
+                      onDismissReturn={clearBillingReturn}
+                    />
                 ) : (
                   <BillingSection
                     currentPlanId={currentPlanId}

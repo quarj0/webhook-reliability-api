@@ -625,6 +625,9 @@ for (const [name, viewport, mobile] of [
       report:{synced_at:new Date().toISOString(),events:1456,destinations:2,sources:1,active_keys:0}};
     const allowance = {effective_plan:'team',event_quota:250000,events_used:0,events_remaining:250000};
     const reads = new Map<string,unknown>([
+      ['/api/control/projects/'+projectId+'/billing',liveBillingFixture()],
+      ['/api/control/projects/'+projectId+'/billing/usd-quote',liveUsdOffers()],
+      ['/api/display-currency',{rates:{USD:0.1,EUR:0.09,updatedAt:'2026-12-17T12:00:00Z'}}],
       ['/api/control/projects/'+projectId+'/portal-sessions',{plan:'free',brand:{name:'Hookstride',accent:'#6366f1',logo:'',hostname:'',verified:false},destinations:[]}],
       ['/api/support/ai?history=1&project_id='+projectId,{conversations:[]}],
       ['/api/support/announcements',{announcements:[]}],
@@ -763,26 +766,136 @@ test('Production project creation remains disabled without an authorized workspa
   expect(writes).toBe(0);
 });
 
-test('invalid credit quantities do not create billing records and valid local purchases are isolated', async ({page})=>{
+function liveUsdOffers() {
+  return {settlement_currency:'GHS',auto_renew:false,rates_attribution_url:'https://www.exchangerate-api.com',offers:[
+    {plan_code:'flex',flex_bundles:1,list_amount_minor:299,list_currency:'USD',credits_per_purchase:25000,monthly_event_quota:null},
+    {plan_code:'team',flex_bundles:1,list_amount_minor:1699,list_currency:'USD',credits_per_purchase:0,monthly_event_quota:250000},
+  ]};
+}
+function liveBillingFixture() {
+  return {plan_quote_verification:true,free_monthly_event_quota:50000,
+    subscription:{plan_code:'free',provider:'direct',status:'active',current_period_end:null,flex_credits:0,auto_renew:false},
+    workspace_allowance:{allowance_type:'monthly',allowance_window:'calendar_month',effective_plan:'free',event_quota:50000,events_remaining:49990,workspace_monthly_events:10,flex_credits_remaining:null,workspace_events_accepted:10,workspace_go_events_reconciled:0,workspace_go_events_reserved:1000},
+    plans:{flex:{amount_major:29.9,currency:'GHS',description:'Verified Flex fixture',billing_kind:'credits',credits_per_purchase:25000,monthly_event_quota:null},
+      team:{amount_major:169.9,currency:'GHS',description:'Verified Team fixture',billing_kind:'prepaid',credits_per_purchase:0,monthly_event_quota:250000}},records:[]};
+}
+
+test('Production Billing navigates from Overview and reloads the exact verified legacy USD offers through the signed BFF', async ({browser})=>{
+  const site='https://127.0.0.1:3215';
+  const projectId='11111111-1111-1111-1111-111111111111';
+  const context=await browser.newContext({ignoreHTTPSErrors:true});
+  try {
+    await context.addCookies([{name:'hookstride_web_session',value:signedFixtureCookie('whrctl_billing_usd_owner_fixture_only'),url:site,httpOnly:true}]);
+    const page=await context.newPage();
+    const finance:string[]=[];
+    await page.route('**/api/display-currency',route=>route.fulfill({json:{rates:{USD:0.1,EUR:0.09,updatedAt:'2026-12-17T12:00:00Z'}}}));
+    await page.route('**/api/control/projects/**/billing**',route=>{
+      const request=route.request();
+      expect(request.method()).toBe('GET');
+      finance.push(new URL(request.url()).pathname);
+      expect(finance.at(-1)).toMatch(new RegExp('^/api/control/projects/'+projectId+'/billing(?:/usd-quote)?$'));
+      return route.continue();
+    });
+    await page.goto(site+'/dashboard?mode=production&section=overview');
+    await expect(page.locator('aside')).toContainText('Billing BFF fixture');
+    await navigate(page,'Billing & Quota');
+    const plans=page.getByRole('region',{name:'Billing plans'});
+    await expect(plans.getByRole('article').filter({hasText:'Flex'})).toContainText(/USD\s*2\.99/);
+    await expect(plans.getByRole('article').filter({hasText:'Team'})).toContainText(/USD\s*16\.99/);
+    await expect(plans).toContainText('25,000 event credits');
+    await expect(plans).toContainText('250,000 events / period');
+    await expect(page.getByText(/Local dashboard preview|Local billing preview|PREVIEW_FLEX_/)).toHaveCount(0);
+    await expect(page.locator('aside')).toContainText('Billing BFF fixture');
+    await expect(page.getByRole('button',{name:'Get Flex quote'})).toBeVisible();
+    await expect(page.getByRole('button',{name:/confirm.*pay/i})).toHaveCount(0);
+    const before=finance.length;
+    await page.reload();
+    await expect(plans).toBeVisible();
+    await expect(plans.getByRole('article').filter({hasText:'Flex'})).toContainText(/USD\s*2\.99/);
+    await expect.poll(()=>finance.length).toBeGreaterThan(before);
+    // A foreign return cannot select or query any project, even with a valid-shaped receipt.
+    const foreign='44444444-4444-4444-8444-444444444444';
+    await page.goto(site+'/dashboard?mode=production&section=billing&billing_project='+foreign+'&reference=fixture_reference_12345');
+    await expect(page.getByText(/Billing is unavailable for this project/)).toBeVisible();
+    await expect(page.getByTestId('dashboard-billing')).toHaveCount(0);
+    await page.getByRole('button',{name:'Return to selected project'}).click();
+    await expect(plans).toBeVisible();
+    expect(new URL(page.url()).searchParams.has('reference')).toBe(false);
+    expect(new URL(page.url()).searchParams.has('billing_project')).toBe(false);
+    expect(finance.some(path=>path.endsWith('/usd-quote'))).toBe(true);
+  } finally {await context.close();}
+});
+
+for(const status of [401,503])test('Production billing failure '+status+' never displays preview or payment controls',async({page})=>{
+  const projectId='11111111-1111-4111-8111-111111111111';
+  await page.route('**/api/dashboard/live**',route=>{
+    expect(route.request().method()).toBe('GET');
+    const section=new URL(route.request().url()).searchParams.get('section');
+    return route.fulfill({json:section?{allowance:liveBillingFixture().workspace_allowance}:{user:accountFixture().user,
+      memberships:[{account_id:emptyWorkspaceId,account_name:'Fixture Workspace',role:'owner'}],
+      projects:[{id:projectId,account_id:emptyWorkspaceId,name:'Verified Project',slug:'verified',role:'owner',environment:'production',is_active:true}]}});
+  });
+  let reads=0;
+  await page.route('**/api/control/projects/**/billing**',route=>{
+    expect(route.request().method()).toBe('GET');
+    expect(new URL(route.request().url()).pathname).toBe('/api/control/projects/'+projectId+'/billing');
+    reads++;
+    return route.fulfill({status,json:{detail:'Fixture unavailable'}});
+  });
+  await page.goto('/dashboard?mode=production&section=billing');
+  await expect(page.getByText(/Payment history and offers are temporarily unavailable/)).toBeVisible();
+  await expect(page.getByRole('button',{name:/Buy Flex credits|Get Flex quote|Upgrade to Team/})).toHaveCount(0);
+  await expect(page.getByText(/Local dashboard preview|Local billing preview|PREVIEW_FLEX_/)).toHaveCount(0);
+  expect(reads).toBe(1);
+});
+
+test('Production Billing viewer sees only scoped allowance, not payment history or checkout',async({page})=>{
+  const projectId='11111111-1111-4111-8111-111111111111';
+  let scoped=0,finance=0;
+  await page.route('**/api/dashboard/live**',route=>{
+    expect(route.request().method()).toBe('GET');
+    const params=new URL(route.request().url()).searchParams;
+    if(params.has('section')){
+      expect(params.get('project')).toBe(projectId);
+      if(params.get('section')==='billing')scoped++;
+      return route.fulfill({json:{allowance:liveBillingFixture().workspace_allowance}});
+    }
+    return route.fulfill({json:{user:accountFixture().user,
+      memberships:[{account_id:emptyWorkspaceId,account_name:'Viewer Workspace',role:'viewer'}],
+      projects:[{id:projectId,account_id:emptyWorkspaceId,name:'Viewer Project',slug:'viewer',role:'viewer',environment:'production',is_active:true}]}});
+  });
+  await page.route('**/api/control/projects/**/billing**',route=>{finance++;return route.abort();});
+  await page.goto('/dashboard?mode=production&section=billing');
+  await expect(page.getByText(/Only workspace owners can view payment history/)).toBeVisible();
+  await expect(page.getByTestId('dashboard-billing')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:/Buy Flex credits|Get Flex quote|Upgrade to Team/})).toHaveCount(0);
+  await expect.poll(()=>scoped).toBeGreaterThan(0);
+  expect(finance).toBe(0);
+});
+
+test('invalid Testing credit quantities do not create local receipts or reach live billing', async ({page})=>{
   await page.setViewportSize({width:1366,height:768});
   const requests:string[]=[];
   await page.route('**/api/**',route=>{requests.push(route.request().url());return route.abort();});
   await mockEmptyProductionInventory(page);
   await page.goto('/dashboard');
   await navigate(page,'Billing & Quota');
-  await page.getByRole('button',{name:'Production',exact:true}).click();
   const amount=page.getByLabel('Custom Credit Amount',{exact:true});
   await amount.fill('4999');
   await expect(page.getByRole('button',{name:/Buy .* Flex Credits/})).toBeDisabled();
-  await expect(page.getByText('No payment history yet.',{exact:true})).toBeVisible();
+  const receipt=page.getByRole('row').filter({hasText:'PREVIEW_FLEX_'});
+  await expect(receipt).toHaveCount(0);
   await amount.fill('25000');
   await page.getByRole('button',{name:/Buy 25,000 Flex Credits/}).click();
-  await expect(page.getByRole('row').filter({hasText:'Flex Prepaid Credit Pack'})).toBeVisible();
+  await expect(receipt).toHaveCount(1);
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByText(/Billing is unavailable for this project/)).toBeVisible();
+  await expect(receipt).toHaveCount(0);
+  await expect(page.getByLabel('Custom Credit Amount')).toHaveCount(0);
   await page.getByRole('button',{name:'Testing',exact:true}).click();
-  await expect(page.getByRole('row').filter({hasText:'PREVIEW_FLEX_'})).toHaveCount(0);
+  await expect(receipt).toHaveCount(1);
   expect(requests).toEqual([]);
 });
-
 
 // Legacy preview storage is untrusted. Never expose its records, references,
 // or fabricated balances in the guarded disconnected dashboard.
@@ -821,23 +934,19 @@ test('preview billing stays in memory, isolates modes and clears legacy receipts
   )).toBe(false);
   await assertNoReceipts();
 
-  await page.getByRole('button', {name:'Production', exact:true}).click();
-  await expect(page.getByText('No payment history yet.')).toBeVisible();
   await page.getByLabel('Custom Credit Amount',{exact:true}).fill('25000');
   await page.getByRole('button',{name:/Buy 25,000 Flex Credits/}).click();
   const row = page.getByRole('row').filter({hasText: 'PREVIEW_FLEX_'});
   await expect(row).toBeVisible();
   await assertNoReceipts();
-  await page.getByRole('button', {name:'Testing', exact:true}).click();
-  await expect(row).toHaveCount(0);
   await page.getByRole('button', {name:'Production', exact:true}).click();
-  // Switching views is still stateful for this page's isolated simulation.
+  await expect(page.getByText(/Billing is unavailable for this project/)).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', {name:'Testing', exact:true}).click();
   await expect(row).toBeVisible();
 
   await page.reload();
-  await navigate(page, 'Billing & Quota');
-  await page.getByRole('button', {name:'Production', exact:true}).click();
-  await expect(page.getByText('No payment history yet.')).toBeVisible();
+  await expect(page.getByText('PREVIEW_TEAM_90817263')).toBeVisible();
   await expect(row).toHaveCount(0);
   await assertNoReceipts();
 });
