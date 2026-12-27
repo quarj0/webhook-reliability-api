@@ -418,12 +418,12 @@ export function SourcesSection({
               {sourceError&&<p role="alert" className="text-xs text-rose-300">{sourceError}</p>}
               <div className="flex justify-end gap-2"><button type="button" disabled={!!sourceMutation} onClick={()=>setSourceDelete(null)} className="px-3 py-2 rounded border border-zinc-800 text-xs">Cancel</button><button type="button" disabled={!!sourceMutation} onClick={deleteSource} className="px-3 py-2 rounded bg-rose-600 text-xs text-white disabled:opacity-40">Confirm Deletion</button></div>
             </div></div>}
+            {live ? <LiveRoutingPanel key={"routing-"+scope} projectId={activeProjectId} onChanged={liveResources.refresh} resourceRevision={String(liveResources.revision)} /> : <ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />}
             {live && activeProjectId && <LocalPreviewGuide key={"preview-"+scope} projectId={activeProjectId}
               status={loadingSources ? "checking" : awaitingSources ? "unavailable" : !previewEnabled ? "restricted" :
                 previewCheck?.project!==activeProjectId ? "checking" : previewCheck.available ? "ready" : "unavailable"}
               retry={()=>awaitingSources ? liveResources.refresh() : retryPreview(n=>n+1)}
               sources={sources.map(src=>({...src,provider:src.providerId}))}/>}
-            {live ? <LiveRoutingPanel key={"routing-"+scope} projectId={activeProjectId} onChanged={liveResources.refresh} resourceRevision={String(liveResources.revision)} /> : <ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />}
           </div>
   );
 }

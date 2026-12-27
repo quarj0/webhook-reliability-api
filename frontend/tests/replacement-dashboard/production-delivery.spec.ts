@@ -284,6 +284,9 @@ test("Production links connect routing, notifications, support and account token
   await expect(page.locator("tr").getByText("-volume-",{exact:true})).toBeVisible();
   const guide=page.getByRole("region",{name:"Local Development"});
   await expect(guide).toHaveCount(1);
+  const connections=page.getByRole("heading",{name:"Active Source-to-Destination Connections"});
+  await expect(connections).toBeVisible();
+  expect((await guide.boundingBox())!.y).toBeGreaterThan((await connections.boundingBox())!.y);
   await expect(guide.locator("summary")).toHaveCount(0);
   await guide.locator("select").selectOption(projectId);
   await expect(guide.getByText(/listen 8000/)).toBeVisible();
