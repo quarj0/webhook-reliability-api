@@ -88,6 +88,8 @@ BEGIN
      OR EXISTS(SELECT FROM pg_roles role_row WHERE role_row.oid<>owner_oid AND NOT role_row.rolsuper
        AND role_row.rolname NOT IN('pg_read_all_data','pg_write_all_data')
        AND (pg_has_role(role_row.oid,owner_oid,'MEMBER')
+         OR pg_has_role(role_row.oid,'pg_read_all_data'::regrole::oid,'MEMBER')
+         OR pg_has_role(role_row.oid,'pg_write_all_data'::regrole::oid,'MEMBER')
          OR has_table_privilege(role_row.oid,candidate,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
          OR has_any_column_privilege(role_row.oid,candidate,'SELECT,INSERT,UPDATE,REFERENCES')))
    THEN RETURN false; END IF;
@@ -361,17 +363,21 @@ BEGIN
    polling_lease_epoch=next_epoch WHERE id=tenant;
  deadline:=least(deadline,worker_expiry,p.config_expires_at,clock_timestamp()+interval '90 seconds');
  IF deadline<=clock_timestamp() THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='polling authority expired'; END IF;
- INSERT INTO hookstride_data.event_plan_polling_projection(project_id,workspace_id,target_id,lot_id,custom_period_id,
-   runtime_manifest_digest,config_generation,source_fence_epoch,admission_epoch,lease_epoch,runtime_login_oid,group_limit,expires_at)
- VALUES(tenant,owner_id,expected_target,selected_lot,selected_custom,manifest,expected_generation,
-   p.delivery_authority_handoff_epoch,p.delivery_authority_handoff_epoch,next_epoch,runtime_oid,capacity,deadline)
- ON CONFLICT(project_id) DO UPDATE SET lot_id=EXCLUDED.lot_id,custom_period_id=EXCLUDED.custom_period_id,
-   config_generation=EXCLUDED.config_generation,admission_epoch=EXCLUDED.admission_epoch,lease_epoch=EXCLUDED.lease_epoch,
-   runtime_login_oid=EXCLUDED.runtime_login_oid,group_limit=EXCLUDED.group_limit,expires_at=EXCLUDED.expires_at
- WHERE event_plan_polling_projection.workspace_id=EXCLUDED.workspace_id
-   AND event_plan_polling_projection.target_id=EXCLUDED.target_id
-   AND event_plan_polling_projection.runtime_manifest_digest=EXCLUDED.runtime_manifest_digest
-   AND event_plan_polling_projection.source_fence_epoch=EXCLUDED.source_fence_epoch;
+ IF prior.project_id IS NULL THEN
+   INSERT INTO hookstride_data.event_plan_polling_projection(project_id,workspace_id,target_id,lot_id,custom_period_id,
+     runtime_manifest_digest,config_generation,source_fence_epoch,admission_epoch,lease_epoch,runtime_login_oid,group_limit,expires_at)
+   VALUES(tenant,owner_id,expected_target,selected_lot,selected_custom,manifest,expected_generation,
+     p.delivery_authority_handoff_epoch,p.delivery_authority_handoff_epoch,next_epoch,runtime_oid,capacity,deadline);
+ ELSE
+   -- The existing exact row was locked above. Explicit UPDATE avoids the
+   -- BEFORE INSERT trigger on an UPSERT misclassifying a historical refresh
+   -- as initial admission while current paid funding has stopped.
+   UPDATE hookstride_data.event_plan_polling_projection q SET lot_id=selected_lot,custom_period_id=selected_custom,
+     config_generation=expected_generation,admission_epoch=p.delivery_authority_handoff_epoch,lease_epoch=next_epoch,
+     runtime_login_oid=runtime_oid,group_limit=capacity,expires_at=deadline
+   WHERE q.project_id=tenant AND q.workspace_id=owner_id AND q.target_id=expected_target
+     AND q.runtime_manifest_digest=manifest AND q.source_fence_epoch=p.delivery_authority_handoff_epoch;
+ END IF;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='polling projection lineage differs'; END IF;
  RETURN true;
 EXCEPTION WHEN lock_not_available THEN
@@ -718,3 +724,32 @@ CREATE TRIGGER versioned_polling_group_control_guard AFTER INSERT
 CREATE TRIGGER versioned_polling_credential_control_guard AFTER INSERT
  ON hookstride_data.polling_credentials FOR EACH ROW
  EXECUTE FUNCTION hookstride_data.guard_versioned_polling_control_insert();
+
+-- A permanent billing lineage must never fall back to the legacy polling reader
+-- while the separately verified versioned projection is absent.
+CREATE OR REPLACE FUNCTION hookstride_data.assert_commissioned_polling_runtime(
+ key_digest bytea,target_project uuid,target_destination uuid,target_consumer uuid,operation text
+) RETURNS void LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE q hookstride_data.event_plan_polling_projection%ROWTYPE;
+BEGIN
+ PERFORM hookstride_data.assert_polling_runtime_login();
+ PERFORM hookstride_data.authorize_polling_consumer(
+   key_digest,target_project,target_destination,target_consumer,operation);
+ SELECT * INTO q FROM hookstride_data.event_plan_polling_projection WHERE project_id=target_project;
+ IF FOUND THEN
+   PERFORM hookstride_data.assert_event_plan_polling(
+       target_project,target_destination,q.target_id,q.runtime_manifest_digest,false);
+   RETURN;
+ END IF;
+ IF EXISTS(SELECT FROM hookstride_data.projects WHERE id=target_project AND (polling_versioned_target_id IS NOT NULL OR versioned_billing_target_id IS NOT NULL))
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned polling projection unavailable'; END IF;
+ PERFORM 1 FROM hookstride_data.projects p JOIN hookstride_data.destinations d ON d.project_id=p.id
+ WHERE p.id=target_project AND p.active AND p.environment='production'
+   AND p.polling_admission_epoch IS NOT NULL AND p.config_expires_at>clock_timestamp()
+   AND d.id=target_destination AND d.active AND d.transport='polling'
+ FOR SHARE OF p,d;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSP03',MESSAGE='invalid polling credential'; END IF;
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.assert_commissioned_polling_runtime(bytea,uuid,uuid,uuid,text) FROM PUBLIC;
+
