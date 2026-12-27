@@ -221,6 +221,7 @@ def run():
     if protocol_proof:
         sys.path.insert(0, str(Path.cwd() / "scripts/ops"))
         from production_deploy_private import _expansion_report
+
         from scripts.ops.production_forward_manifest import manifest_digest
         require(manifest_digest(manifest)==
                 "a531dfd013d98058478441ecbc81dc2e86230dd9db128fc45b49a52cab5e63eb",

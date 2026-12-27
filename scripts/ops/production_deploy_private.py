@@ -322,7 +322,9 @@ def compatible(active, candidate, slot, *, private_network=None):
 # release whose candidate binds the existing read-only backup default in the
 # plan fingerprint. The protected manifest digest covers revisions, scope,
 # proof, and all ordered source entries. No other report gets this extension.
-REVIEWED_TESTING_BACKUP_MANIFEST = "a531dfd013d98058478441ecbc81dc2e86230dd9db128fc45b49a52cab5e63eb"
+REVIEWED_TESTING_BACKUP_MANIFEST = (
+    "a531dfd013d98058478441ecbc81dc2e86230dd9db128fc45b49a52cab5e63eb"
+)
 
 
 def _expansion_report(data, database, *, applied, reviewed_manifest=None):
