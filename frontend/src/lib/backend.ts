@@ -15,7 +15,9 @@ export async function djangoFetch(
   options: RequestInit = {},
   token?: string,
 ): Promise<Response> {
-  if ((!endpoint.startsWith("/control/v1/") && endpoint !== "/control/v2/security/sessions/metadata/") || endpoint.includes("..")) {
+  const metadataPost =
+    endpoint === "/control/v2/security/sessions/metadata/" && options.method === "POST";
+  if ((!endpoint.startsWith("/control/v1/") && !metadataPost) || endpoint.includes("..")) {
     throw new Error("Unsupported backend endpoint");
   }
   const headers = new Headers(options.headers);

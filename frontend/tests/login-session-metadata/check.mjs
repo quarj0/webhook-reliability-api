@@ -6,7 +6,18 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
 import { browserLoginHeaders, cloudflareVisitorIp, observedUserAgent, publicSessionIp } from '../../src/lib/login-metadata-values.ts';
+
+// Exercise the actual relay allowlist, with only the framework server-only
+// marker removed for this standalone test. No valid relay call is made here.
+const relaySource=stripTypeScriptTypes((await readFile(new URL('../../src/lib/backend.ts',import.meta.url),'utf8')).replace('import "server-only";',''));
+const {djangoFetch}=await import('data:text/javascript;base64,'+Buffer.from(relaySource).toString('base64'));
+for(const options of [{}, {method:'GET'}, {method:'PUT'}, {method:'DELETE'}, {method:'post'}])
+  await assert.rejects(djangoFetch('/control/v2/security/sessions/metadata/',options),/Unsupported backend endpoint/);
+for(const endpoint of ['/control/v2/security/sessions/metadata/?extra=1','/control/v2/security/sessions/','/control/v2/auth/email/verify/'])
+  await assert.rejects(djangoFetch(endpoint,{method:'POST'}),/Unsupported backend endpoint/);
 
 const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/537.36 Version/17.0 Mobile Safari/537.36';
 const edge = 'https://hookstride-dev.quarjoba.workers.dev';
