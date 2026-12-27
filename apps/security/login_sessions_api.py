@@ -52,7 +52,8 @@ class LoginSessionListView(ControlPlaneAuthenticatedView):
                 {
                     "id": str(token.pk),
                     "device": token.login_device,
-                    "ip": public_visitor_ip(token.login_ip) if token.login_metadata_source == "frontend_edge" else None,
+                    "ip": public_visitor_ip(token.login_ip)
+                    if token.login_metadata_source == "frontend_edge" else None,
                     "metadata_source": token.login_metadata_source,
                     "created_at": token.created_at,
                     "last_active": token.last_used_at,
