@@ -14,11 +14,14 @@ from psycopg import Error, connect
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.event_plan_runtime import activate_paid_event_plan
-from apps.billing.models import WorkspaceGoAllocation
+from apps.billing.go_escrow import GoEscrowConflict
+from apps.billing.models import EventPlanFreePeriod, WorkspaceGoAllocation
 from apps.controlplane.go_fleet_commission import commission_workspace
 from apps.controlplane.go_versioned_inbound_refresh import publish_versioned_workspace_inbound
+from apps.controlplane.passwordless import verified_user
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.webhooks.models import APIKey, Endpoint, Project
+from tests.project_fixtures import create_test_project
 from tests.test_event_plan_meter_foundation import ROOT, EventPlanMeterFoundationTests
 
 
@@ -340,6 +343,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         )
         self.assertEqual(WorkspaceGoAllocation.objects.count(), before)
         self._exercise_inbound_source_publication(new,endpoint,args,dsn,binary)
+        self._exercise_pristine_free_bootstrap(args,dsn,binary)
 
 
     def _exercise_inbound_source_publication(self, project, endpoint, args, dsn, binary):
@@ -471,3 +475,98 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 self.assertFalse(publish_versioned_workspace_inbound(
                     publisher,project.account_id,self.target,"b"*64,
                 ))
+
+
+    def _exercise_pristine_free_bootstrap(self, args, dsn, binary):
+        cfg=connection.settings_dict
+        owner=verified_user(
+            email=f"pristine-free-{uuid4()}@example.invalid",
+            workspace_name="Pristine versioned Free",
+        )
+        project=create_test_project(owner)
+        workspace=project.account_id
+        endpoint=Endpoint.objects.create(
+            project=project,name="Pristine receiver",url="https://example.com/new-free",
+        )
+        _,raw=APIKey.issue(project=project,name="Pristine versioned key")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hookstride_data.projects(id,active,monthly_limit,config_expires_at) "
+                "VALUES(%s,false,0,TIMESTAMPTZ '1970-01-01 00:00:00+00')",(project.pk,),
+            )
+        bootstrap={**args,"workspace_id":workspace}
+        gate="apps.billing.event_plan_free.free_period_runtime_ready"
+        with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
+            self.assertEqual(commission_workspace(target,**bootstrap),"draining")
+            with (
+                patch(gate,return_value=True),
+                patch("apps.billing.event_plan_free._activate_free_period_locked",
+                      side_effect=GoEscrowConflict("synthetic activation failure")),
+                self.assertRaises(GoEscrowConflict),
+            ):
+                commission_workspace(target,**bootstrap)
+            project.refresh_from_db()
+            self.assertIsNone(project.django_admission_epoch)
+            self.assertFalse(EventPlanFreePeriod.objects.filter(workspace_id=workspace).exists())
+            self.assertFalse(WorkspaceGoAllocation.objects.filter(workspace_id=workspace).exists())
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT active,versioned_delivery_target_id,versioned_billing_target_id
+                       FROM hookstride_data.projects WHERE id=%s""",(project.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(False,None,None))
+            with patch(gate,return_value=True):
+                self.assertEqual(commission_workspace(target,**bootstrap),"activated")
+        project.refresh_from_db()
+        self.assertIsNotNone(project.django_admission_epoch)
+        self.assertFalse(WorkspaceGoAllocation.objects.filter(workspace_id=workspace).exists())
+        period=EventPlanFreePeriod.objects.get(workspace_id=workspace)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT p.versioned_delivery_target_id,p.versioned_billing_target_id,
+                          l.allocated,l.consumed,l.policy
+                   FROM hookstride_data.projects p
+                   JOIN hookstride_data.event_plan_meter_current_projects roster
+                     ON roster.project_id=p.id
+                   JOIN hookstride_data.event_plan_meter_lots l ON l.lot_id=roster.lot_id
+                   WHERE p.id=%s AND l.free_period_id=%s""",(project.pk,period.pk),
+            )
+            self.assertEqual(cursor.fetchone(),(self.target,self.target,50000,0,"payload-64kib-v1"))
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION hookstride_data.versioned_billing_connection_identity() "
+                "TO event_plan_router_fixture,event_plan_outbound_fixture",
+            )
+        ca=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
+        def tls(login):
+            query=urlencode({"sslmode":"verify-full","sslrootcert":ca})
+            return (f"postgresql://{login}:synthetic-new-project@{cfg['HOST']}:{cfg['PORT']}/"
+                    f"{quote(cfg['NAME'],safe='')}?{query}")
+        with (
+            connect(tls("event_plan_router_fixture"),autocommit=True) as router,
+            connect(tls("event_plan_outbound_fixture"),autocommit=True) as outbound,
+        ):
+            router.execute("SELECT hookstride_data.versioned_billing_router_heartbeat(%s,%s)",
+                           (self.target,"b"*64))
+            outbound.execute(
+                "SELECT hookstride_data.versioned_billing_role_heartbeat('outbound',%s,%s)",
+                (self.target,"b"*64),
+            )
+        result=subprocess.run(
+            [binary,"-test.run","^TestVersionedNewProjectCommissionHTTPS$","-test.v"],
+            timeout=30,check=False,capture_output=True,text=True,
+            env={
+                "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                "HOOKSTRIDE_NEW_PROJECT_ROUTER_DSN":tls("event_plan_router_fixture"),
+                "HOOKSTRIDE_NEW_PROJECT_OUTBOUND_DSN":tls("event_plan_outbound_fixture"),
+                "HOOKSTRIDE_NEW_PROJECT_TOKEN":raw,
+                "HOOKSTRIDE_NEW_PROJECT_DESTINATION":str(endpoint.pk),
+                "HOOKSTRIDE_NEW_PROJECT_MODE":"funded",
+            },
+        )
+        self.assertEqual(result.returncode,0,result.stdout[-3000:])
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT allocated,consumed FROM hookstride_data.event_plan_meter_lots
+                   WHERE free_period_id=%s""",(period.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(50000,1))

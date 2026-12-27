@@ -92,6 +92,15 @@ def seal_free_for_custom(cursor, workspace_id, target_id, custom_period_id):
 @transaction.atomic(durable=True)
 def activate_free_period(*, workspace_id,target_id,runtime_manifest_digest):
     """Actual isolated same-database grant, preserving old month/source evidence."""
+    return _activate_free_period_locked(
+        workspace_id=workspace_id,target_id=target_id,
+        runtime_manifest_digest=runtime_manifest_digest,
+    )
+
+
+def _activate_free_period_locked(*, workspace_id,target_id,runtime_manifest_digest):
+    if not connection.in_atomic_block:
+        raise GoEscrowConflict("Free activation requires an exact source transaction.")
     workspace_id,target_id=map(UUID,map(str,(workspace_id,target_id)))
     if connection.vendor!="postgresql":
         raise GoEscrowConflict("Exact Free same-database runtime unavailable.")
