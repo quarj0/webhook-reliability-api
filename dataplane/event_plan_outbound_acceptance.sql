@@ -244,7 +244,7 @@ BEGIN
         EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
                      WHERE g.workspace_id=$1 AND g.sealed_at IS NULL),
                  EXISTS(SELECT FROM hookstride_data.custom_period_grants g
-                     JOIN hookstride_data.custom_period_projects gp ON gp.period_id=g.period_id
+                     JOIN hookstride_data.custom_period_current_projects gp ON gp.period_id=g.period_id
                        AND gp.workspace_id=g.workspace_id
                      WHERE g.workspace_id=$1 AND g.target_id=$2 AND gp.project_id=$3
                        AND g.runtime_manifest_digest=$4 AND g.sealed_at IS NULL

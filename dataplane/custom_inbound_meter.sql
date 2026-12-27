@@ -25,7 +25,7 @@ CREATE TABLE hookstride_data.custom_funded_inbound_receipts (
     FOREIGN KEY(period_id,workspace_id) REFERENCES
         hookstride_data.custom_period_grants(period_id,workspace_id),
     FOREIGN KEY(period_id,project_id) REFERENCES
-        hookstride_data.custom_period_projects(period_id,project_id)
+        hookstride_data.custom_period_project_history(period_id,project_id)
 );
 CREATE INDEX custom_funded_inbound_period ON hookstride_data.custom_funded_inbound_receipts(period_id,receipt_id);
 
@@ -196,7 +196,7 @@ BEGIN
         RETURN existing.charged_units;
     END IF;
     SELECT g.* INTO grant_row FROM hookstride_data.custom_period_grants g
-      JOIN hookstride_data.custom_period_projects gp ON gp.period_id=g.period_id
+      JOIN hookstride_data.custom_period_current_projects gp ON gp.period_id=g.period_id
         AND gp.workspace_id=g.workspace_id
       WHERE g.workspace_id=workspace AND gp.project_id=requested_project
         AND g.published_at=g.starts_at AND g.sealed_at IS NULL;

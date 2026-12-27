@@ -77,6 +77,93 @@ def paid_period_activation_confirmed(period):
         return False
 
 
+
+def custom_workspace_active_terms(workspace_id):
+    """Exact paid commercial terms; never infer them from a legacy subscription.
+
+    Missing target proof remains unavailable. A short publisher lease outage
+    does not change the purchased plan. Runtime availability remains false
+    until the complete role/route/hold/replay/poll contract is commissioned.
+    """
+    period = active_custom_period(workspace_id)
+    if period is None:
+        return None
+    allocation = CustomGoPeriodAllocation.objects.filter(
+        period_id=period.pk, workspace_id=workspace_id, reconciled_at__isnull=True,
+        activation_confirmed_at=period.starts_at, activation_digest=period.activation_digest,
+    ).first()
+    if allocation is None or not paid_period_activation_confirmed(period):
+        return None
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+                    WHERE g.period_id=%s AND g.workspace_id=%s AND g.target_id=%s
+                    AND g.sealed_at IS NULL AND g.published_at=g.starts_at
+                    AND g.starts_at<=clock_timestamp() AND g.ends_at>clock_timestamp()
+                    AND NOT hookstride_data.custom_conflicting_event_plan_lot(g.workspace_id)
+                    AND NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_grants old
+                        WHERE old.workspace_id=g.workspace_id AND old.sealed_at IS NULL))""",
+                (period.pk, workspace_id, allocation.target_id),
+            )
+            if cursor.fetchone()[0] is not True:
+                return None
+    except DatabaseError:
+        return None
+    return {
+        "period_id": period.pk,
+        "project_limit": period.project_limit,
+        "credit_units": period.credit_units,
+        "retention_days": period.retention_days,
+        "delivery_capacity_per_second": period.delivery_capacity_per_second,
+        "starts_at": period.starts_at,
+        "ends_at": period.ends_at,
+        "payload_policy": period.payload_policy,
+        "runtime_available": paid_period_runtime_ready(period),
+    }
+
+
+def custom_workspace_resource_plan(workspace_id):
+    """Commercial scope only; pending checkout cannot interrupt existing Free."""
+    terms = custom_workspace_active_terms(workspace_id)
+    if terms is not None:
+        return "custom", terms["project_limit"]
+    history = CustomWorkspacePeriod.objects.filter(
+        workspace_id=workspace_id, starts_at__isnull=False,
+    )
+    if not history.exists():
+        return None
+    if history.filter(revoked_at__isnull=True, ends_at__gt=timezone.now()).exists():
+        return "unavailable", None
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT NOT EXISTS(
+                    SELECT FROM public.billing_customworkspaceperiod p
+                    LEFT JOIN public.billing_customgoperiodallocation a
+                        ON a.period_id=p.id AND a.workspace_id=p.workspace_id
+                    LEFT JOIN hookstride_data.custom_period_grants g
+                        ON g.period_id=p.id AND g.workspace_id=p.workspace_id
+                    LEFT JOIN hookstride_data.workspace_escrow_authority target
+                        ON target.singleton AND target.id=g.target_id
+                    WHERE p.workspace_id=%s AND p.starts_at IS NOT NULL
+                      AND (a.reconciled_at IS NULL OR a.sealed_at IS NULL OR g.sealed_at IS NULL
+                        OR target.id IS NULL OR a.target_id IS DISTINCT FROM g.target_id
+                        OR a.terms_digest IS DISTINCT FROM g.terms_sha256
+                        OR a.activation_digest IS DISTINCT FROM g.activation_digest
+                        OR a.runtime_manifest_digest IS DISTINCT FROM g.runtime_manifest_digest
+                        OR a.sealed_at IS DISTINCT FROM g.sealed_at
+                        OR a.consumed IS DISTINCT FROM g.consumed
+                        OR g.authority_until IS NOT NULL))""",
+                (workspace_id,),
+            )
+            if cursor.fetchone()[0] is True:
+                return None
+    except DatabaseError:
+        pass
+    return "unavailable", None
+
+
 def legacy_purchase_allowed(workspace_id):
     # This dormant foundation has no exact financial settlement/erasure
     # witness. No source timestamp alone can reopen legacy purchase paths.
@@ -365,3 +452,4 @@ def activate_paid_custom_period(*, workspace_id, period_id):
             "activation_confirmed_at", "activation_digest",
         ])
         return row
+
