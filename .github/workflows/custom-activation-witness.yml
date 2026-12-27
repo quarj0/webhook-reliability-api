@@ -83,7 +83,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_CUSTOM_TEST_GO_BINARY="$RUNNER_TEMP/custom-go-fixture"
-          uv run pytest -q -rs tests/test_custom_checkout_authority.py tests/test_custom_runtime_pending.py::CustomPendingRuntimeTests::test_automatic_custom_preparation_and_activation_one_transaction tests/test_custom_runtime_pending.py::CustomPendingRuntimeTests::test_pending_preparation_and_atomic_source_target_activation --junitxml="$RUNNER_TEMP/custom-source.xml"
+          uv run pytest -q -rs tests/test_custom_checkout_authority.py tests/test_custom_runtime_pending.py::CustomAutomaticActivationTests::test_automatic_custom_preparation_and_activation_one_transaction tests/test_custom_runtime_pending.py::CustomPendingRuntimeTests::test_pending_preparation_and_atomic_source_target_activation --junitxml="$RUNNER_TEMP/custom-source.xml"
           python3 - "$RUNNER_TEMP/custom-source.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
