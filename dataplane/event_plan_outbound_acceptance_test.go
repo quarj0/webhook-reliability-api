@@ -92,7 +92,7 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		if idem != "" {
 			req.Header.Set("Idempotency-Key", idem)
 		}
-		if mode == "hold" && idem != "no-hold-opt-in" {
+		if mode == "hold" && !strings.HasPrefix(idem, "no-hold-") {
 			req.Header.Set("X-Hookstride-Accept-Held-Events", "1")
 		}
 		response, err := client.Do(req)
@@ -149,11 +149,13 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 			t.Fatal("held duplicate changed acceptance")
 		}
 		assertStatus(single, token, "held-stable", item(first, `{"n":2}`), 409)
+		assertStatus(single, token, "no-hold-priority", item(second, `null`), 429)
 		assertStatus(single, token, "held-buffer-full", item(second, payload(65537)), 429)
 		return
 	}
 	if mode == "hold-released" {
 		receiptID(assertStatus(single, token, "held-stable", item(first, payload(65537)), 200))
+		receiptID(assertStatus(single, token, "post-priority-funded", item(second, `null`), 201))
 		return
 	}
 	if mode == "replay-seed" {

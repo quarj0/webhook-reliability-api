@@ -5,7 +5,9 @@ CREATE TABLE hookstride_data.event_plan_hold_runtime(
  target_id uuid NOT NULL,
  worker_login_oid oid NOT NULL,
  runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[a-f0-9]{64}$'),
- worker_until timestamptz NOT NULL CHECK(isfinite(worker_until))
+ worker_until timestamptz NOT NULL CHECK(isfinite(worker_until)),
+ commissioning_until timestamptz NOT NULL CHECK(isfinite(commissioning_until)),
+ CHECK(worker_until<=commissioning_until)
 );
 CREATE TABLE hookstride_data.event_plan_holds(
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -32,6 +34,11 @@ CREATE INDEX event_plan_holds_active_workspace ON hookstride_data.event_plan_hol
  WHERE state='held';
 CREATE INDEX event_plan_holds_active_expiry ON hookstride_data.event_plan_holds(expires_at,id)
  WHERE state='held';
+CREATE TABLE hookstride_data.event_plan_hold_schedule(
+ hold_id uuid PRIMARY KEY REFERENCES hookstride_data.event_plan_holds(id),
+ next_check_at timestamptz NOT NULL CHECK(isfinite(next_check_at))
+);
+CREATE INDEX event_plan_hold_schedule_due ON hookstride_data.event_plan_hold_schedule(next_check_at,hold_id);
 CREATE TABLE hookstride_data.event_plan_hold_items(
  hold_id uuid NOT NULL REFERENCES hookstride_data.event_plan_holds(id) ON DELETE RESTRICT,
  event_id uuid PRIMARY KEY,
@@ -42,7 +49,7 @@ CREATE TABLE hookstride_data.event_plan_hold_items(
 );
 ALTER TABLE hookstride_data.events ADD COLUMN versioned_hold_id uuid;
 REVOKE ALL ON TABLE hookstride_data.event_plan_hold_runtime,hookstride_data.event_plan_holds,
- hookstride_data.event_plan_hold_items FROM PUBLIC;
+ hookstride_data.event_plan_hold_items,hookstride_data.event_plan_hold_schedule FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.event_plan_hold_authority(owner_id uuid,tenant uuid,target uuid,manifest text)
 RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
@@ -204,6 +211,12 @@ CREATE TRIGGER guard_event_plan_held_event BEFORE INSERT OR UPDATE OR DELETE
 
 CREATE FUNCTION hookstride_data.event_plan_hold_worker_role(caller oid)
 RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+DECLARE allowed oid[]:=ARRAY[
+ 'hookstride_data.process_event_plan_hold(uuid,uuid,boolean)'::regprocedure::oid,
+ 'hookstride_data.event_plan_hold_heartbeat(uuid,text)'::regprocedure::oid,
+ 'hookstride_data.event_plan_due_holds(uuid,text,integer,boolean)'::regprocedure::oid,
+ 'hookstride_data.event_plan_defer_hold(uuid,uuid)'::regprocedure::oid
+];
 BEGIN
  RETURN EXISTS(SELECT FROM pg_roles r WHERE r.oid=caller AND rolcanlogin AND NOT rolsuper
    AND NOT rolbypassrls AND NOT rolinherit AND NOT rolcreaterole AND NOT rolcreatedb
@@ -213,20 +226,24 @@ BEGIN
  AND NOT pg_has_role(caller,'pg_write_all_data'::regrole::oid,'MEMBER')
  AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member=caller OR roleid=caller)
  AND NOT has_database_privilege(caller,current_database(),'CREATE,CONNECT WITH GRANT OPTION,TEMP WITH GRANT OPTION')
- AND NOT has_schema_privilege(caller,'hookstride_data','CREATE,USAGE WITH GRANT OPTION')
- AND NOT has_schema_privilege(caller,'public','CREATE,USAGE WITH GRANT OPTION')
- AND has_function_privilege(caller,'hookstride_data.process_event_plan_hold(uuid,uuid,boolean)'::regprocedure::oid,'EXECUTE')
- AND NOT has_function_privilege(caller,'hookstride_data.process_event_plan_hold(uuid,uuid,boolean)'::regprocedure::oid,'EXECUTE WITH GRANT OPTION')
+ AND NOT EXISTS(SELECT FROM pg_namespace n WHERE n.nspname NOT IN('pg_catalog','information_schema')
+   AND n.nspname !~ '^pg_(toast|temp)(_|$)'
+   AND has_schema_privilege(caller,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
+ AND NOT EXISTS(SELECT FROM unnest(allowed) a(id) JOIN pg_proc p ON p.oid=a.id
+   WHERE NOT p.prosecdef OR p.proowner<>(SELECT nspowner FROM pg_namespace WHERE nspname='hookstride_data')
+      OR NOT coalesce(p.proconfig @> ARRAY['search_path=pg_catalog'],false)
+      OR NOT has_function_privilege(caller,a.id,'EXECUTE')
+      OR has_function_privilege(caller,a.id,'EXECUTE WITH GRANT OPTION'))
  AND NOT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-   WHERE CASE WHEN n.nspname IN('hookstride_data','public') AND c.relkind IN('r','p','v','m','f')
+   WHERE CASE WHEN n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp)(_|$)' AND c.relkind IN('r','p','v','m','f')
        THEN has_table_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
          OR has_any_column_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') ELSE false END)
  AND NOT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-   WHERE CASE WHEN n.nspname IN('hookstride_data','public') AND c.relkind='S'
+   WHERE CASE WHEN n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp)(_|$)' AND c.relkind='S'
        THEN has_sequence_privilege(caller,c.oid,'SELECT,USAGE,UPDATE') ELSE false END)
  AND NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-   WHERE n.nspname IN('hookstride_data','public')
-     AND p.oid<>'hookstride_data.process_event_plan_hold(uuid,uuid,boolean)'::regprocedure::oid
+   WHERE n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp)(_|$)'
+     AND NOT p.oid=ANY(allowed)
      AND ((p.prosecdef AND has_function_privilege(caller,p.oid,'EXECUTE'))
        OR EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=caller)));
 END;
@@ -239,6 +256,7 @@ BEGIN
  PERFORM 1 FROM hookstride_data.event_plan_hold_runtime r
  WHERE r.singleton AND r.target_id=target AND r.runtime_manifest_digest=manifest
    AND hookstride_data.event_plan_hold_worker_role(r.worker_login_oid)
+   AND r.commissioning_until>clock_timestamp()
    AND r.worker_until>clock_timestamp() AND r.worker_until<=clock_timestamp()+interval '120 seconds'
  FOR SHARE NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='versioned hold worker unavailable'; END IF;
@@ -246,12 +264,36 @@ END;
 $hold$;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_worker_pin(uuid,text) FROM PUBLIC;
 
+-- Earlier accepted, still-deliverable work reserves priority. Never block
+-- already-funded delivery; stale/paused/deactivated holds cannot take priority.
+-- Per-workspace physical bound is at most 1000 held destinations.
+CREATE FUNCTION hookstride_data.event_plan_older_hold_waiting(owner_id uuid,target uuid,manifest text)
+RETURNS boolean LANGUAGE sql VOLATILE SET search_path=pg_catalog AS $hold$
+ SELECT EXISTS(
+   SELECT FROM hookstride_data.event_plan_holds h
+   JOIN public.webhooks_project s ON s.id=h.project_id AND s.account_id=h.workspace_id
+   JOIN public.webhooks_account a ON a.id=s.account_id
+   JOIN hookstride_data.projects p ON p.id=s.id
+   JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id AND b.workspace_id=h.workspace_id
+   WHERE h.workspace_id=owner_id AND h.target_id=target AND h.runtime_manifest_digest=manifest
+     AND h.state='held' AND h.expires_at>clock_timestamp()
+     AND a.is_active AND s.is_active AND p.active
+     AND s.environment='production' AND p.environment='production' AND p.config_expires_at>clock_timestamp()
+     AND NOT EXISTS(SELECT FROM hookstride_data.event_plan_hold_items i
+       LEFT JOIN hookstride_data.destinations d ON d.id=i.destination_id AND d.project_id=h.project_id
+       LEFT JOIN public.webhooks_endpoint e ON e.id=i.destination_id AND e.project_id=h.project_id
+       WHERE i.hold_id=h.id AND (d.id IS NULL OR e.id IS NULL OR NOT d.active OR NOT e.is_active
+         OR d.transport<>'http' OR e.transport<>'http'))
+ )
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_older_hold_waiting(uuid,uuid,text) FROM PUBLIC;
+
 -- Only called inside the exact restricted acceptance after HS429 rollback.
 -- Also proves insufficient current credits independently in a rolled-back
 -- subtransaction, so a direct owner call cannot reserve funded work as held.
 CREATE FUNCTION hookstride_data.event_plan_hold_outbound(
  owner_id uuid,tenant uuid,target uuid,manifest text,scope text,request_key text,
- canonical_json text,raw_payloads jsonb
+ canonical_json text,raw_payloads jsonb, priority_wait boolean DEFAULT false
 ) RETURNS TABLE(result jsonb,accepted_at timestamptz)
 LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
 DECLARE
@@ -296,6 +338,9 @@ BEGIN
    storage_bytes:=storage_bytes+greatest(octet_length(raw),octet_length(item::text))
      +pg_column_size(item)+512;
  END LOOP;
+ IF priority_wait AND hookstride_data.event_plan_older_hold_waiting(owner_id,target,manifest) THEN
+   exhausted:=true;
+ ELSE
  BEGIN
    FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
      PERFORM hookstride_data.event_plan_meter_debit(owner_id,target,tenant,gen_random_uuid(),'outbound',
@@ -304,6 +349,7 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='HSH01',MESSAGE='all held work can be funded';
  EXCEPTION WHEN SQLSTATE 'HS429' THEN exhausted:=true;
  END;
+ END IF;
  IF NOT exhausted THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold is not exhausted'; END IF;
  -- The common legacy fleet capacity row serialises the physical shared budget.
  SELECT * INTO capacity FROM hookstride_data.credit_hold_runtime WHERE singleton FOR UPDATE NOWAIT;
@@ -320,6 +366,9 @@ BEGIN
  THEN RAISE EXCEPTION USING ERRCODE='HS430',MESSAGE='versioned hold buffer full'; END IF;
  PERFORM hookstride_data.event_plan_hold_authority(owner_id,tenant,target,manifest);
  PERFORM hookstride_data.event_plan_hold_worker_pin(target,manifest);
+ IF priority_wait AND NOT hookstride_data.event_plan_older_hold_waiting(owner_id,target,manifest) THEN
+   RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='older hold changed; retry';
+ END IF;
  now_at:=clock_timestamp(); deadline:=now_at+interval '24 hours';
  hold_id:=gen_random_uuid();
  receipt_key:=CASE WHEN request_key='' THEN hold_id::text ELSE request_key END;
@@ -327,6 +376,7 @@ BEGIN
  INSERT INTO hookstride_data.event_plan_holds(id,workspace_id,project_id,target_id,runtime_manifest_digest,
    receipt_scope,receipt_key,fingerprint,items,stored_bytes,accepted_at,expires_at)
  VALUES(hold_id,owner_id,tenant,target,manifest,scope,receipt_key,fingerprint,n,storage_bytes,now_at,deadline);
+ INSERT INTO hookstride_data.event_plan_hold_schedule(hold_id,next_check_at) VALUES(hold_id,now_at);
  FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
    destination:=(item->>'endpoint')::uuid; event_id:=gen_random_uuid();
    INSERT INTO hookstride_data.events(id,project_id,destination_id,event_type,payload,status,
@@ -353,7 +403,7 @@ BEGIN
  RETURN QUERY SELECT output,now_at;
 END;
 $hold$;
-REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_outbound(uuid,uuid,uuid,text,text,text,text,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_outbound(uuid,uuid,uuid,text,text,text,text,jsonb,boolean) FROM PUBLIC;
 
 -- Release never changes the accepted ID or stored measured size. All meter
 -- parts, outbox rows, status and receipt transition are one DB transaction.
@@ -438,6 +488,7 @@ BEGIN
  WHERE singleton AND worker_login_oid=caller FOR SHARE NOWAIT;
  IF NOT FOUND OR current_setting('role',true) IS DISTINCT FROM 'none'
     OR hookstride_data.event_plan_hold_worker_role(caller) IS DISTINCT FROM true
+    OR r.commissioning_until<=clock_timestamp()
     OR r.worker_until<=clock_timestamp() OR r.worker_until>clock_timestamp()+interval '120 seconds'
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold worker unavailable'; END IF;
  SELECT * INTO h FROM hookstride_data.event_plan_holds
@@ -447,6 +498,9 @@ BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||h.workspace_id::text,0));
  PERFORM hookstride_data.event_plan_hold_worker_pin(r.target_id,r.runtime_manifest_digest);
  final_state:=hookstride_data.event_plan_finalize_hold(requested_hold,release_funded);
+ IF final_state<>'held' THEN
+   DELETE FROM hookstride_data.event_plan_hold_schedule WHERE hold_id=requested_hold;
+ END IF;
  PERFORM hookstride_data.event_plan_hold_worker_pin(r.target_id,r.runtime_manifest_digest);
  RETURN final_state;
 END;
@@ -476,3 +530,89 @@ $hold$;
 REVOKE ALL ON FUNCTION hookstride_data.guard_event_plan_held_receipt() FROM PUBLIC;
 CREATE TRIGGER guard_event_plan_held_receipt BEFORE UPDATE OR DELETE ON hookstride_data.acceptance_receipts
  FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_event_plan_held_receipt();
+
+CREATE FUNCTION hookstride_data.event_plan_hold_heartbeat(target uuid,manifest text)
+RETURNS timestamptz LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $hold$
+DECLARE r hookstride_data.event_plan_hold_runtime%ROWTYPE; caller oid; refreshed timestamptz;
+BEGIN
+ SELECT oid INTO caller FROM pg_roles WHERE rolname=session_user;
+ SELECT * INTO r FROM hookstride_data.event_plan_hold_runtime
+ WHERE singleton AND worker_login_oid=caller FOR UPDATE NOWAIT;
+ IF NOT FOUND OR current_setting('role',true) IS DISTINCT FROM 'none'
+    OR hookstride_data.event_plan_hold_worker_role(caller) IS DISTINCT FROM true
+    OR r.target_id IS DISTINCT FROM target OR r.runtime_manifest_digest IS DISTINCT FROM manifest
+    OR target IS DISTINCT FROM (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+    OR r.commissioning_until<=clock_timestamp()
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold worker commissioning unavailable'; END IF;
+ refreshed:=least(r.commissioning_until,clock_timestamp()+interval '90 seconds');
+ UPDATE hookstride_data.event_plan_hold_runtime SET worker_until=refreshed WHERE singleton;
+ RETURN refreshed;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_heartbeat(uuid,text) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.event_plan_due_holds(target uuid,manifest text,maximum integer,expired boolean)
+RETURNS TABLE(hold_id uuid,project_id uuid) LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $hold$
+BEGIN
+ IF maximum IS NULL OR maximum NOT BETWEEN 1 AND 100 OR expired IS NULL
+ THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid held sweep bound'; END IF;
+ IF current_setting('role',true) IS DISTINCT FROM 'none'
+    OR NOT EXISTS(SELECT FROM hookstride_data.event_plan_hold_runtime r
+           WHERE singleton AND worker_login_oid=session_user::regrole::oid)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold worker unavailable'; END IF;
+ PERFORM hookstride_data.event_plan_hold_worker_pin(target,manifest);
+ IF expired THEN
+   RETURN QUERY SELECT h.id,h.project_id FROM hookstride_data.event_plan_holds h
+   WHERE h.target_id=target AND h.runtime_manifest_digest=manifest AND h.state='held'
+     AND h.expires_at<=clock_timestamp() ORDER BY h.expires_at,h.id LIMIT maximum;
+ ELSE
+   RETURN QUERY SELECT h.id,h.project_id FROM hookstride_data.event_plan_hold_schedule d
+   JOIN hookstride_data.event_plan_holds h ON h.id=d.hold_id
+   WHERE h.target_id=target AND h.runtime_manifest_digest=manifest AND h.state='held'
+     AND h.expires_at>clock_timestamp() AND d.next_check_at<=clock_timestamp()
+   ORDER BY d.next_check_at,h.accepted_at,h.id LIMIT maximum;
+ END IF;
+ PERFORM hookstride_data.event_plan_hold_worker_pin(target,manifest);
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_due_holds(uuid,text,integer,boolean) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.event_plan_defer_hold(tenant uuid,requested_hold uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $hold$
+DECLARE h hookstride_data.event_plan_holds%ROWTYPE; r hookstride_data.event_plan_hold_runtime%ROWTYPE;
+BEGIN
+ SELECT * INTO r FROM hookstride_data.event_plan_hold_runtime WHERE singleton
+   AND worker_login_oid=session_user::regrole::oid FOR SHARE NOWAIT;
+ IF NOT FOUND OR current_setting('role',true) IS DISTINCT FROM 'none'
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold worker unavailable'; END IF;
+ PERFORM hookstride_data.event_plan_hold_worker_pin(r.target_id,r.runtime_manifest_digest);
+ SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=requested_hold AND project_id=tenant
+   AND target_id=r.target_id AND runtime_manifest_digest=r.runtime_manifest_digest;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS404',MESSAGE='held receipt unavailable'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||h.workspace_id::text,0));
+ PERFORM hookstride_data.event_plan_hold_worker_pin(r.target_id,r.runtime_manifest_digest);
+ UPDATE hookstride_data.event_plan_hold_schedule d SET next_check_at=least(
+   h.expires_at,clock_timestamp()+interval '60 seconds')
+ WHERE d.hold_id=h.id AND EXISTS(SELECT FROM hookstride_data.event_plan_holds locked
+      WHERE locked.id=h.id AND locked.state='held');
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_defer_hold(uuid,uuid) FROM PUBLIC;
+
+-- Source top-up/renewal commit invokes this owner-only wake in its exact
+-- workspace transaction. No balance changes, retries or provider calls here.
+CREATE FUNCTION hookstride_data.wake_event_plan_holds(owner_id uuid,target uuid)
+RETURNS integer LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+DECLARE affected integer;
+BEGIN
+ PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||owner_id::text,0));
+ IF target IS DISTINCT FROM (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held schedule target unavailable'; END IF;
+ UPDATE hookstride_data.event_plan_hold_schedule d SET next_check_at=clock_timestamp()
+ FROM hookstride_data.event_plan_holds h
+ WHERE d.hold_id=h.id AND h.workspace_id=owner_id AND h.target_id=target AND h.state='held';
+ GET DIAGNOSTICS affected=ROW_COUNT;
+ RETURN affected;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.wake_event_plan_holds(uuid,uuid) FROM PUBLIC;
