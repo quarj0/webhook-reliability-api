@@ -170,6 +170,7 @@ test("real TLS BFF uses only canonical session endpoints, checks exact receipt a
     for (const workflow of ["test_studio_v1","destination_quick_test_v1"]) {
       const unavailableRead=await context.request.get(unavailable+"?workflow="+workflow);
       expect(unavailableRead.status()).toBe(503);
+      expect(await unavailableRead.json()).toEqual({detail:"Dashboard session tests are not ready for this destination."});
       const unavailableSend=await context.request.post(unavailable,{headers,
         data:workflow==="test_studio_v1"?studio:{request_id:id}});
       expect(unavailableSend.status()).toBe(503);
