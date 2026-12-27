@@ -225,6 +225,7 @@ def read_locked_configuration(
     mtls = mtls_snapshot(
         project, destinations, required_configs, delivery_key, fleet=fleet,
         authority_deadline=mtls_authority_deadline,
+        **({"versioned_plan": versioned_plan} if versioned_plan is not None else {}),
     )
     trusted_reference_ids = set()
     trusted_reference_inert_ids = set()

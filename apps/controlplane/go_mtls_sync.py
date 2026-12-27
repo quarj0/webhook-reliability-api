@@ -51,7 +51,8 @@ def staging_mtls_enabled():
 
 
 def mtls_snapshot(
-    project, active_destinations, ordinary_configs, delivery_key, *, fleet, authority_deadline=None
+    project, active_destinations, ordinary_configs, delivery_key, *, fleet, authority_deadline=None,
+    versioned_plan=None
 ):
     now = timezone.now()
     grant = mtls_contract(project, now=now)
@@ -60,11 +61,18 @@ def mtls_snapshot(
         account_id=project.account_id,
         environment=project.environment,
     ).first()
-    commissioned = fleet and staging_mtls_enabled() and project.django_admission_epoch is not None
+    # A versioned paid plan is derived from exact source/target authority
+    # by the owner fleet transaction. Legacy staging behavior is unchanged.
+    versioned = versioned_plan is not None
+    commissioned = (
+        fleet and project.django_admission_epoch is not None
+        and (versioned_plan == "custom" if versioned else staging_mtls_enabled())
+    )
     # A runtime-inbound setting remains persisted during expiry/revocation so
     # the publisher can revoke prior bindings, rather than forgetting them.
     inbound_runtime = bool(
         commissioned
+        and not versioned  # inbound versioned listener has its own authority
         and (
             grant is not None
             or (runtime and runtime.runtime_inbound)
