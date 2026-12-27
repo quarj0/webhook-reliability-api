@@ -363,7 +363,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     (project.account_id,),
                 )
                 lots=[row[0] for row in cursor.fetchall()]
-            with self._scope_publisher() as scope:
+            with self._scope_publisher(reuse=True) as scope:
                 for lot in lots:
                     self.assertIsNotNone(self._publish_scope(scope,lot))
             with connection.cursor() as cursor:

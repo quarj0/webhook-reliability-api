@@ -524,9 +524,14 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         return project
 
     @contextmanager
-    def _scope_publisher(self):
+    def _scope_publisher(self, *, reuse=False):
         with connection.cursor() as cursor:
-            cursor.execute((ROOT/"dataplane/event_plan_scope_publisher.sql").read_text())
+            if reuse:
+                # Only this disposable fixture reuses its exact already
+                # installed schema; prior restricted login was removed.
+                cursor.execute("DELETE FROM hookstride_data.event_plan_scope_publisher_runtime")
+            else:
+                cursor.execute((ROOT/"dataplane/event_plan_scope_publisher.sql").read_text())
             cursor.execute(
                 "CREATE ROLE event_plan_scope_publisher_fixture LOGIN NOINHERIT "
                 "PASSWORD 'synthetic-event-plan-scope-publisher'",

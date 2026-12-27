@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_scope_refresh_witness (
     workspace_id uuid NOT NULL,
     target_id uuid NOT NULL,
     project_ids uuid[] NOT NULL,
-    scope_limit smallint NOT NULL CHECK(scope_limit IN(3,10)),
+    scope_limit smallint NOT NULL CHECK(scope_limit IN(1,3,10)),
     transaction_id xid8 NOT NULL DEFAULT pg_current_xact_id()
 );
 REVOKE ALL ON TABLE hookstride_data.event_plan_meter_current_projects,
