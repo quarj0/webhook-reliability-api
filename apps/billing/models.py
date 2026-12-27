@@ -700,6 +700,8 @@ class EventPlanFreePeriod(models.Model):
                                 models.Q(seal_reason="expired", transition_purchase__isnull=True)
                                 | models.Q(seal_reason="paid_transition",
                                            transition_purchase__isnull=False)
+                                | models.Q(seal_reason="custom_transfer",
+                                           transition_purchase__isnull=True)
                             )
                         )
                     )
@@ -745,5 +747,27 @@ class EventPlanLotReconciliation(models.Model):
                     & models.Q(evidence_sha256__regex=r"^[a-f0-9]{64}$")
                 ),
                 name="event_plan_lot_exact_settlement",
+            ),
+        ]
+
+
+
+class EventPlanFreeCustomTransition(models.Model):
+    """Same-transaction exact source Free seal to verified activated Custom period."""
+
+    free_period = models.OneToOneField(
+        EventPlanFreePeriod,primary_key=True,on_delete=models.PROTECT,
+    )
+    custom_period = models.OneToOneField(CustomWorkspacePeriod,on_delete=models.PROTECT)
+    target_id = models.UUIDField()
+    sealed_at = models.DateTimeField()
+    consumed = models.PositiveBigIntegerField()
+    transaction_id = models.CharField(max_length=32,editable=False,blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(consumed__lte=50000,transaction_id__regex=r"^[0-9]+$"),
+                name="free_custom_transition_exact_bounds",
             ),
         ]

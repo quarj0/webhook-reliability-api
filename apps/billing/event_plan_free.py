@@ -7,7 +7,7 @@ from django.db import connection, transaction
 from apps.webhooks.models import Project
 
 from .go_escrow import GoEscrowConflict
-from .models import EventPlanFreePeriod
+from .models import EventPlanFreeCustomTransition, EventPlanFreePeriod
 from .workspace_entitlements import lock_workspace
 
 
@@ -16,7 +16,7 @@ def free_period_runtime_ready(workspace_id,target_id,runtime_manifest_digest):
     return False
 
 
-def _close_free_lot(cursor, period, reason, transition_purchase_id=None):
+def _close_free_lot(cursor, period, reason, transition_purchase_id=None, *, custom_period_id=None):
     cursor.execute(
         """SELECT l.lot_id,l.consumed,l.sealed_at,l.allocated
            FROM hookstride_data.event_plan_meter_lots l
@@ -38,11 +38,26 @@ def _close_free_lot(cursor, period, reason, transition_purchase_id=None):
     stamp=cursor.fetchone()
     if stamp is None:
         raise GoEscrowConflict("Free target stopped concurrently.")
+    if reason=="custom_transfer":
+        if custom_period_id is None or transition_purchase_id is not None:
+            raise GoEscrowConflict("Exact Custom transition unavailable.")
+        EventPlanFreeCustomTransition.objects.create(
+            free_period=period,custom_period_id=custom_period_id,target_id=period.target_id,
+            sealed_at=stamp[0],consumed=lot[1],
+        )
+    elif custom_period_id is not None:
+        raise GoEscrowConflict("Unexpected Custom transition.")
     period.sealed_at=stamp[0]
     period.consumed=lot[1]
     period.seal_reason=reason
     period.transition_purchase_id=transition_purchase_id
     period.save(update_fields=["sealed_at","consumed","seal_reason","transition_purchase"])
+    if reason=="custom_transfer":
+        return {
+            "free_period":str(period.pk),"lot_id":str(lot[0]),"target":str(period.target_id),
+            "consumed":lot[1],"sealed_at":stamp[0].isoformat(),"custom_period":str(custom_period_id),
+        }
+    return None
 
 
 def seal_free_for_paid(cursor, workspace_id, target_id, purchase_id):
@@ -57,6 +72,21 @@ def seal_free_for_paid(cursor, workspace_id, target_id, purchase_id):
         if period.target_id!=target_id:
             raise GoEscrowConflict("Free period target differs.")
         _close_free_lot(cursor,period,"paid_transition",purchase_id)
+
+
+def seal_free_for_custom(cursor, workspace_id, target_id, custom_period_id):
+    """No pre-payment fence; exact paid Custom transition in the same source transaction."""
+    periods=list(EventPlanFreePeriod.objects.select_for_update().filter(
+        workspace_id=workspace_id,sealed_at__isnull=True,
+    )[:2])
+    if len(periods)>1:
+        raise GoEscrowConflict("Unexpected open Free calendar inventory.")
+    if periods:
+        period=periods[0]
+        if period.target_id!=target_id:
+            raise GoEscrowConflict("Free period target differs.")
+        return _close_free_lot(cursor,period,"custom_transfer",custom_period_id=custom_period_id)
+    return None
 
 
 @transaction.atomic(durable=True)
