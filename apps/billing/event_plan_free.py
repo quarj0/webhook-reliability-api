@@ -160,4 +160,12 @@ def activate_free_period(*, workspace_id,target_id,runtime_manifest_digest):
                authority_until=least(clock_timestamp()+interval '90 seconds',period_ends_at)
                WHERE lot_id=%s""",(lot_id,),
         )
+        cursor.execute(
+            "SELECT to_regprocedure('hookstride_data.wake_event_plan_holds(uuid,uuid)')",
+        )
+        if cursor.fetchone()[0] is not None:
+            cursor.execute(
+                "SELECT hookstride_data.wake_event_plan_holds(%s,%s)",
+                (workspace_id,target_id),
+            )
         return EventPlanFreePeriod.objects.get(pk=period_id)
