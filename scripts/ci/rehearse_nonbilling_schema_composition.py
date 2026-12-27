@@ -257,6 +257,19 @@ def run():
         raise RuntimeError("Backup role with direct write authority accepted")
     with connection.cursor() as cursor:
         cursor.execute("REVOKE UPDATE ON public.webhooks_project FROM hookstride_backup")
+        cursor.execute("CREATE SEQUENCE public.hookstride_ci_backup_seq")
+        cursor.execute("GRANT USAGE ON SEQUENCE public.hookstride_ci_backup_seq "
+                       "TO hookstride_backup")
+    try:
+        execute()
+    except CommandError:
+        pass
+    else:
+        raise RuntimeError("Backup role with mutable sequence authority accepted")
+    with connection.cursor() as cursor:
+        cursor.execute("REVOKE USAGE ON SEQUENCE public.hookstride_ci_backup_seq "
+                       "FROM hookstride_backup")
+        cursor.execute("DROP SEQUENCE public.hookstride_ci_backup_seq")
     try:
         execute(apply_plan=without_backup["plan_sha256"])
     except CommandError:

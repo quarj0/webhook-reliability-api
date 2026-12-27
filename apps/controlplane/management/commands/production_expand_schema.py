@@ -486,16 +486,17 @@ def _testing_backup_default(reviewed):
                       AND has_schema_privilege(r.oid,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
               AND NOT EXISTS(SELECT FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
                     WHERE left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema'
-                      AND t.relkind IN ('r','p','v','m','f')
-                      AND (has_table_privilege(r.oid,t.oid,
+                      AND CASE WHEN t.relkind IN ('r','p','v','m','f') THEN
+                        (has_table_privilege(r.oid,t.oid,
                             'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,' ||
                             'SELECT WITH GRANT OPTION')
                          OR has_any_column_privilege(r.oid,t.oid,
-                             'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')))
+                             'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION'))
+                        ELSE false END)
               AND NOT EXISTS(SELECT FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
                     WHERE left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema'
-                      AND t.relkind='S' AND has_sequence_privilege(r.oid,t.oid,
-                          'USAGE,UPDATE,SELECT WITH GRANT OPTION'))
+                      AND CASE WHEN t.relkind='S' THEN has_sequence_privilege(r.oid,t.oid,
+                          'USAGE,UPDATE,SELECT WITH GRANT OPTION') ELSE false END)
               AND NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                     WHERE left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema'
                       AND p.prosecdef AND p.prorettype NOT IN
@@ -557,9 +558,11 @@ def _verify_testing_table_acl(backup_default):
                 WHERE n.nspname='public' AND t.relname=ANY(%s)
                   AND NOT r.rolsuper AND left(r.rolname,3)<>'pg_' AND r.oid<>t.relowner
                   AND NOT (%s AND r.rolname='hookstride_backup')
-                  AND (has_table_privilege(r.oid,t.oid,
+                  AND CASE WHEN t.relkind='r' THEN
+                      (has_table_privilege(r.oid,t.oid,
                         'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-                    OR has_any_column_privilege(r.oid,t.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+                       OR has_any_column_privilege(r.oid,t.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+                      ELSE false END)
               OR EXISTS(SELECT FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
                   JOIN pg_attribute col ON col.attrelid=t.oid
                   CROSS JOIN LATERAL aclexplode(col.attacl) a
