@@ -3232,6 +3232,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         from urllib.parse import quote, urlencode
 
         from apps.api_keys.capabilities import scoped_go_digest
+        from apps.controlplane.go_versioned_scope_refresh import _owner_pin, refresh_workspace_scope
         from apps.webhooks.models import APIKey
 
         # Install only in the disposable same-DB fixture, before any authority.
@@ -3261,6 +3262,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 "polling_projection.sql","event_plan_polling.sql","event_plan_holds.sql",
                 "event_plan_outbound_acceptance.sql","event_plan_funded_retention.sql",
                 "event_plan_inbound_acceptance.sql","event_plan_inbound_holds.sql",
+                "event_plan_scope_publisher.sql",
                 "versioned_billing_router.sql","versioned_billing_role_heartbeat.sql",
                 "versioned_billing_connection_identity.sql",
             ):
@@ -3345,6 +3347,44 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
             ).fetchone(),("legacy",))
             self._activate_free()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "CREATE ROLE event_plan_scope_fixture LOGIN NOINHERIT "
+                    "PASSWORD 'synthetic-event-plan-scope'",
+                )
+                cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO event_plan_scope_fixture")
+                for signature in (
+                    "refresh_event_plan_lot_scope(uuid,uuid,uuid)",
+                    "versioned_billing_role_heartbeat(text,uuid,text)",
+                    "versioned_billing_connection_identity()",
+                ):
+                    cursor.execute(f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} "
+                                   "TO event_plan_scope_fixture")
+                cursor.execute(
+                    """INSERT INTO hookstride_data.versioned_billing_role_commission
+                       (kind,login_oid,target_id,runtime_manifest_digest,commissioning_until)
+                       VALUES('event_scope','event_plan_scope_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()+interval '1 hour')""",(self.target,"b"*64),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_scope_publisher_runtime
+                       (singleton,login_oid,target_id,runtime_manifest_digest,authority_until)
+                       VALUES(true,'event_plan_scope_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()-interval '1 second')""",(self.target,"b"*64),
+                )
+            manifest,identity=_owner_pin(self.target)
+            with connect(billing_dsn("event_plan_scope_fixture","synthetic-event-plan-scope"),
+                         autocommit=True) as scope:
+                self.assertTrue(refresh_workspace_scope(
+                    self.project.account_id,self.target,(manifest,identity,{"event_scope":scope}),
+                ))
+                # A physically mismatched source pin is never accepted as a
+                # successful scope cycle, even with actual valid restricted TLS.
+                with self.assertRaises(GoEscrowConflict):
+                    refresh_workspace_scope(
+                        self.project.account_id,self.target,
+                        (manifest,(*identity[:-1],uuid4()),{"event_scope":scope}),
+                    )
             self.assertEqual(router.execute(
                 "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
             ).fetchone(),("versioned",))
@@ -3638,7 +3678,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
     def _drop_router_fixture_role(self):
         with connection.cursor() as cursor:
             for role in ("event_plan_router_fixture","event_plan_outbound_fixture",
-                         "event_plan_inbound_fixture","billing_base_fixture"):
+                         "event_plan_inbound_fixture","billing_base_fixture",
+                         "event_plan_scope_fixture"):
                 cursor.execute("SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=%s)",(role,))
                 if cursor.fetchone()[0]:
                     cursor.execute(f"DROP OWNED BY {role}")
