@@ -233,6 +233,26 @@ class VersionedPollingPublicationTests(VersionedAutoReplayTests):
             )
             self.assertEqual(cursor.fetchone(), (True, True, True, 1))
         self.assertEqual(publish(), 1)
+        # Independent versioned worker evidence can disappear while the
+        # older projection and meter receipt remain current. Full readiness
+        # must reject that state rather than mark a workspace refreshed.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT hookstride_data.assert_event_plan_polling(%s,%s,%s,%s,true)",
+                (project.pk,endpoint.pk,self.target,"b"*64),
+            )
+            cursor.execute(
+                "DELETE FROM hookstride_data.versioned_polling_runtime_evidence "
+                "WHERE login_oid=%s::regrole::oid",(runtime,),
+            )
+        self.assertEqual(publish(),0)
+        with self.assertRaises(DatabaseError),connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT hookstride_data.assert_event_plan_polling(%s,%s,%s,%s,true)",
+                (project.pk,endpoint.pk,self.target,"b"*64),
+            )
+        run("heartbeat")
+        self.assertEqual(publish(),1)
         with connection.cursor() as cursor:
             cursor.execute(
                 """SELECT q.group_limit,q.lease_epoch,c.id
