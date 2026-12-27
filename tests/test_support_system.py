@@ -87,6 +87,30 @@ class SupportAPITests(TestCase):
             read.side_effect = GoHistoryUnavailable
             self.assertIn("couldn't verify", answer())
 
+    def test_401_conversation_tracks_original_event_after_new_arrivals(self):
+        endpoint = Endpoint.objects.create(project=self.project, name="Receiver")
+        event = Event.objects.create(endpoint=endpoint, status="failed", payload={})
+        DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=401)
+        url = "/control/v2/support/ai/"
+        data = {"project_id": str(self.project.pk), "guidance_only": True}
+        for question, expected in (
+            ("Why did I get 401 in my last sent event", "HTTP 401"),
+            ("not paused or anything", "currently active"),
+            ("I didn't find anything check for me to see what is happening",
+             "X-Webhook-Signature"),
+        ):
+            response = self.client.post(
+                url, {**data, "message": question}, content_type="application/json", **self.auth()
+            )
+            stream = b"".join(response.streaming_content).decode()
+            self.assertIn(expected, stream)
+            self.assertIn(str(event.pk), stream)
+            self.assertNotIn("event: action", stream)
+            data["conversation"] = self.client.get(
+                url, {"history": "1", "project_id": str(self.project.pk)}, **self.auth()
+            ).data["conversations"][0]["conversation"]
+            Event.objects.create(endpoint=endpoint, status="delivered", payload={})
+
     def test_dashboard_recent_delivery_followups(self):
         endpoint = Endpoint.objects.create(project=self.project, name="Receiver")
         for code in (500, 404, 404, 404):

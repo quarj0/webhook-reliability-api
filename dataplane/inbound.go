@@ -45,6 +45,7 @@ type inboundBatchAcceptor interface {
 }
 
 func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	id := strings.ToLower(r.PathValue("source"))
 	src, ok := a.sources[id]
 	if a.managedSources != nil && uuidPattern.MatchString(id) {
@@ -122,6 +123,11 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, err)
 			return
 		}
+		if len(results) == len(messages) {
+			for i, r := range results {
+				a.previews.offer(src, messages[i], r, started)
+			}
+		}
 		status := http.StatusOK
 		for _, result := range results {
 			if result.Status == heldCreditStatus && !result.Duplicate {
@@ -146,6 +152,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	a.previews.offer(src, msg, result, started)
 	if dropboxForm {
 		if result.Status != "" {
 			w.Header().Set("X-Hookstride-Status", result.Status)

@@ -1,5 +1,6 @@
 """Deterministic dashboard reads. No project records go to the language model."""
 import re
+from uuid import UUID
 
 from django.db.models import OuterRef, Subquery
 
@@ -19,7 +20,9 @@ TIPS = {
          "the host, path, API version and trailing slash against the deployed POST route. "
          "Check proxy path rewrites too. After correcting the route, use Test Webhook Studio "
          "before replaying. Are the failures all on the same destination?",
-    401: "Check authentication and signature verification in Destinations.",
+    401: "The receiver or its gateway rejected authentication. A paused destination "
+         "would not itself return HTTP 401. Check whether the route requires a login or "
+         "API token before it reaches the webhook signature verifier.",
     403: "Check the receiver's access rules and firewall logs for the attempt time.",
     429: "Check Retry-After and reduce delivery concurrency in Destinations.",
 }
@@ -34,7 +37,81 @@ def recent(project, limit):
                 .values_list("pk", "status", "code")[:limit])
 
 
-def dashboard_reply(question, prior, project, user, section):
+def follow_event(text, previous):
+    # Only continue an event previously reported by this scoped conversation.
+    match = re.match(
+        r"(?:Latest events in Delivery Inspector, newest first\.\n- |"
+        r"I rechecked event )([0-9a-f-]{36}) · ", previous
+    )
+    if not match or re.search(
+        r"\b(?:latest|last|new|another|billing|pricing|quota|workspace|invite|"
+        r"account|sources?|portal|projects?|create|delete|show all|replay all)\b", text
+    ):
+        return None
+    if not re.search(
+        r"\b(?:it|that|this|why|how|what|where|still|again|check|look|tried|"
+        r"didn.t|doesn.t|nothing|anything|paused|active|help|fix|same|working|"
+        r"auth\w*|signature|token|receiver|logs?|yes|no|[45]\d\d)\b", text
+    ):
+        return None
+    try:
+        return UUID(match[1])
+    except ValueError:
+        return None
+
+
+def recheck(project, identifier, text):
+    if go_history.uses_go_history(project):
+        evidence = go_history.support_delivery_evidence(project, identifier, include_endpoint=True)
+        event = evidence.get("recent_event")
+        endpoint_id = evidence.get("endpoint_id")
+        code = evidence.get("last_attempt", {}).get("http_status")
+    else:
+        row = Event.objects.filter(pk=identifier, endpoint__project=project).first()
+        event = {"status": row.status, "attempts": row.attempts.count()} if row else None
+        endpoint_id = row.endpoint_id if row else None
+        attempt = row.attempts.order_by("-attempt_number").first() if row else None
+        code = attempt.status_code if attempt else None
+    if not event:
+        return "I can no longer find that event in this project's Delivery Inspector."
+    result = f"I rechecked event {identifier} · {event['status']} · {event['attempts']} attempts."
+    if code:
+        result += f" The latest response was HTTP {code}."
+    endpoint = Endpoint.objects.filter(project=project, pk=endpoint_id).first()
+    if endpoint:
+        state = "active" if endpoint.is_active else "paused"
+        result += f" The destination is currently {state}."
+    if code == 401:
+        if endpoint:
+            headers = ("Webhook-Id, Webhook-Timestamp and Webhook-Signature"
+                       if endpoint.signing_protocol == "standard_webhooks"
+                       else "X-Webhook-Timestamp and X-Webhook-Signature")
+            result += f" Its current signing configuration uses {headers}."
+        if "paused" in text:
+            return result + (" The 401 means a server answered that attempt. Pausing delivery "
+                             "doesn't explain that response. Does the receiving route require "
+                             "a separate login or just the webhook signature?")
+        if re.search(r"^(?:no|nope|it didn.t|not at all)\b", text):
+            return result + (" If the request never reached your handler, start with the "
+                             "gateway's access log for this event. Check whether a login rule "
+                             "intercepts POST requests before webhook verification.")
+        if re.search(r"^(?:yes|yeah|it did)\b", text):
+            text += " verifier"
+        result += ("\n\nI can't see the receiver's internal logs. Match the attempt time in "
+                   "Delivery Inspector to the receiver logs. ")
+        if re.search(r"\b(?:signature|secret|hmac|verifier)\b", text):
+            return result + ("Verify the exact raw request bytes before parsing JSON. "
+                             "Use the signing secret for this destination, never the inbound "
+                             "source secret. Does verification run before the 401?")
+        return result + ("If the webhook handler never ran, check the gateway or login "
+                         "middleware. If it ran, compare its signature verifier with the "
+                         "signing method in Destinations. Did the handler receive the request?")
+    if code in TIPS:
+        return result + " " + TIPS[code]
+    return result + " Open Delivery Inspector for the attempt timeline."
+
+
+def dashboard_reply(question, prior, project, user, section, previous=""):
     text = question.lower().strip()
     if re.search(r"\b(open support|human support|talk to (?:a )?human|contact support)\b", text):
         return ("Select Contact support below to review and send a request. Include the event "
@@ -57,6 +134,13 @@ def dashboard_reply(question, prior, project, user, section):
                 f"{routes} routes from them and {destinations} active destinations. "
                 + (f"You came here from {section}. " if section else "")
                 + "Which part should we check together?")
+    identifier = (None if "I couldn't verify HTTP" in previous or
+                  re.search(r"\b[45]\d\d\b", text) else follow_event(text, previous))
+    if identifier:
+        try:
+            return recheck(project, identifier, text)
+        except go_history.GoHistoryUnavailable:
+            return "I couldn't recheck that event. Open Delivery Inspector and try again shortly."
     follow = re.fullmatch(
         r"(?:can't you help me fix that|can you help(?: me)?(?: fix (?:it|that))?|"
         r"how (?:can|do) i fix (?:it|that|this)|why|what next|still failing|check again)[?!. ]*",

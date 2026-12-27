@@ -168,7 +168,13 @@ API key listings show masked credentials. Billing history retains recorded curre
 
 ## Incoming webhooks and local forwarding
 
-If your project has access to incoming webhooks, use `hookstride incoming --help` to find the source, route, binding and registration-key inspection commands. The CLI does not grant access to those features. Local forwarding with `hookstride listen` is a restricted preview, not a generally available feature.
+If your project has access to incoming webhooks, use `hookstride incoming --help` to find the source, route, binding and registration-key inspection commands. The CLI does not grant access to those features. In the development dashboard, open Inbound Sources → Local Development, select an active source and copy its listener command. For example:
+
+```bash
+hookstride --env dev --project PROJECT_UUID listen 8000 --path /webhooks --source SOURCE_UUID
+```
+
+Start a receiver on 127.0.0.1:8000 first. Use test data only. The listener sends a JSON envelope without the provider’s authentication headers. Return a 2xx response to acknowledge it and deduplicate by envelope ID. For Go-managed sources the listener captures newly verified and accepted events on the single development ingress instance. It excludes duplicates, held events and prior history. The bounded queue lives in memory. Restart the listener after an ingress restart or idle expiry. Normal routing and intake charges still apply.
 
 ## Scripting and configuration
 

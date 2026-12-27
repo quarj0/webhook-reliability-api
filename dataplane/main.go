@@ -215,9 +215,14 @@ func main() {
 		polling = &pollingLeaseEndpoint{store: runtime, check: runtime.ready}
 		go runtime.run(ctx, "/run/polling/runtime.url")
 	}
+	var previews *previewHub
+	if originalCommand == "staging-serve-public-ingress" && fleet && !idleSelection {
+		previews = &previewHub{}
+		go previews.sweep(ctx)
+	}
 	srv := http.Server{
 		Addr: listen,
-		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
+		Handler: api{previews: previews, sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress:     os.Args[1] == "serve-public-ingress",
 			previewAuthorization:     previewAuthorization,
 			scopedKeyCapability:      (postgresStore{ingressReader}).scopedEventKeyCapability,

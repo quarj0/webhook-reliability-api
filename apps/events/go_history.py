@@ -403,7 +403,7 @@ def event_detail(project, event_id):
     return _event_detail(event, endpoint, _inbound_sources(project, [event]))
 
 
-def support_delivery_evidence(project, event_id=None):
+def support_delivery_evidence(project, event_id=None, *, include_endpoint=False):
     """Return only allowlisted evidence to Support; do not relay the Go response."""
     from apps.support.diagnostics import classify_delivery_attempt
 
@@ -440,6 +440,11 @@ def support_delivery_evidence(project, event_id=None):
     ):
         raise GoHistoryUnavailable
     evidence = {"recent_event": {"status": status, "attempts": count}}
+    if include_endpoint:
+        try:
+            evidence["endpoint_id"] = UUID(str(event.get("endpoint")))
+        except ValueError:
+            evidence["endpoint_id"] = None
     if attempts:
         last = max(attempts, key=lambda item: item["attempt_number"])
         code = last.get("status_code")

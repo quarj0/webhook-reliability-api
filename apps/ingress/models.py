@@ -490,6 +490,7 @@ class LocalForwardingSession(models.Model):
     revoked_at = models.DateTimeField(null=True, blank=True)
     stop_reason = models.CharField(max_length=32, blank=True)
     poll_until = models.DateTimeField(default=timezone.now)
+    go_preview = models.BooleanField(default=False)
 
 
 class LocalForwardingDelivery(models.Model):
