@@ -668,6 +668,77 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 )
                 self.assertEqual(cursor.fetchone()[0],50)
         run_actual_worker()
+        # A delayed authority read must not mint a permit after the actual
+        # lease expires. The synthetic test replaces only the source-rate
+        # helper with a delay; the actual dispatch function stays unchanged.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT event_id,destination_id FROM "
+                           "hookstride_data.custom_inbound_funded_deliveries LIMIT 1")
+            delayed_event,delayed_destination=cursor.fetchone()
+            delayed_lease=uuid4()
+            cursor.execute("SELECT delivery_authority_epoch FROM "
+                           "hookstride_data.projects WHERE id=%s",
+                           (project,))
+            epoch=cursor.fetchone()[0]
+            cursor.execute("SELECT pg_get_functiondef("
+                           "'hookstride_data.custom_funded_current_rate(uuid,smallint)'::regprocedure)")
+            original_rate=cursor.fetchone()[0]
+            cursor.execute("ALTER FUNCTION "
+                           "hookstride_data.custom_funded_current_rate(uuid,smallint) "
+                           "RENAME TO custom_fixture_original_rate")
+            cursor.execute(
+                "CREATE FUNCTION hookstride_data.custom_funded_current_rate(uuid,smallint) "
+                "RETURNS smallint LANGUAGE plpgsql SET search_path=pg_catalog AS $$ "
+                "BEGIN PERFORM pg_sleep(2); RETURN "
+                "hookstride_data.custom_fixture_original_rate($1,$2); END; $$",
+            )
+            cursor.execute("REVOKE ALL ON FUNCTION "
+                           "hookstride_data.custom_funded_current_rate(uuid,smallint) FROM PUBLIC")
+            cursor.execute("UPDATE hookstride_data.events SET status='delivering' WHERE id=%s",
+                           (delayed_event,))
+            cursor.execute("UPDATE hookstride_data.delivery_outbox SET lease_token=%s,"
+                           "available_at=clock_timestamp()+interval '1 second' WHERE event_id=%s",
+                           (delayed_lease,delayed_event))
+        try:
+            worker_dsn=make_conninfo(
+                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                user=worker_login,password="synthetic-custom-worker-only",sslmode="disable",
+            )
+            with psycopg.connect(worker_dsn) as worker_conn:
+                worker_conn.execute("SELECT set_config('hookstride.delivery_epoch',%s,false)",
+                                    (str(epoch),))
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege) as expired:
+                    worker_conn.execute("SELECT hookstride_data.custom_dispatch_authorize"
+                                        "(%s,%s,%s,%s)",
+                                        (project,delayed_destination,delayed_event,delayed_lease))
+                self.assertIn("expired during authority check",str(expired.exception))
+                worker_conn.rollback()
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("DROP FUNCTION "
+                               "hookstride_data.custom_funded_current_rate(uuid,smallint)")
+                cursor.execute("ALTER FUNCTION "
+                               "hookstride_data.custom_fixture_original_rate(uuid,smallint) "
+                               "RENAME TO custom_funded_current_rate")
+                cursor.execute(original_rate)
+                cursor.execute("SELECT count(*) FROM hookstride_data.custom_dispatch_marks "
+                               "WHERE lease_token=%s",(delayed_lease,))
+                self.assertEqual(cursor.fetchone()[0],0)
+                cursor.execute("UPDATE hookstride_data.delivery_outbox SET lease_token=NULL,"
+                               "available_at=clock_timestamp() WHERE event_id=%s",(delayed_event,))
+                cursor.execute("UPDATE hookstride_data.events SET status='pending' WHERE id=%s",
+                               (delayed_event,))
+        with transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute("SET LOCAL TIME ZONE 'America/New_York'")
+            cursor.execute(
+                "SELECT hookstride_data.custom_retention_elapsed("
+                "'2026-03-07 12:00:00+00'::timestamptz,'2026-03-07 12:00:00+00'::timestamptz,"
+                "7,'2026-03-14 11:30:00+00'::timestamptz),"
+                "hookstride_data.custom_retention_elapsed("
+                "'2026-03-07 12:00:00+00'::timestamptz,'2026-03-07 12:00:00+00'::timestamptz,"
+                "7,'2026-03-14 12:00:01+00'::timestamptz)",
+            )
+            self.assertEqual(cursor.fetchone(),(False,True))
 
 
         # Current source stop blocks new debit although funded receipt survives.

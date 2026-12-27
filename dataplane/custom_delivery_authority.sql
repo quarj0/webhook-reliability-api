@@ -182,6 +182,10 @@ BEGIN
     ) expired WHERE m.lease_token=expired.lease_token;
     capacity:=hookstride_data.custom_funded_current_rate(
         funded.workspace_id,funded.delivery_capacity_per_second);
+    checked_at:=clock_timestamp();
+    IF lease_expiry<=checked_at OR lease_expiry>checked_at+interval '30 seconds' THEN
+        RAISE insufficient_privilege USING MESSAGE='Custom dispatch lease expired during authority check';
+    END IF;
     IF (SELECT count(*) FROM hookstride_data.custom_dispatch_marks m
         WHERE m.workspace_id=funded.workspace_id
           AND m.permitted_at>checked_at-interval '1 second')>=capacity THEN
@@ -241,8 +245,8 @@ CREATE OR REPLACE FUNCTION hookstride_data.custom_retention_elapsed(
     accepted_at timestamptz, last_activity timestamptz, retention_days integer, observed_at timestamptz
 ) RETURNS boolean LANGUAGE sql STABLE STRICT SET search_path=pg_catalog AS $custom$
     SELECT retention_days > 0
-      AND accepted_at<observed_at-make_interval(days=>retention_days)
-      AND last_activity<observed_at-make_interval(days=>retention_days)
+      AND accepted_at<observed_at-make_interval(secs=>retention_days::bigint*86400)
+      AND last_activity<observed_at-make_interval(secs=>retention_days::bigint*86400)
 $custom$;
 
 -- Serialize published/closed rate authority transitions with issued
