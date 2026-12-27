@@ -4,8 +4,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: hookstride-organization-acceptance-${{ github.ref }}
-  cancel-in-progress: true
+  # A late older backend candidate must not cancel the newest required proof.
+  group: hookstride-organization-acceptance-${{ github.ref }}-${{ github.ref == 'refs/heads/backend-dev' && github.run_id || 'candidate' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/backend-dev' }}
 jobs:
   organization-postgres:
     if: >-

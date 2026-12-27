@@ -52,8 +52,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # An active paired deployment must not be cancelled by a later source push.
+  # Exact stale candidates are skipped before the first provider trigger; the
+  # separate coolify-staging job concurrency serializes completed pairs.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/backend-dev' && github.run_id || 'candidate' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/backend-dev' }}
 
 jobs:
   api:
@@ -394,6 +397,7 @@ jobs:
     concurrency:
       group: coolify-staging
       cancel-in-progress: false
+      queue: max
     timeout-minutes: 105
     permissions:
       contents: read
@@ -442,6 +446,7 @@ jobs:
           exit 1
 
       - name: Deploy the verified Django staging revision
+        id: django
         if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true'
         env:
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
@@ -449,8 +454,10 @@ jobs:
         run: bash scripts/ci/deploy-coolify-staging.sh django
 
       - name: Deploy the verified Go staging revision after Django
-        if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true' && env.STAGING_GO_AUTO_DEPLOY == 'true'
+        if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true' && env.STAGING_GO_AUTO_DEPLOY == 'true' && steps.django.outputs.revision == github.sha && steps.django.outputs.deployment != ''
         env:
+          STAGING_PAIR_DJANGO_REVISION: ${{ steps.django.outputs.revision }}
+          STAGING_PAIR_DJANGO_DEPLOYMENT: ${{ steps.django.outputs.deployment }}
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
           COOLIFY_GO_STAGING_READ_TOKEN: ${{ secrets.COOLIFY_GO_STAGING_READ_TOKEN }}
           GH_TOKEN: ${{ github.token }}
