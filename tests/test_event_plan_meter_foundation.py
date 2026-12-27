@@ -273,6 +273,10 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 EventRoute.objects.create(
                     source=source,endpoint=endpoint,event_pattern="fixture.fanout",
                 )
+            if mode=="expiry":
+                EventRoute.objects.create(
+                    source=source,endpoint=endpoints[0],event_pattern="fixture.expiry",
+                )
             sealed,revisions=seal_managed_source_projection(
                 self.project.pk,encryption_key,fleet=True,
             )
@@ -397,7 +401,54 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                             "REVOKE SELECT ON hookstride_data.inbound_source_configs "
                             "FROM event_plan_inbound_fixture",
                         )
-            invoke(mode)
+            if mode=="expiry":
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """CREATE FUNCTION hookstride_data.fixture_delay_inbound()
+                           RETURNS trigger LANGUAGE plpgsql AS $delay$
+                           BEGIN
+                               IF NEW.event_type='fixture.expiry' THEN
+                                   PERFORM pg_sleep(6);
+                               END IF;
+                               RETURN NEW;
+                           END;
+                           $delay$"""
+                    )
+                    cursor.execute(
+                        """CREATE TRIGGER fixture_delay_inbound BEFORE INSERT
+                           ON hookstride_data.events FOR EACH ROW
+                           EXECUTE FUNCTION hookstride_data.fixture_delay_inbound()"""
+                    )
+                cases=(
+                    ("UPDATE hookstride_data.inbound_source_configs SET "
+                     "expires_at=clock_timestamp()+interval '5 seconds' WHERE id=%s",source.pk),
+                    ("UPDATE hookstride_data.managed_inbound_authority SET "
+                     "expires_at=clock_timestamp()+interval '5 seconds' WHERE project_id=%s",
+                     self.project.pk),
+                    ("UPDATE hookstride_data.event_plan_meter_lots SET "
+                     "authority_until=clock_timestamp()+interval '5 seconds' WHERE lot_id=%s",
+                     lot_id),
+                )
+                for statement, identifier in cases:
+                    with connection.cursor() as cursor:
+                        for reset, params in (
+                            ("UPDATE hookstride_data.inbound_source_configs SET "
+                             "expires_at=clock_timestamp()+interval '100 seconds' WHERE id=%s",
+                             (source.pk,)),
+                            ("UPDATE hookstride_data.managed_inbound_authority SET "
+                             "expires_at=clock_timestamp()+interval '100 seconds' "
+                             "WHERE project_id=%s",
+                             (self.project.pk,)),
+                            ("UPDATE hookstride_data.event_plan_meter_lots SET "
+                             "authority_until=clock_timestamp()+interval '100 seconds' "
+                             "WHERE lot_id=%s",
+                             (lot_id,)),
+                        ):
+                            cursor.execute(reset,params)
+                        cursor.execute(statement,(identifier,))
+                    invoke("expiry")
+            else:
+                invoke(mode)
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SELECT count(*) FROM hookstride_data.inbound_receipts WHERE source_id=%s",
@@ -480,6 +531,29 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             self.assertEqual(cursor.fetchone()[0],2)
             cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox")
             self.assertEqual(cursor.fetchone()[0],2)
+
+    def test_restricted_inbound_late_source_authority_expiry_rolls_back(self):
+        first=self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(first)
+            first_lot=self.publish_fixture_lot(first)
+        second=self.make_purchase(units=100_000)
+        with transaction.atomic():
+            self.stamp_fixture_activation(second)
+            projected_lot=self.publish_fixture_lot(second)
+        self._run_restricted_inbound("expiry",projected_lot)
+        self.assertEqual(self.consumed(first_lot),0)
+        self.assertEqual(self.consumed(projected_lot),0)
+        with connection.cursor() as cursor:
+            for query in (
+                "SELECT count(*) FROM hookstride_data.inbound_receipts",
+                "SELECT count(*) FROM hookstride_data.events",
+                "SELECT count(*) FROM hookstride_data.delivery_outbox",
+                "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts",
+                "SELECT count(*) FROM hookstride_data.versioned_inbound_acceptance_witness",
+            ):
+                cursor.execute(query)
+                self.assertEqual(cursor.fetchone()[0],0)
 
     def _run_restricted_outbound(self, mode):
         # Exact synthetic source/target only. The Go test uses a separate

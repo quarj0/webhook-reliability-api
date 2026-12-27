@@ -241,6 +241,8 @@ BEGIN
       AND own.expires_at>clock_timestamp()
       AND l.policy='payload-64kib-v1' AND l.published_at=l.activated_at
       AND l.sealed_at IS NULL AND l.authority_until>clock_timestamp()
+      AND l.activated_at<=clock_timestamp()
+      AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
       AND l.runtime_manifest_digest=expected_manifest
       AND hookstride_data.event_plan_meter_source_matches(l)
     FOR SHARE OF r,src,s,a,p,b,own,c,l,lp NOWAIT;
@@ -264,6 +266,12 @@ BEGIN
     source_scope:=hookstride_data.event_plan_inbound_scope(
         requested_source,expected_project,pin.target_id,pin.runtime_manifest_digest);
     IF source_scope.source_id IS NULL THEN RETURN; END IF;
+    IF hookstride_data.event_plan_inbound_pin() IS DISTINCT FROM pin
+       OR hookstride_data.event_plan_inbound_scope(
+           requested_source,expected_project,pin.target_id,pin.runtime_manifest_digest
+       ) IS DISTINCT FROM source_scope
+    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound authority expired';
+    END IF;
     RETURN QUERY SELECT source_scope.project_id::text,source_scope.activation_id::text,c.config
     FROM hookstride_data.inbound_source_configs c
     WHERE c.id=source_scope.source_id AND c.project_id=source_scope.project_id
@@ -341,6 +349,12 @@ BEGIN
         IF NOT FOUND OR prior.fingerprint IS DISTINCT FROM body_digest THEN
             RAISE EXCEPTION USING ERRCODE='HS409',MESSAGE='inbound receipt differs';
         END IF;
+        IF hookstride_data.event_plan_inbound_pin() IS DISTINCT FROM pin
+           OR hookstride_data.event_plan_inbound_scope(
+               requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
+           ) IS DISTINCT FROM source_scope
+        THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound authority expired';
+        END IF;
         RETURN QUERY SELECT jsonb_build_object(
             'id',prior.id,'event_type',verified_type,'routed',prior.routed,'duplicate',true,
             'status',coalesce(CASE WHEN prior.credit_hold_status='held_for_credits'
@@ -392,7 +406,10 @@ BEGIN
            body_digest,octet_length(raw_json),routed);
     PERFORM hookstride_data.event_plan_debit_inbound(
         requested_project,receipt,body_digest,octet_length(raw_json));
-    IF pin.authority_until<=clock_timestamp() OR source_scope.expires_at<=clock_timestamp()
+    IF hookstride_data.event_plan_inbound_pin() IS DISTINCT FROM pin
+       OR hookstride_data.event_plan_inbound_scope(
+           requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
+       ) IS DISTINCT FROM source_scope
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound authority expired';
     END IF;
     RETURN QUERY SELECT jsonb_build_object(

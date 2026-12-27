@@ -61,7 +61,7 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 	}).routes())
 	defer server.Close()
 	client := server.Client()
-	client.Timeout = 5 * time.Second
+	client.Timeout = 12 * time.Second
 	const secret = "synthetic-versioned-custom-source-secret"
 	send := func(id, body string, valid bool, expected int) []byte {
 		t.Helper()
@@ -99,6 +99,17 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 			t.Fatal("invalid inbound receipt")
 		}
 		return receipt
+	}
+	if mode == "expiry" {
+		if _, found, err := managed.get(ctx, source); err != nil || !found {
+			t.Fatal("source authority expired before fixture request")
+		}
+		started := time.Now()
+		send(source, `{"id":"authority-expiry","type":"fixture.expiry"}`, true, 503)
+		if time.Since(started) < 6*time.Second {
+			t.Fatal("fixture failed before actual delivery insert delay")
+		}
+		return
 	}
 	if mode == "drift" {
 		send(source, `{"id":"role-drift","type":"fixture.fanout"}`, true, 503)

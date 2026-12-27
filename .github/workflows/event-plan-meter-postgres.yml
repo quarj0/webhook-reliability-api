@@ -159,6 +159,7 @@ jobs:
               "test_initial_target_must_include_exact_full_production_roster",
               "test_restricted_custom_inbound_actual_https_once_per_notification",
               "test_restricted_custom_inbound_actual_https_grandfathered_event_credit",
+              "test_restricted_inbound_late_source_authority_expiry_rolls_back",
               "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
               "test_restricted_outbound_actual_https_grandfathered_event_credit",
               "test_versioned_witness_rejects_committed_event_and_unconsumed_marker",
