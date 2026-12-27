@@ -1,0 +1,367 @@
+"""Dormant same-database Custom source/target activation proof.
+
+No live call path, payment or readiness is enabled; full runtime authority is
+not yet implemented. Only disposable synthetic fixtures stub readiness.
+"""
+import hashlib
+import json
+from datetime import timedelta
+from uuid import UUID
+
+from django.db import DatabaseError, connection, transaction
+from django.utils import timezone
+
+from apps.controlplane.models import ProjectSubscription
+from apps.webhooks.models import Project
+
+from .custom_eligibility import custom_commercial_eligible, expired_self_service_contract
+from .custom_periods import active_custom_period, pending_custom_period
+from .go_escrow import GoEscrowConflict, _settle_locked, _target_usage, _usage_matches_grant
+from .models import (
+    CustomGoPeriodAllocation,
+    CustomWorkspacePeriod,
+    WorkspaceEnterpriseContract,
+    WorkspaceGoAllocation,
+)
+from .renewal import clear_renewal
+from .workspace_entitlements import lock_workspace
+
+
+def checkout_runtime_ready(project, policy, selection):
+    return False
+
+
+def activation_runtime_ready(period, allocation):
+    return False
+
+
+def paid_period_runtime_ready(period):
+    return False
+
+
+def paid_period_activation_confirmed(period):
+    """Historical source timestamp alone is not proof of the target grant."""
+    if not period.starts_at or not period.contract_id or not period.activation_digest:
+        return False
+    allocation = CustomGoPeriodAllocation.objects.filter(
+        period_id=period.pk, workspace_id=period.workspace_id,
+        activation_confirmed_at=period.starts_at, activation_digest=period.activation_digest,
+        units=period.credit_units,
+    ).first()
+    if (
+        allocation is None or allocation.terms_digest != period.quote.terms_digest
+        or allocation.runtime_manifest_digest != period.quote.policy.runtime_manifest_digest
+    ):
+        return False
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+                   JOIN hookstride_data.workspace_escrow_authority a
+                     ON a.singleton AND a.id=g.target_id
+                   WHERE g.period_id=%s AND g.workspace_id=%s AND g.target_id=%s
+                     AND g.billing_record_id=%s AND g.contract_id=%s
+                     AND g.starts_at=%s AND g.ends_at=%s AND g.published_at=g.starts_at
+                     AND g.allocated=%s AND g.project_limit=%s AND g.retention_days=%s
+                     AND g.delivery_capacity_per_second=%s AND g.payload_policy=%s
+                     AND g.terms_sha256=%s AND g.runtime_manifest_digest=%s
+                     AND g.activation_digest=%s)""",
+                (period.pk, period.workspace_id, allocation.target_id, period.record_id,
+                 period.contract_id, period.starts_at, period.ends_at, period.credit_units,
+                 period.project_limit, period.retention_days, period.delivery_capacity_per_second,
+                 period.payload_policy, allocation.terms_digest, allocation.runtime_manifest_digest,
+                 period.activation_digest),
+            )
+            return cursor.fetchone()[0] is True
+    except DatabaseError:
+        return False
+
+
+def legacy_purchase_allowed(workspace_id):
+    # This dormant foundation has no exact financial settlement/erasure
+    # witness. No source timestamp alone can reopen legacy purchase paths.
+    return not CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exists()
+
+
+def legacy_intake_allowed(workspace_id):
+    """Pending payment alone must not interrupt the existing Free intake."""
+    if not CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exists():
+        return True
+    return not (
+        active_custom_period(workspace_id)
+        or CustomWorkspacePeriod.objects.filter(
+            workspace_id=workspace_id, starts_at__isnull=False,
+        ).exists()
+        or CustomGoPeriodAllocation.objects.filter(
+            workspace_id=workspace_id, activation_confirmed_at__isnull=False,
+        ).exists()
+    )
+
+
+def _pending(workspace_id, period_id):
+    row = pending_custom_period(workspace_id)
+    if (
+        row is None or row.pk != period_id or row.activation_review_at is not None
+        or row.activation_deadline <= timezone.now() or row.quote.policy.revoked_at is not None
+    ):
+        raise GoEscrowConflict("Exact pending paid Custom period unavailable.")
+    return row
+
+
+def _scope(workspace_id, limit):
+    ids = [str(pk) for pk in Project.objects.filter(
+        account_id=workspace_id, is_active=True, environment=Project.Environment.PRODUCTION,
+    ).order_by("pk").values_list("pk", flat=True)[:limit + 1]]
+    if not 0 < len(ids) <= limit:
+        raise GoEscrowConflict("Custom project scope is outside purchased capacity.")
+    return ids
+
+
+def _same_target(cursor, expected):
+    cursor.execute("SET LOCAL lock_timeout='2s'")
+    cursor.execute("SET LOCAL statement_timeout='5s'")
+    cursor.execute("SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton")
+    row = cursor.fetchone()
+    if row is None or row[0] != expected:
+        raise GoEscrowConflict("The same-database Custom target must be verified.")
+
+
+def _digest(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    ).hexdigest()
+
+
+@transaction.atomic(durable=True)
+def reserve_pending_custom_period(*, workspace_id, period_id, target_id):
+    workspace_id, period_id, target_id = map(UUID, map(str, (workspace_id, period_id, target_id)))
+    if not target_id.int:
+        raise GoEscrowConflict("A pinned Custom target is required.")
+    lock_workspace(workspace_id, require_active=True)
+    period = _pending(workspace_id, period_id)
+    with connection.cursor() as cursor:
+        _same_target(cursor, target_id)
+    if WorkspaceGoAllocation.objects.filter(
+        workspace_id=workspace_id, consumed__isnull=True,
+    ).exclude(source=WorkspaceGoAllocation.Source.FREE, target_id=target_id).exists():
+        raise GoEscrowConflict("Paid or unbound legacy grant requires exact reconciliation.")
+    if CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exclude(
+        pk=period_id,
+    ).exists():
+        raise GoEscrowConflict("Prior Custom period requires independent sealed reconciliation.")
+    fields = {
+        "workspace_id": workspace_id, "target_id": target_id,
+        "terms_digest": period.quote.terms_digest,
+        "runtime_manifest_digest": period.quote.policy.runtime_manifest_digest,
+        "project_ids": _scope(workspace_id, period.project_limit), "units": period.credit_units,
+    }
+    allocation, created = CustomGoPeriodAllocation.objects.get_or_create(
+        period_id=period_id, defaults=fields,
+    )
+    if not created and (
+        any(getattr(allocation, key) != value for key, value in fields.items())
+        or allocation.reconciled_at is not None or allocation.seal_requested_at is not None
+    ):
+        raise GoEscrowConflict("The immutable Custom reservation differs from this handoff.")
+    return allocation
+
+
+@transaction.atomic
+def request_custom_seal(*, workspace_id, period_id):
+    lock_workspace(workspace_id)
+    if not CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id, pk=period_id).exists():
+        raise GoEscrowConflict("Exact Custom period unavailable.")
+    row = CustomGoPeriodAllocation.objects.filter(
+        workspace_id=workspace_id, period_id=period_id,
+    ).first()
+    if row is not None and row.seal_requested_at is None:
+        row.seal_requested_at = timezone.now()
+        row.save(update_fields=["seal_requested_at"])
+    return row
+
+
+def _read_preparation(cursor, period, allocation):
+    cursor.execute(
+        """SELECT workspace_id,target_id,billing_record_id,project_ids,allocated,
+           project_limit,retention_days,delivery_capacity_per_second,payload_policy,
+           terms_sha256,runtime_manifest_digest,prepared_at,expires_at,clock_timestamp()
+           FROM hookstride_data.custom_period_preparations WHERE period_id=%s FOR SHARE""",
+        (period.pk,),
+    )
+    row = cursor.fetchone()
+    expected = (
+        allocation.workspace_id, allocation.target_id, period.record_id,
+        [UUID(pk) for pk in allocation.project_ids], allocation.units, period.project_limit,
+        period.retention_days, period.delivery_capacity_per_second, period.payload_policy,
+        allocation.terms_digest, allocation.runtime_manifest_digest,
+    )
+    if row is None or tuple(row[:11]) != expected or not (
+        row[11] <= row[13] < row[12] <= period.activation_deadline
+    ):
+        raise GoEscrowConflict("Exact target preparation is stale or differs from source.")
+    prepared, expires, _ = row[11:]
+    digest = _digest({
+        "period": str(period.pk), "workspace": str(allocation.workspace_id),
+        "target": str(allocation.target_id), "record": str(period.record_id),
+        "projects": allocation.project_ids, "units": allocation.units,
+        "project_limit": period.project_limit, "retention_days": period.retention_days,
+        "rate": period.delivery_capacity_per_second, "payload": period.payload_policy,
+        "terms": allocation.terms_digest, "runtime": allocation.runtime_manifest_digest,
+        "prepared_at": prepared.isoformat(), "expires_at": expires.isoformat(),
+    })
+    return prepared, expires, digest
+
+
+def _settle_old_free(cursor, allocation):
+    rows = list(WorkspaceGoAllocation.objects.select_for_update().filter(
+        workspace_id=allocation.workspace_id, consumed__isnull=True,
+    ).order_by("month")[:13])
+    if len(rows) > 12:
+        raise GoEscrowConflict("Legacy reservation history requires bounded reconciliation.")
+    cursor.execute(
+        """SELECT allocation_id,month,allocation_epoch,allocated,expires_at,consumed
+           FROM hookstride_data.workspace_intake_grants
+           WHERE workspace_id=%s AND sealed_at IS NULL ORDER BY month LIMIT 13 FOR UPDATE""",
+        (allocation.workspace_id,),
+    )
+    targets = cursor.fetchall()
+    if len(rows) != len(targets):
+        raise GoEscrowConflict("Current legacy target and source reservations differ.")
+    receipts = []
+    for old, target in zip(rows, targets, strict=True):
+        if (
+            old.source != WorkspaceGoAllocation.Source.FREE or old.target_id != allocation.target_id
+            or old.refund_seal_requested_at is not None
+            or target[:5] != (old.pk, old.month, old.epoch, old.units, old.expires_at)
+        ):
+            raise GoEscrowConflict("Legacy reservation requires exact Free reconciliation.")
+        cursor.execute(
+            "SELECT project_id FROM hookstride_data.workspace_intake_grant_projects "
+            "WHERE allocation_id=%s", (old.pk,),
+        )
+        if {str(pid) for (pid,) in cursor} != set(old.project_ids):
+            raise GoEscrowConflict("Legacy project scope differs from its source.")
+        consumed, usage = target[5], _target_usage(cursor, old.workspace_id, old.month)
+        if not _usage_matches_grant(old, consumed, usage):
+            raise GoEscrowConflict("Legacy target consumption differs from source scope.")
+        cursor.execute(
+            """UPDATE hookstride_data.workspace_intake_grants SET sealed_at=clock_timestamp()
+               WHERE workspace_id=%s AND month=%s AND allocation_id=%s AND sealed_at IS NULL""",
+            (old.workspace_id, old.month, old.pk),
+        )
+        if cursor.rowcount != 1:
+            raise GoEscrowConflict("Legacy grant changed during atomic transition.")
+        cursor.execute("SELECT clock_timestamp()")
+        _settle_locked(old.workspace_id, old.pk, consumed, usage, observed_at=cursor.fetchone()[0])
+        receipts.append({"allocation": str(old.pk), "consumed": consumed, "usage": usage})
+    return receipts
+
+
+def _publish_same_database_grant(cursor, period, allocation, started, end, contract, digest):
+    cursor.execute(
+        """INSERT INTO hookstride_data.custom_period_grants
+           (period_id,workspace_id,target_id,billing_record_id,contract_id,starts_at,ends_at,
+            allocated,project_limit,retention_days,delivery_capacity_per_second,payload_policy,
+            terms_sha256,runtime_manifest_digest,activation_digest)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (period.pk, allocation.workspace_id, allocation.target_id, period.record_id, contract.pk,
+         started, end, allocation.units, period.project_limit, period.retention_days,
+         period.delivery_capacity_per_second, period.payload_policy, allocation.terms_digest,
+         allocation.runtime_manifest_digest, digest),
+    )
+    cursor.executemany(
+        """INSERT INTO hookstride_data.custom_period_projects(period_id,workspace_id,project_id)
+           VALUES(%s,%s,%s)""",
+        [(period.pk, allocation.workspace_id, UUID(pid)) for pid in allocation.project_ids],
+    )
+    cursor.execute(
+        """UPDATE hookstride_data.custom_period_grants SET published_at=%s,
+           authority_until=least(%s::timestamptz,clock_timestamp()+interval '90 seconds')
+           WHERE period_id=%s AND published_at IS NULL AND sealed_at IS NULL""",
+        (started, end, period.pk),
+    )
+    if cursor.rowcount != 1:
+        raise GoEscrowConflict("Custom target publication did not commit exact authority.")
+
+
+@transaction.atomic(durable=True)
+def activate_paid_custom_period(*, workspace_id, period_id):
+    """Same database commit or no change to Free or purchased clock.
+
+    Dormant owner-only prototype. No production least-privilege wrapper or
+    real runtime readiness witness has been integrated.
+    """
+    workspace_id, period_id = UUID(str(workspace_id)), UUID(str(period_id))
+    row = CustomGoPeriodAllocation.objects.get(workspace_id=workspace_id, period_id=period_id)
+    with connection.cursor() as cursor:
+        _same_target(cursor, row.target_id)
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+            (f"hookstride-go-escrow:{workspace_id}",),
+        )
+        lock_workspace(workspace_id, require_active=True)
+        period = _pending(workspace_id, period_id)
+        row.refresh_from_db()
+        if row.seal_requested_at or row.reconciled_at or row.activation_confirmed_at:
+            raise GoEscrowConflict("Custom allocation already stopped or transitioned.")
+        if _scope(workspace_id, period.project_limit) != row.project_ids:
+            raise GoEscrowConflict("Prepared project scope changed.")
+        now = timezone.now()
+        project = Project.objects.select_related("account", "subscription").get(
+            pk=period.quote.project_id, account_id=workspace_id,
+            environment=Project.Environment.PRODUCTION,
+        )
+        if not custom_commercial_eligible(project, now, pending_period_id=period.pk):
+            raise GoEscrowConflict("Existing commercial authority prevents transition.")
+        if expired_self_service_contract(workspace_id, now) is not None:
+            raise GoEscrowConflict("Historical Custom settlement witness unavailable.")
+        if not activation_runtime_ready(period, row):
+            raise GoEscrowConflict("Full pending Custom runtime readiness unavailable.")
+        prepared, expires, prep_digest = _read_preparation(cursor, period, row)
+        receipts = _settle_old_free(cursor, row)
+        # Existing hold admission takes a share lock on the very legacy grant
+        # rows now sealed under our exclusive lock. This final read sees any
+        # old hold committed before the seal. A held-but-logically-expired row
+        # must finish its existing scrub/notice transaction first too.
+        cursor.execute(
+            "SELECT EXISTS(SELECT FROM hookstride_data.credit_holds "
+            "WHERE workspace_id=%s AND state='held')", (workspace_id,),
+        )
+        if cursor.fetchone()[0]:
+            raise GoEscrowConflict("Resolve existing credit holds under their original terms.")
+        cursor.execute("SELECT clock_timestamp()")
+        started = cursor.fetchone()[0]
+        if not period.verified_at <= started < min(expires, period.activation_deadline):
+            raise GoEscrowConflict("Paid activation window expired.")
+        end = started + timedelta(days=30)
+        contract = WorkspaceEnterpriseContract.objects.create(
+            workspace_id=workspace_id, reference=f"self-service-custom:{period.quote_id}",
+            valid_from=started, valid_until=end, approved_at=started,
+        )
+        digest = _digest({
+            "preparation": prep_digest, "period": str(period.pk), "contract": str(contract.pk),
+            "start": started.isoformat(), "end": end.isoformat(), "legacy_receipts": receipts,
+        })
+        period.contract = contract
+        period.starts_at, period.ends_at, period.activation_digest = started, end, digest
+        period.save(update_fields=["contract", "starts_at", "ends_at", "activation_digest"])
+        _publish_same_database_grant(cursor, period, row, started, end, contract, digest)
+        sub = ProjectSubscription.objects.select_for_update().get(
+            pk=period.record.subscription_id, project__account_id=workspace_id,
+            project__environment=Project.Environment.PRODUCTION,
+        )
+        sub.plan_code, sub.provider, sub.status = "custom", "direct", "active"
+        sub.current_period_end = end
+        clear_renewal(sub)
+        sub.save(update_fields=[
+            "plan_code", "provider", "status", "current_period_end", "metadata", "updated_at",
+        ])
+        row.prepared_at, row.preparation_expires_at, row.preparation_digest = (
+            prepared, expires, prep_digest,
+        )
+        row.activation_confirmed_at, row.activation_digest = started, digest
+        row.save(update_fields=[
+            "prepared_at", "preparation_expires_at", "preparation_digest",
+            "activation_confirmed_at", "activation_digest",
+        ])
+        return row

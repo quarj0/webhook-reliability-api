@@ -32,6 +32,12 @@ class EventQuotaExceeded(APIException):
         )
 
 
+class CustomMeterUnavailable(APIException):
+    status_code = 503
+    default_code = "CUSTOM_METER_UNAVAILABLE"
+    default_detail = "The workspace Custom metering authority is temporarily unavailable."
+
+
 class EventCreditsExhausted(APIException):
     status_code = 402
     default_code = "EVENT_CREDITS_EXHAUSTED"
@@ -65,6 +71,10 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     require_django_delivery(project.pk)
     lock_workspace(project.account_id, require_active=True)
     require_unfrozen_django_admission(project.pk)
+    from apps.billing.custom_runtime import legacy_intake_allowed
+
+    if not legacy_intake_allowed(project.account_id):
+        raise CustomMeterUnavailable()
     external = ProjectSubscription.objects.select_for_update().filter(
         project_id=project.pk,
         provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
