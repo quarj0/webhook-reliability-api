@@ -223,3 +223,25 @@ def test_sync_image_files_support_django_startup(tmp_path):
         check=True,
         timeout=45,
     )
+
+
+def test_config_sync_startup_grace_retains_real_readiness_and_steady_checks():
+    import yaml
+
+    root = SCRIPT.parents[2]
+    for name in ("docker-compose.go-staging.yml", "docker-compose.go-staging.registry.yml"):
+        services = yaml.safe_load((root / name).read_text())["services"]
+        sync = services["config-sync"]
+        assert sync["healthcheck"] == {
+            "test": [
+                "CMD", "python", "-c",
+                (
+                    "import os, time; p = '/tmp/hookstride-go-project-synced'; "
+                    "raise SystemExit(not os.path.isfile(p) or "
+                    "time.time() - os.path.getmtime(p) > 120)"
+                ),
+            ],
+            "interval": "5s", "timeout": "3s", "retries": 6, "start_period": "150s",
+        }
+        assert sync["depends_on"]["init-schema"]["condition"] == "service_completed_successfully"
+        assert services["go-worker"]["depends_on"]["config-sync"]["condition"] == "service_healthy"

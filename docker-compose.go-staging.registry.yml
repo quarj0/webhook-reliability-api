@@ -177,7 +177,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 6
-      start_period: 45s
+      start_period: 150s
     depends_on:
       init-schema:
         condition: service_completed_successfully
