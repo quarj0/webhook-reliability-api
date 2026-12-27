@@ -52,50 +52,38 @@ type dashboardStudioCommand struct {
 	PayloadDigest string `json:"payload_sha256,omitempty"`
 }
 
-// Some dotenv transports strip the JSON quotes from a single ID/key pair.
-// Keep the same explicit ID and canonical public key checks for every format.
-var studioCompactKey = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,39})[[:space:]]*:[[:space:]]*([A-Za-z0-9_-]{43})$`)
-
-func studioVerificationKeys(raw string) (map[string]ed25519.PublicKey, error) {
-	if len(raw) == 0 || len(raw) > 1024 {
-		return nil, errors.New("private Studio verification requires a current key set")
-	}
-	raw = strings.TrimSpace(raw)
-	if len(raw) >= 2 && raw[0] == '\'' && raw[len(raw)-1] == '\'' {
-		raw = strings.TrimSpace(raw[1 : len(raw)-1])
-	}
-	var wrapped string
-	if strings.HasPrefix(raw, `"`) && json.Unmarshal([]byte(raw), &wrapped) == nil {
-		raw = strings.TrimSpace(wrapped)
-	}
-	// A literal backslash before each JSON quote can survive env-file expansion.
-	if strings.HasPrefix(raw, `{\"`) {
-		raw = strings.ReplaceAll(raw, `\"`, `"`)
-	}
-	var entries map[string]string
-	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
-		if strings.HasPrefix(raw, "{") && strings.HasSuffix(raw, "}") {
-			raw = strings.TrimSpace(raw[1 : len(raw)-1])
+// Trust is published by the pinned fleet sync. Bound concurrent lookups
+// independently of public intake and never retain a revoked or expired key.
+func (a api) managedStudioRoutes(store postgresStore) http.Handler {
+	slots := make(chan struct{}, 8)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Hookstride-Data-Plane", "go")
+		ids := r.Header.Values(dashboardStudioKeyID)
+		if len(ids) != 1 || !studioKeyIDPattern.MatchString(ids[0]) {
+			writeStoreError(w, errAuthorization)
+			return
 		}
-		pair := studioCompactKey.FindStringSubmatch(raw)
-		if pair == nil {
-			return nil, errors.New("expected Studio verification map or id:public-key")
+		select {
+		case slots <- struct{}{}:
+		default:
+			writeError(w, http.StatusServiceUnavailable, "Studio unavailable")
+			return
 		}
-		entries = map[string]string{pair[1]: pair[2]}
-	}
-	if len(entries) == 0 || len(entries) > 4 {
-		return nil, errors.New("expected one to four Studio verification keys")
-	}
-	keys := make(map[string]ed25519.PublicKey, len(entries))
-	for id, encoded := range entries {
-		key, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
-		if !studioKeyIDPattern.MatchString(id) || err != nil || len(key) != ed25519.PublicKeySize ||
-			base64.RawURLEncoding.EncodeToString(key) != encoded {
-			return nil, errors.New("invalid private Studio verification key")
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		var key []byte
+		err := store.db.QueryRow(ctx, `SELECT public_key FROM hookstride_data.studio_verifier
+			WHERE singleton AND expires_at > clock_timestamp()`).Scan(&key)
+		cancel()
+		<-slots
+		if err != nil || len(key) != ed25519.PublicKeySize {
+			writeError(w, http.StatusServiceUnavailable, "Studio unavailable")
+			return
 		}
-		keys[id] = ed25519.PublicKey(key)
-	}
-	return keys, nil
+		digest := sha256.Sum256(key)
+		keys := map[string]ed25519.PublicKey{hex.EncodeToString(digest[:16]): key}
+		a.dashboardStudioRoutes(keys, store.resolveDashboardStudio).ServeHTTP(w, r)
+	})
 }
 
 func readDashboardStudioCommand(w http.ResponseWriter, r *http.Request, keys map[string]ed25519.PublicKey, action string, now time.Time) (dashboardStudioCommand, bool) {

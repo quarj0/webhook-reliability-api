@@ -217,6 +217,13 @@ CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_read_keys (
 -- Separate delegated dashboard writes from both public API credentials and
 -- dashboard history reads. A row binds the commissioned workspace, project,
 -- ownership handoff and exact current configuration generation.
+CREATE TABLE IF NOT EXISTS hookstride_data.studio_verifier (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    public_key bytea NOT NULL CHECK (octet_length(public_key) = 32),
+    expires_at timestamptz NOT NULL CHECK (isfinite(expires_at))
+);
+REVOKE ALL ON TABLE hookstride_data.studio_verifier FROM PUBLIC;
+
 CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_replay_keys (
     project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
     workspace_id uuid NOT NULL,

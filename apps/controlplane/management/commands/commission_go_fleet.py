@@ -15,10 +15,32 @@ from apps.controlplane.go_fleet_commission import _require_guards, commission_wo
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
+from apps.destinations.models import StudioVerifier
 from apps.events.django_admission import AdmissionFreezeConflict
 from apps.webhooks.models import Account, Project
 
 WORKSPACE_BATCH_SIZE = 100
+
+
+def sync_studio_verifier(target, expected_target):
+    # A missing migration during rolling deployment must not block ordinary delivery.
+    with target.transaction(), target.cursor() as cursor:
+        cursor.execute("SET LOCAL statement_timeout = '3s'")
+        cursor.execute("SELECT to_regclass('hookstride_data.studio_verifier')")
+        if cursor.fetchone()[0] is None:
+            return
+        public = StudioVerifier.objects.filter(pk=1).values_list("public_key", flat=True).first()
+        if not public or len(public) != 32:
+            cursor.execute("DELETE FROM hookstride_data.studio_verifier WHERE singleton")
+            return
+        cursor.execute(
+            """INSERT INTO hookstride_data.studio_verifier(singleton, public_key, expires_at)
+               SELECT true, %s, statement_timestamp() + interval '5 minutes'
+               FROM hookstride_data.workspace_escrow_authority WHERE singleton AND id=%s
+               ON CONFLICT (singleton) DO UPDATE SET
+                   public_key=EXCLUDED.public_key, expires_at=EXCLUDED.expires_at""",
+            (bytes(public), expected_target),
+        )
 
 
 def active_workspace_ids():
@@ -189,6 +211,10 @@ class Command(BaseCommand):
             if options["check"]:
                 self.stdout.write("Fleet target identity, roles and database guards verified.")
                 return
+            try:
+                sync_studio_verifier(target, options["expected_target_id"])
+            except (DatabaseError, psycopg.Error):
+                self.stderr.write("Studio verifier sync unavailable. Existing trust will expire.")
             for workspace in active_workspace_ids():
                 try:
                     state = commission_workspace(

@@ -38,15 +38,9 @@ if args.django:
     assert not networks["dashboard"].get("external", False)
     assert dashboard_members == {"api"}
     assert set(services["api"]["networks"]) == {"default", "dashboard"}
-    api_env = services["api"]["environment"]
-    assert api_env["HOOKSTRIDE_GO_STUDIO_PRIVATE_ORIGIN"] == "http://hookstride-go-dashboard:8092"
-    assert "HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS" not in api_env
-    for name, service in services.items():
-        if name != "api":
-            assert not any(
-                key.startswith("HOOKSTRIDE_GO_STUDIO_")
-                for key in service.get("environment", {})
-            ), name
+    for service in services.values():
+        assert not any(key.startswith("HOOKSTRIDE_GO_STUDIO_")
+                       for key in service.get("environment", {}))
     sys.exit(0)
 
 worker = services["go-worker"]
@@ -126,8 +120,7 @@ assert "Method(`GET`)" in public_api_rule and "Method(`POST`)" in public_api_rul
 assert "/go/health/" in public_api_rule and "/go/api/v1/events/" in public_api_rule
 assert "PathPrefix" not in public_api_rule and "export" not in public_api_rule
 assert "HOOKSTRIDE_GO_PUBLIC_API_ENABLED" not in api["environment"]
-assert api["environment"]["HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR"] == "0.0.0.0:8092"
-assert "HOOKSTRIDE_GO_STUDIO_SIGNING_SEED" not in api["environment"]
+assert not any(key.startswith("HOOKSTRIDE_GO_STUDIO_") for key in api["environment"])
 assert all("8092" not in value and "/internal/v2/dashboard/studio" not in value
            for value in labels.values())
 for name, service in services.items():

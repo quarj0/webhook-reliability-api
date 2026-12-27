@@ -738,9 +738,7 @@ GO_TRUSTED_REFERENCE_TARGET_ID = env_optional_text(
 GO_SCOPED_EVENT_KEYS_ENABLED = True
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
 GO_DASHBOARD_REPLAY_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN", "")
-GO_STUDIO_PRIVATE_ORIGIN = env_optional_text("HOOKSTRIDE_GO_STUDIO_PRIVATE_ORIGIN", "")
-GO_STUDIO_SIGNING_KEY_ID = env_optional_text("HOOKSTRIDE_GO_STUDIO_SIGNING_KEY_ID", "")
-GO_STUDIO_SIGNING_SEED = env_optional_text("HOOKSTRIDE_GO_STUDIO_SIGNING_SEED", "")
+GO_STUDIO_PRIVATE_ORIGIN = "http://hookstride-go-dashboard:8092"
 # Dedicated execute-only polling control credential; dormant until commissioned.
 GO_POLLING_CONTROL_DATABASE_URL = env_optional_text(
     "HOOKSTRIDE_GO_POLLING_CONTROL_DATABASE_URL", "",

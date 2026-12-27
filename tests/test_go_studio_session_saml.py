@@ -11,9 +11,15 @@ import pytest
 from apps.destinations.go_studio_session import CONTRACT, _exchange
 from apps.webhooks.models import Endpoint
 from tests import test_saml_workspace_login as saml_fixture
-from tests.test_go_studio_session import ENCODED_SEED, PUBLIC
+from tests.test_go_studio_session import FIXTURE_ROOT, PUBLIC
 
 configured = saml_fixture.configured
+
+
+@pytest.fixture(autouse=True)
+def studio_root(settings):
+    # Establish the deployment root before MFA credentials are encrypted.
+    settings.SECRET_KEY = FIXTURE_ROOT
 
 
 @pytest.mark.django_db
@@ -22,8 +28,6 @@ def test_signed_saml_native_studio_is_confined_to_workspace(
 ):
     workspace, _, own, other, _, _, _, manager, binding = configured
     settings.GO_STUDIO_PRIVATE_ORIGIN = "http://hookstride-go-dashboard:8092"
-    settings.GO_STUDIO_SIGNING_KEY_ID = "fixture"
-    settings.GO_STUDIO_SIGNING_SEED = ENCODED_SEED
     for project in (own, other):
         project.django_admission_epoch = uuid4()
         project.save(update_fields=["django_admission_epoch"])

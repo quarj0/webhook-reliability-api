@@ -232,8 +232,7 @@ def test_go_api_provisions_private_studio_listener(suffix):
     api = yaml.safe_load(manifest.read_text())["services"]["go-api"]
     env = api["environment"]
     assert "HOOKSTRIDE_GO_PROJECT_ADMISSION" not in env
-    assert env["HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR"] == "0.0.0.0:8092"
-    for key in ("HOOKSTRIDE_GO_FLEET_TARGET_ID", "HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS"):
-        assert key in env[key]
+    assert not any(key.startswith("HOOKSTRIDE_GO_STUDIO_") for key in env)
+    assert "HOOKSTRIDE_GO_FLEET_TARGET_ID" in env["HOOKSTRIDE_GO_FLEET_TARGET_ID"]
     assert "hookstride-go-dashboard" in api["networks"]["dashboard"]["aliases"]
     assert "8092" not in str(api.get("ports", [])) + str(api.get("labels", {}))

@@ -3,7 +3,6 @@
 import base64
 import json
 import logging
-import re
 import time
 from hashlib import sha256
 from json import loads as _decode_receipt
@@ -13,7 +12,6 @@ from uuid import UUID
 import anyio
 import httpx
 from asgiref.sync import async_to_sync
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from django.conf import settings
 from django.db import transaction
 from django.http import Http404
@@ -31,6 +29,7 @@ from apps.events.go_dashboard_replay import locked_replay_project as locked_dash
 from apps.webhooks.models import Endpoint
 
 from .go_test import TEST_STUDIO_WORKFLOW, GoTestInput, GoTestThrottle
+from .studio_trust import studio_signer as _signer
 
 logger = logging.getLogger(__name__)
 
@@ -40,22 +39,10 @@ _QUICK_PAYLOAD = '{"source":"destination_setup"}'
 _PRIVATE_TOTAL_TIMEOUT = 3.0
 _headers = {"Cache-Control": "private, no-store"}
 _fields = {"request_id", "workflow", "event_type", "payload_json"}
-_key_id = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
-_seed = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 class UnconfirmedStudioCommand(Exception):
     """Do not infer non-acceptance from a missing or malformed receipt."""
-
-
-def _signer():
-    key_id, data = settings.GO_STUDIO_SIGNING_KEY_ID, settings.GO_STUDIO_SIGNING_SEED
-    if not (_key_id.fullmatch(key_id) and _seed.fullmatch(data)):
-        raise ValueError("The private Studio signer is not commissioned.")
-    seed = base64.urlsafe_b64decode(data + "=")
-    if len(seed) != 32 or base64.urlsafe_b64encode(seed).decode("ascii").rstrip("=") != data:
-        raise ValueError("The private Studio signer is not commissioned.")
-    return key_id, Ed25519PrivateKey.from_private_bytes(seed)
 
 
 def _origin():

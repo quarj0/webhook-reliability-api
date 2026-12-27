@@ -104,19 +104,11 @@ func TestDashboardStudioSignaturesAndPublicRouteIsolation(t *testing.T) {
 	}
 	t.Run("public trust overlap and retirement", func(t *testing.T) {
 		next := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x62}, ed25519.SeedSize))
-		keyText := func(key ed25519.PrivateKey) string {
-			return base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+		overlap := map[string]ed25519.PublicKey{
+			"fixture": signer.Public().(ed25519.PublicKey),
+			"next":    next.Public().(ed25519.PublicKey),
 		}
-		overlap, err := studioVerificationKeys(
-			`{"fixture":"` + keyText(signer) + `","next":"` + keyText(next) + `"}`,
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		retired, err := studioVerificationKeys(`{"next":"` + keyText(next) + `"}`)
-		if err != nil {
-			t.Fatal(err)
-		}
+		retired := map[string]ed25519.PublicKey{"next": next.Public().(ed25519.PublicKey)}
 		authorization := func(ring map[string]ed25519.PublicKey, name string, key ed25519.PrivateKey) bool {
 			request := studioSignedRequest(t, base, key)
 			request.Header.Set(dashboardStudioKeyID, name)
@@ -208,11 +200,15 @@ func TestDashboardStudioCanonicalScopedAdmissionAndSignedRetry(t *testing.T) {
 	signer := studioFixtureSigner()
 	admission := newProjectAdmission(4, 8, store.resolveAdmissionProject)
 	apiInstance := api{admission: admission, writes: newGroupedIntake(store), publicV2API: true}
-	private := apiInstance.dashboardStudioRoutes(map[string]ed25519.PublicKey{"fixture": signer.Public().(ed25519.PublicKey)}, store.resolveDashboardStudio)
+	private := apiInstance.managedStudioRoutes(store)
+	public := signer.Public().(ed25519.PublicKey)
+	fingerprint := sha256.Sum256(public)
 	scope := dashboardStudioScope{Project: owner.project, Workspace: studioFixtureWorkspace, Destination: owner.endpoints[0], Handoff: studioFixtureHandoff}
 	send := func(cmd dashboardStudioCommand) *httptest.ResponseRecorder {
 		resp := httptest.NewRecorder()
-		private.ServeHTTP(resp, studioSignedRequest(t, cmd, signer))
+		req := studioSignedRequest(t, cmd, signer)
+		req.Header.Set(dashboardStudioKeyID, hex.EncodeToString(fingerprint[:16]))
+		private.ServeHTTP(resp, req)
 		return resp
 	}
 	assertStatus := func(want int, resp *httptest.ResponseRecorder) {
@@ -221,7 +217,13 @@ func TestDashboardStudioCanonicalScopedAdmissionAndSignedRetry(t *testing.T) {
 			t.Fatalf("got %d want %d: %s", resp.Code, want, resp.Body)
 		}
 	}
-	capability := send(studioFixtureCommand(scope, "capability", "", ""))
+	probe := studioFixtureCommand(scope, "capability", "", "")
+	exec("DELETE FROM hookstride_data.studio_verifier")
+	assertStatus(503, send(probe))
+	exec("INSERT INTO hookstride_data.studio_verifier VALUES (true,$1,now()-interval '1 second')", []byte(public))
+	assertStatus(503, send(probe))
+	exec("UPDATE hookstride_data.studio_verifier SET expires_at=now()+interval '5 minutes'")
+	capability := send(probe)
 	assertStatus(200, capability)
 	var cap struct {
 		Generation int64 `json:"generation"`
@@ -393,22 +395,5 @@ func verifyStudioFixtureReceiver(t *testing.T, r *http.Request, eventID, destina
 	expected, expectedErr := canonicalPayload(json.RawMessage(payload))
 	if canonicalErr != nil || expectedErr != nil || !bytes.Equal(canonical, expected) {
 		t.Error("receiver did not receive the authorized JSON payload")
-	}
-}
-
-func TestStudioVerificationKeyTransport(t *testing.T) {
-	public := studioFixtureSigner().Public().(ed25519.PublicKey)
-	key := base64.RawURLEncoding.EncodeToString(public)
-	canonical := `{"dev-1":"` + key + `"}`
-	for _, raw := range []string{canonical, "'" + canonical + "'", strconv.Quote(canonical), strings.ReplaceAll(canonical, `"`, `\"`), "dev-1:" + key, "{dev-1: " + key + "}"} {
-		keys, err := studioVerificationKeys(raw)
-		if err != nil || len(keys) != 1 || !bytes.Equal(keys["dev-1"], public) {
-			t.Fatal("valid deployment representation did not preserve the scoped key")
-		}
-	}
-	for _, raw := range []string{key, "{}", "{dev-1:" + key, "dev-1:" + key + "=", "dev-1:" + key + ",other:" + key, "BAD:" + key, "dev-1:short"} {
-		if _, err := studioVerificationKeys(raw); err == nil || strings.Contains(err.Error(), key) {
-			t.Fatal("invalid deployment representation accepted or logged")
-		}
 	}
 }

@@ -119,3 +119,10 @@ class InboundMTLSCredential(models.Model):
                 name="mtls_inbound_certificate_expiry",
             ),
         ]
+
+
+class StudioVerifier(models.Model):
+    """Public verification material for the private dashboard listener."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    public_key = models.BinaryField(max_length=32)

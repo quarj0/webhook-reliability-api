@@ -11,7 +11,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -20,19 +19,17 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.destinations.go_studio_session import CONTRACT, QUICK_WORKFLOW, _exchange
+from apps.destinations.studio_trust import studio_signer
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
 
-# Fixed test-only signer; production never uses test defaults.
-FIXTURE_SEED = b"9" * 32
-ENCODED_SEED = base64.urlsafe_b64encode(FIXTURE_SEED).decode("ascii").rstrip("=")
-PUBLIC = Ed25519PrivateKey.from_private_bytes(FIXTURE_SEED).public_key()
+FIXTURE_ROOT = "test-only-studio-control-plane-identity-" * 2
+with override_settings(SECRET_KEY=FIXTURE_ROOT):
+    KEY_ID, signer = studio_signer()
+    PUBLIC = signer.public_key()
+    ENCODED_SEED = base64.urlsafe_b64encode(signer.private_bytes_raw()).decode().rstrip("=")
 
 
-@override_settings(
-    GO_STUDIO_PRIVATE_ORIGIN="http://hookstride-go-dashboard:8092",
-    GO_STUDIO_SIGNING_SEED=ENCODED_SEED,
-    GO_STUDIO_SIGNING_KEY_ID="fixture",
-)
+@override_settings(SECRET_KEY=FIXTURE_ROOT)
 class GoStudioSessionTests(TestCase):
     def setUp(self):
         # Database rollback may reuse a user PK, but it does not roll back DRF's
@@ -86,7 +83,7 @@ class GoStudioSessionTests(TestCase):
         self.assertEqual(request.method, "POST")
         self.assertIsNone(request.headers.get("Authorization"))
         self.assertIsNone(request.headers.get("X-Hookstride-Delivery-Key"))
-        self.assertEqual(request.headers["X-Hookstride-Studio-Key-Id"], "fixture")
+        self.assertEqual(request.headers["X-Hookstride-Studio-Key-Id"], KEY_ID)
         PUBLIC.verify(
             base64.urlsafe_b64decode(request.headers["X-Hookstride-Studio-Signature"] + "=="),
             request.content,
@@ -441,7 +438,7 @@ class GoStudioSessionTests(TestCase):
 
     def test_fail_closed_if_signer_missing_or_scope_receipt_mismatches_and_no_key_fallback(self):
         with self.mock_go():
-            with override_settings(GO_STUDIO_SIGNING_SEED=""):
+            with override_settings(SECRET_KEY="weak"):
                 self.assertEqual(self.client.get(self.studio).status_code, 503)
             for origin in (
                 "https://public.example.invalid/",

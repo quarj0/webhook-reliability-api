@@ -264,32 +264,24 @@ func main() {
 	// command on the public mux. Missing keys never affect ordinary delivery.
 	var studio *http.Server
 	if fleet && admission != nil {
-		studioAddr := os.Getenv("HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR")
-		keyset := os.Getenv("HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS")
-		if keyset != "" {
-			keys, keyErr := studioVerificationKeys(keyset)
-			_, studioPort, addrErr := net.SplitHostPort(studioAddr)
-			_, publicPort, publicErr := net.SplitHostPort(listen)
-			if keyErr != nil {
-				log.Printf("private Studio trust configuration is invalid: %v", keyErr)
-			} else if addrErr != nil || publicErr != nil || studioPort != "8092" || studioPort == publicPort {
-				log.Print("private Studio listener requires a distinct port 8092")
-			} else if listener, listenErr := net.Listen("tcp", studioAddr); listenErr != nil {
-				log.Print("private Studio listener unavailable")
-			} else {
-				log.Print("private Studio listener ready on port 8092")
-				studio = &http.Server{
-					Handler: (api{admission: admission, writes: intake}).dashboardStudioRoutes(
-						keys, (postgresStore{ingressReader}).resolveDashboardStudio),
-					ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second,
-					WriteTimeout: 7 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4 * 1024,
-				}
-				go func() {
-					if err := studio.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-						log.Print("private Studio listener stopped")
-					}
-				}()
+		const studioAddr = "0.0.0.0:8092"
+		_, publicPort, publicErr := net.SplitHostPort(listen)
+		if publicErr != nil || publicPort == "8092" {
+			log.Print("private Studio listener requires a distinct port 8092")
+		} else if listener, listenErr := net.Listen("tcp", studioAddr); listenErr != nil {
+			log.Print("private Studio listener unavailable")
+		} else {
+			log.Print("private Studio listener ready on port 8092")
+			studio = &http.Server{
+				Handler:           (api{admission: admission, writes: intake}).managedStudioRoutes(postgresStore{ingressReader}),
+				ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second,
+				WriteTimeout: 7 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4 * 1024,
 			}
+			go func() {
+				if err := studio.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					log.Print("private Studio listener stopped")
+				}
+			}()
 		}
 	}
 	stopped := make(chan struct{})
