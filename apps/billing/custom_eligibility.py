@@ -71,6 +71,11 @@ def custom_commercial_eligible(project, now, *, pending_period_id=None):
     ):
         return False
 
+    from .event_plan_authority import event_plan_legacy_purchase_allowed
+
+    if not event_plan_legacy_purchase_allowed(workspace_id):
+        return False
+
     periods = CustomWorkspacePeriod.objects.filter(
         workspace_id=workspace_id,
         revoked_at__isnull=True,

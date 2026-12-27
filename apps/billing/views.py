@@ -30,7 +30,11 @@ from apps.billing.commercial_offers import (
     validate_settlement_authority,
 )
 from apps.billing.go_escrow_balances import outstanding_flex_credits
-from apps.billing.purchase_terms import is_billing_provider_reference, record_plan
+from apps.billing.purchase_terms import (
+    EVENT_PLAN_INTENT_PREFIX,
+    is_billing_provider_reference,
+    record_plan,
+)
 from apps.billing.renewal import (
     PREFIX,
     apply_verified_consent,
@@ -336,6 +340,11 @@ def _reconcile_verified_payment(reference):
     """
     from apps.billing.custom_checkout import anchor as custom_charge_anchor
     from apps.billing.custom_checkout import settle_custom_payment
+    from apps.billing.event_plan_authority import (
+        event_plan_anchor,
+        event_plan_legacy_purchase_allowed,
+        settle_event_plan_payment,
+    )
 
     record = (
         BillingRecord.objects.filter(
@@ -357,6 +366,8 @@ def _reconcile_verified_payment(reference):
     if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
         return "conflict"
     if record.plan_code == "custom" and custom_charge_anchor(record) is None:
+        return "conflict"
+    if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(record) is None:
         return "conflict"
     try:
         payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
@@ -380,6 +391,8 @@ def _reconcile_verified_payment(reference):
         if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
             return "conflict"
         if record.plan_code == "custom" and custom_charge_anchor(record) is None:
+            return "conflict"
+        if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(record) is None:
             return "conflict"
         if not isinstance(payment, dict):
             return "mismatch"
@@ -456,6 +469,8 @@ def _reconcile_verified_payment(reference):
             record, payment,
         ):
             return "conflict"
+        if reference.startswith(EVENT_PLAN_INTENT_PREFIX):
+            return settle_event_plan_payment(record, payment)
         if record.plan_code == "custom":
             return settle_custom_payment(record, payment)
         from apps.alerts.credits import PLAN_CODE, settle_credit_pack
@@ -473,7 +488,10 @@ def _reconcile_verified_payment(reference):
         lock_workspace(record.subscription.project.account_id)
         from apps.billing.custom_periods import legacy_event_purchase_allowed
 
-        if not legacy_event_purchase_allowed(record.subscription.project.account_id):
+        if (
+            not legacy_event_purchase_allowed(record.subscription.project.account_id)
+            or not event_plan_legacy_purchase_allowed(record.subscription.project.account_id)
+        ):
             return "conflict"
         subscription = ProjectSubscription.objects.select_for_update().get(
             pk=record.subscription_id

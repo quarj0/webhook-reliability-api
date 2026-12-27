@@ -51,7 +51,12 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         anchor as custom_charge_anchor,
     )
     from apps.billing.custom_checkout import reconcile_custom_refund, revoke_custom_period
-    from apps.billing.purchase_terms import record_plan
+    from apps.billing.event_plan_authority import (
+        event_plan_anchor,
+        reconcile_event_plan_refund,
+        revoke_event_plan_purchase,
+    )
+    from apps.billing.purchase_terms import EVENT_PLAN_INTENT_PREFIX, record_plan
     from apps.billing.views import _paystack, _plan_catalog
 
     charge = BillingRecord.objects.filter(
@@ -65,6 +70,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         # than attributing a new-catalog refund to a different integration.
         return "mismatch"
     if charge.plan_code == "custom" and custom_charge_anchor(charge) is None:
+        return "mismatch"
+    if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(charge) is None:
         return "mismatch"
     identity = checkout_integration_identity()
     if not payment_intent_integration_matches(reference, charge.pk, identity):
@@ -119,6 +126,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 return "mismatch"
             if record.plan_code == "custom" and custom_charge_anchor(record) is None:
                 return "mismatch"
+            if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(record) is None:
+                return "mismatch"
             workspace_id = record.subscription.project.account_id
             lock_workspace(workspace_id)
             processed = False
@@ -148,7 +157,9 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 refund.save(
                     update_fields=["status", "requires_review", "reconciled", "updated_at"]
                 )
-            if processed and record.plan_code == PLAN_CODE:
+            if processed and reference.startswith(EVENT_PLAN_INTENT_PREFIX):
+                revoke_event_plan_purchase(record)
+            elif processed and record.plan_code == PLAN_CODE:
                 freeze_refunded_pack(record)
             elif processed and record.plan_code == "custom":
                 revoke_custom_period(record)
@@ -186,6 +197,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
             return "mismatch"
         if record.plan_code == "custom" and custom_charge_anchor(record) is None:
+            return "mismatch"
+        if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(record) is None:
             return "mismatch"
         workspace_id = record.subscription.project.account_id
         lock_workspace(workspace_id)
@@ -228,6 +241,11 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         if refund.reconciled:
             return "already"
 
+        if reference.startswith(EVENT_PLAN_INTENT_PREFIX):
+            full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(
+                billing_record=record, status=BillingRefund.Status.PROCESSED,
+            ).exclude(pk=refund.pk).exists()
+            return reconcile_event_plan_refund(record, refund, full=full)
         if record.plan_code == "custom":
             full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(
                 billing_record=record, status=BillingRefund.Status.PROCESSED,

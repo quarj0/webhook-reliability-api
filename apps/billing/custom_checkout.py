@@ -116,11 +116,11 @@ def decode_preview(token, project, actor, now):
     return result, datetime.fromtimestamp(signed["expires"], tz=now.tzinfo)
 
 
-def priced_amount(usd_cents, observation, now):
+def priced_amount(usd_cents, observation, now, *, minimum_usd_cents=10000):
     rate = observation.ghs_per_usd
     if (
         type(usd_cents) is not int
-        or usd_cents < 10000
+        or usd_cents < minimum_usd_cents
         or not isinstance(rate, Decimal)
         or not rate.is_finite()
         or not Decimal("0.01") <= rate <= Decimal("1000")
