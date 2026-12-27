@@ -137,25 +137,41 @@ def columns(connection):
 
 
 # pg_dump can expand a varchar-array-to-text-array cast into per-element casts.
-# Recognize only the two observed built-in alert checks and their exact members.
+# Recognize only the observed built-in enum checks and their exact members.
 # Do not normalize arbitrary expressions, identifiers, types, operators or flags.
-_ALERT_KIND_CHECKS = {
+_BUILTIN_ENUM_CHECKS = {
     ("alerts_projectalertchannel", "alert_channel_kind_valid"): (
-        "email", "webhook", "slack", "discord", "teams", "pagerduty",
+        "kind", ("email", "webhook", "slack", "discord", "teams", "pagerduty"),
     ),
     ("alerts_recoveryalertoutbox", "alert_recovery_kind_valid"): (
-        "circuit_opened", "delivery_recovered",
+        "kind", ("circuit_opened", "delivery_recovered"),
+    ),
+    ("ingress_testingworkspacedestination", "testing_destination_signing_protocol"): (
+        "signing_protocol", ("legacy", "standard"),
+    ),
+    ("ingress_testingworkspaceroute", "testing_route_payload_format"): (
+        "payload_format", ("envelope", "raw", "mapped"),
+    ),
+    ("ingress_testingworkspacesimulationattempt", "testing_attempt_kind_valid"): (
+        "kind", ("retry", "manual", "auto_recovery", "auto_sweep"),
+    ),
+    ("webhooks_endpoint", "wh_endpoint_auto_replay_trigger_valid"): (
+        "auto_replay_trigger", ("successful_delivery", "scheduled_sweeps"),
+    ),
+    ("webhooks_endpoint", "wh_endpoint_signing_protocol_valid"): (
+        "signing_protocol", ("hookstride_hmac", "standard_webhooks"),
     ),
 }
 
 
 def canonical_constraint(table, name, definition):
-    values = _ALERT_KIND_CHECKS.get((table, name))
-    if values is not None:
+    rule = _BUILTIN_ENUM_CHECKS.get((table, name))
+    if rule is not None:
+        column, values = rule
         literals = ", ".join(f"'{value}'::character varying" for value in values)
         expanded = ", ".join(f"('{value}'::character varying)::text" for value in values)
-        array_cast = f"CHECK (((kind)::text = ANY ((ARRAY[{literals}])::text[])))"
-        element_cast = f"CHECK (((kind)::text = ANY (ARRAY[{expanded}])))"
+        array_cast = f"CHECK ((({column})::text = ANY ((ARRAY[{literals}])::text[])))"
+        element_cast = f"CHECK ((({column})::text = ANY (ARRAY[{expanded}])))"
         if definition == element_cast:
             definition = array_cast
     return table, name, definition
