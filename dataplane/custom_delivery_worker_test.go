@@ -190,8 +190,17 @@ func TestActualCustomDispatchWorkerFixture(t *testing.T) {
 		t.Fatalf("deferred event manufactured a receiver attempt: %d, %v", attemptCount, err)
 	}
 	time.Sleep(1200 * time.Millisecond)
+	// The cumulative fixture includes real held releases, replay, and inbound
+	// fanout. A deferred row goes to the tail behind the existing due work;
+	// use that actual bounded backlog rather than an arbitrary twelve claims.
+	var due int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM hookstride_data.delivery_outbox
+		WHERE scope_project=$1::uuid AND scope_destination=$2::uuid
+		AND available_at<=clock_timestamp()`, project, destination).Scan(&due); err != nil || due < 1 || due > 256 {
+		t.Fatalf("unexpected bounded fixture backlog: %d, %v", due, err)
+	}
 	var delivered, stoppedDelivered bool
-	for range 12 {
+	for range due + 1 {
 		worked, err := worker.runOne(ctx)
 		if err != nil || !worked {
 			t.Fatalf("funded dispatch did not resume: %v, %v", worked, err)
