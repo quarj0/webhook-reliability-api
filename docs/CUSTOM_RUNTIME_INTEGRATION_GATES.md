@@ -3,8 +3,10 @@
 The paired source/target database proof remains mandatory. This follow-up adds a
 reciprocal deferred source/target activation witness. First activation requires
 a current unsealed and unconsumed target grant with matching active roster and
-preparation fingerprint/timestamps; later historical sealed/revoked evidence
+preparation snapshot/timestamps (not an independent hash recomputation); later
+historical sealed/revoked evidence
 remains valid. Checks the existing Go receipt roster,
+requires exact old source/target seal, consumption, roster and usage receipts,
 refuses overlapping unsealed versioned Team/Flex target lots, and refuses
 transition until old held events have actually finalized under their existing
 terms. No prices, payment, live route, schema deployment or grants are enabled.

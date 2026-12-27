@@ -60,6 +60,68 @@ def install(apps, editor):
                       = allocation.project_ids) THEN
                 RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Exact Custom target witness differs';
             END IF;
+            -- Existing grant rows are the actual target-side source of truth.
+            -- Refuse old orphan/sealed-only authority and any unconsumed
+            -- source record, even when a caller bypasses the Python helper.
+            -- Prior already-settled records on a different target are not
+            -- reinterpreted as this target's capacity.
+            IF first_activation AND (
+                EXISTS(SELECT FROM public.billing_workspacegoallocation s
+                    WHERE s.workspace_id=source_period.workspace_id AND s.consumed IS NULL)
+                OR EXISTS(SELECT FROM public.billing_workspacegoallocation s
+                    WHERE s.workspace_id=source_period.workspace_id
+                      AND s.target_id=allocation.target_id AND NOT EXISTS(
+                        SELECT FROM hookstride_data.workspace_intake_grants old
+                        WHERE old.allocation_id=s.id AND old.workspace_id=s.workspace_id))
+                OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants old
+                    LEFT JOIN public.billing_workspacegoallocation s ON s.id=old.allocation_id
+                    WHERE old.workspace_id=source_period.workspace_id AND (
+                        old.sealed_at IS NULL OR s.id IS NULL OR s.workspace_id<>old.workspace_id
+                        OR s.target_id IS DISTINCT FROM allocation.target_id
+                        OR s.epoch IS DISTINCT FROM old.allocation_epoch
+                        OR s.month<>old.month OR s.units<>old.allocated
+                        OR s.expires_at<>old.expires_at
+                        OR s.consumed IS DISTINCT FROM old.consumed
+                        OR s.observed_consumed IS NOT NULL OR s.usage_observed_at IS NULL
+                        OR s.usage_observed_at<old.sealed_at
+                        OR jsonb_typeof(s.project_ids) IS DISTINCT FROM 'array'
+                        OR jsonb_array_length(s.project_ids)=0
+                        OR (SELECT jsonb_agg(gp.project_id::text ORDER BY gp.project_id::text)
+                            FROM hookstride_data.workspace_intake_grant_projects gp
+                            WHERE gp.allocation_id=old.allocation_id) IS DISTINCT FROM
+                           (SELECT jsonb_agg(item.id ORDER BY item.id)
+                            FROM jsonb_array_elements_text(s.project_ids) item(id))
+                        OR s.project_usage IS DISTINCT FROM (SELECT coalesce(
+                            jsonb_object_agg(gp.project_id::text,u.accepted),'{}'::jsonb)
+                            FROM hookstride_data.workspace_intake_grant_projects gp
+                            JOIN hookstride_data.monthly_usage u ON u.project_id=gp.project_id
+                            WHERE gp.allocation_id=old.allocation_id AND u.month=old.month
+                              AND u.accepted>0)
+                        OR old.consumed<>(SELECT coalesce(sum(u.accepted),0)
+                            FROM hookstride_data.workspace_intake_grant_projects gp
+                            JOIN hookstride_data.monthly_usage u ON u.project_id=gp.project_id
+                            WHERE gp.allocation_id=old.allocation_id AND u.month=old.month
+                              AND u.accepted>0)
+                        OR EXISTS(SELECT FROM hookstride_data.workspace_intake_projects b
+                            JOIN hookstride_data.monthly_usage u ON u.project_id=b.project_id
+                            WHERE b.workspace_id=old.workspace_id AND u.month=old.month
+                              AND u.accepted>0 AND NOT EXISTS(
+                                SELECT FROM hookstride_data.workspace_intake_grant_projects gp
+                                WHERE gp.allocation_id=old.allocation_id
+                                  AND gp.project_id=b.project_id))
+                        OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grant_projects gp
+                            JOIN hookstride_data.monthly_usage u ON u.project_id=gp.project_id
+                            WHERE gp.allocation_id=old.allocation_id AND u.month=old.month
+                              AND u.accepted>0 AND NOT EXISTS(
+                                SELECT FROM public.webhooks_usagemonthly source_usage
+                                WHERE source_usage.project_id=gp.project_id
+                                  AND source_usage.period_start=old.month
+                                  AND source_usage.go_events_ingested=u.accepted))
+                    ))
+            ) THEN
+                RAISE EXCEPTION USING ERRCODE='23514',
+                    MESSAGE='Custom legacy reconciliation differs';
+            END IF;
             -- First activation must actually be usable at the commit boundary.
             -- Later historical refund/revoke/seal/expiry retains its receipt.
             IF first_activation AND NOT EXISTS(

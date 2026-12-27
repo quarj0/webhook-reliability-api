@@ -15,6 +15,7 @@ from psycopg.conninfo import make_conninfo
 from apps.billing.custom_periods import active_custom_period, pending_custom_period
 from apps.billing.custom_runtime import (
     _publish_same_database_grant,
+    _settle_old_free,
     activate_paid_custom_period,
     checkout_runtime_ready,
     legacy_intake_allowed,
@@ -370,6 +371,48 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
                                    "wh_custom_escrow_target_witness, "
                                    "hookstride_data.custom_target_publication_witness IMMEDIATE")
             self.assertIn("Custom first authority is unusable", str(error.exception))
+            period.refresh_from_db()
+            old.refresh_from_db()
+            self.assertIsNone(period.starts_at)
+            self.assertIsNone(old.consumed)
+            self.assertTrue(legacy_intake_allowed(workspace))
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT sealed_at,consumed "
+                               "FROM hookstride_data.workspace_intake_grants "
+                               "WHERE allocation_id=%s", (old.pk,))
+                self.assertEqual(cursor.fetchone(), (None, 7))
+
+        # Directly sealing the old target without its matching source final
+        # ledger (or inventing a mismatched project usage map) must never
+        # commit a new paid clock even when the Custom grant itself matches.
+        for corrupt in ("unreconciled", "wrong_usage"):
+            def invalid_old_settlement(cursor, allocation_row, corrupt=corrupt):
+                if corrupt == "unreconciled":
+                    cursor.execute("UPDATE hookstride_data.workspace_intake_grants "
+                                   "SET sealed_at=clock_timestamp() WHERE allocation_id=%s",
+                                   (old.pk,))
+                    return [{"allocation":str(old.pk),"consumed":7,
+                             "usage":{str(self.project.pk):7}}]
+                result = _settle_old_free(cursor, allocation_row)
+                WorkspaceGoAllocation.objects.filter(pk=old.pk).update(
+                    project_usage={str(self.project.pk):6},
+                )
+                return result
+
+            with (
+                self.subTest(corrupt=corrupt),
+                self.assertRaises(IntegrityError) as error,
+                transaction.atomic(),
+                patch(runtime_gate, return_value=True),
+                patch("apps.billing.custom_runtime._settle_old_free",
+                      side_effect=invalid_old_settlement),
+            ):
+                activate_paid_custom_period.__wrapped__(workspace_id=workspace, period_id=period.pk)
+                with connection.cursor() as cursor:
+                    cursor.execute("SET CONSTRAINTS wh_custom_paid_clock_target_witness, "
+                                   "wh_custom_escrow_target_witness, "
+                                   "hookstride_data.custom_target_publication_witness IMMEDIATE")
+            self.assertIn("Custom legacy reconciliation differs", str(error.exception))
             period.refresh_from_db()
             old.refresh_from_db()
             self.assertIsNone(period.starts_at)
