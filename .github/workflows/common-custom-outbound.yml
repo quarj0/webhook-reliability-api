@@ -15,6 +15,7 @@ on:
       - dataplane/custom_period_meter.sql
       - dataplane/custom_held_meter.sql
       - dataplane/custom_delivery_authority.sql
+      - dataplane/custom_delivery_worker_test.go
       - dataplane/common_versioned_delivery_prune.sql
       - dataplane/event_plan_inbound_holds.sql
       - dataplane/event_plan_holds.sql
