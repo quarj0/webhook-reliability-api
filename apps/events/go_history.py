@@ -603,3 +603,24 @@ def advanced_analytics(project, window):
         return result
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         raise GoHistoryUnavailable from None
+
+
+def support_recent_events(project, limit):
+    """One bounded list read. Keep payloads and receiver details out of chat."""
+    rows = _read(project, "events/", {"limit": limit, "offset": 0}).get("results")
+    if not isinstance(rows, list) or len(rows) > limit:
+        raise GoHistoryUnavailable
+    result = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("status") not in (
+            "failed", "pending", "delivering", "delivered", "held_for_credits",
+            "expired_for_credits",
+        ):
+            raise GoHistoryUnavailable
+        try:
+            identifier = UUID(str(row.get("id")))
+        except ValueError:
+            raise GoHistoryUnavailable from None
+        code = row.get("last_http_status")
+        result.append((identifier, row["status"], code if type(code) is int else None))
+    return result

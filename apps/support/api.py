@@ -270,6 +270,12 @@ def sse(name, data):
 
 class ChatInput(serializers.Serializer):
     guidance_only = serializers.BooleanField(default=False)
+    dashboard_section = serializers.ChoiceField(required=False, choices=[
+        "Delivery Inspector", "Destinations", "Inbound Sources", "Test Webhook Studio",
+        "Overview", "Projects", "Workspace & Team", "Billing & Quota", "Account Settings",
+        "API Keys & Security", "Alerts & Issues", "Routing & Transforms", "DLQ & Auto-Replay",
+        "Customer Portal",
+    ])
     message = serializers.CharField(min_length=1, max_length=1200)
     conversation = serializers.CharField(required=False, max_length=500)
     project_id = serializers.UUIDField(required=False)
@@ -745,9 +751,15 @@ class SupportChatView(APIView):
             and not followup and not direct else None
         )
         if guidance and not blocked and not summary_mode and not scoped_event_request:
-            if explicit_human:
-                intent = ("I can help troubleshoot here. For human support, open Documentation "
-                          "and use the support contact there.", None)
+            from .dashboard_context import dashboard_reply
+
+            reply = dashboard_reply(
+                "open support" if explicit_human else question, prior_user_questions,
+                project, request.user, data.get("dashboard_section"),
+            )
+            if reply:
+                intent = (reply, None)
+                direct = followup = price_answer = policy_answer = None
                 explicit_human = False
             elif not price_answer and not policy_answer and (
                 (intent and intent[1]) or followup or (

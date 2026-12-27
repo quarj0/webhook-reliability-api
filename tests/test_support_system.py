@@ -65,6 +65,56 @@ class SupportAPITests(TestCase):
     def auth(self):
         return {"HTTP_AUTHORIZATION": "Bearer " + self.token}
 
+    def test_dashboard_go_history_minimal_evidence(self):
+        from apps.events.go_history import GoHistoryUnavailable
+        from apps.support.dashboard_context import dashboard_reply
+
+        def answer():
+            return dashboard_reply("why did my last 3 events fail?", [], self.project,
+                                   self.user, "Delivery Inspector")
+
+        with patch("apps.events.go_history.uses_go_history", return_value=True), patch(
+            "apps.events.go_history._read"
+        ) as read:
+            read.return_value = {"results": [{
+                "id": str(self.project.pk), "status": "failed", "last_http_status": 400,
+                "payload": "never include", "response": "never include",
+            }]}
+            result = answer()
+            read.assert_called_once_with(self.project, "events/", {"limit": 3, "offset": 0})
+            self.assertIn("HTTP 400", result)
+            self.assertNotIn("never include", result)
+            read.side_effect = GoHistoryUnavailable
+            self.assertIn("couldn't verify", answer())
+
+    def test_dashboard_recent_delivery_followups(self):
+        endpoint = Endpoint.objects.create(project=self.project, name="Receiver")
+        for code in (500, 404, 404, 404):
+            event = Event.objects.create(endpoint=endpoint, status="failed", payload={"private": 1})
+            DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=code)
+        url = "/control/v2/support/ai/"
+        data = {"project_id": str(self.project.pk), "guidance_only": True,
+                "dashboard_section": "Destinations"}
+        for question, expected in (
+            ("my last 3 events failed, why?", "POST route"),
+            ("all showed 404", "POST route"),
+            ("open support", "Contact support"),
+            ("Lets fix the last event with 400 status code", "JSON fields"),
+            ("can't you help me fix that?", "JSON fields"),
+            ("what is my role in my current session?", "viewer"),
+        ):
+            response = self.client.post(
+                url, {**data, "message": question}, content_type="application/json", **self.auth()
+            )
+            stream = b"".join(response.streaming_content).decode()
+            self.assertIn(expected, stream)
+            self.assertNotIn("HTTP 500", stream)
+            self.assertNotIn("event: action", stream)
+            self.assertNotIn("/docs", stream)
+            data["conversation"] = self.client.get(
+                url, {"history": "1", "project_id": str(self.project.pk)}, **self.auth()
+            ).data["conversations"][0]["conversation"]
+
     def test_dashboard_guidance_resumes_without_project_commands(self):
         url = "/control/v2/support/ai/"
         data = {"project_id": str(self.project.pk), "guidance_only": True}
