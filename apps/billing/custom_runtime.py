@@ -224,6 +224,30 @@ def _digest(value):
     ).hexdigest()
 
 
+def _prior_custom_financially_closed(cursor, workspace_id, period_id):
+    prior = CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exclude(pk=period_id)
+    if prior.filter(starts_at__isnull=True).exists():
+        return False
+    last = None
+    while True:
+        page = prior if last is None else prior.filter(pk__gt=last)
+        ids = list(page.order_by("pk").values_list("pk", flat=True)[:100])
+        if not ids:
+            return True
+        for old_id in ids:
+            cursor.execute(
+                """SELECT hookstride_data.custom_assert_financial_reconciliation(
+                    period_id,workspace_id,target_id,terms_digest,runtime_manifest_digest,
+                    activation_digest,seal_requested_at,sealed_at,consumed,project_usage,reconciled_at)
+                    FROM public.billing_customgoperiodallocation
+                    WHERE period_id=%s AND workspace_id=%s AND reconciled_at IS NOT NULL""",
+                (old_id, workspace_id),
+            )
+            if cursor.fetchone() is None:
+                return False
+        last = ids[-1]
+
+
 @transaction.atomic(durable=True)
 def reserve_pending_custom_period(*, workspace_id, period_id, target_id):
     workspace_id, period_id, target_id = map(UUID, map(str, (workspace_id, period_id, target_id)))
@@ -237,10 +261,11 @@ def reserve_pending_custom_period(*, workspace_id, period_id, target_id):
         workspace_id=workspace_id, consumed__isnull=True,
     ).exclude(source=WorkspaceGoAllocation.Source.FREE, target_id=target_id).exists():
         raise GoEscrowConflict("Paid or unbound legacy grant requires exact reconciliation.")
-    if CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exclude(
-        pk=period_id,
-    ).exists():
-        raise GoEscrowConflict("Prior Custom period requires independent sealed reconciliation.")
+    with connection.cursor() as cursor:
+        if not _prior_custom_financially_closed(cursor, workspace_id, period_id):
+            raise GoEscrowConflict(
+                "Prior Custom period requires independently sealed reconciliation.",
+            )
     fields = {
         "workspace_id": workspace_id, "target_id": target_id,
         "terms_digest": period.quote.terms_digest,
@@ -405,12 +430,28 @@ def activate_paid_custom_period(*, workspace_id, period_id):
         )
         if not custom_commercial_eligible(project, now, pending_period_id=period.pk):
             raise GoEscrowConflict("Existing commercial authority prevents transition.")
-        if expired_self_service_contract(workspace_id, now) is not None:
+        if not _prior_custom_financially_closed(cursor, workspace_id, period_id):
             raise GoEscrowConflict("Historical Custom settlement witness unavailable.")
+        expired = expired_self_service_contract(workspace_id, now)
         if not activation_runtime_ready(period, row):
             raise GoEscrowConflict("Full pending Custom runtime readiness unavailable.")
         prepared, expires, prep_digest = _read_preparation(cursor, period, row)
         receipts = _settle_old_free(cursor, row)
+        cursor.execute("SELECT to_regclass('public.billing_eventplanfreeperiod')")
+        free_transition = None
+        if cursor.fetchone()[0] is not None:
+            # The optional sibling source authority is never inferred when
+            # present: the exact reviewed reciprocal transition must exist.
+            from .event_plan_free import seal_free_for_custom
+
+            free_transition = seal_free_for_custom(cursor,workspace_id,row.target_id,period_id)
+        if expired is not None:
+            changed = WorkspaceEnterpriseContract.objects.filter(
+                pk=expired.pk,workspace_id=workspace_id,
+                status=WorkspaceEnterpriseContract.Status.APPROVED,valid_until__lte=now,
+            ).update(status=WorkspaceEnterpriseContract.Status.SUPERSEDED,status_changed_at=now)
+            if changed != 1:
+                raise GoEscrowConflict("Exact expired Custom agreement changed.")
         # Existing hold admission takes a share lock on the very legacy grant
         # rows now sealed under our exclusive lock. This final read sees any
         # old hold committed before the seal. A held-but-logically-expired row
@@ -433,6 +474,7 @@ def activate_paid_custom_period(*, workspace_id, period_id):
         digest = _digest({
             "preparation": prep_digest, "period": str(period.pk), "contract": str(contract.pk),
             "start": started.isoformat(), "end": end.isoformat(), "legacy_receipts": receipts,
+            "versioned_free_transition": free_transition,
         })
         period.contract = contract
         period.starts_at, period.ends_at, period.activation_digest = started, end, digest
@@ -456,5 +498,9 @@ def activate_paid_custom_period(*, workspace_id, period_id):
             "prepared_at", "preparation_expires_at", "preparation_digest",
             "activation_confirmed_at", "activation_digest",
         ])
+        cursor.execute("SELECT to_regprocedure('hookstride_data.wake_event_plan_holds(uuid,uuid)')")
+        if cursor.fetchone()[0] is not None:
+            cursor.execute("SELECT hookstride_data.wake_event_plan_holds(%s,%s)",
+                           (workspace_id,row.target_id))
         return row
 

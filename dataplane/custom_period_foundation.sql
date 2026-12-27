@@ -69,6 +69,30 @@ END;
 $custom$;
 REVOKE ALL ON FUNCTION hookstride_data.custom_conflicting_event_plan_lot(uuid) FROM PUBLIC;
 
+-- Pending Custom preparation may coexist only with an exact current
+-- versioned Free lot. Actual paid grant publication still refuses every
+-- unsealed EventPlan lot until reciprocal Free-to-Custom transition commits.
+CREATE FUNCTION hookstride_data.custom_preparation_conflicting_event_plan_lot(wid uuid,target uuid)
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
+DECLARE total integer; eligible integer;
+BEGIN
+    IF to_regclass('hookstride_data.event_plan_meter_lots') IS NULL THEN RETURN false; END IF;
+    EXECUTE 'SELECT count(*) FROM hookstride_data.event_plan_meter_lots
+        WHERE workspace_id=$1 AND sealed_at IS NULL' INTO total USING wid;
+    IF total=0 THEN RETURN false; END IF;
+    IF total<>1 OR to_regclass('public.billing_eventplanfreeperiod') IS NULL THEN RETURN true; END IF;
+    EXECUTE 'SELECT count(*) FROM hookstride_data.event_plan_meter_lots l
+       WHERE l.workspace_id=$1 AND l.target_id=$2 AND l.sealed_at IS NULL AND l.kind=''free''
+         AND l.policy=''payload-64kib-v1'' AND l.published_at=l.activated_at
+         AND l.period_ends_at>clock_timestamp() AND l.authority_until>clock_timestamp()
+         AND hookstride_data.event_plan_meter_source_matches(l)
+         AND hookstride_data.event_plan_meter_current_scope_matches(l.lot_id,l.workspace_id,l.target_id)'
+       INTO eligible USING wid,target;
+    RETURN eligible<>1;
+END;
+$custom$;
+REVOKE ALL ON FUNCTION hookstride_data.custom_preparation_conflicting_event_plan_lot(uuid,uuid) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION hookstride_data.guard_custom_period_preparation()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
 BEGIN
@@ -84,7 +108,7 @@ BEGIN
           SELECT FROM hookstride_data.workspace_intake_projects b
           JOIN hookstride_data.projects p ON p.id=b.project_id
           WHERE b.project_id=item.id AND b.workspace_id=NEW.workspace_id AND p.environment='production' AND p.active))
-       OR hookstride_data.custom_conflicting_event_plan_lot(NEW.workspace_id)
+       OR hookstride_data.custom_preparation_conflicting_event_plan_lot(NEW.workspace_id,NEW.target_id)
        OR EXISTS(SELECT FROM hookstride_data.custom_period_grants g WHERE g.workspace_id=NEW.workspace_id AND g.sealed_at IS NULL) THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='custom preparation scope unavailable';
     END IF;
@@ -297,6 +321,7 @@ BEGIN
     FOREACH object_oid IN ARRAY ARRAY[
         'hookstride_data.guard_custom_target_publication()'::regprocedure::oid,
         'hookstride_data.custom_conflicting_event_plan_lot(uuid)'::regprocedure::oid,
+        'hookstride_data.custom_preparation_conflicting_event_plan_lot(uuid,uuid)'::regprocedure::oid,
         'hookstride_data.guard_custom_period_preparation()'::regprocedure::oid,
         'hookstride_data.guard_custom_period_project()'::regprocedure::oid,
         'hookstride_data.guard_custom_period_grant()'::regprocedure::oid,
