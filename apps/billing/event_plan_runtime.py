@@ -356,4 +356,14 @@ def activate_paid_event_plan(*, workspace_id, purchase_id, target_id):
         _publish_lot(cursor,purchase,target_id,project_ids)
         for row in legacy:
             _publish_lot(cursor,purchase,target_id,project_ids,row)
+        # Wake existing held receipts in the same durable activation transaction.
+        # The earlier dormant source-only rehearsal has no hold scheduler.
+        cursor.execute(
+            "SELECT to_regprocedure('hookstride_data.wake_event_plan_holds(uuid,uuid)')",
+        )
+        if cursor.fetchone()[0] is not None:
+            cursor.execute(
+                "SELECT hookstride_data.wake_event_plan_holds(%s,%s)",
+                (workspace_id,target_id),
+            )
         return purchase
