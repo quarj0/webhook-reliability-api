@@ -59,7 +59,7 @@ SHOW_TARGETS: dict[str, tuple[str, ...] | None] = {
 SAFE_HISTORY_COMMANDS = frozenset(
     [
         "help", "?", "clear", "exit", "quit", "back", "status", "stats", "metrics",
-        "history", "auth login", "auth logout", "auth status",
+        "history", "auth login", "auth login --with-token", "auth login --no-browser", "auth logout", "auth status",
         "projects list", "destinations list", "keys list", "billing status",
         "billing history", "events list", "incoming sources",
         "incoming routes", "incoming bindings", "incoming registration-keys",
@@ -191,8 +191,14 @@ class HookstrideConsole:
         # Do not forward a development token to production on "set env".
         if env == self.start_environment:
             token = os.getenv("HOOKSTRIDE_CONTROL_TOKEN", "")
-            return token if token.startswith("whrctl_") else None
-        return None
+            if token:
+                return token if token.startswith("whrctl_") else None
+        from .device_auth import DeviceAuthError, load_credential
+        try:
+            saved = load_credential(self.session)
+        except DeviceAuthError as exc:
+            raise cli.CLIError(str(exc)) from None
+        return saved.token if saved and saved.usable else None
 
     @contextlib.contextmanager
     def _token_scope(self) -> Iterator[None]:
@@ -231,8 +237,8 @@ class HookstrideConsole:
             "[bold]back[/bold]                  Leave the active project context\n"
             "[bold]set env dev[/bold]           Switch to development API\n"
             "[bold]set env production[/bold]    Switch to production API\n"
-            "[bold]auth login[/bold]            Enter a Control API token securely\n"
-            "[bold]auth logout[/bold]           Clear the current environment's session token\n"
+            "[bold]auth login[/bold]            Sign in securely in your browser\n"
+            "[bold]auth logout[/bold]           Revoke your saved browser CLI session\n"
             "[bold]auth status[/bold]           Validate current token\n"
             "[bold]show destinations[/bold]     List webhook destinations\n"
             "[bold]destinations create --name N --url HTTPS_URL[/bold]   Add receiver\n"
@@ -292,7 +298,7 @@ class HookstrideConsole:
             f"(API {self.session.api_version}, {_env_hint(self._current_token())})"
         )
 
-    def _login(self) -> None:
+    def _legacy_login(self) -> None:
         # getpass does not echo, and is not part of the PromptSession history.
         try:
             # getpass normally degrades to VISIBLE input on unsupported terminals.
@@ -333,7 +339,14 @@ class HookstrideConsole:
         else:
             self._write("[green]✓[/green] Management token verified.")
 
+    def _browser_login(self, *, no_browser=False) -> None:
+        cli._browser_login(self.session, no_browser=no_browser)
+        self.tokens.pop(self.environment, None)
+        self.logged_out.discard(self.environment)
+
     def _logout(self) -> None:
+        if self.environment not in self.tokens:
+            cli._browser_logout(self.session)
         self.tokens.pop(self.environment, None)
         self.logged_out.add(self.environment)
         self._write("[green]✓[/green] Signed out for this console environment.")
@@ -418,8 +431,12 @@ class HookstrideConsole:
                 self._execute_cli(["projects", "use", parts[2]])
             elif command == "use" and len(parts) == 2:
                 self._execute_cli(["projects", "use", parts[1]])
-            elif command == "auth" and len(parts) == 2 and parts[1] == "login":
-                self._login()
+            elif command == "auth" and parts[1:] == ["login"]:
+                self._browser_login()
+            elif command == "auth" and parts[1:] == ["login", "--no-browser"]:
+                self._browser_login(no_browser=True)
+            elif command == "auth" and parts[1:] == ["login", "--with-token"]:
+                self._legacy_login()
             elif command == "auth" and len(parts) == 2 and parts[1] == "logout":
                 self._logout()
             elif command == "show" and len(parts) == 2:
@@ -445,7 +462,7 @@ class HookstrideConsole:
     def run(self) -> None:
         self._write(
             f"\n[bold cyan]HOOKSTRIDE[/bold cyan] [dim]CONSOLE v{cli.VERSION}[/dim]\n"
-            "[dim]Type 'help' for commands, 'auth login' for a token, "
+            "[dim]Type 'help' for commands, 'auth login' for browser sign-in, "
             "or 'exit' to quit.[/dim]\n"
         )
         terminal = PromptSession(

@@ -191,8 +191,11 @@ urlpatterns = [
         WorkspaceSAMLBindingView.as_view(),
         name="control-workspace-saml-binding",
     ),
-    path("workspaces/<uuid:account_id>/saml/domain/", WorkspaceSAMLDomainView.as_view(),
-         name="control-workspace-saml-domain"),
+    path(
+        "workspaces/<uuid:account_id>/saml/domain/",
+        WorkspaceSAMLDomainView.as_view(),
+        name="control-workspace-saml-domain",
+    ),
     path(
         "workspaces/<uuid:account_id>/saml/",
         WorkspaceSAMLConfigurationView.as_view(),
@@ -213,18 +216,25 @@ urlpatterns = [
         AccountErasureStartView.as_view(),
         name="account-erasure-start",
     ),
-    path("projects/<uuid:project_id>/local-sessions/", LocalSessionListView.as_view()),
+    path(
+        "projects/<uuid:project_id>/local-sessions/",
+        LocalSessionListView.as_view(),
+        name="control-cli-local-sessions",
+    ),
     path(
         "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/poll/",
         LocalSessionPollView.as_view(),
+        name="control-cli-local-poll",
     ),
     path(
         "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/revoke/",
         LocalSessionRevokeView.as_view(),
+        name="control-cli-local-revoke",
     ),
     path(
         "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/events/<uuid:message_id>/ack/",
         LocalSessionAckView.as_view(),
+        name="control-cli-local-ack",
     ),
     path(
         "projects/<uuid:project_id>/recovery-alerts/",
@@ -284,31 +294,37 @@ urlpatterns = [
     path("auth/register/", EmailCodeStartView.as_view(), name="control-register"),
     path("auth/login/", EmailCodeStartView.as_view(), name="control-login"),
     path("auth/email/start/", EmailCodeStartView.as_view(), name="control-email-start"),
-    path(
-        "auth/email/verify/", EmailCodeVerifyView.as_view(), name="control-email-verify"
-    ),
-    path(
-        "auth/google/verify/", GoogleTokenView.as_view(), name="control-google-verify"
-    ),
+    path("auth/email/verify/", EmailCodeVerifyView.as_view(), name="control-email-verify"),
+    path("auth/google/verify/", GoogleTokenView.as_view(), name="control-google-verify"),
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
     path("auth/saml/discover/", SAMLDomainDiscoveryView.as_view(), name="saml-discover"),
     path("auth/saml/<uuid:account_id>/start/", SAMLStartView.as_view(), name="saml-start"),
     path("auth/saml/<uuid:account_id>/metadata/", SAMLMetadataView.as_view(), name="saml-metadata"),
     path("auth/saml/<uuid:account_id>/acs/", SAMLACSView.as_view(), name="saml-acs"),
     path("auth/saml/complete/", SAMLCompleteView.as_view(), name="saml-complete"),
-    path(
-        "auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"
-    ),
+    path("auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"),
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("auth/mfa/defer/", MFAEnrollmentDeferView.as_view(), name="control-mfa-defer"),
-    path("auth/mfa/recovery/passkey/status/", RecoveryAvailabilityView.as_view(),
-         name="control-mfa-recovery-passkey-status"),
-    path("auth/mfa/recovery/passkey/start/", RecoveryAssertionStartView.as_view(),
-         name="control-mfa-recovery-passkey-start"),
-    path("auth/mfa/recovery/passkey/verify/", RecoveryAssertionCompleteView.as_view(),
-         name="control-mfa-recovery-passkey-verify"),
-    path("auth/mfa/recovery/reenroll/", RecoveryReenrollCompleteView.as_view(),
-         name="control-mfa-recovery-reenroll"),
+    path(
+        "auth/mfa/recovery/passkey/status/",
+        RecoveryAvailabilityView.as_view(),
+        name="control-mfa-recovery-passkey-status",
+    ),
+    path(
+        "auth/mfa/recovery/passkey/start/",
+        RecoveryAssertionStartView.as_view(),
+        name="control-mfa-recovery-passkey-start",
+    ),
+    path(
+        "auth/mfa/recovery/passkey/verify/",
+        RecoveryAssertionCompleteView.as_view(),
+        name="control-mfa-recovery-passkey-verify",
+    ),
+    path(
+        "auth/mfa/recovery/reenroll/",
+        RecoveryReenrollCompleteView.as_view(),
+        name="control-mfa-recovery-reenroll",
+    ),
     path("me/", MeView.as_view(), name="control-me"),
     path(
         "security/sessions/",
@@ -325,9 +341,7 @@ urlpatterns = [
         LoginSessionRevokeView.as_view(),
         name="control-login-session-revoke",
     ),
-    path(
-        "support/contact/", SupportContactView.as_view(), name="control-support-contact"
-    ),
+    path("support/contact/", SupportContactView.as_view(), name="control-support-contact"),
     path("support/ai/", SupportChatView.as_view(), name="support-chat"),
     path(
         "support/workspaces/",
@@ -397,14 +411,26 @@ urlpatterns = [
         ManagementTokenRevokeView.as_view(),
         name="control-management-token-revoke",
     ),
-    path("security/authenticator/backup-passkeys/", RecoveryPasskeysView.as_view(),
-         name="control-backup-passkeys"),
-    path("security/authenticator/backup-passkeys/start/", RecoveryRegistrationStartView.as_view(),
-         name="control-backup-passkey-start"),
-    path("security/authenticator/backup-passkeys/complete/",
-         RecoveryRegistrationCompleteView.as_view(), name="control-backup-passkey-complete"),
-    path("security/authenticator/backup-passkeys/<uuid:passkey_id>/revoke/",
-         RecoveryPasskeyRevokeView.as_view(), name="control-backup-passkey-revoke"),
+    path(
+        "security/authenticator/backup-passkeys/",
+        RecoveryPasskeysView.as_view(),
+        name="control-backup-passkeys",
+    ),
+    path(
+        "security/authenticator/backup-passkeys/start/",
+        RecoveryRegistrationStartView.as_view(),
+        name="control-backup-passkey-start",
+    ),
+    path(
+        "security/authenticator/backup-passkeys/complete/",
+        RecoveryRegistrationCompleteView.as_view(),
+        name="control-backup-passkey-complete",
+    ),
+    path(
+        "security/authenticator/backup-passkeys/<uuid:passkey_id>/revoke/",
+        RecoveryPasskeyRevokeView.as_view(),
+        name="control-backup-passkey-revoke",
+    ),
     path(
         "security/authenticator/recovery-codes/rotate/",
         RecoveryCodeRotationView.as_view(),

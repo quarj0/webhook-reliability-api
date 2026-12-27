@@ -1,6 +1,7 @@
 """Account-wide interactive login-session inventory and revocation."""
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -10,7 +11,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView, User
-from apps.controlplane.models import ControlToken
+from apps.controlplane.models import CLI_DEVICE_TOKEN_PURPOSE, CLIDeviceGrant, ControlToken
 from apps.security.session_metadata import public_visitor_ip
 
 
@@ -20,9 +21,25 @@ def _require_dashboard_session(request):
 
 
 def _active_sessions(user, now):
-    return ControlToken.objects.filter(
-        user=user, name="Dashboard session", is_active=True,
-        revoked_at__isnull=True, expires_at__gt=now,
+    valid_device = CLIDeviceGrant.objects.filter(
+        token_id=OuterRef("pk"),
+        consumed_at__isnull=False,
+        denied_at__isnull=True,
+    )
+    # This helper is also used by browser account-identity transactions.
+    # EXISTS avoids a nullable outer join which PostgreSQL cannot row lock.
+    return (
+        ControlToken.objects.filter(
+            user=user,
+            is_active=True,
+            revoked_at__isnull=True,
+            expires_at__gt=now,
+        )
+        .alias(valid_cli_device=Exists(valid_device))
+        .filter(
+            Q(name="Dashboard session", purpose="")
+            | Q(purpose=CLI_DEVICE_TOKEN_PURPOSE, valid_cli_device=True)
+        )
     )
 
 
@@ -42,30 +59,33 @@ class LoginSessionListView(ControlPlaneAuthenticatedView):
         page = query.validated_data["page"]
         size = query.validated_data["page_size"]
         offset = (page - 1) * size
-        sessions = _active_sessions(request.user, timezone.now()).order_by(
-            "-created_at", "-pk"
-        )
+        sessions = _active_sessions(request.user, timezone.now()).order_by("-created_at", "-pk")
         rows = list(sessions[offset : offset + size + 1])
         more = len(rows) > size
-        response = Response({
-            "sessions": [
-                {
-                    "id": str(token.pk),
-                    "device": token.login_device,
-                    # API peer addresses do not identify the visitor behind a BFF.
-                    "ip": public_visitor_ip(token.login_ip)
-                    if token.login_metadata_source == "frontend_edge" else None,
-                    "metadata_source": token.login_metadata_source,
-                    "created_at": token.created_at,
-                    "last_active": token.last_used_at,
-                    "expires_at": token.expires_at,
-                    "current": token.pk == request.auth.pk,
-                }
-                for token in rows[:size]
-            ],
-            "has_more": more,
-            "next_page": page + 1 if more else None,
-        })
+        response = Response(
+            {
+                "sessions": [
+                    {
+                        "id": str(token.pk),
+                        "device": "Hookstride CLI"
+                        if token.purpose == CLI_DEVICE_TOKEN_PURPOSE
+                        else token.login_device,
+                        # API peer addresses do not identify the visitor behind a BFF.
+                        "ip": public_visitor_ip(token.login_ip)
+                        if token.login_metadata_source == "frontend_edge"
+                        else None,
+                        "metadata_source": token.login_metadata_source,
+                        "created_at": token.created_at,
+                        "last_active": token.last_used_at,
+                        "expires_at": token.expires_at,
+                        "current": token.pk == request.auth.pk,
+                    }
+                    for token in rows[:size]
+                ],
+                "has_more": more,
+                "next_page": page + 1 if more else None,
+            }
+        )
         response["Cache-Control"] = "private, no-store"
         return response
 
@@ -79,12 +99,17 @@ class LoginSessionRevokeView(ControlPlaneAuthenticatedView):
         _require_dashboard_session(request)
         # Serialize account-level changes and prevent two concurrent requests
         # from using a session revoked by the other request.
-        user = User.objects.select_for_update().filter(
-            pk=request.user.pk, is_active=True,
-        ).first()
+        user = (
+            User.objects.select_for_update()
+            .filter(
+                pk=request.user.pk,
+                is_active=True,
+            )
+            .first()
+        )
         if user is None:
             raise PermissionDenied("Sign in again to manage your sessions.")
-        active = _active_sessions(user, timezone.now()).select_for_update()
+        active = _active_sessions(user, timezone.now()).select_for_update(of=("self",))
         if active.filter(pk=request.auth.pk).first() is None:
             raise PermissionDenied("Sign in again to manage your sessions.")
         if session_id == request.auth.pk:

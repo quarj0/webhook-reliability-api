@@ -30,25 +30,32 @@ To upgrade an existing installation to this release, use `uv tool upgrade hookst
 
 ## Getting started
 
-Create a Control API token in your Hookstride dashboard after verifying with MFA. Open the interactive console:
+Sign in using your existing browser session and MFA. Choose the workspace you want to authorize:
 
 ```bash
-hookstride console
+hookstride auth login
+hookstride auth status
+hookstride projects list
+hookstride projects use PROJECT_UUID
 ```
 
-Sign in, list your projects, and select one. Replace `1` with the number of the project you want:
+The CLI opens the official verification page and displays a temporary code. Enter the code in the browser; the CLI never asks for your password or MFA code. Use `--no-browser` to open the displayed URL yourself. This requires canonical API v2 and a fresh browser sign-in with verified MFA. The credential is scoped to one workspace and its production-namespace projects, expires after eight hours, and is rechecked against your current role. Account security, team administration and payment actions remain in the dashboard. Run `hookstride auth logout` to revoke the saved CLI session, or revoke it in dashboard Login Sessions.
+
+The interactive console also supports this login:
 
 ```text
+hookstride console
 auth login
 show projects
 use 1
 show destinations
 show events
+auth logout
 ```
 
-Enter your token at the hidden prompt when you run `auth login`. Use `help` to see available commands and Tab for suggestions. Run `auth logout` to clear the console token or `exit` to leave. The console keeps its token in memory. It does not sign in separate terminal commands.
+Local interactive credentials require owner-only POSIX storage. Use managed environment credentials on other systems. Never share the temporary device code displayed by the CLI except on the official verification page.
 
-For standalone commands, set `HOOKSTRIDE_CONTROL_TOKEN` from a hidden prompt or inject it from your secret manager. For example, in Bash:
+For automation or legacy compatible deployments, set `HOOKSTRIDE_CONTROL_TOKEN` from a hidden prompt or inject it from your secret manager. For example, in Bash:
 
 ```bash
 read -rs -p "Control API token: " HOOKSTRIDE_CONTROL_TOKEN
@@ -59,7 +66,7 @@ hookstride projects list
 hookstride projects use PROJECT_UUID
 ```
 
-Use a **Control API token** (`whrctl_`) for management commands and a **project delivery API key** (`whrk_`) for sending events. They are not interchangeable. Don't put them in command arguments, shell history, logs, or support messages. Run `unset HOOKSTRIDE_CONTROL_TOKEN` when you're done with the terminal session.
+Use a **Control API token** (`whrctl_`) for management commands and a **project delivery API key** (`whrk_`) for sending events. They are not interchangeable. Don't put them in command arguments, shell history, logs, or support messages. Run `unset HOOKSTRIDE_CONTROL_TOKEN` when you're done with the terminal session. To enter a legacy management token in the console, explicitly use `auth login --with-token`. A managed token is not revoked by interactive CLI logout.
 
 ## Projects and destinations
 
