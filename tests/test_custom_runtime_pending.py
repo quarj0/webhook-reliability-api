@@ -1,4 +1,6 @@
 """Disposable PostgreSQL + actual Go schema pending/atomic activation proof."""
+import hashlib
+import json
 import os
 import subprocess
 from datetime import timedelta
@@ -26,6 +28,8 @@ from apps.billing.custom_runtime import (
 from apps.billing.go_escrow import GoEscrowConflict
 from apps.billing.models import (
     CustomGoPeriodAllocation,
+    EventPlanCheckoutPolicy,
+    EventPlanPurchase,
     WorkspaceEnterpriseContract,
     WorkspaceGoAllocation,
 )
@@ -33,6 +37,7 @@ from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord, ProjectSubscription
 from tests import test_custom_checkout_authority as checkout
+from tests import test_event_plan_checkout_authority as event_checkout
 from tests.test_billing_payment_intents import initialize
 
 
@@ -446,19 +451,73 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
                 "SELECT hookstride_data.event_plan_meter_conflicting_grant(%s)", (workspace,),
             )
             self.assertTrue(cursor.fetchone()[0])
+        # Construct an otherwise valid paid source through the actual signed
+        # quote, consent and mocked provider verification paths. The commercial
+        # overlap gate is intentionally simulated only for this isolated attack
+        # fixture; production checkout remains denied.
+        EventPlanCheckoutPolicy.objects.create(
+            plan_code="flex",revision=1,approval_reference="synthetic-overlap-test",
+            approved_at=self.policy.approved_at,effective_from=self.policy.effective_from,
+            effective_until=self.policy.effective_until,
+            catalog_revision=self.policy.catalog_revision,terms_version="synthetic-flex-v2",
+            settlement_currency="GHS",fx_source=self.policy.fx_source,
+            tax_mode=self.policy.tax_mode,integration_identity=self.policy.integration_identity,
+            runtime_manifest_digest="b"*64,
+        )
         with (
-            self.assertRaisesMessage(DatabaseError, "event plan lot source unavailable"),
+            patch("apps.billing.event_plan_authority.event_plan_eligible", return_value=True),
+            patch(event_checkout.RUNTIME,return_value=True),
+            patch(event_checkout.RATE,return_value=RateObservation(Decimal("10"),timezone.now())),
+            patch(event_checkout.INITIALIZE,side_effect=initialize),
+        ):
+            signed=event_checkout.EventPlanFixture.preview(self,"flex",25000).data["quote"]
+            quote=event_checkout.EventPlanFixture.quote(self,token=signed)
+            self.assertEqual(quote.status_code,201,quote.data)
+            intent=self.client.post(
+                self.prefix+"event-plans/payment-intent/",
+                event_checkout.EventPlanFixture.accept(self,quote.data),
+                format="json",secure=True,HTTP_IDEMPOTENCY_KEY="synthetic-competing-authority",
+            )
+            self.assertEqual(intent.status_code,201,intent.data)
+            event_record=BillingRecord.objects.get(external_id=intent.data["reference"])
+            payment=event_checkout.EventPlanFixture.verified_payment(self,event_record)
+            with patch(event_checkout.VERIFY,return_value=payment):
+                self.assertEqual(_reconcile_verified_payment(event_record.external_id),"succeeded")
+        event_purchase=EventPlanPurchase.objects.get(record=event_record)
+        self.assertIsNone(event_purchase.activated_at)
+        with (
+            self.assertRaisesMessage(DatabaseError, "event plan competing grant authority"),
             transaction.atomic(),
             connection.cursor() as cursor,
         ):
+            cursor.execute("SET CONSTRAINTS wh_event_plan_purchase_same_db_commit DEFERRED")
+            event_purchase.activated_at=timezone.now()
+            event_purchase.activation_digest=hashlib.sha256(event_purchase.pk.bytes).hexdigest()
+            event_purchase.save(update_fields=["activated_at","activation_digest"])
+            candidate={
+                "lot_id":str(uuid4()),"workspace_id":str(workspace),
+                "target_id":str(target),"purchase_id":str(event_purchase.pk),
+                "kind":"flex","policy":event_purchase.payload_policy,
+                "terms_sha256":event_purchase.quote.terms_digest,
+                "runtime_manifest_digest":event_purchase.quote.policy.runtime_manifest_digest,
+                "activation_digest":event_purchase.activation_digest,
+                "allocated":event_purchase.credit_units,"consumed":0,
+                "activated_at":event_purchase.activated_at.isoformat(),
+            }
+            cursor.execute(
+                """SELECT hookstride_data.event_plan_meter_source_matches(
+                   jsonb_populate_record(NULL::hookstride_data.event_plan_meter_lots,%s::jsonb))""",
+                (json.dumps(candidate),),
+            )
+            self.assertTrue(cursor.fetchone()[0])
             cursor.execute(
                 """INSERT INTO hookstride_data.event_plan_meter_lots
-                   (lot_id,workspace_id,target_id,purchase_id,kind,policy,
-                    terms_sha256,runtime_manifest_digest,activation_digest,allocated,activated_at)
-                   VALUES(%s,%s,%s,%s,'flex','payload-64kib-v1',%s,%s,%s,25000,
-                          clock_timestamp())""",
-                (uuid4(),workspace,target,uuid4(),"a"*64,"b"*64,"c"*64),
+                   SELECT (jsonb_populate_record(
+                     NULL::hookstride_data.event_plan_meter_lots,%s::jsonb)).*""",
+                (json.dumps(candidate),),
             )
+        event_purchase.refresh_from_db()
+        self.assertIsNone(event_purchase.activated_at)
         self.assertIsNotNone(active_custom_period(workspace))
         self.assertTrue(paid_period_activation_confirmed(period))
         self.assertFalse(legacy_intake_allowed(workspace))

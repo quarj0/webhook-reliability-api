@@ -208,12 +208,15 @@ BEGIN
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||NEW.workspace_id::text,0));
     IF TG_OP='INSERT' THEN
+        IF hookstride_data.event_plan_meter_conflicting_grant(NEW.workspace_id) THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02',
+                MESSAGE='event plan competing grant authority';
+        END IF;
         IF NEW.target_id IS DISTINCT FROM (
             SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton
         ) OR NEW.published_at IS NOT NULL OR NEW.authority_until IS NOT NULL
            OR NEW.sealed_at IS NOT NULL OR NEW.consumed<>0
            OR NEW.activated_at>clock_timestamp()
-           OR hookstride_data.event_plan_meter_conflicting_grant(NEW.workspace_id)
            OR NOT hookstride_data.event_plan_meter_source_matches(NEW)
         THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan lot source unavailable';
         END IF;
