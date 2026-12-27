@@ -476,6 +476,6 @@ jobs:
         run: bash scripts/ci/rootless-docker.sh backend-dev
 
   organization-candidate:
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation')
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation' || github.ref == 'refs/heads/fix/verified-source-provider-migration-lint-20261227')
     needs: api
     uses: ./.github/workflows/organization-postgres-acceptance.yml

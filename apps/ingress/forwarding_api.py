@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, AuthenticationFailed
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
@@ -144,10 +144,28 @@ def project_for(request, project_id):
     return project
 
 
+def recheck_project(request, project_id, *, user_id, token_id):
+    """Reauthenticate the original bearer after potentially blocking locks.
+
+    Do not touch token usage or lock unrelated identity rows while holding
+    project/source/session locks.
+    """
+    authenticated = ControlPlaneTokenAuthentication().authenticate(
+        request, touch_last_used=False,
+    )
+    if authenticated is None:
+        raise AuthenticationFailed("Invalid or expired control-plane token.")
+    user, token = authenticated
+    if (user.pk, token.pk) != (user_id, token_id):
+        raise AuthenticationFailed("Control-plane identity changed.")
+    request.user, request.auth = user, token
+    return project_for(request, project_id)
+
+
 def session_for(request, project_id, session_id, *, lock=False, allow_stopped=False):
     # Recheck token, MFA, role, source and project on every request.
-    request.user, request.auth = ControlPlaneTokenAuthentication().authenticate(request)
-    project = project_for(request, project_id)
+    user_id, token_id = request.user.pk, request.auth.pk
+    project = recheck_project(request, project_id, user_id=user_id, token_id=token_id)
     query = LocalForwardingSession.objects.select_related("source")
     if lock:
         query = query.select_for_update()
@@ -158,6 +176,11 @@ def session_for(request, project_id, session_id, *, lock=False, allow_stopped=Fa
         control_token=request.auth,
         source__is_active=True,
     )
+    project = recheck_project(request, project_id, user_id=user_id, token_id=token_id)
+    if session.source.project_id != project.pk or session.control_token_id != request.auth.pk:
+        raise Http404
+    if session.source.uses_go and not allow_stopped:
+        raise Http404
     now = timezone.now()
     if not allow_stopped and (
         session.revoked_at
@@ -191,18 +214,21 @@ class LocalSessionListView(ForwardingView):
         description="Start a temporary source-scoped preview using the creating Control token.",
     )
     def post(self, request, project_id):
+        user_id, token_id = request.user.pk, request.auth.pk
         project = project_for(request, project_id)
         data = SessionInput(data=request.data)
         data.is_valid(raise_exception=True)
-        source = get_object_or_404(
-            IncomingSource, pk=data.validated_data["source_id"], project=project, is_active=True
-        )
-        if source.uses_go:
-            raise Http404
-        now = timezone.now()
         with transaction.atomic():
             # Serialize session creation across every source in this project.
             Project.objects.select_for_update().get(pk=project.pk)
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(),
+                pk=data.validated_data["source_id"], project=project, is_active=True,
+            )
+            project = recheck_project(request, project_id, user_id=user_id, token_id=token_id)
+            if source.project_id != project.pk or source.uses_go:
+                raise Http404
+            now = timezone.now()
             if active_sessions(now).filter(source__project=project).count() >= MAX_SESSIONS:
                 raise SessionLimit()
             session = LocalForwardingSession.objects.create(
@@ -228,10 +254,13 @@ class LocalSessionListView(ForwardingView):
         description="List active sessions for this project and the current creating Control token.",
     )
     def get(self, request, project_id):
+        user_id, token_id = request.user.pk, request.auth.pk
         project = project_for(request, project_id)
-        sessions = active_sessions(timezone.now()).filter(
-            source__project=project, control_token=request.auth
-        )
+        sessions = list(active_sessions(timezone.now()).filter(
+            source__project=project, control_token=request.auth,
+            source__is_active=True, source__go_managed=False,
+        ).exclude(source__provider=IncomingSource.Provider.SHOPIFY))
+        recheck_project(request, project_id, user_id=user_id, token_id=token_id)
         return Response(
             {
                 "sessions": [

@@ -154,8 +154,11 @@ def test_source_catalog_public_count_is_registry_backed(question):
     answer, refs = reply
     assert "102 entries" in answer and "100 verified native" in answer
     assert "Braintree" in answer and "Custom HMAC" in answer
-    assert "All projects share the same provider list" in answer
+    assert "All projects share the same provider list in the public catalog" in answer
+    assert "catalog describes verifier support" in answer.casefold()
     assert "without a supported verifier" in answer
+    assert "advertised by the receiving service" in answer
+    assert "You do not need to select a project" in answer
     assert "development-only" not in answer
     assert refs[0]["url"] == "/integrations"
 

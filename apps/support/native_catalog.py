@@ -4,10 +4,6 @@ import json
 import re
 from pathlib import Path
 
-from apps.ingress.native_setup import (
-    BASE_NATIVE_SETUP_PROVIDERS,
-)
-
 _CATALOG = json.loads(
     Path(__file__).with_name("native_source_catalog.json").read_text(encoding="utf-8")
 )
@@ -63,7 +59,6 @@ def native_catalog_reply(question, previous_question=""):
               and entry["category"] == "custom"]
     catalog_only = [entry for entry in _CATALOG if not entry["verified"]]
     standards = sum(entry["slug"] == "standard_webhooks" for entry in native)
-    setup_examples = ", ".join(BASE_NATIVE_SETUP_PROVIDERS.values())
     metadata_names = ", ".join(entry["slug"].replace("_", " ").title()
                                for entry in catalog_only) or "none"
     return (
@@ -73,9 +68,11 @@ def native_catalog_reply(question, previous_question=""):
         f"{len(custom)} Custom HMAC option, and {len(catalog_only)} catalog-only entry "
         f"({metadata_names}; without a supported verifier). "
         "Examples include Stripe, Paystack, GitHub, Shopify, Checkout.com and Sumsub.\n\n"
-        "The catalog describes verifier support. All projects share the same provider list. "
-        f"Managed setup includes {setup_examples}, GitBucket and Medusa Cloud. "
-        "Use New Source to check the receiving service and your workspace allowance. "
+        "The catalog describes verifier support, not the number of configured sources. "
+        "All projects share the same provider list in the public catalog. "
+        "Managed setup is available for verified providers advertised by the receiving service; "
+        "Shopify uses its dedicated setup. "
+        "Open New Source to see which providers your receiving service supports. "
         "You do not need to select a project to ask about the product catalog. "
         "Which incoming provider are you connecting? "
         "[Integrations](https://hookstride.com/integrations).",

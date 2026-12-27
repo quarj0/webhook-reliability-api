@@ -32,7 +32,7 @@ class APIOnlyRouteTests(SimpleTestCase):
 
 
 class DockerPostgresIsolationTests(TestCase):
-    def _settings_import(self, **changes):
+    def _settings_import(self, *, check_forwarding=False, **changes):
         env = os.environ.copy()
         env.update(
             {
@@ -59,7 +59,9 @@ class DockerPostgresIsolationTests(TestCase):
                 "assert db['NAME']=='hookstride_dev'; "
                 "assert db['OPTIONS']['sslmode']=='disable'; "
                 "assert settings.SECURE_SSL_REDIRECT; "
-                "print('api-dev isolated')",
+                + ("assert settings.WEBHOOK_LOCAL_FORWARDING_ENABLED; "
+                   "assert not settings.WEBHOOK_INGRESS_ENABLED; " if check_forwarding else "")
+                + "print('api-dev isolated')",
             ],
             env=env,
             check=False,
@@ -93,14 +95,21 @@ class DockerPostgresIsolationTests(TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("at least 16 characters", result.stderr)
 
-    def test_local_forwarding_has_no_deployment_switch(self):
+    def test_local_forwarding_uses_automatic_availability_and_ingress_fence(self):
         root = Path(__file__).resolve().parents[1]
         self.assertTrue(settings.WEBHOOK_LOCAL_FORWARDING_ENABLED)
-        for manifest in (
+        for filename in (
             "docker-compose.api-dev.yml",
             "docker-compose.coolify.staging.yml",
             "docker-compose.coolify.staging.registry.yml",
             "docker-compose.coolify.yml",
         ):
-            with self.subTest(manifest=manifest):
-                self.assertNotIn("WEBHOOK_LOCAL_FORWARDING_ENABLED", (root / manifest).read_text())
+            with self.subTest(filename=filename):
+                self.assertNotIn("WEBHOOK_LOCAL_FORWARDING_ENABLED", (root / filename).read_text())
+        result = self._settings_import(
+            check_forwarding=True,
+            WEBHOOK_LOCAL_FORWARDING_ENABLED="0",
+            WEBHOOK_INGRESS_ENCRYPTION_KEY="",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "api-dev isolated")
