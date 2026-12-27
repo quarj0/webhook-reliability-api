@@ -204,16 +204,14 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
     def test_source_debit_rolls_back_without_exact_both_target_lots(self):
         subscription,old = self.legacy_balance()
         purchase = self.make_purchase()
-        with self.assertRaises(DatabaseError):
-            with transaction.atomic():
-                self.reserve_legacy(subscription,old,purchase,legacy_consumed=2)
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            self.reserve_legacy(subscription,old,purchase,legacy_consumed=2)
         subscription.refresh_from_db()
         self.assertEqual(subscription.metadata["flex_credits"],5)
-        with self.assertRaises(DatabaseError):
-            with transaction.atomic():
-                self.reserve_legacy(subscription,old,purchase)
-                self.stamp_fixture_activation(purchase)
-                self.publish_fixture_lot(purchase)  # no legacy target projection
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            self.reserve_legacy(subscription,old,purchase)
+            self.stamp_fixture_activation(purchase)
+            self.publish_fixture_lot(purchase)  # no legacy target projection
         purchase.refresh_from_db()
         subscription.refresh_from_db()
         self.assertEqual(subscription.metadata["flex_credits"],5)

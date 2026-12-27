@@ -192,7 +192,7 @@ def install_guards(apps, editor):
             EXECUTE FUNCTION hookstride_event_plan_legacy_commit();
         REVOKE ALL ON FUNCTION hookstride_event_plan_reserve_legacy() FROM PUBLIC;
         REVOKE ALL ON FUNCTION hookstride_event_plan_legacy_commit() FROM PUBLIC;
-    """)
+    """, params=None)
 
 
 def refuse_loss(apps, editor):
