@@ -4,10 +4,17 @@ services:
   api:
     networks:
       mtls-issuer-private: {}
+      mtls-readiness-private: {}
     volumes:
       - type: bind
         source: /run/hookstride-mtls-issuer-staging/issuer.crt
         target: /run/mtls-issuer/issuer.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/hookstride-mtls-readiness-staging
+        target: /run/mtls-readiness
         read_only: true
         bind:
           create_host_path: false
@@ -16,3 +23,6 @@ networks:
   mtls-issuer-private:
     external: true
     name: hookstride-mtls-issuer-staging
+  mtls-readiness-private:
+    external: true
+    name: hookstride-mtls-readiness-staging

@@ -16,10 +16,11 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 
+from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import WorkspaceAuditEvent
 from apps.destinations.inbound_mtls_issuer import (
@@ -27,6 +28,13 @@ from apps.destinations.inbound_mtls_issuer import (
     MAX_CERT_DAYS,
     issue_client_certificate,
     parse_csr,
+)
+from apps.destinations.inbound_mtls_readiness import (
+    read_mtls_readiness,
+    readiness_scope,
+)
+from apps.destinations.inbound_mtls_readiness import (
+    unavailable as readiness_unavailable,
 )
 from apps.destinations.models import InboundMTLSCredential
 from apps.destinations.mtls_api import mtls_project_scope
@@ -282,3 +290,23 @@ class InboundMTLSCredentialRevokeView(ControlPlaneAuthenticatedView):
                 metadata={"generation": str(credential.generation)},
             )
         return Response(InboundMTLSMetadata(credential).data, headers=PRIVATE)
+
+
+class InboundMTLSReadinessView(ControlPlaneAuthenticatedView):
+    """Additive scoped observation; the legacy preparation API stays unchanged."""
+
+    @extend_schema(responses={200: dict})
+    def get(self, request, project_id):
+        project = mtls_project_scope(request, project_id, write=False)
+        result, snapshot = read_mtls_readiness(project)
+        # The original bearer, SAML scope and project role may have changed
+        # during the bounded network read. No stale positive result is exposed.
+        fresh = ControlPlaneTokenAuthentication().authenticate(request, touch_last_used=False)
+        if fresh is None or fresh[0].pk != request.user.pk or fresh[1].pk != request.auth.pk:
+            raise AuthenticationFailed("The authenticated session is unavailable.")
+        current = mtls_project_scope(request, project_id, write=False)
+        if snapshot is None or current.account_id != project.account_id or (
+            readiness_scope(current) != snapshot
+        ):
+            result = readiness_unavailable()
+        return Response(result, headers=PRIVATE)

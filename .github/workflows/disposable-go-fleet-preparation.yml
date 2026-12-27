@@ -72,6 +72,7 @@ on:
       - apps/controlplane/go_mtls_sync.py
       - tests/test_destination_mtls_*.py
       - tests/test_inbound_mtls_credential_api.py
+      - tests/test_inbound_mtls_readiness.py
       - tests/test_mtls_fleet_projection.py
       - tests/test_paid_security_entitlement.py
       - tests/test_paid_mtls_entitlement.py
@@ -96,6 +97,7 @@ on:
       - apps/destinations/migrations/**
       - apps/security/migrations/**
       - tests/test_paid_mtls_entitlement.py
+      - tests/test_inbound_mtls_readiness.py
       - tests/test_paid_security_entitlement.py
       - tests/test_saml_workspace_login.py
       - tests/test_workspace_saml_configuration.py
@@ -198,7 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|InboundMTLSListenerRejectsUnverifiedConfiguredIdentity|ManagedMTLSIssuerSignedCSRContract|ManagedMTLSIssuerReplaySurvivesRestart|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|DashboardStudioSignaturesAndPublicRouteIsolation|DashboardStudioCanonicalScopedAdmissionAndSignedRetry)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|InboundMTLSListenerRejectsUnverifiedConfiguredIdentity|ManagedMTLSIssuerSignedCSRContract|ManagedMTLSIssuerReplaySurvivesRestart|InboundMTLSPrivateReadinessSignedScope|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|DashboardStudioSignaturesAndPublicRouteIsolation|DashboardStudioCanonicalScopedAdmissionAndSignedRetry)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -238,6 +240,7 @@ jobs:
               "TestInboundMTLSListenerRejectsUnverifiedConfiguredIdentity",
               "TestManagedMTLSIssuerSignedCSRContract",
               "TestManagedMTLSIssuerReplaySurvivesRestart",
+              "TestInboundMTLSPrivateReadinessSignedScope",
               "TestScopedEventKeyProductionFence",
               "TestManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites",
               "TestTrustedReferenceStoreScopedDelivery",
@@ -389,6 +392,7 @@ jobs:
             tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_managed_csr_issuer_flex_team_exact_scope_and_public_leaf \
             tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_managed_csr_validation_and_unavailable_issuer_no_token \
             tests/test_inbound_mtls_credential_api.py::InboundMTLSCredentialTests::test_managed_csr_late_identity_changes_are_denied_before_token \
+            tests/test_inbound_mtls_readiness.py \
             tests/test_paid_mtls_entitlement.py \
             tests/test_paid_security_entitlement.py
           uv run python - <<'PY'
@@ -396,7 +400,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "mtls-entitlement.xml").findall(".//testcase")
-          assert len(cases) == 23 and all(len(case) == 0 for case in cases), "canonical paid-plan mTLS, managed CSR and authority epoch fixtures did not pass"
+          assert len(cases) == 25 and all(len(case) == 0 for case in cases), "canonical paid-plan mTLS, managed CSR and authority epoch fixtures did not pass"
           PY
       - name: Rehearse legacy credential and project synchronization
         env:
@@ -421,6 +425,7 @@ jobs:
             tests/test_saml_domain_discovery.py::test_same_domain_renewal_keeps_original_expiry_and_consumes_new_proof \
             tests/test_destination_mtls_saml_scope.py::test_real_saml_binding_revocation_after_authentication_denies_mtls_delete \
             tests/test_mtls_fleet_projection.py::test_mtls_scoped_fleet_projection_and_revoke \
+            tests/test_mtls_fleet_projection.py::test_inbound_mtls_readiness_execute_only_exact_target \
             tests/test_enterprise_contract_policy.py::test_all_approved_active_enterprise_workspaces_receive_same_features \
             tests/test_enterprise_contract_policy.py::test_commercial_reference_unique_and_revocation_exact_workspace \
             tests/test_saml_workspace_login.py::test_revoked_or_replaced_commercial_contract_never_resurrects_saml_session \
@@ -439,7 +444,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 28 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
+          assert len(cases) == 29 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
           assert any(case.get("name") == "test_sync_rolls_back_when_digest_belongs_to_another_project" for case in cases), "cross-project digest rollback fixture did not run"
           assert any(case.get("name") == "test_signed_saml_revocation_during_private_observation" for case in cases), "late signed SAML revocation fixture did not run"
           PY

@@ -41,6 +41,7 @@ from apps.destinations.go_test import GoDestinationTestView
 from apps.destinations.inbound_mtls_api import (
     InboundMTLSCredentialRevokeView,
     InboundMTLSCredentialsView,
+    InboundMTLSReadinessView,
 )
 from apps.destinations.mtls_api import DestinationMTLSPreparationView
 from apps.destinations.observability import DestinationObservabilityView
@@ -594,6 +595,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/mtls/inbound/",
         InboundMTLSCredentialsView.as_view(),
         name="control-inbound-mtls-credentials",
+    ),
+    path(
+        "projects/<uuid:project_id>/mtls/inbound/readiness/",
+        InboundMTLSReadinessView.as_view(),
+        name="control-inbound-mtls-readiness",
     ),
     path(
         "projects/<uuid:project_id>/mtls/inbound/credentials/<uuid:credential_id>/",

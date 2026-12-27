@@ -53,3 +53,25 @@ def test_http_rejection_is_not_tls_gate(monkeypatch):
     monkeypatch.setattr(probe, "call", lambda *_: (401, {"detail": "invalid API key"}))
     with pytest.raises(probe.ProbeFailure):
         probe.require_tls_denial(None, "invalid")
+
+
+def test_attestation_requires_real_instance_from_authenticated_parser(monkeypatch):
+    token = "whmtls_" + "a" * 64
+    instance = "b" * 64
+
+    def call(ctx, value, *, witness=False):
+        if ctx == "correct" and value == token:
+            assert witness
+            return 400, {"detail": probe.PARSE_ERROR}, instance
+        return 401, {"detail": "invalid API key"}
+
+    monkeypatch.setattr(probe, "call", call)
+    monkeypatch.setattr(probe, "ordinary_health", lambda: None)
+    monkeypatch.setattr(probe, "require_tls_denial", lambda *_: None)
+    assert probe.verify(
+        token, "correct", "trusted-wrong", "untrusted", "missing", attest=True
+    ) == instance
+
+    monkeypatch.setattr(probe, "call", lambda *_, **kw: (400, {"detail": probe.PARSE_ERROR}))
+    with pytest.raises(probe.ProbeFailure):
+        probe.verify(token, "correct", "trusted-wrong", "untrusted", "missing", attest=True)

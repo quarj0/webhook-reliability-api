@@ -474,3 +474,95 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         target.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(auth_role)))
         target.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(worker_role)))
         target.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(worker_role)))
+
+
+def test_inbound_mtls_readiness_execute_only_exact_target(mtls_go_target):
+    """Actual restricted login and pinned scope; no direct project/key access."""
+    target = mtls_go_target
+    target.execute(Path("dataplane/inbound_mtls_readiness.sql").read_text())
+    reader, writer, publisher = (f"mtls_ready_{uuid4().hex[:14]}" for _ in range(3))
+    roles = (reader, writer, publisher)
+    password = "disposable-readiness-fixture-only"
+    proof = "lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)"
+    readiness = "check_inbound_mtls_readiness(uuid,uuid,uuid,uuid,bigint,uuid)"
+    for role in roles:
+        target.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+            sql.Identifier(role), sql.Literal(password),
+        ))
+        target.execute(sql.SQL("GRANT USAGE ON SCHEMA hookstride_data TO {}").format(
+            sql.Identifier(role),
+        ))
+    try:
+        for role, signature in (
+            (reader, proof),
+            (writer, proof),
+            (reader, readiness),
+            (
+                publisher,
+                "publish_inbound_mtls_binding(uuid,uuid,bytea,bytea,bytea,uuid,timestamptz)",
+            ),
+            (publisher, "revoke_missing_inbound_mtls_bindings(uuid,uuid,bytea[])"),
+        ):
+            target.execute(sql.SQL(
+                f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} TO {{}}"
+            ).format(sql.Identifier(role)))
+        assert target.execute(
+            "SELECT NOT has_function_privilege(%s,%s,'EXECUTE')",
+            (writer, f"hookstride_data.{readiness}"),
+        ).fetchone() == (True,)
+        target_id = target.execute(
+            "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
+        ).fetchone()[0]
+        workspace, project, allocation, handoff = (uuid4() for _ in range(4))
+        target.execute(
+            """INSERT INTO hookstride_data.projects(id,active,config_generation,config_expires_at)
+               VALUES(%s,true,1,now()+interval '5 minutes')""", (project,),
+        )
+        target.execute(
+            """INSERT INTO hookstride_data.workspace_intake_grants
+               (workspace_id,month,allocated,expires_at,allocation_id,allocation_epoch)
+               VALUES(%s,date_trunc('month',now() AT TIME ZONE 'UTC')::date,100,
+                   now()+interval '5 minutes',%s,1)""", (workspace, allocation),
+        )
+        target.execute(
+            "INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id)"
+            " VALUES(%s,%s)", (project, workspace),
+        )
+        target.execute(
+            "INSERT INTO hookstride_data.workspace_intake_grant_projects(allocation_id,project_id)"
+            " VALUES(%s,%s)", (allocation, project),
+        )
+        target.execute(
+            """UPDATE hookstride_data.projects SET delivery_authority_login=to_regrole(%s)::oid,
+               delivery_publisher_login=to_regrole(%s)::oid,delivery_authority_epoch=1,
+               delivery_authority_allocation_id=%s,delivery_authority_grant_epoch=1,
+               delivery_authority_handoff_epoch=%s WHERE id=%s""",
+            (writer, publisher, allocation, handoff, project),
+        )
+        target.execute(
+            """INSERT INTO hookstride_data.mtls_runtime_authority(
+               project_id,workspace_id,publisher_login,worker_login,listener_login,
+               ingress_writer_login,inbound_enabled,expires_at)
+               VALUES(%s,%s,to_regrole(%s)::oid,to_regrole(%s)::oid,to_regrole(%s)::oid,
+               to_regrole(%s)::oid,true,now()+interval '5 minutes')""",
+            (project, workspace, publisher, writer, reader, writer),
+        )
+        dsn = make_conninfo(target.info.dsn, user=reader, password=password)
+        with psycopg.connect(dsn, autocommit=True) as restricted:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                restricted.execute("SELECT id FROM hookstride_data.projects")
+            query = "SELECT hookstride_data.check_inbound_mtls_readiness(%s,%s,%s,%s,%s,%s)"
+            exact = (workspace, project, target_id, allocation, 1, handoff)
+            assert restricted.execute(query, exact).fetchone() == (True,)
+            for index, wrong in enumerate((uuid4(), uuid4(), uuid4(), uuid4(), 2, uuid4())):
+                args = list(exact)
+                args[index] = wrong
+                assert restricted.execute(query, args).fetchone() == (False,)
+            target.execute(sql.SQL(
+                f"REVOKE EXECUTE ON FUNCTION hookstride_data.{proof} FROM {{}}"
+            ).format(sql.Identifier(writer)))
+            assert restricted.execute(query, exact).fetchone() == (False,)
+    finally:
+        for role in roles:
+            target.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
+            target.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))

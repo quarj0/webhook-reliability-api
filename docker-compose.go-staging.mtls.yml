@@ -41,7 +41,17 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    networks: [control-db, api-access]
+      - type: bind
+        source: /run/hookstride-mtls-issuer-staging/control-verifier
+        target: /run/mtls-issuer/control-verifier
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      control-db: {}
+      api-access: {}
+      mtls-readiness-private:
+        aliases: [hookstride-mtls-readiness]
     labels:
       traefik.enable: "true"
       # Operator must verify this existing API-access bridge is attached to the
@@ -56,3 +66,8 @@ services:
       init-schema:
         condition: service_completed_successfully
     restart: unless-stopped
+
+networks:
+  mtls-readiness-private:
+    external: true
+    name: hookstride-mtls-readiness-staging

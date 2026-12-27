@@ -289,3 +289,60 @@ fails. A matching HTTP success alone is not proof of mutual authentication.
 Until the live edge and authoritative generation/readback are separately
 verified, continue to report preparation only. This procedure grants no
 workspace commercial entitlement and introduces no workspace rollout allowlist.
+
+
+### Bounded non-event edge and projection readiness (separate commissioning)
+
+The additive authenticated control endpoint
+`GET /control/v2/projects/{project_id}/mtls/inbound/readiness/` reports
+`edge_attested`, `project_projected`, and each current scoped credential's
+`projected` boolean. It does **not** expose an internal digest, database target,
+allocation, other project or token. `funded_delivery_verified` is explicitly
+false in this slice; the existing preparation endpoint's
+`runtime_available:false` remains compatible with the released UI. A
+non-event proof is not a delivery acceptance or receiver receipt.
+
+Each dedicated TLS process creates an unpredictable instance ID at startup.
+Its public edge header is emitted only *after* a real certificate/token binding
+lookup and never on an ordinary API route, missing/untrusted certificate or
+wrong token response. The existing actual non-event probe can optionally create
+a two-minute signed edge lease after all its real positive and negative
+network checks. Use a dedicated local Ed25519 attestation signing key file
+(0600, never mounted in Django or the Go ingress); export only its raw public
+verifier, base64url without padding, to `attestor-verifier` in the public
+readiness directory. Pass `--attestation-key-file` and `--attestation-output`
+together to the existing approved disposable probe. The tool atomically
+replaces only the signed public evidence after the probe; it does not accept
+a pasted status or instance ID from the CLI. Refresh under the separately
+approved operator probe service, never as a customer request. The lease is
+bounded to the exact dedicated dev host and live instance, and expires
+fail-closed. Keep its verifier and output in
+`/run/hookstride-mtls-readiness-staging`, a directory containing public
+attestation material only, mounted read-only in Django.
+
+The same Go ingress process may serve a second private signed read endpoint
+on internal port 8095, with its existing restricted authentication login,
+and no public proxy router or host port. The dedicated external internal
+Docker bridge `hookstride-mtls-readiness-staging` joins only Django and the
+mTLS ingress; verify it is internal and isolated before setup. The
+domain-separated signed control command proves the original exact current
+Production workspace/project, allocation/epoch/handoff, and current bounded
+credential generation/digests. An operator must explicitly install the dormant
+`dataplane/inbound_mtls_readiness.sql` function after existing reviewed
+delivery and mTLS schemas, and grant EXECUTE on
+`check_inbound_mtls_readiness(uuid,uuid,uuid,uuid,bigint,uuid)` to the exact
+restricted listener login only. The function returns a boolean, pins
+session_user plus current listener/writer/publisher roles, target and project
+allocation. It grants no table access. Individual credential proof reuses the
+existing restricted certificate/token binding function and compares exact
+workspace/project/environment/generation/internal digest before reporting
+projection. No user-entered scope or arbitrary request header. Django matches
+the private receipt to the fresh externally attested instance and revalidates
+the original bearer/SAML/role, local allocation and credential scope after
+the bounded read. A restart, expired edge lease, missing grant, stale scope or
+unavailable private endpoint produces no positive readiness.
+
+Source/test implementation only. No actual role, attestor, CA, private network,
+DNS or listener is commissioned by this change. Actual funded disposable
+acceptance/duplicate, foreign destination denial, revocation and receiver
+verification remain necessary before declaring customer runtime availability.

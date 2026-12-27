@@ -131,7 +131,7 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 			return boundMTLSIdentity{}, errAuthorization
 		}
 		return boundMTLSIdentity{external: external, certificate: cert, internal: fixtureInternal, project: inboundFixtureProject, environment: "production"}, nil
-	}, (api{publicV2API: true, writes: store}).routes())
+	}, mtlsEdgeWitness(strings.Repeat("e", 64), (api{publicV2API: true, writes: store}).routes()))
 	srv := httptest.NewUnstartedServer(handler)
 	srv.TLS = cfg
 	srv.StartTLS()
@@ -153,6 +153,11 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 			return 0, err
 		}
 		defer resp.Body.Close()
+		witness := resp.Header.Get("X-Hookstride-MTLS-Edge-Instance")
+		if (resp.StatusCode == 201 && witness != strings.Repeat("e", 64)) ||
+			(resp.StatusCode == 401 && witness != "") {
+			t.Fatal("edge witness escaped its actual TLS binding")
+		}
 		return resp.StatusCode, nil
 	}
 	valid := newClient(clientPair)
@@ -171,6 +176,21 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 	}
 	const path = "/api/v2/events/"
 	assert(valid, path, inboundFixtureKey, 201)
+	malformed, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader("{"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	malformed.Host = inboundFixtureHost
+	malformed.Header.Set("Authorization", "Bearer "+inboundFixtureKey)
+	malformed.Header.Set("Content-Type", "application/json")
+	proof, err := valid.Do(malformed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof.Body.Close()
+	if proof.StatusCode != 400 || proof.Header.Get("X-Hookstride-MTLS-Edge-Instance") != strings.Repeat("e", 64) {
+		t.Fatal("authenticated malformed edge probe missing witness")
+	}
 	assert(newClient(), path, inboundFixtureKey, 0)
 	assert(newClient(otherPair), path, inboundFixtureKey, 0)
 	assert(newClient(unboundPair), path, inboundFixtureKey, 401)

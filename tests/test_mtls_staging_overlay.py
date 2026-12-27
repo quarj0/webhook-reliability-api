@@ -20,7 +20,11 @@ def test_mtls_staging_overlay_is_default_off_and_exact_tcp_passthrough():
     assert service["cap_drop"] == ["ALL"]
     assert service["security_opt"] == ["no-new-privileges:true"]
     assert "ports" not in service
-    assert set(service["networks"]) == {"control-db", "api-access"}
+    assert set(service["networks"]) == {"control-db", "api-access", "mtls-readiness-private"}
+    assert service["networks"]["mtls-readiness-private"]["aliases"] == ["hookstride-mtls-readiness"]
+    assert overlay["networks"]["mtls-readiness-private"] == {
+        "external": True, "name": "hookstride-mtls-readiness-staging",
+    }
     environment = service["environment"]
     assert environment["HOOKSTRIDE_GO_MTLS_HOSTNAME"] == "mtls-dev.hookstride.com"
     assert (
@@ -35,7 +39,7 @@ def test_mtls_staging_overlay_is_default_off_and_exact_tcp_passthrough():
     )
     assert labels["traefik.tcp.routers.hookstride-mtls-dev.tls.passthrough"] == "true"
     assert labels["traefik.tcp.services.hookstride-mtls-dev.loadbalancer.server.port"] == "8443"
-    assert not any("traefik.http." in key for key in labels)
+    assert not any("traefik.http." in key or "8095" in str(labels[key]) for key in labels)
     assert all(
         volume["read_only"] and not volume["bind"]["create_host_path"]
         for volume in service["volumes"]
