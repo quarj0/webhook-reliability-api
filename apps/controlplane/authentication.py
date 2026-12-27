@@ -6,7 +6,7 @@ from rest_framework.exceptions import AuthenticationFailed
 
 from apps.security.mfa_policy import deferred_enrollment
 
-from .models import AccountMembership, ControlToken, UserMFA
+from .models import CLI_DEVICE_TOKEN_NAME, AccountMembership, ControlToken, UserMFA
 
 
 class ControlPlaneTokenAuthentication(BaseAuthentication):
@@ -21,11 +21,7 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
             return None
 
         scheme, separator, raw_token = header.partition(" ")
-        if (
-            not separator
-            or scheme.lower() != self.keyword.lower()
-            or not raw_token.strip()
-        ):
+        if not separator or scheme.lower() != self.keyword.lower() or not raw_token.strip():
             raise AuthenticationFailed("Invalid Authorization header.")
 
         raw_token = raw_token.strip()
@@ -42,19 +38,19 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
             raise AuthenticationFailed("Invalid or expired control-plane token.")
         if token.dashboard_without_mfa and not deferred_enrollment(token.user):
             raise AuthenticationFailed("Sign in again to verify your authenticator.")
-        if not token.dashboard_without_mfa and AccountMembership.objects.filter(
-            user=token.user,
-            is_active=True,
-            role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-        ).exists() and (
-            token.mfa_verified_at is None
-            or not UserMFA.objects.filter(
-                user=token.user, confirmed_at__isnull=False
+        if (
+            not token.dashboard_without_mfa
+            and AccountMembership.objects.filter(
+                user=token.user,
+                is_active=True,
+                role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
             ).exists()
-        ):
-            raise AuthenticationFailed(
-                "Privileged API access requires an MFA-verified token."
+            and (
+                token.mfa_verified_at is None
+                or not UserMFA.objects.filter(user=token.user, confirmed_at__isnull=False).exists()
             )
+        ):
+            raise AuthenticationFailed("Privileged API access requires an MFA-verified token.")
 
         if (parts[0] == "whrsam") != (token.login_method == ControlToken.LoginMethod.SAML):
             raise AuthenticationFailed("Invalid control-plane token family.")
@@ -62,6 +58,10 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
             from apps.security.saml_scope import enforce_saml_scope
 
             enforce_saml_scope(request, token)
+        if token.name == CLI_DEVICE_TOKEN_NAME:
+            from apps.security.cli_device_scope import enforce_cli_device_scope
+
+            enforce_cli_device_scope(request, token)
 
         now = timezone.now()
         if touch_last_used and (

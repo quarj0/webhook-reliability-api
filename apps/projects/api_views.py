@@ -81,6 +81,11 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         saml_account_id = getattr(request.auth, "saml_account_id", None)
         if saml_account_id is not None:
             memberships = memberships.filter(account_id=saml_account_id)
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        if cli_workspace_id is not None:
+            if environment != Project.Environment.PRODUCTION:
+                raise PermissionDenied("This project environment is outside the CLI session.")
+            memberships = memberships.filter(account_id=cli_workspace_id)
         role_map = {str(item.account_id): item.role for item in memberships}
         projects = (
             Project.objects.select_related("account", "subscription")
@@ -95,9 +100,7 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             _attach_project_reports(projects, rows)
         return Response(rows, headers={"Cache-Control": "private, no-store"})
 
-    @extend_schema(
-        request=ProjectCreateSerializer, responses={201: ControlProjectSerializer}
-    )
+    @extend_schema(request=ProjectCreateSerializer, responses={201: ControlProjectSerializer})
     @transaction.atomic
     def post(self, request):
         serializer = ProjectCreateSerializer(data=request.data)
@@ -106,6 +109,14 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         saml_account_id = getattr(request.auth, "saml_account_id", None)
         if saml_account_id is not None and data["account_id"] != saml_account_id:
             raise PermissionDenied("This workspace is outside the SAML session.")
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        if cli_workspace_id is not None and (
+            data["account_id"] != cli_workspace_id
+            or data["environment"] != Project.Environment.PRODUCTION
+        ):
+            raise PermissionDenied(
+                "This workspace or project environment is outside the CLI session."
+            )
         membership = get_object_or_404(
             AccountMembership.objects.select_related("account"),
             account_id=data["account_id"],
@@ -115,9 +126,7 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         )
         require_role(membership, AccountMembership.Role.ADMIN)
 
-        if Project.objects.filter(
-            account=membership.account, slug=data["slug"]
-        ).exists():
+        if Project.objects.filter(account=membership.account, slug=data["slug"]).exists():
             raise ValidationError({"slug": "A project with this slug already exists."})
 
         try:
@@ -128,17 +137,17 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
                 environment=data["environment"],
             )
         except IntegrityError as exc:
-            raise ValidationError(
-                {"slug": "A project with this slug already exists."}
-            ) from exc
+            raise ValidationError({"slug": "A project with this slug already exists."}) from exc
 
         payload = ControlProjectSerializer(
-            project, context={"role_map": {str(project.account_id): membership.role}},
+            project,
+            context={"role_map": {str(project.account_id): membership.role}},
         ).data
         if wants_initial_key(request):
             payload["initial_api_key"] = issue_initial_key(project)
         return Response(
-            payload, status=status.HTTP_201_CREATED,
+            payload,
+            status=status.HTTP_201_CREATED,
             headers={"Cache-Control": "private, no-store"},
         )
 
