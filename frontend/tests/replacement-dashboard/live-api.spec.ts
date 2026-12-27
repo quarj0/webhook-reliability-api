@@ -1290,14 +1290,14 @@ test('mounted security panel distinguishes real worker observation from Testing 
   await page.route('**/api/account/authenticator',route=>route.fulfill({json:{enabled:true}}));
   await page.goto('/dashboard?mode=production&section=security');
   const panel=page.getByTestId('delivery-security-posture');
-  await expect(panel).toContainText('Latest delivery worker verification');
-  await expect(panel).toContainText('Fleet-wide coverage, sensitive-data redaction, and mTLS readiness are not established by this observation.');
+  await expect(panel).toContainText('Last checked');
+  await expect(panel).toContainText('This result applies to that worker, not the entire delivery network. Other security checks are not covered by this result.');
   await expect(panel.getByRole('button')).toHaveCount(0);
   await expect(panel.getByText('Required policy',{exact:true})).toHaveCount(2);
   await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(panel).toContainText('Simulation only');
-  await expect(panel).not.toContainText('Latest delivery worker verification');
+  await expect(panel).not.toContainText('Last checked');
   expect(reads).toBe(1);
 });
 

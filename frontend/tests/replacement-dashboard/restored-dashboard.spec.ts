@@ -1084,9 +1084,9 @@ test('hardening always identifies the production project and rejects mismatched 
   await page.goto('/dashboard?mode=production&section=security');
   await expect(page.getByText('Required policy',{exact:true})).toHaveCount(2);
   const panel=page.getByTestId('delivery-security-posture');
-  await expect(panel).toContainText('Latest delivery worker verification:');
-  await expect(panel).toContainText('A worker passed its network isolation checks and routed HTTP delivery traffic through the configured filtering proxy with redirects disabled.');
-  await expect(panel).toContainText('Fleet-wide coverage, sensitive-data redaction, and mTLS readiness are not established by this observation.');
+  await expect(panel).toContainText('Last checked:');
+  await expect(panel).toContainText('One delivery worker passed its network safety checks.');
+  await expect(panel).toContainText('This result applies to that worker, not the entire delivery network. Other security checks are not covered by this result.');
   await expect(panel.locator('time')).toHaveAttribute('datetime',observedAt);
   await expect(panel.locator('time')).toContainText(/\d{1,2} [A-Za-z]{3} \d{4}.*UTC/);
   await expect(panel.getByRole('button')).toHaveCount(0);
@@ -1095,7 +1095,7 @@ test('hardening always identifies the production project and rejects mismatched 
   await expect.poll(()=>requested.at(-1)).toBe(second);
   await expect(page.getByText('Required policy',{exact:true})).toHaveCount(0);
   await expect(page.getByText('Unavailable',{exact:true})).toHaveCount(2);
-  await expect(panel).not.toContainText('Latest delivery worker verification:');
+  await expect(panel).not.toContainText('Last checked:');
   await expect(panel.locator('time')).toHaveCount(0);
 });
 
