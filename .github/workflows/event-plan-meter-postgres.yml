@@ -235,6 +235,8 @@ jobs:
               "test_restricted_actual_https_manual_replay_scope_and_exact_debit",
               "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
               "test_versioned_outbound_hold_tls_release_and_expiry",
+              "test_identity_system_digest_non_super_owner_narrow_privilege",
+              "test_restricted_versioned_router_lineage_and_legacy_commit_fence",
               "test_versioned_polling_funded_https_and_actual_lease_ack",
               "test_versioned_mixed_http_polling_hold_releases_no_position_before_funding",
               "test_versioned_team_retention_survives_project_downgrade_and_real_prune",

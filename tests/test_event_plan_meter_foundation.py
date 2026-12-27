@@ -3405,6 +3405,36 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
             self.assertEqual(actual.returncode,0,actual.stdout[-4000:]+actual.stderr[-1000:])
             self.assertIn("--- PASS: TestMixedBillingRouterRestrictedHTTPS",actual.stdout)
+            for grant,revoke in (
+                (
+                    "GRANT SELECT ON hookstride_data.versioned_billing_connection_pin "
+                    "TO billing_base_fixture",
+                    "REVOKE SELECT ON hookstride_data.versioned_billing_connection_pin "
+                    "FROM billing_base_fixture",
+                ),
+                (
+                    "GRANT pg_read_all_data TO billing_base_fixture",
+                    "REVOKE pg_read_all_data FROM billing_base_fixture",
+                ),
+                (
+                    "GRANT EXECUTE ON FUNCTION hookstride_data."
+                    "versioned_billing_connection_identity() TO billing_base_fixture "
+                    "WITH GRANT OPTION",
+                    "REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION hookstride_data."
+                    "versioned_billing_connection_identity() FROM billing_base_fixture",
+                ),
+            ):
+                with connection.cursor() as cursor:
+                    cursor.execute(grant)
+                try:
+                    with self.assertRaises(Error) as forbidden_pin:
+                        router.execute(
+                            "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
+                        )
+                    self.assertEqual(forbidden_pin.exception.sqlstate,"HSB02")
+                finally:
+                    with connection.cursor() as cursor:
+                        cursor.execute(revoke)
             with connection.cursor() as cursor:
                 cursor.execute(
                     "UPDATE hookstride_data.versioned_billing_connection_pin "
@@ -3518,6 +3548,49 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 if cursor.fetchone()[0]:
                     cursor.execute(f"DROP OWNED BY {role}")
                     cursor.execute(f"DROP ROLE {role}")
+
+    def test_identity_system_digest_non_super_owner_narrow_privilege(self):
+        # Actual disposable pg_control_system permission: a non-super schema
+        # owner receives only this exact built-in EXECUTE, never pg_monitor.
+        with transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute("CREATE ROLE billing_identity_owner_probe NOLOGIN NOINHERIT")
+            cursor.execute(
+                "CREATE SCHEMA billing_identity_owner_probe "
+                "AUTHORIZATION billing_identity_owner_probe",
+            )
+            cursor.execute("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_control_system() FROM PUBLIC")
+            cursor.execute(
+                """CREATE FUNCTION billing_identity_owner_probe.system_digest()
+                   RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
+                   AS $fixture$
+                   DECLARE digest text;
+                   BEGIN
+                      SELECT encode(sha256(convert_to(c.system_identifier::text,'UTF8')),'hex')
+                      INTO digest FROM pg_control_system() c;
+                      RETURN digest;
+                   END;
+                   $fixture$""",
+            )
+            cursor.execute(
+                "ALTER FUNCTION billing_identity_owner_probe.system_digest() "
+                "OWNER TO billing_identity_owner_probe",
+            )
+            cursor.execute(
+                "REVOKE ALL ON FUNCTION billing_identity_owner_probe.system_digest() FROM PUBLIC",
+            )
+            with self.assertRaises(DatabaseError),transaction.atomic():
+                cursor.execute("SELECT billing_identity_owner_probe.system_digest()")
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() "
+                "TO billing_identity_owner_probe",
+            )
+            cursor.execute("SELECT billing_identity_owner_probe.system_digest()")
+            self.assertRegex(cursor.fetchone()[0],r"^[a-f0-9]{64}$")
+            cursor.execute(
+                "SELECT pg_has_role('billing_identity_owner_probe','pg_monitor','MEMBER')",
+            )
+            self.assertEqual(cursor.fetchone(),(False,))
+            transaction.set_rollback(True)
 
     def test_router_pristine_install_refuses_sealed_history_without_current_roster(self):
         purchase=self.make_purchase()

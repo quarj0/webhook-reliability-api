@@ -13,6 +13,64 @@ CREATE TABLE hookstride_data.versioned_billing_connection_pin(
 );
 REVOKE ALL ON TABLE hookstride_data.versioned_billing_connection_pin FROM PUBLIC;
 
+CREATE FUNCTION hookstride_data.versioned_billing_connection_pins_private()
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $acl$
+DECLARE owner_oid oid; rel oid; name text; helper_oid oid; identity_oid oid; permitted oid[];
+BEGIN
+ SELECT nspowner INTO owner_oid FROM pg_namespace WHERE nspname='hookstride_data';
+ IF owner_oid IS NULL THEN RETURN false; END IF;
+ FOREACH name IN ARRAY ARRAY[
+   'versioned_billing_connection_pin','versioned_billing_router_runtime',
+   'versioned_billing_role_commission','event_plan_outbound_runtime',
+   'event_plan_inbound_runtime','event_plan_scope_publisher_runtime',
+   'custom_scope_publisher_runtime'
+ ] LOOP
+   rel:=to_regclass('hookstride_data.'||name)::oid;
+   IF rel IS NULL THEN
+     IF name IN('event_plan_scope_publisher_runtime','custom_scope_publisher_runtime') THEN CONTINUE; END IF;
+     RETURN false;
+   END IF;
+   IF NOT EXISTS(SELECT FROM pg_class c WHERE c.oid=rel AND c.relowner=owner_oid AND c.relkind='r')
+      OR EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+                WHERE c.oid=rel AND a.grantee<>owner_oid)
+      OR EXISTS(SELECT FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
+                WHERE c.attrelid=rel AND a.grantee<>owner_oid)
+      OR EXISTS(SELECT FROM pg_roles r WHERE r.oid<>owner_oid AND NOT r.rolsuper
+          AND r.rolname NOT IN('pg_read_all_data','pg_write_all_data')
+          AND (
+            pg_has_role(r.oid,owner_oid,'MEMBER')
+            OR pg_has_role(r.oid,'pg_read_all_data'::regrole::oid,'MEMBER')
+            OR pg_has_role(r.oid,'pg_write_all_data'::regrole::oid,'MEMBER')
+            OR has_table_privilege(r.oid,rel,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            OR has_any_column_privilege(r.oid,rel,'SELECT,INSERT,UPDATE,REFERENCES')))
+   THEN RETURN false; END IF;
+ END LOOP;
+ helper_oid:='hookstride_data.versioned_billing_connection_pins_private()'::regprocedure::oid;
+ identity_oid:=to_regprocedure('hookstride_data.versioned_billing_connection_identity()')::oid;
+ IF identity_oid IS NULL OR NOT EXISTS(SELECT FROM pg_proc WHERE oid=helper_oid AND proowner=owner_oid)
+    OR NOT EXISTS(SELECT FROM pg_proc WHERE oid=identity_oid AND proowner=owner_oid AND prosecdef)
+ THEN RETURN false; END IF;
+ SELECT coalesce(array_agg(DISTINCT login),'{}'::oid[]) INTO permitted FROM (
+   SELECT base_login_oid login FROM hookstride_data.versioned_billing_connection_pin
+   UNION ALL SELECT login_oid FROM hookstride_data.versioned_billing_router_runtime
+   UNION ALL SELECT login_oid FROM hookstride_data.versioned_billing_role_commission
+ ) roles;
+ IF EXISTS(SELECT FROM pg_proc f CROSS JOIN LATERAL aclexplode(coalesce(f.proacl,acldefault('f',f.proowner))) a
+   WHERE (f.oid=helper_oid AND a.grantee<>owner_oid)
+     OR (f.oid=identity_oid AND a.grantee<>owner_oid
+          AND (NOT a.grantee=ANY(permitted) OR a.is_grantable)))
+ OR EXISTS(SELECT FROM pg_roles r WHERE r.oid<>owner_oid AND NOT r.rolsuper
+   AND r.rolname NOT IN('pg_read_all_data','pg_write_all_data')
+   AND (has_function_privilege(r.oid,helper_oid,'EXECUTE')
+        OR (has_function_privilege(r.oid,identity_oid,'EXECUTE')
+             AND NOT r.oid=ANY(permitted))
+        OR has_function_privilege(r.oid,identity_oid,'EXECUTE WITH GRANT OPTION')))
+ THEN RETURN false; END IF;
+ RETURN true;
+END;
+$acl$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_connection_pins_private() FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.versioned_billing_connection_identity()
 RETURNS TABLE(database_name text,database_oid oid,server_address text,server_port integer,
               system_identifier_sha256 text,target_id uuid)
@@ -22,7 +80,8 @@ DECLARE pin hookstride_data.versioned_billing_connection_pin%ROWTYPE;
  actual_oid oid; actual_system text; actual_target uuid;
 BEGIN
  SELECT * INTO pin FROM hookstride_data.versioned_billing_connection_pin WHERE singleton FOR SHARE NOWAIT;
- IF NOT FOUND OR pin.commissioning_until<=clock_timestamp()
+ IF NOT FOUND OR NOT hookstride_data.versioned_billing_connection_pins_private()
+    OR pin.commissioning_until<=clock_timestamp()
     OR current_setting('role',true) IS DISTINCT FROM 'none'
     OR pg_is_in_recovery()
     OR NOT EXISTS(SELECT FROM pg_roles WHERE oid=caller AND rolcanlogin
@@ -76,10 +135,20 @@ BEGIN
     OR EXISTS(SELECT FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
       WHERE c.attrelid=object_id AND a.grantee<>owner_oid)
  THEN RAISE insufficient_privilege USING MESSAGE='billing identity ACL unavailable'; END IF;
- object_id:='hookstride_data.versioned_billing_connection_identity()'::regprocedure::oid;
+ IF NOT hookstride_data.versioned_billing_connection_pins_private()
+ THEN RAISE insufficient_privilege USING MESSAGE='billing effective pin authority unavailable'; END IF;
+ FOREACH object_id IN ARRAY ARRAY[
+   'hookstride_data.versioned_billing_connection_pins_private()'::regprocedure::oid,
+   'hookstride_data.versioned_billing_connection_identity()'::regprocedure::oid
+ ] LOOP
  IF (SELECT proowner FROM pg_proc WHERE oid=object_id)<>owner_oid
       OR EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
         WHERE p.oid=object_id AND a.grantee<>owner_oid)
  THEN RAISE insufficient_privilege USING MESSAGE='billing identity function ACL unavailable'; END IF;
+ IF EXISTS(SELECT FROM pg_roles r WHERE r.oid<>owner_oid AND NOT r.rolsuper
+    AND r.rolname NOT IN('pg_read_all_data','pg_write_all_data')
+    AND (has_function_privilege(r.oid,object_id,'EXECUTE') OR pg_has_role(r.oid,owner_oid,'MEMBER')))
+ THEN RAISE insufficient_privilege USING MESSAGE='billing identity function role unavailable'; END IF;
+ END LOOP;
 END;
 $acl$;
