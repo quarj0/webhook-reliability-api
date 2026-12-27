@@ -1,0 +1,291 @@
+"""Same-DB configuration staging for paid versioned workspace projects.
+
+This publishes no credits or worker credential. The already commissioned
+restricted roster publisher must subsequently prove exact current membership
+before normal versioned intake admits anything.
+"""
+
+from uuid import uuid4
+
+from django.conf import settings
+from django.db import connection, transaction
+
+from apps.billing.go_escrow import GoEscrowConflict
+from apps.billing.models import (
+    CustomWorkspacePeriod,
+    EventPlanFreePeriod,
+    EventPlanPurchase,
+)
+from apps.billing.workspace_entitlements import lock_workspace
+from apps.controlplane.go_delivery_sync import sync_destination_delivery
+from apps.controlplane.go_history_key import (
+    fleet_history_token,
+    history_key_digest,
+    sync_history_key,
+)
+from apps.controlplane.go_inbound_sync import sync_inbound_sources
+from apps.controlplane.go_project_sync import (
+    mark_scoped_event_key_projection,
+    sync_api_keys,
+    sync_destinations,
+)
+from apps.webhooks.models import Project
+
+
+def has_versioned_workspace_history(target, workspace_id):
+    """Pending payment alone cannot stop existing legacy Free."""
+    if (
+        CustomWorkspacePeriod.objects.filter(
+            workspace_id=workspace_id,
+            starts_at__isnull=False,
+        ).exists()
+        or EventPlanPurchase.objects.filter(
+            workspace_id=workspace_id,
+            activated_at__isnull=False,
+        ).exists()
+        or EventPlanFreePeriod.objects.filter(workspace_id=workspace_id).exists()
+    ):
+        return True
+    with target.cursor() as cursor:
+        # A target-only orphan (including a sealed historical grant) must
+        # never let the old monthly fleet allocator reopen this workspace.
+        cursor.execute(
+            "SELECT to_regclass('hookstride_data.event_plan_meter_lots'),"
+            "to_regclass('hookstride_data.custom_period_grants')"
+        )
+        event_table, custom_table = cursor.fetchone()
+        if event_table is not None:
+            cursor.execute(
+                "SELECT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots "
+                "WHERE workspace_id=%s)",
+                (workspace_id,),
+            )
+            if cursor.fetchone() == (True,):
+                return True
+        if custom_table is not None:
+            cursor.execute(
+                "SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants "
+                "WHERE workspace_id=%s)",
+                (workspace_id,),
+            )
+            if cursor.fetchone() == (True,):
+                return True
+    return False
+
+
+def _database_identity(cursor):
+    cursor.execute(
+        """SELECT current_database(),d.oid,(pg_control_system()).system_identifier,
+                  inet_server_addr(),inet_server_port(),a.id
+           FROM pg_database d CROSS JOIN hookstride_data.workspace_escrow_authority a
+           WHERE d.datname=current_database() AND a.singleton""",
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise GoEscrowConflict("Exact same-database versioned target unavailable.")
+    return row
+
+
+def _current_commercial_plan(cursor, workspace_id, target_id):
+    cursor.execute(
+        "SELECT hookstride_data.versioned_delivery_project_capacity(%s,%s)",
+        (workspace_id, target_id),
+    )
+    capacity = cursor.fetchone()[0]
+    if capacity is None:
+        return None
+    plan = {1: "free", 3: "flex", 10: "team"}.get(capacity)
+    # Custom includes 10 projects, the same number as Team. Never infer
+    # plan identity from that capacity. The source grant is owner-private.
+    cursor.execute("SELECT to_regclass('hookstride_data.custom_period_grants')")
+    if cursor.fetchone()[0] is not None:
+        cursor.execute(
+            "SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants "
+            "WHERE workspace_id=%s AND target_id=%s AND sealed_at IS NULL)",
+            (workspace_id, target_id),
+        )
+        if cursor.fetchone() == (True,):
+            plan = "custom"
+    if plan is None:
+        raise GoEscrowConflict("Exact versioned workspace plan unavailable.")
+    return plan
+
+
+@transaction.atomic(durable=True)
+def prepare_versioned_workspace_configuration(
+    target,
+    *,
+    workspace_id,
+    expected_target_id,
+    worker_login,
+    legacy_login,
+    publisher_login,
+    delivery_key,
+    inbound_key,
+):
+    """One same-DB source/Go transaction; no grant, debit, or legacy fallback."""
+    from apps.controlplane.go_fleet_commission import (
+        _configuration,
+        _require_guards,
+        _require_pristine_additions,
+    )
+
+    if connection.vendor != "postgresql":
+        raise GoEscrowConflict("Versioned configuration requires PostgreSQL.")
+    with target.cursor() as external:
+        target_identity = _database_identity(external)
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL lock_timeout='2s'")
+        cursor.execute("SET LOCAL statement_timeout='5s'")
+        if (
+            _database_identity(cursor) != target_identity
+            or target_identity[-1] != expected_target_id
+        ):
+            raise GoEscrowConflict(
+                "Versioned configuration requires the exact same database."
+            )
+        cursor.execute(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))",
+            (f"hookstride-go-escrow:{workspace_id}",),
+        )
+        if cursor.fetchone() != (True,):
+            raise GoEscrowConflict("Versioned workspace configuration busy.")
+        lock_workspace(workspace_id, require_active=True)
+        _require_guards(cursor, worker_login)
+        plan = _current_commercial_plan(cursor, workspace_id, expected_target_id)
+        projects = list(
+            Project.objects.select_for_update(nowait=True)
+            .filter(
+                account_id=workspace_id,
+                is_active=True,
+                environment=Project.Environment.PRODUCTION,
+            )
+            .order_by("pk")[:201]
+        )
+        if not projects or len(projects) > 200:
+            raise GoEscrowConflict("Versioned project scope unavailable.")
+        changed = False
+        pending = False
+        for project in projects:
+            cursor.execute(
+                """SELECT active,versioned_billing_target_id,delivery_authority_handoff_epoch
+                   FROM hookstride_data.projects WHERE id=%s FOR UPDATE NOWAIT""",
+                (project.pk,),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise GoEscrowConflict(
+                    "Fleet discovery must prepare the inert project shell."
+                )
+            initial = not row[0]
+            if initial:
+                if plan is None or project.django_admission_epoch is not None:
+                    raise GoEscrowConflict(
+                        "Pristine source project or current paid scope unavailable."
+                    )
+                _require_pristine_additions({project.pk})
+                project.django_admission_epoch = uuid4()
+                project.save(update_fields=["django_admission_epoch"])
+            elif (
+                project.django_admission_epoch is None
+                or row[2] != project.django_admission_epoch
+            ):
+                raise GoEscrowConflict("Existing versioned source handoff differs.")
+            config = _configuration(
+                project.pk,
+                delivery_key,
+                inbound_key,
+                initial=initial,
+                versioned_plan=plan or "unavailable",
+            )
+            if config.mtls.required:
+                # The separate restricted mTLS publisher must provide its
+                # own verified generation. Do not project ordinary HTTP.
+                raise GoEscrowConflict(
+                    "Versioned mTLS projection is not yet commissioned."
+                )
+            cursor.execute(
+                """SELECT hookstride_data.prepare_versioned_delivery_project(
+                     %s,%s,%s,%s,%s::name,%s::name,%s::name)""",
+                (
+                    workspace_id,
+                    project.pk,
+                    expected_target_id,
+                    project.django_admission_epoch,
+                    worker_login,
+                    legacy_login,
+                    publisher_login,
+                ),
+            )
+            if cursor.fetchone() != (initial,):
+                raise GoEscrowConflict("Versioned delivery preparation changed.")
+            cursor.execute(
+                """UPDATE hookstride_data.projects
+                   SET config_generation=config_generation+1,
+                       config_expires_at=clock_timestamp()+interval '5 minutes',
+                       monthly_limit=NULL
+                   WHERE id=%s AND active AND delivery_authority_handoff_epoch=%s
+                     AND versioned_delivery_target_id=%s
+                   RETURNING config_generation""",
+                (project.pk, project.django_admission_epoch, expected_target_id),
+            )
+            if cursor.fetchone() is None:
+                raise GoEscrowConflict("Versioned configuration target changed.")
+            cursor.execute(
+                """UPDATE hookstride_data.managed_inbound_authority
+                   SET activation_id=CASE WHEN expires_at<=clock_timestamp()
+                                           THEN gen_random_uuid() ELSE activation_id END,
+                       expires_at=clock_timestamp()+interval '5 minutes'
+                   WHERE project_id=%s AND prepared_allocation_id IS NULL
+                       AND (expires_at>clock_timestamp() OR %s)""",
+                (project.pk, plan is not None),
+            )
+            if cursor.rowcount != 1 and plan is not None:
+                raise GoEscrowConflict(
+                    "Versioned inbound activation requires exact recovery."
+                )
+            if settings.GO_DASHBOARD_READ_TOKEN:
+                token = fleet_history_token(
+                    settings.GO_DASHBOARD_READ_TOKEN, project.pk
+                )
+                sync_history_key(
+                    cursor, project.pk, history_key_digest(token, project.pk)
+                )
+            else:
+                sync_history_key(cursor, project.pk, None)
+            # No private legacy manual replay writer authority on a versioned
+            # project. It will be republished only by the exact new-meter
+            # replay adapter, independently scoped to this handoff.
+            cursor.execute(
+                "SELECT to_regclass('hookstride_data.dashboard_replay_keys')"
+            )
+            if cursor.fetchone()[0] is not None:
+                cursor.execute(
+                    "DELETE FROM hookstride_data.dashboard_replay_keys WHERE project_id=%s",
+                    (project.pk,),
+                )
+            sync_api_keys(cursor, project.pk, config.keys, key_scopes=config.key_scopes)
+            sync_destinations(cursor, project.pk, config.destinations)
+            sync_destination_delivery(
+                cursor,
+                project.pk,
+                config.delivery,
+                config.delivery_replay_policies,
+            )
+            if not sync_inbound_sources(
+                cursor,
+                project.pk,
+                config.inbound,
+                revisions=config.inbound_revisions,
+                trusted_reference_ids=config.trusted_reference_ids,
+                trusted_reference_inert_ids=config.trusted_reference_inert_ids,
+            ):
+                raise GoEscrowConflict("An inbound source belongs to another project.")
+            mark_scoped_event_key_projection(cursor, project.pk)
+            changed |= initial
+            # Billing lineage is stamped only by the exact current roster
+            # publisher. Polling's distinct publisher also still needs proof.
+            pending |= row[1] != expected_target_id or bool(config.polling_destinations)
+        if pending:
+            return "draining"
+        return "activated" if changed else "refreshed"

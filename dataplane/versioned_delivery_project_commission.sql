@@ -1,0 +1,227 @@
+-- Owner-only, same-database project/delivery handoff. The existing source
+-- roster publisher, not this function, stamps permanent billing lineage.
+-- Never install a role or synthesize a legacy monthly allocation.
+ALTER TABLE hookstride_data.projects ADD COLUMN versioned_delivery_target_id uuid;
+ALTER TABLE hookstride_data.projects DROP CONSTRAINT projects_delivery_authority_scope;
+ALTER TABLE hookstride_data.projects ADD CONSTRAINT projects_delivery_authority_scope CHECK (
+    (delivery_authority_allocation_id IS NULL AND delivery_authority_grant_epoch IS NULL
+        AND delivery_authority_handoff_epoch IS NULL)
+    OR (delivery_authority_login IS NOT NULL AND delivery_authority_handoff_epoch IS NOT NULL
+        AND ((delivery_authority_allocation_id IS NOT NULL AND delivery_authority_grant_epoch > 0
+              AND delivery_authority_grant_epoch IS NOT NULL)
+             OR (versioned_delivery_target_id IS NOT NULL AND delivery_authority_allocation_id IS NULL
+                 AND delivery_authority_grant_epoch IS NULL)))
+);
+CREATE FUNCTION hookstride_data.guard_versioned_delivery_target()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $guard$
+BEGIN
+ IF TG_OP='INSERT' THEN
+   IF NEW.versioned_delivery_target_id IS NOT NULL THEN
+     RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery needs exact existing shell';
+   END IF;
+   RETURN NEW;
+ END IF;
+ IF OLD.versioned_delivery_target_id IS NOT NULL AND
+    (NEW.versioned_delivery_target_id,NEW.delivery_authority_allocation_id,
+     NEW.delivery_authority_grant_epoch,NEW.delivery_authority_handoff_epoch)
+    IS DISTINCT FROM
+    (OLD.versioned_delivery_target_id,OLD.delivery_authority_allocation_id,
+     OLD.delivery_authority_grant_epoch,OLD.delivery_authority_handoff_epoch)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery handoff immutable'; END IF;
+ IF NEW.versioned_delivery_target_id IS DISTINCT FROM OLD.versioned_delivery_target_id THEN
+   IF current_user<>session_user OR session_user::regrole::oid<>
+      (SELECT relowner FROM pg_class WHERE oid='hookstride_data.projects'::regclass)
+   THEN RAISE insufficient_privilege USING MESSAGE='versioned delivery owner required'; END IF;
+   IF NEW.versioned_delivery_target_id IS DISTINCT FROM
+      (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+      OR NEW.delivery_authority_epoch<>1 OR NEW.delivery_authority_login IS NULL
+      OR NEW.delivery_publisher_login IS NULL
+      OR NEW.delivery_authority_login=NEW.delivery_publisher_login OR NOT NEW.active
+      OR NOT EXISTS(SELECT FROM public.webhooks_project source
+          JOIN hookstride_data.workspace_intake_projects b ON b.project_id=source.id
+             AND b.workspace_id=source.account_id
+          WHERE source.id=NEW.id AND source.is_active AND source.environment='production'
+            AND source.django_admission_epoch=NEW.delivery_authority_handoff_epoch)
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery handoff unavailable'; END IF;
+ END IF;
+ RETURN NEW;
+END;
+$guard$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_versioned_delivery_target() FROM PUBLIC;
+CREATE TRIGGER guard_versioned_delivery_target BEFORE INSERT OR UPDATE ON hookstride_data.projects
+ FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_versioned_delivery_target();
+
+-- The new source handoff cannot commit an empty or stale target shell.
+CREATE FUNCTION hookstride_data.assert_versioned_delivery_prepared()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
+BEGIN
+ IF OLD.versioned_delivery_target_id IS NULL AND NEW.versioned_delivery_target_id IS NOT NULL
+    AND NOT EXISTS(SELECT FROM hookstride_data.projects p
+        JOIN public.webhooks_project source ON source.id=p.id
+        JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+             AND b.workspace_id=source.account_id
+        JOIN hookstride_data.workspace_escrow_authority target
+             ON target.singleton AND target.id=p.versioned_delivery_target_id
+        JOIN hookstride_data.compatible_delivery_logins role ON role.login_oid=p.delivery_authority_login
+        JOIN hookstride_data.managed_inbound_authority a ON a.project_id=p.id
+             AND a.prepared_allocation_id IS NULL
+        WHERE p.id=NEW.id AND p.active AND p.environment='production'
+          AND source.environment='production' AND source.is_active
+          AND source.django_admission_epoch=p.delivery_authority_handoff_epoch
+          AND p.config_generation>0 AND p.config_expires_at>clock_timestamp())
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery configuration not committed'; END IF;
+ RETURN NEW;
+END;
+$guard$;
+REVOKE ALL ON FUNCTION hookstride_data.assert_versioned_delivery_prepared() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER assert_versioned_delivery_prepared AFTER UPDATE
+ ON hookstride_data.projects DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ EXECUTE FUNCTION hookstride_data.assert_versioned_delivery_prepared();
+
+-- A current payable plan and its source witness, not a stale target grant
+-- or a pending payment, authorizes a pristine new project's scope.
+CREATE FUNCTION hookstride_data.versioned_delivery_project_capacity(workspace uuid,target uuid)
+RETURNS integer LANGUAGE plpgsql SET search_path=pg_catalog AS $capacity$
+DECLARE capacity integer; custom_capacity integer; current_custom boolean:=false;
+BEGIN
+ IF target IS DISTINCT FROM (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+ OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants
+   WHERE workspace_id=workspace AND sealed_at IS NULL)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery target unavailable'; END IF;
+ -- source_matches locks the source payment, record, policy and account.
+ SELECT max(CASE l.kind WHEN 'team' THEN 10 WHEN 'flex' THEN 3 ELSE 1 END) INTO capacity
+ FROM hookstride_data.event_plan_meter_lots l
+ WHERE l.workspace_id=workspace AND l.target_id=target AND l.sealed_at IS NULL
+   AND l.published_at=l.activated_at AND l.activated_at<=clock_timestamp()
+   AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
+   AND (l.kind IN('free','team') OR l.consumed<l.allocated)
+   AND hookstride_data.event_plan_meter_source_matches(l);
+ IF to_regclass('hookstride_data.custom_period_grants') IS NOT NULL THEN
+   EXECUTE $query$SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants
+      WHERE workspace_id=$1 AND sealed_at IS NULL)$query$ INTO current_custom USING workspace;
+   IF current_custom THEN
+     -- Use the same independently reciprocal activation proof as Custom debit.
+     EXECUTE $query$SELECT g.project_limit FROM hookstride_data.custom_period_grants g
+       JOIN public.billing_customworkspaceperiod p ON p.id=g.period_id AND p.workspace_id=g.workspace_id
+       JOIN public.billing_customgoperiodallocation a ON a.period_id=p.id
+       JOIN public.billing_customcheckoutquote q ON q.id=p.quote_id AND q.workspace_id=p.workspace_id
+       JOIN public.billing_customcheckoutpolicy policy ON policy.id=q.policy_id
+       JOIN public.billing_workspaceenterprisecontract c ON c.id=p.contract_id
+       JOIN public.controlplane_billingrecord r ON r.id=p.record_id
+       WHERE g.workspace_id=$1 AND g.target_id=$2 AND g.sealed_at IS NULL
+         AND g.published_at=g.starts_at AND g.starts_at<=clock_timestamp()
+         AND g.ends_at>clock_timestamp() AND p.revoked_at IS NULL AND p.activation_review_at IS NULL
+         AND a.workspace_id=p.workspace_id AND a.target_id=g.target_id
+         AND a.seal_requested_at IS NULL AND a.reconciled_at IS NULL AND policy.revoked_at IS NULL
+         AND q.terms_digest=g.terms_sha256 AND policy.runtime_manifest_digest=g.runtime_manifest_digest
+         AND r.status='succeeded' AND r.provider_status='success' AND c.status='approved'
+         AND NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
+                         WHERE l.workspace_id=$1 AND l.sealed_at IS NULL)
+       FOR SHARE OF g,p,a,q,policy,c,r NOWAIT$query$ INTO custom_capacity USING workspace,target;
+     IF custom_capacity IS NULL OR capacity IS NOT NULL THEN
+       RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Custom scope unavailable';
+     END IF;
+     EXECUTE $query$SELECT public.hookstride_assert_custom_activation_witness(period_id,true,false)
+       FROM hookstride_data.custom_period_grants WHERE workspace_id=$1 AND sealed_at IS NULL$query$
+       USING workspace;
+     capacity:=custom_capacity;
+   END IF;
+ END IF;
+ RETURN capacity;
+END;
+$capacity$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_delivery_project_capacity(uuid,uuid) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.prepare_versioned_delivery_project(
+ workspace uuid,project uuid,target uuid,handoff uuid,worker name,older_worker name,publisher name
+) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $prepare$
+DECLARE p hookstride_data.projects%ROWTYPE; cap integer; scope_count integer;
+BEGIN
+ IF current_user<>session_user OR session_user::regrole::oid<>
+   (SELECT relowner FROM pg_class WHERE oid='hookstride_data.projects'::regclass)
+   OR current_setting('session_replication_role')<>'origin'
+   OR current_setting('transaction_isolation')<>'read committed'
+   OR target IS DISTINCT FROM (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+   OR handoff IS NULL OR handoff='00000000-0000-0000-0000-000000000000'::uuid
+   OR worker=older_worker OR worker=publisher OR older_worker=publisher
+   OR NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||workspace::text,0))
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery preparation unavailable'; END IF;
+ PERFORM 1 FROM public.webhooks_account WHERE id=workspace AND is_active FOR UPDATE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='workspace unavailable'; END IF;
+ PERFORM 1 FROM public.webhooks_project WHERE id=project AND account_id=workspace AND is_active
+   AND environment='production' AND django_admission_epoch=handoff FOR UPDATE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='project handoff unavailable'; END IF;
+ IF NOT hookstride_data.versioned_billing_history(workspace)
+   OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants WHERE workspace_id=workspace AND sealed_at IS NULL)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery workspace unavailable'; END IF;
+ SELECT * INTO p FROM hookstride_data.projects WHERE id=project FOR UPDATE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='project shell unavailable'; END IF;
+ IF p.active THEN
+   -- Existing funded projects retain the same worker/handoff, even after a
+   -- commercial stop. Never manufacture a new project or budget from history.
+   IF p.environment<>'production' OR p.delivery_authority_epoch<>1
+       OR p.delivery_authority_login IS DISTINCT FROM to_regrole(worker)::oid
+       OR p.delivery_publisher_login IS DISTINCT FROM to_regrole(publisher)::oid
+       OR p.delivery_authority_handoff_epoch IS DISTINCT FROM handoff
+       OR (p.versioned_delivery_target_id IS DISTINCT FROM target AND
+           p.versioned_billing_target_id IS DISTINCT FROM target)
+       OR NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_projects b
+         WHERE b.project_id=project AND b.workspace_id=workspace)
+       OR p.paid_pending_allocation_id IS NOT NULL OR p.paid_pending_allocation_epoch IS NOT NULL
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='existing delivery handoff differs'; END IF;
+   IF p.versioned_delivery_target_id IS NULL THEN
+     UPDATE hookstride_data.projects SET versioned_delivery_target_id=target WHERE id=project;
+   END IF;
+   RETURN false;
+ END IF;
+ -- Pristine shell only, no historical target rows or old reservations.
+ cap:=hookstride_data.versioned_delivery_project_capacity(workspace,target);
+ SELECT count(*) INTO scope_count FROM (
+   SELECT 1 FROM public.webhooks_project
+   WHERE account_id=workspace AND is_active AND environment='production' LIMIT 51
+ ) scope;
+ IF cap IS NULL OR scope_count>cap OR p.environment<>'production'
+    OR p.monthly_limit IS DISTINCT FROM 0 OR p.config_generation<>0
+    OR p.config_expires_at IS DISTINCT FROM TIMESTAMPTZ '1970-01-01 00:00:00+00'
+    OR p.delivery_authority_epoch<>0 OR p.delivery_authority_login IS NOT NULL
+    OR p.delivery_publisher_login IS NOT NULL OR p.delivery_authority_handoff_epoch IS NOT NULL
+    OR p.delivery_authority_allocation_id IS NOT NULL OR p.delivery_authority_grant_epoch IS NOT NULL
+    OR p.paid_pending_allocation_id IS NOT NULL OR p.paid_pending_allocation_epoch IS NOT NULL
+    OR p.versioned_billing_target_id IS NOT NULL OR p.versioned_delivery_target_id IS NOT NULL
+    OR EXISTS(SELECT FROM hookstride_data.workspace_intake_projects WHERE project_id=project)
+    OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grant_projects WHERE project_id=project)
+    OR EXISTS(SELECT FROM hookstride_data.events WHERE project_id=project)
+    OR EXISTS(SELECT FROM hookstride_data.monthly_usage WHERE project_id=project)
+    OR EXISTS(SELECT FROM hookstride_data.api_keys WHERE project_id=project)
+    OR EXISTS(SELECT FROM hookstride_data.destinations WHERE project_id=project)
+    OR EXISTS(SELECT FROM hookstride_data.inbound_source_configs WHERE project_id=project)
+    OR EXISTS(SELECT FROM hookstride_data.managed_inbound_authority WHERE project_id=project)
+    OR EXISTS(SELECT FROM hookstride_data.acceptance_receipts WHERE project_id=project)
+    OR EXISTS(SELECT FROM hookstride_data.inbound_receipts WHERE project_id=project)
+    OR EXISTS(SELECT FROM public.webhooks_event e JOIN public.webhooks_endpoint ep
+         ON ep.id=e.endpoint_id WHERE ep.project_id=project)
+    OR EXISTS(SELECT FROM public.webhooks_acceptancereceipt WHERE project_id=project)
+    OR EXISTS(SELECT FROM public.webhooks_usagemonthly WHERE project_id=project AND
+         (events_ingested>0 OR go_events_ingested>0 OR monthly_plan_events>0))
+    OR EXISTS(SELECT FROM public.ingress_incomingmessage m JOIN public.ingress_incomingsource src
+         ON src.id=m.source_id WHERE src.project_id=project)
+    OR EXISTS(SELECT FROM public.ingress_incomingreceipt r JOIN public.ingress_incomingsource src
+         ON src.id=r.source_id WHERE src.project_id=project)
+    OR EXISTS(SELECT FROM public.ingress_localforwardingsession f JOIN public.ingress_incomingsource src
+         ON src.id=f.source_id WHERE src.project_id=project AND f.revoked_at IS NULL)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='pristine versioned project unavailable'; END IF;
+ INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES(project,workspace);
+ -- The row is never visible active until this transaction commits. The
+ -- legacy worker-role validator is reused, without fake allowance fields.
+ UPDATE hookstride_data.projects SET active=true,monthly_limit=NULL,
+   delivery_publisher_login=to_regrole(publisher)::oid WHERE id=project;
+ PERFORM hookstride_data.commission_delivery_claim_login(project,worker,older_worker,0);
+ UPDATE hookstride_data.projects SET versioned_delivery_target_id=target,
+   delivery_authority_handoff_epoch=handoff WHERE id=project;
+ INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at)
+ VALUES(project,clock_timestamp()+interval '5 minutes');
+ RETURN true;
+END;
+$prepare$;
+REVOKE ALL ON FUNCTION hookstride_data.prepare_versioned_delivery_project(uuid,uuid,uuid,uuid,name,name,name)
+ FROM PUBLIC;
