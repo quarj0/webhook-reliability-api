@@ -16,7 +16,7 @@ from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView, User
 from apps.controlplane.models import ControlToken
-from apps.security.session_metadata import device_hint, normalized_ip
+from apps.security.session_metadata import device_hint, normalized_ip, public_visitor_ip
 
 MAX_BODY_BYTES = 2048
 MAX_AGE_SECONDS = 120
@@ -50,7 +50,7 @@ class LoginMetadataInput(serializers.Serializer):
             value = normalized_ip(value)
             if value is None:
                 raise serializers.ValidationError("Invalid IP address.")
-        return value
+        return public_visitor_ip(value)
 
     def validate_user_agent(self, value):
         if value is not None and any(not 32 <= ord(char) <= 126 for char in value):

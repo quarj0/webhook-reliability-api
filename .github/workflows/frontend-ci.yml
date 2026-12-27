@@ -48,6 +48,11 @@ jobs:
         run: node --test scripts/check-dev-worker-build.test.mjs
       - name: TypeScript
         run: pnpm run typecheck
+      - name: Login metadata attestation regression tests
+        run: |
+          node tests/login-session-metadata/check.mjs
+          node tests/login-session-metadata/check.mjs --without-secret
+          node tests/login-session-metadata/worker-runtime.mjs
       - name: Project identifier UI regression tests
         run: node --test tests/runtime/project-identifier.test.mjs
       - name: Dashboard project inventory outage regression

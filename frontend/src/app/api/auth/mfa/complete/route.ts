@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -50,6 +52,7 @@ export async function POST(request: NextRequest) {
         : "/control/v1/auth/mfa/complete/",
       {
         method: "POST",
+        headers: browserLoginHeaders(request),
         body: JSON.stringify(
           skipping
             ? { challenge: pending.challenge }
@@ -72,6 +75,7 @@ export async function POST(request: NextRequest) {
       { success: true, recovery_codes: data.recovery_codes ?? [] },
       { headers: { "Cache-Control": "no-store" } },
     );
+    await attestLoginMetadata(request, data.token);
     result.cookies.set(
       SESSION_COOKIE,
       sealSessionToken(data.token, data.expires_at),

@@ -13,6 +13,18 @@ def normalized_ip(value):
     return str(getattr(address, "ipv4_mapped", None) or address)
 
 
+def public_visitor_ip(value):
+    """Only global unicast client addresses, never an intermediary IP."""
+    normalized = normalized_ip(value)
+    if normalized is None:
+        return None
+    address = ip_address(normalized)
+    if (not address.is_global or address.is_multicast or address.is_reserved
+            or address == ip_address("2a06:98c0:3600::103")):
+        return None
+    return normalized
+
+
 def device_hint(value):
     # Store a coarse, allowlisted label, never a raw user-agent or fingerprint.
     if not isinstance(value, str) or not 1 <= len(value) <= 512:

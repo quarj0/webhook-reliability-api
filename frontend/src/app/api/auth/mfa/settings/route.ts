@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -39,6 +41,7 @@ export async function POST(request: NextRequest) {
         (enabling ? "start/" : "disable/"),
       {
         method: "POST",
+        headers: browserLoginHeaders(request),
         body: enabling ? undefined : JSON.stringify({ code: body?.code }),
       },
       token,
@@ -68,6 +71,7 @@ export async function POST(request: NextRequest) {
         { ...cookieOptions(), maxAge: 600 },
       );
     } else if (!enabling && data.token && data.expires_at) {
+      await attestLoginMetadata(request, data.token);
       result.cookies.set(
         SESSION_COOKIE,
         sealSessionToken(data.token, data.expires_at),
