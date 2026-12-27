@@ -9,6 +9,7 @@ export default defineConfig({
     "cli-device.spec.ts",
     "dashboard-test-studio.spec.ts",
     "delivery-stream.spec.ts",
+    "delivery-payload-display.spec.ts",
     "dashboard-preflight-latency.spec.ts",
     "advanced-analytics.spec.ts",
     "account-deletion-retirement.spec.ts",

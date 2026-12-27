@@ -100,11 +100,12 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   await emit(activeIndex,'ready');
   await expect(page.getByText('Live updates active',{exact:true})).toBeVisible();
   await page.getByText(event,{exact:true}).click();
-  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toBeVisible();
+  await expect(page.getByTestId("inspector-payload")).toHaveText('{ "fixture": "private" }');
   await expect(page.locator('time[datetime="2026-12-21T10:00:01.123Z"]')).toHaveText('21 Dec 2026, 10:00:01 UTC');
   await emit(activeIndex,'denied');
   await expect.poll(async()=>(await streams())[activeIndex].closed).toBe(true);
-  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toHaveCount(0);
+  await expect(page.getByTestId("inspector-payload")).toHaveCount(0);
+  await expect(page.getByText(/"fixture"\s*:\s*"private"/)).toHaveCount(0);
   await expect(page.getByText(event,{exact:true})).toHaveCount(0);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
@@ -138,7 +139,7 @@ test('a direct retained query denial clears an open drawer while the stream is p
   await page.getByRole('button',{name:'Pause',exact:true}).click();
   await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
   await page.getByText(event,{exact:true}).click();
-  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toBeVisible();
+  await expect(page.getByTestId("inspector-payload")).toHaveText('{ "fixture": "private" }');
   const request=page.waitForRequest(req=>new URL(req.url()).searchParams.get('q')==='invoice.denied');
   // Force the retained query state change with the drawer open. No SSE event
   // or fresh session bootstrap can signal the denial in this paused fixture.
@@ -148,6 +149,7 @@ test('a direct retained query denial clears an open drawer while the stream is p
   // presents the visible retry status instead; assert both states and no data.
   await expect(page.getByRole('status').filter({hasText:'Project data is temporarily unavailable.'})).toBeVisible();
   await expect(page.getByText('Live access expired or unavailable.',{exact:true})).toHaveCount(1);
-  await expect(page.getByText('{"fixture":"private"}',{exact:true})).toHaveCount(0);
+  await expect(page.getByTestId("inspector-payload")).toHaveCount(0);
+  await expect(page.getByText(/"fixture"\s*:\s*"private"/)).toHaveCount(0);
   await expect(page.getByText(event,{exact:true})).toHaveCount(0);
 });

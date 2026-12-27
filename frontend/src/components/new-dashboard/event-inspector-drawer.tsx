@@ -1,5 +1,6 @@
 "use client";
 import { DashboardDate } from "../dashboard-date";
+import { formatInspectorJson } from "@/lib/inspector-json-display";
 
 import { useEffect } from "react";
 import { RotateCcw, X } from "lucide-react";
@@ -26,6 +27,7 @@ export interface InspectorEvent {
   inboundEvidence?: {source_id?:string;source_name?:string;provider?:string;message_id?:string;received_at?:string;route_count?:number}|null;
   payload: unknown;
   payloadIsRaw?: boolean;
+  payloadAvailable?: boolean;
   creditHold?: { state: "held_for_credits" | "expired_for_credits"; expiresAt: string } | null;
   detailsAvailable?: boolean;
   transport?: "http"|"polling"|null;
@@ -72,9 +74,14 @@ export function EventInspectorDrawer({
     receiverMs: 0,
   };
   const attempts = selectedEvent.attempts || [];
+  // Copy uses the exact retained redacted value, independent of formatting.
   const payloadText = selectedEvent.payloadIsRaw
     ? String(selectedEvent.payload ?? "")
     : JSON.stringify(selectedEvent.payload, null, 2);
+  const payloadAvailable = (!live || selectedEvent.detailsAvailable !== false)
+    && selectedEvent.payloadAvailable !== false && typeof payloadText === "string" && payloadText.length > 0;
+  const payloadDisplay = payloadAvailable && selectedEvent.payloadIsRaw
+    ? formatInspectorJson(payloadText) : payloadText;
 
   return (
     <div
@@ -227,21 +234,22 @@ export function EventInspectorDrawer({
             <p className="text-zinc-500">Signing indicates dispatch, not receiver-side signature verification. Reused connections and proxies may not expose all client timings.</p>
           </div>}
           </>}
-          {!hold && <div className="space-y-2">
+          {!hold && <div className="min-w-0 space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="font-mono text-[11px] uppercase text-zinc-400">
                 {live ? "Accepted Event JSON Payload" : "Event JSON Payload"}
               </h4>
               <button
                 type="button"
-                onClick={() => onCopy(payloadText, "pay")}
-                className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                disabled={!payloadAvailable}
+                onClick={() => { if (payloadAvailable) onCopy(payloadText, "pay"); }}
+                className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {copiedId === "pay" ? "Copied" : "Copy Payload"}
               </button>
             </div>
-            <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
-              {live && selectedEvent.detailsAvailable === false ? "Event detail unavailable or loading." : payloadText}
+            <pre data-testid="inspector-payload" className="w-full min-w-0 max-w-full p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {live && selectedEvent.detailsAvailable === false ? "Event detail unavailable or loading." : payloadAvailable ? payloadDisplay : "Payload unavailable."}
             </pre>
           </div>}
         </div>
