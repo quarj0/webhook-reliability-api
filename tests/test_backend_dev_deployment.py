@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from unittest import TestCase
 
+from django.conf import settings
 from django.test import SimpleTestCase, override_settings
 from django.urls import Resolver404, resolve
 
@@ -92,15 +93,14 @@ class DockerPostgresIsolationTests(TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("at least 16 characters", result.stderr)
 
-    def test_local_forwarding_requires_explicit_opt_in_in_each_deployment(self):
+    def test_local_forwarding_has_no_deployment_switch(self):
         root = Path(__file__).resolve().parents[1]
-        staging = (root / "docker-compose.api-dev.yml").read_text()
-        production = (root / "docker-compose.coolify.yml").read_text()
-        self.assertIn(
-            'WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"',
-            staging,
-        )
-        self.assertIn(
-            'WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"',
-            production,
-        )
+        self.assertTrue(settings.WEBHOOK_LOCAL_FORWARDING_ENABLED)
+        for manifest in (
+            "docker-compose.api-dev.yml",
+            "docker-compose.coolify.staging.yml",
+            "docker-compose.coolify.staging.registry.yml",
+            "docker-compose.coolify.yml",
+        ):
+            with self.subTest(manifest=manifest):
+                self.assertNotIn("WEBHOOK_LOCAL_FORWARDING_ENABLED", (root / manifest).read_text())
