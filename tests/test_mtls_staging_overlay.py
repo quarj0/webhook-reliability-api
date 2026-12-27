@@ -20,9 +20,14 @@ def test_mtls_staging_overlay_is_default_off_and_exact_tcp_passthrough():
     assert service["cap_drop"] == ["ALL"]
     assert service["security_opt"] == ["no-new-privileges:true"]
     assert "ports" not in service
-    assert set(service["networks"]) == {"control-db", "api-access"}
+    assert set(service["networks"]) == {"control-db", "api-access", "mtls-readiness-private"}
+    assert service["networks"]["mtls-readiness-private"]["aliases"] == ["hookstride-mtls-readiness"]
+    assert overlay["networks"]["mtls-readiness-private"] == {
+        "external": True, "name": "hookstride-mtls-readiness-staging",
+    }
     environment = service["environment"]
     assert environment["HOOKSTRIDE_GO_MTLS_HOSTNAME"] == "mtls-dev.hookstride.com"
+    assert environment["HOOKSTRIDE_GO_MTLS_PUBLIC_PORT"] == "8443"
     assert (
         environment["HOOKSTRIDE_DATA_PLANE_DATABASE_URL"]
         != environment["HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL"]
@@ -34,12 +39,19 @@ def test_mtls_staging_overlay_is_default_off_and_exact_tcp_passthrough():
         == "HostSNI(`mtls-dev.hookstride.com`)"
     )
     assert labels["traefik.tcp.routers.hookstride-mtls-dev.tls.passthrough"] == "true"
+    assert labels["traefik.tcp.routers.hookstride-mtls-dev.entrypoints"] == "mtls-dev-tcp"
     assert labels["traefik.tcp.services.hookstride-mtls-dev.loadbalancer.server.port"] == "8443"
-    assert not any("traefik.http." in key for key in labels)
+    assert not any("traefik.http." in key or "8095" in str(labels[key]) for key in labels)
     assert all(
         volume["read_only"] and not volume["bind"]["create_host_path"]
+        and volume["source"].startswith("/var/lib/hookstride/mtls-dev/")
         for volume in service["volumes"]
     )
+    issuer = yaml.safe_load((root / "docker-compose.go-staging.mtls-issuer.yml").read_text())
+    replay = next(v for v in issuer["services"]["mtls-issuer"]["volumes"]
+                  if v["target"] == "/run/mtls-issuer/replay")
+    assert replay["source"] == "/var/lib/hookstride/mtls-dev/issuer/replay"
+    assert not replay.get("read_only", False) and not replay["bind"]["create_host_path"]
     for base in ("docker-compose.go-staging.yml", "docker-compose.go-staging.registry.yml"):
         default = yaml.safe_load((root / base).read_text())["services"]
         assert "go-inbound-mtls" not in default

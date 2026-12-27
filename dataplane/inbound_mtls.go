@@ -3,9 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -14,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -47,11 +52,15 @@ func readMTLSFile(path string, limit int64, private bool) ([]byte, error) {
 // header. The current DB authorization check independently binds the key to
 // the verified certificate grant's canonical project and scope.
 func inboundMTLSGate(host string, lookup boundMTLSLookup, next http.Handler) http.Handler {
+	return inboundMTLSGateAtPort(host, "443", lookup, next)
+}
+
+func inboundMTLSGateAtPort(host, publicPort string, lookup boundMTLSLookup, next http.Handler) http.Handler {
 	slots := make(chan struct{}, 16)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Hookstride-Data-Plane", "go")
-		if (r.Host != host && r.Host != host+":443") ||
+		if (r.Host != net.JoinHostPort(host, publicPort) && (publicPort != "443" || r.Host != host)) ||
 			r.Method != http.MethodPost ||
 			(r.URL.Path != "/api/v2/events/" && r.URL.Path != "/api/v2/events/fanout/") ||
 			r.URL.EscapedPath() != r.URL.Path || r.URL.RawQuery != "" || r.URL.ForceQuery {
@@ -166,8 +175,48 @@ func inboundMTLSTLSConfig(host string, pair tls.Certificate, roots *x509.CertPoo
 	}, nil
 }
 
+func checkedMTLSReadinessAddress(ips []net.IPAddr, local []net.Addr) (string, error) {
+	if len(ips) != 1 || !ips[0].IP.IsPrivate() || ips[0].IP.IsLoopback() {
+		return "", errMTLSInboundConfig
+	}
+	for _, address := range local {
+		ip, _, err := net.ParseCIDR(address.String())
+		if err == nil && ip.Equal(ips[0].IP) {
+			return net.JoinHostPort(ip.String(), "8095"), nil
+		}
+	}
+	return "", errMTLSInboundConfig
+}
+
+func privateMTLSReadinessAddress(ctx context.Context) (string, error) {
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, "hookstride-mtls-readiness")
+	if err != nil {
+		return "", errMTLSInboundConfig
+	}
+	local, err := net.InterfaceAddrs()
+	if err != nil {
+		return "", errMTLSInboundConfig
+	}
+	return checkedMTLSReadinessAddress(ips, local)
+}
+
+func mtlsEdgeWitness(instance string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Hookstride-MTLS-Edge-Instance", instance)
+		next.ServeHTTP(w, r)
+	})
+}
+
 func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	host := os.Getenv("HOOKSTRIDE_GO_MTLS_HOSTNAME")
+	publicPort := os.Getenv("HOOKSTRIDE_GO_MTLS_PUBLIC_PORT")
+	// Dedicated DEV rehearsal uses a separate public TCP entrypoint. Production
+	// clean 443 requires separately proven ordinary-origin firewall isolation.
+	if (strings.HasPrefix(host, "mtls-dev.") && publicPort != "8443") ||
+		(strings.HasPrefix(host, "mtls.") && publicPort != "443") ||
+		!mtlsDedicatedHostname.MatchString(host) {
+		log.Fatal(errMTLSInboundConfig)
+	}
 	listen := os.Getenv("HOOKSTRIDE_GO_MTLS_LISTEN_ADDR")
 	if listen == "" {
 		log.Fatal(errMTLSInboundConfig)
@@ -243,14 +292,23 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	admission.rate = func(ctx context.Context, project string) (bool, error) {
 		return (postgresStore{writer}).takeProjectToken(ctx, project, 100*time.Millisecond, 60)
 	}
+	instancePublic, instanceSigner, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		log.Fatal(errMTLSInboundConfig)
+	}
+	instance := hex.EncodeToString(instancePublic)
 	apiHandler := api{
 		publicV2API: true,
 		writes:      postgresStore{writer},
 		admission:   admission,
 	}.routes()
+	// Only a genuinely TLS-authenticated and bound token reaches this header.
+	// The external probe uses it to attest this exact living listener, never
+	// an ordinary API response or stale process.
+	witness := mtlsEdgeWitness(instance, apiHandler)
 	srv := &http.Server{
-		Addr: listen, TLSConfig: tlsConfig, Handler: inboundMTLSGate(
-			host, store.boundMTLSLookup, apiHandler,
+		Addr: listen, TLSConfig: tlsConfig, Handler: inboundMTLSGateAtPort(
+			host, publicPort, store.boundMTLSLookup, witness,
 		),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024,
@@ -258,12 +316,43 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 		// caller-controlled text. Keep connection diagnostics private.
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
+	// This separate private read-only listener has no public router. Missing
+	// infrastructure verifier/grant disables readiness proof, not actual
+	// certificate-bound admission. It shares the exact restricted auth role.
+	var readiness *http.Server
+	if public, err := readMTLSFile("/run/mtls-issuer/control-verifier", 128, false); err == nil {
+		key, err := base64.RawURLEncoding.Strict().DecodeString(string(bytes.TrimSpace(public)))
+		if err == nil && len(key) == ed25519.PublicKeySize {
+			address, addressErr := privateMTLSReadinessAddress(startup)
+			if addressErr == nil {
+				listener, listenErr := net.Listen("tcp", address)
+				if listenErr != nil {
+					log.Print("private mTLS readiness listener unavailable")
+				} else {
+				readiness = &http.Server{
+					Handler: mtlsReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, store.resolveMTLSReadiness),
+					ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
+					WriteTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second,
+					MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0),
+				}
+				go func() {
+					if err := readiness.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+						log.Print("private mTLS readiness listener stopped")
+					}
+				}()
+				}
+			}
+		}
+	}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if readiness != nil {
+			_ = readiness.Shutdown(shutdown)
+		}
 		_ = srv.Shutdown(shutdown)
 	}()
 	log.Print("isolated mutual TLS ingestion starting")

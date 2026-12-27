@@ -131,7 +131,7 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 			return boundMTLSIdentity{}, errAuthorization
 		}
 		return boundMTLSIdentity{external: external, certificate: cert, internal: fixtureInternal, project: inboundFixtureProject, environment: "production"}, nil
-	}, (api{publicV2API: true, writes: store}).routes())
+	}, mtlsEdgeWitness(strings.Repeat("e", 64), (api{publicV2API: true, writes: store}).routes()))
 	srv := httptest.NewUnstartedServer(handler)
 	srv.TLS = cfg
 	srv.StartTLS()
@@ -153,6 +153,11 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 			return 0, err
 		}
 		defer resp.Body.Close()
+		witness := resp.Header.Get("X-Hookstride-MTLS-Edge-Instance")
+		if (resp.StatusCode == 201 && witness != strings.Repeat("e", 64)) ||
+			(resp.StatusCode == 401 && witness != "") {
+			t.Fatal("edge witness escaped its actual TLS binding")
+		}
 		return resp.StatusCode, nil
 	}
 	valid := newClient(clientPair)
@@ -171,6 +176,21 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 	}
 	const path = "/api/v2/events/"
 	assert(valid, path, inboundFixtureKey, 201)
+	malformed, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader("{"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	malformed.Host = inboundFixtureHost
+	malformed.Header.Set("Authorization", "Bearer "+inboundFixtureKey)
+	malformed.Header.Set("Content-Type", "application/json")
+	proof, err := valid.Do(malformed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof.Body.Close()
+	if proof.StatusCode != 400 || proof.Header.Get("X-Hookstride-MTLS-Edge-Instance") != strings.Repeat("e", 64) {
+		t.Fatal("authenticated malformed edge probe missing witness")
+	}
 	assert(newClient(), path, inboundFixtureKey, 0)
 	assert(newClient(otherPair), path, inboundFixtureKey, 0)
 	assert(newClient(unboundPair), path, inboundFixtureKey, 401)
@@ -197,5 +217,67 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 	}
 	if store.calls.Load() != 1 {
 		t.Fatalf("unexpected downstream admissions: %d", store.calls.Load())
+	}
+}
+
+
+func TestInboundMTLSDevSeparatePublicPortAndSNI(t *testing.T) {
+	ca, signer := inboundTestCA(t)
+	serverPair := inboundTestLeaf(t, ca, signer, true, 2)
+	clientPair := inboundTestLeaf(t, ca, signer, false, 3)
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	cfg, err := inboundMTLSTLSConfig(inboundFixtureHost, serverPair, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := sha256.Sum256(clientPair.Certificate[0])
+	token := sha256.Sum256([]byte(inboundFixtureKey))
+	store := &inboundMTLSFixtureStore{}
+	handler := inboundMTLSGateAtPort(inboundFixtureHost, "8443",
+		func(_ context.Context, cert, external [32]byte) (boundMTLSIdentity, error) {
+			if cert != fingerprint || external != token {
+				return boundMTLSIdentity{}, errAuthorization
+			}
+			return boundMTLSIdentity{external: external, certificate: cert, internal: fixtureInternal, project: inboundFixtureProject, environment: "production"}, nil
+		}, (api{publicV2API: true, writes: store}).routes())
+	server := httptest.NewUnstartedServer(handler)
+	server.TLS = cfg
+	server.StartTLS()
+	defer server.Close()
+	send := func(host, sni string) (int, error) {
+		t.Helper()
+		transport := &http.Transport{TLSClientConfig: &tls.Config{
+			RootCAs: roots, ServerName: sni, Certificates: []tls.Certificate{clientPair},
+			MinVersion: tls.VersionTLS12,
+		}}
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Transport: transport, Timeout: 3*time.Second}
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v2/events/", strings.NewReader(`{"endpoint":"10000000-0000-4000-8000-000000000002","event_type":"fixture","payload":{}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		req.Header.Set("Authorization", "Bearer "+inboundFixtureKey)
+		response, err := client.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer response.Body.Close()
+		return response.StatusCode, nil
+	}
+	if _, err := send(inboundFixtureHost+":8443", "api-dev.hookstride.com"); err == nil {
+		t.Fatal("ordinary SNI reached dedicated TLS")
+	}
+	for _, host := range []string{"127.0.0.1:8443", "api-dev.hookstride.com:8443", inboundFixtureHost, inboundFixtureHost+":443"} {
+		if status, err := send(host, inboundFixtureHost); err != nil || status != 404 {
+			t.Fatalf("unrelated host or port accepted: %d %v", status, err)
+		}
+	}
+	if status, err := send(inboundFixtureHost+":8443", inboundFixtureHost); err != nil || status != 201 {
+		t.Fatalf("exact dedicated dev authority failed: %d %v", status, err)
+	}
+	if store.calls.Load() != 1 {
+		t.Fatal("unrelated host/SNI/port reached admission")
 	}
 }

@@ -7,7 +7,9 @@ customer feature toggle or a new route on the ordinary API. Existing ordinary
 keys are unchanged; this listener accepts only distinct `whmtls_` credentials.
 
 The listener requires a dedicated TLS endpoint named `mtls.<domain>` or
-`mtls-dev.<domain>`. Terminate TLS in Go, or use TCP passthrough to this Go
+`mtls-dev.<domain>`. Development rehearses only `https://mtls-dev.hookstride.com:8443`
+using a separate TCP entrypoint; a clean production 443 endpoint requires a
+separate reviewed origin-protection topology. Terminate TLS in Go, or use TCP passthrough to this Go
 listener. A normal HTTP reverse proxy or forwarded client certificate header
 is not a substitute for the actual TLS connection. Do not redirect clients
 from the ordinary hostname or require certificates on existing provider
@@ -16,7 +18,10 @@ endpoints.
 Configuration (none is required for existing runtime commands):
 
 - `HOOKSTRIDE_GO_MTLS_HOSTNAME`: fixed dedicated public DNS name.
-- `HOOKSTRIDE_GO_MTLS_LISTEN_ADDR`: dedicated TCP listen address.
+- `HOOKSTRIDE_GO_MTLS_LISTEN_ADDR`: dedicated internal TCP listen address.
+- `HOOKSTRIDE_GO_MTLS_PUBLIC_PORT`: actual dedicated external port (8443 for
+  development, 443 for production only after separately reviewed protection).
+  No user-facing feature switch.
 - `HOOKSTRIDE_GO_MTLS_SERVER_CERT_FILE` / `HOOKSTRIDE_GO_MTLS_SERVER_KEY_FILE`:
   server certificate chain and private key; key file must be private. The leaf
   must be valid for the exact dedicated hostname and have server-auth EKU.
@@ -149,7 +154,7 @@ The optional development overlays
 internal Docker bridge named `hookstride-mtls-issuer-staging` (verify
 `Internal:true`, no unrelated service). Only the Django API and the issuer
 join this network. The issuer has no host ports and no Traefik router. A dedicated persistent replay
-volume at `/run/hookstride-mtls-issuer-staging/replay` must be mode 0700, owned
+volume at `/var/lib/hookstride/mtls-dev/issuer/replay` must be mode 0700, owned
 by UID 65532. Only this issuer receives a writable mount. Never scale or run
 an overlapping issuer on another volume; the service takes an exclusive lock
 and refuses to start if another process uses its replay volume. The bounded
@@ -177,7 +182,7 @@ python manage.py shell -c 'from apps.destinations.inbound_mtls_issuer import iss
 
 Save that public line into the operator-local `control-verifier` bind file;
 do not print or extract the Django secret, CA key or customer key. Deploy the
-three reviewed file binds from `/run/hookstride-mtls-issuer-staging` only after
+three reviewed file binds from `/var/lib/hookstride/mtls-dev/issuer` only after
 explicit approval; there is no user-facing feature toggle. The fixed issuer
 endpoint verifies an independently scoped, short-lived (15 seconds) canonical
 Ed25519 signed command, checks the CSR signature and allowable public key, denies
@@ -215,8 +220,10 @@ registry Compose and uses the explicit `mtls-staging` profile. It is not part
 of the default deployment. It uses only the existing control database and
 API access bridge, requires a verified Go registry digest, read-only binds
 for the three operator-provided PEM files, and exact dedicated SNI TCP
-passthrough. No HTTP router/certificate header forwarding and no host port
-exposure. The server key must be mode 0600 readable by container uid 65532;
+passthrough on a **separate** `mtls-dev-tcp` proxy entrypoint bound public
+8443. The owner must explicitly commission only that proxy port (not change
+ordinary 443 firewall or routers). No HTTP router/certificate header forwarding
+and no direct service host port exposure. The server key must be mode 0600 readable by container uid 65532;
 never commit, copy into an image or share real CA/private material.
 
 The operator must first configure the existing ingress proxy's API bridge,
@@ -264,7 +271,7 @@ python scripts/ops/mtls_staging_edge_probe.py --confirm-disposable-dev \
   --untrusted-key /private/dev-fixture/untrusted.key
 ```
 
-The host and request path are fixed to the dedicated dev edge. The client
+The host, nonstandard development port 8443 and request path are fixed to the dedicated dev edge. The client
 verifies the server DNS identity using its normal TLS trust roots. It requires
 the exact Go JSON parser denial for an authenticated malformed request, the
 exact API-key authorization denial for a wrong token or a separately trusted
@@ -289,3 +296,128 @@ fails. A matching HTTP success alone is not proof of mutual authentication.
 Until the live edge and authoritative generation/readback are separately
 verified, continue to report preparation only. This procedure grants no
 workspace commercial entitlement and introduces no workspace rollout allowlist.
+
+
+### Bounded non-event edge and projection readiness (separate commissioning)
+
+The additive authenticated control endpoint
+`GET /control/v2/projects/{project_id}/mtls/inbound/readiness/` reports
+`edge_attested`, `project_projected`, and each current scoped credential's
+`projected` boolean. It does **not** expose an internal digest, database target,
+allocation, other project or token. `funded_delivery_verified` is explicitly
+false in this slice; the existing preparation endpoint's
+`runtime_available:false` remains compatible with the released UI. A
+non-event proof is not a delivery acceptance or receiver receipt.
+
+Each dedicated TLS process creates an ephemeral Ed25519 keypair at startup.
+Its public edge instance is the hex public key; the private signing key exists
+only in that living process's memory. Its public edge header is emitted only *after* a real certificate/token binding
+lookup and never on an ordinary API route, missing/untrusted certificate or
+wrong token response. The existing actual non-event probe can optionally create
+a two-minute signed edge lease after all its real positive and negative
+network checks. Use a dedicated local Ed25519 attestation signing key file
+(0600, never mounted in Django or the Go ingress); export only its raw public
+verifier, base64url without padding, to `attestor-verifier` in the public
+readiness directory. Pass `--attestation-key-file`, `--attestation-output` and the separately
+verified, operator-owned `--ordinary-origin-ip` together to the existing
+approved disposable probe. For this DEV same-IP topology only, the public
+DNS-only A/AAAA result set must be exactly the single approved literal address
+(duplicates of the same address are harmless; extra IPv4/IPv6 or variation
+fails closed). The positive public DNS-connected TLS witness explicitly checks
+its actual peer equals that approved IP, then a separately pinned direct
+connection with the same fixed SNI and hostname certificate must return the same
+living instance. All negative mTLS checks use the actual pinned peer. After
+ordinary direct-denial and proxied checks, the DNS singleton is re-resolved
+immediately before signing. The tool then additionally checks the exact ordinary
+origin directly using ordinary SNI and literal IP/no SNI, both Go health and
+Django control paths, expects explicit connection refusal/TLS denial or
+403/421, never treats a timeout/untrusted certificate/ordinary 404 as proof,
+and rechecks the normal proxied Go health and Django unauthenticated boundary.
+The signed lease includes only the hashed origin identity and exact
+host:port, not the underlying IP. The operator must independently verify the
+ordinary Cloudflare origin record/host inventory corresponds to this same
+public address; representative health/401 and direct-route checks do not
+certify all Cloudflare policies or every HTTP router. Do not authorize a
+separate-IP topology under this same-IP rehearsal contract. The tool atomically
+replaces only the signed public evidence after the probe; it does not accept
+a pasted status or instance ID from the CLI. Refresh under the separately
+approved operator probe service, never as a customer request. The lease is
+bounded to the exact dedicated dev host:8443 and live instance, and expires
+fail-closed. Keep its verifier and output in
+`/var/lib/hookstride/mtls-dev/readiness-public`, a directory containing public
+attestation material only, mounted read-only in Django.
+
+The same Go ingress process may serve a second private signed read endpoint
+on internal port 8095, bound only to the unique private local address resolved
+for its dedicated readiness-network alias (never a wildcard/fallback), with
+its existing restricted authentication login, no public proxy router or host port. The dedicated external internal
+Docker bridge `hookstride-mtls-readiness-staging` joins only Django and the
+mTLS ingress; verify it is internal and isolated before setup. The
+domain-separated signed control command proves the original exact current
+Production workspace/project, allocation/epoch/handoff, and current bounded
+credential generation/digests. An operator must explicitly install the dormant
+`dataplane/inbound_mtls_readiness.sql` function after existing reviewed
+delivery and mTLS schemas, and grant EXECUTE on
+`check_inbound_mtls_readiness(uuid,uuid,uuid,uuid,bigint,uuid)` to the exact
+restricted listener login only. The function returns a boolean, pins
+session_user plus current listener/writer/publisher roles, target and project
+allocation. It rejects role-membership assumptions, expired logins, inherited
+or column-level table and sequence privileges to execute-only roles across all
+non-system schemas, schema/database CREATE, grant-option drift, and execution
+of unrelated SECURITY DEFINER functions. The writer may retain its required
+Go data-plane authority, never unrelated application-schema grants. No
+unexpected nonsuperuser may assume the listener or publisher via SET ROLE;
+only the exact projects relation owner may assume the publisher for the
+existing pinned configuration transaction. This is an observed SQL role posture,
+not an attestation of host/container OS permissions or future grant changes.
+It grants no table access. Individual credential proof reuses the
+existing restricted certificate/token binding function and compares exact
+workspace/project/environment/generation/internal digest before reporting
+projection. No user-entered scope or arbitrary request header. The living process signs the canonical private receipt over the exact signed
+request SHA-256 (including a unique request ID), target/scope and expiry with
+its ephemeral private key. Django verifies that signature against the public
+key from the fresh externally attested instance, never trusting an unsigned
+HTTP reply or copied instance. It then revalidates
+the original bearer/SAML/role, local allocation and credential scope after
+the bounded read. A restart, expired edge lease, missing grant, stale scope or
+unavailable private endpoint produces no positive readiness.
+
+Source/test implementation only. No actual role, attestor, CA, private network,
+DNS or listener is commissioned by this change. Actual funded disposable
+acceptance/duplicate, foreign destination denial, revocation and receiver
+verification remain necessary before declaring customer runtime availability.
+
+A DNS-only dedicated hostname can expose the underlying ingress IP. Before
+opening public TLS, independently prove the ordinary API cannot be reached
+directly by bypassing Cloudflare (trusted actual peer allowlist or validated
+origin authentication, never untrusted forwarded headers). Verify direct
+ordinary SNI/IP denies while the normal proxied API remains healthy. If one
+shared entrypoint cannot enforce these distinct authorities, use a separately
+approved public IP/entrypoint and keep the ordinary origin firewall restrictive;
+do not simply open ordinary HTTPS to all clients. The signed non-event lease
+does not itself attest the edge firewall or funded delivery.
+
+Development isolation uses this separate port specifically so the existing
+ordinary 443 origin firewall stays unchanged. Production users commonly
+expect a clean 443 endpoint and may block nonstandard ports; prefer a
+separately protected public IP/entrypoint or verified per-router ordinary
+Cloudflare-peer/origin-auth denial on shared 443. No extra IP purchase is
+authorized. Commission actual direct denial and proxied health before any
+DNS-only publication; the source fixture is not evidence of the live proxy.
+
+Host-side secret and replay mounts are fixed under persistent
+`/var/lib/hookstride/mtls-dev` (never an ephemeral /run host filesystem).
+Container paths remain unchanged. Replay retention survives both container
+restart and host reboot; never replace/delete the private nonce volume
+during issuer deployment. The ordinary API never receives the CA private
+key, server private key, attestor private key or customer private key. The
+public attestation directory is mounted read-only in Django and atomically
+refreshed by the protected operator probe. Certificate and verifier rotation
+must use the ordinary approved dedicated service redeploy/renewal hook,
+preserving the existing replay volume, rather than requiring customers to
+change a configuration flag.
+
+For a consolidated exact read-only preflight, owner-local protected material
+preparation, one-time commissioning/refresh and rollback plan, see
+[MTLS_DEV_COMMISSIONING.md](MTLS_DEV_COMMISSIONING.md). No live action is
+performed by the source helper.
