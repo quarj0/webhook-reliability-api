@@ -54,6 +54,7 @@ verify_django_pair() {
     <<< "$receipt" >/dev/null ||
      ! jq -e --arg sha "$GITHUB_SHA" --arg uuid "$django_uuid" '
        .uuid == $uuid and .git_branch == "backend-dev" and .git_commit_sha == $sha and
+       .settings.is_auto_deploy_enabled == false and
        ((.docker_compose_location // "") | ltrimstr("/")) == "docker-compose.coolify.staging.yml"
      ' <<< "$app" >/dev/null; then
     echo "::error::The exact successful Django staging pair could not be reverified."
@@ -183,6 +184,7 @@ if [[ "$target" == go ]]; then
   body="$(jq -c --arg start "$go_start" '. + {docker_compose_custom_start_command:$start}' <<< "$body")"
 fi
 unset app
+check_pair_candidate
 pin_timed_out=false
 if patched="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PATCH \
   "${headers[@]}" --header "Content-Type: application/json" --data "$body" "$api/applications/$uuid")"; then
@@ -195,31 +197,39 @@ else
   fi
   pin_timed_out=true
 fi
-if [[ "$target" == go ]]; then
-  app="$(read_api "verify the saved application configuration" \
+verify_saved_pin() {
+  local app
+  app="$(read_api "verify the saved exact application configuration" \
     "${read_headers[@]}" "$api/applications/$uuid")"
-  jq -e --arg start "$go_start" '.docker_compose_custom_start_command == $start' <<< "$app" >/dev/null || {
+  if ! jq -e --arg uuid "$uuid" --arg file "$compose_file" --arg sha "$GITHUB_SHA" '
+    .uuid == $uuid and .git_branch == "backend-dev" and
+    ((.docker_compose_location // "") | ltrimstr("/")) == $file and
+    .git_commit_sha == $sha and .settings.is_auto_deploy_enabled == false
+  ' <<< "$app" >/dev/null; then
+    if [[ "$pin_timed_out" == true ]]; then
+      echo "::error::Could not confirm the Go staging revision after the pin request timed out."
+    else
+      echo "::error::Coolify did not save the exact $target staging revision and disabled auto deploy."
+    fi
+    exit 1
+  fi
+  if [[ "$target" == go ]] &&
+     ! jq -e --arg start "$go_start" '.docker_compose_custom_start_command == $start' \
+       <<< "$app" >/dev/null; then
     echo "::error::Coolify did not save the Go worker isolation hook."
     exit 1
-  }
+  fi
   if [[ "$pin_timed_out" == true ]]; then
-    # The request can have committed even if curl saw no response. Require
-    # the full saved state before proceeding and never replay the mutation.
-    if ! jq -e --arg uuid "$uuid" --arg file "$compose_file" --arg sha "$GITHUB_SHA" '
-      .uuid == $uuid and .git_branch == "backend-dev" and
-      ((.docker_compose_location // "") | ltrimstr("/")) == $file and
-      .git_commit_sha == $sha and .settings.is_auto_deploy_enabled == false
-    ' <<< "$app" >/dev/null; then
-      echo "::error::Could not confirm the Go staging revision after the pin request timed out."
-      exit 1
-    fi
+    # The request may have committed despite its lost response. Never replay it.
     echo "::notice::Verified the saved Go staging revision after the pin request timed out."
   fi
-  unset app
-fi
+}
 
-check_pair_candidate
+# The queue may take several read-only pages. Reobserve the saved exact pin
+# after those reads and perform the last freshness/pair guard before POST.
 require_idle_staging_pair
+verify_saved_pin
+check_pair_candidate
 if ! response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 90 --request POST "${headers[@]}" "$api/deploy?uuid=$uuid")"; then
   echo "::error::Could not confirm the $target staging deployment trigger. Check Coolify before retrying."
   exit 1

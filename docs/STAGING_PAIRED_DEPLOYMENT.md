@@ -5,7 +5,9 @@ Coolify deployment job retains its one-running `coolify-staging` group and
 uses native `queue: max` so a late older candidate cannot replace a newer
 waiting candidate (GitHub's documented maximum is 100 pending jobs). Stale
 candidates are skipped before the first Django trigger. An already started
-Django rollout must be confirmed at the exact reviewed commit. Only that
+Django rollout must be confirmed at the exact reviewed commit. Every successful or uncertain pin requires exact saved SHA, app identity,
+branch, Compose path and disabled auto-deploy readback after provider idle
+checks, then a final candidate/pair proof before the trigger. Only that
 same job's successful deployment receipt can begin matching Go; the Go
 step reobserves the provider receipt and Django's current exact application
 pin even if a newer commit arrived. A newer pair enters only after the

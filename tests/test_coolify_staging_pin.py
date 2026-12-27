@@ -32,7 +32,8 @@ app = dict(uuid=uuid, git_branch='backend-dev',
            docker_compose_location='/docker-compose.go-staging.yml')
 django_app = dict(uuid=django, git_branch='backend-dev',
                   docker_compose_location='/docker-compose.coolify.staging.yml',
-                  git_commit_sha='b' * 40 if mode == 'pair_wrong_pin' else sha)
+                  git_commit_sha='b' * 40 if mode == 'pair_wrong_pin' else sha,
+                  settings=dict(is_auto_deploy_enabled=False))
 
 if method == 'PATCH':
     assert json.loads(args[args.index('--data') + 1])['git_commit_sha'] == sha
@@ -71,12 +72,19 @@ elif '/deployments/applications/' in url:
                          status='queued' if mode == 'second_page_active' else 'finished')]
         value = dict(count=101, deployments=rows)
 elif url.endswith('/applications/' + django):
-    value = django_app
+    value = django_app.copy()
+    if any(line == 'PATCH ' + url for line in previous):
+        if mode == 'django_success_wrong_sha':
+            value['git_commit_sha'] = 'b' * 40
+        if mode == 'django_success_auto':
+            value['settings'] = dict(is_auto_deploy_enabled=True)
 elif url.endswith('/applications/' + uuid):
     value = app | dict(docker_compose_custom_start_command=None)
     if any(line == 'PATCH ' + url for line in previous):
-        value.update(git_commit_sha='b' * 40 if mode == 'wrong_sha' else sha,
-                     settings=dict(is_auto_deploy_enabled=mode == 'auto_deploy'),
+        wrong_sha = mode in ('wrong_sha','go_success_wrong_sha')
+        auto = mode in ('auto_deploy','go_success_auto')
+        value.update(git_commit_sha='b' * 40 if wrong_sha else sha,
+                     settings=dict(is_auto_deploy_enabled=auto),
                      docker_compose_custom_start_command=(
                          f'docker compose --project-name {uuid} up -d && '
                          f'sh deploy/egress/enforce_worker_isolation.sh {uuid} --repair go'))
@@ -114,6 +122,9 @@ stale = ((mode == 'stale' and any(line.startswith('PATCH ') for line in previous
          (mode == 'before_first' and any(line.startswith('PATCH ') and
                                         line.endswith('/applications/' + django)
                                         for line in previous)) or
+         (mode == 'stale_during_list' and any(line.startswith('PATCH ') for line in previous) and
+          any('/deployments/applications/' in line for line in previous[
+              next(i for i, line in enumerate(previous) if line.startswith('PATCH ')):])) or
          (mode == 'during_django' and any(line.startswith('POST ') and
                                            line.endswith('uuid=' + django) for line in previous)) or
          (mode == 'during_go' and any(line.startswith('PATCH ') and
@@ -169,6 +180,11 @@ def test_go_staging_pin_with_unconfirmed_patch(tmp_path, mode, status, expected,
 @pytest.mark.skipif(not shutil.which("jq"), reason="Coolify deployment uses jq")
 @pytest.mark.parametrize(("mode", "django_ok", "go_ok", "mutations"), [
     ("before_first", True, False, ["PATCH-django"]),
+    ("stale_during_list", True, False, ["PATCH-django"]),
+    ("django_success_wrong_sha", False, False, ["PATCH-django"]),
+    ("django_success_auto", False, False, ["PATCH-django"]),
+    ("go_success_wrong_sha", True, False, ["PATCH-django", "POST-django", "PATCH-go"]),
+    ("go_success_auto", True, False, ["PATCH-django", "POST-django", "PATCH-go"]),
     ("during_django", True, True, ["PATCH-django", "POST-django", "PATCH-go", "POST-go"]),
     ("during_go", True, True, ["PATCH-django", "POST-django", "PATCH-go", "POST-go"]),
     ("django_failed", False, False, ["PATCH-django", "POST-django"]),
@@ -213,7 +229,8 @@ def test_native_deploy_pair_survives_new_push_but_not_failure(
     )
     assert (django.returncode == 0) is django_ok, django.stdout + django.stderr
     outputs = dict(line.split("=", 1) for line in receipt.read_text().splitlines())
-    assert bool(outputs) is go_ok
+    django_published = go_ok or mode in {"go_success_wrong_sha", "go_success_auto"}
+    assert bool(outputs) is django_published
     env["STAGING_PAIR_DJANGO_REVISION"] = outputs.get("revision", "")
     env["STAGING_PAIR_DJANGO_DEPLOYMENT"] = outputs.get("deployment", "")
     go = subprocess.run(
