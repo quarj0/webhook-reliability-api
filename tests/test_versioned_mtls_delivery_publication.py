@@ -314,7 +314,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 ),
             )
         with patch("apps.billing.custom_runtime.activation_runtime_ready", return_value=True):
-            period = activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+            activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
         period.refresh_from_db()
         self.assertIsNotNone(period.contract_id)
         endpoint = Endpoint.objects.create(
