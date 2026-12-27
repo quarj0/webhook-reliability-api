@@ -603,6 +603,31 @@ EXCEPTION WHEN lock_not_available THEN
 END;
 $meter$;
 
+-- The old grant publisher may not see the owner-only lot inventory. A
+-- narrowly scoped trigger enforces exclusivity in the reverse direction.
+-- Only grant opening/rebinding takes this lock; ordinary legacy debits remain
+-- on their existing row lock path and old sealed grants remain immutable.
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_guard_legacy_grant()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $meter$
+BEGIN
+    IF NEW.sealed_at IS NULL THEN
+        IF NOT pg_try_advisory_xact_lock(hashtextextended(
+            'hookstride-go-escrow:'||NEW.workspace_id::text,0))
+        THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='workspace finance authority busy; retry';
+        END IF;
+        IF EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots
+                  WHERE workspace_id=NEW.workspace_id AND sealed_at IS NULL)
+        THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan meter authority still open';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$meter$;
+CREATE OR REPLACE TRIGGER event_plan_meter_legacy_grant_guard
+    BEFORE INSERT OR UPDATE OF workspace_id,sealed_at ON hookstride_data.workspace_intake_grants
+    FOR EACH ROW EXECUTE FUNCTION hookstride_data.event_plan_meter_guard_legacy_grant();
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_guard_legacy_grant() FROM PUBLIC;
+
 REVOKE ALL ON TABLE hookstride_data.event_plan_meter_lots,
     hookstride_data.event_plan_meter_projects,
     hookstride_data.event_plan_meter_receipts,
@@ -694,10 +719,12 @@ BEGIN
         'hookstride_data.event_plan_meter_guard_commit()'::regprocedure::oid,
         'hookstride_data.event_plan_meter_verify_lot(uuid,uuid)'::regprocedure::oid,
         'hookstride_data.event_plan_meter_debit(uuid,uuid,uuid,uuid,text,integer,text)'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_guard_legacy_grant()'::regprocedure::oid,
         'hookstride_data.event_plan_meter_assert_owner_only()'::regprocedure::oid
     ] LOOP
         IF (SELECT proowner FROM pg_proc WHERE oid=object_oid) IS DISTINCT FROM operator_oid
-           OR (SELECT prosecdef FROM pg_proc WHERE oid=object_oid)
+           OR (SELECT prosecdef FROM pg_proc WHERE oid=object_oid) IS DISTINCT FROM
+              (object_oid='hookstride_data.event_plan_meter_guard_legacy_grant()'::regprocedure::oid)
         THEN RAISE insufficient_privilege USING MESSAGE='Event plan function authority differs';
         END IF;
         IF EXISTS(SELECT FROM pg_proc p

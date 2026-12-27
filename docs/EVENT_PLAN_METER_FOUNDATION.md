@@ -56,3 +56,5 @@ must be reconciled by existing exact escrow rules; this unit refuses a
 mismatched or unbound retained grant rather than guessing. Unexpired old Team
 periods remain on their original authority; this foundation does not migrate
 them unexpectedly. All tests are synthetic disposable PostgreSQL.
+
+The dormant target also protects the reverse authority boundary: legacy grant opening/rebinding is refused while any versioned or transferred lot remains unsealed in the same workspace. The narrow owner trigger uses the shared advisory lock without altering the ordinary legacy debit path, has a fixed search path, and gives no publisher any new read or execute access. Existing sealed legacy budget rows continue to reject old monthly-usage debits. Actual retirement/reconciliation and restricted publication still require the later runtime unit.
