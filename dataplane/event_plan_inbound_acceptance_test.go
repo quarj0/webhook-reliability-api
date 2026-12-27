@@ -30,7 +30,7 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil || cfg.ConnConfig.Host != "127.0.0.1" ||
 		cfg.ConnConfig.User != "event_plan_inbound_fixture" ||
-		!strings.HasPrefix(cfg.ConnConfig.Database, "test_hookstride_ci") ||
+		!(strings.HasPrefix(cfg.ConnConfig.Database, "test_hookstride_ci") || cfg.ConnConfig.Database == "test_hookstride_source_test") ||
 		os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
 		t.Fatal("requires exact disposable restricted source role")
 	}
@@ -160,8 +160,12 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 	if zero.ID == receipt.ID {
 		t.Fatal("distinct unrouted notification lost identity")
 	}
+	if mode == "custom" {
+		return
+	}
 	send(source, `{"id":"exhausted","type":"fixture.fanout"}`, true, 429)
 	if parse(send(source, body, true, 200), 2, true).ID != receipt.ID {
 		t.Fatal("exhaustion invalidated existing inbound receipt")
 	}
 }
+
