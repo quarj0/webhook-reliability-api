@@ -490,7 +490,8 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
             transaction.atomic(),
             connection.cursor() as cursor,
         ):
-            cursor.execute("SET CONSTRAINTS wh_event_plan_purchase_same_db_commit DEFERRED")
+            cursor.execute("SET CONSTRAINTS wh_event_plan_purchase_same_db_commit, "
+                           "wh_event_plan_legacy_activation_witness DEFERRED")
             event_purchase.activated_at=timezone.now()
             event_purchase.activation_digest=hashlib.sha256(event_purchase.pk.bytes).hexdigest()
             event_purchase.save(update_fields=["activated_at","activation_digest"])

@@ -1,7 +1,7 @@
 name: Dormant Custom activation witness PostgreSQL
 on:
   push:
-    branches: ['review/dev-custom-activation-witness-20261227', 'review/dev-billing-runtime-composition-20261227']
+    branches: ['review/dev-custom-activation-witness-20261227', 'review/dev-billing-runtime-composition-20261227', 'review/dev-event-plan-source-activation-20261227']
     paths:
       - .github/workflows/custom-activation-witness.yml
       - apps/billing/custom_runtime.py
