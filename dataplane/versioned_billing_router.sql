@@ -121,9 +121,10 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_history(uuid) FROM PUBL
 -- events are unaffected: the constraint applies only to new event insertion.
 CREATE FUNCTION hookstride_data.guard_versioned_billing_event_commit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $router$
-DECLARE owner_id uuid; source_owner uuid; binding_owner uuid; target uuid; event_row hookstride_data.events%ROWTYPE; exact boolean:=false; custom_exact boolean:=false;
+DECLARE owner_id uuid; source_owner uuid; binding_owner uuid; target uuid; delivery_marker text; event_row hookstride_data.events%ROWTYPE; exact boolean:=false; custom_exact boolean:=false;
 BEGIN
- SELECT p.versioned_billing_target_id,source.account_id,b.workspace_id INTO target,source_owner,binding_owner
+ SELECT p.versioned_billing_target_id,source.account_id,b.workspace_id,
+   to_jsonb(p)->>'versioned_delivery_target_id' INTO target,source_owner,binding_owner,delivery_marker
  FROM hookstride_data.projects p
  LEFT JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
  LEFT JOIN public.webhooks_project source ON source.id=p.id
@@ -134,11 +135,12 @@ BEGIN
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing workspace scope differs'; END IF;
  owner_id:=coalesce(source_owner,binding_owner);
  IF target IS NULL THEN
-   IF owner_id IS NOT NULL AND hookstride_data.versioned_billing_history(owner_id)
+   IF delivery_marker IS NOT NULL OR (owner_id IS NOT NULL AND hookstride_data.versioned_billing_history(owner_id))
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing lineage unavailable'; END IF;
    RETURN NULL;
  END IF;
- IF owner_id IS NULL OR source_owner IS DISTINCT FROM binding_owner OR target IS DISTINCT FROM
+ IF owner_id IS NULL OR source_owner IS DISTINCT FROM binding_owner
+    OR (delivery_marker IS NOT NULL AND delivery_marker<>target::text) OR target IS DISTINCT FROM
    (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing scope unavailable'; END IF;
  SELECT * INTO event_row FROM hookstride_data.events e WHERE e.id=NEW.id AND e.project_id=NEW.project_id;
@@ -179,9 +181,10 @@ CREATE CONSTRAINT TRIGGER guard_versioned_billing_event_commit AFTER INSERT
 -- receipt debit or durable held receipt, independent of event insertion.
 CREATE FUNCTION hookstride_data.guard_versioned_billing_inbound_commit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $router$
-DECLARE owner_id uuid; source_owner uuid; binding_owner uuid; target uuid; receipt hookstride_data.inbound_receipts%ROWTYPE; exact boolean:=false; custom_exact boolean:=false;
+DECLARE owner_id uuid; source_owner uuid; binding_owner uuid; target uuid; delivery_marker text; receipt hookstride_data.inbound_receipts%ROWTYPE; exact boolean:=false; custom_exact boolean:=false;
 BEGIN
- SELECT p.versioned_billing_target_id,source.account_id,b.workspace_id INTO target,source_owner,binding_owner
+ SELECT p.versioned_billing_target_id,source.account_id,b.workspace_id,
+   to_jsonb(p)->>'versioned_delivery_target_id' INTO target,source_owner,binding_owner,delivery_marker
  FROM hookstride_data.projects p
  LEFT JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
  LEFT JOIN public.webhooks_project source ON source.id=p.id
@@ -192,11 +195,12 @@ BEGIN
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing workspace scope differs'; END IF;
  owner_id:=coalesce(source_owner,binding_owner);
  IF target IS NULL THEN
-   IF owner_id IS NOT NULL AND hookstride_data.versioned_billing_history(owner_id)
+   IF delivery_marker IS NOT NULL OR (owner_id IS NOT NULL AND hookstride_data.versioned_billing_history(owner_id))
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing lineage unavailable'; END IF;
    RETURN NULL;
  END IF;
- IF owner_id IS NULL OR source_owner IS DISTINCT FROM binding_owner OR target IS DISTINCT FROM
+ IF owner_id IS NULL OR source_owner IS DISTINCT FROM binding_owner
+    OR (delivery_marker IS NOT NULL AND delivery_marker<>target::text) OR target IS DISTINCT FROM
    (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound billing scope unavailable'; END IF;
  SELECT * INTO receipt FROM hookstride_data.inbound_receipts r
@@ -334,9 +338,10 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_router_heartbeat(uuid,t
 
 CREATE FUNCTION hookstride_data.versioned_billing_route_mode(tenant uuid,target uuid)
 RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $router$
-DECLARE owner_id uuid; lineage uuid; history boolean;
+DECLARE owner_id uuid; lineage uuid; history boolean; delivery_marker text;
 BEGIN
- SELECT s.account_id,p.versioned_billing_target_id INTO owner_id,lineage
+ SELECT s.account_id,p.versioned_billing_target_id,to_jsonb(p)->>'versioned_delivery_target_id'
+ INTO owner_id,lineage,delivery_marker
  FROM public.webhooks_project s JOIN public.webhooks_account a ON a.id=s.account_id
  JOIN hookstride_data.projects p ON p.id=s.id
  JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id AND b.workspace_id=s.account_id
@@ -345,7 +350,7 @@ BEGIN
  FOR SHARE OF s,a,p,b NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='billing project scope unavailable'; END IF;
  IF lineage IS NOT NULL THEN
-   IF lineage IS DISTINCT FROM target THEN
+   IF lineage IS DISTINCT FROM target OR (delivery_marker IS NOT NULL AND delivery_marker<>target::text) THEN
      RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='billing target differs'; END IF;
    RETURN 'versioned';
  END IF;
@@ -353,7 +358,7 @@ BEGIN
  -- failure, not permission to reopen old intake. Pending checkout alone is
  -- deliberately excluded so an abandoned new payment cannot freeze Free.
  history:=hookstride_data.versioned_billing_history(owner_id);
- IF history IS DISTINCT FROM false THEN
+ IF delivery_marker IS NOT NULL OR history IS DISTINCT FROM false THEN
    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing lineage unavailable'; END IF;
  RETURN 'legacy';
 END;

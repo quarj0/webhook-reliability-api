@@ -96,7 +96,12 @@ def _current_commercial_plan(cursor, workspace_id, target_id):
     )
     capacity = cursor.fetchone()[0]
     if capacity is None:
-        return None
+        # Depleted open Flex keeps its actual paid feature identity; only
+        # new project creation is unavailable at zero remaining credits.
+        from apps.billing.workspace_entitlements import verified_versioned_resource_plan
+
+        current=verified_versioned_resource_plan(workspace_id)
+        return ("flex",None) if current==("flex",1) else (None,None)
     plan = {1: "free", 3: "flex", 10: "team"}.get(capacity)
     # Custom includes 10 projects, the same number as Team. Never infer
     # plan identity from that capacity. The source grant is owner-private.
@@ -111,7 +116,7 @@ def _current_commercial_plan(cursor, workspace_id, target_id):
             plan = "custom"
     if plan is None:
         raise GoEscrowConflict("Exact versioned workspace plan unavailable.")
-    return plan
+    return plan,capacity
 
 
 @transaction.atomic(durable=True)
@@ -127,6 +132,19 @@ def prepare_versioned_workspace_configuration(
     inbound_key,
 ):
     """One same-DB source/Go transaction; no grant, debit, or legacy fallback."""
+    return _prepare_versioned_workspace_configuration_locked(
+        target,workspace_id=workspace_id,expected_target_id=expected_target_id,
+        worker_login=worker_login,legacy_login=legacy_login,publisher_login=publisher_login,
+        delivery_key=delivery_key,inbound_key=inbound_key,
+    )
+
+
+def _prepare_versioned_workspace_configuration_locked(
+    target, *, workspace_id, expected_target_id, worker_login, legacy_login,
+    publisher_login, delivery_key, inbound_key, pristine_free=False,
+):
+    if not connection.in_atomic_block:
+        raise GoEscrowConflict("Versioned configuration requires a source transaction.")
     from apps.controlplane.go_fleet_commission import (
         _configuration,
         _require_guards,
@@ -155,7 +173,15 @@ def prepare_versioned_workspace_configuration(
             raise GoEscrowConflict("Versioned workspace configuration busy.")
         lock_workspace(workspace_id, require_active=True)
         _require_guards(cursor, worker_login)
-        plan = _current_commercial_plan(cursor, workspace_id, expected_target_id)
+        plan,creation_capacity = _current_commercial_plan(cursor, workspace_id, expected_target_id)
+        if pristine_free:
+            cursor.execute(
+                "SELECT hookstride_data.versioned_pristine_free_workspace(%s,%s)",
+                (workspace_id,expected_target_id),
+            )
+            if plan is not None or cursor.fetchone()!=(True,):
+                raise GoEscrowConflict("Exact pristine Free source unavailable.")
+            plan,creation_capacity="free",1
         projects = list(
             Project.objects.select_for_update(nowait=True)
             .filter(
@@ -177,7 +203,7 @@ def prepare_versioned_workspace_configuration(
             )
             row = cursor.fetchone()
             if row is None:
-                if plan is None:
+                if creation_capacity is None:
                     # An uncommissioned source project must never prevent
                     # refreshed delivery/read authority for already-funded work.
                     pending = True
@@ -187,7 +213,7 @@ def prepare_versioned_workspace_configuration(
                 )
             initial = not row[0]
             if initial:
-                if plan is None:
+                if creation_capacity is None:
                     pending = True
                     continue
                 if project.django_admission_epoch is not None:
@@ -218,9 +244,15 @@ def prepare_versioned_workspace_configuration(
                 raise GoEscrowConflict(
                     "Versioned mTLS projection is not yet commissioned."
                 )
+            prepare = (
+                "SELECT hookstride_data.prepare_pristine_versioned_free_project"
+                "(%s,%s,%s,%s,%s::name,%s::name,%s::name)"
+                if pristine_free else
+                "SELECT hookstride_data.prepare_versioned_delivery_project"
+                "(%s,%s,%s,%s,%s::name,%s::name,%s::name)"
+            )
             cursor.execute(
-                """SELECT hookstride_data.prepare_versioned_delivery_project(
-                     %s,%s,%s,%s,%s::name,%s::name,%s::name)""",
+                prepare,
                 (
                     workspace_id,
                     project.pk,
@@ -312,3 +344,53 @@ def prepare_versioned_workspace_configuration(
         if pending:
             return "draining"
         return "activated" if changed else "refreshed"
+
+
+def pristine_free_selection(target, workspace_id, expected_target_id):
+    """None means legacy/uninstalled; a pristine candidate never falls back."""
+    with target.cursor() as cursor:
+        cursor.execute(
+            "SELECT to_regprocedure("
+            "'hookstride_data.versioned_pristine_free_workspace(uuid,uuid)')",
+        )
+        if cursor.fetchone()[0] is None:
+            return None
+        cursor.execute(
+            "SELECT hookstride_data.versioned_pristine_free_workspace(%s,%s)",
+            (workspace_id,expected_target_id),
+        )
+        if cursor.fetchone()!=(True,):
+            return None
+        cursor.execute("SELECT to_regclass('hookstride_data.versioned_billing_connection_pin')")
+        if cursor.fetchone()[0] is None:
+            return (None,)
+        cursor.execute(
+            """SELECT runtime_manifest_digest FROM hookstride_data.versioned_billing_connection_pin
+               WHERE singleton AND target_id=%s AND commissioning_until>clock_timestamp()""",
+            (expected_target_id,),
+        )
+        return cursor.fetchone() or (None,)
+
+
+@transaction.atomic(durable=True)
+def bootstrap_pristine_versioned_free(
+    target, *, workspace_id, expected_target_id, runtime_manifest_digest,
+    worker_login, legacy_login, publisher_login, delivery_key, inbound_key,
+):
+    """Commit inert config and first 50k Free calendar together, or neither."""
+    from apps.billing.event_plan_free import _activate_free_period_locked, free_period_runtime_ready
+
+    if not runtime_manifest_digest or not free_period_runtime_ready(
+        workspace_id,expected_target_id,runtime_manifest_digest,
+    ):
+        return "draining"
+    _prepare_versioned_workspace_configuration_locked(
+        target,workspace_id=workspace_id,expected_target_id=expected_target_id,
+        worker_login=worker_login,legacy_login=legacy_login,publisher_login=publisher_login,
+        delivery_key=delivery_key,inbound_key=inbound_key,pristine_free=True,
+    )
+    _activate_free_period_locked(
+        workspace_id=workspace_id,target_id=expected_target_id,
+        runtime_manifest_digest=runtime_manifest_digest,
+    )
+    return "activated"

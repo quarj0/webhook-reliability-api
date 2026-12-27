@@ -132,8 +132,35 @@ END;
 $capacity$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_delivery_project_capacity(uuid,uuid) FROM PUBLIC;
 
-CREATE FUNCTION hookstride_data.prepare_versioned_delivery_project(
- workspace uuid,project uuid,target uuid,handoff uuid,worker name,older_worker name,publisher name
+-- Pristine first-workspace selection, before any legacy or paid reservation.
+CREATE FUNCTION hookstride_data.versioned_pristine_free_workspace(workspace uuid,target uuid)
+RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $pristine$
+ SELECT target=(SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+ AND EXISTS(SELECT FROM public.webhooks_account a WHERE a.id=workspace AND a.is_active)
+ AND (SELECT count(*) FROM public.webhooks_project s WHERE s.account_id=workspace
+      AND s.is_active AND s.environment='production')=1
+ AND NOT hookstride_data.versioned_billing_history(workspace)
+ AND NOT EXISTS(SELECT FROM public.billing_workspacegoallocation a WHERE a.workspace_id=workspace)
+ AND NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_grants g WHERE g.workspace_id=workspace)
+ AND NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_projects p WHERE p.workspace_id=workspace)
+ AND NOT EXISTS(SELECT FROM public.controlplane_billingrecord r
+      JOIN public.controlplane_projectsubscription sub ON sub.id=r.subscription_id
+      JOIN public.webhooks_project p ON p.id=sub.project_id WHERE p.account_id=workspace)
+ AND NOT EXISTS(SELECT FROM public.controlplane_projectsubscription sub
+      JOIN public.webhooks_project p ON p.id=sub.project_id WHERE p.account_id=workspace
+      AND (sub.plan_code<>'free' OR sub.current_period_end IS NOT NULL
+           OR sub.metadata IS DISTINCT FROM '{}'::jsonb))
+ AND NOT EXISTS(SELECT FROM public.webhooks_usagemonthly u
+      JOIN public.webhooks_project p ON p.id=u.project_id WHERE p.account_id=workspace
+      AND (u.events_ingested>0 OR u.go_events_ingested>0 OR u.monthly_plan_events>0))
+ AND NOT EXISTS(SELECT FROM public.billing_eventplanpurchase p WHERE p.workspace_id=workspace)
+ AND NOT EXISTS(SELECT FROM public.billing_customworkspaceperiod p WHERE p.workspace_id=workspace);
+$pristine$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_pristine_free_workspace(uuid,uuid) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.prepare_versioned_delivery_project_internal(
+ workspace uuid,project uuid,target uuid,handoff uuid,worker name,older_worker name,publisher name,
+ pristine_free boolean
 ) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $prepare$
 DECLARE p hookstride_data.projects%ROWTYPE; cap integer; scope_count integer;
 BEGIN
@@ -165,7 +192,8 @@ BEGIN
  PERFORM 1 FROM public.webhooks_project WHERE id=project AND account_id=workspace AND is_active
    AND environment='production' AND django_admission_epoch=handoff FOR UPDATE NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='project handoff unavailable'; END IF;
- IF NOT hookstride_data.versioned_billing_history(workspace)
+ IF (pristine_free IS DISTINCT FROM true AND NOT hookstride_data.versioned_billing_history(workspace))
+   OR (pristine_free IS TRUE AND NOT hookstride_data.versioned_pristine_free_workspace(workspace,target))
    OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants WHERE workspace_id=workspace AND sealed_at IS NULL)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery workspace unavailable'; END IF;
  SELECT * INTO p FROM hookstride_data.projects WHERE id=project FOR UPDATE NOWAIT;
@@ -189,7 +217,8 @@ BEGIN
    RETURN false;
  END IF;
  -- Pristine shell only, no historical target rows or old reservations.
- cap:=hookstride_data.versioned_delivery_project_capacity(workspace,target);
+ cap:=CASE WHEN pristine_free IS TRUE THEN 1
+           ELSE hookstride_data.versioned_delivery_project_capacity(workspace,target) END;
  SELECT count(*) INTO scope_count FROM (
    SELECT 1 FROM public.webhooks_project
    WHERE account_id=workspace AND is_active AND environment='production' LIMIT 51
@@ -237,8 +266,22 @@ BEGIN
  RETURN true;
 END;
 $prepare$;
-REVOKE ALL ON FUNCTION hookstride_data.prepare_versioned_delivery_project(uuid,uuid,uuid,uuid,name,name,name)
+REVOKE ALL ON FUNCTION hookstride_data.prepare_versioned_delivery_project_internal(uuid,uuid,uuid,uuid,name,name,name,boolean)
  FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.prepare_versioned_delivery_project(
+ workspace uuid,project uuid,target uuid,handoff uuid,worker name,older_worker name,publisher name
+) RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $prepare$
+ SELECT hookstride_data.prepare_versioned_delivery_project_internal($1,$2,$3,$4,$5,$6,$7,false);
+$prepare$;
+REVOKE ALL ON FUNCTION hookstride_data.prepare_versioned_delivery_project(uuid,uuid,uuid,uuid,name,name,name) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.prepare_pristine_versioned_free_project(
+ workspace uuid,project uuid,target uuid,handoff uuid,worker name,older_worker name,publisher name
+) RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $prepare$
+ SELECT hookstride_data.prepare_versioned_delivery_project_internal($1,$2,$3,$4,$5,$6,$7,true);
+$prepare$;
+REVOKE ALL ON FUNCTION hookstride_data.prepare_pristine_versioned_free_project(uuid,uuid,uuid,uuid,name,name,name) FROM PUBLIC;
 -- The owner-sealed ciphertext must be present in the exact current config
 -- transaction. Source resource identities/revisions are checked independently;
 -- no plaintext, receiver secret or key digest is exposed by the receipt.
@@ -401,7 +444,10 @@ BEGIN
  IF NEW.versioned_delivery_target_id IS NOT NULL AND
     (OLD.versioned_delivery_target_id IS DISTINCT FROM NEW.versioned_delivery_target_id
       OR OLD.config_generation IS DISTINCT FROM NEW.config_generation)
-    AND NOT hookstride_data.versioned_delivery_configuration_fresh(NEW.id,true)
+    AND (NOT hookstride_data.versioned_delivery_configuration_fresh(NEW.id,true)
+      OR NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_projects b
+          JOIN public.webhooks_project src ON src.id=b.project_id AND src.account_id=b.workspace_id
+          WHERE b.project_id=NEW.id AND hookstride_data.versioned_billing_history(b.workspace_id)))
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery configuration receipt unavailable'; END IF;
  RETURN NEW;
 END;
