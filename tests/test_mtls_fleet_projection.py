@@ -480,8 +480,8 @@ def test_inbound_mtls_readiness_execute_only_exact_target(mtls_go_target):
     """Actual restricted login and pinned scope; no direct project/key access."""
     target = mtls_go_target
     target.execute(Path("dataplane/inbound_mtls_readiness.sql").read_text())
-    reader, writer, publisher = (f"mtls_ready_{uuid4().hex[:14]}" for _ in range(3))
-    roles = (reader, writer, publisher)
+    reader, writer, publisher, outsider = (f"mtls_ready_{uuid4().hex[:14]}" for _ in range(4))
+    roles = (reader, writer, publisher, outsider)
     password = "disposable-readiness-fixture-only"
     proof = "lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)"
     readiness = "check_inbound_mtls_readiness(uuid,uuid,uuid,uuid,bigint,uuid)"
@@ -595,6 +595,55 @@ def test_inbound_mtls_readiness_execute_only_exact_target(mtls_go_target):
             assert restricted.execute(query, exact).fetchone() == (False,)
             target.execute("DROP FUNCTION hookstride_data.readiness_fixture_unrelated()")
             assert restricted.execute(query, exact).fetchone() == (True,)
+            # Neither the dedicated reader nor the execute-only publisher
+            # may be assumed by an unrelated nonsuperuser login.
+            for privileged in (reader, publisher):
+                target.execute(sql.SQL("GRANT {} TO {}").format(
+                    sql.Identifier(privileged), sql.Identifier(outsider),
+                ))
+                assert restricted.execute(query, exact).fetchone() == (False,)
+                target.execute(sql.SQL("REVOKE {} FROM {}").format(
+                    sql.Identifier(privileged), sql.Identifier(outsider),
+                ))
+                assert restricted.execute(query, exact).fetchone() == (True,)
+            # Go and the Django control database may share a database, never
+            # authority. Column-only and sequence grants in any other schema
+            # must be detected, not hidden by a table-only check.
+            target.execute("CREATE TABLE public.mtls_readiness_fixture_sensitive(id integer)")
+            target.execute("CREATE SEQUENCE public.mtls_readiness_fixture_sequence")
+            for role in (reader, publisher, writer):
+                target.execute(sql.SQL(
+                    "GRANT SELECT(id) ON public.mtls_readiness_fixture_sensitive TO {}"
+                ).format(sql.Identifier(role)))
+                assert restricted.execute(query, exact).fetchone() == (False,)
+                target.execute(sql.SQL(
+                    "REVOKE SELECT(id) ON public.mtls_readiness_fixture_sensitive FROM {}"
+                ).format(sql.Identifier(role)))
+                assert restricted.execute(query, exact).fetchone() == (True,)
+                target.execute(sql.SQL(
+                    "GRANT USAGE ON SEQUENCE public.mtls_readiness_fixture_sequence TO {}"
+                ).format(sql.Identifier(role)))
+                assert restricted.execute(query, exact).fetchone() == (False,)
+                target.execute(sql.SQL(
+                    "REVOKE USAGE ON SEQUENCE public.mtls_readiness_fixture_sequence FROM {}"
+                ).format(sql.Identifier(role)))
+                assert restricted.execute(query, exact).fetchone() == (True,)
+            target.execute(
+                "CREATE FUNCTION public.mtls_readiness_fixture_unrelated() RETURNS boolean "
+                "LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS 'SELECT true'"
+            )
+            target.execute(
+                "REVOKE ALL ON FUNCTION public.mtls_readiness_fixture_unrelated() FROM PUBLIC"
+            )
+            for role in (reader, publisher, writer):
+                target.execute(sql.SQL(
+                    "GRANT EXECUTE ON FUNCTION public.mtls_readiness_fixture_unrelated() TO {}"
+                ).format(sql.Identifier(role)))
+                assert restricted.execute(query, exact).fetchone() == (False,)
+                target.execute(sql.SQL(
+                    "REVOKE EXECUTE ON FUNCTION public.mtls_readiness_fixture_unrelated() FROM {}"
+                ).format(sql.Identifier(role)))
+                assert restricted.execute(query, exact).fetchone() == (True,)
             target.execute(sql.SQL("ALTER ROLE {} VALID UNTIL '2000-01-01'").format(
                 sql.Identifier(writer),
             ))

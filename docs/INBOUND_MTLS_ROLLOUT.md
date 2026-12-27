@@ -336,8 +336,14 @@ delivery and mTLS schemas, and grant EXECUTE on
 restricted listener login only. The function returns a boolean, pins
 session_user plus current listener/writer/publisher roles, target and project
 allocation. It rejects role-membership assumptions, expired logins, inherited
-or column-level application table access to execute-only roles, schema CREATE,
-grant-option drift, and unrelated privileged function execution by the listener.
+or column-level table and sequence privileges to execute-only roles across all
+non-system schemas, schema/database CREATE, grant-option drift, and execution
+of unrelated SECURITY DEFINER functions. The writer may retain its required
+Go data-plane authority, never unrelated application-schema grants. No
+unexpected nonsuperuser may assume the listener or publisher via SET ROLE;
+only the exact projects relation owner may assume the publisher for the
+existing pinned configuration transaction. This is an observed SQL role posture,
+not an attestation of host/container OS permissions or future grant changes.
 It grants no table access. Individual credential proof reuses the
 existing restricted certificate/token binding function and compares exact
 workspace/project/environment/generation/internal digest before reporting
@@ -354,3 +360,13 @@ Source/test implementation only. No actual role, attestor, CA, private network,
 DNS or listener is commissioned by this change. Actual funded disposable
 acceptance/duplicate, foreign destination denial, revocation and receiver
 verification remain necessary before declaring customer runtime availability.
+
+A DNS-only dedicated hostname can expose the underlying ingress IP. Before
+opening public TLS, independently prove the ordinary API cannot be reached
+directly by bypassing Cloudflare (trusted actual peer allowlist or validated
+origin authentication, never untrusted forwarded headers). Verify direct
+ordinary SNI/IP denies while the normal proxied API remains healthy. If one
+shared entrypoint cannot enforce these distinct authorities, use a separately
+approved public IP/entrypoint and keep the ordinary origin firewall restrictive;
+do not simply open ordinary HTTPS to all clients. The signed non-event lease
+does not itself attest the edge firewall or funded delivery.
