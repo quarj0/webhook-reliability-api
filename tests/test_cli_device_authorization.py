@@ -473,6 +473,10 @@ class CLIDeviceConcurrentExchangeTests(DeviceFixture, TransactionTestCase):
                     [self.membership.pk],
                 )
                 self.assertEqual(cursor.fetchone(), (True,))
+                # PostgreSQL still implicitly searches pg_temp before public.
+                # Remove the deliberately malicious shadow before the ORM
+                # performs its ordinary qualified-scope authorization check.
+                cursor.execute("DROP TABLE pg_temp.controlplane_clidevicegrant")
                 cursor.execute("RESET ROLE")
                 cursor.execute("SET LOCAL search_path TO public")
             self.assertEqual(
