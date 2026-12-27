@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -41,6 +42,10 @@ func TestActualVersionedRecoveryWorker(t *testing.T) {
 	if !uuidPattern.MatchString(project) || !uuidPattern.MatchString(destination) {
 		t.Fatal("missing exact disposable scope")
 	}
+	policy, err := hex.DecodeString(os.Getenv("HOOKSTRIDE_VERSIONED_REPLAY_POLICY"))
+	if err != nil || len(policy) == 0 {
+		t.Fatal("missing exact synthetic policy")
+	}
 	var receives atomic.Int32
 	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		receives.Add(1)
@@ -61,6 +66,7 @@ func TestActualVersionedRecoveryWorker(t *testing.T) {
 			return deliveryTarget{
 				scope: destinationScope{project: project, destination: destination},
 				url: receiver.URL, secret: []byte("synthetic-versioned-replay-receiver"),
+				autoReplayPolicy: policy,
 			}, nil
 		},
 	}

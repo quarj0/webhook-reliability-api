@@ -5,10 +5,12 @@ restricted roster publisher must subsequently prove exact current membership
 before normal versioned intake admits anything.
 """
 
+from hashlib import sha256
 from uuid import uuid4
 
 from django.conf import settings
 from django.db import connection, transaction
+from psycopg.types.json import Jsonb
 
 from apps.billing.go_escrow import GoEscrowConflict
 from apps.billing.models import (
@@ -192,6 +194,9 @@ def prepare_versioned_workspace_configuration(
                 or row[2] != project.django_admission_epoch
             ):
                 raise GoEscrowConflict("Existing versioned source handoff differs.")
+            cursor.execute("SELECT hookstride_data.versioned_delivery_source_fingerprint(%s)",
+                           (project.pk,))
+            source_fingerprint=cursor.fetchone()[0]
             config = _configuration(
                 project.pk,
                 delivery_key,
@@ -230,7 +235,8 @@ def prepare_versioned_workspace_configuration(
                    RETURNING config_generation""",
                 (project.pk, project.django_admission_epoch, expected_target_id),
             )
-            if cursor.fetchone() is None:
+            receipt_generation=cursor.fetchone()
+            if receipt_generation is None:
                 raise GoEscrowConflict("Versioned configuration target changed.")
             cursor.execute(
                 """UPDATE hookstride_data.managed_inbound_authority
@@ -283,6 +289,14 @@ def prepare_versioned_workspace_configuration(
             ):
                 raise GoEscrowConflict("An inbound source belongs to another project.")
             mark_scoped_event_key_projection(cursor, project.pk)
+            cursor.execute(
+                """SELECT hookstride_data.finish_versioned_delivery_configuration(
+                    %s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb)""",
+                (project.pk,workspace_id,expected_target_id,project.django_admission_epoch,
+                 receipt_generation[0],source_fingerprint,
+                 Jsonb({str(key):sha256(blob).hexdigest() for key,blob in config.delivery}),
+                 Jsonb({str(key):sha256(blob).hexdigest() for key,blob in config.inbound})),
+            )
             changed |= initial
             # Billing lineage is stamped only by the exact current roster
             # publisher. Polling's distinct publisher also still needs proof.

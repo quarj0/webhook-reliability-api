@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+from datetime import timedelta
 from pathlib import Path
 from time import sleep
 from unittest.mock import patch
@@ -11,21 +12,23 @@ from urllib.parse import quote, urlencode
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
+from django.utils import timezone
 from psycopg import Error, connect
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.event_plan_authority import revoke_event_plan_purchase
 from apps.billing.event_plan_runtime import activate_paid_event_plan
-from apps.controlplane.go_delivery_sync import sync_destination_delivery
+from apps.billing.go_escrow import _settle
+from apps.billing.models import WorkspaceGoAllocation
+from apps.controlplane.go_fleet_commission import commission_workspace
 from apps.controlplane.go_project_sync import (
     read_locked_configuration,
-    sync_destinations,
 )
 from apps.controlplane.go_versioned_replay_refresh import (
     publish_versioned_workspace_replay,
 )
 from apps.destinations.auto_replay import runtime_replay_receipt
-from apps.webhooks.models import Endpoint
+from apps.webhooks.models import APIKey, Endpoint
 from tests.test_event_plan_meter_foundation import ROOT, EventPlanMeterFoundationTests
 
 
@@ -37,6 +40,7 @@ class VersionedAutoReplayTests(EventPlanMeterFoundationTests):
         outbound = "event_plan_outbound_fixture"
         base = "versioned_replay_base_fixture"
         roles = (worker, publisher, legacy, outbound, base)
+        old, old_event, orphan = self._legacy_receipt_fixture()
         with connection.cursor() as cursor:
             for filename in (
                 "paid_pending_publisher_draft.sql",
@@ -170,14 +174,99 @@ class VersionedAutoReplayTests(EventPlanMeterFoundationTests):
                 (outbound, self.target, "b" * 64),
             )
         try:
-            self._exercise(worker, publisher, legacy, outbound)
+            self._exercise(worker, publisher, legacy, outbound, old, old_event, orphan)
         finally:
             with connection.cursor() as cursor:
                 for login in roles:
                     cursor.execute(f"DROP OWNED BY {login}")
                     cursor.execute(f"DROP ROLE {login}")
 
-    def _exercise(self, worker, publisher, legacy, outbound):
+    def _legacy_receipt_fixture(self):
+        project = self.project
+        now = timezone.now()
+        old = WorkspaceGoAllocation.objects.create(
+            workspace_id=project.account_id,
+            target_id=self.target,
+            epoch=1,
+            month=now.date().replace(day=1),
+            source=WorkspaceGoAllocation.Source.FREE,
+            expires_at=now + timedelta(minutes=5),
+            units=1,
+            project_ids=[str(project.pk)],
+        )
+        endpoint = Endpoint.objects.create(
+            project=project,
+            name="Retained legacy fixture",
+            url="https://example.com/legacy-recovery",
+            auto_replay_preference=False,
+        )
+        actual, orphan = uuid4(), uuid4()
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_grants "
+                "(workspace_id,month,allocated,expires_at,allocation_id,allocation_epoch) "
+                "VALUES(%s,%s,1,%s,%s,1)",
+                (project.account_id, old.month, old.expires_at, old.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_grant_projects "
+                "VALUES(%s,%s)",
+                (old.pk, project.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                (project.pk, endpoint.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.monthly_usage(project_id,month,accepted) "
+                "VALUES(%s,%s,1)",
+                (project.pk, old.month),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.events "
+                "(id,project_id,destination_id,event_type,payload,status,idempotency_key) "
+                "VALUES(%s,%s,%s,'legacy.fixture','1','failed','legacy-exact')",
+                (actual, project.pk, endpoint.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.acceptance_receipts "
+                "(project_id,scope,idempotency_key,fingerprint,result) VALUES"
+                "(%s,%s,'legacy-exact',%s,%s::jsonb)",
+                (
+                    project.pk,
+                    str(endpoint.pk),
+                    hashlib.sha256(b"legacy-fixture").digest(),
+                    json.dumps(
+                        [
+                            {
+                                "id": str(actual),
+                                "endpoint": str(endpoint.pk),
+                                "event_type": "legacy.fixture",
+                                "status": "pending",
+                            }
+                        ]
+                    ),
+                ),
+            )
+            cursor.execute(
+                "UPDATE hookstride_data.workspace_intake_grants SET sealed_at=clock_timestamp() "
+                "WHERE allocation_id=%s RETURNING sealed_at",
+                (old.pk,),
+            )
+            sealed = cursor.fetchone()[0]
+        _settle(project.account_id, old.pk, 1, {str(project.pk): 1}, observed_at=sealed)
+        with connection.cursor() as cursor:
+            # Independently committed old orphan, same project and aggregate
+            # usage but no event-level acceptance receipt.
+            cursor.execute(
+                "INSERT INTO hookstride_data.events "
+                "(id,project_id,destination_id,event_type,payload,status,idempotency_key) "
+                "VALUES(%s,%s,%s,'legacy.fixture','1','failed','legacy-orphan')",
+                (orphan, project.pk, endpoint.pk),
+            )
+        return old, actual, orphan
+
+    def _exercise(self, worker, publisher, legacy, outbound, old, old_event, orphan):
         project = self.project
         project.refresh_from_db()
         if project.django_admission_epoch is None:
@@ -192,6 +281,12 @@ class VersionedAutoReplayTests(EventPlanMeterFoundationTests):
             cursor.execute(
                 "SELECT hookstride_data.commission_delivery_claim_login(%s,%s::name,%s::name)",
                 (project.pk, worker, legacy),
+            )
+            cursor.execute(
+                "UPDATE hookstride_data.projects SET delivery_authority_handoff_epoch=%s,"
+                "delivery_authority_allocation_id=%s,delivery_authority_grant_epoch=%s "
+                "WHERE id=%s",
+                (project.django_admission_epoch, old.pk, old.epoch, project.pk),
             )
             cursor.execute(
                 "INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at) "
@@ -216,28 +311,43 @@ class VersionedAutoReplayTests(EventPlanMeterFoundationTests):
             auto_replay_trigger=Endpoint.AutoReplayTrigger.SCHEDULED_SWEEPS,
             auto_replay_max_replays=10,
         )
-        with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE hookstride_data.projects SET versioned_delivery_target_id=%s,"
-                "delivery_authority_handoff_epoch=%s,config_generation=1 WHERE id=%s",
-                (self.target, project.django_admission_epoch, project.pk),
+        _, raw = APIKey.issue(project=project, name="Recovery worker accepted event")
+        digest = hashlib.sha256(raw.encode()).digest()
+        cfg = connection.settings_dict
+        owner = make_conninfo(
+            host=cfg["HOST"],
+            port=cfg["PORT"],
+            dbname=cfg["NAME"],
+            user=cfg["USER"],
+            password=cfg["PASSWORD"],
+            sslmode="disable",
+        )
+        with connect(owner, autocommit=True) as target:
+            self.assertEqual(
+                commission_workspace(
+                    target,
+                    workspace_id=project.account_id,
+                    expected_target_id=self.target,
+                    worker_login=worker,
+                    legacy_login=legacy,
+                    publisher_login=publisher,
+                    delivery_key=b"d" * 32,
+                    inbound_key=b"i" * 32,
+                ),
+                "refreshed",
             )
+        with transaction.atomic(), connection.cursor() as cursor:
             config = read_locked_configuration(
                 project.pk, b"d" * 32, None, fleet=True, versioned_plan="team"
             )
             self.assertIsNone(config.disabled_reason)
             self.assertIn(endpoint.pk, config.delivery_replay_policies)
-            sync_destinations(cursor, project.pk, config.destinations)
-            sync_destination_delivery(
-                cursor, project.pk, config.delivery, config.delivery_replay_policies
-            )
-            digest = hashlib.sha256(b"synthetic-versioned-replay-key").digest()
             cursor.execute(
-                "INSERT INTO hookstride_data.api_keys(digest,project_id,scopes) "
-                "VALUES(%s,%s,ARRAY['events:write'])",
-                (digest, project.pk),
+                "SELECT hookstride_data.versioned_replay_event_funded(%s,%s),"
+                "hookstride_data.versioned_replay_event_funded(%s,%s)",
+                (project.pk, old_event, project.pk, orphan),
             )
-        cfg = connection.settings_dict
+            self.assertEqual(cursor.fetchone(), (True, False))
         ca = os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
         self.assertTrue(Path(ca).is_file())
 
@@ -248,14 +358,6 @@ class VersionedAutoReplayTests(EventPlanMeterFoundationTests):
                 f"{cfg['HOST']}:{cfg['PORT']}/{quote(cfg['NAME'], safe='')}?{query}"
             )
 
-        owner = make_conninfo(
-            host=cfg["HOST"],
-            port=cfg["PORT"],
-            dbname=cfg["NAME"],
-            user=cfg["USER"],
-            password=cfg["PASSWORD"],
-            sslmode="disable",
-        )
         worker_dsn = tls(worker)
         binary = os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"]
         self.assertTrue(Path(binary).is_file())
@@ -270,6 +372,9 @@ class VersionedAutoReplayTests(EventPlanMeterFoundationTests):
                     "HOOKSTRIDE_VERSIONED_REPLAY_PROJECT": str(project.pk),
                     "HOOKSTRIDE_VERSIONED_REPLAY_DESTINATION": str(endpoint.pk),
                     "HOOKSTRIDE_VERSIONED_REPLAY_WORKER_MODE": mode,
+                    "HOOKSTRIDE_VERSIONED_REPLAY_POLICY": config.delivery_replay_policies[
+                        endpoint.pk
+                    ].hex(),
                 },
                 capture_output=True,
                 text=True,
@@ -426,4 +531,4 @@ class VersionedAutoReplayTests(EventPlanMeterFoundationTests):
                 "SELECT count(*) FROM hookstride_data.events WHERE project_id=%s",
                 (project.pk,),
             )
-            self.assertEqual(cursor.fetchone()[0], 2)
+            self.assertEqual(cursor.fetchone()[0], 4)

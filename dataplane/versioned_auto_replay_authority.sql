@@ -223,13 +223,15 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_replay_policy_allowed(uuid,text
 CREATE FUNCTION hookstride_data.versioned_replay_event_funded(tenant uuid,event uuid)
 RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $funded$
 DECLARE route text; target uuid; owner_id uuid; destination uuid; origin xid8;
+ legacy_key text; event_type text; source_id uuid;
  custom_funded boolean:=false;
 BEGIN
  route:=hookstride_data.versioned_replay_route_kind(tenant);
  IF route='legacy' THEN RETURN true; END IF;
  IF route IS DISTINCT FROM 'versioned' THEN RETURN false; END IF;
- SELECT p.versioned_billing_target_id,b.workspace_id,e.destination_id,e.versioned_acceptance_xid
- INTO target,owner_id,destination,origin FROM hookstride_data.projects p
+ SELECT p.versioned_billing_target_id,b.workspace_id,e.destination_id,e.versioned_acceptance_xid,
+        e.idempotency_key,e.event_type,e.source_id
+ INTO target,owner_id,destination,origin,legacy_key,event_type,source_id FROM hookstride_data.projects p
  JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
  JOIN hookstride_data.events e ON e.project_id=p.id AND e.id=event
  WHERE p.id=tenant FOR SHARE OF b NOWAIT;
@@ -245,10 +247,17 @@ BEGIN
     INTO custom_funded USING event,tenant,owner_id,destination,target;
  END IF;
  IF custom_funded THEN RETURN true; END IF;
- -- Existing legacy accepted events predate the immutable versioned receipt
- -- marker. Retain only verified old sealed source/target history, never an
- -- event on a pristine new versioned project with no old allocation.
- RETURN origin IS NULL AND EXISTS(
+ -- Only an exact retained old acceptance receipt can authorize optional
+ -- same-ID recovery; project aggregate usage is not event-level funding.
+ -- Older no-key/unprovable events keep ordinary funded retry behavior but
+ -- cannot gain a new automatic replay right from this prototype.
+ RETURN origin IS NULL AND legacy_key IS NOT NULL AND source_id IS NULL
+   AND EXISTS(SELECT FROM hookstride_data.acceptance_receipts receipt
+       WHERE receipt.project_id=tenant AND receipt.idempotency_key=legacy_key
+         AND receipt.scope IN(destination::text,'fanout')
+         AND receipt.result @> jsonb_build_array(jsonb_build_object(
+             'id',event::text,'endpoint',destination::text,'event_type',event_type,'status','pending')))
+   AND EXISTS(
    SELECT FROM hookstride_data.projects p
    JOIN hookstride_data.workspace_intake_grants g
      ON g.allocation_id=p.delivery_authority_allocation_id AND g.allocation_epoch=p.delivery_authority_grant_epoch

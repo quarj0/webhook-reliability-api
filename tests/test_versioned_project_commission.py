@@ -7,7 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
-from psycopg import connect
+from psycopg import Error, connect
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.event_plan_runtime import activate_paid_event_plan
@@ -159,6 +159,11 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 ),
             )
             self.assertEqual(cursor.fetchone(), (True,))
+            # Even an active shell with fresh generation cannot commit a
+            # source/config stamp without exact scoped resource projection.
+            cursor.execute("UPDATE hookstride_data.projects SET config_generation=1,"
+                           "config_expires_at=clock_timestamp()+interval '5 minutes' WHERE id=%s",
+                           (new.pk,))
         new.refresh_from_db()
         self.assertIsNone(new.django_admission_epoch)
         cfg = connection.settings_dict
@@ -184,6 +189,16 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 delivery_key=b"d" * 32,
                 inbound_key=b"i" * 32,
             )
+            with connection.cursor() as cursor:
+                cursor.execute(f"GRANT UPDATE ON hookstride_data.delivery_outbox TO {publisher}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    commission_workspace(target, **args)
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        f"REVOKE UPDATE ON hookstride_data.delivery_outbox FROM {publisher}",
+                    )
             self.assertEqual(commission_workspace(target, **args), "draining")
         new.refresh_from_db()
         self.assertIsNotNone(new.django_admission_epoch)
@@ -279,13 +294,21 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             self.assertEqual(result.returncode, 0, result.stdout[-3000:])
 
         run("blocked")
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT lot_id FROM hookstride_data.event_plan_meter_lots "
-                           "WHERE workspace_id=%s AND sealed_at IS NULL ORDER BY lot_id",
-                           (original.account_id,))
-            active_lots=[row[0] for row in cursor.fetchall()]
-        self.assertIn(lot,active_lots)
+        # The true saved source configuration changes after preparation;
+        # a stale owner receipt must not stamp a new current billing roster.
+        endpoint.name="Updated receiver before roster"
+        endpoint.save(update_fields=["name","updated_at"])
         with self._scope_publisher() as scope:
+            with self.assertRaises(Error):
+                self._publish_scope(scope,lot)
+            with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
+                self.assertEqual(commission_workspace(target,**args),"draining")
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT lot_id FROM hookstride_data.event_plan_meter_lots "
+                               "WHERE workspace_id=%s AND sealed_at IS NULL ORDER BY lot_id",
+                               (original.account_id,))
+                active_lots=[row[0] for row in cursor.fetchall()]
+            self.assertIn(lot,active_lots)
             for current_lot in active_lots:
                 self.assertIsNotNone(self._publish_scope(scope,current_lot))
         run("funded")

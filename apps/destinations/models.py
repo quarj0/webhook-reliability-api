@@ -28,6 +28,7 @@ class ProjectReplayRuntime(models.Model):
                              versioned_manifest_digest__isnull=True)
                     | models.Q(
                         versioned_target_id__isnull=False,versioned_generation__isnull=False,
+                        versioned_manifest_digest__isnull=False,
                         versioned_manifest_digest__regex=r"^[a-f0-9]{64}$",
                     )
                 ),
