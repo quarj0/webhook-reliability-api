@@ -2,10 +2,12 @@
 
 import hashlib
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -18,6 +20,7 @@ from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, W
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord
+from apps.webhooks.models import Account
 from tests.test_billing_payment_intents import CONFIG, initialize
 from tests.test_event_plan_checkout_authority import (
     INITIALIZE,
@@ -286,12 +289,175 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         self.assertEqual(self.consumed(legacy_lot),1)
         self.assertEqual(self.consumed(flex_lot),0)
 
+    def test_account_deactivation_and_lock_wait_expiry_are_fail_closed(self):
+        purchase = self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+            lot = self.publish_fixture_lot(purchase)
+        # An actual advisory lock waiter must read the real clock afterwards.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """UPDATE hookstride_data.event_plan_meter_lots
+                   SET authority_until=clock_timestamp()+interval '2 seconds' WHERE lot_id=%s""",
+                (lot,),
+            )
+        held, release = Event(), Event()
+
+        def hold_advisory():
+            close_old_connections()
+            try:
+                with transaction.atomic(), connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                        (f"hookstride-go-escrow:{self.project.account_id}",),
+                    )
+                    held.set()
+                    if not release.wait(timeout=10):
+                        raise AssertionError("Fixture advisory release missing.")
+            finally:
+                connections.close_all()
+
+        def debit_waiter():
+            close_old_connections()
+            try:
+                return self.debit()
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            holder = pool.submit(hold_advisory)
+            self.assertTrue(held.wait(timeout=5))
+            waiter = pool.submit(debit_waiter)
+            try:
+                time.sleep(2.1)
+            finally:
+                release.set()
+                holder.result(timeout=5)
+            with self.assertRaises(DatabaseError):
+                waiter.result(timeout=5)
+        self.assertEqual(self.consumed(lot),0)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """UPDATE hookstride_data.event_plan_meter_lots
+                   SET authority_until=clock_timestamp()+interval '90 seconds' WHERE lot_id=%s""",
+                (lot,),
+            )
+
+        held, release = Event(), Event()
+
+        def deactivate_account():
+            close_old_connections()
+            try:
+                with transaction.atomic():
+                    account = Account.objects.select_for_update().get(pk=self.project.account_id)
+                    account.is_active = False
+                    account.save(update_fields=["is_active"])
+                    held.set()
+                    if not release.wait(timeout=10):
+                        raise AssertionError("Fixture account release missing.")
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            holder = pool.submit(deactivate_account)
+            try:
+                self.assertTrue(held.wait(timeout=5))
+                # NOWAIT must fail closed, not deadlock with the account writer.
+                with self.assertRaises(DatabaseError):
+                    self.debit()
+                self.assertEqual(self.consumed(lot),0)
+            finally:
+                release.set()
+                holder.result(timeout=5)
+        with self.assertRaises(DatabaseError):
+            self.debit()
+        self.assertEqual(self.consumed(lot),0)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts")
+            self.assertEqual(cursor.fetchone()[0],0)
+
+    def test_many_receipts_adjacent_delta_and_same_policy_split(self):
+        first = self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(first)
+            first_lot = self.publish_fixture_lot(first)
+        second = self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(second)
+            second_lot = self.publish_fixture_lot(second)
+        started = time.monotonic()
+        for index in range(6249):
+            if index % 500 == 0:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_meter_lots
+                           SET authority_until=clock_timestamp()+interval '90 seconds'
+                           WHERE lot_id IN (%s,%s)""",
+                        (first_lot,second_lot),
+                    )
+            self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+        self.assertEqual(self.debit(size=65537),("payload-64kib-v1",2,False))
+        receipt = uuid4()
+        self.assertEqual(self.debit(receipt),("payload-64kib-v1",4,False))
+        self.assertEqual(self.consumed(first_lot),25000)
+        self.assertEqual(self.consumed(second_lot),2)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT array_agg(units ORDER BY units)
+                   FROM hookstride_data.event_plan_meter_parts
+                   WHERE workspace_id=%s AND project_id=%s AND receipt_id=%s""",
+                (self.project.account_id,self.project.pk,receipt),
+            )
+            self.assertEqual(cursor.fetchone()[0],[2,2])
+            for lot in (first_lot,second_lot):
+                cursor.execute(
+                    "SELECT hookstride_data.event_plan_meter_verify_lot(%s,%s)",
+                    (self.project.account_id,lot),
+                )
+                self.assertTrue(cursor.fetchone()[0])
+        with self.assertRaises(DatabaseError), connection.cursor() as cursor:
+            cursor.execute(
+                """UPDATE hookstride_data.event_plan_meter_lots
+                   SET consumed=consumed+1 WHERE lot_id=%s""",(second_lot,),
+            )
+        self.assertEqual(self.consumed(second_lot),2)
+        print(f"Synthetic adjacent debit fixture: 6251 receipts in {time.monotonic()-started:.2f}s")
+
     def test_dormant_no_normal_initializer_or_runtime_role_grant(self):
         text = (ROOT / "dataplane" / "schema.go").read_text()
         self.assertNotIn("event_plan_meter.sql",text)
         with connection.cursor() as cursor:
             cursor.execute("CREATE ROLE event_plan_meter_fixture_reader NOLOGIN")
         try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA hookstride_data "
+                    "GRANT SELECT ON TABLES TO event_plan_meter_fixture_reader"
+                )
+            with self.assertRaises(DatabaseError), connection.cursor() as cursor:
+                cursor.execute("SELECT hookstride_data.event_plan_meter_assert_owner_only()")
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA hookstride_data "
+                    "REVOKE SELECT ON TABLES FROM event_plan_meter_fixture_reader"
+                )
+                cursor.execute(
+                    "GRANT SELECT ON hookstride_data.event_plan_meter_lots "
+                    "TO event_plan_meter_fixture_reader"
+                )
+            with self.assertRaises(DatabaseError), connection.cursor() as cursor:
+                cursor.execute("SELECT hookstride_data.event_plan_meter_assert_owner_only()")
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "REVOKE SELECT ON hookstride_data.event_plan_meter_lots "
+                    "FROM event_plan_meter_fixture_reader"
+                )
+                cursor.execute("GRANT pg_read_all_data TO event_plan_meter_fixture_reader")
+            with self.assertRaises(DatabaseError), connection.cursor() as cursor:
+                cursor.execute("SELECT hookstride_data.event_plan_meter_assert_owner_only()")
+            with connection.cursor() as cursor:
+                cursor.execute("REVOKE pg_read_all_data FROM event_plan_meter_fixture_reader")
+                cursor.execute("SELECT hookstride_data.event_plan_meter_assert_owner_only()")
             with (
                 self.assertRaises(DatabaseError),
                 transaction.atomic(),
@@ -312,4 +478,13 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 )
         finally:
             with connection.cursor() as cursor:
+                cursor.execute(
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA hookstride_data "
+                    "REVOKE SELECT ON TABLES FROM event_plan_meter_fixture_reader"
+                )
+                cursor.execute(
+                    "REVOKE SELECT ON hookstride_data.event_plan_meter_lots "
+                    "FROM event_plan_meter_fixture_reader"
+                )
+                cursor.execute("REVOKE pg_read_all_data FROM event_plan_meter_fixture_reader")
                 cursor.execute("DROP ROLE event_plan_meter_fixture_reader")

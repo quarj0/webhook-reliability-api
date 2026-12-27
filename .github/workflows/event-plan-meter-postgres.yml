@@ -125,7 +125,7 @@ jobs:
           HOOKSTRIDE_TEST_EVENT_PLAN_METER: '1'
         run: |
           set -euo pipefail
-          uv run pytest -q -rs tests/test_event_plan_meter_foundation.py --junitxml="$RUNNER_TEMP/meter.xml"
+          uv run pytest -q -rs -s tests/test_event_plan_meter_foundation.py --junitxml="$RUNNER_TEMP/meter.xml"
           python3 - "$RUNNER_TEMP/meter.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
@@ -134,6 +134,8 @@ jobs:
               "test_source_debit_rolls_back_without_exact_both_target_lots",
               "test_mixed_legacy_and_payload_exact_once_across_concurrent_receipts",
               "test_team_period_first_then_old_credit_and_immediate_source_stop",
+              "test_account_deactivation_and_lock_wait_expiry_are_fail_closed",
+              "test_many_receipts_adjacent_delta_and_same_policy_split",
               "test_dormant_no_normal_initializer_or_runtime_role_grant",
           }
           assert required <= {row.attrib["name"] for row in rows}

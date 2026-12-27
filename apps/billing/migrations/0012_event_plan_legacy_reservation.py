@@ -35,7 +35,7 @@ def install_guards(apps, editor):
             PERFORM pg_advisory_xact_lock(hashtextextended(
                 'hookstride-go-escrow:'||NEW.workspace_id::text,0));
             PERFORM 1 FROM public.webhooks_account
-            WHERE id=NEW.workspace_id AND is_active FOR UPDATE;
+            WHERE id=NEW.workspace_id AND is_active FOR UPDATE NOWAIT;
             IF NOT FOUND THEN
                 RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Legacy workspace unavailable';
             END IF;
@@ -44,7 +44,7 @@ def install_guards(apps, editor):
             WHERE s.id=NEW.subscription_id AND p.account_id=NEW.workspace_id
               AND p.environment='production' AND p.is_active
               AND s.provider IN ('direct','manual') AND s.plan_code='flex' AND s.status='active'
-            FOR UPDATE OF s;
+            FOR UPDATE OF s NOWAIT FOR SHARE OF p NOWAIT;
             IF NOT FOUND OR jsonb_typeof(sub.metadata->'flex_credits') IS DISTINCT FROM 'number'
             THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Legacy Flex scope unavailable';
             END IF;
@@ -88,7 +88,7 @@ def install_guards(apps, editor):
             END IF;
             SELECT * INTO prior FROM public.billing_workspacegoallocation
             WHERE workspace_id=NEW.workspace_id AND subscription_id=NEW.subscription_id
-              AND source='flex' ORDER BY month DESC,epoch DESC LIMIT 1 FOR UPDATE;
+              AND source='flex' ORDER BY month DESC,epoch DESC LIMIT 1 FOR UPDATE NOWAIT;
             IF FOUND THEN
                 IF NEW.legacy_allocation_id IS DISTINCT FROM prior.id
                    OR prior.target_id IS DISTINCT FROM NEW.target_id
@@ -101,7 +101,7 @@ def install_guards(apps, editor):
                 SELECT allocation_epoch,allocated,consumed,month,expires_at,sealed_at
                 INTO target_row
                 FROM hookstride_data.workspace_intake_grants
-                WHERE allocation_id=prior.id AND workspace_id=NEW.workspace_id FOR SHARE;
+                WHERE allocation_id=prior.id AND workspace_id=NEW.workspace_id FOR SHARE NOWAIT;
                 IF NOT FOUND OR target_row.sealed_at IS NULL
                    OR target_row.allocation_epoch IS DISTINCT FROM prior.epoch
                    OR target_row.allocated IS DISTINCT FROM prior.units
@@ -155,6 +155,8 @@ def install_guards(apps, editor):
                 RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Legacy balance changed';
             END IF;
             RETURN NEW;
+        EXCEPTION WHEN lock_not_available THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Legacy source scope busy; retry';
         END;
         $guard$;
 
@@ -190,6 +192,7 @@ def install_guards(apps, editor):
             AFTER INSERT ON billing_eventplanlegacyreservation
             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
             EXECUTE FUNCTION hookstride_event_plan_legacy_commit();
+        REVOKE ALL ON TABLE public.billing_eventplanlegacyreservation FROM PUBLIC;
         REVOKE ALL ON FUNCTION hookstride_event_plan_reserve_legacy() FROM PUBLIC;
         REVOKE ALL ON FUNCTION hookstride_event_plan_legacy_commit() FROM PUBLIC;
     """, params=None)

@@ -29,11 +29,23 @@ canonical receipt per accepted outbound destination and one per inbound
 notification, and manual new replay only. This function alone is not an
 actual intake or delivery route, and a caller must never invoke it for an
 automatic retry. Duplicate exact receipts return their prior evidence with
-no debit. Incompatible old/Custom grant, expired authority, malformed scope
-or source stop refuses new debits. A source refund of the new purchase does
+no debit. The only counter change is one persisted adjacent before/after
+part per lot, unique on both balances; its atomic trigger applies the
+exact delta under the workspace lock. Per-receipt sums are bounded by four
+units. A full-lot sum/contiguity check is explicit offline reconciliation,
+never the intake hot path. Scope/freshness is rechecked under public
+account, project, subscription and paid authority row locks with NOWAIT
+on conflicting source identity; retryable contention cannot spend. The
+clock is read after locks and each part verifies current expiry.
+Incompatible old/Custom grant, expired authority, malformed scope or
+source stop refuses new debits. A source refund of the new purchase does
 not revoke the independently grandfathered old Flex balance.
 
-No direct runtime DML/EXECUTE grants. Actual restricted publisher, source
+No direct runtime DML/EXECUTE grants; exact object ownership, explicit
+table/column/function ACLs, default ACLs, effective privileges and broad
+predefined-role membership are verified at installation. The intrinsic
+NOLOGIN predefined identities are not treated as application principals;
+any non-owner role that can inherit or assume them is rejected. Actual restricted publisher, source
 reconciliation/old paid refund handling, mixed-lot activation and expiry
 worker, hold release, source entitlement and route integration must be
 reviewed before payment can be enabled. The source historical old allocation

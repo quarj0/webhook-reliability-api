@@ -75,7 +75,12 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_meter_parts (
     lot_id uuid NOT NULL,
     policy text NOT NULL,
     units integer NOT NULL CHECK(units BETWEEN 1 AND 4),
+    consumed_before bigint NOT NULL CHECK(consumed_before>=0),
+    consumed_after bigint NOT NULL,
+    CHECK(consumed_after=consumed_before+units),
     PRIMARY KEY(workspace_id,project_id,receipt_id,lot_id),
+    UNIQUE(lot_id,consumed_before),
+    UNIQUE(lot_id,consumed_after),
     FOREIGN KEY(workspace_id,project_id,receipt_id,policy)
         REFERENCES hookstride_data.event_plan_meter_receipts(workspace_id,project_id,receipt_id,policy),
     FOREIGN KEY(lot_id,workspace_id,policy)
@@ -99,9 +104,12 @@ BEGIN
         JOIN public.controlplane_billingrecord r ON r.id=p.record_id AND i.charge_id=r.id
         JOIN public.controlplane_projectsubscription s ON s.id=r.subscription_id
         JOIN public.webhooks_project w ON w.id=s.project_id
+        JOIN public.webhooks_account a ON a.id=w.account_id
         WHERE p.id=candidate.purchase_id AND p.workspace_id=candidate.workspace_id
           AND q.workspace_id=p.workspace_id AND q.project_id=w.id
           AND w.account_id=p.workspace_id AND w.environment='production'
+          AND w.is_active AND a.is_active
+          AND s.status='active' AND s.provider IN ('direct','manual')
           AND r.provider='direct' AND r.status='succeeded' AND r.provider_status='success'
           AND r.plan_code=p.plan_code AND r.external_id ~ '^whr-plan-v2-[0-9a-f]{32}$'
           AND r.purchase_terms->>'version'='2' AND r.purchase_terms->>'quote_id'=q.id::text
@@ -136,7 +144,7 @@ BEGIN
           AND cp.runtime_manifest_digest=candidate.runtime_manifest_digest
           AND p.revoked_at IS NULL AND p.seal_requested_at IS NULL
           AND p.activation_review_at IS NULL
-        FOR SHARE OF p;
+        FOR SHARE OF p,r,s,w,a NOWAIT;
     ELSIF candidate.policy='event-v1' THEN
         -- A later refund of the new purchase cannot erase the separate old lot.
         PERFORM 1 FROM public.billing_eventplanlegacyreservation l
@@ -145,20 +153,25 @@ BEGIN
         JOIN public.billing_eventplancheckoutpolicy cp ON cp.id=q.policy_id
         JOIN public.controlplane_projectsubscription s ON s.id=l.subscription_id
         JOIN public.webhooks_project w ON w.id=s.project_id
+        JOIN public.webhooks_account a ON a.id=w.account_id
         WHERE l.id=candidate.source_reservation_id AND l.workspace_id=candidate.workspace_id
           AND l.target_id=candidate.target_id AND p.workspace_id=l.workspace_id
           AND w.account_id=l.workspace_id AND w.environment='production'
+          AND w.is_active AND a.is_active
+          AND s.status='active' AND s.provider IN ('direct','manual')
           AND l.units=candidate.allocated AND l.balance_before=l.units AND l.balance_after=0
           AND l.terms_sha256=candidate.terms_sha256
           AND l.reservation_digest=candidate.activation_digest
           AND cp.runtime_manifest_digest=candidate.runtime_manifest_digest
           AND p.activated_at=candidate.activated_at AND candidate.kind='flex'
           AND l.revoked_at IS NULL AND l.reconciled_at IS NULL
-        FOR SHARE OF l;
+        FOR SHARE OF l,s,w,a NOWAIT;
     ELSE
         RETURN false;
     END IF;
     RETURN FOUND;
+EXCEPTION WHEN lock_not_available THEN
+    RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan source scope busy; retry';
 END;
 $meter$;
 
@@ -188,7 +201,7 @@ RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $meter$
 DECLARE
     project_count integer;
     max_projects integer;
-    accounted numeric;
+    locked_projects integer;
 BEGIN
     IF TG_OP='DELETE' THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan lot identity immutable';
@@ -216,14 +229,20 @@ BEGIN
     THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan lot terms immutable';
     END IF;
     IF NEW.consumed<>OLD.consumed THEN
-        SELECT coalesce(sum(parts.units),0) INTO accounted
-        FROM hookstride_data.event_plan_meter_parts parts WHERE parts.lot_id=NEW.lot_id;
-        IF accounted<>NEW.consumed OR OLD.published_at IS NULL OR OLD.sealed_at IS NOT NULL
+        -- One immutable adjacent ledger part, indexed by (lot_id,consumed_before).
+        -- Never rescan full lot history on the admission path.
+        IF NOT EXISTS(
+            SELECT FROM hookstride_data.event_plan_meter_parts parts
+            WHERE parts.lot_id=NEW.lot_id AND parts.workspace_id=NEW.workspace_id
+              AND parts.policy=NEW.policy AND parts.consumed_before=OLD.consumed
+              AND parts.consumed_after=NEW.consumed
+        ) OR OLD.published_at IS NULL OR OLD.sealed_at IS NOT NULL
            OR OLD.authority_until IS NULL OR OLD.authority_until<=clock_timestamp()
+           OR (OLD.period_ends_at IS NOT NULL AND OLD.period_ends_at<=clock_timestamp())
            OR hookstride_data.event_plan_meter_conflicting_grant(NEW.workspace_id)
            OR NOT hookstride_data.event_plan_meter_source_matches(NEW)
         THEN RAISE EXCEPTION USING ERRCODE='HSB02',
-            MESSAGE='event plan debit lacks exact authority';
+            MESSAGE='event plan debit lacks exact adjacent evidence';
         END IF;
     END IF;
     IF NEW.published_at IS DISTINCT FROM OLD.published_at
@@ -241,14 +260,30 @@ BEGIN
             JOIN public.billing_eventplanpurchase p ON p.id=r.transition_purchase_id
             WHERE r.id=NEW.source_reservation_id;
         END IF;
+        PERFORM 1 FROM hookstride_data.event_plan_meter_projects lp
+        JOIN hookstride_data.workspace_intake_projects b ON b.project_id=lp.project_id
+        JOIN hookstride_data.projects p ON p.id=b.project_id
+        JOIN public.webhooks_project w ON w.id=p.id
+        JOIN public.webhooks_account a ON a.id=w.account_id
+        WHERE lp.lot_id=NEW.lot_id AND lp.workspace_id=NEW.workspace_id
+          AND b.workspace_id=NEW.workspace_id
+          AND p.active AND p.environment='production' AND p.config_expires_at>clock_timestamp()
+          AND w.account_id=NEW.workspace_id AND w.is_active AND w.environment='production'
+          AND a.is_active FOR SHARE OF b,p,w,a NOWAIT;
+        GET DIAGNOSTICS locked_projects = ROW_COUNT;
         IF NEW.published_at IS NULL OR NEW.sealed_at IS NOT NULL
            OR NEW.authority_until IS NULL OR NEW.authority_until<=clock_timestamp()
            OR NEW.authority_until>clock_timestamp()+interval '120 seconds'
-           OR project_count=0 OR max_projects IS NULL OR project_count>max_projects
+           OR project_count=0 OR locked_projects<>project_count
+           OR max_projects IS NULL OR project_count>max_projects
            OR EXISTS(SELECT FROM hookstride_data.event_plan_meter_projects s
                      JOIN hookstride_data.projects p ON p.id=s.project_id
+                     JOIN public.webhooks_project wp ON wp.id=p.id
+                     JOIN public.webhooks_account wa ON wa.id=wp.account_id
                      WHERE s.lot_id=NEW.lot_id AND (NOT p.active OR p.environment<>'production'
-                           OR p.config_expires_at IS NULL OR p.config_expires_at<=clock_timestamp()))
+                           OR p.config_expires_at IS NULL OR p.config_expires_at<=clock_timestamp()
+                           OR wp.account_id<>NEW.workspace_id OR NOT wp.is_active
+                           OR wp.environment<>'production' OR NOT wa.is_active))
            OR hookstride_data.event_plan_meter_conflicting_grant(NEW.workspace_id)
            OR NOT hookstride_data.event_plan_meter_source_matches(NEW)
         THEN RAISE EXCEPTION USING ERRCODE='HSB02',
@@ -270,16 +305,19 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan project scope immutable';
     END IF;
     SELECT * INTO lot FROM hookstride_data.event_plan_meter_lots
-    WHERE lot_id=NEW.lot_id AND workspace_id=NEW.workspace_id FOR UPDATE;
+    WHERE lot_id=NEW.lot_id AND workspace_id=NEW.workspace_id FOR UPDATE NOWAIT;
     IF NOT FOUND OR lot.published_at IS NOT NULL OR lot.sealed_at IS NOT NULL
        OR NOT EXISTS(
            SELECT FROM hookstride_data.workspace_intake_projects b
            JOIN hookstride_data.projects p ON p.id=b.project_id
            JOIN public.webhooks_project s ON s.id=p.id
+           JOIN public.webhooks_account a ON a.id=s.account_id
            WHERE b.project_id=NEW.project_id AND b.workspace_id=NEW.workspace_id
              AND p.active AND p.environment='production'
              AND p.config_expires_at>clock_timestamp()
              AND s.account_id=NEW.workspace_id AND s.is_active AND s.environment='production'
+             AND a.is_active
+           FOR SHARE OF b,p,s,a NOWAIT
        )
     THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan project outside scope';
     END IF;
@@ -303,14 +341,104 @@ CREATE OR REPLACE TRIGGER event_plan_meter_part_immutable BEFORE UPDATE OR DELET
     ON hookstride_data.event_plan_meter_parts
     FOR EACH ROW EXECUTE FUNCTION hookstride_data.event_plan_meter_immutable_receipt();
 
--- Receipt and lot sums are checked on commit, not on transient insertion order.
+-- A part is the only counter-changing operation. Each immutable before/after
+-- pair is unique per lot. The lot trigger verifies exactly this adjacent row.
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_apply_part()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $meter$
+DECLARE
+    receipt hookstride_data.event_plan_meter_receipts%ROWTYPE;
+    lot hookstride_data.event_plan_meter_lots%ROWTYPE;
+    receipt_total integer;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'hookstride-go-escrow:'||NEW.workspace_id::text,0));
+    SELECT * INTO receipt FROM hookstride_data.event_plan_meter_receipts
+    WHERE workspace_id=NEW.workspace_id AND project_id=NEW.project_id
+      AND receipt_id=NEW.receipt_id FOR UPDATE NOWAIT;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan part has no exact receipt';
+    END IF;
+    SELECT * INTO lot FROM hookstride_data.event_plan_meter_lots
+    WHERE lot_id=NEW.lot_id AND workspace_id=NEW.workspace_id FOR UPDATE NOWAIT;
+    IF NOT FOUND OR lot.policy<>NEW.policy OR receipt.policy<>NEW.policy
+       OR lot.target_id<>receipt.target_id OR NEW.consumed_before<>lot.consumed
+       OR NEW.consumed_after>lot.allocated
+       OR lot.published_at IS NULL OR lot.sealed_at IS NOT NULL
+       OR lot.authority_until IS NULL OR lot.authority_until<=clock_timestamp()
+       OR (lot.period_ends_at IS NOT NULL AND lot.period_ends_at<=clock_timestamp())
+       OR receipt.target_id IS DISTINCT FROM (
+           SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton
+       ) OR hookstride_data.event_plan_meter_conflicting_grant(NEW.workspace_id)
+    THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan part authority differs';
+    END IF;
+    PERFORM 1 FROM hookstride_data.event_plan_meter_projects lp
+    JOIN hookstride_data.workspace_intake_projects b ON b.project_id=lp.project_id
+    JOIN hookstride_data.projects p ON p.id=b.project_id
+    JOIN public.webhooks_project s ON s.id=p.id
+    JOIN public.webhooks_account a ON a.id=s.account_id
+    WHERE lp.lot_id=NEW.lot_id AND lp.workspace_id=NEW.workspace_id
+      AND lp.project_id=NEW.project_id AND b.workspace_id=NEW.workspace_id
+      AND p.active AND p.environment='production' AND p.config_expires_at>clock_timestamp()
+      AND s.account_id=NEW.workspace_id AND s.is_active AND s.environment='production'
+      AND a.is_active FOR SHARE OF b,p,s,a NOWAIT;
+    IF NOT FOUND OR NOT hookstride_data.event_plan_meter_source_matches(lot) THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan part scope unavailable';
+    END IF;
+    -- At most four parts can fit one accepted receipt. This sum is bounded.
+    SELECT coalesce(sum(p.units),0) INTO receipt_total
+    FROM hookstride_data.event_plan_meter_parts p
+    WHERE p.workspace_id=NEW.workspace_id AND p.project_id=NEW.project_id
+      AND p.receipt_id=NEW.receipt_id;
+    IF receipt_total>receipt.units THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan receipt overcharged';
+    END IF;
+    UPDATE hookstride_data.event_plan_meter_lots SET consumed=NEW.consumed_after
+    WHERE lot_id=NEW.lot_id AND consumed=NEW.consumed_before
+      AND sealed_at IS NULL AND authority_until>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan lot changed';
+    END IF;
+    RETURN NEW;
+EXCEPTION WHEN lock_not_available THEN
+    RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan scope busy; retry';
+END;
+$meter$;
+CREATE OR REPLACE TRIGGER event_plan_meter_part_apply AFTER INSERT
+    ON hookstride_data.event_plan_meter_parts
+    FOR EACH ROW EXECUTE FUNCTION hookstride_data.event_plan_meter_apply_part();
+
+-- Explicit offline audit/seal proof; never called by request admission.
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_verify_lot(owner_id uuid, checked_lot uuid)
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $meter$
+DECLARE
+    expected bigint;
+    actual numeric;
+    last_after bigint;
+    contiguous boolean;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||owner_id::text,0));
+    SELECT consumed INTO expected FROM hookstride_data.event_plan_meter_lots
+    WHERE lot_id=checked_lot AND workspace_id=owner_id FOR SHARE NOWAIT;
+    IF NOT FOUND THEN RETURN false; END IF;
+    SELECT coalesce(sum(units),0),coalesce(max(consumed_after),0),
+           coalesce(bool_and(consumed_before=prior_after),true)
+    INTO actual,last_after,contiguous
+    FROM (
+        SELECT units,consumed_before,consumed_after,
+               lag(consumed_after,1,0::bigint) OVER (ORDER BY consumed_before) AS prior_after
+        FROM hookstride_data.event_plan_meter_parts WHERE lot_id=checked_lot
+    ) evidence;
+    RETURN contiguous AND actual=expected AND last_after=expected;
+END;
+$meter$;
+
+-- Receipt sum and the adjacent applied counter are checked on commit.
 CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_guard_commit()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $meter$
 DECLARE
     expected integer;
     actual numeric;
     lot_expected bigint;
-    lot_actual numeric;
 BEGIN
     SELECT units INTO expected FROM hookstride_data.event_plan_meter_receipts
     WHERE workspace_id=NEW.workspace_id AND project_id=NEW.project_id
@@ -324,10 +452,8 @@ BEGIN
     IF TG_TABLE_NAME='event_plan_meter_parts' THEN
         SELECT consumed INTO lot_expected FROM hookstride_data.event_plan_meter_lots
         WHERE lot_id=NEW.lot_id;
-        SELECT coalesce(sum(p.units),0) INTO lot_actual
-        FROM hookstride_data.event_plan_meter_parts p WHERE p.lot_id=NEW.lot_id;
-        IF lot_expected IS NULL OR lot_actual<>lot_expected THEN
-            RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan lot ledger differs';
+        IF lot_expected IS NULL OR lot_expected<NEW.consumed_after THEN
+            RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan adjacent debit missing';
         END IF;
     END IF;
     RETURN NEW;
@@ -374,7 +500,6 @@ BEGIN
     THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='invalid event plan debit scope';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||owner_id::text,0));
-    v_now := clock_timestamp();
     IF expected_target IS DISTINCT FROM (
         SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton
     ) THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan target differs';
@@ -382,13 +507,16 @@ BEGIN
     PERFORM 1 FROM hookstride_data.workspace_intake_projects b
     JOIN hookstride_data.projects p ON p.id=b.project_id
     JOIN public.webhooks_project s ON s.id=p.id
+    JOIN public.webhooks_account a ON a.id=s.account_id
     WHERE b.project_id=scoped_project AND b.workspace_id=owner_id
-      AND p.active AND p.environment='production' AND p.config_expires_at>v_now
+      AND p.active AND p.environment='production' AND p.config_expires_at>clock_timestamp()
       AND s.account_id=owner_id AND s.is_active AND s.environment='production'
-    FOR SHARE OF b,p;
+      AND a.is_active
+    FOR SHARE OF b,p,s,a NOWAIT;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan project outside scope';
     END IF;
+    v_now := clock_timestamp();
     SELECT * INTO prior FROM hookstride_data.event_plan_meter_receipts
      WHERE workspace_id=owner_id AND project_id=scoped_project AND receipt_id=acceptance_id;
     IF FOUND THEN
@@ -420,7 +548,7 @@ BEGIN
           AND l.activated_at<=v_now AND l.authority_until>v_now
           AND (l.period_ends_at IS NULL OR l.period_ends_at>v_now)
           AND l.consumed<l.allocated
-        ORDER BY (l.kind='team') DESC,l.activated_at,l.lot_id LIMIT 64 FOR UPDATE OF l
+        ORDER BY (l.kind='team') DESC,l.activated_at,l.lot_id LIMIT 64 FOR UPDATE OF l NOWAIT
     LOOP
         IF NOT hookstride_data.event_plan_meter_source_matches(candidate) THEN CONTINUE; END IF;
         IF candidate.policy='event-v1' THEN
@@ -455,19 +583,14 @@ BEGIN
           AND l.activated_at<=v_now AND l.authority_until>clock_timestamp()
           AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
           AND l.consumed<l.allocated
-        ORDER BY (l.kind='team') DESC,l.activated_at,l.lot_id LIMIT 64 FOR UPDATE OF l
+        ORDER BY (l.kind='team') DESC,l.activated_at,l.lot_id LIMIT 64 FOR UPDATE OF l NOWAIT
     LOOP
         IF NOT hookstride_data.event_plan_meter_source_matches(candidate) THEN CONTINUE; END IF;
         taken := least(remaining::bigint,candidate.allocated-candidate.consumed)::integer;
         INSERT INTO hookstride_data.event_plan_meter_parts(
-            workspace_id,project_id,receipt_id,lot_id,policy,units
-        ) VALUES(owner_id,scoped_project,acceptance_id,candidate.lot_id,selected,taken);
-        UPDATE hookstride_data.event_plan_meter_lots SET consumed=consumed+taken
-        WHERE lot_id=candidate.lot_id AND consumed=candidate.consumed
-          AND sealed_at IS NULL AND authority_until>clock_timestamp();
-        IF NOT FOUND THEN
-            RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan lot changed';
-        END IF;
+            workspace_id,project_id,receipt_id,lot_id,policy,units,consumed_before,consumed_after
+        ) VALUES(owner_id,scoped_project,acceptance_id,candidate.lot_id,selected,taken,
+                 candidate.consumed,candidate.consumed+taken);
         remaining := remaining-taken;
         EXIT WHEN remaining=0;
     END LOOP;
@@ -475,6 +598,8 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE='HS429', MESSAGE='event plan credit group changed';
     END IF;
     RETURN QUERY SELECT selected,needed,false;
+EXCEPTION WHEN lock_not_available THEN
+    RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan scope busy; retry';
 END;
 $meter$;
 
@@ -490,6 +615,102 @@ REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_guard_lot() FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_guard_project() FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_immutable_receipt() FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_guard_commit() FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_apply_part() FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_verify_lot(uuid,uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_debit(
     uuid,uuid,uuid,uuid,text,integer,text
 ) FROM PUBLIC;
+
+-- Exact owner-only installation proof; no assumptions based only on PUBLIC.
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_assert_owner_only()
+RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $meter$
+DECLARE
+    schema_owner oid;
+    operator_oid oid;
+    object_oid oid;
+    candidate record;
+BEGIN
+    SELECT nspowner INTO schema_owner FROM pg_namespace WHERE nspname='hookstride_data';
+    SELECT oid INTO operator_oid FROM pg_roles WHERE rolname=current_user;
+    IF current_user<>session_user OR operator_oid IS DISTINCT FROM schema_owner THEN
+        RAISE insufficient_privilege USING MESSAGE='Event plan foundation requires schema owner';
+    END IF;
+    IF EXISTS(
+        SELECT FROM pg_default_acl d
+        CROSS JOIN LATERAL aclexplode(d.defaclacl) grant_row
+        WHERE d.defaclrole=operator_oid
+          AND d.defaclnamespace IN(0,'hookstride_data'::regnamespace::oid,'public'::regnamespace::oid)
+          AND d.defaclobjtype IN('r','f') AND grant_row.grantee<>operator_oid
+    ) THEN
+        RAISE insufficient_privilege USING MESSAGE='Event plan default ACL is not owner-only';
+    END IF;
+    -- Predefined NOLOGIN broad roles intrinsically see tables; exempt only
+    -- those role identities themselves, never actual members or SET ROLE paths.
+    IF EXISTS(
+        SELECT FROM pg_roles r WHERE r.oid<>operator_oid AND NOT r.rolsuper
+          AND r.rolname NOT IN('pg_read_all_data','pg_write_all_data')
+          AND (pg_has_role(r.oid,operator_oid,'MEMBER')
+            OR pg_has_role(r.oid,'pg_read_all_data'::regrole::oid,'MEMBER')
+            OR pg_has_role(r.oid,'pg_write_all_data'::regrole::oid,'MEMBER'))
+    ) THEN
+        RAISE insufficient_privilege USING MESSAGE='Event plan broad role membership';
+    END IF;
+    FOREACH object_oid IN ARRAY ARRAY[
+        'public.billing_eventplanlegacyreservation'::regclass::oid,
+        'hookstride_data.event_plan_meter_lots'::regclass::oid,
+        'hookstride_data.event_plan_meter_projects'::regclass::oid,
+        'hookstride_data.event_plan_meter_receipts'::regclass::oid,
+        'hookstride_data.event_plan_meter_parts'::regclass::oid
+    ] LOOP
+        IF (SELECT relowner FROM pg_class WHERE oid=object_oid) IS DISTINCT FROM operator_oid THEN
+            RAISE insufficient_privilege USING MESSAGE='Event plan table owner differs';
+        END IF;
+        IF EXISTS(SELECT FROM pg_class c
+            CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+            WHERE c.oid=object_oid AND a.grantee<>operator_oid)
+            OR EXISTS(SELECT FROM pg_attribute c
+                CROSS JOIN LATERAL aclexplode(c.attacl) a
+                WHERE c.attrelid=object_oid AND a.grantee<>operator_oid) THEN
+            RAISE insufficient_privilege USING MESSAGE='Event plan explicit table ACL';
+        END IF;
+        FOR candidate IN SELECT oid FROM pg_roles WHERE oid<>operator_oid AND NOT rolsuper
+            AND rolname NOT IN('pg_read_all_data','pg_write_all_data') LOOP
+            IF has_table_privilege(candidate.oid,object_oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+               OR has_any_column_privilege(candidate.oid,object_oid,'SELECT,INSERT,UPDATE,REFERENCES')
+            THEN RAISE insufficient_privilege USING MESSAGE='Event plan non-owner table access';
+            END IF;
+        END LOOP;
+    END LOOP;
+    FOREACH object_oid IN ARRAY ARRAY[
+        'public.hookstride_event_plan_reserve_legacy()'::regprocedure::oid,
+        'public.hookstride_event_plan_legacy_commit()'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_source_matches(hookstride_data.event_plan_meter_lots)'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_conflicting_grant(uuid)'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_guard_lot()'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_guard_project()'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_immutable_receipt()'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_apply_part()'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_guard_commit()'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_verify_lot(uuid,uuid)'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_debit(uuid,uuid,uuid,uuid,text,integer,text)'::regprocedure::oid,
+        'hookstride_data.event_plan_meter_assert_owner_only()'::regprocedure::oid
+    ] LOOP
+        IF (SELECT proowner FROM pg_proc WHERE oid=object_oid) IS DISTINCT FROM operator_oid
+           OR (SELECT prosecdef FROM pg_proc WHERE oid=object_oid)
+        THEN RAISE insufficient_privilege USING MESSAGE='Event plan function authority differs';
+        END IF;
+        IF EXISTS(SELECT FROM pg_proc p
+            CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+            WHERE p.oid=object_oid AND a.grantee<>operator_oid) THEN
+            RAISE insufficient_privilege USING MESSAGE='Event plan explicit function ACL';
+        END IF;
+        FOR candidate IN SELECT oid FROM pg_roles WHERE oid<>operator_oid AND NOT rolsuper LOOP
+            IF has_function_privilege(candidate.oid,object_oid,'EXECUTE') THEN
+                RAISE insufficient_privilege USING MESSAGE='Event plan non-owner function access';
+            END IF;
+        END LOOP;
+    END LOOP;
+END;
+$meter$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_assert_owner_only() FROM PUBLIC;
+SELECT hookstride_data.event_plan_meter_assert_owner_only();
