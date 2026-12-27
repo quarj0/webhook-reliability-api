@@ -67,6 +67,7 @@ jobs:
           cp scripts/ci/rehearse_nonbilling_schema_composition.py old-runtime-proof/scripts/ci/
           cp scripts/ci/rehearse_reviewed_go_forward.py old-runtime-proof/scripts/ci/
           cp apps/controlplane/management/commands/production_expand_go_schema.py old-runtime-proof/apps/controlplane/management/commands/
+          cp apps/controlplane/management/commands/production_expand_schema.py old-runtime-proof/apps/controlplane/management/commands/
           cd old-runtime-proof
           uv sync --frozen --all-groups
           uv run --frozen python manage.py migrate --noinput

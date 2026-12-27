@@ -374,10 +374,190 @@ def _verify_reviewed_replacement_catalog(reviewed):
         cursor.execute("SELECT set_config('search_path',%s,true)", [previous_path])
 
 
-def fingerprint(database, result, reviewed=None):
+
+# Exact initial dormant Testing tables from the reviewed ingress chain.
+TESTING_CREATE_NODES = {
+    ("ingress", "0011_dormant_testing_commissioning"),
+    ("ingress", "0014_testing_simulation_receipt"),
+    ("ingress", "0015_workspace_testing_projects_and_simulations"),
+    ("ingress", "0016_testing_workspace_resources"),
+    ("ingress", "0017_testing_metadata_recovery"),
+}
+TESTING_TABLES = (
+    "ingress_testingcommissioningbinding",
+    "ingress_testingcommissioningintent",
+    "ingress_testingcommissioningoutbox",
+    "ingress_testingsimulationreceipt",
+    "ingress_testingworkspaceproject",
+    "ingress_testingworkspacesimulation",
+    "ingress_testingworkspaceapikey",
+    "ingress_testingworkspacedestination",
+    "ingress_testingworkspacesimulationdelivery",
+    "ingress_testingworkspacesource",
+    "ingress_testingworkspaceroute",
+    "ingress_testingworkspacesimulationattempt",
+)
+REVIEWED_LEGACY_RLS = (
+    "auth_group",
+    "auth_group_permissions",
+    "auth_permission",
+    "auth_user",
+    "auth_user_groups",
+    "auth_user_user_permissions",
+    "controlplane_accountmembership",
+    "controlplane_controltoken",
+    "controlplane_externalconsumeridentity",
+    "controlplane_projectsubscription",
+    "controlplane_subscriptionevent",
+    "django_admin_log",
+    "django_content_type",
+    "django_migrations",
+    "django_session",
+    "ingress_eventroute",
+    "ingress_incomingdelivery",
+    "ingress_incomingmessage",
+    "ingress_incomingsource",
+    "ingress_referencebinding",
+    "webhooks_account",
+    "webhooks_apikey",
+    "webhooks_deliveryattempt",
+    "webhooks_endpoint",
+    "webhooks_event",
+    "webhooks_project",
+    "webhooks_usagemonthly",
+)
+
+
+def _verify_testing_legacy_rls():
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relkind='r'
+              AND (c.relrowsecurity OR c.relforcerowsecurity)
+            ORDER BY c.relname
+        """)
+        if cursor.fetchall() != [(name, True, False)
+                                 for name in sorted(REVIEWED_LEGACY_RLS)]:
+            raise CommandError("Reviewed legacy RLS profile differs.")
+        cursor.execute("""
+            SELECT EXISTS(SELECT FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
+                JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public')
+        """)
+        if cursor.fetchone() != (False,):
+            raise CommandError("Reviewed legacy RLS policy inventory differs.")
+
+
+def _testing_backup_default(reviewed):
+    selected = {(item["app"], item["name"]) for item in reviewed["migrations"]}
+    if not selected & TESTING_CREATE_NODES:
+        return None
+    if not TESTING_CREATE_NODES <= selected:
+        raise CommandError("Reviewed initial Testing tables require their exact creation chain.")
+    _verify_testing_legacy_rls()
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT coalesce(n.nspname,'<global>'),
+                CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,
+                a.privilege_type,a.is_grantable,a.grantor=d.defaclrole
+            FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
+            CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+            WHERE d.defaclrole=current_user::regrole::oid AND d.defaclobjtype='r'
+              AND (d.defaclnamespace=0 OR n.nspname='public') AND a.grantee<>d.defaclrole
+            ORDER BY 1,2,3,4,5
+        """)
+        grants = cursor.fetchall()
+        if grants == []:
+            return False
+        if grants != [("public", "hookstride_backup", "SELECT", False, True)]:
+            raise CommandError("Unreviewed Testing-table default grant.")
+        # Backup can intentionally bypass old RLS to make a complete archive,
+        # but may never gain writes or become assumable by ordinary roles.
+        cursor.execute("""
+            SELECT r.rolcanlogin AND NOT(r.rolsuper OR r.rolcreatedb OR r.rolcreaterole
+                    OR r.rolreplication)
+              AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid)
+              AND NOT EXISTS(SELECT FROM pg_auth_members m JOIN pg_roles member
+                    ON member.oid=m.member WHERE m.roleid=r.oid AND NOT member.rolsuper)
+              AND NOT has_database_privilege(r.oid,current_database(),
+                    'CREATE,CONNECT WITH GRANT OPTION,TEMPORARY WITH GRANT OPTION')
+              AND NOT EXISTS(SELECT FROM pg_namespace n
+                    WHERE left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema'
+                      AND has_schema_privilege(r.oid,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
+              AND NOT EXISTS(SELECT FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+                    WHERE left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema'
+                      AND t.relkind IN ('r','p','v','m','f')
+                      AND (has_table_privilege(r.oid,t.oid,
+                            'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,' ||
+                            'SELECT WITH GRANT OPTION')
+                         OR has_any_column_privilege(r.oid,t.oid,
+                             'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')))
+              AND NOT EXISTS(SELECT FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+                    WHERE left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema'
+                      AND t.relkind='S' AND has_sequence_privilege(r.oid,t.oid,
+                          'USAGE,UPDATE,SELECT WITH GRANT OPTION'))
+              AND NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                    WHERE left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema'
+                      AND p.prosecdef AND p.prorettype NOT IN
+                          ('trigger'::regtype,'event_trigger'::regtype)
+                      AND has_function_privilege(r.oid,p.oid,'EXECUTE'))
+            FROM pg_roles r WHERE r.rolname='hookstride_backup'
+        """)
+        if cursor.fetchone() != (True,):
+            raise CommandError("Existing backup role is not read-only isolated authority.")
+    return True
+
+
+def _verify_testing_table_acl(backup_default):
+    if backup_default is None:
+        return
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT t.relname,t.relowner=current_user::regrole::oid
+            FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+            WHERE n.nspname='public' AND t.relkind='r' AND t.relname=ANY(%s)
+            ORDER BY t.relname
+        """, [list(TESTING_TABLES)])
+        if cursor.fetchall() != [(name, True) for name in sorted(TESTING_TABLES)]:
+            raise CommandError("Reviewed dormant Testing-table ownership differs.")
+        cursor.execute("""
+            SELECT t.relname,
+                CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,
+                a.privilege_type,a.is_grantable,a.grantor=t.relowner
+            FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+            CROSS JOIN LATERAL aclexplode(coalesce(t.relacl,acldefault('r',t.relowner))) a
+            WHERE n.nspname='public' AND t.relname=ANY(%s) AND a.grantee<>t.relowner
+            ORDER BY 1,2,3,4,5
+        """, [list(TESTING_TABLES)])
+        expected = ([(name, "hookstride_backup", "SELECT", False, True)
+                     for name in sorted(TESTING_TABLES)] if backup_default else [])
+        if cursor.fetchall() != expected:
+            raise CommandError("Reviewed dormant Testing-table ACL differs.")
+        cursor.execute("""
+            SELECT EXISTS(SELECT FROM pg_roles r CROSS JOIN pg_class t
+                JOIN pg_namespace n ON n.oid=t.relnamespace
+                WHERE n.nspname='public' AND t.relname=ANY(%s)
+                  AND NOT r.rolsuper AND left(r.rolname,3)<>'pg_' AND r.oid<>t.relowner
+                  AND NOT (%s AND r.rolname='hookstride_backup')
+                  AND (has_table_privilege(r.oid,t.oid,
+                        'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                    OR has_any_column_privilege(r.oid,t.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+              OR EXISTS(SELECT FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+                  JOIN pg_attribute col ON col.attrelid=t.oid
+                  CROSS JOIN LATERAL aclexplode(col.attacl) a
+                  WHERE n.nspname='public' AND t.relname=ANY(%s)
+                    AND col.attnum>0 AND NOT col.attisdropped AND a.grantee<>t.relowner)
+        """, [list(TESTING_TABLES), backup_default, list(TESTING_TABLES)])
+        if cursor.fetchone() != (False,):
+            raise CommandError("Untrusted role can access dormant Testing tables.")
+
+
+def fingerprint(database, result, reviewed=None, testing_backup_default=None):
     value = {"database": database, "migrations": result}
     if reviewed is not None:
         value["reviewed_manifest_sha256"] = manifest_digest(reviewed)
+    if testing_backup_default is not None:
+        value["testing_backup_default"] = testing_backup_default
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode()).hexdigest()
 
@@ -421,7 +601,8 @@ class Command(BaseCommand):
             targets, plan, result = expansion_plan(executor, reviewed)
             if reviewed is not None and plan and approval is None:
                 _verify_initial_replacement_catalog(reviewed, applying=False)
-            digest = fingerprint(database, result, reviewed)
+            backup_default = _testing_backup_default(reviewed) if reviewed is not None else None
+            digest = fingerprint(database, result, reviewed, backup_default)
             if approval is not None:
                 if approval != digest:
                     raise CommandError("Pending migration plan changed; refusing writes.")
@@ -433,6 +614,9 @@ class Command(BaseCommand):
                     raise CommandError("Schema expansion did not complete.")
             if reviewed is not None and (approval is not None or not plan):
                 _verify_reviewed_replacement_catalog(reviewed)
+                if _testing_backup_default(reviewed) != backup_default:
+                    raise CommandError("Reviewed Testing-table default grant changed.")
+                _verify_testing_table_acl(backup_default)
             self.stdout.write(json.dumps({
                 "database": database, "migrations": result, "plan_sha256": digest,
                 "applied": approval is not None,
