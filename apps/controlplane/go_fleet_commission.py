@@ -128,10 +128,12 @@ def _require_guards(cursor, worker_login):
         raise GoEscrowConflict("Go ownership guards or compatible worker credentials are missing.")
 
 
-def _configuration(project_id, delivery_key, inbound_key, *, initial, mtls_authority_deadline=None):
+def _configuration(project_id, delivery_key, inbound_key, *, initial, mtls_authority_deadline=None,
+                   versioned_plan=None):
     config = read_locked_configuration(
         project_id, delivery_key, inbound_key, fleet=True,
         mtls_authority_deadline=mtls_authority_deadline,
+        **({"versioned_plan": versioned_plan} if versioned_plan is not None else {}),
     )
     if config.disabled_reason:
         raise GoEscrowConflict(config.disabled_reason)
@@ -196,6 +198,16 @@ def commission_workspace(
         (worker_login, legacy_login, publisher_login)
     ) or len(delivery_key) != 32 or len(inbound_key) != 32:
         raise GoEscrowConflict("Distinct roles and both configuration keys are required.")
+    from apps.controlplane.go_versioned_project_commission import (
+        has_versioned_workspace_history,
+        prepare_versioned_workspace_configuration,
+    )
+    if has_versioned_workspace_history(target,workspace_id):
+        return prepare_versioned_workspace_configuration(
+            target, workspace_id=workspace_id, expected_target_id=expected,
+            worker_login=worker_login,legacy_login=legacy_login,publisher_login=publisher_login,
+            delivery_key=delivery_key,inbound_key=inbound_key,
+        )
     scope = _active_scope(workspace_id)
     if not 0 < len(scope) <= 200:
         raise GoEscrowConflict("Expected between 1 and 200 active projects.")
@@ -635,3 +647,4 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     projection,
                 )
                 cursor.fetchone()
+
