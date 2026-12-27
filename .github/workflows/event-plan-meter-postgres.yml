@@ -1,4 +1,5 @@
 name: Event plan mixed-lot PostgreSQL foundation
+# Rehearse both exact immutable source histories in the composition.
 on:
   push:
     branches:
