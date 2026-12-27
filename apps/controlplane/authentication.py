@@ -35,6 +35,10 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
         except ControlToken.DoesNotExist as exc:
             raise AuthenticationFailed("Invalid control-plane token.") from exc
 
+        # Dormant SAML schema must not make a SAML-labelled token global.
+        # This runtime still accepts ordinary legacy tokens only; no SAML issuance.
+        if token.login_method == ControlToken.LoginMethod.SAML or token.purpose:
+            raise AuthenticationFailed("Invalid control-plane token.")
         if not token.is_usable() or not token.matches(raw_token):
             raise AuthenticationFailed("Invalid or expired control-plane token.")
         if token.dashboard_without_mfa and not deferred_enrollment(token.user):
