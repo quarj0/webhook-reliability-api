@@ -398,7 +398,9 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             "apps.billing.event_plan_authority.legacy_event_purchase_allowed",
             return_value=True,
         ):
-            second = self.make_purchase()
+            # Distinct pack size issues a fresh signed preview. Two identical
+            # previews in the same second intentionally share a consumed digest.
+            second = self.make_purchase(units=100_000)
         with transaction.atomic():
             self.stamp_fixture_activation(second)
             second_lot = self.publish_fixture_lot(second)
