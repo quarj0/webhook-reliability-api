@@ -3,6 +3,7 @@
 No model-generated action calls are accepted. The user must inspect a preview
 and confirm via the dedicated first-party UI. Sensitive fields never enter chat.
 """
+
 import hashlib
 import json
 import uuid
@@ -39,6 +40,7 @@ from apps.ingress.models import (
     new_source_secret,
 )
 from apps.ingress.verification import valid_match_path
+from apps.security.cli_device_scope import CLI_ACTIONS
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
@@ -46,12 +48,21 @@ from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializ
 from . import user_actions
 from .models import SupportActionApproval
 
-ACTIONS = frozenset({
-    "source.create", "source.update", "source.delete",
-    "route.create", "route.update", "route.delete",
-    "destination.create", "destination.update", "destination.delete",
-    "project.update", *user_actions.ACTION_ROLES,
-})
+ACTIONS = frozenset(
+    {
+        "source.create",
+        "source.update",
+        "source.delete",
+        "route.create",
+        "route.update",
+        "route.delete",
+        "destination.create",
+        "destination.update",
+        "destination.delete",
+        "project.update",
+        *user_actions.ACTION_ROLES,
+    }
+)
 
 
 class ActionInput(serializers.Serializer):
@@ -84,8 +95,6 @@ def _project(request, project_id, *, write=False, action=""):
     return project
 
 
-
-
 def _authorize_action(user, project, action, payload=None):
     if action in user_actions.ACTION_ROLES:
         user_actions.authorize(user, project, action, payload)
@@ -103,7 +112,9 @@ def _fingerprint(action, payload):
 
 
 DESTINATION_EXPECTED_FIELDS = {
-    "expected_name", "expected_url", "expected_is_active",
+    "expected_name",
+    "expected_url",
+    "expected_is_active",
 }
 
 
@@ -626,14 +637,28 @@ def available_actions(membership):
 class SupportWorkspacesView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request):
-        members = AccountMembership.objects.select_related("account").filter(
-            user=request.user, is_active=True, account__is_active=True,
-            role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-        ).order_by("account__name")
-        return Response({"workspaces": [
-            {"id": str(m.account_id), "name": m.account.name, "role": m.role}
-            for m in members
-        ]}, headers={"Cache-Control": "private, no-store"})
+        members = (
+            AccountMembership.objects.select_related("account")
+            .filter(
+                user=request.user,
+                is_active=True,
+                account__is_active=True,
+                role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+            )
+            .order_by("account__name")
+        )
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        if cli_workspace_id is not None:
+            members = members.filter(account_id=cli_workspace_id)
+        return Response(
+            {
+                "workspaces": [
+                    {"id": str(m.account_id), "name": m.account.name, "role": m.role}
+                    for m in members
+                ]
+            },
+            headers={"Cache-Control": "private, no-store"},
+        )
 
 
 class SupportProjectActionView(ControlPlaneAuthenticatedView):
@@ -651,16 +676,20 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
             attempt = (
                 DeliveryAttempt.objects.filter(event=event)
                 .order_by("-attempt_number")
-                .values("status_code", "duration_ms").first()
+                .values("status_code", "duration_ms")
+                .first()
             )
             http_status = attempt["status_code"] if attempt else None
-            activity.append({
-                "id": str(event.pk), "status": event.status,
-                "attempts": event.attempt_count,
-                "http_status": http_status,
-                "duration_ms": attempt["duration_ms"] if attempt else None,
-                "hint": diagnostic_hint(event.status, http_status),
-            })
+            activity.append(
+                {
+                    "id": str(event.pk),
+                    "status": event.status,
+                    "attempts": event.attempt_count,
+                    "http_status": http_status,
+                    "duration_ms": attempt["duration_ms"] if attempt else None,
+                    "hint": diagnostic_hint(event.status, http_status),
+                }
+            )
         # Key metadata is read-only and excludes digests, raw values and
         # signing credentials. Payment history follows the billing API's
         # owner-only boundary and makes no payment-provider requests.
@@ -679,67 +708,103 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                         "status": record.status,
                         "created_at": record.created_at,
                     }
-                    for record in BillingRecord.objects.filter(
-                        subscription=subscription
-                    ).order_by("-created_at")[:10]
+                    for record in BillingRecord.objects.filter(subscription=subscription).order_by(
+                        "-created_at"
+                    )[:10]
                 ],
             }
-        response = Response({
-            "project": {
-                "id": str(project.pk),
-                "name": project.name,
-                "slug": project.slug,
-                "is_active": project.is_active,
-            },
-            "subscription": (
-                ProjectSubscriptionSerializer(subscription).data if subscription else None
-            ),
-            "usage": usage_snapshot(project),
-            "role": membership.role,
-            "workspace": {"id": str(project.account_id), "name": project.account.name},
-            "available_actions": available_actions(membership),
-            "team": (
-                user_actions.WorkspaceTeamView().get(request, project.account_id).data
-                if ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
-                else None
-            ),
-            "alerts": (
-                user_actions.ProjectFailureAlertsView().get(request, project.pk).data
-                if membership.role == AccountMembership.Role.OWNER else None
-            ),
-            "bindings": [
-                {"id": str(item.pk), "source": str(item.source_id),
-                 "endpoint": str(item.endpoint_id), "reference": item.reference}
-                for item in ReferenceBinding.objects.filter(source__project=project)[:100]
-            ] if settings.WEBHOOK_INGRESS_ENABLED else [],
-            "contracts": [
-                {"destination_id": str(item.endpoint_id),
-                 "payload_format": item.payload_format, "field_map": item.field_map}
-                for item in EndpointDeliveryContract.objects.filter(endpoint__project=project)[:100]
-            ] if settings.WEBHOOK_INGRESS_ENABLED else [],
-            "api_keys": ControlAPIKeySerializer(keys, many=True).data,
-            "billing": billing,
-            "sources": [
-                {**_source_dict(s), "signing_configured": bool(s.signing_secret)}
-                for s in IncomingSource.objects.filter(project=project)[:100]
-            ],
-            "routes": [
-                {"id": str(r.pk), "source": str(r.source_id), "endpoint": str(r.endpoint_id),
-                 "event_pattern": r.event_pattern, "is_active": r.is_active,
-                 "match_path": r.match_path, "match_value": r.match_value}
-                for r in EventRoute.objects.filter(source__project=project)[:100]
-            ],
-            "destinations": [
-                {"id": str(d.pk), "name": d.name, "url": d.url,
-                 "is_active": d.is_active,
-                 "signing_configured": any(bool(d.__dict__.get(field)) for field in (
-                     "signing_secret_ciphertext", "standard_signing_secret_ciphertext",
-                     "signing_secret_legacy", "signing_secret",
-                 ))}
-                for d in Endpoint.objects.filter(project=project)[:100]
-            ],
-            "activity": activity,
-        })
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        actions = available_actions(membership)
+        if cli_workspace_id is not None:
+            actions = [action for action in actions if action in CLI_ACTIONS]
+        response = Response(
+            {
+                "project": {
+                    "id": str(project.pk),
+                    "name": project.name,
+                    "slug": project.slug,
+                    "is_active": project.is_active,
+                },
+                "subscription": (
+                    ProjectSubscriptionSerializer(subscription).data if subscription else None
+                ),
+                "usage": usage_snapshot(project),
+                "role": membership.role,
+                "workspace": {"id": str(project.account_id), "name": project.account.name},
+                "available_actions": actions,
+                "team": (
+                    user_actions.WorkspaceTeamView().get(request, project.account_id).data
+                    if cli_workspace_id is None
+                    and ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
+                    else None
+                ),
+                "alerts": (
+                    user_actions.ProjectFailureAlertsView().get(request, project.pk).data
+                    if cli_workspace_id is None and membership.role == AccountMembership.Role.OWNER
+                    else None
+                ),
+                "bindings": [
+                    {
+                        "id": str(item.pk),
+                        "source": str(item.source_id),
+                        "endpoint": str(item.endpoint_id),
+                        "reference": item.reference,
+                    }
+                    for item in ReferenceBinding.objects.filter(source__project=project)[:100]
+                ]
+                if settings.WEBHOOK_INGRESS_ENABLED
+                else [],
+                "contracts": [
+                    {
+                        "destination_id": str(item.endpoint_id),
+                        "payload_format": item.payload_format,
+                        "field_map": item.field_map,
+                    }
+                    for item in EndpointDeliveryContract.objects.filter(endpoint__project=project)[
+                        :100
+                    ]
+                ]
+                if settings.WEBHOOK_INGRESS_ENABLED
+                else [],
+                "api_keys": ControlAPIKeySerializer(keys, many=True).data,
+                "billing": billing,
+                "sources": [
+                    {**_source_dict(s), "signing_configured": bool(s.signing_secret)}
+                    for s in IncomingSource.objects.filter(project=project)[:100]
+                ],
+                "routes": [
+                    {
+                        "id": str(r.pk),
+                        "source": str(r.source_id),
+                        "endpoint": str(r.endpoint_id),
+                        "event_pattern": r.event_pattern,
+                        "is_active": r.is_active,
+                        "match_path": r.match_path,
+                        "match_value": r.match_value,
+                    }
+                    for r in EventRoute.objects.filter(source__project=project)[:100]
+                ],
+                "destinations": [
+                    {
+                        "id": str(d.pk),
+                        "name": d.name,
+                        "url": d.url,
+                        "is_active": d.is_active,
+                        "signing_configured": any(
+                            bool(d.__dict__.get(field))
+                            for field in (
+                                "signing_secret_ciphertext",
+                                "standard_signing_secret_ciphertext",
+                                "signing_secret_legacy",
+                                "signing_secret",
+                            )
+                        ),
+                    }
+                    for d in Endpoint.objects.filter(project=project)[:100]
+                ],
+                "activity": activity,
+            }
+        )
         response["Cache-Control"] = "private, no-store"
         return response
 
