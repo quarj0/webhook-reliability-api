@@ -115,7 +115,11 @@ BEGIN
             EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.event_plan_meter_receipts r
                      WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.receipt_id=$3
                        AND r.target_id=$4 AND r.payload_bytes=$5 AND r.kind=$8
-                       AND r.versioned_acceptance_xid=$6 AND r.fingerprint_sha256=$7)'
+                       AND r.versioned_acceptance_xid=$6 AND r.fingerprint_sha256=$7
+                       AND EXISTS(SELECT FROM hookstride_data.event_plan_funded_retention f
+                           WHERE f.event_id=r.receipt_id AND f.workspace_id=r.workspace_id
+                             AND f.project_id=r.project_id AND f.target_id=r.target_id
+                             AND f.acceptance_xid=r.versioned_acceptance_xid))'
             INTO proved USING OLD.workspace_id,OLD.project_id,OLD.event_id,OLD.target_id,
                 OLD.raw_payload_bytes,OLD.transaction_id,
                 encode(sha256(OLD.receipt_fingerprint||convert_to(OLD.destination_id::text,'UTF8')),'hex'),

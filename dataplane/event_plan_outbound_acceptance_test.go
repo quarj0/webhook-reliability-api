@@ -208,6 +208,10 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		}
 		return
 	}
+	if mode == "retention-team" {
+		receiptID(assertStatus(single, token, "retention-funded", item(first, payload(65537)), 201))
+		return
+	}
 	if mode == "replay-seed" {
 		source := receiptID(assertStatus(single, token, "replay-source", item(first, payload(65537)), 201))
 		assertStatus("/api/v2/events/"+source+"/replay/", "whrk_synthetic_event_plan_replay",

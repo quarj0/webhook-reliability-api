@@ -75,6 +75,7 @@ BEGIN
           AND r.versioned_acceptance_xid=witness.transaction_id
     ) THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current meter receipt unavailable';
     END IF;
+    PERFORM hookstride_data.record_event_plan_funded_retention(accepted_event);
     RETURN charged;
 END;
 $bound$;

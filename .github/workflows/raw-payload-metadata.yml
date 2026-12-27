@@ -1,7 +1,7 @@
 name: Dormant raw payload metadata acceptance
 on:
   push:
-    branches: ['review/dev-raw-payload-metadata-20261227', 'review/dev-event-plan-restricted-outbound-20261227', 'review/dev-event-plan-restricted-replay-20261227', 'review/dev-event-plan-versioned-holds-20261227', 'review/dev-versioned-hold-worker-priority-20261227', 'review/dev-event-plan-versioned-polling-20261227', 'review/dev-versioned-mixed-polling-hold-20261227']
+    branches: ['review/dev-raw-payload-metadata-20261227', 'review/dev-event-plan-restricted-outbound-20261227', 'review/dev-event-plan-restricted-replay-20261227', 'review/dev-event-plan-versioned-holds-20261227', 'review/dev-versioned-hold-worker-priority-20261227', 'review/dev-event-plan-versioned-polling-20261227', 'review/dev-versioned-mixed-polling-hold-20261227', 'review/dev-event-plan-funded-retention-20261227']
     paths:
       - 'dataplane/**'
       - '.github/workflows/raw-payload-metadata.yml'
