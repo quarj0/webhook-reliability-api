@@ -6,6 +6,7 @@ Google's pinned JWKS, exact audience and nonce before any account is accessed.
 """
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -16,12 +17,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.controlplane.base import _auth_payload, _issue_control_token
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, ControlToken, OAuthIdentity
 from apps.security.google_oidc import verify_id_token
 from apps.security.mfa import has_mfa
 from apps.security.mfa_api import _issue_deferred_session, challenge_payload
 from apps.security.mfa_policy import deferred_enrollment
 from apps.security.passwordless import (
+    email_address,
     registered_user,
     require_secure_transport,
     verified_user,
@@ -78,20 +80,34 @@ class GoogleTokenView(APIView):
                 google_name=claims.get("name", ""),
                 create_workspace=signup,
             )
-        privileged = (
-            has_mfa(user)
-            or AccountMembership.objects.filter(
-                user=user,
-                is_active=True,
-                role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-            ).exists()
-        )
-        if privileged:
-            if request.headers.get("X-Hookstride-MFA-Flow") == "next" and deferred_enrollment(user):
-                return Response(_issue_deferred_session(user, request=request))
-            return Response(
-                challenge_payload(user),
-                status=status.HTTP_202_ACCEPTED,
+            address = email_address(claims["email"])
+            user = get_user_model().objects.select_for_update().filter(
+                pk=user.pk, is_active=True, email__iexact=address, username__iexact=address,
+            ).first()
+            if user is None or not OAuthIdentity.objects.select_for_update().filter(
+                provider="google", subject=claims["sub"], user=user,
+            ).first():
+                raise ValidationError("Google account authorization changed. Sign in again.")
+            privileged = (
+                has_mfa(user)
+                or AccountMembership.objects.filter(
+                    user=user, is_active=True,
+                    role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+                ).exists()
             )
-        token, raw = _issue_control_token(user, request=request)
-        return Response(_auth_payload(user, token, raw))
+            if privileged:
+                if (
+                    request.headers.get("X-Hookstride-MFA-Flow") == "next"
+                    and deferred_enrollment(user)
+                ):
+                    return Response(_issue_deferred_session(
+                        user, request=request, login_method=ControlToken.LoginMethod.GOOGLE,
+                    ))
+                return Response(
+                    challenge_payload(user, login_method=ControlToken.LoginMethod.GOOGLE),
+                    status=status.HTTP_202_ACCEPTED,
+                )
+            token, raw = _issue_control_token(
+                user, request=request, login_method=ControlToken.LoginMethod.GOOGLE,
+            )
+            return Response(_auth_payload(user, token, raw))
