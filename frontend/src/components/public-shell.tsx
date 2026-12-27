@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CookieNotice } from "@/components/cookie-notice";
-import { StatusAnnouncement } from "@/components/status-announcement";
+import { StatusAnnouncement, ProductionStatusBadge } from "@/components/status-announcement";
 import { PublicExploreNav } from "@/components/public-explore-nav";
 
 export function PublicShell({ children }: { children: ReactNode }) {
@@ -49,23 +49,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
             </Link>
             <p>Reliable webhook infrastructure for event-driven applications.</p>
             {/* The footer stays dark in both site themes. Match its background. */}
-            <iframe
-              src="https://status.hookstride.com/badge?theme=dark"
-              title="Hookstride production status"
-              width={250}
-              height={30}
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              sandbox="allow-scripts allow-same-origin allow-popups"
-              style={{
-                display: "block",
-                border: 0,
-                colorScheme: "normal",
-                maxWidth: "100%",
-                marginTop: 12,
-                flexShrink: 0,
-              }}
-            />
+            <ProductionStatusBadge />
           </div>
           <nav className="footer-group footer-product" aria-label="Product and docs">
             <h2>Product &amp; docs</h2>

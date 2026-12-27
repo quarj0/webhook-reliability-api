@@ -34,7 +34,29 @@ const widgetDocument = `<!doctype html><html lang="en"><head><meta charset="utf-
 <script src="https://incidents.betterstack.com/widgets/announcement.js" data-id="273265" async="async" type="text/javascript"></script>
 </body></html>`;
 
+// Third-party frames delay the parent window load event until they finish.
+// Insert them only after that event so a slow status host cannot stall navigation.
+function useAfterDocumentLoad() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (document.readyState === "complete") {
+      setReady(true);
+      return;
+    }
+    const onLoad = () => setReady(true);
+    window.addEventListener("load", onLoad, { once: true });
+    return () => window.removeEventListener("load", onLoad);
+  }, []);
+  return ready;
+}
+
 export function StatusAnnouncement() {
+  const ready = useAfterDocumentLoad();
+  if (!ready) return null;
+  return <StatusAnnouncementFrame />;
+}
+
+function StatusAnnouncementFrame() {
   const frame = useRef<HTMLIFrameElement>(null);
   const [message, setMessage] = useState("");
 
@@ -102,5 +124,29 @@ export function StatusAnnouncement() {
         </div>
       )}
     </>
+  );
+}
+
+export function ProductionStatusBadge() {
+  const ready = useAfterDocumentLoad();
+  if (!ready) return null;
+  return (
+    <iframe
+      src="https://status.hookstride.com/badge?theme=dark"
+      title="Hookstride production status"
+      width={250}
+      height={30}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      sandbox="allow-scripts allow-same-origin allow-popups"
+      style={{
+        display: "block",
+        border: 0,
+        colorScheme: "normal",
+        maxWidth: "100%",
+        marginTop: 12,
+        flexShrink: 0,
+      }}
+    />
   );
 }
