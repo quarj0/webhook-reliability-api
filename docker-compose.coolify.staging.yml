@@ -107,6 +107,9 @@ services:
     networks:
       default: {}
       dashboard: {}
+      polling-db: {}
+    volumes:
+      - polling_control:/run/polling:ro
     environment:
       <<: *app-env
       HOOKSTRIDE_GO_EVENT_API_ORIGIN: "https://api-dev.hookstride.com/go"
@@ -232,6 +235,9 @@ services:
       start_period: 30s
 
 networks:
+  polling-db:
+    external: true
+    name: hookstride-staging-polling-db
   # Operator-created internal bridge shared only with staging Go PostgreSQL.
   erasure-db:
     name: hookstride-staging-erasure-db
@@ -251,4 +257,5 @@ networks:
         - subnet: 10.240.243.0/29
 
 volumes:
+  polling_control:
   redis_data:

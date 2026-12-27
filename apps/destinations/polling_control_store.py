@@ -14,6 +14,12 @@ from django.conf import settings
 from psycopg.conninfo import conninfo_to_dict
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
+from apps.controlplane.polling_secrets import polling_secret
+
+
+def polling_target():
+    return UUID(getattr(settings, "GO_POLLING_TARGET_ID", "") or polling_secret("target"))
+
 
 class PollingControlUnavailable(APIException):
     status_code = 503
@@ -27,11 +33,11 @@ class PollingControlConflict(APIException):
 
 @contextmanager
 def management_connection():
-    dsn = getattr(settings, "GO_POLLING_CONTROL_DATABASE_URL", "")
+    dsn = getattr(settings, "GO_POLLING_CONTROL_DATABASE_URL", "") or polling_secret("control.url")
     if not dsn:
         raise PollingControlUnavailable
     try:
-        target = UUID(getattr(settings, "GO_POLLING_TARGET_ID", ""))
+        target = polling_target()
         if not target.int:
             raise PollingControlUnavailable
         params = conninfo_to_dict(dsn)
@@ -89,7 +95,7 @@ class PollingControlStore:
     @staticmethod
     def project_capability(project, workspace, handoff):
         try:
-            target = UUID(settings.GO_POLLING_TARGET_ID)
+            target = polling_target()
         except (ValueError, AttributeError, TypeError):
             raise PollingControlUnavailable from None
         result = _one(

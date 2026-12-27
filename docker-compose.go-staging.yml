@@ -21,6 +21,8 @@ services:
     networks:
       control-db: {}
       worker-db: {}
+      polling-db:
+        aliases: [hookstride-polling-postgres]
       erasure-db:
         aliases: [hookstride-go-erasure-postgres]
     volumes:
@@ -137,6 +139,8 @@ services:
     restart: unless-stopped
 
   config-sync:
+    volumes:
+      - polling_publisher:/run/polling:ro
     image: hookstride-go-staging-sync:local
     build:
       context: .
@@ -228,6 +232,9 @@ services:
     restart: unless-stopped
 
 networks:
+  polling-db:
+    external: true
+    name: hookstride-staging-polling-db
   # Operator-created internal bridge; never attach the Go delivery worker.
   erasure-db:
     name: hookstride-staging-erasure-db
@@ -250,5 +257,6 @@ networks:
         - subnet: 10.240.245.0/29
 
 volumes:
+  polling_publisher:
   go_staging_data:
   polling_credentials:

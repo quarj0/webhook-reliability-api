@@ -97,7 +97,12 @@ class Command(BaseCommand):
         counts = {"activated": 0, "draining": 0, "refreshed": 0, "blocked": 0}
         publisher = None
         polling_publisher = None
-        polling_publisher_dsn = os.environ.get("HOOKSTRIDE_GO_STAGING_POLLING_PUBLISHER_DSN", "")
+        from apps.controlplane.polling_secrets import polling_secret
+
+        polling_publisher_dsn = (
+            os.environ.get("HOOKSTRIDE_GO_STAGING_POLLING_PUBLISHER_DSN")
+            or polling_secret("publisher.url")
+        )
         with ExitStack() as connections:
             target = connections.enter_context(
                 psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs)

@@ -1,4 +1,4 @@
-# Staging polling authorities (prepared, not commissioned)
+# Staging polling authorities
 
 This is a dev-only deployment slice. It does not remove the HTTP-only
 destination fences or project/transport projection requirements. whpc_
@@ -96,3 +96,35 @@ should not process an old lease as confirmed.
 
 Code preparation and disposable tests do not activate a real stream, alter
 real roles, bill a poll, or change production.
+
+## Stock Coolify staging installation
+
+Before deploying both stacks, create the internal Docker network
+`sudo docker network create --internal hookstride-staging-polling-db` once.
+Only the Django API and Go Postgres may join. Both stacks must run on the
+same host. Use the reviewed sync image from this release. On the Docker host
+with Python 3, Bash and OpenSSL installed, run:
+
+```bash
+sync=$(sudo docker ps -q --filter 'name=^/config-sync-')
+dir=$(sudo mktemp -d)
+sudo docker cp "$sync:/opt/polling/." "$dir/"
+sudo python3 "$dir/deploy/go-staging/install-polling.py"
+sudo python3 "$dir/deploy/go-staging/install-polling.py" --apply
+```
+
+The first invocation checks the stack identities and mounts. The second
+enables Postgres TLS on stock staging with a one-year pinned certificate
+(schedule renewal before expiry), provisions separate restricted logins,
+installs the reviewed grants and transport guards, and verifies the actual
+logins over TLS. Existing role passwords are preserved. If prompted, enter
+the existing restricted publisher password only at the local hidden prompt.
+The installer refuses unrelated TLS configurations. Keep the three private
+volumes with their corresponding database across redeploys. Do not expose
+the Docker socket inside any service.
+
+After the next fleet refresh check the response headers of GET /api/v2/health/
+for X-Hookstride-Polling-Stream: whpc-lease-v1 and reopen Destinations. The
+health header confirms the lease service only. Creating a destination also
+requires current project allocation, management permissions and destination
+capacity. Never replace a restricted login with the owner.
