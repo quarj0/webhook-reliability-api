@@ -1,12 +1,12 @@
 name: Dormant raw payload metadata acceptance
 on:
   push:
-    branches: ['review/dev-raw-payload-metadata-20261227', 'review/dev-event-plan-restricted-outbound-20261227', 'review/dev-event-plan-restricted-replay-20261227', 'review/dev-event-plan-versioned-holds-20261227', 'review/dev-versioned-hold-worker-priority-20261227', 'review/dev-event-plan-versioned-polling-20261227', 'review/dev-versioned-mixed-polling-hold-20261227', 'review/dev-event-plan-funded-retention-20261227', 'review/dev-event-plan-calendar-runtime-composition-20261227', 'review/dev-event-plan-restricted-inbound-20261227', 'review/dev-event-plan-inbound-retention-composition-20261227']
+    branches: ['review/dev-raw-payload-metadata-20261227', 'review/dev-event-plan-restricted-outbound-20261227', 'review/dev-event-plan-restricted-replay-20261227', 'review/dev-event-plan-versioned-holds-20261227', 'review/dev-versioned-hold-worker-priority-20261227', 'review/dev-event-plan-versioned-polling-20261227', 'review/dev-versioned-mixed-polling-hold-20261227', 'review/dev-event-plan-funded-retention-20261227', 'review/dev-event-plan-calendar-runtime-composition-20261227', 'review/dev-event-plan-restricted-inbound-20261227', 'review/dev-event-plan-inbound-retention-composition-20261227', 'review/dev-event-plan-inbound-polling-20261227']
     paths:
       - 'dataplane/**'
       - '.github/workflows/raw-payload-metadata.yml'
   pull_request:
-    branches: ['backend-dev', 'review/dev-event-plan-calendar-runtime-composition-20261227', 'review/dev-raw-payload-metadata-20261227', 'review/dev-event-plan-restricted-outbound-20261227', 'review/dev-event-plan-restricted-inbound-20261227', 'review/dev-event-plan-inbound-retention-composition-20261227']
+    branches: ['backend-dev', 'review/dev-event-plan-calendar-runtime-composition-20261227', 'review/dev-raw-payload-metadata-20261227', 'review/dev-event-plan-restricted-outbound-20261227', 'review/dev-event-plan-restricted-inbound-20261227', 'review/dev-event-plan-inbound-retention-composition-20261227', 'review/dev-event-plan-inbound-polling-20261227']
     paths:
       - 'dataplane/raw_payload_measurement*.go'
       - '.github/workflows/raw-payload-metadata.yml'

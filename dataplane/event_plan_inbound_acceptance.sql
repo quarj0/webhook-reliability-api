@@ -83,12 +83,12 @@ BEGIN
            WHERE e.source_id=NEW.source_id AND e.project_id=NEW.project_id
              AND e.idempotency_key='inbound:'||NEW.receipt_id::text)<>NEW.routed
        OR (SELECT count(*) FROM hookstride_data.events e
-           JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
-             AND o.scope_project=e.project_id AND o.scope_destination=e.destination_id
+           JOIN hookstride_data.destinations d ON d.id=e.destination_id AND d.project_id=e.project_id
            WHERE e.source_id=NEW.source_id AND e.project_id=NEW.project_id
              AND e.idempotency_key='inbound:'||NEW.receipt_id::text AND e.status='pending'
              AND e.replayed_from IS NULL AND e.versioned_acceptance_xid=NEW.transaction_id
-             AND o.versioned_acceptance_xid=NEW.transaction_id)<>NEW.routed
+             AND hookstride_data.versioned_acceptance_queue_matches(
+                 e.id,e.project_id,e.destination_id,d.transport,NEW.transaction_id))<>NEW.routed
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound is not from this acceptance transaction';
     END IF;
     RETURN NEW;
@@ -357,6 +357,7 @@ DECLARE
     submitted_destinations uuid[];
     destination uuid;
     accepted_event uuid;
+    queue_kind text;
     routed integer;
 BEGIN
     pin:=hookstride_data.event_plan_inbound_pin();
@@ -431,8 +432,8 @@ BEGIN
        )
     THEN RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='older held events have funding priority'; END IF;
     -- Initial review-only Custom HMAC/basic rules: independently derive
-    -- the exact active source routes. Advanced/reference/transformed/pull
-    -- routes need their own scoped authority, never a silent fallback.
+    -- the exact active source routes, including commissioned polling. Advanced,
+    -- reference and transformed routes still need their own exact authority.
     PERFORM 1 FROM public.ingress_eventroute r
     JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id
     WHERE r.source_id=requested_source AND r.is_active FOR SHARE OF r,e NOWAIT;
@@ -453,19 +454,33 @@ BEGIN
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='source destination set differs';
     END IF;
     FOREACH destination IN ARRAY expected_destinations LOOP
-        PERFORM 1 FROM hookstride_data.destinations d
+        SELECT d.transport INTO queue_kind FROM hookstride_data.destinations d
         JOIN public.webhooks_endpoint e ON e.id=d.id AND e.project_id=d.project_id
         WHERE d.project_id=requested_project AND d.id=destination AND d.active AND e.is_active
-          AND d.transport='http' AND e.transport='http' FOR SHARE OF d,e NOWAIT;
+          AND d.transport=e.transport AND d.transport IN('http','polling')
+        FOR SHARE OF d,e NOWAIT;
         IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound transport unavailable';
+        END IF;
+        IF queue_kind='polling' THEN
+            PERFORM hookstride_data.assert_event_plan_polling(
+                requested_project,destination,pin.target_id,pin.runtime_manifest_digest,true);
+            PERFORM 1 FROM hookstride_data.polling_streams
+            WHERE project_id=requested_project AND destination_id=destination FOR UPDATE NOWAIT;
+            IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound polling stream unavailable'; END IF;
         END IF;
         accepted_event:=gen_random_uuid();
         INSERT INTO hookstride_data.events
             (id,project_id,destination_id,event_type,payload,idempotency_key,source_id)
         VALUES (accepted_event,requested_project,destination,verified_type,original,
                 'inbound:'||receipt::text,requested_source);
-        INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination)
-        VALUES(accepted_event,requested_project,destination);
+        IF queue_kind='polling' THEN
+            IF hookstride_data.publish_polling_item(requested_project,destination,accepted_event)<=0 THEN
+                RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound polling position unavailable';
+            END IF;
+        ELSE
+            INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination)
+            VALUES(accepted_event,requested_project,destination);
+        END IF;
     END LOOP;
     INSERT INTO hookstride_data.versioned_inbound_acceptance_witness
         (receipt_id,source_id,project_id,workspace_id,target_id,fingerprint,raw_payload_bytes,routed)
@@ -479,6 +494,13 @@ BEGIN
        ) IS DISTINCT FROM source_scope
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound authority expired';
     END IF;
+    FOREACH destination IN ARRAY expected_destinations LOOP
+        IF EXISTS(SELECT FROM hookstride_data.destinations d
+                  WHERE d.project_id=requested_project AND d.id=destination AND d.transport='polling') THEN
+            PERFORM hookstride_data.assert_event_plan_polling(
+                requested_project,destination,pin.target_id,pin.runtime_manifest_digest,true);
+        END IF;
+    END LOOP;
     RETURN QUERY SELECT jsonb_build_object(
         'id',receipt,'event_type',verified_type,'routed',routed,'duplicate',false);
 EXCEPTION WHEN lock_not_available THEN
