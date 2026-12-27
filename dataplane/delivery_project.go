@@ -95,6 +95,10 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
 	}
+	customRate, err := (postgresStore{pool}).customDispatchCapability(startup)
+	if err != nil || (customRate && epoch == "") {
+		log.Fatal("Custom dispatch authority is incomplete")
+	}
 	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
 	worker := deliveryWorker{
@@ -104,6 +108,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		commissioned:            epoch != "",
 		networkIsolationChecked: fleet && isolated,
 		commissionedReplay:      goReplay,
+		customRate:              customRate,
 		limitDestination:        os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination:     os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		extendedRecovery:        extendedRecovery,
@@ -268,3 +273,4 @@ func (s postgresStore) projectWorkerReady(ctx context.Context, projects []string
 		  ))`, projects, allowIdle).Scan(&ready)
 	return err == nil && ready
 }
+
