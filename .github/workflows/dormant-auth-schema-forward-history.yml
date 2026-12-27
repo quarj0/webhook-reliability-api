@@ -4,11 +4,12 @@ on:
     branches:
       - review/main-auth-schema-prerequisite-20261227
       - review/main-paid-security-auth-prerequisite-20261227
+      - review/main-auth-ops-commissioning-20261227
 permissions:
   contents: read
 jobs:
   postgres-histories:
-    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/review/main-auth-schema-prerequisite-20261227' || github.ref == 'refs/heads/review/main-paid-security-auth-prerequisite-20261227')
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/review/main-auth-schema-prerequisite-20261227' || github.ref == 'refs/heads/review/main-paid-security-auth-prerequisite-20261227' || github.ref == 'refs/heads/review/main-auth-ops-commissioning-20261227')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     services:

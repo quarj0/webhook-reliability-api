@@ -9,12 +9,18 @@ from production_full_stack_docker import MANAGED
 from production_full_stack_host import (
     CURRENT_RETAINED_DJANGO_GATEWAY,
     LEGACY_RETAINED_DJANGO_GATEWAY,
+    OPS_READER_DSN,
+    OPS_READER_SQL_BLOB,
+    OPS_READER_SQL_PATH,
+    OPS_READER_TARGET,
+    SECURITY_MIGRATION_MARKER,
     RuntimeFullStackHost,
     RuntimeProductionHost,
     cleanup_retired_runtime,
     current_host,
     new_migration_files,
     retained_django_gateway_compatible,
+    reviewed_ops_profile,
     run_runtime,
     superseded_runtime_plan,
     supported_paths,
@@ -440,6 +446,107 @@ class RuntimeEntryTests(unittest.TestCase):
     def test_offline_bootstrap_renderer_is_not_a_runtime_migration(self):
         self.assertTrue(supported_runtime_paths({"deploy/go-production/render-fleet-bootstrap.sh"}))
         self.assertFalse(supported_runtime_paths({"deploy/go-production/fleet-roles.sql"}))
+
+    def test_ops_offline_sql_is_protected_and_not_generic_sql(self):
+        paths = {OPS_READER_SQL_PATH, "apps/operator_dashboard/fleet_aggregate.py"}
+        self.assertFalse(supported_runtime_paths(paths))
+        self.assertTrue(supported_runtime_paths(paths, ops_reviewed=True))
+        self.assertFalse(supported_runtime_paths(
+            paths | {"dataplane/unknown.sql"}, ops_reviewed=True,
+        ))
+        self.assertFalse(supported_runtime_paths({"dataplane/unknown.sql"}, ops_reviewed=True))
+
+    def test_ops_profile_requires_exact_new_blob_and_owner_authorized_api_overlay(self):
+        active = {"revision": "a" * 40, "slot": "old"}
+        candidate = {"revision": "b" * 40}
+        item = ("blob", "100644", OPS_READER_SQL_BLOB)
+        values = {"OTHER": "synthetic"}
+        prepared = {**values, OPS_READER_DSN: "synthetic-private", OPS_READER_TARGET: "pin"}
+        with patch("production_full_stack_host._revision_tree") as trees:
+            self.assertFalse(reviewed_ops_profile(None, active, candidate, {"README.md"}))
+            trees.assert_not_called()
+        for old, new in (
+            ({OPS_READER_SQL_PATH: item}, {OPS_READER_SQL_PATH: item}),
+            ({}, {OPS_READER_SQL_PATH: ("blob", "100644", "0" * 40)}),
+            ({}, {OPS_READER_SQL_PATH: ("blob", "120000", OPS_READER_SQL_BLOB)}),
+        ):
+            with (
+                patch("production_full_stack_host._revision_tree", side_effect=[old, new]),
+                patch("production_full_stack_host.DockerEngine") as docker,
+                self.assertRaisesRegex(ValueError, "exact new offline SQL"),
+            ):
+                reviewed_ops_profile(None, active, candidate, {OPS_READER_SQL_PATH})
+            docker.assert_not_called()
+        with (
+            patch("production_full_stack_host._revision_tree",
+                  side_effect=[{}, {OPS_READER_SQL_PATH: item}]),
+            patch("production_full_stack_host.DockerEngine"),
+            patch("production_full_stack_host.ingress_profile", return_value="private"),
+            patch("production_full_stack_host._profile", return_value=(values, "ca")),
+            patch("production_full_stack_host.generation_environment",
+                  return_value=prepared) as gen,
+        ):
+            self.assertTrue(reviewed_ops_profile(None, active, candidate, {OPS_READER_SQL_PATH}))
+            gen.assert_called_once_with(values, active["revision"], candidate["revision"])
+        with (
+            patch("production_full_stack_host._revision_tree",
+                  side_effect=[{}, {OPS_READER_SQL_PATH: item}]),
+            patch("production_full_stack_host.DockerEngine"),
+            patch("production_full_stack_host.ingress_profile", return_value="private"),
+            patch("production_full_stack_host._profile", return_value=(values, "ca")),
+            patch("production_full_stack_host.generation_environment", return_value=values),
+            self.assertRaisesRegex(ValueError, "Protected exact Ops reader authority"),
+        ):
+            reviewed_ops_profile(None, active, candidate, {OPS_READER_SQL_PATH})
+
+    def test_ops_unapproved_runtime_never_prepares_candidate(self):
+        host = Mock()
+        host.lock.return_value = nullcontext()
+        host.active.return_value = {"revision": "a" * 40, "slot": "old"}
+        host.public_healthy.return_value = True
+        candidate = {"status": "verified", "revision": "b" * 40}
+        with (
+            patch("production_full_stack_host.discover_runtime_release", return_value=candidate),
+            patch("production_full_stack_host.changed_paths", return_value={OPS_READER_SQL_PATH}),
+            patch("production_full_stack_host.reviewed_ops_profile", return_value=False),
+            patch("production_full_stack_host.prepare_runtime") as prepare,
+            patch("production_full_stack_host.ensure_runtime_proxy_bridge"),
+            patch("production_full_stack_host.cleanup_retired_runtime"),
+            self.assertRaisesRegex(ValueError, "Runtime diff requires compatibility review"),
+        ):
+            run_runtime(host, None, apply_changes=True)
+        prepare.assert_not_called()
+
+    def test_combined_initial_ops_and_auth_requires_both_protected_authorities(self):
+        host = Mock()
+        host.lock.return_value = nullcontext()
+        active = {"revision": "a" * 40, "slot": "old"}
+        host.active.return_value = active
+        host.public_healthy.return_value = True
+        candidate = {"status": "verified", "revision": "b" * 40}
+        paths = {OPS_READER_SQL_PATH, SECURITY_MIGRATION_MARKER,
+                 "apps/security/migrations/0001_workspace_saml_configuration.py"}
+        nodes = {("security", "0001_workspace_saml_configuration")}
+        self.assertFalse(supported_runtime_paths(paths))
+        self.assertTrue(supported_runtime_paths(paths, ops_reviewed=True))
+        with (
+            patch("production_full_stack_host.discover_runtime_release", return_value=candidate),
+            patch("production_full_stack_host.changed_paths", return_value=paths),
+            patch("production_full_stack_host.reviewed_ops_profile", return_value=True),
+            patch("production_full_stack_host.new_migration_files", return_value=nodes),
+            patch("production_full_stack_host.load_host_manifest") as manifest,
+            patch("production_full_stack_host.prepare_runtime") as prepare,
+            patch("production_full_stack_host.ensure_runtime_proxy_bridge"),
+        ):
+            manifest.return_value = None
+            with self.assertRaisesRegex(ValueError, "Exact combined auth and Ops authority"):
+                run_runtime(host, None)
+            prepare.assert_not_called()
+            manifest.return_value = {"synthetic": "reviewed"}
+            self.assertEqual(run_runtime(host, None), "eligible-for-runtime-staging")
+            self.assertEqual(manifest.call_args.kwargs["allowed_migrations"], nodes)
+            self.assertEqual(manifest.call_args.kwargs["active"], active)
+            prepare.assert_not_called()
 
     def test_shadow_runtime_never_prepares_or_applies(self):
         host = Mock()
