@@ -3220,10 +3220,24 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
     def test_restricted_versioned_router_lineage_and_legacy_commit_fence(self):
         from urllib.parse import quote, urlencode
 
+        from apps.api_keys.capabilities import scoped_go_digest
+        from apps.webhooks.models import APIKey
+
         # Install only in the disposable same-DB fixture, before any authority.
         role="event_plan_router_fixture"
         password="synthetic-event-plan-router"
         digest_key=hashlib.sha256(b"whrk_synthetic_router_key").digest()
+        legacy_key=APIKey.objects.create(
+            project=self.project,name="Router legacy source",prefix="router-src-key",
+            key_hash=digest_key.hex(),last_four="test",
+        )
+        scoped_hash=hashlib.sha256(b"synthetic-scoped-source-key").digest()
+        scoped_digest=scoped_go_digest(scoped_hash)
+        scoped_key=APIKey.objects.create(
+            project=self.project,name="Router scoped source",prefix="router-src-scope",
+            key_hash=scoped_hash.hex(),last_four="test",scopes=["events:write"],
+            expires_at=timezone.now()+timedelta(hours=1),
+        )
         destination=Endpoint.objects.create(
             project=self.project,name="Router witness",
             url="https://example.invalid/router",
@@ -3246,7 +3260,12 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
             cursor.execute(
                 "INSERT INTO hookstride_data.api_keys(digest,project_id,scopes) "
-                "VALUES(%s,%s,ARRAY['events:write'])",(digest_key,self.project.pk),
+                "VALUES(%s,%s,NULL)",(digest_key,self.project.pk),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.api_keys(digest,project_id,scopes,expires_at)
+                   VALUES(%s,%s,ARRAY['events:write'],%s)""",
+                (scoped_digest,self.project.pk,scoped_key.expires_at),
             )
             cursor.execute(
                 "CREATE ROLE event_plan_router_fixture LOGIN NOINHERIT "
@@ -3405,6 +3424,38 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
             self.assertEqual(actual.returncode,0,actual.stdout[-4000:]+actual.stderr[-1000:])
             self.assertIn("--- PASS: TestMixedBillingRouterRestrictedHTTPS",actual.stdout)
+            self.assertEqual(router.execute(
+                "SELECT hookstride_data.versioned_billing_route_key(%s)",(scoped_digest,),
+            ).fetchone(),("versioned",))
+            # Revoking only the authoritative source row must immediately fence
+            # the still-fresh target projection; no unscoped downgrade.
+            scoped_key.revoke()
+            with self.assertRaises(Error) as revoked:
+                router.execute(
+                    "SELECT hookstride_data.versioned_billing_route_key(%s)",(scoped_digest,),
+                )
+            self.assertEqual(revoked.exception.sqlstate,"HS401")
+            with connect(outbound_dsn,autocommit=True) as outbound:
+                outbound.execute(
+                    "SELECT hookstride_data.versioned_billing_role_heartbeat(%s,%s,%s)",
+                    ("outbound",self.target,"b"*64),
+                )
+                with self.assertRaises(Error) as revoked_writer:
+                    outbound.execute(
+                        """SELECT * FROM hookstride_data.event_plan_accept_outbound(
+                           %s,'invalid','',NULL,NULL,NULL,false)""",(scoped_digest,),
+                    )
+                self.assertEqual(revoked_writer.exception.sqlstate,"HS401")
+            # Actual source row lock contention cannot fall back to a cached
+            # target credential even while both target leases remain valid.
+            with transaction.atomic(),connection.cursor() as cursor:
+                cursor.execute("SELECT id FROM webhooks_apikey WHERE id=%s FOR UPDATE",
+                               (legacy_key.pk,))
+                with self.assertRaises(Error) as busy_source:
+                    router.execute(
+                        "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
+                    )
+                self.assertEqual(busy_source.exception.sqlstate,"HSB02")
             for grant,revoke in (
                 (
                     "GRANT SELECT ON hookstride_data.versioned_billing_connection_pin "

@@ -23,6 +23,7 @@ on:
       - review/dev-event-plan-inbound-holds-20261227
       - review/dev-versioned-billing-router-20261227
       - review/dev-versioned-billing-normal-runtime-20261227
+      - review/dev-versioned-source-key-authority-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
