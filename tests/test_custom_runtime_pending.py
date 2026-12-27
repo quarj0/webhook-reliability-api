@@ -11,6 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.test import TransactionTestCase
 from django.utils import timezone
 from psycopg.conninfo import make_conninfo
 
@@ -42,7 +43,15 @@ from tests import test_event_plan_checkout_authority as event_checkout
 from tests.test_billing_payment_intents import initialize
 
 
-class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
+@checkout.CONFIG
+class CustomAutomaticActivationTests(TransactionTestCase):
+    setUp = checkout.CustomCheckoutAuthorityTests.setUp
+    preview = checkout.CustomCheckoutAuthorityTests.preview
+    quote = checkout.CustomCheckoutAuthorityTests.quote
+    accepted = checkout.CustomCheckoutAuthorityTests.accepted
+    intent = checkout.CustomCheckoutAuthorityTests.intent
+    provider_verification = checkout.CustomCheckoutAuthorityTests.provider_verification
+
     @skipUnless(
         os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"),
         "Provide the actual disposable Go schema fixture binary",
@@ -60,7 +69,6 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"),"github-hosted")
         with connection.cursor() as cursor:
             cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
-        self.addCleanup(self._drop_automatic_custom_fixture)
         dsn=make_conninfo(
             host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
             user=cfg["USER"],password=cfg["PASSWORD"],sslmode="disable",
@@ -162,10 +170,15 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         with self.assertRaises(GoEscrowConflict):
             activate_paid_custom_period(**args)
 
-    def _drop_automatic_custom_fixture(self):
+    def tearDown(self):
+        cfg=connection.settings_dict
+        self.assertEqual((cfg["HOST"],cfg["NAME"]),("127.0.0.1","test_hookstride_source_test"))
+        self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"),"github-hosted")
         with connection.cursor() as cursor:
             cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
+        super().tearDown()
 
+class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
     @skipUnless(
         os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"),
         "Provide the actual disposable Go schema fixture binary",
