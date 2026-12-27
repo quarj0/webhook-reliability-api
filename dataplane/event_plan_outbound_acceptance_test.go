@@ -92,6 +92,9 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		if idem != "" {
 			req.Header.Set("Idempotency-Key", idem)
 		}
+		if mode == "hold" && idem != "no-hold-opt-in" {
+			req.Header.Set("X-Hookstride-Accept-Held-Events", "1")
+		}
 		response, err := client.Do(req)
 		if err != nil {
 			return 0, nil, err
@@ -130,6 +133,27 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 
 	if mode == "drift" {
 		assertStatus(single, token, "role-drift", item(first, `null`), 503)
+		return
+	}
+	if mode == "hold" {
+		assertStatus(fanout, token, "no-hold-opt-in", batch(payload(65537)), 429)
+		var held, repeated event
+		data := assertStatus(single, token, "held-stable", item(first, payload(65537)), 202)
+		if json.Unmarshal(data, &held) != nil || !uuidPattern.MatchString(held.ID) ||
+			held.Status != heldCreditStatus || held.CreditHoldExpiresAt == nil {
+			t.Fatal("held receipt invalid")
+		}
+		data = assertStatus(single, token, "held-stable", item(first, payload(65537)), 200)
+		if json.Unmarshal(data, &repeated) != nil || repeated.ID != held.ID ||
+			repeated.CreditHoldExpiresAt == nil || !repeated.CreditHoldExpiresAt.Equal(*held.CreditHoldExpiresAt) {
+			t.Fatal("held duplicate changed acceptance")
+		}
+		assertStatus(single, token, "held-stable", item(first, `{"n":2}`), 409)
+		assertStatus(single, token, "held-buffer-full", item(second, payload(65537)), 429)
+		return
+	}
+	if mode == "hold-released" {
+		receiptID(assertStatus(single, token, "held-stable", item(first, payload(65537)), 200))
 		return
 	}
 	if mode == "replay-seed" {

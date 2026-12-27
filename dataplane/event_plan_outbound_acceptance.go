@@ -68,8 +68,8 @@ func (s eventPlanOutboundStore) accept(ctx context.Context, key [32]byte, input 
 	// is not retried. The existing stable receipt reconciles subsequent sends.
 	err := s.db.QueryRow(ctx, `
 		SELECT result,duplicate,accepted_at,replay_payload FROM hookstride_data.event_plan_accept_outbound(
-		    $1::bytea,$2::text,$3::text,$4::text,$5::jsonb,$6::uuid)`,
-		key[:], input.Scope, input.Key, canonical, raw, replay,
+		    $1::bytea,$2::text,$3::text,$4::text,$5::jsonb,$6::uuid,$7::boolean)`,
+		key[:], input.Scope, input.Key, canonical, raw, replay, input.AllowCreditHold,
 	).Scan(&result, &duplicate, &acceptedAt, &replayBody)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -87,6 +87,8 @@ func (s eventPlanOutboundStore) accept(ctx context.Context, key [32]byte, input 
 				return nil, false, errNotReplayable
 			case "HS429":
 				return nil, false, errQuota
+			case "HS430":
+				return nil, false, errCreditHoldFull
 			}
 		}
 		return nil, false, err
@@ -115,7 +117,10 @@ func (s eventPlanOutboundStore) accept(ctx context.Context, key [32]byte, input 
 			return nil, false, errors.New("invalid versioned acceptance receipt")
 		}
 		if !duplicate {
-			if accepted[i].Status != "pending" || acceptedAt.IsZero() {
+			if acceptedAt.IsZero() || (accepted[i].Status != "pending" &&
+				(accepted[i].Status != heldCreditStatus || !input.AllowCreditHold || replay != nil ||
+					accepted[i].CreditHoldExpiresAt == nil || !accepted[i].CreditHoldExpiresAt.After(acceptedAt) ||
+					accepted[i].CreditHoldExpiresAt.Sub(acceptedAt) != 24*time.Hour)) {
 				return nil, false, errors.New("invalid fresh versioned receipt")
 			}
 			accepted[i].createdAt = acceptedAt

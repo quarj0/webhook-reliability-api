@@ -3,6 +3,7 @@
 DO $prior_wrapper$
 BEGIN
     IF to_regprocedure('hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)') IS NOT NULL
+       OR to_regprocedure('hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)') IS NOT NULL
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='prior outbound wrapper is installed';
     END IF;
 END;
@@ -83,7 +84,7 @@ REVOKE ALL ON FUNCTION hookstride_data.event_plan_debit_outbound(uuid,uuid,text,
 
 CREATE OR REPLACE FUNCTION hookstride_data.event_plan_accept_outbound(
     key_digest bytea, request_scope text, request_key text,
-    canonical_json text, raw_payloads jsonb, requested_replay uuid
+    canonical_json text, raw_payloads jsonb, requested_replay uuid, allow_hold boolean DEFAULT false
 ) RETURNS TABLE(result jsonb, duplicate boolean, accepted_at timestamptz, replay_payload jsonb)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $outbound$
 DECLARE
@@ -128,7 +129,7 @@ BEGIN
        OR has_schema_privilege(caller,'hookstride_data','CREATE,USAGE WITH GRANT OPTION')
        OR has_schema_privilege(caller,'public','CREATE,USAGE WITH GRANT OPTION')
        OR has_function_privilege(caller,
-           'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)'::regprocedure::oid,
+           'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid,boolean)'::regprocedure::oid,
            'EXECUTE WITH GRANT OPTION')
        OR EXISTS(
            SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -146,7 +147,7 @@ BEGIN
        OR EXISTS(
            SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
            WHERE n.nspname IN('hookstride_data','public')
-             AND p.oid<>'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)'::regprocedure::oid
+             AND p.oid<>'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid,boolean)'::regprocedure::oid
              AND ((p.prosecdef AND has_function_privilege(caller,p.oid,'EXECUTE'))
                   OR EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=caller))
        )
@@ -301,6 +302,7 @@ BEGIN
     END LOOP;
     -- Event/outbox and canonical acceptance receipt precede the meter;
     -- every change is still part of one indivisible statement transaction.
+    BEGIN
     accepted_at:=clock_timestamp();
     FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
         endpoint:=(item->>'endpoint')::uuid;
@@ -353,6 +355,13 @@ BEGIN
         IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='meter witness unavailable';
         END IF;
     END LOOP;
+    EXCEPTION WHEN SQLSTATE 'HS429' THEN
+        IF allow_hold IS DISTINCT FROM true OR requested_replay IS NOT NULL THEN RAISE; END IF;
+        SELECT h.result,h.accepted_at INTO output,accepted_at
+        FROM hookstride_data.event_plan_hold_outbound(
+            workspace,tenant,target,role_pin.runtime_manifest_digest,request_scope,request_key,
+            canonical_json,raw_payloads) h;
+    END;
     IF role_pin.authority_until<=clock_timestamp()
        OR NOT EXISTS(SELECT FROM hookstride_data.api_keys k
                      WHERE k.digest=key_digest AND k.project_id=tenant AND k.revoked_at IS NULL
@@ -367,7 +376,7 @@ EXCEPTION WHEN lock_not_available THEN
     RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned scope busy; retry';
 END;
 $outbound$;
-REVOKE ALL ON FUNCTION hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid,boolean)
     FROM PUBLIC;
 
 -- Fail installation on a permissive default ACL or exposed pin table. Exact
@@ -402,12 +411,12 @@ BEGIN
         END IF;
     END LOOP;
     FOREACH object_id IN ARRAY ARRAY[
-        'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)'::regprocedure::oid,
+        'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid,boolean)'::regprocedure::oid,
         'hookstride_data.event_plan_debit_outbound(uuid,uuid,text,text,bytea,integer)'::regprocedure::oid
     ] LOOP
     IF (SELECT proowner FROM pg_proc WHERE oid=object_id)<>owner_id
        OR (SELECT prosecdef FROM pg_proc WHERE oid=object_id) IS DISTINCT FROM
-          (object_id='hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)'::regprocedure::oid)
+          (object_id='hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid,boolean)'::regprocedure::oid)
        OR EXISTS(SELECT FROM pg_proc p
                  CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
                  WHERE p.oid=object_id AND a.grantee<>owner_id)

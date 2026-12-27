@@ -1,0 +1,478 @@
+-- Review-only EventPlan outbound hold lifecycle. No installer, grant, or live worker.
+-- Existing legacy holds and the paid meter remain separate.
+CREATE TABLE hookstride_data.event_plan_hold_runtime(
+ singleton boolean PRIMARY KEY CHECK(singleton),
+ target_id uuid NOT NULL,
+ worker_login_oid oid NOT NULL,
+ runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[a-f0-9]{64}$'),
+ worker_until timestamptz NOT NULL CHECK(isfinite(worker_until))
+);
+CREATE TABLE hookstride_data.event_plan_holds(
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ workspace_id uuid NOT NULL,
+ project_id uuid NOT NULL,
+ target_id uuid NOT NULL,
+ runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[a-f0-9]{64}$'),
+ receipt_scope text NOT NULL,
+ receipt_key text NOT NULL CHECK(char_length(receipt_key) BETWEEN 1 AND 255),
+ fingerprint bytea NOT NULL CHECK(octet_length(fingerprint)=32),
+ items smallint NOT NULL CHECK(items BETWEEN 1 AND 25),
+ stored_bytes bigint NOT NULL CHECK(stored_bytes BETWEEN 1 AND 16777216),
+ accepted_at timestamptz NOT NULL CHECK(isfinite(accepted_at)),
+ expires_at timestamptz NOT NULL CHECK(expires_at=accepted_at+interval '24 hours'),
+ state text NOT NULL DEFAULT 'held' CHECK(state IN('held','released','expired')),
+ finalized_at timestamptz,
+ transition_xid xid8,
+ creation_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
+ CHECK((state='held')=(finalized_at IS NULL)),
+ CHECK((state='held')=(transition_xid IS NULL)),
+ UNIQUE(project_id,receipt_scope,receipt_key)
+);
+CREATE INDEX event_plan_holds_active_workspace ON hookstride_data.event_plan_holds(workspace_id)
+ WHERE state='held';
+CREATE INDEX event_plan_holds_active_expiry ON hookstride_data.event_plan_holds(expires_at,id)
+ WHERE state='held';
+CREATE TABLE hookstride_data.event_plan_hold_items(
+ hold_id uuid NOT NULL REFERENCES hookstride_data.event_plan_holds(id) ON DELETE RESTRICT,
+ event_id uuid PRIMARY KEY,
+ destination_id uuid NOT NULL,
+ raw_bytes integer NOT NULL CHECK(raw_bytes BETWEEN 1 AND 262144),
+ body_digest bytea NOT NULL CHECK(octet_length(body_digest)=32),
+ UNIQUE(hold_id,destination_id)
+);
+ALTER TABLE hookstride_data.events ADD COLUMN versioned_hold_id uuid;
+REVOKE ALL ON TABLE hookstride_data.event_plan_hold_runtime,hookstride_data.event_plan_holds,
+ hookstride_data.event_plan_hold_items FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.event_plan_hold_authority(owner_id uuid,tenant uuid,target uuid,manifest text)
+RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+DECLARE pinned hookstride_data.event_plan_meter_lots%ROWTYPE; eligible boolean:=false;
+BEGIN
+ PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||owner_id::text,0));
+ IF target IS DISTINCT FROM (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+    OR hookstride_data.event_plan_meter_conflicting_grant(owner_id)
+    OR EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
+        WHERE l.workspace_id=owner_id AND l.sealed_at IS NULL
+          AND (l.target_id<>target OR l.runtime_manifest_digest<>manifest)) THEN
+  RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold authority unavailable';
+ END IF;
+ PERFORM 1 FROM hookstride_data.workspace_intake_projects b
+ JOIN hookstride_data.projects p ON p.id=b.project_id
+ JOIN public.webhooks_project s ON s.id=p.id AND s.account_id=b.workspace_id
+ JOIN public.webhooks_account a ON a.id=s.account_id
+ WHERE b.workspace_id=owner_id AND b.project_id=tenant AND p.active AND s.is_active
+   AND a.is_active AND p.environment='production' AND s.environment='production'
+   AND p.config_expires_at>clock_timestamp()
+ FOR SHARE OF b,p,s,a NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold project unavailable'; END IF;
+ FOR pinned IN SELECT l.* FROM hookstride_data.event_plan_meter_lots l
+ JOIN hookstride_data.event_plan_meter_projects p ON p.lot_id=l.lot_id
+    AND p.workspace_id=l.workspace_id
+ WHERE l.workspace_id=owner_id AND l.target_id=target AND p.project_id=tenant
+   AND l.runtime_manifest_digest=manifest AND l.sealed_at IS NULL
+   AND l.published_at=l.activated_at AND l.activated_at<=clock_timestamp()
+   AND l.authority_until>clock_timestamp()
+   AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
+ ORDER BY l.lot_id LIMIT 64 FOR SHARE OF l,p NOWAIT
+ LOOP
+   IF hookstride_data.event_plan_meter_source_matches(pinned) THEN eligible:=true; EXIT; END IF;
+ END LOOP;
+ IF NOT eligible THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold financial authority unavailable'; END IF;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_authority(uuid,uuid,uuid,text) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.guard_event_plan_hold_rows()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+BEGIN
+ IF TG_TABLE_NAME='event_plan_hold_items' THEN
+  IF TG_OP<>'INSERT' OR NOT EXISTS(SELECT FROM hookstride_data.event_plan_holds h
+    WHERE h.id=NEW.hold_id AND h.state='held' AND h.creation_xid=pg_current_xact_id()) THEN
+   RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold item immutable';
+  END IF;
+  RETURN NEW;
+ END IF;
+ IF TG_OP='DELETE' THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold lineage immutable'; END IF;
+ IF TG_OP='INSERT' THEN
+  IF NEW.state<>'held' OR NEW.creation_xid<>pg_current_xact_id() THEN
+   RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold creation unavailable';
+  END IF;
+ ELSE
+  IF OLD.state<>'held' OR NEW.state NOT IN('released','expired')
+    OR NEW.transition_xid IS DISTINCT FROM pg_current_xact_id()
+    OR NEW.finalized_at IS NULL
+    OR (NEW.id,NEW.workspace_id,NEW.project_id,NEW.target_id,NEW.runtime_manifest_digest,
+        NEW.receipt_scope,NEW.receipt_key,NEW.fingerprint,NEW.items,NEW.stored_bytes,
+        NEW.accepted_at,NEW.expires_at,NEW.creation_xid) IS DISTINCT FROM
+       (OLD.id,OLD.workspace_id,OLD.project_id,OLD.target_id,OLD.runtime_manifest_digest,
+        OLD.receipt_scope,OLD.receipt_key,OLD.fingerprint,OLD.items,OLD.stored_bytes,
+        OLD.accepted_at,OLD.expires_at,OLD.creation_xid)
+    OR (NEW.state='released' AND (NEW.finalized_at>=NEW.expires_at OR clock_timestamp()>=NEW.expires_at))
+    OR (NEW.state='expired' AND (NEW.finalized_at<NEW.expires_at OR clock_timestamp()<NEW.expires_at))
+  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold transition unavailable'; END IF;
+ END IF;
+ RETURN NEW;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_event_plan_hold_rows() FROM PUBLIC;
+CREATE TRIGGER event_plan_hold_row_guard BEFORE INSERT OR UPDATE OR DELETE
+ ON hookstride_data.event_plan_holds FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_event_plan_hold_rows();
+CREATE TRIGGER event_plan_hold_item_guard BEFORE INSERT OR UPDATE OR DELETE
+ ON hookstride_data.event_plan_hold_items FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_event_plan_hold_rows();
+
+CREATE FUNCTION hookstride_data.verify_event_plan_hold_transition()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+DECLARE h hookstride_data.event_plan_holds%ROWTYPE; expected_status text;
+BEGIN
+ SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=NEW.id;
+ expected_status:=CASE h.state WHEN 'held' THEN 'held_for_credits'
+   WHEN 'released' THEN 'pending' ELSE 'expired_for_credits' END;
+ IF NOT FOUND OR (SELECT count(*) FROM hookstride_data.event_plan_hold_items i WHERE i.hold_id=h.id)<>h.items
+    OR NOT EXISTS(SELECT FROM hookstride_data.acceptance_receipts r
+     WHERE (r.project_id,r.scope,r.idempotency_key,r.fingerprint)=
+       (h.project_id,h.receipt_scope,h.receipt_key,h.fingerprint)
+       AND r.versioned_acceptance_xid=h.creation_xid
+       AND jsonb_typeof(r.result)='array' AND jsonb_array_length(r.result)=h.items)
+    OR EXISTS(
+      SELECT FROM hookstride_data.event_plan_hold_items i
+      LEFT JOIN hookstride_data.events e ON e.id=i.event_id
+      LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
+      LEFT JOIN hookstride_data.event_plan_meter_receipts m ON m.workspace_id=h.workspace_id
+        AND m.project_id=h.project_id AND m.receipt_id=i.event_id
+      WHERE i.hold_id=h.id AND (
+       e.id IS NULL OR e.project_id<>h.project_id OR e.destination_id<>i.destination_id
+       OR e.versioned_hold_id IS DISTINCT FROM h.id OR e.versioned_acceptance_xid IS DISTINCT FROM h.creation_xid
+       OR e.status<>expected_status OR e.credit_hold_expires_at IS DISTINCT FROM h.expires_at
+       OR (SELECT count(*) FROM hookstride_data.acceptance_receipts r
+           CROSS JOIN LATERAL jsonb_array_elements(r.result) item
+           WHERE (r.project_id,r.scope,r.idempotency_key)=(h.project_id,h.receipt_scope,h.receipt_key)
+             AND item->>'id'=i.event_id::text AND item->>'endpoint'=i.destination_id::text
+             AND item->>'event_type'=e.event_type AND item->>'status'=expected_status)<>1
+       OR (h.state='held' AND (o.event_id IS NOT NULL OR m.receipt_id IS NOT NULL
+           OR sha256(convert_to(e.payload::text,'UTF8'))<>i.body_digest))
+       OR (h.state='expired' AND (o.event_id IS NOT NULL OR m.receipt_id IS NOT NULL OR e.payload<>'null'::jsonb))
+       OR (h.state='released' AND (o.event_id IS NULL OR m.receipt_id IS NULL
+         OR o.versioned_acceptance_xid IS DISTINCT FROM h.transition_xid
+         OR m.versioned_acceptance_xid IS DISTINCT FROM h.transition_xid
+         OR o.scope_project IS DISTINCT FROM h.project_id OR o.scope_destination IS DISTINCT FROM i.destination_id
+         OR m.target_id IS DISTINCT FROM h.target_id OR m.kind<>'outbound' OR m.payload_bytes<>i.raw_bytes
+         OR m.fingerprint_sha256<>encode(sha256(h.fingerprint||convert_to(i.destination_id::text,'UTF8')),'hex')
+         OR sha256(convert_to(e.payload::text,'UTF8'))<>i.body_digest))
+      )
+    )
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold lacks exact receipt and transition evidence'; END IF;
+ RETURN NULL;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.verify_event_plan_hold_transition() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER event_plan_hold_transition_witness AFTER INSERT OR UPDATE
+ ON hookstride_data.event_plan_holds DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ EXECUTE FUNCTION hookstride_data.verify_event_plan_hold_transition();
+
+-- Held event rows cannot be queued, edited or removed outside the exact
+-- held transition. Funded rows return to normal delivery lifecycle after commit.
+CREATE FUNCTION hookstride_data.guard_event_plan_held_event()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+DECLARE h hookstride_data.event_plan_holds%ROWTYPE;
+BEGIN
+ IF TG_OP='INSERT' THEN
+  IF NEW.versioned_hold_id IS NOT NULL AND NOT EXISTS(
+    SELECT FROM hookstride_data.event_plan_holds q WHERE q.id=NEW.versioned_hold_id
+      AND q.project_id=NEW.project_id AND q.state='held' AND q.creation_xid=pg_current_xact_id()
+  ) THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold event creation unavailable'; END IF;
+  RETURN NEW;
+ END IF;
+ IF OLD.versioned_hold_id IS NULL THEN
+  IF TG_OP='UPDATE' AND NEW.versioned_hold_id IS NOT NULL THEN
+    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold lineage immutable';
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+ END IF;
+ SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=OLD.versioned_hold_id;
+ IF h.state='held' THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='unfunded hold immutable'; END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ IF NEW.versioned_hold_id IS DISTINCT FROM OLD.versioned_hold_id
+    OR (h.state='expired' AND (NEW.payload<>'null'::jsonb OR NEW.status<>'expired_for_credits')) THEN
+    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold lineage immutable';
+ END IF;
+ RETURN NEW;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_event_plan_held_event() FROM PUBLIC;
+CREATE TRIGGER guard_event_plan_held_event BEFORE INSERT OR UPDATE OR DELETE
+ ON hookstride_data.events FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_event_plan_held_event();
+
+CREATE FUNCTION hookstride_data.event_plan_hold_worker_role(caller oid)
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+BEGIN
+ RETURN EXISTS(SELECT FROM pg_roles r WHERE r.oid=caller AND rolcanlogin AND NOT rolsuper
+   AND NOT rolbypassrls AND NOT rolinherit AND NOT rolcreaterole AND NOT rolcreatedb
+   AND NOT rolreplication AND (rolvaliduntil IS NULL OR rolvaliduntil>clock_timestamp()))
+ AND NOT pg_has_role(caller,current_user::regrole::oid,'MEMBER')
+ AND NOT pg_has_role(caller,'pg_read_all_data'::regrole::oid,'MEMBER')
+ AND NOT pg_has_role(caller,'pg_write_all_data'::regrole::oid,'MEMBER')
+ AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member=caller OR roleid=caller)
+ AND NOT has_database_privilege(caller,current_database(),'CREATE,CONNECT WITH GRANT OPTION,TEMP WITH GRANT OPTION')
+ AND NOT has_schema_privilege(caller,'hookstride_data','CREATE,USAGE WITH GRANT OPTION')
+ AND NOT has_schema_privilege(caller,'public','CREATE,USAGE WITH GRANT OPTION')
+ AND has_function_privilege(caller,'hookstride_data.process_event_plan_hold(uuid,uuid,boolean)'::regprocedure::oid,'EXECUTE')
+ AND NOT has_function_privilege(caller,'hookstride_data.process_event_plan_hold(uuid,uuid,boolean)'::regprocedure::oid,'EXECUTE WITH GRANT OPTION')
+ AND NOT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+   WHERE CASE WHEN n.nspname IN('hookstride_data','public') AND c.relkind IN('r','p','v','m','f')
+       THEN has_table_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+         OR has_any_column_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') ELSE false END)
+ AND NOT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+   WHERE CASE WHEN n.nspname IN('hookstride_data','public') AND c.relkind='S'
+       THEN has_sequence_privilege(caller,c.oid,'SELECT,USAGE,UPDATE') ELSE false END)
+ AND NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname IN('hookstride_data','public')
+     AND p.oid<>'hookstride_data.process_event_plan_hold(uuid,uuid,boolean)'::regprocedure::oid
+     AND ((p.prosecdef AND has_function_privilege(caller,p.oid,'EXECUTE'))
+       OR EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=caller)));
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_worker_role(oid) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.event_plan_hold_worker_pin(target uuid,manifest text)
+RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+BEGIN
+ PERFORM 1 FROM hookstride_data.event_plan_hold_runtime r
+ WHERE r.singleton AND r.target_id=target AND r.runtime_manifest_digest=manifest
+   AND hookstride_data.event_plan_hold_worker_role(r.worker_login_oid)
+   AND r.worker_until>clock_timestamp() AND r.worker_until<=clock_timestamp()+interval '120 seconds'
+ FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='versioned hold worker unavailable'; END IF;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_worker_pin(uuid,text) FROM PUBLIC;
+
+-- Only called inside the exact restricted acceptance after HS429 rollback.
+-- Also proves insufficient current credits independently in a rolled-back
+-- subtransaction, so a direct owner call cannot reserve funded work as held.
+CREATE FUNCTION hookstride_data.event_plan_hold_outbound(
+ owner_id uuid,tenant uuid,target uuid,manifest text,scope text,request_key text,
+ canonical_json text,raw_payloads jsonb
+) RETURNS TABLE(result jsonb,accepted_at timestamptz)
+LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+DECLARE
+ input jsonb; item jsonb; raw text; destination uuid; fingerprint bytea;
+ hold_id uuid; now_at timestamptz; deadline timestamptz;
+ receipt_key text; event_id uuid; output jsonb:='[]'::jsonb;
+ n integer; storage_bytes bigint:=0; totals record; capacity hookstride_data.credit_hold_runtime%ROWTYPE;
+ exhausted boolean:=false;
+BEGIN
+ PERFORM hookstride_data.event_plan_hold_authority(owner_id,tenant,target,manifest);
+ PERFORM hookstride_data.event_plan_hold_worker_pin(target,manifest);
+ IF canonical_json IS NULL OR octet_length(canonical_json)>25*(262144+1024)
+    OR raw_payloads IS NULL OR jsonb_typeof(raw_payloads)<>'object'
+    OR scope IS NULL OR request_key IS NULL OR char_length(request_key)>255 OR request_key<>btrim(request_key)
+ THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid held event request'; END IF;
+ input:=canonical_json::jsonb;
+ IF jsonb_typeof(input)<>'array' THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid hold request'; END IF;
+ n:=jsonb_array_length(input);
+ IF n NOT BETWEEN 1 AND 25 OR (scope='fanout' AND (n<2 OR request_key=''))
+    OR (scope<>'fanout' AND (n<>1 OR scope IS DISTINCT FROM input->0->>'endpoint'))
+    OR (SELECT count(*) FROM jsonb_object_keys(raw_payloads))<>n
+    OR (SELECT count(DISTINCT value->>'endpoint') FROM jsonb_array_elements(input))<>n
+ THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid held destination set'; END IF;
+ fingerprint:=sha256(convert_to(canonical_json,'UTF8'));
+ FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
+   IF jsonb_typeof(item)<>'object' OR item->>'endpoint' IS NULL
+      OR item->>'endpoint' !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+      OR jsonb_typeof(item->'event_type') IS DISTINCT FROM 'string'
+      OR (item->>'event_type') COLLATE "C" !~ '^[ -~]{1,160}$'
+      OR NOT item ? 'payload' OR (SELECT count(*) FROM jsonb_object_keys(item))<>3
+      OR jsonb_typeof(raw_payloads->(item->>'endpoint')) IS DISTINCT FROM 'string'
+   THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid held payload'; END IF;
+   raw:=raw_payloads->>(item->>'endpoint');
+   IF octet_length(raw) NOT BETWEEN 1 AND 262144 OR raw::jsonb IS DISTINCT FROM item->'payload'
+   THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid measured held payload'; END IF;
+   destination:=(item->>'endpoint')::uuid;
+   PERFORM 1 FROM hookstride_data.destinations d JOIN public.webhooks_endpoint e
+     ON e.id=d.id AND e.project_id=d.project_id
+     WHERE d.project_id=tenant AND d.id=destination AND d.active AND e.is_active
+       AND d.transport='http' AND e.transport='http' FOR SHARE OF d,e NOWAIT;
+   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held destination unavailable'; END IF;
+   storage_bytes:=storage_bytes+greatest(octet_length(raw),octet_length(item::text))
+     +pg_column_size(item)+512;
+ END LOOP;
+ BEGIN
+   FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
+     PERFORM hookstride_data.event_plan_meter_debit(owner_id,target,tenant,gen_random_uuid(),'outbound',
+       octet_length(raw_payloads->>(item->>'endpoint')),encode(sha256(fingerprint),'hex'));
+   END LOOP;
+   RAISE EXCEPTION USING ERRCODE='HSH01',MESSAGE='all held work can be funded';
+ EXCEPTION WHEN SQLSTATE 'HS429' THEN exhausted:=true;
+ END;
+ IF NOT exhausted THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold is not exhausted'; END IF;
+ -- The common legacy fleet capacity row serialises the physical shared budget.
+ SELECT * INTO capacity FROM hookstride_data.credit_hold_runtime WHERE singleton FOR UPDATE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='hold capacity unavailable'; END IF;
+ SELECT coalesce(sum(items),0) total_items,coalesce(sum(stored_bytes),0) total_bytes INTO totals
+ FROM (
+   SELECT items,stored_bytes FROM hookstride_data.credit_holds WHERE workspace_id=owner_id AND state='held'
+   UNION ALL
+   SELECT items,stored_bytes FROM hookstride_data.event_plan_holds WHERE workspace_id=owner_id AND state='held'
+ ) active_holds;
+ storage_bytes:=storage_bytes+octet_length(request_key)+octet_length(scope);
+ IF n>capacity.workspace_items-totals.total_items OR storage_bytes>capacity.workspace_bytes-totals.total_bytes
+    OR n>capacity.fleet_items-capacity.active_items OR storage_bytes>capacity.fleet_bytes-capacity.active_bytes
+ THEN RAISE EXCEPTION USING ERRCODE='HS430',MESSAGE='versioned hold buffer full'; END IF;
+ PERFORM hookstride_data.event_plan_hold_authority(owner_id,tenant,target,manifest);
+ PERFORM hookstride_data.event_plan_hold_worker_pin(target,manifest);
+ now_at:=clock_timestamp(); deadline:=now_at+interval '24 hours';
+ hold_id:=gen_random_uuid();
+ receipt_key:=CASE WHEN request_key='' THEN hold_id::text ELSE request_key END;
+ IF request_key='' THEN scope:='versioned-held-outbound'; END IF;
+ INSERT INTO hookstride_data.event_plan_holds(id,workspace_id,project_id,target_id,runtime_manifest_digest,
+   receipt_scope,receipt_key,fingerprint,items,stored_bytes,accepted_at,expires_at)
+ VALUES(hold_id,owner_id,tenant,target,manifest,scope,receipt_key,fingerprint,n,storage_bytes,now_at,deadline);
+ FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
+   destination:=(item->>'endpoint')::uuid; event_id:=gen_random_uuid();
+   INSERT INTO hookstride_data.events(id,project_id,destination_id,event_type,payload,status,
+     created_at,idempotency_key,credit_hold_expires_at,versioned_hold_id)
+   VALUES(event_id,tenant,destination,item->>'event_type',item->'payload','held_for_credits',
+     now_at,nullif(request_key,''),deadline,hold_id);
+   INSERT INTO hookstride_data.event_plan_hold_items(hold_id,event_id,destination_id,raw_bytes,body_digest)
+   VALUES(hold_id,event_id,destination,octet_length(raw_payloads->>destination::text),
+     sha256(convert_to((item->'payload')::text,'UTF8')));
+   output:=output||jsonb_build_array(jsonb_build_object('id',event_id,'endpoint',destination,
+     'event_type',item->>'event_type','status','held_for_credits','credit_hold_expires_at',deadline));
+ END LOOP;
+ INSERT INTO hookstride_data.acceptance_receipts(project_id,scope,idempotency_key,fingerprint,result)
+ VALUES(tenant,scope,receipt_key,fingerprint,output)
+ ON CONFLICT ON CONSTRAINT acceptance_receipts_pkey DO UPDATE SET result=excluded.result
+ WHERE acceptance_receipts.versioned_acceptance_xid=pg_current_xact_id()
+   AND acceptance_receipts.fingerprint=excluded.fingerprint
+   AND acceptance_receipts.result='[]'::jsonb;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS409',MESSAGE='held receipt differs'; END IF;
+ UPDATE hookstride_data.credit_hold_runtime SET active_items=active_items+n,
+   active_bytes=active_bytes+storage_bytes WHERE singleton;
+ PERFORM hookstride_data.event_plan_hold_authority(owner_id,tenant,target,manifest);
+ PERFORM hookstride_data.event_plan_hold_worker_pin(target,manifest);
+ RETURN QUERY SELECT output,now_at;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_hold_outbound(uuid,uuid,uuid,text,text,text,text,jsonb) FROM PUBLIC;
+
+-- Release never changes the accepted ID or stored measured size. All meter
+-- parts, outbox rows, status and receipt transition are one DB transaction.
+CREATE FUNCTION hookstride_data.event_plan_finalize_hold(requested_hold uuid,release_funded boolean)
+RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+DECLARE h hookstride_data.event_plan_holds%ROWTYPE; item record; now_at timestamptz; final_state text;
+BEGIN
+ SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=requested_hold;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held receipt unavailable'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||h.workspace_id::text,0));
+ SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=requested_hold FOR UPDATE NOWAIT;
+ IF h.state<>'held' THEN RETURN h.state; END IF;
+ now_at:=clock_timestamp();
+ IF now_at>=h.expires_at THEN final_state:='expired';
+ ELSIF NOT release_funded THEN RETURN 'held';
+ ELSE
+   PERFORM hookstride_data.event_plan_hold_authority(h.workspace_id,h.project_id,h.target_id,h.runtime_manifest_digest);
+   PERFORM hookstride_data.event_plan_hold_worker_pin(h.target_id,h.runtime_manifest_digest);
+   FOR item IN SELECT i.*,e.event_type,e.payload FROM hookstride_data.event_plan_hold_items i
+     JOIN hookstride_data.events e ON e.id=i.event_id AND e.project_id=h.project_id
+       AND e.destination_id=i.destination_id AND e.versioned_hold_id=h.id
+     JOIN hookstride_data.destinations d ON d.id=e.destination_id AND d.project_id=e.project_id
+     JOIN public.webhooks_endpoint p ON p.id=d.id AND p.project_id=d.project_id
+     WHERE i.hold_id=h.id AND e.status='held_for_credits' AND d.active AND p.is_active
+       AND d.transport='http' AND p.transport='http'
+     ORDER BY i.destination_id FOR SHARE OF d,p NOWAIT FOR UPDATE OF e NOWAIT
+   LOOP
+     IF sha256(convert_to(item.payload::text,'UTF8'))<>item.body_digest
+       THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held payload differs'; END IF;
+     PERFORM hookstride_data.event_plan_meter_debit(h.workspace_id,h.target_id,h.project_id,item.event_id,
+       'outbound',item.raw_bytes,
+       encode(sha256(h.fingerprint||convert_to(item.destination_id::text,'UTF8')),'hex'));
+   END LOOP;
+   PERFORM hookstride_data.event_plan_hold_authority(h.workspace_id,h.project_id,h.target_id,h.runtime_manifest_digest);
+   PERFORM hookstride_data.event_plan_hold_worker_pin(h.target_id,h.runtime_manifest_digest);
+   IF clock_timestamp()>=h.expires_at THEN
+    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold expired during funding';
+   END IF;
+   final_state:='released';
+ END IF;
+ UPDATE hookstride_data.event_plan_holds SET state=final_state,finalized_at=clock_timestamp(),
+   transition_xid=pg_current_xact_id() WHERE id=h.id;
+ UPDATE hookstride_data.events e SET
+   status=CASE final_state WHEN 'released' THEN 'pending' ELSE 'expired_for_credits' END,
+   payload=CASE final_state WHEN 'released' THEN payload ELSE 'null'::jsonb END
+ WHERE e.project_id=h.project_id AND e.versioned_hold_id=h.id AND e.status='held_for_credits';
+ IF final_state='released' THEN
+   INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination)
+   SELECT i.event_id,h.project_id,i.destination_id FROM hookstride_data.event_plan_hold_items i WHERE i.hold_id=h.id;
+ END IF;
+ UPDATE hookstride_data.acceptance_receipts r SET result=(
+   SELECT jsonb_agg(entries.item||jsonb_build_object('status',CASE final_state WHEN 'released' THEN 'pending'
+     ELSE 'expired_for_credits' END) ORDER BY entries.ordinal)
+   FROM jsonb_array_elements(r.result) WITH ORDINALITY entries(item,ordinal)
+ ) WHERE (r.project_id,r.scope,r.idempotency_key,r.fingerprint)=(h.project_id,h.receipt_scope,h.receipt_key,h.fingerprint);
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held receipt unavailable'; END IF;
+ UPDATE hookstride_data.credit_hold_runtime SET active_items=active_items-h.items,
+   active_bytes=active_bytes-h.stored_bytes WHERE singleton
+   AND active_items>=h.items AND active_bytes>=h.stored_bytes;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold capacity differs'; END IF;
+ IF final_state='released' THEN
+   IF clock_timestamp()>=h.expires_at THEN
+     RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold expired before commit';
+   END IF;
+   PERFORM hookstride_data.event_plan_hold_authority(h.workspace_id,h.project_id,h.target_id,h.runtime_manifest_digest);
+   PERFORM hookstride_data.event_plan_hold_worker_pin(h.target_id,h.runtime_manifest_digest);
+ END IF;
+ RETURN final_state;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_finalize_hold(uuid,boolean) FROM PUBLIC;
+
+-- The dedicated worker receives only one scoped processing function, never
+-- owner table access. No GRANT is performed here.
+CREATE FUNCTION hookstride_data.process_event_plan_hold(tenant uuid,requested_hold uuid,release_funded boolean)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $hold$
+DECLARE r hookstride_data.event_plan_hold_runtime%ROWTYPE; caller oid;
+ h hookstride_data.event_plan_holds%ROWTYPE; final_state text;
+BEGIN
+ SELECT oid INTO caller FROM pg_roles WHERE rolname=session_user;
+ SELECT * INTO r FROM hookstride_data.event_plan_hold_runtime
+ WHERE singleton AND worker_login_oid=caller FOR SHARE NOWAIT;
+ IF NOT FOUND OR current_setting('role',true) IS DISTINCT FROM 'none'
+    OR hookstride_data.event_plan_hold_worker_role(caller) IS DISTINCT FROM true
+    OR r.worker_until<=clock_timestamp() OR r.worker_until>clock_timestamp()+interval '120 seconds'
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='hold worker unavailable'; END IF;
+ SELECT * INTO h FROM hookstride_data.event_plan_holds
+ WHERE id=requested_hold AND project_id=tenant AND target_id=r.target_id
+   AND runtime_manifest_digest=r.runtime_manifest_digest;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS404',MESSAGE='held receipt unavailable'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||h.workspace_id::text,0));
+ PERFORM hookstride_data.event_plan_hold_worker_pin(r.target_id,r.runtime_manifest_digest);
+ final_state:=hookstride_data.event_plan_finalize_hold(requested_hold,release_funded);
+ PERFORM hookstride_data.event_plan_hold_worker_pin(r.target_id,r.runtime_manifest_digest);
+ RETURN final_state;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.process_event_plan_hold(uuid,uuid,boolean) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.guard_event_plan_held_receipt()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+DECLARE h hookstride_data.event_plan_holds%ROWTYPE;
+BEGIN
+ SELECT * INTO h FROM hookstride_data.event_plan_holds
+ WHERE project_id=OLD.project_id AND receipt_scope=OLD.scope AND receipt_key=OLD.idempotency_key;
+ IF FOUND THEN
+   IF h.state='held' AND (TG_OP='DELETE' OR h.creation_xid<>pg_current_xact_id()) THEN
+     RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held receipt immutable';
+   END IF;
+   IF TG_OP='UPDATE' AND (NEW.project_id,NEW.scope,NEW.idempotency_key,NEW.fingerprint)
+        IS DISTINCT FROM (OLD.project_id,OLD.scope,OLD.idempotency_key,OLD.fingerprint)
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held receipt lineage immutable'; END IF;
+   IF h.state<>'held' AND TG_OP='UPDATE' AND h.transition_xid<>pg_current_xact_id()
+      AND NEW.result IS DISTINCT FROM OLD.result
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='final hold receipt immutable'; END IF;
+ END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_event_plan_held_receipt() FROM PUBLIC;
+CREATE TRIGGER guard_event_plan_held_receipt BEFORE UPDATE OR DELETE ON hookstride_data.acceptance_receipts
+ FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_event_plan_held_receipt();

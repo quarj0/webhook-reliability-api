@@ -7,9 +7,11 @@ on:
       - review/dev-event-plan-source-activation-20261227
       - review/dev-event-plan-restricted-outbound-20261227
       - review/dev-event-plan-restricted-replay-20261227
+      - review/dev-event-plan-versioned-holds-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
+      - 'dataplane/event_plan_holds.sql'
       - 'dataplane/event_plan_outbound_acceptance*'
       - 'dataplane/versioned_outbound_acceptance_witness.sql'
       - 'dataplane/intake.go'
@@ -157,6 +159,7 @@ jobs:
               "test_replay_schema_refuses_prior_draft_without_mutation",
               "test_restricted_actual_https_manual_replay_scope_and_exact_debit",
               "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
+              "test_versioned_outbound_hold_tls_release_and_expiry",
               "test_restricted_outbound_actual_https_grandfathered_event_credit",
               "test_versioned_witness_rejects_committed_event_and_unconsumed_marker",
               "test_actual_atomic_event_plan_activation_settles_old_flex",
