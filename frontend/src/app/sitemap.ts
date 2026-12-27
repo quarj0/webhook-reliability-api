@@ -8,6 +8,8 @@ const publicPaths = [
   "/compare/hookdeck",
   "/compare/svix",
   "/docs",
+  "/docs/cli",
+  "/changelog",
   "/docs/reference",
   "/docs/performance",
   "/how-it-works",

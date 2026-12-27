@@ -82,7 +82,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
               <li>
                 <Link href="/docs/reference">API reference</Link>
               </li>
-              <li><Link href="/security">Security model</Link></li>
+              <li><Link href="/docs/cli">CLI &amp; console</Link></li>
+              <li><Link href="/changelog">Changelog</Link></li>
               <li><Link href="/tools">Developer tools</Link></li>
               <li><Link href="/use-cases">Use cases</Link></li>
               <li><Link href="/guides/at-least-once-delivery-and-idempotency">Delivery and idempotency guide</Link></li>
