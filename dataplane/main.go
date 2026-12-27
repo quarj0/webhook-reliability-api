@@ -16,11 +16,15 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-mtls-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-probe-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-mtls-ingress|serve-mtls-issuer|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-probe-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
 	originalCommand := os.Args[1]
+	if originalCommand == "serve-mtls-issuer" {
+		runManagedMTLSIssuer()
+		return
+	}
 	command, err := stagingRuntimeCommand(originalCommand)
 	if err != nil {
 		log.Fatal("could not clear retired staging project selectors")

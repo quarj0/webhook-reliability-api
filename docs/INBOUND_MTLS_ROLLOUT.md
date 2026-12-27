@@ -121,16 +121,73 @@ development website acceptance remain operator commissioning prerequisites.
 ### Client ownership and rotation
 
 Use one shared TLS ingress hostname per deployment, not a paid per-customer
-hostname. The sender owns and keeps its private key. Generate the key and CSR
-locally, obtain a client-auth leaf from a CA trusted by that deployment, and
-upload only that leaf PEM to the authenticated project preparation endpoint.
-Do not upload a private key, arbitrary trust root, or a certificate chain to
-this endpoint. Registration is not a certificate issuer; arbitrary self-signed
-leaves do not gain trust. A production self-service issuing CA or customer CA
-registration service would require its own reviewed issuer/trust lifecycle;
-never add an unverified customer root to the global bundle. For an initial
-isolated dev rehearsal the operator can use a dedicated disposable CA and
-leaf, and retain keys only on the sender.
+hostname. The sender owns and keeps its private key. Generate the client key
+and CSR locally. The authenticated project preparation endpoint accepts either
+a signed public CSR (managed issuance) or an already-issued single public
+client-auth leaf (import). Never send a private key, arbitrary trust root or
+certificate chain. Arbitrary self-signed client leaves do not gain trust.
+
+Managed issuance accepts a public CSR only, without requested extensions, for
+a maximum of 30 days bounded by the current paid authority and issuer CA
+expiry. It returns the signed public leaf and the separate one-time send token.
+The underlying client private key remains local to the sender. Each certificate
+has a random serial, CA:false, clientAuth only, an opaque request ID as subject
+and no requester-controlled SAN or extensions. The fingerprint, generation,
+authority and expiry bind the token to the exact scoped project. The issuer
+serial is included in the existing redacted credential audit, never private
+material. Rotate by generating a new CSR/credential, switching clients and
+revoking the old token. A certificate without its live bound token cannot admit
+events, including on pre-existing TLS connections.
+
+### Managed issuer infrastructure
+
+The independent Go command `serve-mtls-issuer` has no application or Go
+database access, public webhook route, proxy routing, or client key storage.
+The optional development overlays
+`docker-compose.coolify.staging.mtls-issuer.yml` and
+`docker-compose.go-staging.mtls-issuer.yml` join a dedicated operator-created
+internal Docker bridge named `hookstride-mtls-issuer-staging` (verify
+`Internal:true`, no unrelated service). Only the Django API and the issuer
+join this network. The issuer has no host ports and no Traefik router. The
+Django client uses the exact private alias `hookstride-mtls-issuer:8094`,
+bounded total transport deadline and no environment proxy or redirects.
+
+Commission a separate managed development CA (never production material)
+once; only its short-lived online issuer private key is mounted at
+`/run/mtls-issuer/issuer.key` in the isolated issuer container (read-only,
+0600, readable by UID 65532). Keep the operator trust root offline if using
+an intermediate. Its public issuer certificate is mounted separately in Django
+to independently verify the receipt; the mTLS listener's approved CA bundle
+must trust the managed CA. The issuer accepts only the published Ed25519 public
+verifier derived for this separate purpose from the strong Django deployment
+secret. Export exclusively the public verifier from the exact approved
+Django runtime under the operator's local control, using:
+
+```sh
+python manage.py shell -c 'from apps.destinations.inbound_mtls_issuer import issuer_authorizer, _b64; print(_b64(issuer_authorizer().public_key().public_bytes_raw()))'
+```
+
+Save that public line into the operator-local `control-verifier` bind file;
+do not print or extract the Django secret, CA key or customer key. Deploy the
+three reviewed file binds from `/run/hookstride-mtls-issuer-staging` only after
+explicit approval; there is no user-facing feature toggle. The fixed issuer
+endpoint verifies an independently scoped, short-lived (15 seconds) canonical
+Ed25519 signed command, checks the CSR signature and allowable public key, denies
+replays, shares no database and signs only the constrained leaf. Django
+validates the returned leaf against the pinned public CA, exact CSR key, opaque
+subject and expiry, and rechecks the paid authority before persisting the
+credential. Unavailable or unverifiable issuance returns 503 and never issues
+a send token; no retry or fallback to uncontrolled CA trust. An orphan public
+leaf after an interrupted issuance has no token and cannot admit events.
+
+This is a source and isolated test implementation, not a live managed CA.
+Before customer-facing availability verify the actual dedicated issuer and
+listener topology, scoped grants, trusted CA and server identity, signed
+disposable event acceptance, duplicate accounting, revocation and ordinary
+route isolation. Do not add arbitrary client-supplied CAs to the global trust
+bundle. Rotate the deployment CA and authorization verifier using reviewed
+overlap/removal of old roots and bounded certificate lifetime; no key
+material in repository, build, command arguments or logs.
 
 Rotate by preparing a new leaf/token in the same eligible project, verifying
 its dedicated listener acceptance, switching the client, then revoking the

@@ -66,7 +66,7 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
 	}
 	ca, signer := inboundTestCA(t)
 	serverPair := inboundTestLeaf(t, ca, signer, true, 2)
-	clientPair := inboundTestLeaf(t, ca, signer, false, 3)
+	clientPair := managedFixtureLeaf(t, ca, signer, workspace, tenant.project)
 	otherPair := inboundTestLeaf(t, ca, signer, false, 4)
 	trust := x509.NewCertPool()
 	trust.AddCert(ca)

@@ -1,14 +1,23 @@
 """Scoped dormant inbound credential lifecycle and projection tests."""
 
+import base64
 import hashlib
-from datetime import timedelta
+import json
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
+from apps.destinations.inbound_mtls_issuer import DOMAIN, issuer_authorizer
 from apps.destinations.inbound_mtls_projection import read_inbound_mtls_projection
 from apps.destinations.models import InboundMTLSCredential, ProjectMTLSEntitlement
 from apps.webhooks.models import Account, Project
@@ -165,3 +174,146 @@ class InboundMTLSCredentialTests(TestCase):
         row = InboundMTLSCredential.objects.get(pk=result.data["credential"]["id"])
         self.assertEqual(row.enterprise_contract_id, replacement.pk)
         self.assertEqual(len(read_inbound_mtls_projection(self.project, now=timezone.now())), 1)
+
+
+    def csr_fixture(self):
+        client_key = ec.generate_private_key(ec.SECP256R1())
+        csr = (
+            x509.CertificateSigningRequestBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "local only")]))
+            .sign(client_key, hashes.SHA256())
+        )
+        return {
+            "name": "Managed client",
+            "csr_pem": csr.public_bytes(serialization.Encoding.PEM).decode(),
+            "expires_days": 7,
+        }, client_key
+
+    @override_settings(SECRET_KEY="fixture-only-csr-issuer-" * 3)
+    def test_managed_csr_issuer_flex_team_exact_scope_and_public_leaf(self):
+        ca_key = ec.generate_private_key(ec.SECP256R1())
+        now = timezone.now()
+        ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "disposable issuer")])
+        ca = (
+            x509.CertificateBuilder()
+            .subject_name(ca_name)
+            .issuer_name(ca_name)
+            .public_key(ca_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=1))
+            .not_valid_after(now + timedelta(days=30))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(
+                x509.KeyUsage(False, False, False, False, False, True, True, False, False),
+                critical=True,
+            )
+            .sign(ca_key, hashes.SHA256())
+        )
+        data, client_key = self.csr_fixture()
+        observed = []
+
+        async def synthetic_issuer(body, signature):
+            issuer_authorizer().public_key().verify(
+                base64.urlsafe_b64decode(signature + "=="), DOMAIN + body,
+            )
+            command = json.loads(body)
+            self.assertEqual(command["project_id"], str(self.project.pk))
+            self.assertEqual(command["workspace_id"], str(self.account.pk))
+            self.assertEqual(command["authority_kind"], "subscription")
+            self.assertTrue(command["authority_epoch"])
+            csr = x509.load_der_x509_csr(
+                base64.urlsafe_b64decode(command["csr_der"] + "==")
+            )
+            self.assertTrue(csr.is_signature_valid)
+            self.assertEqual(
+                csr.public_key().public_numbers(), client_key.public_key().public_numbers()
+            )
+            observed.append(command)
+            cert = (
+                x509.CertificateBuilder()
+                .subject_name(x509.Name([
+                    x509.NameAttribute(NameOID.COMMON_NAME, command["request_id"])
+                ]))
+                .issuer_name(ca_name)
+                .public_key(csr.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - timedelta(seconds=30))
+                .not_valid_after(datetime.fromtimestamp(command["expires_at"], UTC))
+                .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+                .add_extension(
+                    x509.KeyUsage(True, False, False, False, False, False, False, False, False),
+                    critical=True,
+                )
+                .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), False)
+                .sign(ca_key, hashes.SHA256())
+            )
+            return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+        with (
+            patch("apps.destinations.inbound_mtls_issuer._issuer_ca", return_value=ca),
+            patch("apps.destinations.inbound_mtls_issuer._issue", side_effect=synthetic_issuer)
+            as issue,
+        ):
+            self.assertEqual(
+                self.client.post(self.url(), data, format="json", secure=True).status_code, 403
+            )
+            for plan in ("flex", "team"):
+                purchase = ProjectSubscription.objects.create(
+                    project=self.project,
+                    provider="direct",
+                    plan_code=plan,
+                    status="active",
+                    metadata={"flex_credits": 25000},
+                    current_period_end=now + timedelta(hours=2) if plan == "team" else None,
+                )
+                result = self.client.post(self.url(), data, format="json", secure=True)
+                self.assertEqual(result.status_code, 201, result.data)
+                self.assertEqual(observed[-1]["authority_id"], str(purchase.pk))
+                cert = x509.load_pem_x509_certificate(result.data["certificate_pem"].encode())
+                cert.verify_directly_issued_by(ca)
+                row = InboundMTLSCredential.objects.get(pk=result.data["credential"]["id"])
+                self.assertEqual(
+                    row.certificate_fingerprint, cert.fingerprint(hashes.SHA256()).hex()
+                )
+                self.assertEqual(row.paid_subscription_id, purchase.pk)
+                if purchase.current_period_end:
+                    self.assertLessEqual(row.expires_at, purchase.current_period_end)
+                self.assertFalse(result.data["runtime_available"])
+                self.assertNotIn(b"PRIVATE KEY", result.content)
+                self.assertEqual(
+                    self.client.delete(
+                        self.url() + f"credentials/{row.pk}/", secure=True,
+                    ).status_code,
+                    200,
+                )
+                purchase.delete()
+            self.assertEqual(issue.call_count, 2)
+
+    def test_managed_csr_validation_and_unavailable_issuer_no_token(self):
+        self.grant()
+        data, _ = self.csr_fixture()
+        with patch("apps.destinations.inbound_mtls_issuer._issuer_ca", side_effect=OSError):
+            for invalid in (
+                {**data, "private_key_pem": "not accepted"},
+                {**data, "certificate_pem": self.input()["certificate_pem"]},
+                {**data, "csr_pem": "invalid"},
+                {**data, "expires_days": 31},
+            ):
+                self.assertEqual(
+                    self.client.post(self.url(), invalid, format="json", secure=True).status_code,
+                    400,
+                )
+            result = self.client.post(self.url(), data, format="json", secure=True)
+            self.assertEqual(result.status_code, 503)
+            self.assertNotIn("whmtls_", str(result.data))
+            self.assertEqual(
+                self.client.post(
+                    self.url(self.other), data, format="json", secure=True,
+                ).status_code,
+                404,
+            )
+            self.login(self.dev)
+            self.assertEqual(
+                self.client.post(self.url(), data, format="json", secure=True).status_code, 403
+            )
+        self.assertFalse(InboundMTLSCredential.objects.exists())

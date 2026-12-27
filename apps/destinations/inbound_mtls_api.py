@@ -21,6 +21,12 @@ from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import WorkspaceAuditEvent
+from apps.destinations.inbound_mtls_issuer import (
+    CSR_LIMIT,
+    MAX_CERT_DAYS,
+    issue_client_certificate,
+    parse_csr,
+)
 from apps.destinations.models import InboundMTLSCredential
 from apps.destinations.mtls_api import mtls_project_scope
 from apps.destinations.mtls_credentials import CERTIFICATE_LIMIT, _certificates, _extension
@@ -70,18 +76,34 @@ def _client_certificate(value):
 
 class InboundMTLSInput(serializers.Serializer):
     name = serializers.CharField(max_length=100)
-    certificate_pem = serializers.CharField(max_length=CERTIFICATE_LIMIT, write_only=True)
+    certificate_pem = serializers.CharField(
+        max_length=CERTIFICATE_LIMIT, write_only=True, required=False,
+    )
+    csr_pem = serializers.CharField(max_length=CSR_LIMIT, write_only=True, required=False)
     expires_days = serializers.IntegerField(min_value=1, max_value=365)
 
     def to_internal_value(self, data):
-        if not isinstance(data, dict) or set(data) != set(self.fields):
+        common = {"name", "expires_days"}
+        if not isinstance(data, dict) or set(data) not in (
+            common | {"certificate_pem"}, common | {"csr_pem"},
+        ):
             raise ValidationError(
-                {"non_field_errors": ["Submit only name, client certificate and expiry."]}
+                {"non_field_errors": [
+                    "Submit name, expiry and exactly one public certificate or CSR."
+                ]}
             )
         return super().to_internal_value(data)
 
     def validate_certificate_pem(self, value):
         return _client_certificate(value)
+
+    def validate_csr_pem(self, value):
+        return parse_csr(value)
+
+    def validate(self, attrs):
+        if "csr_pem" in attrs and attrs["expires_days"] > MAX_CERT_DAYS:
+            raise ValidationError("Managed client certificates expire within 30 days.")
+        return attrs
 
 
 class InboundMTLSMetadata(serializers.Serializer):
@@ -106,6 +128,7 @@ class InboundMTLSStatus(serializers.Serializer):
 class InboundMTLSIssueResult(serializers.Serializer):
     credential = InboundMTLSMetadata()
     token = serializers.CharField()
+    certificate_pem = serializers.CharField(required=False)
     runtime_available = serializers.BooleanField()
 
 
@@ -161,13 +184,32 @@ class InboundMTLSCredentialsView(ControlPlaneAuthenticatedView):
             >= MAX_ACTIVE
         ):
             raise ValidationError("Revoke an existing inbound client credential first.")
-        fingerprint, cert_expiry = data.validated_data["certificate_pem"]
+        issued_pem = None
+        audit = {}
+        if "csr_pem" in data.validated_data:
+            issued_pem, fingerprint, cert_expiry, serial = issue_client_certificate(
+                project, grant, data.validated_data["csr_pem"],
+                days=data.validated_data["expires_days"],
+            )
+            # Never publish a grant whose commercial authority changed while
+            # the isolated issuer was preparing the public certificate.
+            fresh = mtls_contract(project)
+            if (
+                fresh is None
+                or binding_fields(fresh) != binding_fields(grant)
+                or cert_expiry > fresh.valid_until
+            ):
+                raise PermissionDenied("The paid workspace authority has changed.")
+            grant = fresh
+            audit = {"issuer_serial": serial}
+        else:
+            fingerprint, cert_expiry = data.validated_data["certificate_pem"]
         expires = min(
             now + timedelta(days=data.validated_data["expires_days"]),
             cert_expiry,
             grant.valid_until,
         )
-        if expires <= now:
+        if expires <= timezone.now():
             raise ValidationError("The certificate or contract expires too soon.")
         raw = "whmtls_" + secrets.token_hex(32)
         internal = secrets.token_hex(32)
@@ -189,12 +231,13 @@ class InboundMTLSCredentialsView(ControlPlaneAuthenticatedView):
             actor=request.user,
             action="mtls.inbound.prepared",
             subject=str(credential.pk),
-            metadata={"generation": str(credential.generation)},
+            metadata={"generation": str(credential.generation), **audit},
         )
         return Response(
             {
                 "credential": InboundMTLSMetadata(credential).data,
                 "token": raw,
+                **({"certificate_pem": issued_pem} if issued_pem is not None else {}),
                 "runtime_available": False,
             },
             status=201,
