@@ -6,7 +6,7 @@ import uuid
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, ProgrammingError, connection, transaction
 from django.db.migrations.exceptions import IrreversibleError
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
@@ -28,6 +28,7 @@ FINAL = (CP, "0017_join_legacy_defaults_and_login_histories")
 BILL_MAIN = (BILL, "0005_free_go_allocation")
 BILL_DEV = (BILL, "0006_workspaceenterprisecontract")
 SEC_DEV = (SEC, "0006_workspacesamlconfiguration_enterprise_contract")
+SEC_FINAL = (SEC, "0007_saml_membership_revocation_search_path")
 
 
 def fixture_token(model, user, *, family="whrctl", method=None):
@@ -79,6 +80,86 @@ def create_synthetic_saml(apps, user, account, membership):
     return configuration, binding, token, raw
 
 
+def assert_restricted_revocation_scope(member, binding, new):
+    Member = new.get_model(CP, "AccountMembership")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT p.proconfig,p.prosecdef FROM pg_catalog.pg_trigger t
+               JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid
+               WHERE t.tgname='hookstride_saml_membership_revocation'"""
+        )
+        assert cursor.fetchone() == (["search_path=pg_catalog"], False)
+        cursor.execute(
+            "CREATE ROLE hookstride_auth_schema_writer NOLOGIN NOSUPERUSER "
+            "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+        )
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("GRANT USAGE ON SCHEMA public TO hookstride_auth_schema_writer")
+            cursor.execute(
+                "GRANT SELECT(id,role),UPDATE(role) ON public.controlplane_accountmembership "
+                "TO hookstride_auth_schema_writer"
+            )
+            cursor.execute(
+                "CREATE TEMP TABLE security_workspacesamlbinding "
+                "(membership_id uuid, invalidated_at timestamptz)"
+            )
+            cursor.execute(
+                "INSERT INTO pg_temp.security_workspacesamlbinding VALUES (%s,NULL)", [member.pk]
+            )
+            cursor.execute(
+                "GRANT SELECT,UPDATE ON pg_temp.security_workspacesamlbinding "
+                "TO hookstride_auth_schema_writer"
+            )
+
+        def update_with_hostile_path():
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute("SET LOCAL ROLE hookstride_auth_schema_writer")
+                cursor.execute("SET LOCAL search_path TO pg_temp, public")
+                cursor.execute(
+                    "UPDATE public.controlplane_accountmembership SET role='viewer' WHERE id=%s",
+                    [member.pk],
+                )
+
+        # Security INVOKER must not grant a role missing the exact real table privilege.
+        try:
+            update_with_hostile_path()
+        except ProgrammingError as error:
+            assert getattr(error.__cause__, "sqlstate", None) == "42501", str(error)
+        else:
+            raise AssertionError("Revocation trigger used shadow table or widened role")
+        assert Member.objects.get(pk=member.pk).role == "developer"
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT invalidated_at FROM public.security_workspacesamlbinding WHERE id=%s",
+                [binding.pk],
+            )
+            assert cursor.fetchone() == (None,)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "GRANT SELECT(membership_id,invalidated_at),UPDATE(invalidated_at) "
+                "ON public.security_workspacesamlbinding TO hookstride_auth_schema_writer"
+            )
+        update_with_hostile_path()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT invalidated_at FROM public.security_workspacesamlbinding WHERE id=%s",
+                [binding.pk],
+            )
+            invalidated = cursor.fetchone()[0]
+            assert invalidated is not None
+            cursor.execute(
+                "SELECT invalidated_at FROM pg_temp.security_workspacesamlbinding"
+            )
+            assert cursor.fetchone() == (None,)
+        return invalidated
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS pg_temp.security_workspacesamlbinding")
+            cursor.execute("DROP OWNED BY hookstride_auth_schema_writer")
+            cursor.execute("DROP ROLE hookstride_auth_schema_writer")
+
+
 def run():
     history = os.environ["AUTH_SCHEMA_CI_HISTORY"]
     assert history in {"main", "dev"}
@@ -91,7 +172,7 @@ def run():
     executor = MigrationExecutor(connection)
     leafs = executor.loader.graph.leaf_nodes()
     assert [leaf for leaf in leafs if leaf[0] == CP] == [FINAL]
-    assert [leaf for leaf in leafs if leaf[0] == SEC] == [SEC_DEV]
+    assert [leaf for leaf in leafs if leaf[0] == SEC] == [SEC_FINAL]
     assert [leaf for leaf in leafs if leaf[0] == BILL] == [BILL_DEV]
     others = [leaf for leaf in leafs if leaf[0] not in {CP, SEC, BILL}]
     initial = others + (
@@ -121,7 +202,7 @@ def run():
     executor.migrate(leafs)
     new = executor.loader.project_state(leafs).apps
     applied = MigrationRecorder(connection).applied_migrations()
-    assert {MAIN, DEV, LEGACY_DEFAULTS, FINAL, BILL_DEV, SEC_DEV} <= set(applied)
+    assert {MAIN, DEV, LEGACY_DEFAULTS, FINAL, BILL_DEV, SEC_DEV, SEC_FINAL} <= set(applied)
     Identity = new.get_model(CP, "UserPublicIdentity")
     identity = Identity.objects.get(user_id=user.pk)
     if prior_identity:
@@ -176,14 +257,20 @@ def run():
     assert_denied(raw.replace("whrsam_", "whrctl_", 1))
     assert_legacy_auth(legacy_raw, user.pk)
 
-    # Database trigger protects against old ORM/bulk membership updates.
-    OldMember.objects.filter(pk=member.pk).update(role="viewer")
+    # A restricted invoker with hostile search_path cannot evade the real binding guard.
+    invalidated = assert_restricted_revocation_scope(member, binding, new)
     Binding = new.get_model(SEC, "WorkspaceSAMLBinding")
-    invalidated = Binding.objects.get(pk=binding.pk).invalidated_at
-    assert invalidated is not None
     OldMember.objects.filter(pk=member.pk).update(role="developer")
     assert Binding.objects.get(pk=binding.pk).invalidated_at == invalidated
     assert_denied(raw)
+    # The forward security fence also refuses downgrade to the unqualified trigger.
+    try:
+        MigrationExecutor(connection).migrate([SEC_DEV])
+    except IrreversibleError:
+        pass
+    else:
+        raise AssertionError("Unsafe historic revocation behavior restored")
+    assert SEC_FINAL in MigrationRecorder(connection).applied_migrations()
 
     try:
         with transaction.atomic():

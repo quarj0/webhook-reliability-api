@@ -14,7 +14,7 @@ schema histories, without copying DEV authentication/runtime wholesale.
   revocation, recovery credential and domain schemas. Approved enterprise
   contract reference requires exact billing 0006 only; no commercial data,
   paid-plan epoch, checkout or billing runtime is added. No security 0007 paid
-  Team authority is included. The separate DEV billing 0007 notification
+  Team authority is included. A new forward-only security 0007 revocation\n  search-path hardening migration retains the immutable historic 0003 trigger\n  identity; future paid security 0007 uses its distinct existing identity and\n  an empty join. The separate DEV billing 0007 notification
   metadata is not part of this review.
 - Existing control token issuance stays ordinary whrctl, rejects the distinct
   whrsam bearer family and additionally rejects SAML-labelled rows even if a
@@ -27,7 +27,9 @@ runtime history. Both converge on the unchanged reviewed join and the dormant
 schema. Tests prove old ordinary credentials and writers remain valid, legacy
 overlap defaults permit omitted fields, existing assigned public IDs and
 synthetic SAML session rows survive, membership revocation trigger prevents
-resurrection, old pilot grant cannot be set, the distinct or mislabeled bearer
+resurrection, restricted invoker without real binding permission fails closed,
+malicious temporary relation and search_path cannot divert the real update,
+security hardening downgrade is refused, old pilot grant cannot be set, the distinct or mislabeled bearer
 is denied, no contract is created, and no actual SAML route is mounted.
 
 The public identity migration assigns immutable opaque IDs and intentionally
