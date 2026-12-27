@@ -89,6 +89,8 @@ BEGIN
          AND hookstride_data.event_plan_meter_current_scope_matches(l.lot_id,l.workspace_id,l.target_id)'
        INTO eligible USING wid,target;
     RETURN eligible<>1;
+EXCEPTION WHEN undefined_column OR undefined_function OR undefined_table THEN
+    RETURN true;
 END;
 $custom$;
 REVOKE ALL ON FUNCTION hookstride_data.custom_preparation_conflicting_event_plan_lot(uuid,uuid) FROM PUBLIC;

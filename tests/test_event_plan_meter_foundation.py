@@ -51,6 +51,7 @@ from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.billing.workspace_entitlements import (
     WorkspacePlanUnavailable,
+    can_invite,
     effective_resource_plan,
     workspace_plan_features,
     workspace_project_allowance,
@@ -3245,6 +3246,31 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         self._run_restricted_outbound("retention-team")
         self.assertEqual(self.consumed(lot),2)
 
+    def test_versioned_balance_exact_workspace_and_policy(self):
+        legacy = self.client.get(self.prefix+"versioned-balance/", secure=True)
+        self.assertEqual(legacy.status_code,200)
+        self.assertEqual(legacy.data["code"],"LEGACY_BILLING_AUTHORITY")
+        self.assertIsNone(legacy.data["balances"])
+        self._activate_free()
+        self.assertEqual(self.debit(size=65537),("payload-64kib-v1",2,False))
+        response=self.client.get(self.prefix+"versioned-balance/",secure=True)
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual((response.data["plan"],response.data["project_limit"]),("free",1))
+        self.assertFalse(response.data["runtime_available"])
+        row=response.data["balances"][0]
+        self.assertEqual((row["kind"],row["policy"],row["allocated"],row["consumed"],
+                          row["remaining"],row["rollover"]),
+                         ("free","payload-64kib-v1",50000,2,49998,False))
+        other=verified_user(
+            email=f"foreign-balance-{uuid4()}@example.invalid",workspace_name="Foreign balance",
+        )
+        other_project=create_test_project(other)
+        result=self.client.get(
+            f"/control/v2/projects/{other_project.pk}/billing/versioned-balance/",secure=True,
+        )
+        self.assertEqual(result.status_code,404)
+        self.assertNotIn("balances",result.data)
+
     def test_restricted_outbound_actual_https_atomic_meter_and_idempotency(self):
         purchase=self.make_purchase()
         with patch("apps.billing.event_plan_runtime.activation_runtime_ready",return_value=True):
@@ -3300,6 +3326,27 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 (purchase.pk,),
             )
             self.assertEqual(cursor.fetchone()[0],25000)
+
+        allowance=workspace_project_allowance(self.project.account_id)
+        self.assertEqual((allowance.plan,allowance.limit,allowance.can_create),("flex",1,False))
+        self.assertTrue(can_invite(self.project.account_id))
+        self.assertTrue(workspace_plan_features(self.project.account_id)["included"]["bulk_replay"])
+        response=self.client.get(self.prefix+"versioned-balance/",secure=True)
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual(response.data["balances"][0]["remaining"],0)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE purchase_id=%s",
+                (purchase.pk,),
+            )
+            lot_id=cursor.fetchone()[0]
+        self.assertEqual(self._reconcile_lot(lot_id),"consumed")
+        with self.assertRaises(WorkspacePlanUnavailable):
+            effective_resource_plan(self.project.account_id)
+        self.assertFalse(legacy_intake_allowed(self.project.account_id))
+        unavailable=self.client.get(self.prefix+"versioned-balance/",secure=True)
+        self.assertEqual(unavailable.status_code,503)
+        self.assertIsNone(unavailable.data["balances"])
 
     def test_replay_schema_refuses_prior_draft_without_mutation(self):
         with connection.cursor() as cursor:

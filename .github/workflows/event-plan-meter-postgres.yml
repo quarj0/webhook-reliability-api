@@ -22,6 +22,7 @@ on:
       - review/dev-event-plan-inbound-polling-20261227
       - review/dev-event-plan-inbound-holds-20261227
       - review/dev-versioned-free-custom-source-20261227
+      - review/dev-versioned-catalog-entitlements-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -37,6 +38,7 @@ on:
       - 'dataplane/schema.sql'
       - 'dataplane/workspace_budget.sql'
       - 'tests/test_event_plan_meter_foundation.py'
+      - 'tests/test_versioned_public_billing_catalog.py'
       - 'apps/controlplane/**'
       - 'apps/security/**'
       - 'apps/ingress/**'
@@ -121,12 +123,13 @@ jobs:
       - name: Run actual PostgreSQL and mocked-provider regressions
         run: |
           set -euo pipefail
-          uv run pytest -q -rs tests/test_billing_payment_intents.py tests/test_versioned_commercial_offers.py tests/test_payment_authority_composition.py tests/test_custom_checkout_authority.py tests/test_event_plan_checkout_authority.py --junitxml="$RUNNER_TEMP/payment-authority.xml"
+          uv run pytest -q -rs tests/test_versioned_public_billing_catalog.py tests/test_billing_payment_intents.py tests/test_versioned_commercial_offers.py tests/test_payment_authority_composition.py tests/test_custom_checkout_authority.py tests/test_event_plan_checkout_authority.py --junitxml="$RUNNER_TEMP/payment-authority.xml"
           python3 - "$RUNNER_TEMP/payment-authority.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
           cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
           required = {
+              "test_exact_current_prices_and_no_checkout_authority",
               "test_missing_runtime_or_policy_never_fetches_fx_or_provider",
               "test_all_exact_flex_packs_and_team_marginal_bands",
               "test_verified_flex_funding_pending_without_reinterpreting_old_lot",
@@ -183,6 +186,7 @@ jobs:
               "test_replay_schema_refuses_prior_draft_without_mutation",
               "test_restricted_actual_https_manual_replay_scope_and_exact_debit",
               "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
+              "test_versioned_balance_exact_workspace_and_policy",
               "test_versioned_outbound_hold_tls_release_and_expiry",
               "test_versioned_polling_funded_https_and_actual_lease_ack",
               "test_versioned_mixed_http_polling_hold_releases_no_position_before_funding",
