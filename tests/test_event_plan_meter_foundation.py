@@ -1226,6 +1226,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute((ROOT/"dataplane/event_plan_holds.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
             cursor.execute((ROOT/"dataplane/event_plan_funded_retention.sql").read_text())
         with transaction.atomic(),connection.cursor() as cursor:
             purchase.activated_at=timezone.now()-timedelta(days=30)+timedelta(seconds=4)
@@ -1289,6 +1290,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute((ROOT/"dataplane/event_plan_holds.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
             cursor.execute((ROOT/"dataplane/event_plan_funded_retention.sql").read_text())
             for zone in ("UTC","America/New_York"):
                 cursor.execute("SELECT set_config('TimeZone',%s,true)",(zone,))

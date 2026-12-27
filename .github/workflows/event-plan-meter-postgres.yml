@@ -171,6 +171,8 @@ jobs:
               "test_versioned_polling_funded_https_and_actual_lease_ack",
               "test_versioned_mixed_http_polling_hold_releases_no_position_before_funding",
               "test_versioned_team_retention_survives_project_downgrade_and_real_prune",
+              "test_funded_team_retention_uses_actual_receipt_before_period_expiry",
+              "test_retention_elapsed_is_fixed_utc_seconds_across_dst",
               "test_restricted_outbound_actual_https_grandfathered_event_credit",
               "test_versioned_witness_rejects_committed_event_and_unconsumed_marker",
               "test_actual_atomic_event_plan_activation_settles_old_flex",
