@@ -118,3 +118,10 @@ def deliver_credit_hold_expiry_notices():
     from apps.billing.credit_hold_notices import dispatch_credit_hold_notices
 
     return dispatch_credit_hold_notices()
+
+
+@shared_task(name="apps.billing.tasks.deliver_versioned_hold_expiry_notices", time_limit=90)
+def deliver_versioned_hold_expiry_notices():
+    from apps.billing.versioned_hold_notices import dispatch_versioned_hold_notices
+
+    return dispatch_versioned_hold_notices()

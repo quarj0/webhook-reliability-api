@@ -3217,6 +3217,291 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     )
                     self.assertEqual(cursor.fetchone(),(False,True))
 
+    def test_versioned_hold_expiry_notices_typed_once_no_payment_or_payload(self):
+        from apps.billing.models import VersionedCreditHoldExpiryNotice, VersionedHoldNoticeHealth
+        from apps.billing.versioned_hold_notices import (
+            current_recipient,
+            dispatch_versioned_hold_notices,
+            pin_recipient,
+            transfer_versioned_hold_notices,
+        )
+        from apps.controlplane.models import AccountMembership
+
+        self._activate_free()
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            for filename in (
+                "polling_control_authority.sql","polling_runtime_authority.sql",
+                "polling_role_readiness.sql","polling_lease_schema.sql","polling_leases.sql",
+                "polling_projection.sql","event_plan_polling.sql","event_plan_holds.sql",
+                "event_plan_outbound_acceptance.sql","event_plan_funded_retention.sql",
+                "event_plan_inbound_acceptance.sql",
+                "event_plan_inbound_holds.sql","versioned_hold_expiry_notice.sql",
+            ):
+                cursor.execute((ROOT/"dataplane"/filename).read_text())
+            cursor.execute(
+                "CREATE ROLE versioned_notice_worker_fixture LOGIN NOINHERIT "
+                "PASSWORD 'synthetic-versioned-notice-worker'",
+            )
+            cursor.execute(
+                "GRANT USAGE ON SCHEMA hookstride_data TO versioned_notice_worker_fixture",
+            )
+            for signature in (
+                "process_event_plan_hold(uuid,uuid,boolean)",
+                "event_plan_hold_heartbeat(uuid,text)",
+                "event_plan_due_holds(uuid,text,integer,boolean)",
+                "event_plan_defer_hold(uuid,uuid)",
+            ):
+                cursor.execute(
+                    f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} "
+                    "TO versioned_notice_worker_fixture",
+                )
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_hold_runtime
+                   VALUES(true,%s,'versioned_notice_worker_fixture'::regrole::oid,%s,
+                          clock_timestamp()-interval '1 second',
+                          clock_timestamp()+interval '1 hour')""",
+                (self.target,"b"*64),
+            )
+        self.addCleanup(self._drop_versioned_notice_worker)
+        cfg=connection.settings_dict
+        dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+            user="versioned_notice_worker_fixture",password="synthetic-versioned-notice-worker",
+            sslmode="disable",
+        )
+        secret="synthetic-notice-no-provider-call"
+        with (
+            override_settings(RESEND_API_KEY=secret,AUTH_EMAIL_FROM="notice@example.invalid"),
+            patch("apps.billing.versioned_hold_notices.httpx.post") as send,
+            connect(dsn,autocommit=True) as worker,
+        ):
+            worker.execute(
+                "SELECT hookstride_data.event_plan_hold_heartbeat(%s,%s)",(self.target,"b"*64),
+            )
+            self.assertEqual(dispatch_versioned_hold_notices(),0)
+            self.assertTrue(VersionedHoldNoticeHealth.objects.filter(pk=1).exists())
+            send.assert_not_called()
+            workspace,tenant=self.project.account_id,self.project.pk
+            hold,receipt,source=uuid4(),uuid4(),uuid4()
+            raw=b'{"private":"synthetic"}'
+            fingerprint=hashlib.sha256(raw).digest()
+            accepted=timezone.now()-timedelta(hours=25)
+            deadline=accepted+timedelta(days=1)
+            finalized=timezone.now()-timedelta(minutes=10)
+            with transaction.atomic(),connection.cursor() as cursor:
+                # Complete synthetic historical zero-route inbound receipt;
+                # its exact live worker counterpart is tested separately.
+                # No source/target debit and no queued item for either state.
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_holds
+                       (id,workspace_id,project_id,target_id,runtime_manifest_digest,hold_kind,
+                        inbound_receipt_id,inbound_source_id,inbound_raw_bytes,inbound_routed,
+                        inbound_event_type,receipt_scope,receipt_key,fingerprint,items,
+                        stored_bytes,accepted_at,expires_at)
+                       VALUES(%s,%s,%s,%s,%s,'inbound',%s,%s,%s,0,'fixture.zero',
+                              %s,'zero-notice',%s,1,1024,%s,%s)""",
+                    (hold,workspace,tenant,self.target,"b"*64,receipt,source,len(raw),f"inbound:{source}",
+                     fingerprint,accepted,deadline),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.inbound_receipts
+                       (project_id,source_id,external_id,id,fingerprint,routed,accepted_at)
+                       VALUES(%s,%s,'zero-notice',%s,%s,0,%s)""",
+                    (tenant,source,receipt,fingerprint,accepted),
+                )
+                cursor.execute(
+                    """UPDATE hookstride_data.inbound_receipts
+                       SET versioned_hold_id=%s,credit_hold_status='held_for_credits',
+                           credit_hold_expires_at=%s WHERE id=%s""",(hold,deadline,receipt),
+                )
+                cursor.execute(
+                    "UPDATE hookstride_data.credit_hold_runtime "
+                    "SET active_items=1,active_bytes=1024 WHERE singleton",
+                )
+                cursor.execute(
+                    """UPDATE hookstride_data.event_plan_holds
+                       SET state='expired',finalized_at=%s,transition_xid=pg_current_xact_id()
+                       WHERE id=%s""",(finalized,hold),
+                )
+                cursor.execute(
+                    "UPDATE hookstride_data.inbound_receipts SET credit_hold_status="
+                    "'expired_for_credits' WHERE id=%s",(receipt,),
+                )
+                cursor.execute(
+                    "UPDATE hookstride_data.credit_hold_runtime "
+                    "SET active_items=0,active_bytes=0 WHERE singleton",
+                )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT expired_outbound_events,expired_inbound_notifications,"
+                    "expired_routed_items,notified_at FROM hookstride_data."
+                    "versioned_hold_expiry_notice "
+                    "WHERE hold_id=%s",(hold,),
+                )
+                self.assertEqual(cursor.fetchone(),(0,1,0,None))
+                cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts")
+                self.assertEqual(cursor.fetchone()[0],0)
+            def seed_late(count,ready=None,release=None):
+                # Sequential complete historical zero-route expiry witnesses
+                # may exceed concurrent physical hold capacity in one bucket.
+                # Never consume units or allocate a delivery position.
+                with transaction.atomic(),connection.cursor() as cursor:
+                    for _ in range(count):
+                        next_hold,next_receipt=uuid4(),uuid4()
+                        external=f"late-zero-{uuid4()}"
+                        cursor.execute(
+                            """INSERT INTO hookstride_data.event_plan_holds
+                               (id,workspace_id,project_id,target_id,runtime_manifest_digest,hold_kind,
+                                inbound_receipt_id,inbound_source_id,inbound_raw_bytes,inbound_routed,
+                                inbound_event_type,receipt_scope,receipt_key,fingerprint,items,
+                                stored_bytes,accepted_at,expires_at)
+                               VALUES(%s,%s,%s,%s,%s,'inbound',%s,%s,%s,0,'fixture.zero',
+                                      %s,%s,%s,1,1024,%s,%s)""",
+                            (next_hold,workspace,tenant,self.target,"b"*64,next_receipt,source,
+                             len(raw),f"inbound:{source}",external,fingerprint,accepted,deadline),
+                        )
+                        cursor.execute(
+                            """INSERT INTO hookstride_data.inbound_receipts
+                               (project_id,source_id,external_id,id,fingerprint,routed,accepted_at)
+                               VALUES(%s,%s,%s,%s,%s,0,%s)""",
+                            (tenant,source,external,next_receipt,fingerprint,accepted),
+                        )
+                        cursor.execute(
+                            """UPDATE hookstride_data.inbound_receipts
+                               SET versioned_hold_id=%s,credit_hold_status='held_for_credits',
+                                   credit_hold_expires_at=%s WHERE id=%s""",
+                            (next_hold,deadline,next_receipt),
+                        )
+                        cursor.execute(
+                            "UPDATE hookstride_data.credit_hold_runtime "
+                            "SET active_items=1,active_bytes=1024 WHERE singleton",
+                        )
+                        cursor.execute(
+                            """UPDATE hookstride_data.event_plan_holds SET state='expired',
+                               finalized_at=%s,transition_xid=pg_current_xact_id() WHERE id=%s""",
+                            (finalized,next_hold),
+                        )
+                        cursor.execute(
+                            "UPDATE hookstride_data.inbound_receipts SET credit_hold_status="
+                            "'expired_for_credits' WHERE id=%s",(next_receipt,),
+                        )
+                        cursor.execute(
+                            "UPDATE hookstride_data.credit_hold_runtime "
+                            "SET active_items=0,active_bytes=0 WHERE singleton",
+                        )
+                    if ready is not None:
+                        ready.set()
+                        self.assertTrue(release.wait(20))
+            ready,release=Event(),Event()
+            def delayed():
+                close_old_connections()
+                try:
+                    seed_late(1,ready,release)
+                finally:
+                    connections.close_all()
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future=executor.submit(delayed)
+                try:
+                    self.assertTrue(ready.wait(20))
+                    transfer_versioned_hold_notices(self.target)
+                    self.assertEqual(VersionedCreditHoldExpiryNotice.objects.count(),1)
+                finally:
+                    release.set()
+                future.result(timeout=30)
+            first_notice=VersionedCreditHoldExpiryNotice.objects.get(workspace_id=workspace)
+            with (
+                self.assertRaisesMessage(DatabaseError,"fresh source outbox absent"),
+                transaction.atomic(),connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    """UPDATE hookstride_data.versioned_hold_expiry_notice
+                       SET notified_at=clock_timestamp(),batch_digest=%s,disposition='outbox'
+                       WHERE notified_at IS NULL AND target_id=%s AND workspace_id=%s""",
+                    (first_notice.batch_digest,self.target,workspace),
+                )
+            with (
+                self.assertRaisesMessage(DatabaseError,"versioned notice outbox retained"),
+                transaction.atomic(),
+            ):
+                first_notice.delete()
+            self.assertEqual(dispatch_versioned_hold_notices(),2)
+            self.assertEqual(dispatch_versioned_hold_notices(),0)
+            payload=send.call_args.kwargs["json"]
+            self.assertIn("0 outbound event(s) and 1 inbound notification(s)",payload["text"])
+            self.assertIn("not delivered or charged",payload["text"])
+            self.assertNotIn("private",payload["text"])
+            self.assertEqual(payload["to"],[self.owner.email])
+            notices=VersionedCreditHoldExpiryNotice.objects.filter(workspace_id=workspace)
+            self.assertEqual(notices.count(),2)
+            self.assertTrue(all(n.sent_at for n in notices))
+            seed_late(1001)
+            for _ in range(5):
+                self.assertEqual(dispatch_versioned_hold_notices(),1)
+            self.assertEqual(dispatch_versioned_hold_notices(),0)
+            self.assertEqual(send.call_count,7)
+            idempotency_keys={
+                call.kwargs["headers"]["Idempotency-Key"] for call in send.call_args_list
+            }
+            self.assertEqual(len(idempotency_keys),7)
+            notices=list(VersionedCreditHoldExpiryNotice.objects.filter(workspace_id=workspace))
+            self.assertEqual(sum(row.receipt_count for row in notices),1003)
+            self.assertEqual(sum(row.expired_inbound_notifications for row in notices),1003)
+            self.assertTrue(all(row.receipt_count<=250 and row.sent_at for row in notices))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT count(*) FROM hookstride_data.versioned_hold_expiry_notice "
+                    "WHERE notified_at IS NOT NULL",
+                )
+                self.assertEqual(cursor.fetchone()[0],1003)
+                cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts")
+                self.assertEqual(cursor.fetchone()[0],0)
+
+            # Finally prove actual recipient transfer after the first pinned
+            # claim. No retry may notify a different owner with old evidence.
+            seed_late(1)
+            transfer_versioned_hold_notices(self.target)
+            pending=VersionedCreditHoldExpiryNotice.objects.get(sent_at__isnull=True)
+            token=uuid4()
+            VersionedCreditHoldExpiryNotice.objects.filter(pk=pending.pk).update(claim_token=token)
+            recipient=pin_recipient(pending.pk,token)
+            self.assertIsNotNone(recipient)
+            replacement=verified_user(
+                email=f"notice-owner-{uuid4()}@example.invalid",workspace_name="Notice new owner",
+            )
+            with transaction.atomic():
+                AccountMembership.objects.filter(
+                    account_id=workspace,user_id=self.owner.pk,
+                ).update(is_active=False)
+                AccountMembership.objects.create(
+                    account_id=workspace,user=replacement,role=AccountMembership.Role.OWNER,
+                    is_active=True,
+                )
+            self.assertIsNone(current_recipient(pending.pk,token,recipient))
+            self.assertEqual(dispatch_versioned_hold_notices(),0)
+            self.assertEqual(send.call_count,7)
+            pending.refresh_from_db()
+            self.assertIsNotNone(pending.abandoned_at)
+            self.assertIsNone(pending.sent_at)
+
+            VersionedHoldNoticeHealth.objects.all().delete()
+            with (
+                self.assertRaisesMessage(DatabaseError,"notification readiness unavailable"),
+                transaction.atomic(),connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_holds
+                       (workspace_id,project_id,target_id,runtime_manifest_digest,receipt_scope,
+                        receipt_key,fingerprint,items,stored_bytes,accepted_at,expires_at)
+                       VALUES(%s,%s,%s,%s,'outbound','no-health',%s,1,1024,%s,%s)""",
+                    (workspace,tenant,self.target,"b"*64,fingerprint,accepted,deadline),
+                )
+
+    def _drop_versioned_notice_worker(self):
+        with connection.cursor() as cursor:
+            cursor.execute("DROP OWNED BY versioned_notice_worker_fixture")
+            cursor.execute("DROP ROLE versioned_notice_worker_fixture")
+
     def test_versioned_free_real_https_retention_and_duplicate(self):
         period=self._activate_free()
         self._run_restricted_outbound("retention-free")
