@@ -284,6 +284,14 @@ def _prior_custom_financially_closed(cursor, workspace_id, period_id, *, started
 
 @transaction.atomic(durable=True)
 def reserve_pending_custom_period(*, workspace_id, period_id, target_id):
+    return _reserve_pending_custom_period_locked(
+        workspace_id=workspace_id,period_id=period_id,target_id=target_id,
+    )
+
+
+def _reserve_pending_custom_period_locked(*, workspace_id, period_id, target_id):
+    if not connection.in_atomic_block:
+        raise GoEscrowConflict("Custom source reservation requires a transaction.")
     workspace_id, period_id, target_id = map(UUID, map(str, (workspace_id, period_id, target_id)))
     if not target_id.int:
         raise GoEscrowConflict("A pinned Custom target is required.")
@@ -437,23 +445,39 @@ def _publish_same_database_grant(cursor, period, allocation, started, end, contr
 
 
 @transaction.atomic(durable=True)
-def activate_paid_custom_period(*, workspace_id, period_id):
-    """Same database commit or no change to Free or purchased clock.
+def activate_paid_custom_period(*, workspace_id, period_id, target_id=None):
+    """Same-DB paid activation; optionally prepare and activate atomically.
 
-    Dormant owner-only prototype. No production least-privilege wrapper or
-    real runtime readiness witness has been integrated.
+    The explicit pinned target selects new internal orchestration, never a
+    customer input. Historical existing preparations retain their terms.
     """
     workspace_id, period_id = UUID(str(workspace_id)), UUID(str(period_id))
-    row = CustomGoPeriodAllocation.objects.get(workspace_id=workspace_id, period_id=period_id)
+    row = CustomGoPeriodAllocation.objects.filter(
+        workspace_id=workspace_id,period_id=period_id,
+    ).first()
+    requested_target = UUID(str(target_id)) if target_id is not None else None
+    pinned_target = row.target_id if row is not None else requested_target
+    if pinned_target is None or (requested_target is not None and requested_target!=pinned_target):
+        raise GoEscrowConflict("Exact Custom target reservation unavailable.")
     with connection.cursor() as cursor:
-        _same_target(cursor, row.target_id)
+        _same_target(cursor, pinned_target)
         cursor.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
             (f"hookstride-go-escrow:{workspace_id}",),
         )
         lock_workspace(workspace_id, require_active=True)
         period = _pending(workspace_id, period_id)
-        row.refresh_from_db()
+        if row is None:
+            # The reservation, preparation, source clock, prior Free seal
+            # and exact target grant commit together. Any failure leaves no
+            # orphan immutable preparation or prematurely started paid time.
+            row=_reserve_pending_custom_period_locked(
+                workspace_id=workspace_id,period_id=period_id,target_id=pinned_target,
+            )
+        else:
+            row.refresh_from_db()
+        if row.target_id!=pinned_target:
+            raise GoEscrowConflict("Exact Custom target reservation unavailable.")
         if (row.seal_requested_at or row.reconciled_at
                 or row.activation_confirmed_at or row.cancelled_at):
             raise GoEscrowConflict("Custom allocation already stopped or transitioned.")
@@ -471,6 +495,22 @@ def activate_paid_custom_period(*, workspace_id, period_id):
         expired = expired_self_service_contract(workspace_id, now)
         if not activation_runtime_ready(period, row):
             raise GoEscrowConflict("Full pending Custom runtime readiness unavailable.")
+        if requested_target is not None:
+            cursor.execute(
+                """INSERT INTO hookstride_data.custom_period_preparations
+                   (period_id,workspace_id,target_id,billing_record_id,project_ids,allocated,
+                    project_limit,retention_days,delivery_capacity_per_second,payload_policy,
+                    terms_sha256,runtime_manifest_digest,expires_at)
+                   VALUES(%s,%s,%s,%s,%s::uuid[],%s,%s,%s,%s,%s,%s,%s,
+                          least(clock_timestamp()+interval '90 seconds',%s))
+                   ON CONFLICT(period_id) DO NOTHING""",
+                (period.pk,workspace_id,pinned_target,period.record_id,row.project_ids,row.units,
+                 period.project_limit,period.retention_days,period.delivery_capacity_per_second,
+                 period.payload_policy,row.terms_digest,row.runtime_manifest_digest,
+                 period.activation_deadline),
+            )
+            # Existing preparations are immutable and still must match the
+            # complete exact source terms; never overwrite expired history.
         prepared, expires, prep_digest = _read_preparation(cursor, period, row)
         receipts = _settle_old_free(cursor, row)
         cursor.execute("SELECT to_regclass('public.billing_eventplanfreeperiod')")

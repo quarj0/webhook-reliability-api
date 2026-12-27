@@ -11,6 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.test import TransactionTestCase
 from django.utils import timezone
 from psycopg.conninfo import make_conninfo
 
@@ -41,6 +42,137 @@ from tests import test_custom_checkout_authority as checkout
 from tests import test_event_plan_checkout_authority as event_checkout
 from tests.test_billing_payment_intents import initialize
 
+
+@checkout.CONFIG
+class CustomAutomaticActivationTests(TransactionTestCase):
+    setUp = checkout.CustomCheckoutAuthorityTests.setUp
+    preview = checkout.CustomCheckoutAuthorityTests.preview
+    quote = checkout.CustomCheckoutAuthorityTests.quote
+    accepted = checkout.CustomCheckoutAuthorityTests.accepted
+    intent = checkout.CustomCheckoutAuthorityTests.intent
+    provider_verification = checkout.CustomCheckoutAuthorityTests.provider_verification
+
+    @skipUnless(
+        os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"),
+        "Provide the actual disposable Go schema fixture binary",
+    )
+    @patch(checkout.RUNTIME, return_value=True)
+    @patch(checkout.INITIALIZE, side_effect=initialize)
+    @patch(checkout.RATE)
+    def test_automatic_custom_preparation_and_activation_one_transaction(
+        self, rate, provider, runtime,
+    ):
+        binary=os.environ["HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"]
+        self.assertTrue(Path(binary).is_file())
+        cfg=connection.settings_dict
+        self.assertEqual((cfg["HOST"],cfg["NAME"]),("127.0.0.1","test_hookstride_source_test"))
+        self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"),"github-hosted")
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
+        dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+            user=cfg["USER"],password=cfg["PASSWORD"],sslmode="disable",
+        )
+        subprocess.run(
+            [binary,"init-schema"],check=True,timeout=20,
+            env={"HOOKSTRIDE_DATA_PLANE_DATABASE_URL":dsn,"PATH":os.defpath},
+            capture_output=True,
+        )
+        workspace=self.project.account_id
+        with connection.cursor() as cursor:
+            cursor.execute(Path("dataplane/custom_period_foundation.sql").read_text())
+            cursor.execute("SELECT id FROM hookstride_data.workspace_escrow_authority "
+                           "WHERE singleton")
+            target=cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO hookstride_data.projects(id,active,monthly_limit) "
+                "VALUES(%s,true,50000)",
+                (self.project.pk,),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_projects VALUES(%s,%s)",
+                (self.project.pk,workspace),
+            )
+        old=WorkspaceGoAllocation.objects.create(
+            workspace_id=workspace,target_id=target,epoch=1,month=self.now.date().replace(day=1),
+            source=WorkspaceGoAllocation.Source.FREE,expires_at=self.now+timedelta(days=10),
+            units=50_000,project_ids=[str(self.project.pk)],
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id,month,allocation_id,allocation_epoch,allocated,expires_at)
+                   VALUES(%s,%s,%s,%s,%s,%s)""",
+                (workspace,old.month,old.pk,old.epoch,old.units,old.expires_at),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_grant_projects "
+                "(allocation_id,project_id) VALUES(%s,%s)",(old.pk,self.project.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.monthly_usage(project_id,month,accepted) "
+                "VALUES(%s,%s,7)",
+                (self.project.pk,old.month),
+            )
+        rate.return_value=RateObservation(Decimal("10"),self.now)
+        quoted=self.quote()
+        self.assertEqual(quoted.status_code,201)
+        self.assertEqual(self.intent(quoted.data).status_code,201)
+        charge=BillingRecord.objects.get()
+        runtime.return_value=False
+        with patch(checkout.VERIFY,return_value=self.provider_verification(charge)):
+            self.assertEqual(_reconcile_verified_payment(charge.external_id),"succeeded")
+        period=pending_custom_period(workspace)
+        args={"workspace_id":workspace,"period_id":period.pk,"target_id":target}
+        with self.assertRaises(GoEscrowConflict):
+            activate_paid_custom_period(**args)
+        gate="apps.billing.custom_runtime.activation_runtime_ready"
+        with (
+            patch(gate,return_value=True),
+            patch("apps.billing.custom_runtime._publish_same_database_grant",
+                  side_effect=GoEscrowConflict("synthetic rollback after preparation")),
+            self.assertRaises(GoEscrowConflict),
+        ):
+            activate_paid_custom_period(**args)
+        self.assertFalse(CustomGoPeriodAllocation.objects.filter(period_id=period.pk).exists())
+        period.refresh_from_db()
+        self.assertIsNone(period.starts_at)
+        old.refresh_from_db()
+        self.assertIsNone(old.consumed)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM hookstride_data.custom_period_preparations")
+            self.assertEqual(cursor.fetchone(),(0,))
+            cursor.execute(
+                "SELECT sealed_at,consumed FROM hookstride_data.workspace_intake_grants "
+                "WHERE allocation_id=%s",(old.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(None,7))
+        with patch(gate,return_value=True):
+            allocation=activate_paid_custom_period(**args)
+        period.refresh_from_db()
+        old.refresh_from_db()
+        self.assertTrue(paid_period_activation_confirmed(period))
+        self.assertEqual(period.ends_at-period.starts_at,timedelta(hours=720))
+        self.assertEqual(old.consumed,7)
+        self.assertEqual(allocation.activation_confirmed_at,period.starts_at)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT p.period_id,p.billing_record_id,p.allocated,g.consumed,g.published_at
+                   FROM hookstride_data.custom_period_preparations p
+                   JOIN hookstride_data.custom_period_grants g ON g.period_id=p.period_id"""
+            )
+            self.assertEqual(cursor.fetchone(),
+                             (period.pk,period.record_id,period.credit_units,0,period.starts_at))
+        with self.assertRaises(GoEscrowConflict):
+            activate_paid_custom_period(**args)
+
+    def tearDown(self):
+        cfg=connection.settings_dict
+        self.assertEqual((cfg["HOST"],cfg["NAME"]),("127.0.0.1","test_hookstride_source_test"))
+        self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"),"github-hosted")
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
+        super().tearDown()
 
 class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
     @skipUnless(
