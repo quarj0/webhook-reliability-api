@@ -21,6 +21,8 @@ from psycopg.conninfo import make_conninfo
 from apps.billing.custom_periods import pending_custom_period
 from apps.billing.custom_runtime import (
     activate_paid_custom_period,
+    custom_workspace_active_terms,
+    custom_workspace_resource_plan,
     request_custom_seal,
     reserve_pending_custom_period,
 )
@@ -30,7 +32,7 @@ from apps.controlplane.go_inbound_sync import seal_managed_source_projection
 from apps.controlplane.models import BillingRecord
 from apps.controlplane.passwordless import verified_user
 from apps.ingress.models import EventRoute, IncomingSource
-from apps.webhooks.models import Endpoint
+from apps.webhooks.models import Endpoint, Project
 from tests import test_custom_checkout_authority as checkout
 from tests.project_fixtures import create_test_project
 from tests.test_billing_payment_intents import initialize
@@ -249,12 +251,14 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         with connection.cursor() as cursor:
             cursor.execute(Path("dataplane/event_plan_meter.sql").read_text())
             cursor.execute(Path("dataplane/custom_period_foundation.sql").read_text())
+            cursor.execute(Path("dataplane/custom_scope_roster.sql").read_text())
             cursor.execute(Path("dataplane/versioned_outbound_acceptance_witness.sql").read_text())
             cursor.execute(Path("dataplane/custom_period_meter.sql").read_text())
             cursor.execute(Path("dataplane/event_plan_outbound_acceptance.sql").read_text())
             cursor.execute(Path("dataplane/event_plan_inbound_acceptance.sql").read_text())
             cursor.execute(Path("dataplane/custom_inbound_meter.sql").read_text())
             cursor.execute(Path("dataplane/custom_financial_reconciliation.sql").read_text())
+            cursor.execute(Path("dataplane/custom_scope_publisher.sql").read_text())
             cursor.execute(
                 "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
             )
@@ -285,6 +289,7 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         with patch(checkout.VERIFY, return_value=self.provider_verification(charge)):
             self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
         period = pending_custom_period(workspace)
+        self.assertIsNone(custom_workspace_resource_plan(workspace))
         allocation = reserve_pending_custom_period(
             workspace_id=workspace, period_id=period.pk, target_id=target,
         )
@@ -542,6 +547,147 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         self._run_restricted_inbound(target, period.pk, allocation.runtime_manifest_digest)
         self.assertEqual(consumed(),24)
 
+        self.assertEqual(custom_workspace_resource_plan(workspace),("custom",period.project_limit))
+        terms=custom_workspace_active_terms(workspace)
+        self.assertFalse(terms["runtime_available"])
+        self.assertEqual((terms["consumed_units"],terms["remaining_units"]),
+                         (24,period.credit_units-24))
+        # Current scope may change without rewriting the immutable activation
+        # roster, original payment/project, or any historical funded debit.
+        new_project=Project.objects.create(
+            account_id=workspace,name="Replacement paid project",slug="replacement-paid",
+            django_admission_epoch=uuid4(),
+        )
+        Project.objects.filter(pk=project).update(django_admission_epoch=uuid4())
+        new_destination=uuid4()
+        new_key=hashlib.sha256(b"synthetic-custom-replacement").digest()
+        publisher_login="custom_scope_publisher_fixture"
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO hookstride_data.projects(id,config_expires_at) "
+                           "VALUES(%s,clock_timestamp()+interval '5 minutes')",(new_project.pk,))
+            cursor.execute("INSERT INTO hookstride_data.workspace_intake_projects VALUES(%s,%s)",
+                           (new_project.pk,workspace))
+            cursor.execute("INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                           (new_project.pk,new_destination))
+            cursor.execute("INSERT INTO hookstride_data.api_keys(digest,project_id,scopes) "
+                           "VALUES(%s,%s,ARRAY['events:write'])",(new_key,new_project.pk))
+            cursor.execute("CREATE ROLE custom_scope_publisher_fixture LOGIN NOINHERIT "
+                           "PASSWORD 'synthetic-custom-scope-publisher'")
+            cursor.execute("GRANT USAGE ON SCHEMA hookstride_data "
+                           "TO custom_scope_publisher_fixture")
+            cursor.execute("GRANT EXECUTE ON FUNCTION hookstride_data.refresh_custom_period_scope"
+                           "(uuid,uuid,uuid) TO custom_scope_publisher_fixture")
+            cursor.execute("INSERT INTO hookstride_data.custom_scope_publisher_runtime "
+                           "VALUES(true,'custom_scope_publisher_fixture'::regrole::oid,%s,%s,"
+                           "clock_timestamp()+interval '110 seconds')",
+                           (target,allocation.runtime_manifest_digest))
+        publisher_dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],user=publisher_login,
+            password="synthetic-custom-scope-publisher",sslmode="disable",
+        )
+
+        def refresh_scope():
+            with psycopg.connect(publisher_dsn) as db:
+                return db.execute(
+                    "SELECT hookstride_data.refresh_custom_period_scope(%s,%s,%s)",
+                    (workspace,target,period.pk),
+                ).fetchone()[0]
+
+        unprojected=Project.objects.create(
+            account_id=workspace,name="Unprojected fixture",slug="unprojected-paid",
+            django_admission_epoch=uuid4(),
+        )
+        with self.assertRaises(psycopg.Error):
+            refresh_scope()
+        Project.objects.filter(pk=unprojected.pk).update(is_active=False)
+        Project.objects.filter(pk=project).update(is_active=False)
+        self.assertIsNotNone(refresh_scope())
+        self.assertEqual(custom_workspace_resource_plan(workspace),("custom",period.project_limit))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT project_id FROM hookstride_data.custom_period_current_projects "
+                           "WHERE period_id=%s",(period.pk,))
+            self.assertEqual(cursor.fetchall(),[(new_project.pk,)])
+            cursor.execute("SELECT project_id FROM hookstride_data.custom_period_projects "
+                           "WHERE period_id=%s",(period.pk,))
+            self.assertEqual(cursor.fetchall(),[(project,)])
+        with psycopg.connect(publisher_dsn) as db:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                db.execute("SELECT * FROM hookstride_data.custom_period_current_projects")
+            db.rollback()
+            with self.assertRaises(psycopg.Error):
+                db.execute("SELECT hookstride_data.refresh_custom_period_scope(%s,%s,%s)",
+                           (uuid4(),target,period.pk))
+            db.rollback()
+        with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute("DELETE FROM hookstride_data.custom_period_current_projects "
+                           "WHERE period_id=%s",
+                           (period.pk,))
+        with psycopg.connect(runtime_dsn) as db:
+            accepted=db.execute(
+                "SELECT * FROM hookstride_data.event_plan_accept_outbound(%s,%s,%s,%s,%s::jsonb)",
+                (new_key,str(new_destination),"replacement-charge",
+                 json.dumps([{"endpoint":str(new_destination),"event_type":"fixture.replacement",
+                              "payload":1}]),json.dumps({str(new_destination):"1"})),
+            ).fetchone()
+            self.assertFalse(accepted[1])
+        self.assertEqual(consumed(),25)
+        # Restore the original only in this disposable fixture so its
+        # historical duplicate and source-stop regressions remain meaningful.
+        Project.objects.filter(pk=project).update(is_active=True)
+        self.assertIsNotNone(refresh_scope())
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM hookstride_data.custom_period_project_history "
+                           "WHERE period_id=%s",(period.pk,))
+            self.assertEqual(cursor.fetchone()[0],2)
+        # Fifty additional sequential same-workspace projects reuse concurrent
+        # purchased slots. Actual restricted admission charges each once; the
+        # historical detail survives beyond 50 without a lifetime project cap.
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE hookstride_data.custom_scope_publisher_runtime "
+                           "SET authority_until=clock_timestamp()+interval '110 seconds'")
+            cursor.execute("UPDATE hookstride_data.event_plan_outbound_runtime "
+                           "SET authority_until=clock_timestamp()+interval '110 seconds'")
+        for index in range(50):
+            transient=Project.objects.create(
+                account_id=workspace,name=f"Churn fixture {index}",slug=f"churn-paid-{index}",
+                django_admission_epoch=uuid4(),
+            )
+            endpoint=uuid4()
+            transient_key=os.urandom(32)
+            with connection.cursor() as cursor:
+                cursor.execute("INSERT INTO hookstride_data.projects(id,config_expires_at) "
+                               "VALUES(%s,clock_timestamp()+interval '5 minutes')",(transient.pk,))
+                cursor.execute("INSERT INTO hookstride_data.workspace_intake_projects "
+                               "VALUES(%s,%s)",(transient.pk,workspace))
+                cursor.execute("INSERT INTO hookstride_data.destinations(project_id,id) "
+                               "VALUES(%s,%s)",(transient.pk,endpoint))
+                cursor.execute("INSERT INTO hookstride_data.api_keys(digest,project_id,scopes) "
+                               "VALUES(%s,%s,ARRAY['events:write'])",(transient_key,transient.pk))
+            self.assertIsNotNone(refresh_scope())
+            with psycopg.connect(runtime_dsn) as db:
+                row=db.execute(
+                    "SELECT * FROM hookstride_data.event_plan_accept_outbound"
+                    "(%s,%s,%s,%s,%s::jsonb)",
+                    (transient_key,str(endpoint),f"churn-{index}",
+                     json.dumps([{"endpoint":str(endpoint),"event_type":"fixture.churn","payload":1}]),
+                     json.dumps({str(endpoint):"1"})),
+                ).fetchone()
+                self.assertFalse(row[1])
+            Project.objects.filter(pk=transient.pk).update(is_active=False)
+        self.assertIsNotNone(refresh_scope())
+        compact_usage={
+            "kind":"target-project-usage-v1","project_count":52,"consumed":75,
+            "period_id":str(period.pk),"target_id":str(target),
+        }
+        self.assertEqual(consumed(),75)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM hookstride_data.custom_period_project_history "
+                           "WHERE period_id=%s",(period.pk,))
+            self.assertEqual(cursor.fetchone()[0],52)
+            cursor.execute("SELECT count(*) FROM hookstride_data.custom_period_current_projects "
+                           "WHERE period_id=%s",(period.pk,))
+            self.assertEqual(cursor.fetchone()[0],2)
+
         # Current source stop blocks new debit although funded receipt survives.
         request_custom_seal(workspace_id=workspace, period_id=period.pk)
         with (self.assertRaises(DatabaseError) as denied, transaction.atomic(),
@@ -550,11 +696,11 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             create_witness(cursor,bad_event,bad_key,bad_fingerprint,1)
             debit(cursor,bad_event,bad_key,bad_fingerprint,1)
         self.assertEqual(denied.exception.__cause__.sqlstate,"HSB02")
-        self.assertEqual(consumed(),24)
+        self.assertEqual(consumed(),75)
         with connection.cursor() as cursor:
             self.assertEqual(debit(cursor,event,key,fingerprint,size),units)
         invoke("custom-stop")
-        self.assertEqual(consumed(),24)
+        self.assertEqual(consumed(),75)
 
 
         # Actual bounded project counter covers outbound and distinct inbound
@@ -563,37 +709,37 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         with connection.cursor() as cursor:
             cursor.execute("SELECT hookstride_data.custom_financial_usage(%s,%s)::text",
                            (period.pk,workspace))
-            self.assertEqual(json.loads(cursor.fetchone()[0]),{str(project):24})
+            self.assertEqual(json.loads(cursor.fetchone()[0]),compact_usage)
         with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
             cursor.execute("UPDATE hookstride_data.custom_period_project_usage SET consumed=25 "
                            "WHERE period_id=%s",(period.pk,))
         with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
             cursor.execute("UPDATE public.billing_customgoperiodallocation "
                            "SET sealed_at=clock_timestamp(),reconciled_at=clock_timestamp(),"
-                           "consumed=24,project_usage=%s::jsonb WHERE period_id=%s",
+                           "consumed=25,project_usage=%s::jsonb WHERE period_id=%s",
                            ('{"'+str(project)+'":24}',period.pk))
         with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
             cursor.execute("UPDATE hookstride_data.custom_period_grants "
                            "SET sealed_at=clock_timestamp(),authority_until=NULL "
                            "WHERE period_id=%s",
                            (period.pk,))
+        self.assertIsNone(refresh_scope())
+        self.assertIsNone(refresh_scope())
         with connection.cursor() as cursor:
-            for _ in range(2):
-                cursor.execute("SELECT hookstride_data.custom_reconcile_stopped_period(%s,%s)",
-                               (period.pk,workspace))
-                self.assertEqual(cursor.fetchone()[0],24)
+            cursor.execute("DROP OWNED BY custom_scope_publisher_fixture")
+            cursor.execute("DROP ROLE custom_scope_publisher_fixture")
         allocation.refresh_from_db()
-        self.assertEqual(allocation.consumed,24)
-        self.assertEqual(allocation.project_usage,{str(project):24})
+        self.assertEqual(allocation.consumed,75)
+        self.assertEqual(allocation.project_usage,compact_usage)
         self.assertIsNotNone(allocation.reconciled_at)
         with connection.cursor() as cursor:
             cursor.execute("SELECT sealed_at,authority_until,consumed "
                            "FROM hookstride_data.custom_period_grants WHERE period_id=%s",
                            (period.pk,))
-            self.assertEqual(cursor.fetchone(),(allocation.sealed_at,None,24))
+            self.assertEqual(cursor.fetchone(),(allocation.sealed_at,None,75))
 
         with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
             cursor.execute("DELETE FROM public.billing_customgoperiodallocation WHERE period_id=%s",
                            (period.pk,))
         allocation.refresh_from_db()
-        self.assertEqual(allocation.consumed,24)
+        self.assertEqual(allocation.consumed,75)

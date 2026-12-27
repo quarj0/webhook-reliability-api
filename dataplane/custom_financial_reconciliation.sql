@@ -101,13 +101,20 @@ DECLARE total bigint; rows_count bigint; usage jsonb; g hookstride_data.custom_p
 BEGIN
     SELECT * INTO g FROM hookstride_data.custom_period_grants WHERE period_id=pid AND workspace_id=wid;
     IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Custom financial grant missing'; END IF;
-    SELECT count(*),coalesce(sum(consumed),0),coalesce(jsonb_object_agg(project_id::text,consumed),'{}'::jsonb)
-      INTO rows_count,total,usage FROM hookstride_data.custom_period_project_usage WHERE period_id=pid AND workspace_id=wid;
-    IF rows_count>g.project_limit OR total<>g.consumed
+    SELECT count(*),coalesce(sum(consumed),0)
+      INTO rows_count,total FROM hookstride_data.custom_period_project_usage WHERE period_id=pid AND workspace_id=wid;
+    IF total<>g.consumed
        OR EXISTS(SELECT FROM hookstride_data.custom_period_project_usage u
-          WHERE u.period_id=pid AND NOT EXISTS(SELECT FROM hookstride_data.custom_period_projects r
+          WHERE u.period_id=pid AND NOT EXISTS(SELECT FROM hookstride_data.custom_period_project_history r
              WHERE r.period_id=pid AND r.workspace_id=wid AND r.project_id=u.project_id))
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Custom financial usage differs from purchased scope'; END IF;
+    IF rows_count<=50 THEN
+        SELECT coalesce(jsonb_object_agg(project_id::text,consumed),'{}'::jsonb) INTO usage
+        FROM hookstride_data.custom_period_project_usage WHERE period_id=pid AND workspace_id=wid;
+    ELSE
+        usage:=jsonb_build_object('kind','target-project-usage-v1','project_count',rows_count,
+                                  'consumed',total,'period_id',pid,'target_id',g.target_id);
+    END IF;
     RETURN usage;
 END
 $fn$;

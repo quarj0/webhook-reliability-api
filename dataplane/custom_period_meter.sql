@@ -26,7 +26,7 @@ CREATE TABLE hookstride_data.custom_funded_events (
     FOREIGN KEY(period_id,workspace_id) REFERENCES
         hookstride_data.custom_period_grants(period_id,workspace_id),
     FOREIGN KEY(period_id,project_id) REFERENCES
-        hookstride_data.custom_period_projects(period_id,project_id)
+        hookstride_data.custom_period_project_history(period_id,project_id)
 );
 CREATE INDEX custom_funded_events_period ON hookstride_data.custom_funded_events(period_id,event_id);
 
@@ -89,7 +89,7 @@ DECLARE
     checked_at timestamptz;
 BEGIN
     SELECT g.* INTO grant_row FROM hookstride_data.custom_period_grants g
-    JOIN hookstride_data.custom_period_projects gp ON gp.period_id=g.period_id
+    JOIN hookstride_data.custom_period_current_projects gp ON gp.period_id=g.period_id
       AND gp.workspace_id=g.workspace_id
     WHERE g.period_id=requested_period AND g.workspace_id=requested_workspace
       AND gp.project_id=requested_project AND g.target_id=requested_target
@@ -127,7 +127,7 @@ BEGIN
         AND r.plan_code='custom' AND r.provider='direct'
         AND r.currency=q.currency AND r.amount_minor=q.amount_minor
         AND q.project_id=pay_project.id AND q.workspace_id=p.workspace_id
-        AND pay_project.account_id=p.workspace_id AND pay_project.is_active
+        AND pay_project.account_id=p.workspace_id
         AND pay_project.environment='production'
       FOR SHARE OF p,allocation,q,policy,c,r,sub,pay_project NOWAIT;
     IF NOT FOUND THEN
@@ -303,7 +303,7 @@ BEGIN
         RETURN existing.charged_units;
     END IF;
     SELECT g.* INTO grant_row FROM hookstride_data.custom_period_grants g
-    JOIN hookstride_data.custom_period_projects gp ON gp.period_id=g.period_id
+    JOIN hookstride_data.custom_period_current_projects gp ON gp.period_id=g.period_id
       AND gp.workspace_id=g.workspace_id
     WHERE g.workspace_id=requested_workspace AND gp.project_id=requested_project
       AND g.published_at=g.starts_at AND g.sealed_at IS NULL;
