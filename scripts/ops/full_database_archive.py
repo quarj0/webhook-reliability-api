@@ -119,8 +119,11 @@ def ensure_backup_reader(connection):
         refuse("The backup login can assume another role or be assumed by another role.")
     bypass = exists(connection, "SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user")
     if exists(connection, """SELECT has_database_privilege(current_database(),'CREATE')
+        OR has_database_privilege(current_database(),
+           'CONNECT WITH GRANT OPTION, TEMP WITH GRANT OPTION')
         OR EXISTS(SELECT FROM pg_namespace n WHERE n.nspname=ANY(%s)
            AND (has_schema_privilege(n.oid,'CREATE') OR NOT has_schema_privilege(n.oid,'USAGE')
+                OR has_schema_privilege(n.oid,'USAGE WITH GRANT OPTION')
                 OR n.nspowner=(SELECT oid FROM pg_roles WHERE rolname=current_user)))""",
         (list(SCHEMAS),),
     ):
@@ -132,19 +135,22 @@ def ensure_backup_reader(connection):
              OR (c.relkind IN ('r','m') AND NOT has_table_privilege(c.oid,'SELECT'))
              OR has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
              OR has_any_column_privilege(c.oid,'INSERT,UPDATE,REFERENCES')
+             OR has_table_privilege(c.oid,'SELECT WITH GRANT OPTION')
+             OR has_any_column_privilege(c.oid,'SELECT WITH GRANT OPTION')
              OR ((c.relrowsecurity OR c.relforcerowsecurity) AND NOT %s))
           ELSE false END)""", (list(SCHEMAS), bypass)):
-        refuse("Backup table access is incomplete, mutable, owned, or would filter RLS rows.")
+        refuse("Backup table access is incomplete, mutable, delegable, owned, or filters RLS.")
     if exists(connection, """SELECT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n
         ON n.oid=c.relnamespace WHERE CASE WHEN n.nspname=ANY(%s) AND c.relkind='S' THEN
           (NOT has_sequence_privilege(c.oid,'SELECT')
-             OR has_sequence_privilege(c.oid,'USAGE,UPDATE')
+             OR has_sequence_privilege(c.oid,'USAGE,UPDATE,SELECT WITH GRANT OPTION')
              OR c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user))
           ELSE false END)""", (list(SCHEMAS),)):
         refuse("Backup sequence access is incomplete or can advance sequence state.")
     if exists(connection, """SELECT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n
         ON n.oid=p.pronamespace WHERE n.nspname=ANY(%s)
         AND (p.proowner=(SELECT oid FROM pg_roles WHERE rolname=current_user)
+             OR has_function_privilege(p.oid,'EXECUTE WITH GRANT OPTION')
              OR (p.prosecdef AND has_function_privilege(p.oid,'EXECUTE'))))""",
         (list(SCHEMAS),),
     ):

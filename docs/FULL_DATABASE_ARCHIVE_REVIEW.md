@@ -21,7 +21,8 @@ owner's existing protected storage authorization and separate activation.
 Before live use, the owner must review exact grants for the dedicated
 `hookstride_backup` login: only USAGE and SELECT in both application schemas
 (including sequence SELECT, not USAGE/UPDATE), no inherited/elevated role,
-no schema/table/column writes or ownership, no callable SECURITY DEFINER
+no schema/table/column writes or ownership or grant options to delegate privileges,
+no callable SECURITY DEFINER
 authority. Existing public-only grants are insufficient. No grants are
 applied by these scripts. The source requires exact known schema scope,
 all known core tables (all tables in both schemas are dumped), and refuses

@@ -161,7 +161,7 @@ def test_real_full_archive_snapshot_restore_and_restricted_reader(tmp_path, monk
                            "(%s,date_trunc('month',clock_timestamp())::date,7)", (PROJECT,))
         connection.execute("""INSERT INTO hookstride_data.events
             (id,project_id,destination_id,event_type,payload,idempotency_key)
-            VALUES(%s,%s,%s,'fixture.backup',jsonb_build_object('fixture',%s),'stable-receipt')""",
+            VALUES(%s,%s,%s,'fixture.backup',jsonb_build_object('fixture',%s::text),'stable-receipt')""",
                            (EVENT, PROJECT, DESTINATION, SECRET))
         connection.execute("INSERT INTO hookstride_data.delivery_outbox(event_id) VALUES(%s)",
                            (EVENT,))
@@ -234,6 +234,34 @@ def test_real_full_archive_snapshot_restore_and_restricted_reader(tmp_path, monk
     assert not path.exists()
     with psycopg.connect(admin, autocommit=True) as connection:
         connection.execute("ALTER ROLE hookstride_backup BYPASSRLS")
+    for grant, revoke in (
+        ("GRANT SELECT ON public.full_backup_fixture TO hookstride_backup WITH GRANT OPTION",
+         "REVOKE GRANT OPTION FOR SELECT ON public.full_backup_fixture FROM hookstride_backup"),
+        ("GRANT SELECT(secret) ON public.full_backup_fixture "
+         "TO hookstride_backup WITH GRANT OPTION",
+         "REVOKE GRANT OPTION FOR SELECT(secret) ON public.full_backup_fixture "
+         "FROM hookstride_backup"),
+        ("GRANT SELECT ON public.full_backup_fixture_id_seq TO hookstride_backup WITH GRANT OPTION",
+         "REVOKE GRANT OPTION FOR SELECT ON public.full_backup_fixture_id_seq "
+         "FROM hookstride_backup"),
+        ("GRANT USAGE ON SCHEMA public TO hookstride_backup WITH GRANT OPTION",
+         "REVOKE GRANT OPTION FOR USAGE ON SCHEMA public FROM hookstride_backup"),
+        ("GRANT CONNECT ON DATABASE hookstride_full_backup_fixture "
+         "TO hookstride_backup WITH GRANT OPTION",
+         "REVOKE GRANT OPTION FOR CONNECT ON DATABASE hookstride_full_backup_fixture "
+         "FROM hookstride_backup"),
+        ("GRANT TEMP ON DATABASE hookstride_full_backup_fixture "
+         "TO hookstride_backup WITH GRANT OPTION",
+         "REVOKE GRANT OPTION FOR TEMP ON DATABASE hookstride_full_backup_fixture "
+         "FROM hookstride_backup"),
+    ):
+        with psycopg.connect(admin, autocommit=True) as connection:
+            connection.execute(grant)
+        with pytest.raises(full.checks.CheckFailed):
+            full.create(path)
+        assert not path.exists()
+        with psycopg.connect(admin, autocommit=True) as connection:
+            connection.execute(revoke)
     with psycopg.connect(reader, autocommit=True) as connection:
         assert connection.execute(
             "SELECT secret FROM public.full_backup_fixture",
