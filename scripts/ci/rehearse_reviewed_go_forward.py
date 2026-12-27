@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -40,6 +41,50 @@ def section_digests(cursor):
     return result
 
 
+def match_reviewed_acl(cursor):
+    # Opt-in only for this exact owner-observed catalog rehearsal. Try the
+    # narrow owner/public/backup ACL patterns; never normalize an ACL or
+    # invent a match. All trial grants are disposable and transaction-bound.
+    expected_pre = os.getenv("GO_REVIEWED_LIVE_PRE")
+    expected_acl = os.getenv("GO_REVIEWED_LIVE_ACL")
+    if not expected_pre and not expected_acl:
+        return None
+    require(expected_pre and expected_acl, "Incomplete observed catalog proof")
+    base = catalog_digest(cursor)
+    for owner_grant, backup_public, backup_go in product(
+        ("", "CREATE", "USAGE", "USAGE, CREATE"),
+        (False, True),
+        ("", "USAGE", "USAGE+SELECT"),
+    ):
+        sid = transaction.savepoint()
+        if owner_grant:
+            cursor.execute({
+                "CREATE": "GRANT CREATE ON SCHEMA public TO ci",
+                "USAGE": "GRANT USAGE ON SCHEMA public TO ci",
+                "USAGE, CREATE": "GRANT USAGE, CREATE ON SCHEMA public TO ci",
+            }[owner_grant])
+        if backup_public:
+            cursor.execute("GRANT USAGE ON SCHEMA public TO hookstride_backup")
+        if backup_go:
+            cursor.execute("GRANT USAGE ON SCHEMA hookstride_data TO hookstride_backup")
+        if backup_go == "USAGE+SELECT":
+            cursor.execute("GRANT SELECT ON ALL TABLES IN SCHEMA hookstride_data "
+                           "TO hookstride_backup")
+        cursor.execute(CATALOG_QUERIES[4])
+        acl = digest(cursor.fetchall())
+        if acl == expected_acl:
+            actual = catalog_digest(cursor)
+            require(actual == expected_pre,
+                    "Exact ACL matches but complete live pre catalog differs")
+            transaction.savepoint_commit(sid)
+            return {"matched": True, "owner_public": owner_grant,
+                    "backup_public_usage": backup_public, "backup_go": backup_go,
+                    "pre": actual, "acl": acl}
+        transaction.savepoint_rollback(sid)
+        require(catalog_digest(cursor) == base, "ACL trial leaked outside savepoint")
+    return {"matched": False, "pre": base}
+
+
 def run():
     require(os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.getenv("GITHUB_ACTIONS") == "true", "Disposable hosted fixture only")
@@ -64,6 +109,7 @@ def run():
             require(cursor.fetchone() == (0,), "Bootstrap fixture is not empty")
             cursor.execute("SET LOCAL search_path=pg_catalog")
             verify_legacy_inventory(cursor)
+            acl_match = match_reviewed_acl(cursor)
             before = catalog_digest(cursor)
             before_sections = section_digests(cursor)
             # Same-name RLS policy expression, view, sequence/namespace rights and
@@ -202,6 +248,6 @@ def run():
     print("GO_FORWARD_ISOLATED_CATALOG " + json.dumps({
         "pre": before, "post": after, "pre_sections": before_sections,
         "post_sections": after_sections, "semantic_contract": digest(contract),
-        "candidate_command": command_entry,
+        "candidate_command": command_entry, "observed_acl_match": acl_match,
     }, sort_keys=True, separators=(",", ":")))
     print("PASS exact atomic Go schema; stale post-state rollback; old worker/API compatible")

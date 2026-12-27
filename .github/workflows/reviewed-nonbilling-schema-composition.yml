@@ -63,6 +63,11 @@ jobs:
           export NONBILLING_CANDIDATE="$PWD"
           export GO_TIMING_PROOF="$PWD"
           export GO_POSTURE_PROOF="$PWD"
+          if [[ "$GITHUB_REF" == refs/heads/review/main-go-forward-verified-tls-20261227 ]]; then
+            # Owner's real read-only exact pre/ACL fingerprints, not synthetic authority.
+            export GO_REVIEWED_LIVE_PRE=14e354aed562f3248aa93c10fc2808c910c375924d188ac9a1d3a5eeac7ab062
+            export GO_REVIEWED_LIVE_ACL=9921ceea2d7cec68574773e7a5c4dfb88b82e5998cc8eb159e98467c05ff8e70
+          fi
           test "$(git -C old-runtime-proof rev-parse HEAD)" = bbb59396beee553357ea8e169c853a1adf58c666
           cp scripts/ci/rehearse_nonbilling_schema_composition.py old-runtime-proof/scripts/ci/
           cp scripts/ci/rehearse_reviewed_go_forward.py old-runtime-proof/scripts/ci/
