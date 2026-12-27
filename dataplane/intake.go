@@ -65,12 +65,22 @@ func decodeOne(d *json.Decoder, dst any) error {
 }
 
 func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byte, input acceptance) ([]event, int) {
+	origin := rawOutboundJSON
+	if input.DestinationTest {
+		origin = rawGeneratedTest
+	} else if input.DashboardStudio != nil {
+		origin = rawStudioAcceptedJSON
+	}
+	// Measure before normalizeDeliveries overwrites the original RawMessage.
+	// No old policy decision, fingerprint or response depends on this sidecar.
+	sizes := measureOutboundPayloads(input.Deliveries, origin)
 	items, err := normalizeDeliveries(input.Deliveries)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, 0
 	}
 	input.Deliveries = items
+	input.rawPayloadSizes = sizes
 	input.AllowCreditHold = understandsCreditHold(r)
 	if input.Key != "" {
 		raw, err := json.Marshal(items)

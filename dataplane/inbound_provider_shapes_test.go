@@ -68,6 +68,7 @@ func TestDropboxSignSignedMultipartCallback(t *testing.T) {
 	const stamp = "1766150000"
 	const event = "signature_request_sent"
 	intake := &captureDropboxIntake{}
+	var lastWireBytes, lastNotificationBytes int
 	handler := (api{
 		sources: map[string]inboundSource{id: {
 			ID: id, Provider: "dropbox_sign", Secret: secret,
@@ -94,6 +95,7 @@ func TestDropboxSignSignedMultipartCallback(t *testing.T) {
 		if err := form.Close(); err != nil {
 			t.Fatal(err)
 		}
+		lastWireBytes, lastNotificationBytes = body.Len(), len(json)
 		req := httptest.NewRequest(http.MethodPost, "/ingest/v1/"+id+"/", &body)
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		rr := httptest.NewRecorder()
@@ -110,5 +112,13 @@ func TestDropboxSignSignedMultipartCallback(t *testing.T) {
 		intake.calls != 1 || intake.msg.Type != event || len(intake.msg.Destinations) != 1 ||
 		intake.msg.Destinations[0] != destination {
 		t.Fatalf("signed Dropbox callback was not acknowledged and routed: %d", r.Code)
+	}
+	if intake.msg.rawPayloadSize != (rawPayloadMeasurement{bytes: lastNotificationBytes, origin: rawExtractedCallbackJSON}) ||
+		intake.msg.wirePayloadSize != (rawPayloadMeasurement{bytes: lastWireBytes, origin: rawObservedWire}) ||
+		lastWireBytes <= lastNotificationBytes {
+		t.Fatal("multipart wrapper was conflated with extracted notification")
+	}
+	if _, ok := intake.msg.rawPayloadSize.proposedPayloadUnits(); ok {
+		t.Fatal("extracted callback acquired payable authority without a provider policy")
 	}
 }
