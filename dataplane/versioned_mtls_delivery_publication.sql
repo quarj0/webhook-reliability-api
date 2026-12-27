@@ -256,7 +256,8 @@ BEGIN
  JOIN public.destinations_endpointmtlscredential c ON c.endpoint_id=e.id
  JOIN hookstride_data.projects p ON p.id=source.id AND p.versioned_delivery_target_id=target
  WHERE source.id=tenant AND e.id=destination AND e.transport='http' AND c.required_at IS NOT NULL
-   AND c.generation=source_generation AND p.config_generation=generation
+   AND c.generation=stage_versioned_mtls_delivery.source_generation
+   AND p.config_generation=stage_versioned_mtls_delivery.generation
    AND source.django_admission_epoch=p.delivery_authority_handoff_epoch
  FOR SHARE OF e,source,c,p NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='required mTLS source marker differs'; END IF;
