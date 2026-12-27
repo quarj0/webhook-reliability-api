@@ -168,7 +168,7 @@ BEGIN
     END IF;
     SELECT sp.account_id INTO source_workspace FROM public.webhooks_project sp
       JOIN public.webhooks_account w ON w.id=sp.account_id AND w.is_active
-      WHERE sp.id=requested_project AND sp.environment='production'
+      WHERE sp.id=requested_project AND sp.is_active AND sp.environment='production'
       FOR SHARE OF sp,w NOWAIT;
     IF NOT FOUND THEN
         IF has_custom_funding OR EXISTS(SELECT FROM hookstride_data.workspace_intake_projects b
@@ -276,7 +276,7 @@ BEGIN
             AND o.scope_destination=NEW.destination_id AND o.lease_token=NEW.lease_token
             AND o.available_at=NEW.lease_expires_at AND o.available_at>clock_timestamp()
             AND e.status='delivering' AND e.project_id=p.id AND e.destination_id=d.id
-            AND p.active AND d.active AND d.transport='http' AND sp.environment='production'
+            AND p.active AND d.active AND d.transport='http' AND sp.is_active AND sp.environment='production'
             AND b.workspace_id=NEW.workspace_id
             AND p.delivery_authority_login=session_user::regrole::oid
             AND p.delivery_publisher_login<>p.delivery_authority_login

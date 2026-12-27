@@ -155,6 +155,18 @@ func TestActualCustomDispatchWorkerFixture(t *testing.T) {
 		if _, err := admin.Exec(ctx, "DELETE FROM hookstride_data.custom_dispatch_marks WHERE lease_token=$1::uuid", leased[0].token); err == nil {
 			t.Fatal("an active dispatch mark was removable")
 		}
+		// Explicit source project deactivation is distinct from commercial
+		// exhaustion/stop. A stale still-active Go projection must not bypass it.
+		if _, err := admin.Exec(ctx, "UPDATE public.webhooks_project SET is_active=false WHERE id=$1::uuid", project); err != nil {
+			t.Fatal(err)
+		}
+		denied := pool.QueryRow(ctx, "SELECT hookstride_data.custom_dispatch_authorize($1::uuid,$2::uuid,$3::uuid,$4::uuid)", project, destination, leased[100].event, leased[100].token).Scan(&status)
+		if _, err := admin.Exec(ctx, "UPDATE public.webhooks_project SET is_active=true WHERE id=$1::uuid", project); err != nil {
+			t.Fatal(err)
+		}
+		if denied == nil {
+			t.Fatal("inactive source project with stale active Go projection was permitted")
+		}
 		// The same authorized login may not use a different project or lease.
 		if err := pool.QueryRow(ctx, "SELECT hookstride_data.custom_dispatch_authorize($1::uuid,$2::uuid,$3::uuid,$4::uuid)", "00000000-0000-4000-8000-000000000001", destination, leased[0].event, leased[0].token).Scan(&status); err == nil {
 			t.Fatal("foreign project lease was accepted")
