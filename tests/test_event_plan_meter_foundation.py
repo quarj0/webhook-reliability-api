@@ -471,10 +471,11 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             if foreign_event:
                 with connection.cursor() as cursor:
                     cursor.execute(
-                        "SELECT status,payload FROM hookstride_data.events WHERE id=%s",
+                        """SELECT status,payload='{"tenant":"foreign-fixture"}'::jsonb
+                           FROM hookstride_data.events WHERE id=%s""",
                         (foreign_event,),
                     )
-                    self.assertEqual(cursor.fetchone(),("delivered",{"tenant":"foreign-fixture"}))
+                    self.assertEqual(cursor.fetchone(),("delivered",True))
                     cursor.execute(
                         "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
                         "WHERE project_id=%s",(foreign_project,),
