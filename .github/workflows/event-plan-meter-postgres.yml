@@ -21,6 +21,7 @@ on:
       - review/dev-event-plan-inbound-retention-composition-20261227
       - review/dev-event-plan-inbound-polling-20261227
       - review/dev-event-plan-inbound-holds-20261227
+      - review/dev-versioned-managed-provider-shapes-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -183,6 +184,11 @@ jobs:
               "test_restricted_actual_https_manual_replay_scope_and_exact_debit",
               "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
               "test_versioned_outbound_hold_tls_release_and_expiry",
+              "test_versioned_checkout_provider_actual_signed_https",
+              "test_versioned_sumsub_provider_actual_signed_https",
+              "test_versioned_standard_webhooks_actual_signed_https",
+              "test_versioned_shopify_provider_actual_signed_https",
+              "test_versioned_gitbucket_exact_preview_actual_signed_https",
               "test_versioned_polling_funded_https_and_actual_lease_ack",
               "test_versioned_mixed_http_polling_hold_releases_no_position_before_funding",
               "test_versioned_team_retention_survives_project_downgrade_and_real_prune",

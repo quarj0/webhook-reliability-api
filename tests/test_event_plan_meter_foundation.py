@@ -1291,6 +1291,14 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         self.assertTrue(runner and Path(runner).is_file())
         encryption_key=b"b"*32
         secret="synthetic-versioned-custom-source-secret"
+        provider=mode.removeprefix("provider-") if mode.startswith("provider-") else "custom"
+        signing_secret=(
+            "whsec_"+base64.b64encode(b"c"*32).decode()
+            if provider=="standard_webhooks" else secret
+        )
+        event_pattern=(
+            f"{provider}.event" if provider in {"shopify","gitbucket"} else "fixture.fanout"
+        )
         foreign_owner=verified_user(
             email=f"versioned-inbound-foreign-{uuid4()}@example.invalid",
             workspace_name="Foreign inbound fixture",
@@ -1298,10 +1306,12 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         foreign_project=create_test_project(foreign_owner)
         with override_settings(
             WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(encryption_key).decode(),
+            GO_NATIVE_SOURCE_PREVIEW_PROVIDER="gitbucket" if provider=="gitbucket" else "",
+            GO_INBOUND_ORIGIN="https://api-dev.hookstride.com",
         ):
             source=IncomingSource.objects.create(
-                project=self.project,name="Scoped Custom",provider="custom",
-                go_managed=True,signing_secret=secret,
+                project=self.project,name="Scoped managed provider",provider=provider,
+                go_managed=provider!="shopify",signing_secret=signing_secret,
             )
             foreign_source=IncomingSource.objects.create(
                 project=foreign_project,name="Other Custom",provider="custom",
@@ -1316,7 +1326,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             ) for index in range(2)]
             for endpoint in endpoints:
                 EventRoute.objects.create(
-                    source=source,endpoint=endpoint,event_pattern="fixture.fanout",
+                    source=source,endpoint=endpoint,event_pattern=event_pattern,
                 )
             if mode=="expiry":
                 EventRoute.objects.create(
@@ -1428,10 +1438,10 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 """INSERT INTO hookstride_data.event_plan_inbound_source_projection
                    (source_id,project_id,workspace_id,target_id,lot_id,activation_id,provider,
                     source_revision,snapshot_sha256,expires_at)
-                   VALUES(%s,%s,%s,%s,%s,%s,'custom',%s,%s,
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,
                           clock_timestamp()+interval '100 seconds')""",
                 (source.pk,self.project.pk,self.project.account_id,self.target,lot_id,activation,
-                 revisions[source.pk],hashlib.sha256(snapshot).digest()),
+                 provider,revisions[source.pk],hashlib.sha256(snapshot).digest()),
             )
             cursor.execute(
                 "CREATE ROLE event_plan_inbound_fixture LOGIN NOINHERIT "
@@ -3216,6 +3226,45 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         (days,days*86400-1,days,days*86400+1),
                     )
                     self.assertEqual(cursor.fetchone(),(False,True))
+
+    def _assert_managed_provider_billing(self,provider):
+        period=self._activate_free()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE free_period_id=%s",
+                (period.pk,),
+            )
+            lot_id=cursor.fetchone()[0]
+        self._run_restricted_inbound(f"provider-{provider}",lot_id)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*),sum(units) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE workspace_id=%s AND kind='inbound'",(self.project.account_id,),
+            )
+            self.assertEqual(cursor.fetchone(),(2,3))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.event_plan_funded_retention "
+                "WHERE workspace_id=%s",(self.project.account_id,),
+            )
+            expected=4 if provider in {"shopify","gitbucket"} else 2
+            self.assertEqual(cursor.fetchone()[0],expected)
+            cursor.execute("SELECT count(*) FROM hookstride_data.monthly_usage")
+            self.assertEqual(cursor.fetchone()[0],0)
+
+    def test_versioned_checkout_provider_actual_signed_https(self):
+        self._assert_managed_provider_billing("checkout")
+
+    def test_versioned_sumsub_provider_actual_signed_https(self):
+        self._assert_managed_provider_billing("sumsub")
+
+    def test_versioned_standard_webhooks_actual_signed_https(self):
+        self._assert_managed_provider_billing("standard_webhooks")
+
+    def test_versioned_shopify_provider_actual_signed_https(self):
+        self._assert_managed_provider_billing("shopify")
+
+    def test_versioned_gitbucket_exact_preview_actual_signed_https(self):
+        self._assert_managed_provider_billing("gitbucket")
 
     def test_versioned_free_real_https_retention_and_duplicate(self):
         period=self._activate_free()
