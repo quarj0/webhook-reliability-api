@@ -48,8 +48,11 @@ jobs:
         run: |
           set -euo pipefail
           docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml up -d --build identity-check
-          docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml wait identity-check
-          docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml logs --no-color identity-check | grep -F "One disposable PostgreSQL database contains both source and target; no billing runtime authority installed."
+          if ! docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml wait identity-check; then
+            docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml logs --no-color identity-check
+            exit 1
+          fi
+          docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml logs --no-color --no-log-prefix identity-check | grep -Fx "One disposable PostgreSQL database contains both source and target; no billing runtime authority installed."
       - name: Remove only disposable QA stack
         if: always()
         run: |

@@ -69,31 +69,26 @@ services:
       PGDATABASE: hookstride_billing_qa
       PGUSER: billing_qa_owner
       PGPASSWORD: synthetic-billing-qa-only
-    entrypoint: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-c"]
+    entrypoint: ["psql", "-X", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-c"]
     command:
       - |
-        DO $proof$
-        BEGIN
-          IF current_database()<>'hookstride_billing_qa'
-             OR current_user<>'billing_qa_owner'
-             OR current_setting('server_version_num')::integer<>180007
-             OR to_regclass('public.billing_eventplanpurchase') IS NULL
-             OR to_regclass('public.billing_customworkspaceperiod') IS NULL
-             OR to_regclass('public.billing_customgoperiodallocation') IS NULL
-             OR to_regclass('hookstride_data.projects') IS NULL
-             OR to_regclass('hookstride_data.workspace_escrow_authority') IS NULL
-             OR (SELECT count(*) FROM hookstride_data.workspace_escrow_authority WHERE singleton)<>1
-             OR EXISTS(SELECT FROM public.billing_eventplanpurchase)
-             OR EXISTS(SELECT FROM public.billing_customworkspaceperiod)
-             OR EXISTS(SELECT FROM public.billing_customgoperiodallocation)
-             OR to_regclass('hookstride_data.event_plan_meter_lots') IS NOT NULL
-             OR to_regclass('hookstride_data.custom_period_grants') IS NOT NULL
-             OR to_regclass('hookstride_data.event_plan_outbound_runtime') IS NOT NULL
-          THEN RAISE EXCEPTION 'isolated billing topology or dormant authority proof differs';
-          END IF;
-          RAISE NOTICE 'One disposable PostgreSQL database contains both source and target; no billing runtime authority installed.';
-        END;
-        $proof$;
+        SELECT CASE WHEN current_database()='hookstride_billing_qa'
+          AND current_user='billing_qa_owner'
+          AND current_setting('server_version_num')::integer=180007
+          AND to_regclass('public.billing_eventplanpurchase') IS NOT NULL
+          AND to_regclass('public.billing_customworkspaceperiod') IS NOT NULL
+          AND to_regclass('public.billing_customgoperiodallocation') IS NOT NULL
+          AND to_regclass('hookstride_data.projects') IS NOT NULL
+          AND to_regclass('hookstride_data.workspace_escrow_authority') IS NOT NULL
+          AND (SELECT count(*) FROM hookstride_data.workspace_escrow_authority WHERE singleton)=1
+          AND NOT EXISTS(SELECT FROM public.billing_eventplanpurchase)
+          AND NOT EXISTS(SELECT FROM public.billing_customworkspaceperiod)
+          AND NOT EXISTS(SELECT FROM public.billing_customgoperiodallocation)
+          AND to_regclass('hookstride_data.event_plan_meter_lots') IS NULL
+          AND to_regclass('hookstride_data.custom_period_grants') IS NULL
+          AND to_regclass('hookstride_data.event_plan_outbound_runtime') IS NULL
+        THEN 'One disposable PostgreSQL database contains both source and target; no billing runtime authority installed.'
+        ELSE 'FAIL: isolated billing topology or dormant authority proof differs' END;
     depends_on:
       go-schema:
         condition: service_completed_successfully
