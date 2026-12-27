@@ -586,3 +586,90 @@ def verified_reply(question, previous_user_question, project, user=None):
             "project_actions",
         )
     return None
+
+
+def dashboard_guidance(question, prior, project):
+    """Answer setup questions locally. Never send project settings to inference."""
+    from apps.ingress.models import EventRoute
+
+    text = _normalize_product_words(question)
+    if prior and _topic(prior[0]) == "connection" and text.strip(".! ") in {
+        "stripe", "shopify", "github", "paystack", "custom hmac",
+    }:
+        return (f"For {question.strip('.! ')}, open Inbound Sources and select that provider. "
+                "Compare its ingestion URL with the webhook URL in the provider’s settings. "
+                "Check that the signing secret belongs to the same endpoint and environment. "
+                "What HTTP status does the provider report for its latest attempt?")
+    follow = re.fullmatch(
+        r"(?:and )?(?:why|what next|then what|how|where|what now|still not working|"
+        r"how (?:do|can|should) i (?:fix|check|do|enable) (?:it|that|this)|"
+        r"where (?:do i|can i) (?:go|find it)|tell me more)[?.! ]*", text,
+    )
+    topics = (
+        (r"\b(?:polling|poll stream|consumer groups?)\b", "polling"),
+        (r"\b(?:replays?|dlq|auto.replay)\b", "replay"),
+        (r"\b(?:sources?|routing|routes?|connections?|incoming|inbound)\b", "source"),
+        (r"\b(?:destinations?|receivers?|endpoints?|test studio|test access)\b", "destination"),
+        (r"\bprojects?\b", "project"),
+    )
+    topic = next((name for query in ([*prior] if follow else [text])
+                  for pattern, name in topics if re.search(pattern, query, re.I)), None)
+    if not topic:
+        return None
+    if topic == "project" and re.search(r"\b(create|new|add)\b", text):
+        return "Open Projects → New Project. Choose a name and check the workspace before saving."
+    if project is None:
+        return "Select a project in Production so I can check its settings with you."
+    endpoints = Endpoint.objects.filter(project=project)
+    active = endpoints.filter(is_active=True)
+    prefix = f"In {project.name}, "
+    if topic == "polling":
+        count = active.filter(transport=Endpoint.Transport.POLLING).count()
+        return prefix + f"I see {count} active polling destinations. " + (
+            "In Destinations, check the consumer group and credential expiry. "
+            "If the stream is empty, check the route and whether another consumer holds a lease."
+            if count else "Open Destinations → Register Destination and look for Polling."
+        ) + (" A 503 means the service could not confirm availability. "
+             "Which step fails, setup or reading the stream?")
+    if topic == "source":
+        sources = IncomingSource.objects.filter(project=project)
+        enabled = sources.filter(is_active=True)
+        count = enabled.count()
+        routes = EventRoute.objects.filter(source__in=enabled, is_active=True).count()
+        if not count:
+            step = ("Resume the paused source in Inbound Sources." if sources.exists() else
+                    "Open Inbound Sources → New Source and select your provider.")
+        elif not active.exists():
+            step = "You need an active receiver. Check Destinations for a paused or missing one."
+        elif not routes:
+            step = ("Check for a default destination. If you use rules, open Inbound Sources "
+                    "→ Add Connection and select your source and receiver.")
+        else:
+            step = ("In Inbound Sources, compare the connection’s event filter with the exact "
+                    "event type your provider sent. Then check Delivery Inspector.")
+        return (prefix + f"{count} of {sources.count()} sources are active, with {routes} "
+                f"enabled routing rules. {step} Which provider are you using?")
+    if topic == "replay":
+        if "auto" in text or (follow and any("auto" in q.lower() for q in prior)):
+            opted = sum(e.auto_replay_enabled for e in active)
+            return prefix + (
+                f"{opted} active destinations have Auto-Replay configured. "
+                "Check Destinations → Edit for the receiver’s policy, then DLQ & Auto-Replay "
+                "for eligible failures. Is the policy unavailable or did a retry fail?"
+            )
+        return ("Open DLQ & Auto-Replay and inspect the failed response first. "
+                "Fix the receiver before selecting Replay. For bulk replay, select the affected "
+                "events together. What response code did you see?")
+    if topic == "project":
+        return f"Your selected project is {project.name}. What are you trying to configure?"
+    count = active.count()
+    step = ("Open Destinations → Register Destination and enter your receiver URL."
+            if not endpoints.exists() else
+            "Open Destinations and resume the intended receiver." if not count else
+            "Open Destinations and check the intended receiver’s status. "
+            "In Delivery Inspector, open the latest attempt and check the response code.")
+    if "test" in text:
+        step += (" If test access returns 503 before sending, the receiver has not been tested. "
+                 "Use Check again in Test Webhook Studio before troubleshooting its URL.")
+    return (prefix + f"{count} of {endpoints.count()} destinations are active. {step} "
+            "What status or error do you see?")

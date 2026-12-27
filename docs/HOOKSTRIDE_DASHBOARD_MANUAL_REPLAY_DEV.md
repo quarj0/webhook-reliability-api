@@ -10,15 +10,9 @@ recovery mechanism and is not granted by this credential.
 
 ## Service authentication in Development
 
-By default, Django and config-sync derive a separate replay key from the shared
+Django and config-sync derive a separate replay key from the shared
 32-byte ingress encryption root using a replay-specific HMAC domain.
-Only the isolated Coolify development resources (Django API and Go config-sync)
-receive the optional `HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN`. For an override, provision a separate
-`whrr_` followed by 64 lowercase hex digits, using the deployment secret manager
-to put the same high-entropy value on those two resources. Do not store it in
-source, command history, chat, client JavaScript, the public API or worker
-containers. It is not the existing `whdr_` history token. No new infrastructure
-or vendor is required.
+There is no separate replay token to configure. Refresh the fleet after rotating the root.
 
 Deploy the reviewed development images. The schema initializer adds an empty
 private grant table. The existing commissioned fleet sync derives scoped

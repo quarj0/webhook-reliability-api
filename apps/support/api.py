@@ -32,6 +32,7 @@ from apps.webhooks.models import DeliveryAttempt, Event
 from .ai import provider_failure_category, stream_answer
 from .conversation_assistance import (
     conversation_project_scope,
+    dashboard_guidance,
     is_summary_request,
     normalize_project_scope,
     project_context,
@@ -268,6 +269,7 @@ def sse(name, data):
 
 
 class ChatInput(serializers.Serializer):
+    guidance_only = serializers.BooleanField(default=False)
     message = serializers.CharField(min_length=1, max_length=1200)
     conversation = serializers.CharField(required=False, max_length=500)
     project_id = serializers.UUIDField(required=False)
@@ -514,6 +516,7 @@ class SupportChatView(APIView):
                 )
                 result.append({
                     "conversation": conversation_token(item),
+                    "id": str(item.pk),
                     "title": title or "Support conversation",
                     "updated_at": item.updated_at.isoformat(),
                 })
@@ -546,6 +549,10 @@ class SupportChatView(APIView):
         if not token:
             return Response({"messages": []})
         conv = get_conversation(request, token)
+        if request.query_params.get("project_id") and (
+            str(conv.project_id) != request.query_params["project_id"]
+        ):
+            raise PermissionDenied("Select the original project to open this conversation.")
         history = []
         for message in conv.messages.order_by("created_at")[:40]:
             # Old conversations may contain unsafe answers produced before the
@@ -562,7 +569,8 @@ class SupportChatView(APIView):
         active_ticket = None
         if request.user.is_authenticated:
             active_ticket = _visible_active_ticket(request.user, conv)
-        response = Response({"messages": history, "conversation": token,
+        response = Response({"messages": history, "conversation": token, "id": str(conv.pk),
+                             "project_id": str(conv.project_id) if conv.project_id else None,
                              "human_ticket_id": str(active_ticket.pk) if active_ticket else None})
         response["Cache-Control"] = "no-store"
         return response
@@ -617,6 +625,9 @@ class SupportChatView(APIView):
         form = ChatInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
+        guidance = data["guidance_only"]
+        if guidance and (not request.user.is_authenticated or data.get("handoff_request_id")):
+            raise PermissionDenied("Dashboard guidance requires a signed-in, read-only chat.")
         explicit_human = requests_human_support(data["message"])
         # A retry key is also a protocol opt-in: legacy widget builds cannot
         # consume human_handoff SSE and must not accidentally file a ticket.
@@ -733,6 +744,31 @@ class SupportChatView(APIView):
             if not blocked and not policy_answer and not price_answer and not summary_mode
             and not followup and not direct else None
         )
+        if guidance and not blocked and not summary_mode and not scoped_event_request:
+            if explicit_human:
+                intent = ("I can help troubleshoot here. For human support, open Documentation "
+                          "and use the support contact there.", None)
+                explicit_human = False
+            elif not price_answer and not policy_answer and (
+                (intent and intent[1]) or followup or (
+                    prior_user_questions and re.fullmatch(
+                        r"(?:why|where|how|what next|then what|tell me more|"
+                        r"still not working|stripe|shopify|github|paystack|custom hmac)[?.! ]*",
+                        question, re.I,
+                    )
+                ) or re.search(
+                    r"\b(my|our|this|why|fix|setup|configure|create|add|delete|not|"
+                    r"unavailable|paused|enable|disable|show|check|how many|503)\b",
+                    question, re.I,
+                )
+            ):
+                tip = dashboard_guidance(question, prior_user_questions, project)
+                if tip:
+                    intent = (tip, None)
+                    followup = None
+            if intent and intent[1]:
+                intent = ("I can guide you without changing anything. Which dashboard setting "
+                          "are you trying to update?", None)
         if explicit_human:
             # Keep unauthenticated/legacy prompts deterministic and read-only.
             # Older intent helpers may otherwise emit a UI action intended
@@ -832,6 +868,9 @@ class SupportChatView(APIView):
                 conversation=locked, role=SupportMessage.Role.USER, content=question,
             )
             SupportConversation.objects.filter(pk=locked.pk).update(updated_at=timezone.now())
+        if guidance and project:
+            # Local diagnostics can contain names and inventory. Keep them out of inference.
+            previous = [item for item in previous if item["role"] == SupportMessage.Role.USER]
         message_list = [*previous, {"role": "user", "content": question}]
         refs = approved_references(source_list)
 
@@ -840,7 +879,8 @@ class SupportChatView(APIView):
             usage = {"prompt": 0, "completion": 0}
             ui_action = None
             try:
-                yield sse("start", {"conversation": token, "references": refs})
+                yield sse("start", {"conversation": token, "references": refs,
+                                    **({"id": str(conv.pk)} if guidance else {})})
                 if blocked:
                     result = PRIVATE_REPLY
                 elif intent:
@@ -870,7 +910,9 @@ class SupportChatView(APIView):
                             messages=message_list,
                             references=source_list,
                             project_status=None,
-                            mode="summary" if summary_mode else "support",
+                            mode="summary" if summary_mode else (
+                                "dashboard" if guidance else "support"
+                            ),
                         ):
                             if kind == "usage":
                                 usage = value
@@ -948,7 +990,7 @@ class SupportChatView(APIView):
                     completion_tokens=F("completion_tokens") + usage["completion"],
                     updated_at=timezone.now(),
                 )
-                if ui_action:
+                if ui_action and not guidance:
                     yield sse("action", {"kind": ui_action})
                 for offset in range(0, len(result), 400):
                     yield sse("delta", {"text": result[offset:offset + 400]})

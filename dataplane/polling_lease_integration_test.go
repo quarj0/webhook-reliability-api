@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -119,7 +120,31 @@ func TestPollingLeasedConcurrentWorkers(t *testing.T) {
 	if _, err := runtime.Exec(ctx, "SELECT * FROM hookstride_data.polling_group_leases"); err == nil {
 		t.Fatal("runtime has direct lease reads")
 	}
-	leased := pollingLeaseRuntimeStore{runtime}
+	var leased leasedPollingStore = pollingLeaseRuntimeStore{runtime}
+	if cfg.ConnConfig.Host == "127.0.0.1" && cfg.ConnConfig.TLSConfig == nil {
+		uri, err := url.Parse(os.Getenv("HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL"))
+		if err != nil {
+			t.Fatal("invalid test URL")
+		}
+		uri.User = url.UserPassword(role, cfg.ConnConfig.Password)
+		path := t.TempDir() + "/runtime.url"
+		if err := os.WriteFile(path, []byte(uri.String()+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		managed := &managedPollingStore{target: targetID}
+		runCtx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); managed.run(runCtx, path) }()
+		t.Cleanup(func() { stop(); <-done })
+		until := time.Now().Add(4 * time.Second)
+		for !managed.ready(ctx) {
+			if time.Now().After(until) {
+				t.Fatal("runtime login was not discovered")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		leased = managed
+	}
 	scope := pollingTarget{owner.project, dest, firstGroup}
 	type outcome struct {
 		batch      []leasedPollingEvent

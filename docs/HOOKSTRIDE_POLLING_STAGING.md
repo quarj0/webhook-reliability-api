@@ -37,7 +37,12 @@ mandatory even when product eligibility is global.
   connection. Its corresponding polling_control_ready(uuid) or
   polling_lease_runtime_ready(uuid) must return true for the exact staging fleet
   target and false for a wrong target.
-- For the dev Go API only, supply HOOKSTRIDE_GO_POLLING_RUNTIME_DATABASE_URL.
+- Provision the runtime login URL as a single line in `runtime.url` on
+  the stack's private `polling_credentials` volume (owner 65532, mode 0400).
+  Mount the CA there too when required, using sslrootcert=/run/polling/ca.pem.
+  Only go-api mounts this volume, read-only. Fleet ingress discovers and
+  rechecks it every 30 seconds, including after atomic replacement. A missing
+  or invalid login leaves leases unavailable without interrupting HTTP intake.
   For the dev Django API only, supply HOOKSTRIDE_GO_POLLING_CONTROL_DATABASE_URL
   and the identical HOOKSTRIDE_GO_FLEET_TARGET_ID. Do not use the primary DB
   login, credential fallback, or expose DSNs to frontend/browser/Git.

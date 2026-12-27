@@ -65,6 +65,26 @@ class SupportAPITests(TestCase):
     def auth(self):
         return {"HTTP_AUTHORIZATION": "Bearer " + self.token}
 
+    def test_dashboard_guidance_resumes_without_project_commands(self):
+        url = "/control/v2/support/ai/"
+        data = {"project_id": str(self.project.pk), "guidance_only": True}
+        for question in ("Create a destination for my project", "How do I fix that?"):
+            response = self.client.post(
+                url, {**data, "message": question}, content_type="application/json", **self.auth()
+            )
+            self.assertEqual(response.status_code, 200)
+            stream = b"".join(response.streaming_content).decode()
+            self.assertIn("Register Destination", stream)
+            self.assertNotIn("event: action", stream)
+            items = self.client.get(
+                url, {"history": "1", "project_id": str(self.project.pk)}, **self.auth()
+            ).data["conversations"]
+            self.assertEqual(len(items), 1)
+            data["conversation"] = items[0]["conversation"]
+        self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
+        self.assertFalse(SupportActionApproval.objects.exists())
+        self.assertEqual(SupportMessage.objects.count(), 4)
+
     def test_human_support_thread_keeps_private_notes_and_other_customers_out(self):
         from apps.support.models import SupportTicketNote
 

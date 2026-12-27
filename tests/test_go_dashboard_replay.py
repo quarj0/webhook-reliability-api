@@ -23,11 +23,13 @@ from apps.controlplane.models import (
 from apps.webhooks.models import Account, Event, Project
 from tests.project_fixtures import grant_test_team
 
+ROOT = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 SECRET = "whrr_" + "ab" * 32
 CANONICAL_GO = {"X-Hookstride-Data-Plane": "go", "X-Hookstride-Private-Replay-V2": "1"}
 
 
-@override_settings(GO_DASHBOARD_REPLAY_TOKEN=SECRET, GO_DASHBOARD_ORIGIN="http://go.private.test:8088")
+@override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY=ROOT,
+                   GO_DASHBOARD_ORIGIN="http://go.private.test:8088")
 class GoDashboardReplayTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="replay-developer")
@@ -248,7 +250,7 @@ class GoDashboardReplayTests(TestCase):
             self.assertEqual(result.data["results"][1]["code"], "EVENT_QUOTA_EXCEEDED")
         self.assertEqual(Event.objects.count(), 0)
 
-    @override_settings(GO_DASHBOARD_REPLAY_TOKEN="", WEBHOOK_INGRESS_ENCRYPTION_KEY="")
+    @override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY="")
     def test_missing_separate_secret_never_calls_go(self):
         with self.bridge_client():
             result = self.client.post(self.single, {"request_id": self.request_id}, format="json")
@@ -256,7 +258,6 @@ class GoDashboardReplayTests(TestCase):
         self.assertEqual(self.sent, [])
 
     @override_settings(
-        GO_DASHBOARD_REPLAY_TOKEN="",
         WEBHOOK_INGRESS_ENCRYPTION_KEY="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
     )
     def test_automatic_replay_credential_is_stable_and_handoff_bound(self):
@@ -287,7 +288,7 @@ class GoDashboardReplayTests(TestCase):
         self.assertEqual(cursor.execute.call_args.args[1], (
             digest, False, self.project.pk, self.account.pk, self.project.django_admission_epoch,
         ))
-        with override_settings(GO_DASHBOARD_REPLAY_TOKEN="", WEBHOOK_INGRESS_ENCRYPTION_KEY=""):
+        with override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY=""):
             publish_dashboard_replay_key(
                 cursor, self.project.pk, self.account.pk, self.project.django_admission_epoch,
                 bulk_allowed=True,
@@ -313,7 +314,7 @@ def test_saml_signed_replay_stays_in_its_workspace(configured, tmp_path, setting
     own.save(update_fields=["django_admission_epoch"])
     other.django_admission_epoch = uuid4()
     other.save(update_fields=["django_admission_epoch"])
-    settings.GO_DASHBOARD_REPLAY_TOKEN = SECRET
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = ROOT
     settings.GO_DASHBOARD_ORIGIN = "https://go.private.test"
     client, acs, payload = _start_and_sign(configured, tmp_path)
     response = client.post(
