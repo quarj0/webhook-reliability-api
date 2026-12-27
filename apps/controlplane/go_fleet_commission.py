@@ -488,6 +488,7 @@ def _polling_snapshot_unchanged(cursor, allocation, project_id, epoch, destinati
 def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
              delivery_key, inbound_key, *, initial, polling_publisher=None, additions=()):
     polling_projections = []
+    published_at = None
     workspace_id = allocation.workspace_id
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
@@ -551,7 +552,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                                ON gp.project_id = b.project_id
                              WHERE b.project_id=p.id AND b.workspace_id=%s
                                AND gp.allocation_id=%s
-                         ) RETURNING config_generation""",
+                         ) RETURNING config_generation, statement_timestamp()""",
                     (
                         preserve_polling, preserve_polling, retention, allocation.pk,
                         allocation.epoch,
@@ -562,6 +563,8 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 generation = cursor.fetchone()
                 if generation is None:
                     raise GoEscrowConflict("Project worker or grant authority changed.")
+                if published_at is None:
+                    published_at = generation[1]
                 if polling_publisher is not None:
                     polling_projections.append((
                         allocation.target_id, project_id, workspace_id, epoch,
@@ -635,3 +638,12 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     projection,
                 )
                 cursor.fetchone()
+
+    # Record the oldest publication in the batch only after all target commits.
+    # An older refresh must not overwrite a more recent one or a new handoff.
+    if published_at is not None:
+        Project.objects.filter(
+            Q(data_plane_synced_at__isnull=True) | Q(data_plane_synced_at__lt=published_at),
+            account_id=workspace_id, pk__in=scope, django_admission_epoch=epoch,
+            environment=Project.Environment.PRODUCTION, is_active=True,
+        ).update(data_plane_synced_at=published_at)

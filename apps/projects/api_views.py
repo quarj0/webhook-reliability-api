@@ -1,7 +1,9 @@
 """projects API controllers for the Hookstride Control API."""
 
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.text import slugify
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -19,13 +21,47 @@ from apps.controlplane.serializers import (
     ProjectUpdateSerializer,
     ProjectUsageResponseSerializer,
 )
+from apps.ingress.models import IncomingSource
 from apps.projects.creation import create_project
 from apps.projects.deletion import deactivate_project
 from apps.projects.initial_key import issue_initial_key, wants_initial_key
 from apps.webhooks.allowances import usage_snapshot
-from apps.webhooks.models import Project, UsageMonthly
+from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 from apps.webhooks.serializers import UsageMonthlySerializer
-from apps.webhooks.usage import get_current_usage
+from apps.webhooks.usage import current_period_start, get_current_usage
+
+
+def _attach_project_reports(projects, rows):
+    # Group separately to avoid multiplying endpoints, sources and keys in a join.
+    ids = [project.pk for project in projects]
+
+    def counts(query):
+        return dict(
+            query.filter(project_id__in=ids).order_by().values("project_id")
+            .annotate(total=Count("pk")).values_list("project_id", "total")
+        )
+
+    destinations = counts(Endpoint.objects.all())
+    sources = counts(IncomingSource.objects.all())
+    keys = counts(APIKey.objects.filter(
+        Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
+        Q(scopes__isnull=True) | Q(project__django_admission_epoch__isnull=False),
+        is_active=True, revoked_at__isnull=True,
+    ))
+    events = {
+        pk: local + reconciled
+        for pk, local, reconciled in UsageMonthly.objects.filter(
+            project_id__in=ids, period_start=current_period_start(),
+        ).values_list("project_id", "events_ingested", "go_events_ingested")
+    }
+    for project, row in zip(projects, rows, strict=True):
+        row["report"] = {
+            "synced_at": project.data_plane_synced_at if project.django_admission_epoch else None,
+            "events": events.get(project.pk, 0),
+            "destinations": destinations.get(project.pk, 0),
+            "sources": sources.get(project.pk, 0),
+            "active_keys": keys.get(project.pk, 0),
+        }
 
 
 class ProjectListCreateView(ControlPlaneAuthenticatedView):
@@ -51,13 +87,13 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             .filter(account_id__in=role_map, is_active=True, environment=environment)
             .order_by("account__name", "name")
         )
-        return Response(
-            ControlProjectSerializer(
-                projects,
-                many=True,
-                context={"role_map": role_map},
-            ).data
-        )
+        rows = ControlProjectSerializer(projects, many=True, context={"role_map": role_map}).data
+        if (
+            environment == Project.Environment.PRODUCTION
+            and request.headers.get("X-Hookstride-Project-Report") == "1"
+        ):
+            _attach_project_reports(projects, rows)
+        return Response(rows, headers={"Cache-Control": "private, no-store"})
 
     @extend_schema(
         request=ProjectCreateSerializer, responses={201: ControlProjectSerializer}

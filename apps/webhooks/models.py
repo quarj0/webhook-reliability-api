@@ -65,6 +65,8 @@ class Project(models.Model):
     monthly_event_quota = models.PositiveBigIntegerField(null=True, blank=True)
     # A persisted prerequisite for a future per-project delivery handoff.
     django_admission_epoch = models.UUIDField(null=True, editable=False)
+    # Observation only. Never use this timestamp to authorize delivery.
+    data_plane_synced_at = models.DateTimeField(null=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -540,6 +540,10 @@ class DashboardResourceContractTests(TestCase):
         response = self.client.get(team_url)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(len(response.data["members"]), 2)
+        owner = next(row for row in response.data["members"] if row["role"] == "owner")
+        self.assertTrue(owner["totp_enabled"])
+        self.assertNotIn("encrypted_secret", owner)
+        self.assertNotIn("recovery_digests", owner)
         with patch("apps.security.passwordless._mail") as mail:
             created = self.client.post(
                 team_url,

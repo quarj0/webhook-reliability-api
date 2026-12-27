@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -112,6 +113,10 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
         member = _admin(request.user, account_id)
         members = AccountMembership.objects.select_related("user").filter(
             account=member.account, is_active=True
+        ).annotate(
+            totp_enabled=Exists(UserMFA.objects.filter(
+                user_id=OuterRef("user_id"), confirmed_at__isnull=False,
+            )),
         )
         invitations = WorkspaceInvitation.objects.filter(
             account=member.account,
@@ -128,6 +133,8 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
                     {
                         "id": str(item.pk),
                         "email": item.user.email,
+                        "name": item.user.get_full_name().strip(),
+                        "totp_enabled": item.totp_enabled,
                         "role": item.role,
                         "user_id": str(item.user_id),
                     }
