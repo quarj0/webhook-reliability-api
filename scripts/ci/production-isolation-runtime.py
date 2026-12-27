@@ -326,7 +326,9 @@ def main():
 import os
 import psycopg
 from django.db import connection, transaction
-from apps.controlplane.management.commands.production_expand_go_schema import require_verified_postgres_tls
+from apps.controlplane.management.commands.production_expand_go_schema import (
+    require_verified_postgres_tls,
+)
 connection.ensure_connection()
 with transaction.atomic(), connection.cursor() as cursor:
     cursor.execute("SET TRANSACTION READ ONLY")
