@@ -100,6 +100,46 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		}
 		return receipt
 	}
+	if mode == "hold-inbound" || mode == "hold-released" {
+		prefix := `{"id":"fanout-one","type":"fixture.fanout","n":`
+		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
+		zeroBody := `{"id":"zero-route","type":"fixture.unmatched"}`
+		if mode == "hold-released" {
+			first := parse(send(source, body, true, 200), 2, true)
+			zero := parse(send(source, zeroBody, true, 200), 0, true)
+			if first.ID != os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_ORIGINAL_RECEIPT") ||
+				zero.ID != os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_ZERO_RECEIPT") ||
+				first.Status != "released" || zero.Status != "released" {
+				t.Fatal("held inbound receipt changed after funding")
+			}
+			return
+		}
+		first := parse(send(source, body, true, 202), 2, false)
+		repeated := parse(send(source, body, true, 200), 2, true)
+		if first.Status != heldCreditStatus || first.CreditHoldExpiresAt == nil ||
+			repeated.ID != first.ID || repeated.Status != heldCreditStatus ||
+			repeated.CreditHoldExpiresAt == nil || !repeated.CreditHoldExpiresAt.Equal(*first.CreditHoldExpiresAt) {
+			t.Fatal("held inbound receipt differs")
+		}
+		send(source, `{"id":"fanout-one","type":"fixture.fanout","n":2}`, true, 409)
+		zero := parse(send(source, zeroBody, true, 202), 0, false)
+		if zero.ID == first.ID || zero.Status != heldCreditStatus || zero.CreditHoldExpiresAt == nil {
+			t.Fatal("zero-route notification was not held behind older eligible work")
+		}
+		if parse(send(source, zeroBody, true, 200), 0, true).ID != zero.ID {
+			t.Fatal("held zero-route receipt changed")
+		}
+		send(source, `{"id":"buffer-full","type":"fixture.fanout"}`, true, 429)
+		return
+	}
+	if mode == "hold-expired" {
+		receipt := parse(send(source, `{"id":"expired-hold","type":"fixture.fanout"}`, true, 200), 2, true)
+		if receipt.ID != os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_EXPIRED_RECEIPT") ||
+			receipt.Status != "expired_for_credits" {
+			t.Fatal("expired inbound receipt differs")
+		}
+		return
+	}
 	if mode == "sealed-duplicate" {
 		expectedID := os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_ORIGINAL_RECEIPT")
 		if !uuidPattern.MatchString(expectedID) {
