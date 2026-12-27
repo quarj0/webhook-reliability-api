@@ -69,6 +69,13 @@ def install_guards(apps, editor):
                     RAISE EXCEPTION USING ERRCODE='23514',
                         MESSAGE='Custom source escrow terms are immutable';
                 END IF;
+                -- No actual settlement/financial witness is implemented in
+                -- this dormant foundation. Even a coherent-looking first
+                -- source stamp cannot act as a sealed target receipt.
+                IF OLD.reconciled_at IS NULL AND NEW.reconciled_at IS NOT NULL THEN
+                    RAISE EXCEPTION USING ERRCODE='23514',
+                        MESSAGE='Custom financial reconciliation authority is unavailable';
+                END IF;
                 IF NEW.activation_confirmed_at IS DISTINCT FROM OLD.activation_confirmed_at
                    AND (NEW.seal_requested_at IS NOT NULL OR NEW.reconciled_at IS NOT NULL
                         OR NEW.preparation_expires_at<=clock_timestamp()

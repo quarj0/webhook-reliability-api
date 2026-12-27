@@ -78,14 +78,9 @@ def paid_period_activation_confirmed(period):
 
 
 def legacy_purchase_allowed(workspace_id):
-    if not CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exists():
-        return True
-    if active_custom_period(workspace_id) or pending_custom_period(workspace_id):
-        return False
-    return not CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exclude(
-        customgoperiodallocation__workspace_id=workspace_id,
-        customgoperiodallocation__reconciled_at__isnull=False,
-    ).exists()
+    # This dormant foundation has no exact financial settlement/erasure
+    # witness. No source timestamp alone can reopen legacy purchase paths.
+    return not CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exists()
 
 
 def legacy_intake_allowed(workspace_id):
@@ -94,9 +89,11 @@ def legacy_intake_allowed(workspace_id):
         return True
     return not (
         active_custom_period(workspace_id)
+        or CustomWorkspacePeriod.objects.filter(
+            workspace_id=workspace_id, starts_at__isnull=False,
+        ).exists()
         or CustomGoPeriodAllocation.objects.filter(
             workspace_id=workspace_id, activation_confirmed_at__isnull=False,
-            reconciled_at__isnull=True,
         ).exists()
     )
 
@@ -150,11 +147,8 @@ def reserve_pending_custom_period(*, workspace_id, period_id, target_id):
         raise GoEscrowConflict("Paid or unbound legacy grant requires exact reconciliation.")
     if CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exclude(
         pk=period_id,
-    ).exclude(
-        customgoperiodallocation__workspace_id=workspace_id,
-        customgoperiodallocation__reconciled_at__isnull=False,
     ).exists():
-        raise GoEscrowConflict("Prior Custom period requires sealed reconciliation.")
+        raise GoEscrowConflict("Prior Custom period requires independent sealed reconciliation.")
     fields = {
         "workspace_id": workspace_id, "target_id": target_id,
         "terms_digest": period.quote.terms_digest,
@@ -319,27 +313,8 @@ def activate_paid_custom_period(*, workspace_id, period_id):
         )
         if not custom_commercial_eligible(project, now, pending_period_id=period.pk):
             raise GoEscrowConflict("Existing commercial authority prevents transition.")
-        old_contract = expired_self_service_contract(workspace_id, now)
-        if old_contract is not None:
-            old_contract = WorkspaceEnterpriseContract.objects.select_for_update().get(
-                pk=old_contract.pk, workspace_id=workspace_id, status="approved",
-            )
-            former = CustomWorkspacePeriod.objects.get(
-                contract=old_contract, workspace_id=workspace_id,
-            )
-            previous = CustomGoPeriodAllocation.objects.filter(
-                period=former, workspace_id=workspace_id, target_id=row.target_id,
-                reconciled_at__isnull=False, sealed_at__isnull=False,
-            ).first()
-            if previous is None or not paid_period_activation_confirmed(former):
-                raise GoEscrowConflict("Prior Custom grant lacks exact reconciliation.")
-            cursor.execute(
-                """SELECT sealed_at,consumed FROM hookstride_data.custom_period_grants
-                   WHERE period_id=%s AND workspace_id=%s AND target_id=%s FOR SHARE""",
-                (former.pk, workspace_id, row.target_id),
-            )
-            if cursor.fetchone() != (previous.sealed_at, previous.consumed):
-                raise GoEscrowConflict("Prior Custom target receipt differs from source.")
+        if expired_self_service_contract(workspace_id, now) is not None:
+            raise GoEscrowConflict("Historical Custom settlement witness unavailable.")
         if not activation_runtime_ready(period, row):
             raise GoEscrowConflict("Full pending Custom runtime readiness unavailable.")
         prepared, expires, prep_digest = _read_preparation(cursor, period, row)
@@ -349,9 +324,6 @@ def activate_paid_custom_period(*, workspace_id, period_id):
         if not period.verified_at <= started < min(expires, period.activation_deadline):
             raise GoEscrowConflict("Paid activation window expired.")
         end = started + timedelta(days=30)
-        if old_contract:
-            old_contract.status = WorkspaceEnterpriseContract.Status.SUPERSEDED
-            old_contract.save(update_fields=["status", "status_changed_at"])
         contract = WorkspaceEnterpriseContract.objects.create(
             workspace_id=workspace_id, reference=f"self-service-custom:{period.quote_id}",
             valid_from=started, valid_until=end, approved_at=started,

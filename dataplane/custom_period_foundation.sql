@@ -192,3 +192,61 @@ CREATE OR REPLACE TRIGGER custom_period_legacy_usage_fence BEFORE INSERT OR UPDA
     ON hookstride_data.monthly_usage FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_legacy_usage_against_custom();
 REVOKE ALL ON TABLE hookstride_data.custom_period_preparations,hookstride_data.custom_period_grants,hookstride_data.custom_period_projects FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.guard_custom_period_preparation(),hookstride_data.guard_custom_period_project(),hookstride_data.guard_custom_period_grant(),hookstride_data.guard_legacy_against_custom(),hookstride_data.guard_legacy_usage_against_custom() FROM PUBLIC;
+
+-- The owner-only rehearsal must not silently inherit a runtime grant from
+-- deployment default ACLs or owner membership. This is a fail-closed
+-- installation check, not a privilege grant or a production migration.
+DO $custom_acl$
+DECLARE
+    schema_owner oid;
+    operator_oid oid;
+    object_oid oid;
+    candidate record;
+BEGIN
+    SELECT nspowner INTO schema_owner FROM pg_namespace WHERE nspname='hookstride_data';
+    SELECT oid INTO operator_oid FROM pg_roles WHERE rolname=current_user;
+    IF current_user<>session_user OR operator_oid IS DISTINCT FROM schema_owner THEN
+        RAISE insufficient_privilege USING MESSAGE='Custom foundation requires exact schema owner';
+    END IF;
+    IF EXISTS(
+        SELECT FROM pg_default_acl a
+        CROSS JOIN LATERAL aclexplode(a.defaclacl) grant_row
+        WHERE a.defaclrole=operator_oid
+          AND a.defaclnamespace IN(0,'hookstride_data'::regnamespace::oid)
+          AND a.defaclobjtype IN('r','f') AND grant_row.grantee<>operator_oid
+    ) THEN
+        RAISE insufficient_privilege USING MESSAGE='Custom foundation default ACL is not owner-only';
+    END IF;
+    FOREACH object_oid IN ARRAY ARRAY[
+        'hookstride_data.custom_period_preparations'::regclass::oid,
+        'hookstride_data.custom_period_grants'::regclass::oid,
+        'hookstride_data.custom_period_projects'::regclass::oid
+    ] LOOP
+        IF (SELECT relowner FROM pg_class WHERE oid=object_oid) IS DISTINCT FROM operator_oid THEN
+            RAISE insufficient_privilege USING MESSAGE='Custom foundation table owner differs';
+        END IF;
+        FOR candidate IN SELECT oid FROM pg_roles WHERE oid<>operator_oid AND NOT rolsuper LOOP
+            IF has_table_privilege(candidate.oid,object_oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+               OR has_any_column_privilege(candidate.oid,object_oid,'SELECT,INSERT,UPDATE,REFERENCES') THEN
+                RAISE insufficient_privilege USING MESSAGE='Custom foundation has non-owner table access';
+            END IF;
+        END LOOP;
+    END LOOP;
+    FOREACH object_oid IN ARRAY ARRAY[
+        'hookstride_data.guard_custom_period_preparation()'::regprocedure::oid,
+        'hookstride_data.guard_custom_period_project()'::regprocedure::oid,
+        'hookstride_data.guard_custom_period_grant()'::regprocedure::oid,
+        'hookstride_data.guard_legacy_against_custom()'::regprocedure::oid,
+        'hookstride_data.guard_legacy_usage_against_custom()'::regprocedure::oid
+    ] LOOP
+        IF (SELECT proowner FROM pg_proc WHERE oid=object_oid) IS DISTINCT FROM operator_oid THEN
+            RAISE insufficient_privilege USING MESSAGE='Custom foundation function owner differs';
+        END IF;
+        FOR candidate IN SELECT oid FROM pg_roles WHERE oid<>operator_oid AND NOT rolsuper LOOP
+            IF has_function_privilege(candidate.oid,object_oid,'EXECUTE') THEN
+                RAISE insufficient_privilege USING MESSAGE='Custom foundation has non-owner function access';
+            END IF;
+        END LOOP;
+    END LOOP;
+END;
+$custom_acl$;

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.utils import timezone
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.custom_periods import active_custom_period, pending_custom_period
@@ -58,8 +59,34 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
             env={"HOOKSTRIDE_DATA_PLANE_DATABASE_URL": dsn, "PATH": os.defpath},
             capture_output=True,
         )
+        schema = Path("dataplane/custom_period_foundation.sql").read_text()
         with connection.cursor() as cursor:
-            cursor.execute(Path("dataplane/custom_period_foundation.sql").read_text())
+            cursor.execute("CREATE ROLE custom_fixture_untrusted NOLOGIN")
+            cursor.execute(
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA hookstride_data "
+                "GRANT SELECT ON TABLES TO custom_fixture_untrusted",
+            )
+        with (
+            self.assertRaises(DatabaseError) as error,
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(schema)
+        self.assertEqual(error.exception.__cause__.sqlstate, "42501")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA hookstride_data "
+                "REVOKE SELECT ON TABLES FROM custom_fixture_untrusted",
+            )
+            cursor.execute(schema)
+            cursor.execute(
+                "SELECT has_table_privilege('custom_fixture_untrusted', "
+                "'hookstride_data.custom_period_grants','SELECT'), "
+                "has_function_privilege('custom_fixture_untrusted', "
+                "'hookstride_data.guard_custom_period_grant()','EXECUTE')",
+            )
+            self.assertEqual(cursor.fetchone(), (False, False))
+            cursor.execute("DROP ROLE custom_fixture_untrusted")
             cursor.execute(
                 "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
             )
@@ -131,6 +158,14 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
             CustomGoPeriodAllocation.objects.filter(pk=allocation.pk).update(units=4_000_000)
         with self.assertRaises(IntegrityError), transaction.atomic():
             CustomGoPeriodAllocation.objects.filter(pk=allocation.pk).delete()
+        # A source-only stamp cannot claim that the target was sealed or
+        # release paid history, even if every nullable field looks coherent.
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CustomGoPeriodAllocation.objects.filter(pk=allocation.pk).update(
+                seal_requested_at=timezone.now(), sealed_at=timezone.now(),
+                consumed=0, project_usage={}, reconciled_at=timezone.now(),
+            )
+        self.assertFalse(legacy_purchase_allowed(workspace))
         with self.assertRaises(GoEscrowConflict):
             activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
 
@@ -202,6 +237,13 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         self.assertIsNotNone(active_custom_period(workspace))
         self.assertTrue(paid_period_activation_confirmed(period))
         self.assertFalse(legacy_intake_allowed(workspace))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CustomGoPeriodAllocation.objects.filter(pk=allocation.pk).update(
+                seal_requested_at=timezone.now(), sealed_at=timezone.now(),
+                consumed=0, project_usage={}, reconciled_at=timezone.now(),
+            )
+        self.assertFalse(legacy_intake_allowed(workspace))
+        self.assertFalse(legacy_purchase_allowed(workspace))
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT starts_at,ends_at,published_at,activation_digest,allocated,consumed "

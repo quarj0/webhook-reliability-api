@@ -22,10 +22,11 @@ The immutable source reservation can't be deleted until reconciled, and the
 source history migrations refuse destructive rollback when records exist.
 Source-only clock stamps are not sufficient evidence for paid receipt status;
 the exact target grant witness is independently compared. Prior expired
-self-service contracts require matching reconciled source and sealed target
-evidence before supersession; the historical positive case still needs an
-explicit verified fixture. Refund marks a source seal request only; full
-target/charge reconciliation remains work. Existing source/target schema are
+self-service contracts and any historical Custom purchase are deliberately
+blocked for new purchase/erasure until a real financial reconciliation
+witness is implemented. The dormant guard refuses an initial source-only
+settlement stamp; a refund marks a source seal request only. Full target/charge
+reconciliation remains work. Existing source/target schema are
 not installed into a normal runtime by this branch.
 
 **Topology:** This prototype is deliberately fail-closed if the Go target
