@@ -371,6 +371,62 @@ END;
 $router$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_route_project(uuid) FROM PUBLIC;
 
+-- Exact source credential, not merely its short target projection lease.
+CREATE FUNCTION hookstride_data.versioned_billing_assert_source_key(
+ key_digest bytea,tenant uuid,required_scope text
+) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $source_key$
+DECLARE matched uuid;
+BEGIN
+ IF key_digest IS NULL OR octet_length(key_digest)<>32 OR tenant IS NULL
+ THEN RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid API credential'; END IF;
+ SELECT source_key.id INTO STRICT matched
+ FROM public.webhooks_apikey source_key
+ JOIN public.webhooks_project s ON s.id=source_key.project_id
+ JOIN public.webhooks_account a ON a.id=s.account_id
+ JOIN hookstride_data.projects p ON p.id=s.id
+ JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id AND b.workspace_id=a.id
+ JOIN hookstride_data.api_keys k ON k.project_id=p.id AND k.digest=key_digest
+ WHERE s.id=tenant AND s.is_active AND a.is_active AND s.environment='production'
+   AND p.active AND p.environment='production' AND p.config_expires_at>clock_timestamp()
+   AND source_key.is_active AND source_key.revoked_at IS NULL
+   AND (source_key.expires_at IS NULL OR source_key.expires_at>clock_timestamp())
+   AND k.revoked_at IS NULL
+   AND ((source_key.scopes IS NULL AND k.expires_at IS NOT DISTINCT FROM source_key.expires_at)
+     OR (source_key.scopes IS NOT NULL AND source_key.expires_at IS NOT NULL
+         AND isfinite(source_key.expires_at) AND k.expires_at IS NOT NULL
+         AND isfinite(k.expires_at) AND k.expires_at>clock_timestamp()
+         AND k.expires_at<=source_key.expires_at
+         AND k.expires_at<=clock_timestamp()+interval '2 minutes'))
+   AND to_jsonb(k.scopes) IS NOT DISTINCT FROM source_key.scopes
+   AND CASE WHEN source_key.key_hash ~ '^[0-9a-f]{64}$' THEN
+       CASE WHEN source_key.scopes IS NULL THEN decode(source_key.key_hash,'hex')
+       ELSE sha256(convert_to('hookstride:scoped-event-key:v1','UTF8')||
+                    decode('00','hex')||decode(source_key.key_hash,'hex')) END
+       ELSE NULL END=k.digest
+   AND (required_scope IS NULL OR hookstride_data.key_scope_allowed(k.scopes,required_scope))
+ FOR SHARE OF source_key,s,a,p,b,k NOWAIT;
+ -- Check the actual clock again after acquiring all source and target locks.
+ IF NOT EXISTS(SELECT FROM public.webhooks_apikey k
+    JOIN hookstride_data.projects p ON p.id=k.project_id
+    JOIN hookstride_data.api_keys g ON g.project_id=p.id AND g.digest=key_digest
+    WHERE k.id=matched AND k.is_active AND k.revoked_at IS NULL AND g.revoked_at IS NULL
+      AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp())
+      AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp())
+      AND ((k.scopes IS NULL AND g.expires_at IS NOT DISTINCT FROM k.expires_at)
+        OR (k.scopes IS NOT NULL AND k.expires_at IS NOT NULL
+            AND isfinite(k.expires_at) AND g.expires_at IS NOT NULL
+            AND isfinite(g.expires_at) AND g.expires_at<=k.expires_at
+            AND g.expires_at<=clock_timestamp()+interval '2 minutes'))
+      AND p.config_expires_at>clock_timestamp())
+ THEN RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid API credential'; END IF;
+EXCEPTION WHEN no_data_found OR too_many_rows THEN
+ RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid API credential';
+ WHEN lock_not_available THEN
+ RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned credential scope busy; retry';
+END;
+$source_key$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_assert_source_key(bytea,uuid,text) FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.versioned_billing_route_key(key_digest bytea)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $router$
 DECLARE pin hookstride_data.versioned_billing_router_runtime%ROWTYPE; tenant uuid; mode text;
@@ -383,6 +439,9 @@ BEGIN
    AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp()) FOR SHARE NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid API credential'; END IF;
  mode:=hookstride_data.versioned_billing_route_mode(tenant,pin.target_id);
+ IF mode='versioned' THEN
+   PERFORM hookstride_data.versioned_billing_assert_source_key(key_digest,tenant,NULL);
+ END IF;
  IF hookstride_data.versioned_billing_router_pin() IS DISTINCT FROM pin
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned billing router expired'; END IF;
  RETURN mode;
@@ -435,6 +494,7 @@ BEGIN
    'hookstride_data.versioned_billing_router_heartbeat(uuid,text)'::regprocedure::oid,
    'hookstride_data.versioned_billing_route_mode(uuid,uuid)'::regprocedure::oid,
    'hookstride_data.versioned_billing_route_project(uuid)'::regprocedure::oid,
+   'hookstride_data.versioned_billing_assert_source_key(bytea,uuid,text)'::regprocedure::oid,
    'hookstride_data.versioned_billing_route_key(bytea)'::regprocedure::oid,
    'hookstride_data.versioned_billing_route_source(uuid,uuid)'::regprocedure::oid
  ] LOOP
