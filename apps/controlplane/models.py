@@ -84,7 +84,9 @@ class ControlToken(models.Model):
         related_name="webhook_control_tokens",
     )
     name = models.CharField(max_length=120, default="Dashboard session")
-    purpose = models.CharField(max_length=20, blank=True, default="", editable=False)
+    purpose = models.CharField(
+        max_length=20, blank=True, default="", db_default="", editable=False,
+    )
     prefix = models.CharField(max_length=16, unique=True, editable=False)
     token_hash = models.CharField(max_length=64, unique=True, editable=False)
     last_four = models.CharField(max_length=4, editable=False)
