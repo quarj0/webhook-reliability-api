@@ -53,6 +53,22 @@ CREATE TABLE IF NOT EXISTS hookstride_data.custom_period_projects (
     FOREIGN KEY(period_id,workspace_id) REFERENCES hookstride_data.custom_period_grants(period_id,workspace_id)
 );
 
+-- Optional sibling schema is not required for this dormant install. If it
+-- exists, any unsealed lot (even unpublished) excludes Custom authority.
+CREATE OR REPLACE FUNCTION hookstride_data.custom_conflicting_event_plan_lot(owner_id uuid)
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
+DECLARE conflicts boolean;
+BEGIN
+    IF to_regclass('hookstride_data.event_plan_meter_lots') IS NULL THEN
+        RETURN false;
+    END IF;
+    EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots WHERE workspace_id=$1 AND sealed_at IS NULL)'
+        INTO conflicts USING owner_id;
+    RETURN conflicts;
+END;
+$custom$;
+REVOKE ALL ON FUNCTION hookstride_data.custom_conflicting_event_plan_lot(uuid) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION hookstride_data.guard_custom_period_preparation()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
 BEGIN
@@ -68,6 +84,7 @@ BEGIN
           SELECT FROM hookstride_data.workspace_intake_projects b
           JOIN hookstride_data.projects p ON p.id=b.project_id
           WHERE b.project_id=item.id AND b.workspace_id=NEW.workspace_id AND p.environment='production' AND p.active))
+       OR hookstride_data.custom_conflicting_event_plan_lot(NEW.workspace_id)
        OR EXISTS(SELECT FROM hookstride_data.custom_period_grants g WHERE g.workspace_id=NEW.workspace_id AND g.sealed_at IS NULL) THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='custom preparation scope unavailable';
     END IF;
@@ -118,6 +135,8 @@ BEGIN
                 AND prep.payload_policy=NEW.payload_policy AND prep.terms_sha256=NEW.terms_sha256
                 AND prep.runtime_manifest_digest=NEW.runtime_manifest_digest
                 AND prep.expires_at>clock_timestamp())
+           OR hookstride_data.custom_conflicting_event_plan_lot(NEW.workspace_id)
+           OR EXISTS(SELECT FROM hookstride_data.credit_holds WHERE workspace_id=NEW.workspace_id AND state='held')
            OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants WHERE workspace_id=NEW.workspace_id AND sealed_at IS NULL) THEN
             RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='custom grant authority unavailable';
         END IF;
@@ -255,6 +274,7 @@ BEGIN
         END LOOP;
     END LOOP;
     FOREACH object_oid IN ARRAY ARRAY[
+        'hookstride_data.custom_conflicting_event_plan_lot(uuid)'::regprocedure::oid,
         'hookstride_data.guard_custom_period_preparation()'::regprocedure::oid,
         'hookstride_data.guard_custom_period_project()'::regprocedure::oid,
         'hookstride_data.guard_custom_period_grant()'::regprocedure::oid,

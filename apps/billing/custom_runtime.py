@@ -319,6 +319,16 @@ def activate_paid_custom_period(*, workspace_id, period_id):
             raise GoEscrowConflict("Full pending Custom runtime readiness unavailable.")
         prepared, expires, prep_digest = _read_preparation(cursor, period, row)
         receipts = _settle_old_free(cursor, row)
+        # Existing hold admission takes a share lock on the very legacy grant
+        # rows now sealed under our exclusive lock. This final read sees any
+        # old hold committed before the seal. A held-but-logically-expired row
+        # must finish its existing scrub/notice transaction first too.
+        cursor.execute(
+            "SELECT EXISTS(SELECT FROM hookstride_data.credit_holds "
+            "WHERE workspace_id=%s AND state='held')", (workspace_id,),
+        )
+        if cursor.fetchone()[0]:
+            raise GoEscrowConflict("Resolve existing credit holds under their original terms.")
         cursor.execute("SELECT clock_timestamp()")
         started = cursor.fetchone()[0]
         if not period.verified_at <= started < min(expires, period.activation_deadline):

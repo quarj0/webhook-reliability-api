@@ -198,7 +198,41 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
             with self.assertRaises(DatabaseError) as error, transaction.atomic():
                 prepare(invalid)
             self.assertEqual(error.exception.__cause__.sqlstate, "HSB02")
+        with connection.cursor() as cursor:
+            cursor.execute("CREATE TABLE hookstride_data.event_plan_meter_lots "
+                           "(workspace_id uuid NOT NULL,sealed_at timestamptz)")
+            cursor.execute("INSERT INTO hookstride_data.event_plan_meter_lots VALUES(%s,NULL)",
+                           (workspace,))
+        with self.assertRaises(DatabaseError) as error, transaction.atomic():
+            prepare([self.project.pk])
+        self.assertEqual(error.exception.__cause__.sqlstate, "HSB02")
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE hookstride_data.event_plan_meter_lots")
         prepare([self.project.pk])
+        # A direct coherent-looking source clock + escrow update cannot
+        # create a paid activation without the exact persisted target grant.
+        with self.assertRaises(IntegrityError) as witness_error, transaction.atomic():
+            now = timezone.now()
+            fake = WorkspaceEnterpriseContract.objects.create(
+                workspace_id=workspace, reference=f"self-service-custom:{period.quote_id}",
+                valid_from=now, valid_until=now+timedelta(days=30), approved_at=now,
+            )
+            type(period).objects.filter(pk=period.pk).update(
+                contract=fake, starts_at=now, ends_at=now+timedelta(days=30),
+                activation_digest="a"*64,
+            )
+            CustomGoPeriodAllocation.objects.filter(pk=allocation.pk).update(
+                prepared_at=now, preparation_expires_at=now+timedelta(minutes=2),
+                preparation_digest="b"*64, activation_confirmed_at=now,
+                activation_digest="a"*64,
+            )
+            with connection.cursor() as cursor:
+                cursor.execute("SET CONSTRAINTS wh_custom_paid_clock_target_witness, "
+                               "wh_custom_escrow_target_witness IMMEDIATE")
+        self.assertIn("Exact Custom target witness differs", str(witness_error.exception))
+        period.refresh_from_db()
+        self.assertIsNone(period.starts_at)
+        self.assertIsNone(period.contract_id)
         runtime_gate = "apps.billing.custom_runtime.activation_runtime_ready"
         subscription.metadata = {"flex_credits": 1}
         subscription.save(update_fields=["metadata"])
@@ -235,9 +269,57 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
             )
             self.assertEqual(cursor.fetchone(), (None, 7))
 
+        # Old accepted credit hold must finish under original terms, even if
+        # logically expired. Exercise actual scoped expiry and notice logic.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.credit_holds
+                   (project_id,workspace_id,units,items,routed_items,stored_bytes,
+                    created_at,expires_at) VALUES(%s,%s,1,1,0,0,
+                    clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute')
+                   RETURNING id,expires_at""", (self.project.pk, workspace),
+            )
+            hold_id,hold_expiry = cursor.fetchone()
+            cursor.execute(
+                "UPDATE hookstride_data.credit_hold_runtime SET active_items=1 "
+                "WHERE singleton",
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.inbound_receipts
+                   (project_id,source_id,external_id,fingerprint,routed,credit_hold_id,
+                    credit_hold_status,credit_hold_expires_at) VALUES(%s,%s,'synthetic-old-hold',
+                    %s,0,%s,'held_for_credits',%s)""",
+                (self.project.pk,uuid4(),bytes(32),hold_id,hold_expiry),
+            )
+        with patch(runtime_gate, return_value=True), self.assertRaises(GoEscrowConflict):
+            activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+        period.refresh_from_db()
+        old.refresh_from_db()
+        self.assertIsNone(period.starts_at)
+        self.assertIsNone(old.consumed)
+        self.assertTrue(legacy_intake_allowed(workspace))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT sealed_at,consumed FROM hookstride_data.workspace_intake_grants "
+                           "WHERE allocation_id=%s", (old.pk,))
+            self.assertEqual(cursor.fetchone(),(None,7))
+            cursor.execute("SELECT hookstride_data.expire_credit_hold(%s)", (hold_id,))
+            self.assertTrue(cursor.fetchone()[0])
+            cursor.execute("SELECT credit_hold_status FROM hookstride_data.inbound_receipts "
+                           "WHERE project_id=%s AND credit_hold_id=%s", (self.project.pk,hold_id))
+            self.assertEqual(cursor.fetchone()[0],"expired_for_credits")
+            cursor.execute("SELECT expired_units FROM hookstride_data.credit_hold_expiry_notices "
+                           "WHERE workspace_id=%s", (workspace,))
+            self.assertEqual(cursor.fetchone()[0],1)
+            cursor.execute("SELECT consumed FROM hookstride_data.workspace_intake_grants "
+                           "WHERE allocation_id=%s", (old.pk,))
+            self.assertEqual(cursor.fetchone()[0],7)
+
         # Only this disposable test supplies a synthetic readiness stub.
         with patch(runtime_gate, return_value=True):
             activated = activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS wh_custom_paid_clock_target_witness, "
+                           "wh_custom_escrow_target_witness IMMEDIATE")
         period.refresh_from_db()
         old.refresh_from_db()
         self.assertEqual(old.consumed, 7)
