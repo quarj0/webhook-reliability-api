@@ -63,7 +63,8 @@ if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console
 fi
 if [[ "$mode" == organization-ci && "$GITHUB_REF" != refs/heads/backend-dev &&
       "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity &&
-      "$GITHUB_REF" != refs/heads/release/backend-dev-reconciliation ]]; then
+      "$GITHUB_REF" != refs/heads/release/backend-dev-reconciliation &&
+      "$GITHUB_REF" != refs/heads/fix/verified-source-provider-migration-lint-20261227 ]]; then
   echo "Refusing organization acceptance outside its trusted branches." >&2
   exit 1
 fi
