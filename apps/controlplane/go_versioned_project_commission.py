@@ -75,8 +75,9 @@ def has_versioned_workspace_history(target, workspace_id):
 
 def _database_identity(cursor):
     cursor.execute(
-        """SELECT current_database(),d.oid,(pg_control_system()).system_identifier,
-                  inet_server_addr(),inet_server_port(),a.id
+        """SELECT current_database()::text,d.oid::bigint,
+                  (pg_control_system()).system_identifier::text,
+                  inet_server_addr()::text,inet_server_port(),a.id::text
            FROM pg_database d CROSS JOIN hookstride_data.workspace_escrow_authority a
            WHERE d.datname=current_database() AND a.singleton""",
     )
@@ -139,7 +140,7 @@ def prepare_versioned_workspace_configuration(
         cursor.execute("SET LOCAL statement_timeout='5s'")
         if (
             _database_identity(cursor) != target_identity
-            or target_identity[-1] != expected_target_id
+            or target_identity[-1] != str(expected_target_id)
         ):
             raise GoEscrowConflict(
                 "Versioned configuration requires the exact same database."
