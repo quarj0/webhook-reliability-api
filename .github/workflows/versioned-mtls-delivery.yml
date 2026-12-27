@@ -123,24 +123,6 @@ jobs:
           uv run python manage.py makemigrations --check --dry-run
           uv run python manage.py migrate --noinput
           uv run python manage.py spectacular --file "$RUNNER_TEMP/schema.yml" --validate --fail-on-warn
-      - name: Exercise exact paid Custom mTLS source, stage, publisher and real scoped TLS worker
-        env:
-          HOOKSTRIDE_TEST_EVENT_PLAN_METER: '1'
-        run: |
-          set -euo pipefail
-          export HOOKSTRIDE_CUSTOM_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
-          export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
-          uv run pytest -q -rs -s tests/test_versioned_mtls_delivery_publication.py::VersionedMTLSDeliveryPublicationTests::test_actual_custom_mtls_source_publisher_leaf_revoke_and_worker --junitxml="$RUNNER_TEMP/mtls.xml"
-          python3 - "$RUNNER_TEMP/mtls.xml" <<'PY'
-          import sys
-          from xml.etree import ElementTree
-          rows=ElementTree.parse(sys.argv[1]).findall(".//testcase")
-          assert len(rows)==1
-          assert rows[0].attrib["name"]=="test_actual_custom_mtls_source_publisher_leaf_revoke_and_worker"
-          assert not list(rows[0])
-          PY
-
-
       - name: Prove original merged paid Flex and Team authority on actual PostgreSQL
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -159,3 +141,22 @@ jobs:
           assert any("test_mtls_scoped_fleet_projection_and_revoke[team]" == row.attrib["name"] for row in rows)
           assert all(not row.findall("skipped") for row in rows)
           PY
+
+      - name: Exercise exact paid Custom mTLS source, stage, publisher and real scoped TLS worker
+        env:
+          HOOKSTRIDE_TEST_EVENT_PLAN_METER: '1'
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_CUSTOM_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
+          export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
+          uv run pytest -q -rs -s tests/test_versioned_mtls_delivery_publication.py::VersionedMTLSDeliveryPublicationTests::test_actual_custom_mtls_source_publisher_leaf_revoke_and_worker --junitxml="$RUNNER_TEMP/mtls.xml"
+          python3 - "$RUNNER_TEMP/mtls.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          rows=ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          assert len(rows)==1
+          assert rows[0].attrib["name"]=="test_actual_custom_mtls_source_publisher_leaf_revoke_and_worker"
+          assert not list(rows[0])
+          PY
+
+

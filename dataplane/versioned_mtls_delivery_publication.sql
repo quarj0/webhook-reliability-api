@@ -652,3 +652,127 @@ CREATE OR REPLACE FUNCTION hookstride_data.verify_mtls_delivery_claim(
     )
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.verify_mtls_delivery_claim(uuid,uuid,uuid,uuid,uuid,uuid,bytea) FROM PUBLIC;
+
+-- A second exact specialized publisher must not acquire normal destination
+-- table authority or impersonate the original project publisher. Reuse the
+-- old worker-generation guard intact; the only extra branch is the scoped
+-- sticky mTLS row whose immutable preparation and current receipt match.
+CREATE FUNCTION hookstride_data.versioned_mtls_claim_publication(
+ tenant uuid,destination uuid,workspace uuid,source_generation uuid,sealed_blob bytea,
+ expiry timestamptz,mtls_expiry timestamptz,replay_policy bytea)
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $claim$
+DECLARE prep hookstride_data.versioned_mtls_delivery_preparation%ROWTYPE;
+        deadline timestamptz; observed record;
+BEGIN
+ SELECT stage.* INTO prep FROM hookstride_data.versioned_mtls_delivery_preparation stage
+ JOIN hookstride_data.projects p ON p.id=stage.project_id AND p.active
+   AND p.versioned_delivery_target_id=stage.target_id AND p.versioned_billing_target_id=stage.target_id
+   AND p.config_generation=stage.config_generation AND p.config_expires_at>clock_timestamp()
+ JOIN hookstride_data.versioned_delivery_configuration_receipt b ON b.project_id=p.id
+   AND b.workspace_id=stage.workspace_id AND b.target_id=stage.target_id
+   AND b.generation=stage.config_generation AND b.transaction_id=stage.transaction_id
+ WHERE stage.project_id=tenant AND stage.destination_id=destination
+   AND stage.workspace_id=workspace AND stage.source_generation=versioned_mtls_claim_publication.source_generation
+ FOR SHARE OF stage,p,b NOWAIT;
+ IF NOT FOUND THEN RETURN false; END IF;
+ deadline:=hookstride_data.versioned_mtls_publisher_pin(prep.target_id,prep.runtime_manifest_digest);
+ IF NOT hookstride_data.versioned_delivery_configuration_fresh(tenant,false) THEN RETURN false; END IF;
+ IF octet_length(sealed_blob)=0 THEN
+   RETURN expiry<=statement_timestamp() AND mtls_expiry IS NULL AND replay_policy IS NULL;
+ END IF;
+ SELECT * INTO observed FROM hookstride_data.versioned_mtls_current_terms(
+   tenant,destination,workspace,prep.target_id,prep.runtime_manifest_digest,true);
+ RETURN FOUND AND prep.period_id IS NOT NULL
+   AND (prep.period_id,prep.contract_id,prep.source_generation,prep.source_digest)
+     IS NOT DISTINCT FROM (observed.period_id,observed.contract_id,observed.source_generation,observed.source_digest)
+   AND sealed_blob=prep.sealed_blob AND sha256(sealed_blob)=prep.sealed_digest
+   AND replay_policy IS NOT DISTINCT FROM prep.replay_policy
+   AND expiry=prep.expires_at AND mtls_expiry=expiry
+   AND expiry>clock_timestamp() AND expiry<=least(deadline,observed.authority_until);
+END;
+$claim$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_claim_publication(uuid,uuid,uuid,uuid,bytea,timestamptz,timestamptz,bytea) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.check_delivery_claim_login()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    claimant oid;
+    allowed_login oid;
+    generation bigint;
+    target_project uuid;
+    dormant boolean;
+BEGIN
+    IF TG_TABLE_NAME IN ('destination_delivery','destination_circuits','destination_permits','destination_dispatch_limits') THEN
+        IF TG_OP = 'UPDATE' AND (OLD.project_id, OLD.destination_id)
+            IS DISTINCT FROM (NEW.project_id, NEW.destination_id) THEN
+            RAISE insufficient_privilege USING MESSAGE = 'Destination scope is immutable';
+        END IF;
+        target_project := CASE WHEN TG_OP = 'DELETE' THEN OLD.project_id ELSE NEW.project_id END;
+    ELSIF TG_TABLE_NAME IN ('recovery_notice_sequences','recovery_notices') THEN
+        IF TG_OP = 'UPDATE' AND OLD.project_id IS DISTINCT FROM NEW.project_id THEN
+            RAISE insufficient_privilege USING MESSAGE = 'Notice scope is immutable';
+        END IF;
+        target_project := NEW.project_id;
+    ELSIF TG_TABLE_NAME = 'events' THEN
+        target_project := OLD.project_id;
+    ELSIF TG_TABLE_NAME = 'delivery_attempts' THEN
+        SELECT project_id INTO STRICT target_project FROM hookstride_data.events
+        WHERE id = NEW.event_id;
+    ELSIF TG_OP = 'DELETE' THEN
+        target_project := OLD.scope_project;
+    ELSE
+        IF TG_OP = 'UPDATE' THEN
+            IF NEW.scope_project IS DISTINCT FROM OLD.scope_project THEN
+                RAISE insufficient_privilege USING MESSAGE = 'Delivery project scope is immutable';
+            END IF;
+        ELSIF NEW.lease_token IS NULL THEN
+            -- Intake publishes unleased rows. Workers have no INSERT grant.
+            RETURN NEW;
+        END IF;
+        target_project := NEW.scope_project;
+    END IF;
+
+    -- A shared row lock serializes the credential check against commissioning.
+    -- Higher transaction isolation rejects a row changed since its snapshot.
+    SELECT CASE WHEN TG_TABLE_NAME = 'destination_delivery' THEN delivery_publisher_login
+                ELSE delivery_authority_login END, delivery_authority_epoch,
+           delivery_authority_handoff_epoch IS NOT NULL AND NOT active
+    INTO STRICT allowed_login, generation, dormant
+    FROM hookstride_data.projects WHERE id = target_project FOR SHARE;
+    IF dormant THEN
+        RAISE insufficient_privilege USING MESSAGE = 'Prepared delivery authority is dormant';
+    END IF;
+    IF allowed_login IS NOT NULL THEN
+        SELECT oid INTO STRICT claimant FROM pg_roles WHERE rolname = session_user;
+        -- The authenticated table owner already controls this schema and may
+        -- perform explicit operator maintenance. Do not use current_user in
+        -- this SECURITY DEFINER function to authorize a worker.
+        -- The epoch is a freshness check, never a substitute for session_user.
+        IF claimant = allowed_login AND TG_TABLE_NAME <> 'destination_delivery'
+           AND current_setting('hookstride.delivery_epoch', true) IS DISTINCT FROM generation::text THEN
+            RAISE insufficient_privilege USING MESSAGE = 'Stale delivery worker generation';
+        END IF;
+        IF allowed_login <> claimant AND claimant <> (
+            SELECT relowner FROM pg_class
+            WHERE oid = 'hookstride_data.delivery_outbox'::regclass
+        ) THEN
+            -- The separate versioned mTLS publisher has no direct table
+            -- privileges; admit only its exact owner-prepared scoped row
+            -- through the pre-existing definer publication path.
+            IF TG_TABLE_NAME='destination_delivery' AND TG_OP<>'DELETE' THEN
+                IF NEW.mtls_required AND hookstride_data.versioned_mtls_claim_publication(
+                    NEW.project_id,NEW.destination_id,NEW.mtls_workspace,NEW.mtls_generation,
+                    NEW.config,NEW.expires_at,NEW.mtls_expires_at,NEW.auto_replay_policy) THEN
+                    RETURN NEW;
+                END IF;
+            END IF;
+            RAISE insufficient_privilege USING MESSAGE = 'Delivery claim authority is unavailable';
+        END IF;
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.check_delivery_claim_login() FROM PUBLIC;
