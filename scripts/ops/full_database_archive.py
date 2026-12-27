@@ -288,6 +288,10 @@ def target_guard():
         END IF;
     END;
     $full_guard$;
+    -- pg_restore schema-filtered SQL omits the namespace creation entry.
+    -- The exact empty Go namespace is created under the restricted owner in
+    -- this same guarded transaction, never in a prior connection.
+    CREATE SCHEMA hookstride_data;
     """
 
 
@@ -336,7 +340,9 @@ def prepare_catalog(binary_archive, listing):
             refuse("Archive catalog is missing required table definitions or data entries.")
     listing.write_text("\n".join(
         line for line in catalog.splitlines()
-        if not re.match(r"\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public\s+", line)
+        if not re.match(
+            r"\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+(public|hookstride_data)\s+", line,
+        )
     ) + "\n")
     return tables
 

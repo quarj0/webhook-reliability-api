@@ -62,7 +62,9 @@ free-capacity check; insufficient capacity refuses rather than writes to disk. A
 recipient alone does not authenticate backup provenance. Both schemas and all
 ordinary table data are checked in the encrypted catalog, restored in a
 single psql transaction to an empty exclusive target without source ACLs/owners.
-The guard and restore run in the same connection with a transaction advisory
+The guard then creates the exact empty Go namespace under the restricted
+owner (filtered pg_restore omits namespace creation), and restore runs in
+the same transaction. The guard and restore run in the same connection with a transaction advisory
 lease, exact role/system ID/ACL checks and one-connection staging database; no
 other application logins are allowed. A trusted separate superuser must enforce
 isolation (superusers can bypass connection limits). No live target is allowed.
