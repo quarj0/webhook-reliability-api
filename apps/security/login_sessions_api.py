@@ -11,7 +11,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView, User
-from apps.controlplane.models import CLI_DEVICE_TOKEN_NAME, ControlToken
+from apps.controlplane.models import CLI_DEVICE_TOKEN_PURPOSE, ControlToken
 from apps.security.session_metadata import public_visitor_ip
 
 
@@ -29,7 +29,7 @@ def _active_sessions(user, now):
     ).filter(
         Q(name="Dashboard session")
         | Q(
-            name=CLI_DEVICE_TOKEN_NAME,
+            purpose=CLI_DEVICE_TOKEN_PURPOSE,
             cli_device_grant__consumed_at__isnull=False,
             cli_device_grant__denied_at__isnull=True,
         )
@@ -61,7 +61,7 @@ class LoginSessionListView(ControlPlaneAuthenticatedView):
                     {
                         "id": str(token.pk),
                         "device": "Hookstride CLI"
-                        if token.name == CLI_DEVICE_TOKEN_NAME
+                        if token.purpose == CLI_DEVICE_TOKEN_PURPOSE
                         else token.login_device,
                         # API peer addresses do not identify the visitor behind a BFF.
                         "ip": public_visitor_ip(token.login_ip)

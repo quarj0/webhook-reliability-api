@@ -9,7 +9,7 @@ import secrets
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -24,6 +24,7 @@ from rest_framework.views import APIView
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     CLI_DEVICE_TOKEN_NAME,
+    CLI_DEVICE_TOKEN_PURPOSE,
     AccountMembership,
     CLIDeviceGrant,
     ControlToken,
@@ -129,39 +130,68 @@ def _code_digest(value):
     ).hexdigest()
 
 
-def _require_fresh_dashboard(request):
+def _require_fresh_dashboard(request, *, lock=False):
     now = timezone.now()
-    token = ControlToken.objects.filter(
-        pk=request.auth.pk,
-        user=request.user,
-        name="Dashboard session",
-        login_method__in=(
-            ControlToken.LoginMethod.EMAIL_CODE,
-            ControlToken.LoginMethod.GOOGLE,
-            ControlToken.LoginMethod.PASSWORD,
-        ),
-        is_active=True,
-        revoked_at__isnull=True,
-        expires_at__gt=now,
-        mfa_verified_at__gte=now - FRESH,
-        created_at__gte=now - FRESH,
-        dashboard_without_mfa=False,
-    ).first()
-    if not token or not _valid_mfa(token):
-        raise PermissionDenied(
-            "Sign in again in your browser and verify MFA before approving CLI access."
+    query = ControlToken.objects.select_related("user")
+    if lock:
+        query = query.select_for_update(nowait=True, of=("self", "user"))
+    try:
+        with transaction.atomic():
+            token = query.filter(
+                pk=request.auth.pk,
+                user=request.user,
+                user__is_active=True,
+                purpose="",
+                name="Dashboard session",
+                login_method__in=(
+                    ControlToken.LoginMethod.EMAIL_CODE,
+                    ControlToken.LoginMethod.GOOGLE,
+                    ControlToken.LoginMethod.PASSWORD,
+                ),
+                is_active=True,
+                revoked_at__isnull=True,
+                expires_at__gt=now,
+                mfa_verified_at__gte=now - FRESH,
+                created_at__gte=now - FRESH,
+                dashboard_without_mfa=False,
+            ).first()
+            if (
+                not token
+                or not token.is_usable()
+                or not _valid_mfa(token, lock=lock)
+                or token.created_at < timezone.now() - FRESH
+                or token.mfa_verified_at < timezone.now() - FRESH
+            ):
+                raise PermissionDenied(
+                    "Sign in again in your browser and verify MFA before approving CLI access."
+                )
+            return token
+    except DatabaseError:
+        raise PermissionDenied("Browser authorization changed. Start a new sign-in.") from None
+
+
+def _valid_mfa(token, *, lock=False):
+    if token.mfa_verified_at is None:
+        return False
+    query = UserMFA.objects.filter(
+        user_id=token.user_id,
+        confirmed_at__isnull=False,
+        confirmed_at__lte=token.mfa_verified_at,
+    )
+    if lock:
+        query = query.select_for_update(nowait=True, of=("self",))
+    return query.first() is not None
+
+
+def _locked_membership(**filters):
+    return (
+        AccountMembership.objects.select_related("account")
+        .select_for_update(
+            nowait=True,
+            of=("self", "account"),
         )
-    return token
-
-
-def _valid_mfa(token):
-    return bool(
-        token.mfa_verified_at
-        and UserMFA.objects.filter(
-            user_id=token.user_id,
-            confirmed_at__isnull=False,
-            confirmed_at__lte=token.mfa_verified_at,
-        ).exists()
+        .filter(**filters)
+        .first()
     )
 
 
@@ -252,7 +282,7 @@ class CLIDeviceInspectView(PrivateResponseMixin, ControlPlaneAuthenticatedView):
         form.is_valid(raise_exception=True)
         code = form.validated_data["user_code"]
         grant = _pending_lookup(code, timezone.now())
-        session = _require_fresh_dashboard(request)
+        session = _require_fresh_dashboard(request, lock=True)
         if grant.inspected_session_id not in (None, session.pk):
             raise PermissionDenied("The CLI code is unavailable. Start a new sign-in.")
         members = list(
@@ -298,9 +328,9 @@ class CLIDeviceDecideView(PrivateResponseMixin, ControlPlaneAuthenticatedView):
         data = form.validated_data
         now = timezone.now()
         grant = _pending_lookup(data["user_code"], now)
-        session = _require_fresh_dashboard(request)
+        session = _require_fresh_dashboard(request, lock=True)
         now = timezone.now()
-        if grant.inspected_session_id != session.pk:
+        if grant.expires_at <= now or grant.inspected_session_id != session.pk:
             raise PermissionDenied(
                 "Inspect this code using the same signed-in browser before deciding."
             )
@@ -308,12 +338,18 @@ class CLIDeviceDecideView(PrivateResponseMixin, ControlPlaneAuthenticatedView):
             grant.denied_at = now
             grant.save(update_fields=["denied_at"])
         else:
-            membership = AccountMembership.objects.filter(
-                user=request.user,
-                account_id=data["workspace_id"],
-                is_active=True,
-                account__is_active=True,
-            ).first()
+            try:
+                with transaction.atomic():
+                    membership = _locked_membership(
+                        user=request.user,
+                        account_id=data["workspace_id"],
+                        is_active=True,
+                        account__is_active=True,
+                    )
+            except DatabaseError:
+                raise PermissionDenied(
+                    "Workspace authorization changed. Start a new sign-in."
+                ) from None
             if membership is None:
                 raise PermissionDenied("This workspace is unavailable for CLI authorization.")
             grant.membership = membership
@@ -360,29 +396,52 @@ class CLIDevicePollView(PrivateResponseMixin, APIView):
         grant.save(update_fields=["next_poll_at"])
         if grant.approved_at is None:
             return Response({"error": "authorization_pending"}, status=400)
-        session = (
-            ControlToken.objects.select_related("user")
-            .filter(pk=grant.inspected_session_id)
-            .first()
-        )
-        membership = AccountMembership.objects.filter(
-            pk=grant.membership_id,
-            user_id=session.user_id if session else None,
-            account_id=grant.workspace_id,
-            role=grant.approved_role,
-            is_active=True,
-            account__is_active=True,
-        ).first()
-        if not session or not session.is_usable() or not _valid_mfa(session) or membership is None:
-            grant.denied_at = now
+        try:
+            with transaction.atomic():
+                session = (
+                    ControlToken.objects.select_related("user")
+                    .select_for_update(
+                        nowait=True,
+                        of=("self", "user"),
+                    )
+                    .filter(pk=grant.inspected_session_id)
+                    .first()
+                )
+                membership = _locked_membership(
+                    pk=grant.membership_id,
+                    user_id=session.user_id if session else None,
+                    account_id=grant.workspace_id,
+                    role=grant.approved_role,
+                    is_active=True,
+                    account__is_active=True,
+                )
+                authorized = bool(
+                    session
+                    and session.is_usable()
+                    and _valid_mfa(session, lock=True)
+                    and membership is not None
+                    and grant.expires_at > timezone.now()
+                )
+        except DatabaseError:
+            # A concurrent revoke, membership update or MFA change must not
+            # race a new independent CLI token; fail closed without deadlock.
+            authorized = False
+        if not authorized:
+            grant.denied_at = timezone.now()
             grant.save(update_fields=["denied_at"])
             return Response({"error": "access_denied"}, status=400)
+        now = timezone.now()
         token, raw = ControlToken.issue(
             user=session.user,
             name=CLI_DEVICE_TOKEN_NAME,
+            purpose=CLI_DEVICE_TOKEN_PURPOSE,
             expires_at=now + TOKEN_LIFETIME,
             mfa_verified=True,
         )
+        # Preserve the MFA proof used for browser approval, not a newer
+        # synthetic verification timestamp that could cross enrollment epochs.
+        token.mfa_verified_at = session.mfa_verified_at
+        token.save(update_fields=["mfa_verified_at"])
         grant.token = token
         grant.consumed_at = now
         grant.save(update_fields=["token", "consumed_at"])

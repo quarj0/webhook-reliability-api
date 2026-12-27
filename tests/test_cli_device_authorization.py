@@ -2,17 +2,18 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier
+from threading import Barrier, Event
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import (
     CLI_DEVICE_TOKEN_NAME,
+    CLI_DEVICE_TOKEN_PURPOSE,
     AccountMembership,
     CLIDeviceGrant,
     ControlToken,
@@ -250,6 +251,37 @@ class CLIDeviceAuthorizationTests(DeviceFixture, TestCase):
             403,
         )
 
+    def test_initial_delivery_key_opt_in_denied_before_create(self):
+        _, issued = self.authorize()
+        cli = self.client_for(issued["token"])
+        before = Project.objects.count()
+        response = cli.post(
+            "/control/v2/projects/",
+            {
+                "account_id": str(self.own.pk),
+                "name": "Rejected",
+                "slug": "rejected",
+            },
+            format="json",
+            HTTP_X_HOOKSTRIDE_INITIAL_KEY="1",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Project.objects.count(), before)
+
+    def test_legacy_same_display_name_unchanged_and_missing_grant_denied(self):
+        _, legacy_raw = ControlToken.issue(
+            user=self.user,
+            name=CLI_DEVICE_TOKEN_NAME,
+            mfa_verified=True,
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+        self.assertEqual(self.client_for(legacy_raw).get("/control/v2/projects/").status_code, 200)
+        _, issued = self.authorize()
+        CLIDeviceGrant.objects.filter(token__purpose=CLI_DEVICE_TOKEN_PURPOSE).delete()
+        self.assertEqual(
+            self.client_for(issued["token"]).get("/control/v2/projects/").status_code, 401
+        )
+
     def test_denial_expiry_and_revocation(self):
         challenge = self.start()
         self.inspect(challenge)
@@ -376,3 +408,101 @@ class CLIDeviceConcurrentExchangeTests(DeviceFixture, TransactionTestCase):
         approved = CLIDeviceGrant.objects.get(device_digest=_digest(challenge["device_code"]))
         self.assertEqual(issued.data["workspace_id"], str(approved.workspace_id))
         self.assertEqual(ControlToken.objects.filter(name=CLI_DEVICE_TOKEN_NAME).count(), 1)
+
+    def test_postgresql_restricted_role_temp_shadow_cannot_skip_fence(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires PostgreSQL schema search-path semantics")
+        _, issued = self.authorize()
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("CREATE ROLE hookstride_cli_fence_fixture NOLOGIN")
+                cursor.execute("GRANT USAGE ON SCHEMA public TO hookstride_cli_fence_fixture")
+                cursor.execute(
+                    "GRANT SELECT, UPDATE ON public.controlplane_accountmembership, "
+                    "public.controlplane_clidevicegrant TO hookstride_cli_fence_fixture"
+                )
+                cursor.execute("SET LOCAL ROLE hookstride_cli_fence_fixture")
+                cursor.execute(
+                    "CREATE TEMP TABLE controlplane_clidevicegrant "
+                    "(membership_id uuid, denied_at timestamptz)"
+                )
+                cursor.execute("SET LOCAL search_path TO pg_temp, public")
+                cursor.execute(
+                    "UPDATE public.controlplane_accountmembership "
+                    "SET role = 'viewer' WHERE id = %s",
+                    [self.membership.pk],
+                )
+                cursor.execute("SELECT count(*) FROM pg_temp.controlplane_clidevicegrant")
+                self.assertEqual(cursor.fetchone()[0], 0)
+                cursor.execute(
+                    "SELECT denied_at IS NOT NULL FROM public.controlplane_clidevicegrant "
+                    "WHERE membership_id = %s",
+                    [self.membership.pk],
+                )
+                self.assertEqual(cursor.fetchone(), (True,))
+                cursor.execute("RESET ROLE")
+                cursor.execute("SET LOCAL search_path TO public")
+            self.assertEqual(
+                self.client_for(issued["token"]).get("/control/v2/projects/").status_code, 401
+            )
+            transaction.set_rollback(True)
+
+    def test_postgresql_concurrent_revocation_or_demotion_blocks_exchange(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires actual PostgreSQL row locks")
+        for kind in ("browser_revoke", "membership_demotion"):
+            with self.subTest(kind=kind):
+                challenge = self.start()
+                self.inspect(challenge)
+                self.decide(challenge)
+                self.ready_poll(challenge)
+                locked, finish = Event(), Event()
+
+                def change_authority(kind=kind, locked=locked, finish=finish):
+                    close_old_connections()
+                    try:
+                        with transaction.atomic():
+                            if kind == "browser_revoke":
+                                row = ControlToken.objects.select_for_update().get(
+                                    pk=self.session.pk
+                                )
+                            else:
+                                row = AccountMembership.objects.select_for_update().get(
+                                    pk=self.membership.pk
+                                )
+                            locked.set()
+                            if not finish.wait(timeout=10):
+                                raise AssertionError(
+                                    "Exchange did not fail closed on the held lock"
+                                )
+                            if kind == "browser_revoke":
+                                row.revoke()
+                            else:
+                                row.role = "viewer"
+                                row.save(update_fields=["role"])
+                    finally:
+                        close_old_connections()
+
+                with ThreadPoolExecutor(max_workers=1) as workers:
+                    change = workers.submit(change_authority)
+                    try:
+                        self.assertTrue(locked.wait(timeout=5))
+                        response = self.poll(challenge)
+                        self.assertEqual(response.data, {"error": "access_denied"})
+                    finally:
+                        finish.set()
+                    change.result(timeout=10)
+                self.assertEqual(
+                    ControlToken.objects.filter(purpose=CLI_DEVICE_TOKEN_PURPOSE).count(), 0
+                )
+                self.assertEqual(self.poll(challenge).data, {"error": "access_denied"})
+                # New independently authenticated browser session for next case.
+                if kind == "browser_revoke":
+                    self.session, self.browser_raw = ControlToken.issue(
+                        user=self.user,
+                        name="Dashboard session",
+                        mfa_verified=True,
+                        login_method=ControlToken.LoginMethod.EMAIL_CODE,
+                        expires_at=timezone.now() + timedelta(hours=1),
+                    )
+                    self.browser = self.client_for(self.browser_raw)

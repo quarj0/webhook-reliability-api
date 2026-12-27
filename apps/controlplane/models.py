@@ -84,6 +84,7 @@ class ControlToken(models.Model):
         related_name="webhook_control_tokens",
     )
     name = models.CharField(max_length=120, default="Dashboard session")
+    purpose = models.CharField(max_length=20, blank=True, default="", editable=False)
     prefix = models.CharField(max_length=16, unique=True, editable=False)
     token_hash = models.CharField(max_length=64, unique=True, editable=False)
     last_four = models.CharField(max_length=4, editable=False)
@@ -116,12 +117,13 @@ class ControlToken(models.Model):
     @classmethod
     def issue(
         cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False,
-        login_ip=None, login_device=None, login_metadata_source=None, login_method=None,
+        login_ip=None, login_device=None, login_metadata_source=None, login_method=None, purpose="",
     ) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
             user=user,
             name=name,
+            purpose=purpose,
             prefix=prefix,
             token_hash=digest,
             last_four=raw_token[-4:],
@@ -168,6 +170,7 @@ class ControlToken(models.Model):
 
 
 CLI_DEVICE_TOKEN_NAME = "CLI browser session"
+CLI_DEVICE_TOKEN_PURPOSE = "cli_device"
 
 
 class CLIDeviceGrant(models.Model):

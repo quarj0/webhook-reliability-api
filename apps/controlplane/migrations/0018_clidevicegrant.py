@@ -10,6 +10,11 @@ class Migration(migrations.Migration):
     dependencies = [("controlplane", "0017_projectsubscription_security_entitlement_epoch")]
 
     operations = [
+        migrations.AddField(
+            model_name="controltoken",
+            name="purpose",
+            field=models.CharField(max_length=20, blank=True, default="", editable=False),
+        ),
         migrations.CreateModel(
             name="CLIDeviceGrant",
             fields=[

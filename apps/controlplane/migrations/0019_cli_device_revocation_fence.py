@@ -31,11 +31,23 @@ def install_fences(apps, editor):
         if vendor == "postgresql":
             function = trigger + "_fn"
             condition = " OR ".join(f"OLD.{col} IS DISTINCT FROM NEW.{col}" for col in compared)
+            qualified_predicate = predicate.replace("NEW.id", "$1")
+            schemas = "TG_TABLE_SCHEMA"
+            if name == "user":
+                qualified_predicate = qualified_predicate.replace(
+                    "FROM controlplane_controltoken", "FROM %I.controlplane_controltoken"
+                )
+                schemas += ", TG_TABLE_SCHEMA"
             editor.execute(f"""
-                CREATE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$
+                CREATE FUNCTION {function}() RETURNS trigger
+                LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
                 BEGIN
-                    UPDATE controlplane_clidevicegrant SET denied_at = clock_timestamp()
-                    WHERE denied_at IS NULL AND {predicate};
+                    EXECUTE format(
+                        'UPDATE %I.controlplane_clidevicegrant '
+                        'SET denied_at = clock_timestamp() '
+                        'WHERE denied_at IS NULL AND {qualified_predicate}',
+                        {schemas}
+                    ) USING NEW.id;
                     RETURN NEW;
                 END;
                 $$

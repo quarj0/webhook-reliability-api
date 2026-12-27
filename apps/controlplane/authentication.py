@@ -6,7 +6,7 @@ from rest_framework.exceptions import AuthenticationFailed
 
 from apps.security.mfa_policy import deferred_enrollment
 
-from .models import CLI_DEVICE_TOKEN_NAME, AccountMembership, ControlToken, UserMFA
+from .models import CLI_DEVICE_TOKEN_PURPOSE, AccountMembership, ControlToken, UserMFA
 
 
 class ControlPlaneTokenAuthentication(BaseAuthentication):
@@ -58,7 +58,7 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
             from apps.security.saml_scope import enforce_saml_scope
 
             enforce_saml_scope(request, token)
-        if token.name == CLI_DEVICE_TOKEN_NAME:
+        if token.purpose == CLI_DEVICE_TOKEN_PURPOSE:
             from apps.security.cli_device_scope import enforce_cli_device_scope
 
             enforce_cli_device_scope(request, token)

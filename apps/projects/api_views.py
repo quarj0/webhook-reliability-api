@@ -117,6 +117,8 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             raise PermissionDenied(
                 "This workspace or project environment is outside the CLI session."
             )
+        if cli_workspace_id is not None and request.headers.get("X-Hookstride-Initial-Key") == "1":
+            raise PermissionDenied("Issue delivery API keys separately in your dashboard.")
         membership = get_object_or_404(
             AccountMembership.objects.select_related("account"),
             account_id=data["account_id"],
