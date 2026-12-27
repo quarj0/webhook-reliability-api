@@ -14,7 +14,10 @@ schema histories, without copying DEV authentication/runtime wholesale.
   revocation, recovery credential and domain schemas. Approved enterprise
   contract reference requires exact billing 0006 only; no commercial data,
   paid-plan epoch, checkout or billing runtime is added. No security 0007 paid
-  Team authority is included. A new forward-only security 0007 revocation\n  search-path hardening migration retains the immutable historic 0003 trigger\n  identity; future paid security 0007 uses its distinct existing identity and\n  an empty join. The separate DEV billing 0007 notification
+  Team authority is included. A new forward-only security 0007 revocation
+  search-path hardening migration retains the immutable historic 0003 trigger
+  identity; future paid security 0007 uses its distinct existing identity and
+  an empty join. The separate DEV billing 0007 notification
   metadata is not part of this review.
 - Existing control token issuance stays ordinary whrctl, rejects the distinct
   whrsam bearer family and additionally rejects SAML-labelled rows even if a

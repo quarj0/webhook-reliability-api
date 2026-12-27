@@ -60,7 +60,7 @@ def harden_revocation_trigger(apps, editor):
             $function$, procedure_schema);
         END;
         $upgrade$;
-    """)
+    """, params=None)
 
 
 class Migration(migrations.Migration):
