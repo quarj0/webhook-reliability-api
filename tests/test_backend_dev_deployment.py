@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from unittest import TestCase
 
+from django.conf import settings
 from django.test import SimpleTestCase, override_settings
 from django.urls import Resolver404, resolve
 
@@ -96,9 +97,15 @@ class DockerPostgresIsolationTests(TestCase):
 
     def test_local_forwarding_uses_automatic_availability_and_ingress_fence(self):
         root = Path(__file__).resolve().parents[1]
-        for filename in ("docker-compose.api-dev.yml", "docker-compose.coolify.yml"):
+        self.assertTrue(settings.WEBHOOK_LOCAL_FORWARDING_ENABLED)
+        for filename in (
+            "docker-compose.api-dev.yml",
+            "docker-compose.coolify.staging.yml",
+            "docker-compose.coolify.staging.registry.yml",
+            "docker-compose.coolify.yml",
+        ):
             with self.subTest(filename=filename):
-                self.assertNotIn("WEBHOOK_LOCAL_FORWARDING_ENABLED:", (root / filename).read_text())
+                self.assertNotIn("WEBHOOK_LOCAL_FORWARDING_ENABLED", (root / filename).read_text())
         result = self._settings_import(
             check_forwarding=True,
             WEBHOOK_LOCAL_FORWARDING_ENABLED="0",
