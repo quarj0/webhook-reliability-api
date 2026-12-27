@@ -85,6 +85,13 @@ class EndpointMTLSCredential(models.Model):
         null=True, blank=True, related_name="+",
     )
     paid_security_epoch = models.UUIDField(null=True, blank=True, editable=False)
+    versioned_purchase = models.ForeignKey(
+        "billing.EventPlanPurchase", on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="+",
+    )
+    versioned_activation_digest = models.CharField(
+        max_length=64, null=True, blank=True, editable=False,
+    )
     generation = models.UUIDField(default=uuid.uuid4, editable=False)
     certificate_fingerprint = models.CharField(max_length=64, editable=False)
     receiver_url_digest = models.CharField(max_length=64, editable=False)
@@ -100,8 +107,25 @@ class EndpointMTLSCredential(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    models.Q(paid_subscription__isnull=True, paid_security_epoch__isnull=True)
-                    | models.Q(enterprise_contract__isnull=True, paid_security_epoch__isnull=False)
+                    (
+                        models.Q(
+                            versioned_purchase__isnull=True,
+                            versioned_activation_digest__isnull=True,
+                        )
+                        & (
+                            models.Q(
+                                paid_subscription__isnull=True, paid_security_epoch__isnull=True,
+                            )
+                            | models.Q(
+                                enterprise_contract__isnull=True, paid_security_epoch__isnull=False,
+                            )
+                        )
+                    )
+                    | models.Q(
+                        enterprise_contract__isnull=True, paid_subscription__isnull=True,
+                        paid_security_epoch__isnull=True, versioned_activation_digest__isnull=False,
+                        versioned_activation_digest__regex=r"^[a-f0-9]{64}$",
+                    )
                 ),
                 name="mtls_outbound_authority_binding",
             ),
@@ -134,6 +158,13 @@ class InboundMTLSCredential(models.Model):
         null=True, blank=True, related_name="+",
     )
     paid_security_epoch = models.UUIDField(null=True, blank=True, editable=False)
+    versioned_purchase = models.ForeignKey(
+        "billing.EventPlanPurchase", on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="+",
+    )
+    versioned_activation_digest = models.CharField(
+        max_length=64, null=True, blank=True, editable=False,
+    )
     generation = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     external_digest = models.CharField(max_length=64, unique=True, editable=False)
     internal_digest = models.CharField(max_length=64, unique=True, editable=False)
@@ -148,8 +179,25 @@ class InboundMTLSCredential(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    models.Q(paid_subscription__isnull=True, paid_security_epoch__isnull=True)
-                    | models.Q(enterprise_contract__isnull=True, paid_security_epoch__isnull=False)
+                    (
+                        models.Q(
+                            versioned_purchase__isnull=True,
+                            versioned_activation_digest__isnull=True,
+                        )
+                        & (
+                            models.Q(
+                                paid_subscription__isnull=True, paid_security_epoch__isnull=True,
+                            )
+                            | models.Q(
+                                enterprise_contract__isnull=True, paid_security_epoch__isnull=False,
+                            )
+                        )
+                    )
+                    | models.Q(
+                        enterprise_contract__isnull=True, paid_subscription__isnull=True,
+                        paid_security_epoch__isnull=True, versioned_activation_digest__isnull=False,
+                        versioned_activation_digest__regex=r"^[a-f0-9]{64}$",
+                    )
                 ),
                 name="mtls_inbound_authority_binding",
             ),
