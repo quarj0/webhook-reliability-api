@@ -29,6 +29,7 @@ on:
       - review/dev-versioned-catalog-entitlements-20261227
       - review/dev-versioned-hold-expiry-notice-20261227
       - review/dev-versioned-billing-complete-compose-20261227
+      - review/dev-versioned-billing-scope-scheduler-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
