@@ -56,7 +56,7 @@ refresh() {
     # Scope the unset to this legacy idle check; no history keys are published.
     status=0
     (
-        unset HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS HOOKSTRIDE_GO_DASHBOARD_REPLAY_TOKEN
+        unset HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS
         python manage.py sync_go_project --enable-delivery --allow-idle
     ) || status=$?
     record_status "${1:-}" "$status" || status=1

@@ -11,18 +11,16 @@ from django.conf import settings
 
 def replay_credential(project_id, workspace_id, handoff_epoch, secret=None):
     if secret is None:
-        secret = settings.GO_DASHBOARD_REPLAY_TOKEN
-        if not secret:
-            # API and config-sync share the protected source encryption root.
-            # Derive a distinct replay key, never a read or Studio credential.
-            root = base64.b64decode(
-                settings.WEBHOOK_INGRESS_ENCRYPTION_KEY, altchars=b"-_", validate=True
-            )
-            if len(root) != 32:
-                raise ValueError("Replay key material is unavailable.")
-            secret = (
-                "whrr_" + hmac_new(root, b"hookstride:dashboard:replay:root:v1", sha256).hexdigest()
-            )
+        # API and config-sync share the protected source encryption root.
+        # Derive a distinct replay key, never a read or Studio credential.
+        root = base64.b64decode(
+            settings.WEBHOOK_INGRESS_ENCRYPTION_KEY, altchars=b"-_", validate=True
+        )
+        if len(root) != 32:
+            raise ValueError("Replay key material is unavailable.")
+        secret = (
+            "whrr_" + hmac_new(root, b"hookstride:dashboard:replay:root:v1", sha256).hexdigest()
+        )
     if not isinstance(secret, str) or not re.fullmatch(r"whrr_[0-9a-f]{64}", secret):
         raise ValueError("A separate private dashboard replay secret is required.")
     scope = tuple(str(UUID(str(value))) for value in (project_id, workspace_id, handoff_epoch))
