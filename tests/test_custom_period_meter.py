@@ -58,6 +58,12 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             if cursor.fetchone()[0]:
                 cursor.execute("DROP OWNED BY event_plan_outbound_fixture")
                 cursor.execute("DROP ROLE event_plan_outbound_fixture")
+            for role in ("custom_dispatch_fixture_worker","custom_dispatch_fixture_legacy",
+                         "custom_dispatch_fixture_publisher"):
+                cursor.execute("SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=%s)",(role,))
+                if cursor.fetchone()[0]:
+                    cursor.execute(f"DROP OWNED BY {role}")
+                    cursor.execute(f"DROP ROLE {role}")
         super().tearDown()
 
     def _run_restricted_inbound(self, target, period_id, manifest):
@@ -405,6 +411,20 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             create_witness(cursor,orphan,orphan_key,orphan_fingerprint,1)
         with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
             debit(cursor,orphan,orphan_key,orphan_fingerprint,1)
+        # Remove only the deliberately committed synthetic orphan after
+        # proving refusal. It is not an accepted paid event and must not
+        # enter the later restricted worker rate sample.
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("DELETE FROM hookstride_data.delivery_outbox WHERE event_id=%s",
+                           (orphan,))
+            cursor.execute("DELETE FROM hookstride_data.acceptance_receipts "
+                           "WHERE project_id=%s AND scope=%s AND idempotency_key=%s",
+                           (project,str(destination),orphan_key))
+            cursor.execute("DELETE FROM hookstride_data.events WHERE id=%s", (orphan,))
+        with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("UPDATE hookstride_data.custom_period_grants SET consumed=consumed+1 "
+                           "WHERE period_id=%s", (period.pk,))
+        self.assertEqual(consumed(),12)
         self.assertEqual(consumed(),12)
         with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("UPDATE hookstride_data.custom_period_grants SET consumed=consumed+1 "
@@ -540,6 +560,116 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         self._run_restricted_inbound(target, period.pk, allocation.runtime_manifest_digest)
         self.assertEqual(consumed(),24)
 
+        # Additional actual accepted events fund the workspace rate test.
+        # Real source/target paid witness and immutable adjacent debits create
+        # every leaseable event; no synthetic direct ledger insert.
+        worker_binary = os.environ.get("HOOKSTRIDE_CUSTOM_WORKER_TEST_BINARY")
+        self.assertTrue(worker_binary and Path(worker_binary).is_file())
+        for _ in range(105):
+            delivery_id,delivery_key,delivery_fingerprint=uuid4(),str(uuid4()),os.urandom(32)
+            with transaction.atomic(), connection.cursor() as cursor:
+                create_accepted(cursor,delivery_id,delivery_key,delivery_fingerprint)
+                create_witness(cursor,delivery_id,delivery_key,delivery_fingerprint,1)
+                self.assertEqual(debit(cursor,delivery_id,delivery_key,delivery_fingerprint,1),1)
+                consume_witness(cursor,delivery_id)
+        expected_funded=129
+        self.assertEqual(consumed(),expected_funded)
+        worker_login="custom_dispatch_fixture_worker"
+        legacy_login="custom_dispatch_fixture_legacy"
+        publisher_login="custom_dispatch_fixture_publisher"
+        with connection.cursor() as cursor:
+            cursor.execute(Path("dataplane/delivery_claim_authority_draft.sql").read_text())
+            cursor.execute(Path("dataplane/delivery_retention_authority.sql").read_text())
+            cursor.execute(Path("dataplane/custom_delivery_authority.sql").read_text())
+            cursor.execute(Path("dataplane/custom_delivery_prune.sql").read_text())
+            for login in (worker_login,legacy_login,publisher_login):
+                # Constant fixture role names and credentials; no production access.
+                cursor.execute(f"CREATE ROLE {login} LOGIN PASSWORD 'synthetic-custom-worker-only'")
+                cursor.execute(f"GRANT USAGE ON SCHEMA hookstride_data TO {login}")
+            for login in (worker_login,legacy_login):
+                cursor.execute(
+                    "GRANT SELECT ON hookstride_data.projects,hookstride_data.destinations,"
+                    "hookstride_data.destination_delivery,hookstride_data.delivery_outbox,"
+                    f"hookstride_data.events TO {login}",
+                )
+                cursor.execute(
+                    "GRANT UPDATE(lease_token,available_at,completed_attempts,"
+                           "payload_contract_snapshot)"
+                    f" ON hookstride_data.delivery_outbox TO {login}",
+                )
+                cursor.execute(f"GRANT DELETE ON hookstride_data.delivery_outbox TO {login}")
+                cursor.execute(f"GRANT INSERT ON hookstride_data.delivery_attempts TO {login}")
+                cursor.execute(f"GRANT UPDATE(status) ON hookstride_data.events TO {login}")
+            cursor.execute("GRANT INSERT,SELECT,UPDATE ON hookstride_data.destination_delivery "
+                           f"TO {publisher_login}")
+            cursor.execute("GRANT EXECUTE ON FUNCTION "
+                           "hookstride_data.prune_commissioned_history(uuid)"
+                           f" TO {worker_login}")
+            cursor.execute("GRANT EXECUTE ON FUNCTION "
+                           "hookstride_data.custom_dispatch_authorize(uuid,uuid,uuid,uuid) "
+                           f"TO {worker_login}")
+            cursor.execute("INSERT INTO hookstride_data.compatible_delivery_logins "
+                           "SELECT oid FROM pg_roles WHERE rolname=%s", (worker_login,))
+            cursor.execute("UPDATE hookstride_data.projects SET delivery_publisher_login="
+                           "%s::regrole::oid WHERE id=%s", (publisher_login,project))
+            cursor.execute("SELECT hookstride_data.commission_delivery_claim_login("
+                           "%s,%s::name,%s::name)", (project,worker_login,legacy_login))
+            cursor.execute("SELECT has_table_privilege(%s,'hookstride_data.custom_dispatch_marks',"
+                           "'SELECT,INSERT,UPDATE,DELETE'),"
+                           "has_function_privilege(%s,"
+                           "'hookstride_data.custom_dispatch_authorize(uuid,uuid,uuid,uuid)','EXECUTE')",
+                           (worker_login,legacy_login))
+            self.assertEqual(cursor.fetchone(),(False,False))
+
+        def run_actual_worker(
+            stopped=False, selected_destination=destination, stopped_event=delivery_id,
+        ):
+            worker_dsn=make_conninfo(
+                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                user=worker_login,password="synthetic-custom-worker-only",sslmode="disable",
+            )
+            result=subprocess.run(
+                [worker_binary,"-test.run","^TestActualCustomDispatchWorkerFixture$","-test.v"],
+                env={
+                    "PATH":os.defpath,
+                    "HOOKSTRIDE_CUSTOM_WORKER_TEST_DATABASE_URL":worker_dsn,
+                    "HOOKSTRIDE_CUSTOM_WORKER_FIXTURE_ADMIN_URL":dsn,
+                    "HOOKSTRIDE_CUSTOM_WORKER_FIXTURE_PROJECT":str(project),
+                    "HOOKSTRIDE_CUSTOM_WORKER_FIXTURE_DESTINATION":str(selected_destination),
+                    "HOOKSTRIDE_CUSTOM_WORKER_FIXTURE_WORKSPACE":str(workspace),
+                    "HOOKSTRIDE_CUSTOM_WORKER_FIXTURE_STOPPED":"1" if stopped else "0",
+                    "HOOKSTRIDE_CUSTOM_WORKER_FIXTURE_STOPPED_EVENT":str(stopped_event),
+                },capture_output=True,text=True,timeout=60,check=False,
+            )
+            self.assertEqual(result.returncode,0,result.stdout[-3000:]+result.stderr[-1000:])
+            self.assertIn("--- PASS: TestActualCustomDispatchWorkerFixture",result.stdout)
+            self.assertEqual(consumed(),expected_funded)
+
+        with connection.cursor() as cursor:
+            # Real paid period selects 100 rather than an older funded rate.
+            cursor.execute("SELECT hookstride_data.custom_funded_current_rate(%s,50::smallint)",
+                           (workspace,))
+            self.assertEqual(cursor.fetchone()[0],100)
+            cursor.execute("UPDATE hookstride_data.custom_period_grants SET authority_until=NULL "
+                           "WHERE period_id=%s", (period.pk,))
+            cursor.execute("SELECT hookstride_data.custom_funded_current_rate(%s,200::smallint)",
+                           (workspace,))
+            self.assertEqual(cursor.fetchone()[0],50)
+            cursor.execute("UPDATE hookstride_data.custom_period_grants SET authority_until="
+                           "clock_timestamp()+interval '90 seconds' WHERE period_id=%s",
+                           (period.pk,))
+        with psycopg.connect(dsn) as competing:
+            competing.execute("SELECT id FROM public.billing_customworkspaceperiod "
+                              "WHERE id=%s FOR UPDATE", (period.pk,))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT hookstride_data.custom_funded_current_rate(%s,200::smallint)",
+                    (workspace,),
+                )
+                self.assertEqual(cursor.fetchone()[0],50)
+        run_actual_worker()
+
+
         # Current source stop blocks new debit although funded receipt survives.
         request_custom_seal(workspace_id=workspace, period_id=period.pk)
         with (self.assertRaises(DatabaseError) as denied, transaction.atomic(),
@@ -548,9 +678,39 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             create_witness(cursor,bad_event,bad_key,bad_fingerprint,1)
             debit(cursor,bad_event,bad_key,bad_fingerprint,1)
         self.assertEqual(denied.exception.__cause__.sqlstate,"HSB02")
-        self.assertEqual(consumed(),24)
+        self.assertEqual(consumed(),expected_funded)
         with connection.cursor() as cursor:
             self.assertEqual(debit(cursor,event,key,fingerprint,size),units)
         invoke("custom-stop")
-        self.assertEqual(consumed(),24)
+        self.assertEqual(consumed(),expected_funded)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT hookstride_data.custom_funded_current_rate(%s,200::smallint)",
+                           (workspace,))
+            self.assertEqual(cursor.fetchone()[0],200)
 
+
+        run_actual_worker(stopped=True)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT event_id,destination_id FROM "
+                "hookstride_data.custom_inbound_funded_deliveries "
+                "ORDER BY event_id",
+            )
+            inbound_deliveries=cursor.fetchall()
+        self.assertEqual(len(inbound_deliveries),2)
+        for inbound_event,inbound_destination in inbound_deliveries:
+            run_actual_worker(stopped=True, selected_destination=inbound_destination,
+                              stopped_event=inbound_event)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT e.status,EXISTS(SELECT FROM hookstride_data.custom_dispatch_marks m "
+                    "WHERE m.inbound_event_id=e.id) FROM hookstride_data.events e WHERE e.id=%s",
+                    (inbound_event,),
+                )
+                self.assertEqual(cursor.fetchone(),("delivered",True))
+            for table,column in (("delivery_attempts","event_id"),("events","id")):
+                with (self.assertRaises(DatabaseError),transaction.atomic(),
+                      connection.cursor() as cursor):
+                    cursor.execute(f"DELETE FROM hookstride_data.{table} WHERE {column}=%s",
+                                   (inbound_event,))
+        self.assertEqual(consumed(),expected_funded)
