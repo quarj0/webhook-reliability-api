@@ -384,7 +384,7 @@ def restore(path, expected_sha256):
             sql_cap = require_capacity(directory, "HOOKSTRIDE_FULL_RECOVERY_MAX_SQL_BYTES")
             with restore_sql.open("xb") as output:
                 run_bounded([
-                    "pg_restore", "--no-owner", "--no-acl", "--schema=public",
+                    "pg_restore", "--file=-", "--no-owner", "--no-acl", "--schema=public",
                     "--schema=hookstride_data", "--strict-names", "--use-list", str(listing),
                     str(plaintext),
                 ], output, sql_cap)
