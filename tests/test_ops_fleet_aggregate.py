@@ -268,7 +268,7 @@ class FleetFunctionTests(TransactionTestCase):
                     "INSERT INTO hookstride_data.delivery_outbox VALUES(%s,%s,%s,now(),NULL)",
                     [event, p, destination],
                 )
-            cursor.execute(Path("docs/ops/ops_fleet_aggregate_v2.sql").read_text())
+            cursor.execute(Path("dataplane/ops_fleet_aggregate_v2_draft.sql").read_text())
             cursor.execute("GRANT USAGE ON SCHEMA hookstride_ops TO hookstride_ops_fleet_reader")
             cursor.execute(
                 "GRANT EXECUTE ON FUNCTION "

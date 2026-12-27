@@ -32,7 +32,7 @@ payloads, receiver URLs or credentials in the response.
 
 No automatic schema initialization, login creation, grants, deployment
 or customer feature flag is introduced. The reviewed operator applies the separate
-`docs/ops/ops_fleet_aggregate_v2.sql` in the existing Go database
+`dataplane/ops_fleet_aggregate_v2_draft.sql` in the existing Go database
 only after verifying the authoritative delivery schema. Configure
 `HOOKSTRIDE_OPS_GO_FLEET_READ_DSN` and the canonical escrow UUID
 `HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID` through the existing
@@ -58,6 +58,10 @@ data was accessed and no deployment or staff UI changes are included.
 
 The SQL file is an offline, separately approved operator action; it is **not**
 embedded in Go init-schema or accepted by the generic API SQL rollout profile.
+The original offline SQL path deliberately blocks ordinary controller staging until
+an exact root-owned reader profile is present and the reviewed new-file Git blob
+is verified; future edits are not implicitly authorized. Source merge alone
+holds the currently healthy generation; no timer disable or route switch.
 Its reviewed SHA256 is
 `75e0dc886cc1d578d4fe33514ee9d9f56192faf05f2a1c8e3b8f72acf16831ef`.
 Do not apply it until the exact current serving database/escrow identity, schema

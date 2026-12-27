@@ -7,10 +7,12 @@ on:
       - 'apps/support/**'
       - 'tests/test_operator_dashboard.py'
       - 'tests/test_ops_fleet_aggregate.py'
-      - 'docs/ops/ops_fleet_aggregate_v2.sql'
+      - 'dataplane/ops_fleet_aggregate_v2_draft.sql'
       - 'scripts/ci/rehearse_ops_exact_schema.py'
       - 'scripts/ops/production_deploy_private.py'
       - 'scripts/ops/test_production_deploy_private.py'
+      - 'scripts/ops/production_full_stack_host.py'
+      - 'scripts/ops/test_production_full_stack_host.py'
       - 'tests/test_support_system.py'
       - 'tests/test_support_scope_stress.py'
       - 'scripts/ci/rootless-docker.sh'
@@ -126,7 +128,7 @@ jobs:
           prior_go_acl="$(go_acl | sha256sum | cut -d' ' -f1)"
           exact_admin -c "CREATE ROLE hookstride_ops_fleet_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'synthetic-exact-reader'"
           exact_admin -c 'GRANT CONNECT ON DATABASE ops_exact TO hookstride_ops_fleet_reader'
-          docker exec -i --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 -f - < docs/ops/ops_fleet_aggregate_v2.sql
+          docker exec -i --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 -f - < dataplane/ops_fleet_aggregate_v2_draft.sql
           docker exec --user postgres "$POSTGRES_SERVICE_ID" psql -X -U ops_exact_owner -d ops_exact -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA hookstride_ops TO hookstride_ops_fleet_reader; GRANT EXECUTE ON FUNCTION hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[]) TO hookstride_ops_fleet_reader'
           test "$(go_acl | sha256sum | cut -d' ' -f1)" = "$prior_go_acl"
           echo 'PASS existing Go runtime ACLs unchanged'
