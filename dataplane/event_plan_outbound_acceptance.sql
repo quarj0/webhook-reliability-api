@@ -44,16 +44,15 @@ BEGIN
       AND w.receipt_fingerprint=event_plan_debit_outbound.receipt_fingerprint
       AND w.raw_payload_bytes=measured_bytes AND w.transaction_id=pg_current_xact_id()
     FOR UPDATE NOWAIT;
-    IF NOT FOUND OR NOT EXISTS(
+    IF NOT FOUND OR NOT hookstride_data.versioned_acceptance_queue_matches(
+        witness.event_id,witness.project_id,witness.destination_id,witness.queue_kind,witness.transaction_id
+    ) OR NOT EXISTS(
         SELECT FROM hookstride_data.events e
-        JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
         JOIN hookstride_data.acceptance_receipts r ON r.project_id=e.project_id
         WHERE e.id=witness.event_id AND e.project_id=witness.project_id
           AND e.destination_id=witness.destination_id AND e.status='pending'
           AND e.replayed_from IS NOT DISTINCT FROM witness.replayed_from
-          AND o.scope_project=e.project_id AND o.scope_destination=e.destination_id
           AND e.versioned_acceptance_xid=witness.transaction_id
-          AND o.versioned_acceptance_xid=witness.transaction_id
           AND r.versioned_acceptance_xid=witness.transaction_id
           AND r.scope=witness.receipt_scope AND r.idempotency_key=witness.receipt_key
           AND r.fingerprint=witness.receipt_fingerprint
@@ -101,6 +100,7 @@ DECLARE
     prior_fingerprint bytea;
     new_event uuid;
     transport text;
+    queue_kind text;
     locked_item jsonb;
     can_read boolean;
     replay_body jsonb;
@@ -297,7 +297,15 @@ BEGIN
         WHERE d.project_id=tenant AND d.id=endpoint AND d.active FOR SHARE NOWAIT;
         IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS400',MESSAGE='destination unavailable';
         END IF;
-        IF transport<>'http' THEN
+        IF transport='polling' AND requested_replay IS NULL THEN
+            PERFORM hookstride_data.assert_event_plan_polling(
+                tenant,endpoint,target,role_pin.runtime_manifest_digest,true);
+            PERFORM 1 FROM hookstride_data.polling_streams
+            WHERE project_id=tenant AND destination_id=endpoint FOR UPDATE NOWAIT;
+            IF NOT FOUND THEN
+                RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='polling stream unavailable';
+            END IF;
+        ELSIF transport<>'http' THEN
             RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned transport unavailable';
         END IF;
     END LOOP;
@@ -317,8 +325,16 @@ BEGIN
             (id,project_id,destination_id,event_type,payload,idempotency_key,created_at,replayed_from)
         VALUES(new_event,tenant,endpoint,item->>'event_type',item->'payload',
                nullif(request_key,''),accepted_at,requested_replay);
-        INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination)
-        VALUES(new_event,tenant,endpoint);
+        SELECT d.transport INTO queue_kind FROM hookstride_data.destinations d
+        WHERE d.project_id=tenant AND d.id=endpoint;
+        IF queue_kind='polling' THEN
+            IF hookstride_data.publish_polling_item(tenant,endpoint,new_event)<=0 THEN
+                RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='polling position unavailable';
+            END IF;
+        ELSE
+            INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination)
+            VALUES(new_event,tenant,endpoint);
+        END IF;
         output:=output||jsonb_build_array(jsonb_build_object(
             'id',new_event,'endpoint',endpoint,'event_type',item->>'event_type','status','pending',
             'replayed_from',requested_replay
@@ -349,10 +365,12 @@ BEGIN
                              WHEN requested_replay IS NULL THEN 'versioned-outbound'
                              ELSE 'versioned-replay' END;
         internal_key:=CASE WHEN request_key='' THEN new_event::text ELSE request_key END;
+        SELECT d.transport INTO queue_kind FROM hookstride_data.destinations d
+        WHERE d.project_id=tenant AND d.id=endpoint;
         INSERT INTO hookstride_data.versioned_outbound_acceptance_witness
-            (event_id,workspace_id,project_id,destination_id,target_id,receipt_scope,
+            (event_id,workspace_id,project_id,destination_id,target_id,queue_kind,receipt_scope,
              receipt_key,receipt_fingerprint,raw_payload_bytes,acceptance_kind,replayed_from)
-        VALUES(new_event,workspace,tenant,endpoint,target,internal_scope,internal_key,
+        VALUES(new_event,workspace,tenant,endpoint,target,queue_kind,internal_scope,internal_key,
                fingerprint,octet_length(original),acceptance_kind,requested_replay);
         PERFORM hookstride_data.event_plan_debit_outbound(
             tenant,new_event,internal_scope,internal_key,fingerprint,octet_length(original)
@@ -376,6 +394,14 @@ BEGIN
                      WHERE p.id=tenant AND p.active AND p.config_expires_at>clock_timestamp())
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned authority expired';
     END IF;
+    FOR locked_item IN SELECT value FROM jsonb_array_elements(output) LOOP
+        endpoint:=(locked_item->>'endpoint')::uuid;
+        IF EXISTS(SELECT FROM hookstride_data.destinations d WHERE d.project_id=tenant
+                  AND d.id=endpoint AND d.transport='polling') THEN
+            PERFORM hookstride_data.assert_event_plan_polling(
+                tenant,endpoint,target,role_pin.runtime_manifest_digest,true);
+        END IF;
+    END LOOP;
     RETURN QUERY SELECT output,false,accepted_at,
         CASE WHEN requested_replay IS NOT NULL AND can_read THEN replay_body ELSE NULL::jsonb END;
 EXCEPTION WHEN lock_not_available THEN

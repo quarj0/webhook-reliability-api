@@ -250,6 +250,22 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         first,second,foreign,foreign_project=uuid4(),uuid4(),uuid4(),uuid4()
         foreign_event=None
         foreign_workspace=None
+        polling_consumer=None
+        if mode in ("polling","hold-polling"):
+            self.project.refresh_from_db()
+            source_fence=self.project.django_admission_epoch or uuid4()
+            Project.objects.filter(pk=self.project.pk,django_admission_epoch__isnull=True).update(
+                django_admission_epoch=source_fence,
+            )
+            first=Endpoint.objects.create(
+                project=self.project,name="Versioned HTTP",
+                url="https://example.invalid/polling-fixture",
+            ).pk
+            second=Endpoint.objects.create(
+                project=self.project,name="Versioned polling",transport="polling",url="",
+                auto_replay_epoch=None,auto_replay_preference=False,
+            ).pk
+            polling_consumer=uuid4()
         if mode=="hold":
             first,second=(Endpoint.objects.create(
                 project=self.project,name=f"Held fixture {index}",
@@ -266,19 +282,69 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             foreign_event=uuid4()
         with connection.cursor() as cursor:
             cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            for filename in (
+                "polling_control_authority.sql","polling_runtime_authority.sql",
+                "polling_role_readiness.sql","polling_lease_schema.sql","polling_leases.sql",
+                "polling_projection.sql","event_plan_polling.sql",
+            ):
+                cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute((ROOT/"dataplane/event_plan_holds.sql").read_text())
             cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
             cursor.execute(
                 "INSERT INTO hookstride_data.projects(id,config_expires_at) "
                 "VALUES(%s,clock_timestamp()+interval '2 hours')",(foreign_project,),
             )
+            if mode in ("polling","hold-polling"):
+                # Only disposable test schema drops the old HTTP-only fence.
+                # Destination transport itself remains immutable.
+                cursor.execute(
+                    "ALTER TABLE hookstride_data.destinations "
+                    "DROP CONSTRAINT go_destination_http_transport_only",
+                )
             for project,destination in (
                 (self.project.pk,first),(self.project.pk,second),(foreign_project,foreign),
             ):
                 cursor.execute(
-                    "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
-                    (project,destination),
+                    "INSERT INTO hookstride_data.destinations(project_id,id,transport) "
+                    "VALUES(%s,%s,%s)",
+                    (project,destination,
+                     "polling" if mode in ("polling","hold-polling")
+                     and destination==second else "http"),
                 )
+            if mode in ("polling","hold-polling"):
+                cursor.execute(
+                    """INSERT INTO hookstride_data.polling_streams
+                       (project_id,destination_id,consumer_group_limit) VALUES(%s,%s,3)""",
+                    (self.project.pk,second),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.polling_consumers
+                       (project_id,destination_id,id,name) VALUES(%s,%s,%s,'isolated poller')""",
+                    (self.project.pk,second,polling_consumer),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.polling_credentials
+                       (digest,project_id,destination_id,consumer_id,can_read,can_ack,expires_at)
+                       VALUES(%s,%s,%s,%s,true,true,clock_timestamp()+interval '1 hour')""",
+                    (hashlib.sha256(b"synthetic-versioned-poller").digest(),
+                     self.project.pk,second,polling_consumer),
+                )
+                cursor.execute(
+                    "CREATE ROLE event_plan_polling_fixture LOGIN NOINHERIT "
+                    "PASSWORD 'synthetic-event-plan-polling'",
+                )
+                cursor.execute(
+                    "GRANT USAGE ON SCHEMA hookstride_data TO event_plan_polling_fixture",
+                )
+                for grant in (
+                    "GRANT EXECUTE ON FUNCTION hookstride_data.polling_lease_runtime_ready(uuid) "
+                    "TO event_plan_polling_fixture",
+                    "GRANT EXECUTE ON FUNCTION hookstride_data.poll_runtime_lease_batch"
+                    "(bytea,uuid,uuid,uuid,integer,integer) TO event_plan_polling_fixture",
+                    "GRANT EXECUTE ON FUNCTION hookstride_data.poll_runtime_lease_ack"
+                    "(bytea,uuid,uuid,uuid,uuid,bigint) TO event_plan_polling_fixture",
+                ):
+                    cursor.execute(grant)
             if foreign_event:
                 cursor.execute(
                     "INSERT INTO hookstride_data.workspace_intake_projects "
@@ -474,7 +540,39 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         "DELETE FROM hookstride_data.delivery_outbox WHERE event_id=%s",
                         (replay_source,),
                     )
-            if mode=="hold":
+            if mode in ("polling","hold-polling"):
+                polling_dsn=make_conninfo(
+                    host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                    user="event_plan_polling_fixture",password="synthetic-event-plan-polling",
+                    sslmode="disable",
+                )
+                poll_key=hashlib.sha256(b"synthetic-versioned-poller").digest()
+                with connect(polling_dsn,autocommit=True) as poller:
+                    self.assertEqual(poller.execute(
+                        "SELECT hookstride_data.polling_lease_runtime_ready(%s)",(self.target,),
+                    ).fetchone(),(True,))
+                with connection.cursor() as cursor:
+                    generation,admission,lease=1,uuid4(),uuid4()
+                    cursor.execute(
+                        """UPDATE hookstride_data.projects SET config_generation=%s,
+                           polling_admission_epoch=%s,polling_lease_epoch=%s WHERE id=%s""",
+                        (generation,admission,lease,self.project.pk),
+                    )
+                    cursor.execute(
+                        """INSERT INTO hookstride_data.event_plan_polling_projection
+                           (project_id,workspace_id,target_id,lot_id,runtime_manifest_digest,
+                            config_generation,source_fence_epoch,admission_epoch,lease_epoch,
+                            runtime_login_oid,
+                            group_limit,expires_at)
+                           SELECT %s,%s,%s,l.lot_id,%s,%s,%s,%s,%s,
+                                  'event_plan_polling_fixture'::regrole::oid,
+                                  3,clock_timestamp()+interval '90 seconds'
+                           FROM hookstride_data.event_plan_meter_lots l WHERE l.workspace_id=%s
+                             AND l.policy='payload-64kib-v1' AND l.sealed_at IS NULL""",
+                        (self.project.pk,self.project.account_id,self.target,"b"*64,
+                         generation,source_fence,admission,lease,self.project.account_id),
+                    )
+            if mode in ("hold","hold-polling"):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         "CREATE ROLE event_plan_hold_worker_fixture LOGIN NOINHERIT "
@@ -503,9 +601,10 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     )
                     cursor.execute(
                         "UPDATE hookstride_data.credit_hold_runtime "
-                        "SET workspace_items=1 WHERE singleton",
+                        "SET workspace_items=%s WHERE singleton",
+                        (2 if mode=="hold-polling" else 1,),
                     )
-            if mode=="hold":
+            if mode in ("hold","hold-polling"):
                 worker_dsn=make_conninfo(
                     host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
                     user="event_plan_hold_worker_fixture",
@@ -540,6 +639,60 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 # owner-written fake readiness.
                 sweep()
             invoke(mode)
+            if mode=="polling":
+                # Fully exhaust all remaining credit before reading a funded
+                # stream. Fetch/ack must not spend or require another unit.
+                self.assertEqual(self.debit(size=131073),("payload-64kib-v1",3,False))
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT i.position,m.units,o.event_id IS NULL,
+                                  i.versioned_acceptance_xid=m.versioned_acceptance_xid
+                           FROM hookstride_data.polling_items i
+                           JOIN hookstride_data.event_plan_meter_receipts m
+                             ON m.receipt_id=i.event_id
+                           LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id=i.event_id
+                           WHERE i.project_id=%s AND i.destination_id=%s ORDER BY i.position""",
+                        (self.project.pk,second),
+                    )
+                    self.assertEqual(cursor.fetchall(),[(1,2,True,True),(2,1,True,True)])
+                    cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox")
+                    self.assertEqual(cursor.fetchone()[0],1)
+                    cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts")
+                    receipt_count=cursor.fetchone()[0]
+                with connect(polling_dsn,autocommit=True) as poller:
+                    query=(
+                        "SELECT * FROM hookstride_data.poll_runtime_lease_batch"
+                        "(%s,%s,%s,%s,10,4194304)"
+                    )
+                    with self.assertRaises(Error) as foreign_scope:
+                        poller.execute(query,(poll_key,self.project.pk,foreign,polling_consumer))
+                    self.assertEqual(foreign_scope.exception.sqlstate,"HSP03")
+                    with self.assertRaises(Error) as direct:
+                        poller.execute("SELECT count(*) FROM hookstride_data.polling_items")
+                    self.assertEqual(direct.exception.sqlstate,"42501")
+                    rows=poller.execute(
+                        query,(poll_key,self.project.pk,second,polling_consumer),
+                    ).fetchall()
+                    self.assertEqual([row[0] for row in rows],[1,2])
+                    for row in rows:
+                        result=poller.execute(
+                            "SELECT hookstride_data.poll_runtime_lease_ack(%s,%s,%s,%s,%s,%s)",
+                            (poll_key,self.project.pk,second,polling_consumer,row[5],row[0]),
+                        ).fetchone()[0]
+                        self.assertEqual(result,row[0])
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT count(*) FROM hookstride_data.event_plan_meter_receipts")
+                    self.assertEqual(cursor.fetchone()[0],receipt_count)
+                    cursor.execute(
+                        "DELETE FROM hookstride_data.event_plan_polling_projection "
+                        "WHERE project_id=%s",
+                        (self.project.pk,),
+                    )
+                invoke("polling-stale")
+                with connect(polling_dsn,autocommit=True) as poller:
+                    with self.assertRaises(Error) as no_fallback:
+                        poller.execute(query,(poll_key,self.project.pk,second,polling_consumer))
+                    self.assertEqual(no_fallback.exception.sqlstate,"HSB02")
             if mode=="hold":
                 with connection.cursor() as cursor:
                     cursor.execute(
@@ -627,6 +780,89 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     self.assertEqual(cursor.fetchone(),(0,0))
                 invoke("hold-released")
                 self._assert_expired_versioned_hold(first,process,sweep)
+            if mode=="hold-polling":
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT h.id,i.event_id,i.queue_kind,i.raw_bytes,e.status
+                           FROM hookstride_data.event_plan_holds h
+                           JOIN hookstride_data.event_plan_hold_items i ON i.hold_id=h.id
+                           JOIN hookstride_data.events e ON e.id=i.event_id
+                           WHERE h.receipt_key='held-mixed' ORDER BY i.queue_kind"""
+                    )
+                    rows=cursor.fetchall()
+                    self.assertEqual([(row[2],row[3],row[4]) for row in rows],
+                                     [("http",65537,"held_for_credits"),
+                                      ("polling",65537,"held_for_credits")])
+                    self.assertEqual(rows[0][0],rows[1][0])
+                    held_ids=[row[1] for row in rows]
+                    cursor.execute("SELECT count(*) FROM hookstride_data.polling_items")
+                    self.assertEqual(cursor.fetchone()[0],0)
+                    cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox")
+                    self.assertEqual(cursor.fetchone()[0],0)
+                    cursor.execute(
+                        "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
+                        "WHERE receipt_id=ANY(%s)",
+                        (held_ids,),
+                    )
+                    self.assertEqual(cursor.fetchone()[0],0)
+                sweep(deferred=1)
+                second_purchase=self.make_purchase(units=100_000)
+                with transaction.atomic():
+                    self.stamp_fixture_activation(second_purchase)
+                    self.publish_fixture_lot(second_purchase)
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT hookstride_data.wake_event_plan_holds(%s,%s)",
+                        (self.project.account_id,self.target),
+                    )
+                    self.assertEqual(cursor.fetchone(),(1,))
+                sweep(released=1)
+                invoke("hold-polling-released")
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT e.id,e.status,m.units,m.payload_bytes,
+                                  o.event_id IS NOT NULL,pull.event_id IS NOT NULL
+                           FROM hookstride_data.events e
+                           JOIN hookstride_data.event_plan_meter_receipts m ON m.receipt_id=e.id
+                           LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
+                           LEFT JOIN hookstride_data.polling_items pull ON pull.event_id=e.id
+                           WHERE e.id=ANY(%s) ORDER BY e.id""",(held_ids,),
+                    )
+                    funded={row[0]:row[1:] for row in cursor.fetchall()}
+                    self.assertEqual(funded[held_ids[0]],("pending",2,65537,True,False))
+                    self.assertEqual(funded[held_ids[1]],("pending",2,65537,False,True))
+                    cursor.execute(
+                        """SELECT position,versioned_acceptance_xid=(
+                          SELECT versioned_acceptance_xid
+                          FROM hookstride_data.event_plan_meter_receipts
+                          WHERE receipt_id=%s) FROM hookstride_data.polling_items
+                          WHERE event_id=%s""",
+                        (held_ids[1],held_ids[1]),
+                    )
+                    self.assertEqual(cursor.fetchone(),(1,True))
+                    cursor.execute(
+                        "SELECT active_items,active_bytes FROM hookstride_data.credit_hold_runtime "
+                        "WHERE singleton",
+                    )
+                    self.assertEqual(cursor.fetchone(),(0,0))
+                with connect(polling_dsn,autocommit=True) as poller:
+                    rows=poller.execute(
+                        "SELECT * FROM hookstride_data.poll_runtime_lease_batch"
+                        "(%s,%s,%s,%s,10,4194304)",
+                        (poll_key,self.project.pk,second,polling_consumer),
+                    ).fetchall()
+                    self.assertEqual([(row[0],row[1]) for row in rows],[(1,held_ids[1])])
+                    row=rows[0]
+                    self.assertEqual(poller.execute(
+                        "SELECT hookstride_data.poll_runtime_lease_ack(%s,%s,%s,%s,%s,%s)",
+                        (poll_key,self.project.pk,second,polling_consumer,row[5],row[0]),
+                    ).fetchone()[0],1)
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
+                        "WHERE receipt_id=ANY(%s)",(held_ids,),
+                    )
+                    self.assertEqual(cursor.fetchone()[0],2)
             if foreign_event:
                 with connection.cursor() as cursor:
                     cursor.execute(
@@ -648,7 +884,10 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     self.assertEqual(cursor.fetchone()[0],0)
         finally:
             with connection.cursor() as cursor:
-                if mode=="hold":
+                if mode in ("polling","hold-polling"):
+                    cursor.execute("DROP OWNED BY event_plan_polling_fixture")
+                    cursor.execute("DROP ROLE event_plan_polling_fixture")
+                if mode in ("hold","hold-polling"):
                     cursor.execute("DROP OWNED BY event_plan_hold_worker_fixture")
                     cursor.execute("DROP ROLE event_plan_hold_worker_fixture")
                 cursor.execute("DROP OWNED BY event_plan_outbound_fixture")
@@ -737,6 +976,41 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
         self.assertEqual(self.debit(size=131073),("payload-64kib-v1",3,False))
         self._run_restricted_outbound("hold")
+        self.assertEqual(self.consumed(lot),25000)
+
+    def test_versioned_polling_funded_https_and_actual_lease_ack(self):
+        purchase=self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+            lot=self.publish_fixture_lot(purchase)
+        for index in range(6248):
+            if index%500==0:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_meter_lots
+                           SET authority_until=clock_timestamp()+interval '90 seconds'
+                           WHERE lot_id=%s""",(lot,),
+                    )
+            self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+        self._run_restricted_outbound("polling")
+        self.assertEqual(self.consumed(lot),25000)
+
+    def test_versioned_mixed_http_polling_hold_releases_no_position_before_funding(self):
+        purchase=self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+            lot=self.publish_fixture_lot(purchase)
+        for index in range(6249):
+            if index%500==0:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_meter_lots
+                           SET authority_until=clock_timestamp()+interval '100 seconds'
+                           WHERE lot_id=%s""",(lot,),
+                    )
+            self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+        self.assertEqual(self.debit(size=131073),("payload-64kib-v1",3,False))
+        self._run_restricted_outbound("hold-polling")
         self.assertEqual(self.consumed(lot),25000)
 
     def test_restricted_outbound_actual_https_atomic_meter_and_idempotency(self):

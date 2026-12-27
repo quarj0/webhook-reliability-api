@@ -92,7 +92,7 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		if idem != "" {
 			req.Header.Set("Idempotency-Key", idem)
 		}
-		if mode == "hold" && !strings.HasPrefix(idem, "no-hold-") {
+		if (mode == "hold" || mode == "hold-polling") && !strings.HasPrefix(idem, "no-hold-") {
 			req.Header.Set("X-Hookstride-Accept-Held-Events", "1")
 		}
 		response, err := client.Do(req)
@@ -156,6 +156,56 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 	if mode == "hold-released" {
 		receiptID(assertStatus(single, token, "held-stable", item(first, payload(65537)), 200))
 		receiptID(assertStatus(single, token, "post-priority-funded", item(second, `null`), 201))
+		return
+	}
+	if mode == "polling" {
+		assertStatus(fanout, token, "polling-fanout", batch(payload(65537)), 201)
+		assertStatus(fanout, token, "polling-fanout", batch(payload(65537)), 200)
+		receiptID(assertStatus(single, token, "", item(second, `null`), 201))
+		assertStatus(single, token, "foreign-polling", item(foreign, `null`), 400)
+		return
+	}
+	if mode == "polling-stale" {
+		assertStatus(single, token, "stale-polling-projection", item(second, `null`), 503)
+		return
+	}
+	if mode == "hold-polling" || mode == "hold-polling-released" {
+		expectedStatus := heldCreditStatus
+		expectedCode := 202
+		if mode == "hold-polling-released" {
+			expectedStatus, expectedCode = "pending", 200
+		} else {
+			assertStatus(fanout, token, "no-hold-opt-in", batch(payload(65537)), 429)
+		}
+		parseMixed := func(data []byte) map[string]string {
+			t.Helper()
+			var result struct {
+				Events []event
+			}
+			if json.Unmarshal(data, &result) != nil || len(result.Events) != 2 {
+				t.Fatal("invalid mixed hold receipt")
+			}
+			ids := make(map[string]string)
+			for _, row := range result.Events {
+				if !uuidPattern.MatchString(row.ID) || row.Status != expectedStatus ||
+					(expectedStatus == heldCreditStatus && row.CreditHoldExpiresAt == nil) {
+					t.Fatal("invalid mixed held event")
+				}
+				ids[row.Endpoint] = row.ID
+			}
+			if ids[first] == "" || ids[second] == "" || ids[first] == ids[second] {
+				t.Fatal("mixed held destination identity differs")
+			}
+			return ids
+		}
+		original := parseMixed(assertStatus(fanout, token, "held-mixed", batch(payload(65537)), expectedCode))
+		repeated := parseMixed(assertStatus(fanout, token, "held-mixed", batch(payload(65537)), 200))
+		if original[first] != repeated[first] || original[second] != repeated[second] {
+			t.Fatal("mixed receipt changed IDs")
+		}
+		if mode == "hold-polling" {
+			assertStatus(single, token, "no-hold-priority", item(second, `null`), 429)
+		}
 		return
 	}
 	if mode == "replay-seed" {
