@@ -395,3 +395,20 @@ func verifyStudioFixtureReceiver(t *testing.T, r *http.Request, eventID, destina
 		t.Error("receiver did not receive the authorized JSON payload")
 	}
 }
+
+func TestStudioVerificationKeyTransport(t *testing.T) {
+	public := studioFixtureSigner().Public().(ed25519.PublicKey)
+	key := base64.RawURLEncoding.EncodeToString(public)
+	canonical := `{"dev-1":"` + key + `"}`
+	for _, raw := range []string{canonical, "'" + canonical + "'", strconv.Quote(canonical), strings.ReplaceAll(canonical, `"`, `\"`), "dev-1:" + key, "{dev-1: " + key + "}"} {
+		keys, err := studioVerificationKeys(raw)
+		if err != nil || len(keys) != 1 || !bytes.Equal(keys["dev-1"], public) {
+			t.Fatal("valid deployment representation did not preserve the scoped key")
+		}
+	}
+	for _, raw := range []string{key, "{}", "{dev-1:" + key, "dev-1:" + key + "=", "dev-1:" + key + ",other:" + key, "BAD:" + key, "dev-1:short"} {
+		if _, err := studioVerificationKeys(raw); err == nil || strings.Contains(err.Error(), key) {
+			t.Fatal("invalid deployment representation accepted or logged")
+		}
+	}
+}

@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import re
 import time
 from hashlib import sha256
@@ -30,6 +31,8 @@ from apps.events.go_dashboard_replay import locked_replay_project as locked_dash
 from apps.webhooks.models import Endpoint
 
 from .go_test import TEST_STUDIO_WORKFLOW, GoTestInput, GoTestThrottle
+
+logger = logging.getLogger(__name__)
 
 CONTRACT = "hookstride.dashboard-studio.v1"
 QUICK_WORKFLOW = "destination_quick_test_v1"
@@ -137,11 +140,14 @@ def _command(project, destination, *, generation=0, draft=None, quick=False):
                 "payload_sha256": sha256(payload.encode("utf-8")).hexdigest(),
             }
         )
+    stage = "origin"
     try:
         origin = _origin()
+        stage = "signer"
         key_id, signer = _signer()
         body = json.dumps(wire, separators=(",", ":"), ensure_ascii=True).encode("ascii")
         signature = base64.urlsafe_b64encode(signer.sign(body)).decode("ascii").rstrip("=")
+        stage = "private exchange"
         status, receipt = _exchange(
             f"{origin}/internal/v2/dashboard/studio/{action}/",
             {
@@ -152,6 +158,10 @@ def _command(project, destination, *, generation=0, draft=None, quick=False):
             },
             body,
         )
+        if draft is None and status != 200:
+            stage = f"Go HTTP {status}"
+            raise UnconfirmedStudioCommand
+        stage = "receipt"
         if draft is not None and status == 429:
             return status, {}
         if (
@@ -176,8 +186,15 @@ def _command(project, destination, *, generation=0, draft=None, quick=False):
         ):
             raise UnconfirmedStudioCommand
         return status, receipt
+    except UnconfirmedStudioCommand:
+        if draft is None:
+            logger.warning("Studio readiness rejected at %s", stage)
+        raise
     except (TimeoutError, httpx.HTTPError, RecursionError, KeyError, TypeError, ValueError,
-            AttributeError):
+            AttributeError) as exc:
+        if draft is None:
+            # Exception messages can include the URL or response content.
+            logger.warning("Studio readiness failed at %s (%s)", stage, type(exc).__name__)
         raise UnconfirmedStudioCommand from None
 
 

@@ -52,13 +52,39 @@ type dashboardStudioCommand struct {
 	PayloadDigest string `json:"payload_sha256,omitempty"`
 }
 
+// Some dotenv transports strip the JSON quotes from a single ID/key pair.
+// Keep the same explicit ID and canonical public key checks for every format.
+var studioCompactKey = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,39})[[:space:]]*:[[:space:]]*([A-Za-z0-9_-]{43})$`)
+
 func studioVerificationKeys(raw string) (map[string]ed25519.PublicKey, error) {
 	if len(raw) == 0 || len(raw) > 1024 {
 		return nil, errors.New("private Studio verification requires a current key set")
 	}
+	raw = strings.TrimSpace(raw)
+	if len(raw) >= 2 && raw[0] == '\'' && raw[len(raw)-1] == '\'' {
+		raw = strings.TrimSpace(raw[1 : len(raw)-1])
+	}
+	var wrapped string
+	if strings.HasPrefix(raw, `"`) && json.Unmarshal([]byte(raw), &wrapped) == nil {
+		raw = strings.TrimSpace(wrapped)
+	}
+	// A literal backslash before each JSON quote can survive env-file expansion.
+	if strings.HasPrefix(raw, `{\"`) {
+		raw = strings.ReplaceAll(raw, `\"`, `"`)
+	}
 	var entries map[string]string
-	if err := json.Unmarshal([]byte(raw), &entries); err != nil || len(entries) == 0 || len(entries) > 4 {
-		return nil, errors.New("invalid private Studio key set")
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		if strings.HasPrefix(raw, "{") && strings.HasSuffix(raw, "}") {
+			raw = strings.TrimSpace(raw[1 : len(raw)-1])
+		}
+		pair := studioCompactKey.FindStringSubmatch(raw)
+		if pair == nil {
+			return nil, errors.New("expected Studio verification map or id:public-key")
+		}
+		entries = map[string]string{pair[1]: pair[2]}
+	}
+	if len(entries) == 0 || len(entries) > 4 {
+		return nil, errors.New("expected one to four Studio verification keys")
 	}
 	keys := make(map[string]ed25519.PublicKey, len(entries))
 	for id, encoded := range entries {

@@ -401,6 +401,44 @@ class GoStudioSessionTests(TestCase):
             self.assertEqual(self.client.get(self.studio).status_code, 401)
         self.assertEqual(self.calls, [])
 
+    def test_same_session_can_check_two_production_projects_but_not_cross_targets(self):
+        first = self.studio
+        with self.mock_go():
+            self.assertEqual(self.client.get(first).status_code, 200)
+            self.project = Project.objects.create(
+                account=self.workspace, name="Second", slug="second",
+                django_admission_epoch=uuid4(),
+            )
+            self.destination = Endpoint.objects.create(
+                project=self.project, name="Second HTTP", url="https://second.example.invalid/",
+            )
+            path = (
+                f"/control/v2/projects/{self.project.pk}/destinations/{self.destination.pk}/"
+                "go-test/studio/session/"
+            )
+            self.assertEqual(self.client.get(path).status_code, 200)
+            cross = path.replace(str(self.destination.pk), self.calls[0]["destination"])
+            self.assertEqual(self.client.get(cross).status_code, 404)
+            self.assertEqual(len(self.calls), 2)
+            self.assertNotEqual(self.calls[0]["project"], self.calls[1]["project"])
+
+    def test_readiness_diagnostics_are_private_and_do_not_include_response_or_secrets(self):
+        module = "apps.destinations.go_studio_session"
+        for result, expected in (
+            ((401, {"detail": "sensitive-body"}), "Go HTTP 401"),
+            (httpx.ConnectError("sensitive-body"), "ConnectError"),
+            ((200, {"detail": "sensitive-body"}), "receipt"),
+        ):
+            with self.subTest(expected), patch(
+                module + "._exchange", side_effect=[result],
+            ), self.assertLogs(module, level="WARNING") as logs:
+                response = self.client.get(self.studio)
+                self.assertEqual(response.status_code, 503)
+                self.assertNotIn(expected, str(response.data))
+                self.assertIn(expected, str(logs.output))
+                self.assertNotIn("sensitive-body", str(logs.output))
+                self.assertNotIn(ENCODED_SEED, str(logs.output))
+
     def test_fail_closed_if_signer_missing_or_scope_receipt_mismatches_and_no_key_fallback(self):
         with self.mock_go():
             with override_settings(GO_STUDIO_SIGNING_SEED=""):

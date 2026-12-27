@@ -275,11 +275,14 @@ func main() {
 			keys, keyErr := studioVerificationKeys(keyset)
 			_, studioPort, addrErr := net.SplitHostPort(studioAddr)
 			_, publicPort, publicErr := net.SplitHostPort(listen)
-			if keyErr != nil || addrErr != nil || publicErr != nil || studioPort != "8092" || studioPort == publicPort {
-				log.Print("private Studio trust configuration is invalid")
+			if keyErr != nil {
+				log.Printf("private Studio trust configuration is invalid: %v", keyErr)
+			} else if addrErr != nil || publicErr != nil || studioPort != "8092" || studioPort == publicPort {
+				log.Print("private Studio listener requires a distinct port 8092")
 			} else if listener, listenErr := net.Listen("tcp", studioAddr); listenErr != nil {
 				log.Print("private Studio listener unavailable")
 			} else {
+				log.Print("private Studio listener ready on port 8092")
 				studio = &http.Server{
 					Handler: (api{admission: admission, writes: intake}).dashboardStudioRoutes(
 						keys, (postgresStore{ingressReader}).resolveDashboardStudio),

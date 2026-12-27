@@ -53,3 +53,22 @@ same UUID yield one acceptance and one allowance debit. Inspect the signed
 receiver attempt and retry outcome. Do not use a customer or production
 receiver. When authority or signing settings disappear, the session UI must
 stop dispatching rather than switching to a project key or another route.
+
+### Troubleshooting a refused private connection
+
+A refusal on port 8092 happens before project authorization. Check the go-api
+startup logs for `private Studio listener ready on port 8092`. If key parsing
+fails, Coolify may have transformed the quotes in the JSON mapping. For a
+single active key, the Go variable also accepts `key-id:public-key` with no
+quotes or braces. Keep the JSON mapping for multi-key rotation.
+
+When commissioning a single key, an operator can derive the exact **public**
+setting from the authorized Django API container without displaying the seed:
+
+```sh
+/app/.venv/bin/python manage.py shell -c 'from apps.destinations.go_studio_session import _signer; from base64 import urlsafe_b64encode; kid, signer = _signer(); print(kid + ":" + urlsafe_b64encode(signer.public_key().public_bytes_raw()).decode().rstrip("="))'
+```
+
+Use the final line only as the Go API's HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS
+value. Redeploy Go and retry the dashboard readiness check. Never publish 8092,
+use a customer API key, or replace a multi-key rotation with one entry.
