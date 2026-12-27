@@ -252,12 +252,15 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         foreign_workspace=None
         polling_consumer=None
         if mode=="polling":
+            source_fence=uuid4()
+            Project.objects.filter(pk=self.project.pk).update(django_admission_epoch=source_fence)
             first=Endpoint.objects.create(
                 project=self.project,name="Versioned HTTP",
                 url="https://example.invalid/polling-fixture",
             ).pk
             second=Endpoint.objects.create(
                 project=self.project,name="Versioned polling",transport="polling",url="",
+                auto_replay_epoch=None,auto_replay_preference=False,
             ).pk
             polling_consumer=uuid4()
         if mode=="replay":
@@ -548,15 +551,15 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     cursor.execute(
                         """INSERT INTO hookstride_data.event_plan_polling_projection
                            (project_id,workspace_id,target_id,lot_id,runtime_manifest_digest,
-                            config_generation,admission_epoch,lease_epoch,runtime_login_oid,
+                            config_generation,source_fence_epoch,admission_epoch,lease_epoch,runtime_login_oid,
                             group_limit,expires_at)
-                           SELECT %s,%s,%s,l.lot_id,%s,%s,%s,%s,
+                           SELECT %s,%s,%s,l.lot_id,%s,%s,%s,%s,%s,
                                   'event_plan_polling_fixture'::regrole::oid,
                                   3,clock_timestamp()+interval '90 seconds'
                            FROM hookstride_data.event_plan_meter_lots l WHERE l.workspace_id=%s
                              AND l.policy='payload-64kib-v1' AND l.sealed_at IS NULL""",
                         (self.project.pk,self.project.account_id,self.target,"b"*64,
-                         generation,admission,lease,self.project.account_id),
+                         generation,source_fence,admission,lease,self.project.account_id),
                     )
             invoke(mode)
             if mode=="polling":

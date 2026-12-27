@@ -7,6 +7,7 @@ CREATE TABLE hookstride_data.event_plan_polling_projection(
  lot_id uuid NOT NULL,
  runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[a-f0-9]{64}$'),
  config_generation bigint NOT NULL CHECK(config_generation>0),
+ source_fence_epoch uuid NOT NULL,
  admission_epoch uuid NOT NULL,
  lease_epoch uuid NOT NULL,
  runtime_login_oid oid NOT NULL,
@@ -105,6 +106,7 @@ BEGIN
    AND p.active AND s.is_active AND a.is_active AND p.environment='production' AND s.environment='production'
    AND p.config_expires_at>clock_timestamp() AND p.config_generation=proj.config_generation
    AND p.polling_versioned_target_id=proj.target_id
+   AND s.django_admission_epoch=proj.source_fence_epoch
    AND p.polling_admission_epoch=proj.admission_epoch AND p.polling_lease_epoch=proj.lease_epoch
    AND d.active AND e.is_active AND d.transport='polling' AND e.transport='polling'
    AND stream.consumer_group_limit=proj.group_limit
