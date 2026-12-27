@@ -39,7 +39,8 @@ def install_guards(apps, editor):
                     'activation_digest','activation_review_at','revoked_at','seal_requested_at'] <>
                    to_jsonb(NEW) - ARRAY['activated_at','period_starts_at','period_ends_at',
                     'activation_digest','activation_review_at','revoked_at','seal_requested_at']
-                   OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+                   OR (OLD.revoked_at IS NOT NULL
+                       AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
                    OR (OLD.seal_requested_at IS NOT NULL
                        AND NEW.seal_requested_at IS DISTINCT FROM OLD.seal_requested_at)
                    OR (OLD.activation_review_at IS NOT NULL
@@ -62,8 +63,10 @@ def install_guards(apps, editor):
                 END IF;
             ELSE
                 IF to_jsonb(OLD) - 'revoked_at' <> to_jsonb(NEW) - 'revoked_at'
-                   OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
-                THEN RAISE EXCEPTION USING ERRCODE='23514', MESSAGE='Event plan policy is immutable';
+                   OR (OLD.revoked_at IS NOT NULL
+                       AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+                THEN RAISE EXCEPTION USING ERRCODE='23514',
+                    MESSAGE='Event plan policy is immutable';
                 END IF;
             END IF;
             RETURN NEW;
@@ -118,7 +121,8 @@ class Migration(migrations.Migration):
                         default=uuid.uuid4, editable=False, primary_key=True, serialize=False
                     ),
                 ),
-                ("plan_code", models.CharField(max_length=4, choices=[("flex", "Flex"), ("team", "Team")])),
+                ("plan_code", models.CharField(
+                    max_length=4, choices=[("flex", "Flex"), ("team", "Team")])),
                 ("revision", models.PositiveIntegerField()),
                 ("approval_reference", models.CharField(max_length=160)),
                 ("approved_at", models.DateTimeField()),
@@ -135,8 +139,12 @@ class Migration(migrations.Migration):
             ],
             options={
                 "constraints": [
-                    models.UniqueConstraint(fields=["plan_code", "revision"], name="unique_event_plan_policy_revision"),
-                    models.UniqueConstraint(fields=["plan_code", "effective_from"], name="unique_event_plan_policy_start"),
+                    models.UniqueConstraint(
+                        fields=["plan_code", "revision"], name="unique_event_plan_policy_revision",
+                    ),
+                    models.UniqueConstraint(
+                        fields=["plan_code", "effective_from"], name="unique_event_plan_policy_start",
+                    ),
                     models.CheckConstraint(
                         condition=(
                             models.Q(
@@ -230,11 +238,18 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="EventPlanPurchase",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("workspace", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to="webhooks.account")),
-                ("quote", models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, to="billing.eventplancheckoutquote")),
-                ("record", models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, to="controlplane.billingrecord")),
-                ("plan_code", models.CharField(max_length=4, choices=[("flex", "Flex"), ("team", "Team")])),
+                ("id", models.UUIDField(
+                    default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ("workspace", models.ForeignKey(
+                    on_delete=django.db.models.deletion.CASCADE, to="webhooks.account")),
+                ("quote", models.OneToOneField(
+                    on_delete=django.db.models.deletion.CASCADE,
+                    to="billing.eventplancheckoutquote")),
+                ("record", models.OneToOneField(
+                    on_delete=django.db.models.deletion.CASCADE,
+                    to="controlplane.billingrecord")),
+                ("plan_code", models.CharField(
+                    max_length=4, choices=[("flex", "Flex"), ("team", "Team")])),
                 ("credit_units", models.PositiveBigIntegerField()),
                 ("project_limit", models.PositiveSmallIntegerField()),
                 ("retention_days", models.PositiveSmallIntegerField()),
@@ -254,7 +269,8 @@ class Migration(migrations.Migration):
             models.CheckConstraint(
                 condition=(
                     (
-                        models.Q(plan_code="flex", credit_units__in=[25000, 100000, 250000, 1000000],
+                        models.Q(plan_code="flex",
+                                 credit_units__in=[25000, 100000, 250000, 1000000],
                                  project_limit=3, retention_days=30)
                         | models.Q(plan_code="team", credit_units__gte=250000,
                                    credit_units__lte=10000000, project_limit=10, retention_days=90)
@@ -278,8 +294,10 @@ class Migration(migrations.Migration):
                             & (
                                 models.Q(plan_code="flex", period_starts_at__isnull=True,
                                          period_ends_at__isnull=True)
-                                | models.Q(plan_code="team", period_starts_at=models.F("activated_at"),
-                                           period_starts_at__isnull=False, period_ends_at__isnull=False,
+                                | models.Q(plan_code="team",
+                                           period_starts_at=models.F("activated_at"),
+                                           period_starts_at__isnull=False,
+                                           period_ends_at__isnull=False,
                                            period_ends_at__gt=models.F("period_starts_at"))
                             )
                         )

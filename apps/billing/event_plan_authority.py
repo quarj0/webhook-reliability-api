@@ -17,12 +17,17 @@ from .custom_checkout import _lock_paid_owner, digest, terms_for
 from .custom_eligibility import expired_self_service_contract
 from .custom_periods import legacy_event_purchase_allowed
 from .models import (
-    EventPlanCheckoutPolicy, EventPlanCheckoutQuote, EventPlanPurchase,
+    EventPlanCheckoutPolicy,
+    EventPlanCheckoutQuote,
+    EventPlanPurchase,
     WorkspaceEnterpriseContract,
 )
 from .pricing_preview_api import (
-    PRICING_SALT, PRICING_SCHEMA_VERSION, PricingSelection,
-    _pricing_response, pricing_catalog_revision,
+    PRICING_SALT,
+    PRICING_SCHEMA_VERSION,
+    PricingSelection,
+    _pricing_response,
+    pricing_catalog_revision,
 )
 from .purchase_terms import is_event_plan_reference, snapshot_plan
 from .renewal import checkout_integration_identity

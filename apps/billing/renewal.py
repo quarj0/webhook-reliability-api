@@ -15,7 +15,11 @@ from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
-from apps.billing.purchase_terms import EVENT_PLAN_INTENT_PREFIX, PAYMENT_INTENT_PREFIX, snapshot_plan
+from apps.billing.purchase_terms import (
+    EVENT_PLAN_INTENT_PREFIX,
+    PAYMENT_INTENT_PREFIX,
+    snapshot_plan,
+)
 from apps.billing.team_periods import period_bounds
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription

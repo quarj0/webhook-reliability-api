@@ -432,8 +432,8 @@ class EventPlanCheckoutPolicy(models.Model):
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(plan_code__in=["flex", "team"], revision__gt=0, settlement_currency="GHS",
-                             tax_mode="included_as_quoted")
+                    models.Q(plan_code__in=["flex", "team"], revision__gt=0,
+                             settlement_currency="GHS", tax_mode="included_as_quoted")
                     & models.Q(approved_at__lte=models.F("effective_from"))
                     & models.Q(effective_from__lt=models.F("effective_until"))
                     & ~models.Q(approval_reference="")
@@ -507,7 +507,8 @@ class EventPlanPurchase(models.Model):
             models.CheckConstraint(
                 condition=(
                     (
-                        models.Q(plan_code="flex", credit_units__in=[25000, 100000, 250000, 1000000],
+                        models.Q(plan_code="flex",
+                                 credit_units__in=[25000, 100000, 250000, 1000000],
                                  project_limit=3, retention_days=30)
                         | models.Q(plan_code="team", credit_units__gte=250000,
                                    credit_units__lte=10000000, project_limit=10, retention_days=90)
@@ -531,8 +532,10 @@ class EventPlanPurchase(models.Model):
                             & (
                                 models.Q(plan_code="flex", period_starts_at__isnull=True,
                                          period_ends_at__isnull=True)
-                                | models.Q(plan_code="team", period_starts_at=models.F("activated_at"),
-                                           period_starts_at__isnull=False, period_ends_at__isnull=False,
+                                | models.Q(plan_code="team",
+                                           period_starts_at=models.F("activated_at"),
+                                           period_starts_at__isnull=False,
+                                           period_ends_at__isnull=False,
                                            period_ends_at__gt=models.F("period_starts_at"))
                             )
                         )
