@@ -53,9 +53,10 @@ func TestActualVersionedMTLSDelivery(t *testing.T) {
 		}
 	}
 	scope := destinationScope{project: project, destination: destination}
+	claimScope := destinationScope{project: project}
 	store := postgresStore{db}
-	job, err := store.claimDelivery(ctx, scope, deliveryLease)
-	if err != nil || job == nil || job.id != first || !job.mtlsRequired {
+	job, err := store.claimDelivery(ctx, claimScope, deliveryLease)
+	if err != nil || job == nil || job.id != first || job.destination != destination || !job.mtlsRequired {
 		t.Fatalf("first actual funded mTLS lease unavailable: %v", err)
 	}
 	resolver, err := newProjectDeliveryResolver(project, bytes.Repeat([]byte{'d'}, 32))
@@ -155,8 +156,8 @@ func TestActualVersionedMTLSDelivery(t *testing.T) {
 	if wrote, err := store.finishDelivery(ctx, *job, delivered); err != nil || !wrote {
 		t.Fatalf("first funded result unavailable: %v", err)
 	}
-	job, err = store.claimDelivery(ctx, scope, deliveryLease)
-	if err != nil || job == nil || job.id != second || !job.mtlsRequired {
+	job, err = store.claimDelivery(ctx, claimScope, deliveryLease)
+	if err != nil || job == nil || job.id != second || job.destination != destination || !job.mtlsRequired {
 		t.Fatalf("second actual funded lease unavailable: %v", err)
 	}
 	revokeOnHandshake.Store(true)

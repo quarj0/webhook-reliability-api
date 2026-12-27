@@ -91,6 +91,16 @@ DROP TRIGGER endpoint_versioned_paid_mtls_binding ON public.destinations_endpoin
 DROP FUNCTION public.guard_versioned_paid_mtls_binding();"""
 
 
+def install_binding(apps, schema_editor):
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute(BINDING_SQL)
+
+
+def remove_binding(apps, schema_editor):
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute(REVERSE_SQL)
+
+
 def operations_for(model, constraint):
     return [
         migrations.AddField(
@@ -146,5 +156,5 @@ class Migration(migrations.Migration):
     operations = [
         *operations_for("endpointmtlscredential", "mtls_outbound_authority_binding"),
         *operations_for("inboundmtlscredential", "mtls_inbound_authority_binding"),
-        migrations.RunSQL(BINDING_SQL, REVERSE_SQL),
+        migrations.RunPython(install_binding, remove_binding),
     ]
