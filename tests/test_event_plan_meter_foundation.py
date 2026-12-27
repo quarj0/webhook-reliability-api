@@ -16,6 +16,7 @@ from uuid import uuid4
 from django.db import DatabaseError, close_old_connections, connection, connections, transaction
 from django.test import TransactionTestCase
 from django.utils import timezone
+from psycopg import Error, connect
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.event_plan_runtime import (
@@ -29,7 +30,7 @@ from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord
 from apps.controlplane.passwordless import verified_user
-from apps.webhooks.models import Account, Project
+from apps.webhooks.models import Account, Endpoint, Project
 from tests.project_fixtures import create_test_project
 from tests.test_billing_payment_intents import CONFIG, initialize
 from tests.test_event_plan_checkout_authority import (
@@ -249,6 +250,11 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         first,second,foreign,foreign_project=uuid4(),uuid4(),uuid4(),uuid4()
         foreign_event=None
         foreign_workspace=None
+        if mode=="hold":
+            first,second=(Endpoint.objects.create(
+                project=self.project,name=f"Held fixture {index}",
+                url=f"https://example.invalid/hold/{index}",
+            ).pk for index in range(2))
         if mode=="replay":
             foreign_owner=verified_user(
                 email=f"versioned-foreign-{uuid4()}@example.invalid",
@@ -260,6 +266,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             foreign_event=uuid4()
         with connection.cursor() as cursor:
             cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_holds.sql").read_text())
             cursor.execute((ROOT/"dataplane/event_plan_outbound_acceptance.sql").read_text())
             cursor.execute(
                 "INSERT INTO hookstride_data.projects(id,config_expires_at) "
@@ -307,7 +314,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 )
                 cursor.execute(
                     "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_outbound"
-                    "(bytea,text,text,text,jsonb,uuid) TO event_plan_outbound_fixture",
+                    "(bytea,text,text,text,jsonb,uuid,boolean) TO event_plan_outbound_fixture",
                 )
                 cursor.execute(
                     """INSERT INTO hookstride_data.event_plan_outbound_runtime
@@ -396,11 +403,11 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     ),
                     (
                         "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_outbound"
-                        "(bytea,text,text,text,jsonb,uuid) TO event_plan_outbound_fixture "
+                        "(bytea,text,text,text,jsonb,uuid,boolean) TO event_plan_outbound_fixture "
                         "WITH GRANT OPTION",
                         "REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION "
                         "hookstride_data.event_plan_accept_outbound"
-                        "(bytea,text,text,text,jsonb,uuid) "
+                        "(bytea,text,text,text,jsonb,uuid,boolean) "
                         "FROM event_plan_outbound_fixture",
                     ),
                     (
@@ -467,7 +474,116 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         "DELETE FROM hookstride_data.delivery_outbox WHERE event_id=%s",
                         (replay_source,),
                     )
+            if mode=="hold":
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "CREATE ROLE event_plan_hold_worker_fixture LOGIN NOINHERIT "
+                        "PASSWORD 'synthetic-event-plan-hold-worker'",
+                    )
+                    cursor.execute(
+                        "GRANT USAGE ON SCHEMA hookstride_data TO event_plan_hold_worker_fixture",
+                    )
+                    cursor.execute(
+                        "GRANT EXECUTE ON FUNCTION hookstride_data.process_event_plan_hold"
+                        "(uuid,uuid,boolean) TO event_plan_hold_worker_fixture",
+                    )
+                    cursor.execute(
+                        """INSERT INTO hookstride_data.event_plan_hold_runtime
+                           VALUES(true,%s,'event_plan_hold_worker_fixture'::regrole::oid,%s,
+                                  clock_timestamp()+interval '100 seconds')""",
+                        (self.target,"b"*64),
+                    )
+                    cursor.execute(
+                        "UPDATE hookstride_data.credit_hold_runtime "
+                        "SET workspace_items=1 WHERE singleton",
+                    )
             invoke(mode)
+            if mode=="hold":
+                worker_dsn=make_conninfo(
+                    host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                    user="event_plan_hold_worker_fixture",
+                    password="synthetic-event-plan-hold-worker",
+                    sslmode="disable",
+                )
+
+                def process(hold_id,project=None):
+                    with connect(worker_dsn,autocommit=True) as worker:
+                        return worker.execute(
+                            "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",
+                            (project or self.project.pk,hold_id),
+                        ).fetchone()[0]
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT h.id,i.event_id,i.raw_bytes,h.expires_at-h.accepted_at,
+                                  h.state,e.status
+                           FROM hookstride_data.event_plan_holds h
+                           JOIN hookstride_data.event_plan_hold_items i ON i.hold_id=h.id
+                           JOIN hookstride_data.events e ON e.id=i.event_id
+                           WHERE h.receipt_key='held-stable'"""
+                    )
+                    hold_id,event_id,raw,deadline,state,status=cursor.fetchone()
+                    self.assertEqual((raw,deadline,state,status),
+                                     (65537,timedelta(days=1),"held","held_for_credits"))
+                    cursor.execute(
+                        "SELECT count(*) FROM hookstride_data.delivery_outbox WHERE event_id=%s",
+                        (event_id,),
+                    )
+                    self.assertEqual(cursor.fetchone()[0],0)
+                    cursor.execute(
+                        "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
+                        "WHERE receipt_id=%s",
+                        (event_id,),
+                    )
+                    self.assertEqual(cursor.fetchone()[0],0)
+                    cursor.execute(
+                        "SELECT active_items FROM hookstride_data.credit_hold_runtime "
+                        "WHERE singleton",
+                    )
+                    self.assertEqual(cursor.fetchone()[0],1)
+                    cursor.execute(
+                        "SELECT count(*) FROM hookstride_data.acceptance_receipts "
+                        "WHERE idempotency_key IN('held-buffer-full','no-hold-opt-in')",
+                    )
+                    self.assertEqual(cursor.fetchone()[0],0)
+                with connect(worker_dsn,autocommit=True) as worker:
+                    for query in (
+                        "SELECT count(*) FROM hookstride_data.event_plan_holds",
+                        "SELECT hookstride_data.event_plan_finalize_hold(NULL,true)",
+                    ):
+                        with self.assertRaises(Error) as direct:
+                            worker.execute(query)
+                        self.assertEqual(direct.exception.sqlstate,"42501")
+                with self.assertRaises(Error) as wrong_scope:
+                    process(hold_id,uuid4())
+                self.assertEqual(wrong_scope.exception.sqlstate,"HS404")
+                with self.assertRaises(Error) as unfunded:
+                    process(hold_id)
+                self.assertEqual(unfunded.exception.sqlstate,"HS429")
+                second_purchase=self.make_purchase(units=100_000)
+                with transaction.atomic():
+                    self.stamp_fixture_activation(second_purchase)
+                    self.publish_fixture_lot(second_purchase)
+                self.assertEqual(process(hold_id),"released")
+                self.assertEqual(process(hold_id),"released")
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT e.status,m.units,m.payload_bytes,
+                                  o.event_id=e.id,
+                                  o.versioned_acceptance_xid=m.versioned_acceptance_xid
+                           FROM hookstride_data.events e
+                           JOIN hookstride_data.event_plan_meter_receipts m ON m.receipt_id=e.id
+                           JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
+                           WHERE e.id=%s""",
+                        (event_id,),
+                    )
+                    self.assertEqual(cursor.fetchone(),("pending",2,65537,True,True))
+                    cursor.execute(
+                        "SELECT active_items,active_bytes FROM hookstride_data.credit_hold_runtime "
+                        "WHERE singleton",
+                    )
+                    self.assertEqual(cursor.fetchone(),(0,0))
+                invoke("hold-released")
+                self._assert_expired_versioned_hold(first,process)
             if foreign_event:
                 with connection.cursor() as cursor:
                     cursor.execute(
@@ -489,8 +605,90 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     self.assertEqual(cursor.fetchone()[0],0)
         finally:
             with connection.cursor() as cursor:
+                if mode=="hold":
+                    cursor.execute("DROP OWNED BY event_plan_hold_worker_fixture")
+                    cursor.execute("DROP ROLE event_plan_hold_worker_fixture")
                 cursor.execute("DROP OWNED BY event_plan_outbound_fixture")
                 cursor.execute("DROP ROLE event_plan_outbound_fixture")
+
+    def _assert_expired_versioned_hold(self,destination,process):
+        # An actual historical held record with an already elapsed 24h clock;
+        # production acceptance never receives a caller-supplied clock.
+        hold_id,event_id=uuid4(),uuid4()
+        old=timezone.now()-timedelta(hours=25)
+        deadline=old+timedelta(days=1)
+        digest=hashlib.sha256(b"historical synthetic hold").digest()
+        with transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_holds
+                   (id,workspace_id,project_id,target_id,runtime_manifest_digest,receipt_scope,
+                    receipt_key,fingerprint,items,stored_bytes,accepted_at,expires_at)
+                   VALUES(%s,%s,%s,%s,%s,%s,'historical-hold',%s,1,1024,%s,%s)""",
+                (hold_id,self.project.account_id,self.project.pk,self.target,"b"*64,
+                 str(destination),digest,old,deadline),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.events
+                   (id,project_id,destination_id,event_type,payload,status,created_at,
+                    credit_hold_expires_at,versioned_hold_id)
+                   VALUES(%s,%s,%s,'fixture.expired','{"private":"synthetic"}',
+                          'held_for_credits',%s,%s,%s)""",
+                (event_id,self.project.pk,destination,old,deadline,hold_id),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_hold_items
+                   (hold_id,event_id,destination_id,raw_bytes,body_digest)
+                   SELECT %s,id,destination_id,23,sha256(convert_to(payload::text,'UTF8'))
+                   FROM hookstride_data.events WHERE id=%s""",
+                (hold_id,event_id),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.acceptance_receipts
+                   (project_id,scope,idempotency_key,fingerprint,result)
+                   VALUES(%s,%s,'historical-hold',%s,jsonb_build_array(jsonb_build_object(
+                     'id',%s::uuid,'endpoint',%s::uuid,'event_type','fixture.expired',
+                     'status','held_for_credits','credit_hold_expires_at',%s::timestamptz)))""",
+                (self.project.pk,str(destination),digest,event_id,destination,deadline),
+            )
+            cursor.execute(
+                "UPDATE hookstride_data.credit_hold_runtime "
+                "SET active_items=1,active_bytes=1024 WHERE singleton",
+            )
+        for _ in range(2):
+            self.assertEqual(process(hold_id),"expired")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT e.status,e.payload='null'::jsonb,
+                          (SELECT count(*) FROM hookstride_data.event_plan_meter_receipts m
+                            WHERE m.receipt_id=e.id),
+                          (SELECT count(*) FROM hookstride_data.delivery_outbox o
+                            WHERE o.event_id=e.id)
+                   FROM hookstride_data.events e WHERE e.id=%s""",(event_id,),
+            )
+            self.assertEqual(cursor.fetchone(),("expired_for_credits",True,0,0))
+            cursor.execute(
+                "SELECT active_items,active_bytes FROM hookstride_data.credit_hold_runtime "
+                        "WHERE singleton",
+            )
+            self.assertEqual(cursor.fetchone(),(0,0))
+
+    def test_versioned_outbound_hold_tls_release_and_expiry(self):
+        purchase=self.make_purchase()
+        with transaction.atomic():
+            self.stamp_fixture_activation(purchase)
+            lot=self.publish_fixture_lot(purchase)
+        for index in range(6249):
+            if index%500==0:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_meter_lots
+                           SET authority_until=clock_timestamp()+interval '100 seconds'
+                           WHERE lot_id=%s""",(lot,),
+                    )
+            self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+        self.assertEqual(self.debit(size=131073),("payload-64kib-v1",3,False))
+        self._run_restricted_outbound("hold")
+        self.assertEqual(self.consumed(lot),25000)
 
     def test_restricted_outbound_actual_https_atomic_meter_and_idempotency(self):
         purchase=self.make_purchase()
