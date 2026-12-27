@@ -1,5 +1,6 @@
 """Real disposable same-DB source/target proof, never production grant or payment."""
 
+import base64
 import hashlib
 import os
 import subprocess
@@ -14,7 +15,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, close_old_connections, connection, connections, transaction
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from psycopg.conninfo import make_conninfo
 
@@ -27,8 +28,12 @@ from apps.billing.go_escrow import GoEscrowConflict, _settle, require_legacy_int
 from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, WorkspaceGoAllocation
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
+from apps.controlplane.go_inbound_sync import seal_managed_source_projection
 from apps.controlplane.models import BillingRecord
-from apps.webhooks.models import Account, Project
+from apps.controlplane.passwordless import verified_user
+from apps.ingress.models import EventRoute, IncomingSource
+from apps.webhooks.models import Account, Endpoint, Project
+from tests.project_fixtures import create_test_project
 from tests.test_billing_payment_intents import CONFIG, initialize
 from tests.test_event_plan_checkout_authority import (
     INITIALIZE,
@@ -238,6 +243,243 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 (lot_id,),
             )
             return cursor.fetchone()[0]
+
+    def _run_restricted_inbound(self, mode, lot_id):
+        runner=os.environ.get("HOOKSTRIDE_VERSIONED_INBOUND_TEST_BINARY")
+        self.assertTrue(runner and Path(runner).is_file())
+        encryption_key=b"b"*32
+        secret="synthetic-versioned-custom-source-secret"
+        foreign_owner=verified_user(
+            email=f"versioned-inbound-foreign-{uuid4()}@example.invalid",
+            workspace_name="Foreign inbound fixture",
+        )
+        foreign_project=create_test_project(foreign_owner)
+        with override_settings(
+            WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(encryption_key).decode(),
+        ):
+            source=IncomingSource.objects.create(
+                project=self.project,name="Scoped Custom",provider="custom",
+                go_managed=True,signing_secret=secret,
+            )
+            foreign_source=IncomingSource.objects.create(
+                project=foreign_project,name="Other Custom",provider="custom",
+                go_managed=True,signing_secret=secret,
+            )
+            endpoints=[Endpoint.objects.create(
+                project=self.project,name=f"Versioned inbound {index}",
+                url=f"https://example.invalid/inbound/{index}",
+            ) for index in range(2)]
+            for endpoint in endpoints:
+                EventRoute.objects.create(
+                    source=source,endpoint=endpoint,event_pattern="fixture.fanout",
+                )
+            sealed,revisions=seal_managed_source_projection(
+                self.project.pk,encryption_key,fleet=True,
+            )
+            foreign_sealed,foreign_revisions=seal_managed_source_projection(
+                foreign_project.pk,encryption_key,fleet=True,
+            )
+        snapshot=dict(sealed)[source.pk]
+        foreign_snapshot=dict(foreign_sealed)[foreign_source.pk]
+        foreign_destination=uuid4()
+        activation,foreign_activation=uuid4(),uuid4()
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            cursor.execute((ROOT/"dataplane/event_plan_inbound_acceptance.sql").read_text())
+            cursor.execute(
+                "INSERT INTO hookstride_data.projects(id,config_expires_at) "
+                "VALUES(%s,clock_timestamp()+interval '2 hours')",(foreign_project.pk,),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_projects "
+                "(project_id,workspace_id) VALUES(%s,%s)",
+                (foreign_project.pk,foreign_project.account_id),
+            )
+            for endpoint in endpoints:
+                cursor.execute(
+                    "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                    (self.project.pk,endpoint.pk),
+                )
+            cursor.execute(
+                "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                (foreign_project.pk,foreign_destination),
+            )
+            for row,activated,encrypted,revision in (
+                (source,activation,snapshot,revisions[source.pk]),
+                (foreign_source,foreign_activation,foreign_snapshot,
+                 foreign_revisions[foreign_source.pk]),
+            ):
+                cursor.execute(
+                    """INSERT INTO hookstride_data.managed_inbound_authority
+                       (project_id,activation_id,expires_at)
+                       VALUES(%s,%s,clock_timestamp()+interval '100 seconds')""",
+                    (row.project_id,activated),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.inbound_source_configs
+                       (id,project_id,config,expires_at,control_revision)
+                       VALUES(%s,%s,%s,clock_timestamp()+interval '100 seconds',%s)""",
+                    (row.pk,row.project_id,encrypted,revision),
+                )
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_inbound_source_projection
+                   (source_id,project_id,workspace_id,target_id,lot_id,activation_id,provider,
+                    source_revision,snapshot_sha256,expires_at)
+                   VALUES(%s,%s,%s,%s,%s,%s,'custom',%s,%s,
+                          clock_timestamp()+interval '100 seconds')""",
+                (source.pk,self.project.pk,self.project.account_id,self.target,lot_id,activation,
+                 revisions[source.pk],hashlib.sha256(snapshot).digest()),
+            )
+            cursor.execute(
+                "CREATE ROLE event_plan_inbound_fixture LOGIN NOINHERIT "
+                "PASSWORD 'synthetic-event-plan-inbound'",
+            )
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "GRANT USAGE ON SCHEMA hookstride_data TO event_plan_inbound_fixture",
+                )
+                cursor.execute(
+                    "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_inbound_snapshot"
+                    "(uuid,uuid) TO event_plan_inbound_fixture",
+                )
+                cursor.execute(
+                    "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_inbound"
+                    "(uuid,uuid,uuid,bytea,text,text,text,text[]) TO event_plan_inbound_fixture",
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_inbound_runtime
+                       (singleton,login_oid,target_id,runtime_manifest_digest,authority_until)
+                       VALUES(true,'event_plan_inbound_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()+interval '100 seconds')""",
+                    (self.target,"b"*64),
+                )
+                cursor.execute(
+                    """UPDATE hookstride_data.event_plan_meter_lots
+                       SET authority_until=clock_timestamp()+interval '100 seconds'
+                       WHERE workspace_id=%s AND sealed_at IS NULL""",(self.project.account_id,),
+                )
+            cfg=connection.settings_dict
+            self.assertEqual(cfg["NAME"],"test_hookstride_ci")
+            dsn=make_conninfo(
+                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                user="event_plan_inbound_fixture",password="synthetic-event-plan-inbound",
+                sslmode="disable",
+            )
+
+            def invoke(test_mode):
+                result=subprocess.run(
+                    [runner,"-test.run","^TestVersionedInboundRestrictedHTTPS$","-test.v"],
+                    timeout=50,check=False,capture_output=True,text=True,
+                    env={
+                        "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                        "HOOKSTRIDE_VERSIONED_INBOUND_TEST_DSN":dsn,
+                        "HOOKSTRIDE_VERSIONED_INBOUND_SOURCE":str(source.pk),
+                        "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_SOURCE":str(foreign_source.pk),
+                        "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_DESTINATION":str(foreign_destination),
+                        "HOOKSTRIDE_VERSIONED_INBOUND_MODE":test_mode,
+                    },
+                )
+                self.assertEqual(result.returncode,0,result.stdout[-4000:])
+                self.assertIn("--- PASS: TestVersionedInboundRestrictedHTTPS",result.stdout)
+
+            if mode=="new":
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "GRANT SELECT ON hookstride_data.inbound_source_configs "
+                        "TO event_plan_inbound_fixture",
+                    )
+                try:
+                    invoke("drift")
+                finally:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "REVOKE SELECT ON hookstride_data.inbound_source_configs "
+                            "FROM event_plan_inbound_fixture",
+                        )
+            invoke(mode)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT count(*) FROM hookstride_data.inbound_receipts WHERE source_id=%s",
+                    (foreign_source.pk,),
+                )
+                self.assertEqual(cursor.fetchone()[0],0)
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("DROP OWNED BY event_plan_inbound_fixture")
+                cursor.execute("DROP ROLE event_plan_inbound_fixture")
+
+    def test_restricted_custom_inbound_actual_https_once_per_notification(self):
+        purchase=self.make_purchase()
+        with patch("apps.billing.event_plan_runtime.activation_runtime_ready",return_value=True):
+            purchase=activate_paid_event_plan(
+                workspace_id=self.project.account_id,purchase_id=purchase.pk,target_id=self.target,
+            )
+        for index in range(6249):
+            if index%500==0:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_meter_lots
+                           SET authority_until=clock_timestamp()+interval '90 seconds'
+                           WHERE purchase_id=%s""",(purchase.pk,),
+                    )
+            self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+        self.assertEqual(self.debit(size=1),("payload-64kib-v1",1,False))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE purchase_id=%s",
+                (purchase.pk,),
+            )
+            lot_id=cursor.fetchone()[0]
+        self._run_restricted_inbound("new",lot_id)
+        self.assertEqual(self.consumed(lot_id),25000)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT count(*),sum(m.units) FROM hookstride_data.event_plan_meter_receipts m
+                   JOIN hookstride_data.inbound_receipts r ON r.id=m.receipt_id
+                    AND r.project_id=m.project_id WHERE m.kind='inbound'"""
+            )
+            self.assertEqual(cursor.fetchone(),(2,3))
+            cursor.execute(
+                """SELECT m.payload_bytes,m.units,r.routed
+                   FROM hookstride_data.event_plan_meter_receipts m
+                   JOIN hookstride_data.inbound_receipts r ON r.id=m.receipt_id
+                   WHERE r.external_id='fanout-one'"""
+            )
+            self.assertEqual(cursor.fetchone(),(65537,2,2))
+            cursor.execute("SELECT count(*) FROM hookstride_data.events")
+            self.assertEqual(cursor.fetchone()[0],2)
+            cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox")
+            self.assertEqual(cursor.fetchone()[0],2)
+            cursor.execute("SELECT count(*) FROM hookstride_data.monthly_usage")
+            self.assertEqual(cursor.fetchone()[0],0)
+            cursor.execute("SELECT count(*) FROM hookstride_data.inbound_receipts")
+            self.assertEqual(cursor.fetchone()[0],2)
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.versioned_inbound_acceptance_witness",
+            )
+            self.assertEqual(cursor.fetchone()[0],0)
+
+    def test_restricted_custom_inbound_actual_https_grandfathered_event_credit(self):
+        subscription,old=self.legacy_balance()
+        purchase=self.make_purchase()
+        new_lot,legacy_lot,_=self.handoff(purchase,subscription,old)
+        self._run_restricted_inbound("legacy",new_lot)
+        self.assertEqual(self.consumed(legacy_lot),1)
+        self.assertEqual(self.consumed(new_lot),0)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT payload_bytes,units,policy FROM hookstride_data.event_plan_meter_receipts"
+            )
+            self.assertEqual(cursor.fetchone(),(65537,1,"event-v1"))
+            cursor.execute("SELECT accepted FROM hookstride_data.monthly_usage")
+            self.assertEqual(cursor.fetchone()[0],3)
+            cursor.execute("SELECT count(*) FROM hookstride_data.inbound_receipts")
+            self.assertEqual(cursor.fetchone()[0],1)
+            cursor.execute("SELECT count(*) FROM hookstride_data.events")
+            self.assertEqual(cursor.fetchone()[0],2)
+            cursor.execute("SELECT count(*) FROM hookstride_data.delivery_outbox")
+            self.assertEqual(cursor.fetchone()[0],2)
 
     def _run_restricted_outbound(self, mode):
         # Exact synthetic source/target only. The Go test uses a separate

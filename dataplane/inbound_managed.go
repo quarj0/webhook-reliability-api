@@ -20,6 +20,7 @@ type managedInboundSources struct {
 	commissioned          bool
 	gitbucketPreview      bool
 	trustedReferenceReady bool
+	versionedSnapshot func(context.Context, string, string) (string, string, []byte, error)
 }
 
 // Keep the rollout set narrower than the public verifier registry.
@@ -135,7 +136,9 @@ func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedP
 	if expectedProject != "" && !s.commissioned && expectedProject != project {
 		return source, false, nil
 	}
-	if s.commissioned {
+	if s.versionedSnapshot != nil {
+		project, activation, snapshot, err = s.versionedSnapshot(ctx, id, expectedProject)
+	} else if s.commissioned {
 		var scopedProject any
 		if expectedProject != "" {
 			scopedProject = expectedProject
