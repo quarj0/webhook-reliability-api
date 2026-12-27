@@ -155,6 +155,11 @@ def _verify_cli_writer_chain(reviewed):
     ]
     if selected and tuple(selected) != _CLI_WRITER_CHAIN:
         raise CommandError("Reviewed CLI token writer migration chain differs.")
+    order = [(item["app"], item["name"]) for item in reviewed["migrations"]]
+    legacy = ("controlplane", "0014_legacy_overlap_defaults")
+    initial_cli = _CLI_WRITER_CHAIN[0][:2]
+    if selected and legacy in order and order.index(legacy) > order.index(initial_cli):
+        raise CommandError("Reviewed legacy writer defaults must precede CLI fences.")
 
 
 def _verify_controlplane_default_catalog(reviewed):

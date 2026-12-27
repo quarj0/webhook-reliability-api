@@ -48,6 +48,12 @@ jobs:
           [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_auth_main -c 'CREATE DATABASE hookstride_auth_dev'
           uv run python manage.py makemigrations --check --dry-run
+      - name: Rehearse fresh SQLite graph before any CLI trigger can reference rebuilt tables
+        run: |
+          set -euo pipefail
+          test ! -e db.sqlite3
+          env -u DATABASE_URL -u POSTGRES_HOST uv run python manage.py migrate --noinput --verbosity 0
+          env -u DATABASE_URL -u POSTGRES_HOST uv run python manage.py migrate --check --noinput
       - name: Rehearse reviewed auth, paid security and CLI schema on exact main and DEV prefixes
         run: |
           set -euo pipefail

@@ -18,6 +18,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
 from django.urls import Resolver404, resolve
 from django.utils import timezone
+from psycopg import sql
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.test import APIRequestFactory
 
@@ -38,7 +39,8 @@ PAID_JOIN = (CP, "0020_join_dormant_auth_paid_security")
 CLI_GRANT = (CP, "0018_clidevicegrant")
 CLI_FENCE = (CP, "0019_cli_device_revocation_fence")
 CLI_DEFAULT = (CP, "0021_clidevice_legacy_writer_default")
-FINAL = (CP, "0022_join_auth_paid_and_cli_histories")
+LEGACY_ORDER = (CP, "0022_order_legacy_auth_paid")
+FINAL = (CP, "0023_join_auth_paid_and_cli_histories")
 BILL_MAIN = (BILL, "0005_free_go_allocation")
 BILL_DEV = (BILL, "0006_workspaceenterprisecontract")
 SEC_DEV = (SEC, "0006_workspacesamlconfiguration_enterprise_contract")
@@ -112,6 +114,16 @@ def assert_restricted_revocation_scope(member, binding, new):
     try:
         with connection.cursor() as cursor:
             cursor.execute("GRANT USAGE ON SCHEMA public TO hookstride_auth_schema_writer")
+            # Main rehearsal has the actual legacy RLS flags. Give the
+            # disposable invoker visibility only to its one synthetic source
+            # membership so a zero-row UPDATE cannot falsely prove a trigger.
+            cursor.execute(
+                sql.SQL(
+                    "CREATE POLICY hookstride_fixture_exact_auth_member "
+                    "ON public.controlplane_accountmembership TO hookstride_auth_schema_writer "
+                    "USING (id = {}::uuid) WITH CHECK (id = {}::uuid)"
+                ).format(sql.Literal(member.pk), sql.Literal(member.pk))
+            )
             cursor.execute(
                 "GRANT SELECT(id,role),UPDATE(role) ON public.controlplane_accountmembership "
                 "TO hookstride_auth_schema_writer"
@@ -143,6 +155,7 @@ def assert_restricted_revocation_scope(member, binding, new):
                     "UPDATE public.controlplane_accountmembership SET role='viewer' WHERE id=%s",
                     [member.pk],
                 )
+                assert cursor.rowcount == 1
 
         # Security INVOKER must not grant a role missing the exact real table privilege.
         try:
@@ -179,6 +192,10 @@ def assert_restricted_revocation_scope(member, binding, new):
     finally:
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE IF EXISTS pg_temp.security_workspacesamlbinding")
+            cursor.execute(
+                "DROP POLICY IF EXISTS hookstride_fixture_exact_auth_member "
+                "ON public.controlplane_accountmembership"
+            )
             cursor.execute("DROP OWNED BY hookstride_auth_schema_writer")
             cursor.execute("DROP ROLE hookstride_auth_schema_writer")
 
@@ -227,7 +244,7 @@ def run_reviewed_main_expansion(executor, leafs):
             "source_sha256": hashlib.sha256(source).hexdigest(),
             "operations": [type(operation).__name__ for operation in migration.operations],
         })
-    assert len(entries) == 21, [(item["app"], item["name"]) for item in entries]
+    assert len(entries) == 22, [(item["app"], item["name"]) for item in entries]
     manifest = {
         "schema_version": 1,
         "old_revision": "ba046b6cd99fdf0f346d0474671cb80cff8cbadd",
@@ -393,7 +410,7 @@ def run():
     new = executor.loader.project_state(leafs).apps
     applied = MigrationRecorder(connection).applied_migrations()
     assert {MAIN, DEV, LEGACY_DEFAULTS, AUTH_JOIN, PAID, PAID_JOIN, CLI_GRANT,
-            CLI_FENCE, CLI_DEFAULT, FINAL, BILL_DEV, SEC_DEV, SEC_HARDENED,
+            CLI_FENCE, CLI_DEFAULT, LEGACY_ORDER, FINAL, BILL_DEV, SEC_DEV, SEC_HARDENED,
             SEC_PAID, SEC_FINAL} <= set(applied)
     Epoch = new.get_model(CP, "ProjectSubscriptionSecurityEpoch")
     epoch = Epoch.objects.get(subscription_id=subscription.pk).epoch

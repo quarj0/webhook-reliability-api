@@ -334,6 +334,10 @@ def test_exact_cli_writer_default_and_atomic_chain(monkeypatch):
         for app, name, digest, ops in command._CLI_WRITER_CHAIN
     ]
     command._verify_cli_writer_chain({"migrations": entries})
+    legacy = {"app": "controlplane", "name": "0014_legacy_overlap_defaults"}
+    command._verify_cli_writer_chain({"migrations": [legacy, *entries]})
+    with pytest.raises(CommandError, match="legacy writer defaults must precede"):
+        command._verify_cli_writer_chain({"migrations": [*entries, legacy]})
     command._verify_cli_writer_chain({"migrations": []})
     for wrong in (
         entries[:2], entries[1:], list(reversed(entries)),
