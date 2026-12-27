@@ -58,6 +58,7 @@ import {
 // The supplied prototype defines the future contracts. No legacy endpoint is called.
 import { hookstrideApi } from './preview-client';
 import { usePreviewBillingState } from '@/lib/preview-billing-state';
+import { readBillingReturn } from '@/lib/dashboard-billing-return';
 import { ApiKeysSection } from './api-keys-section';
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
@@ -1661,10 +1662,10 @@ function useScopedList(scope, field, seed) {
 
 const deliverySections = new Set([
   'overview', 'logs', 'dlq', 'destinations', 'projects', 'security',
-  'sources', 'test-studio', 'support', 'alerts', 'routing', 'portal',
+  'sources', 'test-studio', 'support', 'alerts', 'routing', 'portal', 'billing',
 ]);
 const dashboardSections = new Set([
-  ...deliverySections, 'portal', 'billing', 'account', 'workspace',
+  ...deliverySections, 'account', 'workspace',
 ]);
 const ProductionDelivery = dynamic(
   () => import('../new-dashboard/dashboard').then(module => module.ProductionDelivery),
@@ -1687,8 +1688,26 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
       ? { section, environment: mode === 'production' ? 'Production' : 'Testing' }
       : null;
   });
-  const [activeEnvironment, setActiveEnvironment] = useState(entry?.environment || initialEnvironment);
-  const [activeNav, setActiveNav] = useState(entry?.section || 'overview');
+  const [activeEnvironment, updateEnvironment] = useState(entry?.environment || initialEnvironment);
+  const [activeNav, updateNav] = useState(entry?.section || 'overview');
+  const [billingReturn, setBillingReturn] = useState(() => readBillingReturn(
+    new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search),
+  ));
+  const clearBillingReturn = useCallback(() => {
+    setBillingReturn(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('billing_project');
+    url.searchParams.delete('reference');
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+  }, []);
+  const setActiveEnvironment = useCallback(next => {
+    if (next !== 'Production') clearBillingReturn();
+    updateEnvironment(next);
+  }, [clearBillingReturn]);
+  const setActiveNav = useCallback(next => {
+    if (next !== 'billing') clearBillingReturn();
+    updateNav(next);
+  }, [clearBillingReturn]);
   const isDelivery = activeEnvironment === 'Production' && deliverySections.has(activeNav);
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -1726,7 +1745,7 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
   if (isDelivery) {
     return <ProductionDelivery inventory={inventory} resourceCache={resourceCache} activeNav={activeNav} setActiveNav={setActiveNav}
       setActiveEnvironment={setActiveEnvironment} productionProject={productionProject}
-      setProductionProject={setProductionProject} />;
+      setProductionProject={setProductionProject} billingReturn={billingReturn} clearBillingReturn={clearBillingReturn} />;
   }
   return <EnvironmentDashboard prepareProduction={prepareProduction} inventory={inventory} productionProject={productionProject} setProductionProject={setProductionProject} liveAccount={account} profile={profile} key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} previewBilling={previewBilling} />;
 }
