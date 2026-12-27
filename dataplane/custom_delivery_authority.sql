@@ -13,6 +13,93 @@ CREATE TABLE hookstride_data.custom_dispatch_marks (
 CREATE INDEX custom_dispatch_window ON hookstride_data.custom_dispatch_marks(workspace_id,permitted_at);
 CREATE INDEX custom_dispatch_expiry ON hookstride_data.custom_dispatch_marks(workspace_id,lease_expires_at);
 
+-- Resolve only an exact current eligible paid period. A definite source
+-- stop/expiry falls back to the accepted funded snapshot; inconsistent or
+-- locked current authority uses the smallest supported rate, never a stale
+-- higher historical or newly asserted cap. Locks are compatible with
+-- ordinary scoped reads, and no source billing lock is waited upon.
+CREATE OR REPLACE FUNCTION hookstride_data.custom_funded_current_rate(
+    requested_workspace uuid, funded_rate smallint
+) RETURNS smallint LANGUAGE plpgsql SET search_path=pg_catalog AS $custom$
+DECLARE
+    g hookstride_data.custom_period_grants%ROWTYPE;
+    source_state record;
+    checked_at timestamptz;
+BEGIN
+    IF requested_workspace IS NULL OR funded_rate IS NULL OR funded_rate NOT IN(50,75,100,125,150,175,200) THEN
+        RAISE insufficient_privilege USING MESSAGE='Custom funded rate scope unavailable';
+    END IF;
+    SELECT * INTO g FROM hookstride_data.custom_period_grants candidate
+      WHERE candidate.workspace_id=requested_workspace
+        AND candidate.published_at=candidate.starts_at AND candidate.sealed_at IS NULL
+        AND candidate.starts_at<=clock_timestamp() AND candidate.ends_at>clock_timestamp()
+      FOR SHARE NOWAIT;
+    IF NOT FOUND THEN
+        RETURN funded_rate;
+    END IF;
+    PERFORM 1 FROM hookstride_data.workspace_escrow_authority a
+      WHERE a.singleton AND a.id=g.target_id FOR SHARE NOWAIT;
+    IF NOT FOUND THEN
+        RETURN 50::smallint;
+    END IF;
+    SELECT p.revoked_at,p.activation_review_at,allocation.seal_requested_at,
+           allocation.reconciled_at,policy.revoked_at AS policy_revoked_at,
+           c.status AS contract_status,r.status AS record_status,r.provider_status,
+           p.activation_digest,allocation.activation_digest AS allocation_digest,
+           allocation.activation_confirmed_at,p.starts_at,p.ends_at
+      INTO source_state
+      FROM public.billing_customworkspaceperiod p
+      JOIN public.billing_customgoperiodallocation allocation ON allocation.period_id=p.id
+      JOIN public.billing_customcheckoutquote q ON q.id=p.quote_id
+      JOIN public.billing_customcheckoutpolicy policy ON policy.id=q.policy_id
+      JOIN public.billing_workspaceenterprisecontract c ON c.id=g.contract_id
+      JOIN public.controlplane_billingrecord r ON r.id=g.billing_record_id
+      JOIN public.controlplane_projectsubscription sub ON sub.id=r.subscription_id
+      JOIN public.webhooks_project pay_project ON pay_project.id=sub.project_id
+      JOIN public.webhooks_account w ON w.id=p.workspace_id
+      WHERE p.id=g.period_id AND p.workspace_id=g.workspace_id AND w.is_active
+        AND p.record_id=g.billing_record_id AND p.contract_id=g.contract_id
+        AND allocation.workspace_id=p.workspace_id AND allocation.target_id=g.target_id
+        AND allocation.units=g.allocated AND allocation.terms_digest=g.terms_sha256
+        AND allocation.runtime_manifest_digest=g.runtime_manifest_digest
+        AND q.workspace_id=p.workspace_id AND q.project_id=pay_project.id
+        AND q.terms_digest=g.terms_sha256 AND policy.runtime_manifest_digest=g.runtime_manifest_digest
+        AND pay_project.account_id=p.workspace_id AND pay_project.is_active
+        AND pay_project.environment='production' AND c.workspace_id=p.workspace_id
+        AND c.reference='self-service-custom:'||p.quote_id::text
+        AND c.valid_from=g.starts_at AND c.valid_until=g.ends_at
+        AND r.plan_code='custom' AND r.provider='direct'
+        AND r.currency=q.currency AND r.amount_minor=q.amount_minor
+      FOR SHARE OF p,allocation,q,policy,c,r,sub,pay_project,w NOWAIT;
+    IF NOT FOUND THEN
+        RETURN 50::smallint;
+    END IF;
+    checked_at:=clock_timestamp();
+    IF g.ends_at<=checked_at OR source_state.revoked_at IS NOT NULL
+       OR source_state.seal_requested_at IS NOT NULL OR source_state.activation_review_at IS NOT NULL
+       OR source_state.reconciled_at IS NOT NULL OR source_state.policy_revoked_at IS NOT NULL
+       OR source_state.contract_status<>'approved' OR source_state.record_status<>'succeeded'
+       OR source_state.provider_status<>'success' THEN
+        RETURN funded_rate;
+    END IF;
+    IF source_state.starts_at IS DISTINCT FROM g.starts_at
+       OR source_state.ends_at IS DISTINCT FROM g.ends_at
+       OR source_state.activation_confirmed_at IS DISTINCT FROM g.starts_at
+       OR source_state.activation_digest IS DISTINCT FROM g.activation_digest
+       OR source_state.allocation_digest IS DISTINCT FROM g.activation_digest
+       OR g.authority_until IS NULL OR g.authority_until<=checked_at THEN
+        RETURN 50::smallint;
+    END IF;
+    PERFORM public.hookstride_assert_custom_activation_witness(g.period_id,true,false);
+    IF g.ends_at<=clock_timestamp() OR g.authority_until<=clock_timestamp() THEN
+        RETURN 50::smallint;
+    END IF;
+    RETURN g.delivery_capacity_per_second;
+EXCEPTION WHEN lock_not_available OR check_violation THEN
+    RETURN 50::smallint;
+END;
+$custom$;
+
 CREATE OR REPLACE FUNCTION hookstride_data.custom_dispatch_authorize(
     requested_project uuid, requested_destination uuid, requested_event uuid, requested_lease uuid
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $custom$
@@ -59,9 +146,10 @@ BEGIN
     END IF;
     PERFORM 1 FROM hookstride_data.workspace_intake_projects b
       JOIN public.webhooks_project sp ON sp.id=b.project_id
+      JOIN public.webhooks_account w ON w.id=b.workspace_id AND w.is_active
       WHERE b.project_id=funded.project_id AND b.workspace_id=funded.workspace_id
         AND sp.account_id=b.workspace_id AND sp.is_active AND sp.environment='production'
-      FOR SHARE OF b,sp NOWAIT;
+      FOR SHARE OF b,sp,w NOWAIT;
     IF NOT FOUND THEN
         RAISE insufficient_privilege USING MESSAGE='Custom funded dispatch project unavailable';
     END IF;
@@ -88,31 +176,8 @@ BEGIN
           AND expired_mark.permitted_at<=checked_at-interval '1 second'
         ORDER BY expired_mark.lease_expires_at,expired_mark.lease_token LIMIT 250 FOR UPDATE SKIP LOCKED
     ) expired WHERE m.lease_token=expired.lease_token;
-    -- One workspace cap, never add historical/current period or project
-    -- rates. A current eligible paid period governs all funded backlog; with
-    -- no current paid period, preserve the original accepted rate.
-    SELECT g.delivery_capacity_per_second INTO capacity
-      FROM hookstride_data.custom_period_grants g
-      JOIN public.billing_customworkspaceperiod p ON p.id=g.period_id
-      JOIN public.billing_customgoperiodallocation allocation ON allocation.period_id=p.id
-      JOIN public.billing_customcheckoutquote q ON q.id=p.quote_id
-      JOIN public.billing_customcheckoutpolicy policy ON policy.id=q.policy_id
-      JOIN public.billing_workspaceenterprisecontract c ON c.id=g.contract_id
-      JOIN public.controlplane_billingrecord r ON r.id=g.billing_record_id
-      WHERE g.workspace_id=funded.workspace_id AND g.published_at=g.starts_at
-        AND g.sealed_at IS NULL AND g.starts_at<=checked_at AND g.ends_at>checked_at
-        AND p.workspace_id=g.workspace_id AND p.starts_at=g.starts_at AND p.ends_at=g.ends_at
-        AND p.activation_digest=g.activation_digest AND p.revoked_at IS NULL
-        AND p.record_id=g.billing_record_id AND p.contract_id=g.contract_id
-        AND policy.revoked_at IS NULL
-        AND q.workspace_id=p.workspace_id AND q.terms_digest=g.terms_sha256
-        AND policy.runtime_manifest_digest=g.runtime_manifest_digest
-        AND p.activation_review_at IS NULL AND allocation.workspace_id=p.workspace_id
-        AND allocation.target_id=g.target_id AND allocation.seal_requested_at IS NULL
-        AND allocation.reconciled_at IS NULL AND c.workspace_id=g.workspace_id
-        AND c.status='approved' AND c.valid_from=g.starts_at AND c.valid_until=g.ends_at
-        AND r.status='succeeded' AND r.provider_status='success';
-    capacity:=coalesce(capacity,funded.delivery_capacity_per_second);
+    capacity:=hookstride_data.custom_funded_current_rate(
+        funded.workspace_id,funded.delivery_capacity_per_second);
     IF (SELECT count(*) FROM hookstride_data.custom_dispatch_marks m
         WHERE m.workspace_id=funded.workspace_id
           AND m.permitted_at>checked_at-interval '1 second')>=capacity THEN
@@ -235,8 +300,8 @@ BEGIN
              AND e.destination_id=funded.destination_id AND e.status IN('delivered','failed'))
        OR EXISTS(SELECT FROM hookstride_data.delivery_outbox o WHERE o.event_id=event_identity)
        OR EXISTS(SELECT FROM hookstride_data.delivery_attempts a WHERE a.event_id=event_identity
-           AND NOT hookstride_data.custom_retention_elapsed(
-              funded.accepted_at,a.finished_at,funded.retention_days,checked_at)) THEN
+           AND (a.finished_at IS NULL OR NOT hookstride_data.custom_retention_elapsed(
+              funded.accepted_at,a.finished_at,funded.retention_days,checked_at))) THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Purchased Custom delivery retention active';
     END IF;
     RETURN OLD;
@@ -250,6 +315,7 @@ CREATE TRIGGER custom_attempt_retention_guard BEFORE DELETE ON hookstride_data.d
 REVOKE ALL ON TABLE hookstride_data.custom_dispatch_marks FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.custom_dispatch_authorize(uuid,uuid,uuid,uuid),
     hookstride_data.guard_custom_funded_retention(),
+    hookstride_data.custom_funded_current_rate(uuid,smallint),
     hookstride_data.guard_custom_dispatch_mark(),
     hookstride_data.custom_retention_elapsed(timestamptz,timestamptz,integer,timestamptz),
     hookstride_data.custom_dispatch_transition_lock(),
@@ -290,6 +356,7 @@ BEGIN
     FOREACH object_oid IN ARRAY ARRAY[
         'hookstride_data.custom_dispatch_authorize(uuid,uuid,uuid,uuid)'::regprocedure::oid,
         'hookstride_data.guard_custom_funded_retention()'::regprocedure::oid,
+        'hookstride_data.custom_funded_current_rate(uuid,smallint)'::regprocedure::oid,
         'hookstride_data.guard_custom_dispatch_mark()'::regprocedure::oid,
         'hookstride_data.custom_retention_elapsed(timestamptz,timestamptz,integer,timestamptz)'::regprocedure::oid,
         'hookstride_data.custom_dispatch_transition_lock()'::regprocedure::oid,

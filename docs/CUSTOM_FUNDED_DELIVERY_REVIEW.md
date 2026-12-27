@@ -20,7 +20,10 @@ destination, leased event and live token, and immutable funded receipt scope.
 One serial workspace-wide rolling second counts permit authorizations across
 projects and historical periods; a current eligible paid Custom period sets
 the cap for all funded backlog, never adding rates. Once no current eligible
-period exists, funded delivery uses its accepted rate snapshot. Retry and
+period exists following definite stop or expiry, funded delivery uses its accepted
+rate snapshot. If current rate evidence is inconsistent, target authority lease
+is stale or relevant source/target rows are locked, the conservative 50/s floor
+prevents any stale higher entitlement without stopping already-funded delivery. Retry and
 duplicate lease gates do not debit credits. A lost gate response cannot start
 another HTTP attempt under the same lease. The permit is reserved after
 destination concurrency and before circuit acquisition so workspace pressure

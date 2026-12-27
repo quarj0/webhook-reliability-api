@@ -216,6 +216,16 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
             debit(cursor,orphan,orphan_key,orphan_fingerprint,1)
         self.assertEqual(consumed(),12)
+        # Remove only the deliberately committed synthetic orphan after
+        # proving refusal. It is not an accepted paid event and must not
+        # enter the later restricted worker rate sample.
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("DELETE FROM hookstride_data.delivery_outbox WHERE event_id=%s",
+                           (orphan,))
+            cursor.execute("DELETE FROM hookstride_data.acceptance_receipts "
+                           "WHERE project_id=%s AND scope=%s AND idempotency_key=%s",
+                           (project,str(destination),orphan_key))
+            cursor.execute("DELETE FROM hookstride_data.events WHERE id=%s", (orphan,))
         with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("UPDATE hookstride_data.custom_period_grants SET consumed=consumed+1 "
                            "WHERE period_id=%s", (period.pk,))
@@ -352,6 +362,28 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             self.assertIn("--- PASS: TestActualCustomDispatchWorkerFixture",result.stdout)
             self.assertEqual(consumed(),expected_funded)
 
+        with connection.cursor() as cursor:
+            # Real paid period selects 100 rather than an older funded rate.
+            cursor.execute("SELECT hookstride_data.custom_funded_current_rate(%s,50::smallint)",
+                           (workspace,))
+            self.assertEqual(cursor.fetchone()[0],100)
+            cursor.execute("UPDATE hookstride_data.custom_period_grants SET authority_until=NULL "
+                           "WHERE period_id=%s", (period.pk,))
+            cursor.execute("SELECT hookstride_data.custom_funded_current_rate(%s,200::smallint)",
+                           (workspace,))
+            self.assertEqual(cursor.fetchone()[0],50)
+            cursor.execute("UPDATE hookstride_data.custom_period_grants SET authority_until="
+                           "clock_timestamp()+interval '90 seconds' WHERE period_id=%s",
+                           (period.pk,))
+        with psycopg.connect(dsn) as competing:
+            competing.execute("SELECT id FROM public.billing_customworkspaceperiod "
+                              "WHERE id=%s FOR UPDATE", (period.pk,))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT hookstride_data.custom_funded_current_rate(%s,200::smallint)",
+                    (workspace,),
+                )
+                self.assertEqual(cursor.fetchone()[0],50)
         run_actual_worker()
 
         # Current source stop blocks new debit although funded receipt survives.
@@ -365,6 +397,10 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         self.assertEqual(consumed(),expected_funded)
         with connection.cursor() as cursor:
             self.assertEqual(debit(cursor,event,key,fingerprint,size),units)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT hookstride_data.custom_funded_current_rate(%s,200::smallint)",
+                           (workspace,))
+            self.assertEqual(cursor.fetchone()[0],200)
         run_actual_worker(stopped=True)
         # Purchased 120-day retention is independent of the current project
         # plan or source paid stop. The actual trigger rejects early deletion

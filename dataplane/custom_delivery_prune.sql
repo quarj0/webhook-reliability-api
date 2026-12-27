@@ -29,10 +29,11 @@ WITH expired AS MATERIALIZED (
     JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
         AND d.transport='http'
     LEFT JOIN LATERAL (
-        SELECT finished_at FROM hookstride_data.delivery_attempts a
+        SELECT attempt_number,finished_at FROM hookstride_data.delivery_attempts a
         WHERE a.event_id = e.id ORDER BY attempt_number DESC LIMIT 1
     ) AS last_attempt ON true
     WHERE e.project_id = target AND e.status IN ('delivered', 'failed')
+      AND (last_attempt.attempt_number IS NULL OR last_attempt.finished_at IS NOT NULL)
       AND hookstride_data.custom_retention_elapsed(
           coalesce(funded.accepted_at,e.created_at),
           coalesce(last_attempt.finished_at,funded.accepted_at,e.created_at),

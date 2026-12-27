@@ -4,6 +4,7 @@ on:
     branches: ['review/dev-custom-funded-delivery-20261227']
     paths:
       - .github/workflows/custom-funded-delivery.yml
+      - dataplane/custom_period_meter.sql
       - dataplane/custom_delivery_authority.sql
       - dataplane/custom_delivery_prune.sql
       - dataplane/custom_delivery_worker.go
@@ -16,6 +17,7 @@ on:
     branches: ['review/dev-custom-funded-meter-20261227']
     paths:
       - .github/workflows/custom-funded-delivery.yml
+      - dataplane/custom_period_meter.sql
       - dataplane/custom_delivery_authority.sql
       - dataplane/custom_delivery_prune.sql
       - dataplane/custom_delivery_worker.go
