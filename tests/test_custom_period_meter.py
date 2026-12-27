@@ -15,7 +15,8 @@ from uuid import uuid4
 
 import psycopg
 from django.db import DatabaseError, connection, transaction
-from django.test import TransactionTestCase, override_settings
+from django.test import TransactionTestCase
+from django.utils import override_settings, timezone
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.custom_periods import pending_custom_period
@@ -1207,7 +1208,16 @@ class CustomDebitRuntimeTests(TransactionTestCase):
 
         compact_usage["consumed"]=expected_funded
         # Current source stop blocks new debit although funded receipt survives.
+        with transaction.atomic():
+            policy=period.quote.policy
+            policy.revoked_at=timezone.now()
+            policy.save(update_fields=["revoked_at"])
+            self.assertIsNone(custom_workspace_active_terms(workspace))
+            self.assertEqual(custom_workspace_resource_plan(workspace),("unavailable",None))
+            transaction.set_rollback(True)
         request_custom_seal(workspace_id=workspace, period_id=period.pk)
+        self.assertIsNone(custom_workspace_active_terms(workspace))
+        self.assertEqual(custom_workspace_resource_plan(workspace),("unavailable",None))
         with (self.assertRaises(DatabaseError) as denied, transaction.atomic(),
               connection.cursor() as cursor):
             create_accepted(cursor,bad_event,bad_key,bad_fingerprint)

@@ -126,6 +126,7 @@ def custom_workspace_active_terms(workspace_id):
                     AND q.terms_digest=g.terms_sha256
                     AND a.runtime_manifest_digest=g.runtime_manifest_digest
                     AND policy.runtime_manifest_digest=g.runtime_manifest_digest
+                    AND policy.revoked_at IS NULL
                     AND a.reconciled_at IS NULL AND a.seal_requested_at IS NULL
                     AND p.contract_id=g.contract_id AND p.record_id=g.billing_record_id
                     AND p.credit_units=g.allocated AND p.project_limit=g.project_limit
@@ -181,27 +182,7 @@ def custom_workspace_resource_plan(workspace_id):
         return "unavailable", None
     try:
         with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute(
-                """SELECT NOT EXISTS(
-                    SELECT FROM public.billing_customworkspaceperiod p
-                    LEFT JOIN public.billing_customgoperiodallocation a
-                        ON a.period_id=p.id AND a.workspace_id=p.workspace_id
-                    LEFT JOIN hookstride_data.custom_period_grants g
-                        ON g.period_id=p.id AND g.workspace_id=p.workspace_id
-                    LEFT JOIN hookstride_data.workspace_escrow_authority target
-                        ON target.singleton AND target.id=g.target_id
-                    WHERE p.workspace_id=%s AND p.starts_at IS NOT NULL
-                      AND (a.reconciled_at IS NULL OR a.sealed_at IS NULL OR g.sealed_at IS NULL
-                        OR target.id IS NULL OR a.target_id IS DISTINCT FROM g.target_id
-                        OR a.terms_digest IS DISTINCT FROM g.terms_sha256
-                        OR a.activation_digest IS DISTINCT FROM g.activation_digest
-                        OR a.runtime_manifest_digest IS DISTINCT FROM g.runtime_manifest_digest
-                        OR a.sealed_at IS DISTINCT FROM g.sealed_at
-                        OR a.consumed IS DISTINCT FROM g.consumed
-                        OR g.authority_until IS NOT NULL))""",
-                (workspace_id,),
-            )
-            if cursor.fetchone()[0] is True:
+            if _prior_custom_financially_closed(cursor, workspace_id, None, started_only=True):
                 return None
     except DatabaseError:
         pass
@@ -263,17 +244,31 @@ def _digest(value):
     ).hexdigest()
 
 
-def _prior_custom_financially_closed(cursor, workspace_id, period_id):
-    prior = CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exclude(pk=period_id)
-    if prior.filter(starts_at__isnull=True).exists():
-        return False
+def _prior_custom_financially_closed(cursor, workspace_id, period_id, *, started_only=False):
+    prior = CustomWorkspacePeriod.objects.filter(workspace_id=workspace_id).exclude(
+        pk=period_id
+    )
+    if started_only:
+        prior = prior.filter(starts_at__isnull=False)
     last = None
     while True:
         page = prior if last is None else prior.filter(pk__gt=last)
-        ids = list(page.order_by("pk").values_list("pk", flat=True)[:100])
-        if not ids:
+        rows = list(page.order_by("pk").values_list("pk", "starts_at")[:100])
+        if not rows:
             return True
-        for old_id in ids:
+        for old_id, started in rows:
+            if started is None:
+                from .custom_pending_cancellation import assert_pending_cancellation
+                from .models import CustomPendingCancellation
+
+                cancellation = CustomPendingCancellation.objects.filter(
+                    period_id=old_id,
+                    workspace_id=workspace_id,
+                ).first()
+                if cancellation is None:
+                    return False
+                assert_pending_cancellation(cursor, cancellation, finalized=True)
+                continue
             cursor.execute(
                 """SELECT hookstride_data.custom_assert_financial_reconciliation(
                     period_id,workspace_id,target_id,terms_digest,runtime_manifest_digest,
@@ -284,7 +279,7 @@ def _prior_custom_financially_closed(cursor, workspace_id, period_id):
             )
             if cursor.fetchone() is None:
                 return False
-        last = ids[-1]
+        last = rows[-1][0]
 
 
 @transaction.atomic(durable=True)
@@ -317,6 +312,7 @@ def reserve_pending_custom_period(*, workspace_id, period_id, target_id):
     if not created and (
         any(getattr(allocation, key) != value for key, value in fields.items())
         or allocation.reconciled_at is not None or allocation.seal_requested_at is not None
+        or allocation.cancelled_at is not None
     ):
         raise GoEscrowConflict("The immutable Custom reservation differs from this handoff.")
     return allocation
@@ -458,7 +454,8 @@ def activate_paid_custom_period(*, workspace_id, period_id):
         lock_workspace(workspace_id, require_active=True)
         period = _pending(workspace_id, period_id)
         row.refresh_from_db()
-        if row.seal_requested_at or row.reconciled_at or row.activation_confirmed_at:
+        if (row.seal_requested_at or row.reconciled_at
+                or row.activation_confirmed_at or row.cancelled_at):
             raise GoEscrowConflict("Custom allocation already stopped or transitioned.")
         if _scope(workspace_id, period.project_limit) != row.project_ids:
             raise GoEscrowConflict("Prepared project scope changed.")
