@@ -75,7 +75,8 @@ never reassign permissions from the production publisher or worker.
 2. The existing authenticated schema owner verifies new `hookstride_ops`
    schema absent and runs only the exact reviewed SQL transaction, which creates
    the dedicated schema and one function (no data tables). Verify exact owner,
-   signature, SECURITY DEFINER, fixed search_path and revoked PUBLIC schema/
+   signature, SECURITY DEFINER, fixed search_path and exact PostgreSQL-rendered function SHA256
+   `76787cc0cecce8be47ea5b4c441ed594da90ed93cc44d033f5cdf8827b9f1650`, revoked PUBLIC schema/
    function access, then grant only USAGE on `hookstride_ops` and EXECUTE on
    `hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])` to the reader.
    Do not grant USAGE on hookstride_data, alter existing Go PUBLIC/default ACLs, or grant unrelated schema/table/sequence/
@@ -96,10 +97,13 @@ never reassign permissions from the production publisher or worker.
    current Django database host/effective port/database and CA is exactly
    `/run/hookstride-db/ca.crt`. The proof is
    `reviewed-ops-reader-proof.json` with exactly schema_version=1, those two
-   revisions and target_id, database, reader_role, sql_sha256, checks.
+   revisions and target_id, database, reader_role, sql_sha256,
+   function_definition_sha256, checks.
    Checks are actual true booleans tls_verify_full_channel_binding,
    exact_login_and_database, exact_escrow_target, function_only_effective_acl,
    no_untrusted_members. Hash the exact proof bytes into proof_sha256.
+   The function_definition_sha256 must equal the exact reviewed PostgreSQL rendering above;
+   the API also independently checks the live definition before every read.
    The controller admits only that exact new generation and initial two-key
    API environment overlay. It never changes a previously commissioned secret,
    never injects into a background service, and never injects stale or unsafe authority.

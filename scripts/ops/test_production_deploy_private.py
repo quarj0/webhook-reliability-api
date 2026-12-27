@@ -10,6 +10,7 @@ from production_deploy_private import (
     MANAGED_LABEL,
     OPS_READER_CHECKS,
     OPS_READER_DSN,
+    OPS_READER_FUNCTION_SHA256,
     OPS_READER_PROBE,
     OPS_READER_SQL_SHA256,
     OPS_READER_TARGET,
@@ -58,6 +59,7 @@ class OpsReaderProfileTests(unittest.TestCase):
             "schema_version": 1, "old_revision": self.old, "candidate_revision": self.new,
             "database": "hookstride", "target_id": self.target,
             "reader_role": "hookstride_ops_fleet_reader", "sql_sha256": OPS_READER_SQL_SHA256,
+            "function_definition_sha256": OPS_READER_FUNCTION_SHA256,
             "checks": dict.fromkeys(OPS_READER_CHECKS, True),
         }
         proof.update(changes.pop("proof", {}))
@@ -117,6 +119,7 @@ class OpsReaderProfileTests(unittest.TestCase):
             {"reader_role": "hookstride_prod_go_publisher"},
             {"target_id": "633df557-2e64-4691-a2d6-32d58541b9df"},
             {"sql_sha256": "0" * 64},
+            {"function_definition_sha256": "0" * 64},
             {"checks": dict.fromkeys(OPS_READER_CHECKS, False)},
         ):
             self.write_authority(proof=proof)

@@ -183,6 +183,7 @@ OPS_READER_DSN = "HOOKSTRIDE_OPS_GO_FLEET_READ_DSN"
 OPS_READER_TARGET = "HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID"
 OPS_READER_ROLE = "hookstride_ops_fleet_reader"
 OPS_READER_SQL_SHA256 = "75e0dc886cc1d578d4fe33514ee9d9f56192faf05f2a1c8e3b8f72acf16831ef"
+OPS_READER_FUNCTION_SHA256 = "76787cc0cecce8be47ea5b4c441ed594da90ed93cc44d033f5cdf8827b9f1650"
 OPS_READER_CHECKS = {
     "tls_verify_full_channel_binding", "exact_login_and_database", "exact_escrow_target",
     "function_only_effective_acl", "no_untrusted_members",
@@ -269,7 +270,7 @@ def _ops_reader_environment(values, old_revision, revision, *, background):
         db = _ops_reader_endpoint(values, profile["dsn"], profile["target_id"])
         if type(proof) is not dict or set(proof) != {
             "schema_version", "old_revision", "candidate_revision", "database", "target_id",
-            "reader_role", "sql_sha256", "checks",
+            "reader_role", "sql_sha256", "function_definition_sha256", "checks",
         } or type(proof["schema_version"]) is not int or proof["schema_version"] != 1:
             raise ValueError
         if (
@@ -278,6 +279,7 @@ def _ops_reader_environment(values, old_revision, revision, *, background):
             ))
             or proof["database"] != db or proof["reader_role"] != OPS_READER_ROLE
             or proof["sql_sha256"] != OPS_READER_SQL_SHA256
+            or proof["function_definition_sha256"] != OPS_READER_FUNCTION_SHA256
             or type(proof["checks"]) is not dict or set(proof["checks"]) != OPS_READER_CHECKS
             or any(value is not True for value in proof["checks"].values())
         ):

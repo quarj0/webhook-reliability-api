@@ -8,7 +8,7 @@ import psycopg
 from django.db import connection, transaction
 from psycopg.conninfo import conninfo_to_dict
 
-from apps.operator_dashboard.fleet_aggregate import read_go
+from apps.operator_dashboard.fleet_aggregate import OPS_READER_FUNCTION_SHA256, read_go
 
 
 def run():
@@ -34,8 +34,9 @@ def run():
         )
         definition, definer, config, owned = cursor.fetchone()
         assert definer is True and config == ["search_path=pg_catalog"] and owned is True
-        print("Ops exact function definition SHA256:",
-              hashlib.sha256(definition.encode()).hexdigest())
+        definition_sha = hashlib.sha256(definition.encode()).hexdigest()
+        assert definition_sha == OPS_READER_FUNCTION_SHA256
+        print("Ops exact function definition SHA256:", definition_sha)
 
     # Dispose-only exact privilege diagnostics; print object identities,
     # never customer rows or credentials. A non-empty unexpected inventory

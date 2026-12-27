@@ -1,5 +1,6 @@
 """Independent, explicitly source-covered Ops aggregate; no cross-source sum."""
 
+import hashlib
 import os
 from datetime import UTC, datetime, time, timedelta
 from uuid import UUID
@@ -21,6 +22,7 @@ from .access import AccessUnavailable, authorized_operator
 from .go_diagnostics import HistoryUnavailable, integer, timestamp
 
 _LIMIT = 100000
+OPS_READER_FUNCTION_SHA256 = "76787cc0cecce8be47ea5b4c441ed594da90ed93cc44d033f5cdf8827b9f1650"
 _STATES = (
     "pending",
     "delivering",
@@ -69,6 +71,8 @@ def read_go(days, excluded):
             raise ValueError
         with psycopg.connect(**parameters, connect_timeout=3, options="") as db:
             db.execute("SET TRANSACTION READ ONLY")
+            db.execute("SET LOCAL statement_timeout = '2000ms'")
+            db.execute("SET LOCAL search_path = pg_catalog")
             identity = db.execute(
                 "SELECT session_user,current_user,current_database(),ssl "
                 "FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()"
@@ -78,7 +82,21 @@ def read_go(days, excluded):
                 parameters["dbname"], True,
             ):
                 raise HistoryUnavailable
-            db.execute("SET LOCAL statement_timeout = '2000ms'")
+            # Exact reviewed PostgreSQL rendering; a replaced definer must
+            # never silently become a trusted reporting authority.
+            catalog = db.execute(
+                """
+                SELECT pg_get_functiondef(p.oid),p.prosecdef,p.proconfig,p.proowner=n.nspowner
+                FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                WHERE p.oid=
+                    'hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure
+                """
+            ).fetchone()
+            if (
+                catalog is None or catalog[1:] != (True, ["search_path=pg_catalog"], True)
+                or hashlib.sha256(catalog[0].encode()).hexdigest() != OPS_READER_FUNCTION_SHA256
+            ):
+                raise HistoryUnavailable
             row = db.execute(
                 "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s::uuid,%s::integer,%s::uuid[])",
                 (target, days, list(excluded)),

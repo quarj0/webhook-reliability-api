@@ -306,6 +306,34 @@ class FleetFunctionTests(TransactionTestCase):
                     self.assertEqual(receipt["projects"], 2)
                     self.assertEqual(receipt["active_production_outside_coverage"], 7)
                     self.assertEqual(receipt["history"]["accepted"], 1)
+                # A same-signature/ACL definer with even a harmless body
+                # change is not the exact reviewed authority.
+                cursor.execute(
+                    "SELECT pg_get_functiondef("
+                    "'hookstride_ops.ops_fleet_aggregate_v2(uuid,integer,uuid[])'::regprocedure)"
+                )
+                definition = cursor.fetchone()[0]
+                self.assertIn("DECLARE", definition)
+                cursor.execute(definition.replace(
+                    "DECLARE", "DECLARE\n    -- synthetic definition drift", 1,
+                ))
+                try:
+                    with psycopg.connect(dsn) as reader:
+                        self.assertEqual(reader.execute(
+                            "SELECT hookstride_ops.ops_fleet_aggregate_v2(%s,7,ARRAY[]::uuid[])",
+                            [target],
+                        ).fetchone()[0]["projects"], 2)
+                    with (
+                        self.settings(HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID=str(target),
+                                      HOOKSTRIDE_OPS_GO_FLEET_READ_DSN=dsn),
+                        self.assertRaises(HistoryUnavailable),
+                    ):
+                        read_go(7, [excluded])
+                finally:
+                    cursor.execute(definition)
+                with self.settings(HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID=str(target),
+                                   HOOKSTRIDE_OPS_GO_FLEET_READ_DSN=dsn):
+                    self.assertEqual(read_go(7, [excluded])["projects"], 2)
                 wrong_ca_dsn = make_conninfo(dsn, sslrootcert=ca + ".missing")
                 with (
                     self.settings(HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID=str(target),
