@@ -22,13 +22,20 @@ from psycopg import Error, connect
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.event_plan_authority import revoke_event_plan_purchase
+from apps.billing.event_plan_free import activate_free_period
 from apps.billing.event_plan_runtime import (
     activate_paid_event_plan,
     legacy_intake_allowed,
+    legacy_purchase_allowed,
     paid_purchase_activation_confirmed,
 )
 from apps.billing.go_escrow import GoEscrowConflict, _settle, require_legacy_intake_authority
-from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, WorkspaceGoAllocation
+from apps.billing.models import (
+    EventPlanFreePeriod,
+    EventPlanLegacyReservation,
+    EventPlanPurchase,
+    WorkspaceGoAllocation,
+)
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.billing.workspace_entitlements import (
@@ -39,7 +46,7 @@ from apps.billing.workspace_entitlements import (
 )
 from apps.controlplane.models import BillingRecord
 from apps.projects.creation import create_project
-from apps.webhooks.models import Account, Project
+from apps.webhooks.models import Account, Endpoint, Project, UsageMonthly
 from tests.test_billing_payment_intents import CONFIG, initialize
 from tests.test_event_plan_checkout_authority import (
     INITIALIZE,
@@ -256,6 +263,136 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 (lot_id,),
             )
             return cursor.fetchone()[0]
+
+    def _activate_free(self):
+        with patch("apps.billing.event_plan_free.free_period_runtime_ready",return_value=True):
+            return activate_free_period(
+                workspace_id=self.project.account_id,target_id=self.target,
+                runtime_manifest_digest="b"*64,
+            )
+
+    def test_versioned_free_calendar_credit_boundary_and_paid_transition(self):
+        destination=Endpoint.objects.create(
+            project=self.project,name="Free funded backlog",
+            url="https://example.invalid/free-funded",
+        )
+        period=self._activate_free()
+        self.assertEqual((period.units,period.project_limit,period.retention_days,
+                          period.payload_policy),
+                         (50000,1,7,"payload-64kib-v1"))
+        self.assertEqual(period.calendar_month,timezone.now().date().replace(day=1))
+        self.assertEqual(period.period_starts_at.day,1)
+        self.assertEqual(period.period_ends_at.day,1)
+        self.assertFalse(legacy_intake_allowed(self.project.account_id))
+        self.assertFalse(legacy_purchase_allowed(self.project.account_id))
+        self.assertEqual(workspace_project_allowance(self.project.account_id).limit,1)
+        self.assertEqual(self._activate_free().pk,period.pk)
+        receipt=uuid4()
+        self.assertEqual(self.debit(receipt,size=65537),("payload-64kib-v1",2,False))
+        self.assertEqual(self.debit(receipt,size=65537),("payload-64kib-v1",2,True))
+        self.assertEqual(self.debit(size=262144),("payload-64kib-v1",4,False))
+        self.assertEqual(self.debit(size=0),("payload-64kib-v1",1,False))
+        with self.assertRaises(DatabaseError):
+            self.debit(size=262145)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE free_period_id=%s",
+                (period.pk,),
+            )
+            lot=cursor.fetchone()[0]
+            # Existing synthetic funded backlog from the exact meter receipt;
+            # the common actual HTTP acceptance witness is tested separately.
+            cursor.execute(
+                "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                (self.project.pk,destination.pk),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.events
+                   (id,project_id,destination_id,event_type,payload)
+                   VALUES(%s,%s,%s,'fixture.free.funded','{"funded":true}')""",
+                (receipt,self.project.pk,destination.pk),
+            )
+            cursor.execute(
+                 "INSERT INTO hookstride_data.delivery_outbox"
+                "(event_id,scope_project,scope_destination) "
+                "VALUES(%s,%s,%s)",(receipt,self.project.pk,destination.pk),
+            )
+        for index in range(12498):
+            if index%500==0:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_meter_lots
+                           SET authority_until=least(clock_timestamp()+interval '100 seconds',
+                                                     period_ends_at)
+                           WHERE lot_id=%s""",(lot,),
+                    )
+            self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+        self.assertEqual(self.debit(size=1),("payload-64kib-v1",1,False))
+        self.assertEqual(self.consumed(lot),50000)
+        self.assertEqual(self._activate_free().pk,period.pk)
+        self.assertEqual(self.debit(receipt,size=65537),("payload-64kib-v1",2,True))
+        with self.assertRaises(DatabaseError):
+            self.debit(size=1)
+        with self.assertRaises(DatabaseError),connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE hookstride_data.event_plan_meter_lots SET sealed_at=clock_timestamp() "
+                "WHERE lot_id=%s",
+                (lot,),
+            )
+        purchase=self.make_purchase()
+        with patch("apps.billing.event_plan_runtime.activation_runtime_ready",return_value=True):
+            purchase=activate_paid_event_plan(
+                workspace_id=self.project.account_id,purchase_id=purchase.pk,target_id=self.target,
+            )
+        period.refresh_from_db()
+        self.assertEqual((period.seal_reason,period.consumed,period.transition_purchase_id),
+                         ("paid_transition",50000,purchase.pk))
+        self.assertIsNotNone(period.sealed_at)
+        with self.assertRaises(GoEscrowConflict):
+            self._activate_free()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.delivery_outbox WHERE event_id=%s",(receipt,),
+            )
+            self.assertEqual(cursor.fetchone()[0],1)
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE receipt_id=%s",(receipt,),
+            )
+            self.assertEqual(cursor.fetchone()[0],1)
+        with self.assertRaises(DatabaseError),connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id,month,allocated,expires_at,allocation_id,allocation_epoch)
+                   VALUES(%s,%s,1,clock_timestamp()+interval '1 day',%s,1)""",
+                (self.project.account_id,period.calendar_month,uuid4()),
+            )
+
+    def test_versioned_free_refuses_current_legacy_usage_without_fence_or_reset(self):
+        month=timezone.now().date().replace(day=1)
+        usage=UsageMonthly.objects.create(project=self.project,period_start=month,events_ingested=3)
+        with self.assertRaises(DatabaseError):
+            self._activate_free()
+        usage.refresh_from_db()
+        self.assertEqual(usage.events_ingested,3)
+        self.project.refresh_from_db()
+        self.assertIsNone(self.project.django_admission_epoch)
+        self.assertFalse(EventPlanFreePeriod.objects.filter(
+            workspace_id=self.project.account_id,
+        ).exists())
+
+    def test_versioned_free_refuses_already_reconciled_current_legacy_grant(self):
+        subscription,old=self.legacy_balance()
+        self.assertEqual(old.consumed,3)
+        with self.assertRaises(DatabaseError):
+            self._activate_free()
+        old.refresh_from_db()
+        subscription.refresh_from_db()
+        self.assertEqual(old.consumed,3)
+        self.assertEqual(subscription.metadata["flex_credits"],5)
+        self.assertFalse(EventPlanFreePeriod.objects.filter(
+            workspace_id=self.project.account_id,
+        ).exists())
 
     def _new_scope_project(self,index):
         project=create_project(

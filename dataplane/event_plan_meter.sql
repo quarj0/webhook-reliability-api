@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_meter_lots (
     target_id uuid NOT NULL,
     purchase_id uuid UNIQUE REFERENCES public.billing_eventplanpurchase(id),
     source_reservation_id uuid UNIQUE REFERENCES public.billing_eventplanlegacyreservation(id),
-    kind text NOT NULL CHECK(kind IN ('flex','team')),
+    free_period_id uuid UNIQUE REFERENCES public.billing_eventplanfreeperiod(id),
+    kind text NOT NULL CHECK(kind IN ('free','flex','team')),
     policy text NOT NULL CHECK(policy IN ('event-v1','payload-64kib-v1')),
     terms_sha256 text NOT NULL CHECK(terms_sha256 ~ '^[a-f0-9]{64}$'),
     runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[a-f0-9]{64}$'),
@@ -21,13 +22,18 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_meter_lots (
     UNIQUE(lot_id,workspace_id),
     UNIQUE(lot_id,workspace_id,policy),
     CHECK(
-        (policy='event-v1' AND kind='flex' AND source_reservation_id IS NOT NULL AND purchase_id IS NULL)
-        OR (policy='payload-64kib-v1' AND purchase_id IS NOT NULL AND source_reservation_id IS NULL)
+        (policy='event-v1' AND kind='flex' AND source_reservation_id IS NOT NULL
+            AND purchase_id IS NULL AND free_period_id IS NULL)
+        OR (policy='payload-64kib-v1' AND kind IN('flex','team') AND purchase_id IS NOT NULL
+            AND source_reservation_id IS NULL AND free_period_id IS NULL)
+        OR (policy='payload-64kib-v1' AND kind='free' AND free_period_id IS NOT NULL
+            AND purchase_id IS NULL AND source_reservation_id IS NULL AND allocated=50000)
     ),
     CHECK(
         (kind='flex' AND period_ends_at IS NULL)
         OR (kind='team' AND period_ends_at IS NOT NULL
             AND extract(epoch FROM period_ends_at-activated_at)=2592000)
+        OR (kind='free' AND period_ends_at IS NOT NULL AND period_ends_at>activated_at)
     ),
     CHECK(published_at IS NULL OR published_at=activated_at),
     CHECK(authority_until IS NULL OR (
@@ -35,6 +41,9 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_meter_lots (
         AND (period_ends_at IS NULL OR authority_until<=period_ends_at)
     ))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS event_plan_meter_one_unsealed_free
+    ON hookstride_data.event_plan_meter_lots(workspace_id)
+    WHERE kind='free' AND sealed_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS event_plan_meter_one_unsealed_team
     ON hookstride_data.event_plan_meter_lots(workspace_id)
     WHERE kind='team' AND sealed_at IS NULL;
@@ -127,7 +136,23 @@ CREATE OR REPLACE FUNCTION hookstride_data.event_plan_meter_source_matches(
     candidate hookstride_data.event_plan_meter_lots
 ) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $meter$
 BEGIN
-    IF candidate.policy='payload-64kib-v1' THEN
+    IF candidate.kind='free' THEN
+        PERFORM 1 FROM public.billing_eventplanfreeperiod f
+        JOIN public.webhooks_account a ON a.id=f.workspace_id AND a.is_active
+        WHERE f.id=candidate.free_period_id AND f.workspace_id=candidate.workspace_id
+          AND f.target_id=candidate.target_id AND f.runtime_manifest_digest=candidate.runtime_manifest_digest
+          AND f.terms_sha256=candidate.terms_sha256 AND f.source_digest=candidate.activation_digest
+          AND f.units=candidate.allocated AND f.payload_policy=candidate.policy
+          AND f.retention_days=7 AND f.project_limit=1
+          AND f.activated_at=candidate.activated_at AND f.period_ends_at=candidate.period_ends_at
+          AND f.period_starts_at<=clock_timestamp() AND f.period_ends_at>clock_timestamp()
+          AND f.sealed_at IS NULL
+          AND NOT EXISTS(SELECT FROM public.billing_eventplanpurchase p
+              WHERE p.workspace_id=f.workspace_id AND p.activated_at IS NOT NULL AND p.revoked_at IS NULL
+                AND p.seal_requested_at IS NULL AND
+                  (p.plan_code='team' AND p.period_ends_at>clock_timestamp()))
+        FOR SHARE OF f,a NOWAIT;
+    ELSIF candidate.policy='payload-64kib-v1' THEN
         PERFORM 1 FROM public.billing_eventplanpurchase p
         JOIN public.billing_eventplancheckoutquote q ON q.id=p.quote_id
         JOIN public.billing_eventplancheckoutpolicy cp ON cp.id=q.policy_id
@@ -240,7 +265,12 @@ BEGIN
       AND l.activated_at<=clock_timestamp() AND l.period_ends_at>clock_timestamp()
     FOR SHARE NOWAIT;
     IF FOUND AND hookstride_data.event_plan_meter_source_matches(candidate) THEN RETURN 10; END IF;
-    RETURN 3;
+    FOR candidate IN SELECT l.* FROM hookstride_data.event_plan_meter_lots l
+        WHERE l.workspace_id=owner_id AND l.target_id=target AND l.kind='flex' AND l.sealed_at IS NULL
+          AND l.activated_at<=clock_timestamp() ORDER BY l.lot_id LIMIT 64 FOR SHARE NOWAIT LOOP
+        IF hookstride_data.event_plan_meter_source_matches(candidate) THEN RETURN 3; END IF;
+    END LOOP;
+    RETURN 1;
 END;
 $scope$;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_effective_project_limit(uuid,uuid) FROM PUBLIC;
@@ -344,7 +374,11 @@ BEGIN
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||NEW.workspace_id::text,0));
     IF TG_OP='INSERT' THEN
-        IF hookstride_data.event_plan_meter_conflicting_grant(NEW.workspace_id) THEN
+        IF hookstride_data.event_plan_meter_conflicting_grant(NEW.workspace_id)
+           OR EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots x
+               WHERE x.workspace_id=NEW.workspace_id AND x.sealed_at IS NULL
+                 AND ((NEW.kind='free' AND x.kind<>'free') OR (NEW.kind<>'free' AND x.kind='free')))
+        THEN
             RAISE EXCEPTION USING ERRCODE='HSB02',
                 MESSAGE='event plan competing grant authority';
         END IF;
@@ -799,6 +833,9 @@ BEGIN
         END IF;
         IF EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots
                   WHERE workspace_id=NEW.workspace_id AND sealed_at IS NULL)
+           OR EXISTS(SELECT FROM public.billing_eventplanfreeperiod WHERE workspace_id=NEW.workspace_id)
+           OR EXISTS(SELECT FROM public.billing_eventplanpurchase
+                     WHERE workspace_id=NEW.workspace_id AND activated_at IS NOT NULL)
         THEN RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='event plan meter authority still open';
         END IF;
     END IF;
@@ -864,6 +901,7 @@ BEGIN
     END IF;
     FOREACH object_oid IN ARRAY ARRAY[
         'public.billing_eventplanlegacyreservation'::regclass::oid,
+        'public.billing_eventplanfreeperiod'::regclass::oid,
         'hookstride_data.event_plan_meter_lots'::regclass::oid,
         'hookstride_data.event_plan_meter_projects'::regclass::oid,
         'hookstride_data.event_plan_meter_current_projects'::regclass::oid,
@@ -912,6 +950,7 @@ BEGIN
         'hookstride_data.event_plan_meter_verify_lot(uuid,uuid)'::regprocedure::oid,
         'hookstride_data.event_plan_meter_debit(uuid,uuid,uuid,uuid,text,integer,text)'::regprocedure::oid,
         'hookstride_data.event_plan_meter_guard_legacy_grant()'::regprocedure::oid,
+        'hookstride_data.event_plan_free_target_seal_commit()'::regprocedure::oid,
         'hookstride_data.event_plan_meter_assert_owner_only()'::regprocedure::oid
     ] LOOP
         IF (SELECT proowner FROM pg_proc WHERE oid=object_oid) IS DISTINCT FROM operator_oid
@@ -933,4 +972,25 @@ BEGIN
 END;
 $meter$;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_meter_assert_owner_only() FROM PUBLIC;
+
+
+-- A Free target cannot be silently stopped outside its exact calendar source
+-- settlement. An actual paid change is proven by the deferred source trigger.
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_free_target_seal_commit()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $free$
+BEGIN
+ IF NOT EXISTS(SELECT FROM public.billing_eventplanfreeperiod f WHERE f.id=NEW.free_period_id
+      AND (f.workspace_id,f.target_id,f.sealed_at,f.consumed)=
+          (NEW.workspace_id,NEW.target_id,NEW.sealed_at,NEW.consumed))
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='Free target seal requires exact source settlement'; END IF;
+ RETURN NULL;
+END;
+$free$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_free_target_seal_commit() FROM PUBLIC;
+DROP TRIGGER IF EXISTS event_plan_free_target_seal_commit ON hookstride_data.event_plan_meter_lots;
+CREATE CONSTRAINT TRIGGER event_plan_free_target_seal_commit AFTER UPDATE
+ ON hookstride_data.event_plan_meter_lots DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ WHEN(OLD.kind='free' AND OLD.sealed_at IS NULL AND NEW.sealed_at IS NOT NULL)
+ EXECUTE FUNCTION hookstride_data.event_plan_free_target_seal_commit();
+
 SELECT hookstride_data.event_plan_meter_assert_owner_only();
