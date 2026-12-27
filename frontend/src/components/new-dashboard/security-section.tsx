@@ -119,7 +119,7 @@ export function DeliverySecurityCard({ projectId, live, authenticated, scopeCont
       ))}
       {!live || !authenticated ? <p className="text-zinc-400">Testing does not make live receiver network requests.</p>
         : state?.runtime_verification === 'recent_worker_observation' ? <p className="text-zinc-400">Last checked: <DashboardDate value={state.observed_at}/>. One delivery service passed its network safety checks. This check covers only the service tested, not the entire delivery network. Other security checks are not covered by this result.</p>
-        : state ? <p className="text-zinc-400">No recent delivery worker observation. Required platform policies still apply.</p>
+        : state ? <p className="text-zinc-400">No recent network safety check is available. Required platform policies still apply.</p>
         : projectId && !loading ? <p className="text-zinc-400">Project security status could not be verified. No protection settings can be changed here.</p> : null}
     </div>
   );

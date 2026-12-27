@@ -726,6 +726,9 @@ for (const [name, viewport, mobile] of [
     for(const [nav,heading] of screens){
       await navigate(page,nav,mobile);
       await expect(page.getByRole('heading',{name:heading,level:1,exact:true})).toBeVisible();
+      if (nav === 'API Keys & Security') {
+        await expect(page.getByTestId('delivery-security-posture')).toContainText('No recent network safety check is available. Required platform policies still apply.');
+      }
       if (nav === 'Workspace & Team') {
         const roster = page.getByRole('region',{name:'Workspace members'});
         await expect(roster).toContainText('fixture@example.invalid');
