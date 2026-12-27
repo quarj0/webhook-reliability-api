@@ -1,6 +1,24 @@
 name: Dormant common Custom and EventPlan restricted outbound and inbound PostgreSQL and Go
 on:
   push:
+    branches: ['review/dev-custom-renewal-preparation-20261227']
+    paths:
+      - .github/workflows/common-custom-outbound.yml
+      - dataplane/custom_inbound_meter.sql
+      - dataplane/custom_financial_reconciliation.sql
+      - dataplane/custom_scope_roster.sql
+      - dataplane/custom_scope_publisher.sql
+      - apps/billing/custom_runtime.py
+      - apps/billing/migrations/0016_custom_financial_reconciliation.py
+      - dataplane/event_plan_inbound_acceptance.sql
+      - dataplane/event_plan_inbound_acceptance_test.go
+      - dataplane/custom_period_meter.sql
+      - dataplane/custom_period_foundation.sql
+      - dataplane/event_plan_outbound_acceptance.sql
+      - dataplane/event_plan_outbound_acceptance_test.go
+      - dataplane/versioned_outbound_acceptance_witness.sql
+      - tests/test_custom_period_meter.py
+  pull_request:
     branches: ['review/dev-custom-scope-publisher-20261227']
     paths:
       - .github/workflows/common-custom-outbound.yml
@@ -13,23 +31,7 @@ on:
       - dataplane/event_plan_inbound_acceptance.sql
       - dataplane/event_plan_inbound_acceptance_test.go
       - dataplane/custom_period_meter.sql
-      - dataplane/event_plan_outbound_acceptance.sql
-      - dataplane/event_plan_outbound_acceptance_test.go
-      - dataplane/versioned_outbound_acceptance_witness.sql
-      - tests/test_custom_period_meter.py
-  pull_request:
-    branches: ['review/dev-custom-financial-reconciliation-20261227']
-    paths:
-      - .github/workflows/common-custom-outbound.yml
-      - dataplane/custom_inbound_meter.sql
-      - dataplane/custom_financial_reconciliation.sql
-      - dataplane/custom_scope_roster.sql
-      - dataplane/custom_scope_publisher.sql
-      - apps/billing/custom_runtime.py
-      - apps/billing/migrations/0016_custom_financial_reconciliation.py
-      - dataplane/event_plan_inbound_acceptance.sql
-      - dataplane/event_plan_inbound_acceptance_test.go
-      - dataplane/custom_period_meter.sql
+      - dataplane/custom_period_foundation.sql
       - dataplane/event_plan_outbound_acceptance.sql
       - dataplane/event_plan_outbound_acceptance_test.go
       - dataplane/versioned_outbound_acceptance_witness.sql
