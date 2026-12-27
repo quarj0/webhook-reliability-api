@@ -51,6 +51,47 @@ def legacy_intake_allowed(workspace_id):
     )
 
 
+def versioned_workspace_resource_plan(workspace_id):
+    """Workspace-owned paid scope from exact activated target, not one project subscription.
+
+    None means no activated versioned history; existing legacy contracts retain
+    their behavior. An unavailable witness never silently falls back to legacy
+    capacity. This owner-side rehearsal still requires commissioned control
+    reader authority before customer-facing billing activation.
+    """
+    try:
+        if not EventPlanPurchase.objects.filter(
+            workspace_id=workspace_id,activated_at__isnull=False,
+        ).exists():
+            return None
+        if connection.vendor!="postgresql":
+            return ("unavailable",None)
+        with transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT l.kind,l.consumed<l.allocated
+                   FROM hookstride_data.event_plan_meter_lots l
+                   JOIN hookstride_data.workspace_escrow_authority a
+                     ON a.singleton AND a.id=l.target_id
+                   WHERE l.workspace_id=%s AND l.published_at=l.activated_at
+                     AND l.sealed_at IS NULL AND l.activated_at<=clock_timestamp()
+                     AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
+                     AND (l.kind='team' OR l.consumed<l.allocated)
+                     AND hookstride_data.event_plan_meter_source_matches(l)
+                   ORDER BY (l.kind='team') DESC,l.lot_id LIMIT 65""",
+                (workspace_id,),
+            )
+            rows=cursor.fetchall()
+    except DatabaseError:
+        return ("unavailable",None)
+    if any(kind=="team" for kind,_ in rows):
+        return ("team",10)
+    if any(kind=="flex" and available for kind,available in rows):
+        return ("flex",3)
+    # No legacy/Free reopening from absent, exhausted or partial target
+    # evidence; a separate commissioned Free/financial transition owns it.
+    return ("unavailable",None)
+
+
 def paid_purchase_activation_confirmed(purchase):
     """Verify the exact historical target evidence; no invented paid state."""
     if not purchase.activated_at or not purchase.activation_digest:
@@ -258,13 +299,24 @@ def activate_paid_event_plan(*, workspace_id, purchase_id, target_id):
             raise GoEscrowConflict("The legacy Team period retains its funded terms.")
         if not activation_runtime_ready(purchase,target_id):
             raise GoEscrowConflict("Complete event-plan target readiness unavailable.")
+        cursor.execute(
+            "SELECT hookstride_data.event_plan_effective_project_limit(%s,%s)",
+            (workspace_id,target_id),
+        )
+        effective_limit=max(purchase.project_limit,cursor.fetchone()[0])
         project_ids=list(Project.objects.select_for_update().filter(
             account_id=workspace_id,is_active=True,environment=Project.Environment.PRODUCTION,
-        ).order_by("pk").values_list("pk",flat=True)[:purchase.project_limit+1])
-        if not 0<len(project_ids)<=purchase.project_limit:
+        ).order_by("pk").values_list("pk",flat=True)[:effective_limit+1])
+        if not 0<len(project_ids)<=effective_limit:
             raise GoEscrowConflict("Exact project roster outside purchased capacity.")
         receipts=_settle_previous_grants(cursor,workspace_id,target_id)
         legacy=_reserve_old_flex(purchase,target_id)
+        # The same transaction fences older Django admission permanently before
+        # any paid target lot may be published. Existing handoff epochs persist.
+        for project_id in project_ids:
+            Project.objects.filter(
+                pk=project_id,account_id=workspace_id,django_admission_epoch__isnull=True,
+            ).update(django_admission_epoch=uuid4())
         cursor.execute("SELECT clock_timestamp()")
         started=cursor.fetchone()[0]
         if not purchase.verified_at<=started<purchase.activation_deadline:
