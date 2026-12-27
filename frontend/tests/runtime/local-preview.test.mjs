@@ -44,3 +44,18 @@ test("source-scoped commands reject paused, Go-managed and invalid sources", () 
   assert.doesNotMatch(markup, /Excluded source|Copy command/);
   assert.match(markup, /not the original provider signature/);
 });
+test("Local Development stays discoverable without exposing unavailable commands", () => {
+  for (const [status, sources, message] of [
+    ["ready", [], /Add an inbound source/],
+    ["ready", [{...source, runtime:"go"}], /Go-managed/],
+    ["restricted", [source], /developer role/],
+    ["unavailable", [source], /Check again/],
+    ["checking", [source], /Checking local forwarding/],
+  ]) {
+    const html = renderToStaticMarkup(React.createElement(LocalPreviewGuide,
+      {projectId:project, sources, status, retry:()=>{}}));
+    assert.match(html, /Local Development/);
+    assert.match(html, message);
+    assert.doesNotMatch(html, /Copy command|Choose a source|hookstride --env/);
+  }
+});

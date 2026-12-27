@@ -83,17 +83,19 @@ export function SourcesSection({
     if(!live){setResourceDelete({kind:'source',item:src});return;}
     setSourceError('');setSourceDelete(src);
   }
-  const [previewProject,setPreviewProject]=useState(null);
+  const [previewCheck,setPreviewCheck]=useState(null);
+  const [previewAttempt,retryPreview]=useState(0);
   const previewEnabled=live && liveResources.sourcesConfirmed && liveResources.sourceCapabilities?.localPreview===true;
   useEffect(()=>{
+    setPreviewCheck(null);
     if(!previewEnabled||!activeProjectId)return;
     const controller=new AbortController();
     fetch("/api/dashboard/live?section=local-preview&project="+encodeURIComponent(activeProjectId),{cache:"no-store",signal:controller.signal})
       .then(r=>r.ok?r.json():null).then(data=>{
-        if(!controller.signal.aborted)setPreviewProject(data?.available===true?activeProjectId:null);
-      }).catch(()=>{if(!controller.signal.aborted)setPreviewProject(null);});
+        if(!controller.signal.aborted)setPreviewCheck({project:activeProjectId,available:data?.available===true});
+      }).catch(()=>{if(!controller.signal.aborted)setPreviewCheck({project:activeProjectId,available:false});});
     return ()=>controller.abort();
-  },[previewEnabled,activeProjectId]);
+  },[previewEnabled,activeProjectId,previewAttempt]);
   const awaitingSources = live && !liveResources.sourcesConfirmed;
   const loadingSources = awaitingSources && !liveResources.missingPrimary;
   const filtered = sourceQuery.trim() || sourceProviderFilter !== "All" || sourceStatusFilter !== "All";
@@ -416,7 +418,10 @@ export function SourcesSection({
               {sourceError&&<p role="alert" className="text-xs text-rose-300">{sourceError}</p>}
               <div className="flex justify-end gap-2"><button type="button" disabled={!!sourceMutation} onClick={()=>setSourceDelete(null)} className="px-3 py-2 rounded border border-zinc-800 text-xs">Cancel</button><button type="button" disabled={!!sourceMutation} onClick={deleteSource} className="px-3 py-2 rounded bg-rose-600 text-xs text-white disabled:opacity-40">Confirm Deletion</button></div>
             </div></div>}
-            {previewEnabled && previewProject===activeProjectId && <LocalPreviewGuide key={scope} projectId={activeProjectId}
+            {live && activeProjectId && <LocalPreviewGuide key={scope} projectId={activeProjectId}
+              status={awaitingSources ? "checking" : !previewEnabled ? "restricted" :
+                previewCheck?.project!==activeProjectId ? "checking" : previewCheck.available ? "ready" : "unavailable"}
+              retry={()=>retryPreview(n=>n+1)}
               sources={sources.map(src=>({...src,provider:src.providerId}))}/>}
             {live ? <LiveRoutingPanel key={scope} projectId={activeProjectId} onChanged={liveResources.refresh} resourceRevision={String(liveResources.revision)} /> : <ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />}
           </div>

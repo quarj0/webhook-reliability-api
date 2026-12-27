@@ -4,7 +4,9 @@ import { useState } from "react";
 import type { IncomingSource } from "@/lib/local-preview";
 import { eligiblePreviewSource, previewCommand } from "@/lib/local-preview";
 
-export function LocalPreviewGuide({ projectId, sources }: {
+export function LocalPreviewGuide({ projectId, sources, status = "ready", retry }: {
+  status?: "ready" | "checking" | "restricted" | "unavailable";
+  retry?: () => void;
   projectId: string;
   sources: IncomingSource[];
 }) {
@@ -24,10 +26,20 @@ export function LocalPreviewGuide({ projectId, sources }: {
     }
   }
 
-  if (!eligible.length) return null;
+  const reason = status === "restricted"
+    ? "Local forwarding requires the development API and an owner, admin or developer role."
+    : status === "unavailable"
+      ? "Couldn’t verify local forwarding for this project."
+      : !sources.length ? "Add an inbound source to start local forwarding."
+      : !eligible.length ? "Local forwarding requires an active source. Go-managed sources and Shopify are not supported by this listener."
+      : null;
   return (
     <details className="rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-3 text-xs text-zinc-300">
-      <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Local forwarding</summary>
+      <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Local Development · Local forwarding</summary>
+      {status === "checking" ? <div role="status" aria-label="Checking local forwarding" className="hs-source-shimmer h-4 w-2/3 rounded" />
+        : reason ? <div className="space-y-2"><p>{reason}</p>
+          {status === "unavailable" && retry && <button type="button" className="text-indigo-300" onClick={retry}>Check again</button>}
+        </div> : <>
       <p>Run the Hookstride CLI signed in to development. Choose an active source on this page to receive newly verified events on your machine.</p>
       <label className="block">Development source
         <select className="block mt-2 w-full max-w-sm bg-[#09090b] rounded-lg border border-zinc-800 p-2" value={selected?.id??""} onChange={e=>{setSourceId(e.target.value);setNotice("");}}>
@@ -42,6 +54,7 @@ export function LocalPreviewGuide({ projectId, sources }: {
         {notice&&<p role="status">{notice}</p>}
       </>}
       <p className="text-zinc-400">Use test data only. The listener receives a JSON envelope, not the original provider signature or authorization headers. Deduplicate by event ID. Press Ctrl+C to stop. Normal ingress usage applies.</p>
+      </>}
     </details>
   );
 }
