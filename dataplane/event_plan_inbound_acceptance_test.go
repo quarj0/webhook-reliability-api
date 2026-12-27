@@ -106,7 +106,7 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		}
 		started := time.Now()
 		send(source, `{"id":"authority-expiry","type":"fixture.expiry"}`, true, 503)
-		if time.Since(started) < 6*time.Second {
+		if time.Since(started) < 3*time.Second {
 			t.Fatal("fixture failed before actual delivery insert delay")
 		}
 		return

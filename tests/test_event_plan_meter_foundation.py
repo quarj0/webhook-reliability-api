@@ -408,7 +408,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                            RETURNS trigger LANGUAGE plpgsql AS $delay$
                            BEGIN
                                IF NEW.event_type='fixture.expiry' THEN
-                                   PERFORM pg_sleep(6);
+                                   PERFORM pg_sleep(3);
                                END IF;
                                RETURN NEW;
                            END;
@@ -421,12 +421,12 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     )
                 cases=(
                     ("UPDATE hookstride_data.inbound_source_configs SET "
-                     "expires_at=clock_timestamp()+interval '5 seconds' WHERE id=%s",source.pk),
+                     "expires_at=clock_timestamp()+interval '2 seconds' WHERE id=%s",source.pk),
                     ("UPDATE hookstride_data.managed_inbound_authority SET "
-                     "expires_at=clock_timestamp()+interval '5 seconds' WHERE project_id=%s",
+                     "expires_at=clock_timestamp()+interval '2 seconds' WHERE project_id=%s",
                      self.project.pk),
                     ("UPDATE hookstride_data.event_plan_meter_lots SET "
-                     "authority_until=clock_timestamp()+interval '5 seconds' WHERE lot_id=%s",
+                     "authority_until=clock_timestamp()+interval '2 seconds' WHERE lot_id=%s",
                      lot_id),
                 )
                 for statement, identifier in cases:
