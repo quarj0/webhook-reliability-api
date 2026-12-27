@@ -23,7 +23,7 @@ from apps.destinations.models import (
     InboundMTLSCredential,
     ProjectMTLSEntitlement,
 )
-from apps.destinations.mtls_entitlement import mtls_contract
+from apps.destinations.mtls_entitlement import mtls_authorities, mtls_contract
 from apps.destinations.mtls_projection import PROJECTION_LIFETIME, seal_mtls_projection
 
 
@@ -54,7 +54,7 @@ def mtls_snapshot(
     project, active_destinations, ordinary_configs, delivery_key, *, fleet, authority_deadline=None
 ):
     now = timezone.now()
-    grant = mtls_contract(project, now=now)
+    authorities = mtls_authorities(project, now=now)
     runtime = ProjectMTLSEntitlement.objects.filter(
         project_id=project.pk,
         account_id=project.account_id,
@@ -66,7 +66,7 @@ def mtls_snapshot(
     inbound_runtime = bool(
         commissioned
         and (
-            grant is not None
+            bool(authorities)
             or (runtime and runtime.runtime_inbound)
             or InboundMTLSCredential.objects.filter(project=project).exists()
         )
@@ -82,6 +82,7 @@ def mtls_snapshot(
     for credential in credentials:
         record = RequiredMTLSDelivery(credential.endpoint_id, credential.generation)
         endpoint = destinations.get(credential.endpoint_id)
+        grant = mtls_contract(project, credential=credential, authorities=authorities)
         if commissioned and grant and endpoint and credential.endpoint_id in ordinary:
             try:
                 ciphertext, policy = seal_mtls_projection(
@@ -123,7 +124,7 @@ def mtls_snapshot(
         tuple(required),
         inbound_runtime,
         inbound,
-        grant.valid_until if commissioned and grant else None,
+        max(grant.valid_until for grant in authorities) if commissioned and authorities else None,
     )
 
 

@@ -138,13 +138,31 @@ def _associated_identity(endpoint, generation, enterprise_contract_id):
     )
 
 
+def _credential_identity(
+    endpoint, generation, *, enterprise_contract_id=None,
+    paid_subscription_id=None, paid_security_epoch=None,
+):
+    if enterprise_contract_id is not None:
+        if paid_subscription_id is not None or paid_security_epoch is not None:
+            raise ValueError(INVALID_CREDENTIAL)
+        return _associated_identity(endpoint, generation, enterprise_contract_id)
+    if paid_subscription_id is None or paid_security_epoch is None:
+        raise ValueError(INVALID_CREDENTIAL)
+    project = endpoint.project
+    return (
+        f"hookstride:delivery-mtls:v3:{project.account_id}:{project.pk}:"
+        f"{project.environment}:{endpoint.pk}:{receiver_url_digest(endpoint.url)}:"
+        f"{generation}:{paid_subscription_id}:{paid_security_epoch}"
+    )
+
+
 @sensitive_variables("certificate_pem", "private_key_pem")
 def encrypt_client_identity(
-    endpoint, generation, certificate_pem, private_key_pem, *, enterprise_contract_id
+    endpoint, generation, certificate_pem, private_key_pem, **binding,
 ):
     return encrypt_secret(
         json.dumps({"certificate_pem": certificate_pem, "private_key_pem": private_key_pem}),
-        _associated_identity(endpoint, generation, enterprise_contract_id),
+        _credential_identity(endpoint, generation, **binding),
     )
 
 
@@ -155,13 +173,17 @@ def decrypt_client_identity(endpoint, credential):
     # ciphertext cannot be opened under the new context.
     if (
         credential.endpoint_id != endpoint.pk
-        or credential.enterprise_contract_id is None
         or credential.revoked_at is not None
         or credential.receiver_url_digest != receiver_url_digest(endpoint.url)
     ):
         raise ValueError(INVALID_CREDENTIAL)
     raw = decrypt_secret(
         credential.credential_ciphertext,
-        _associated_identity(endpoint, credential.generation, credential.enterprise_contract_id),
+        _credential_identity(
+            endpoint, credential.generation,
+            enterprise_contract_id=credential.enterprise_contract_id,
+            paid_subscription_id=credential.paid_subscription_id,
+            paid_security_epoch=credential.paid_security_epoch,
+        ),
     )
     return json.loads(raw)

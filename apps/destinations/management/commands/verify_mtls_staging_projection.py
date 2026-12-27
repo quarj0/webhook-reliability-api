@@ -10,7 +10,7 @@ from django.utils import timezone
 from apps.billing.go_escrow import GoEscrowConflict, _target_identity
 from apps.destinations.models import EndpointMTLSCredential
 from apps.destinations.mtls_credentials import receiver_url_digest
-from apps.destinations.mtls_entitlement import mtls_contract
+from apps.destinations.mtls_entitlement import authority_filter, mtls_authorities
 from apps.webhooks.models import Endpoint, Project
 
 
@@ -60,19 +60,19 @@ class Command(BaseCommand):
         ).first()
         if project is None:
             raise CommandError("The exact projection is unavailable.")
-        contract = mtls_contract(project)
+        authorities = mtls_authorities(project)
         endpoint = Endpoint.objects.filter(
             pk=opts["destination"],
             project_id=project.pk,
             transport=Endpoint.Transport.HTTP,
             is_active=True,
         ).first()
-        if contract is None or endpoint is None:
+        if not authorities or endpoint is None:
             raise CommandError("The exact projection is unavailable.")
         now = timezone.now()
         credential = EndpointMTLSCredential.objects.filter(
+            authority_filter(authorities),
             endpoint_id=endpoint.pk,
-            enterprise_contract_id=contract.pk,
             revoked_at__isnull=True,
             required_at__isnull=False,
             receiver_url_digest=receiver_url_digest(endpoint.url),

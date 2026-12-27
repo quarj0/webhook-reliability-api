@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log"
@@ -94,9 +95,63 @@ func inboundMTLSGate(host string, lookup boundMTLSLookup, next http.Handler) htt
 	})
 }
 
+// Accept only a bounded operator-managed bundle of currently valid CA
+// certificates. A client leaf, private key, or partial PEM must not silently
+// become an additional trust anchor.
+func inboundMTLSClientRoots(raw []byte, now time.Time) (*x509.CertPool, error) {
+	roots := x509.NewCertPool()
+	count := 0
+	for remaining := bytes.TrimSpace(raw); len(remaining) > 0; {
+		if count >= 64 || !bytes.HasPrefix(remaining, []byte("-----BEGIN CERTIFICATE-----")) {
+			return nil, errMTLSInboundConfig
+		}
+		endMarker := []byte("-----END CERTIFICATE-----")
+		end := bytes.Index(remaining, endMarker)
+		if end < 0 {
+			return nil, errMTLSInboundConfig
+		}
+		end += len(endMarker)
+		encoded, rest := remaining[:end], remaining[end:]
+		if bytes.Count(encoded, []byte("-----BEGIN CERTIFICATE-----")) != 1 {
+			return nil, errMTLSInboundConfig
+		}
+		block, unparsed := pem.Decode(encoded)
+		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 ||
+			len(bytes.TrimSpace(unparsed)) != 0 {
+			return nil, errMTLSInboundConfig
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil || !cert.BasicConstraintsValid || !cert.IsCA ||
+			cert.KeyUsage&x509.KeyUsageCertSign == 0 ||
+			now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+			return nil, errMTLSInboundConfig
+		}
+		roots.AddCert(cert)
+		count++
+		remaining = bytes.TrimSpace(rest)
+	}
+	if count == 0 {
+		return nil, errMTLSInboundConfig
+	}
+	return roots, nil
+}
+
 func inboundMTLSTLSConfig(host string, pair tls.Certificate, roots *x509.CertPool) (*tls.Config, error) {
 	if !mtlsDedicatedHostname.MatchString(host) || len(host) > 253 || roots == nil ||
 		len(pair.Certificate) == 0 || pair.PrivateKey == nil {
+		return nil, errMTLSInboundConfig
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	now := time.Now()
+	if err != nil || leaf.IsCA || leaf.VerifyHostname(host) != nil ||
+		now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return nil, errMTLSInboundConfig
+	}
+	serverAuth := false
+	for _, usage := range leaf.ExtKeyUsage {
+		serverAuth = serverAuth || usage == x509.ExtKeyUsageServerAuth
+	}
+	if !serverAuth {
 		return nil, errMTLSInboundConfig
 	}
 	return &tls.Config{
@@ -136,8 +191,8 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	if err != nil {
 		log.Fatal(errMTLSInboundConfig)
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(cas) {
+	roots, err := inboundMTLSClientRoots(cas, time.Now())
+	if err != nil {
 		log.Fatal(errMTLSInboundConfig)
 	}
 	tlsConfig, err := inboundMTLSTLSConfig(host, pair, roots)
