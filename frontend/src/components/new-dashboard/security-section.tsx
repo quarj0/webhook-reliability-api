@@ -118,8 +118,8 @@ export function DeliverySecurityCard({ projectId, live, authenticated, scopeCont
         </div>
       ))}
       {!live || !authenticated ? <p className="text-zinc-400">Testing does not make live receiver network requests.</p>
-        : state?.runtime_verification === 'recent_worker_observation' ? <p className="text-zinc-400">Recent ordinary HTTP worker observation: <DashboardDate value={state.observed_at}/>. A worker that passed startup network isolation used the configured filtered proxy with redirects disabled. This is not a fleet-wide audit, diagnostic redaction verification, or mTLS readiness proof.</p>
-        : state ? <p className="text-zinc-400">No recent delivery worker observation. Required platform policies still apply.</p>
+        : state?.runtime_verification === 'recent_worker_observation' ? <p className="text-zinc-400">Last checked: <DashboardDate value={state.observed_at}/>. Delivery service passed its network safety checks. Applies only to the service checked.</p>
+        : state ? <p className="text-zinc-400">No recent network safety check is available. Required platform policies still apply.</p>
         : projectId && !loading ? <p className="text-zinc-400">Project security status could not be verified. No protection settings can be changed here.</p> : null}
     </div>
   );

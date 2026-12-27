@@ -1290,14 +1290,14 @@ test('mounted security panel distinguishes real worker observation from Testing 
   await page.route('**/api/account/authenticator',route=>route.fulfill({json:{enabled:true}}));
   await page.goto('/dashboard?mode=production&section=security');
   const panel=page.getByTestId('delivery-security-posture');
-  await expect(panel).toContainText('Recent ordinary HTTP worker observation');
-  await expect(panel).toContainText('not a fleet-wide audit');
+  await expect(panel).toContainText('Last checked');
+  await expect(panel).toContainText('Applies only to the service checked.');
   await expect(panel.getByRole('button')).toHaveCount(0);
   await expect(panel.getByText('Required policy',{exact:true})).toHaveCount(2);
   await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(panel).toContainText('Simulation only');
-  await expect(panel).not.toContainText('Recent ordinary HTTP worker observation');
+  await expect(panel).not.toContainText('Last checked');
   expect(reads).toBe(1);
 });
 

@@ -726,6 +726,9 @@ for (const [name, viewport, mobile] of [
     for(const [nav,heading] of screens){
       await navigate(page,nav,mobile);
       await expect(page.getByRole('heading',{name:heading,level:1,exact:true})).toBeVisible();
+      if (nav === 'API Keys & Security') {
+        await expect(page.getByTestId('delivery-security-posture')).toContainText('No recent network safety check is available. Required platform policies still apply.');
+      }
       if (nav === 'Workspace & Team') {
         const roster = page.getByRole('region',{name:'Workspace members'});
         await expect(roster).toContainText('fixture@example.invalid');
@@ -1057,6 +1060,7 @@ test('hardening always identifies the production project and rejects mismatched 
     environment:'production',role:'owner',is_active:true,
   }));
   const requested:string[]=[];
+  const observedAt=new Date().toISOString();
   await page.route('**/api/dashboard/live**',route=>{
     const query=new URL(route.request().url()).searchParams;
     expect(route.request().method()).toBe('GET');
@@ -1069,7 +1073,7 @@ test('hardening always identifies the production project and rejects mismatched 
       // Deliberately return the first project's receipt for the second.
       return route.fulfill({json:{project_id:first,environment:'production',policy_version:1,
         public_destination_policy:'required',diagnostic_redaction_policy:'required',
-        runtime_verification:'not_attested',observed_at:null}});
+        runtime_verification:'recent_worker_observation',observed_at:observedAt}});
     }
     if(section==='security')return route.fulfill({json:{keys:[],catalog:null,canManage:false,create:false}});
     if(section==='billing')return route.fulfill({json:{allowance:{effective_plan:'free',event_quota:50000,events_remaining:50000}}});
@@ -1082,11 +1086,20 @@ test('hardening always identifies the production project and rejects mismatched 
   await page.route('**/api/account/authenticator',route=>route.fulfill({json:{enabled:false,can_enable:true}}));
   await page.goto('/dashboard?mode=production&section=security');
   await expect(page.getByText('Required policy',{exact:true})).toHaveCount(2);
+  const panel=page.getByTestId('delivery-security-posture');
+  await expect(panel).toContainText('Last checked:');
+  await expect(panel).toContainText('Delivery service passed its network safety checks.');
+  await expect(panel).toContainText('Applies only to the service checked.');
+  await expect(panel.locator('time')).toHaveAttribute('datetime',observedAt);
+  await expect(panel.locator('time')).toContainText(/\d{1,2} [A-Za-z]{3} \d{4}.*UTC/);
+  await expect(panel.getByRole('button')).toHaveCount(0);
   await expect.poll(()=>requested.includes(first)).toBe(true);
   await page.locator('aside select').first().selectOption(second);
   await expect.poll(()=>requested.at(-1)).toBe(second);
   await expect(page.getByText('Required policy',{exact:true})).toHaveCount(0);
   await expect(page.getByText('Unavailable',{exact:true})).toHaveCount(2);
+  await expect(panel).not.toContainText('Last checked:');
+  await expect(panel.locator('time')).toHaveCount(0);
 });
 
 
