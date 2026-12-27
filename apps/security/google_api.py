@@ -84,9 +84,10 @@ class GoogleTokenView(APIView):
             user = get_user_model().objects.select_for_update().filter(
                 pk=user.pk, is_active=True, email__iexact=address, username__iexact=address,
             ).first()
-            if user is None or not OAuthIdentity.objects.select_for_update().filter(
+            identity = OAuthIdentity.objects.select_for_update().filter(
                 provider="google", subject=claims["sub"], user=user,
-            ).first():
+            ).first() if user is not None else None
+            if identity is None:
                 raise ValidationError("Google account authorization changed. Sign in again.")
             privileged = (
                 has_mfa(user)
@@ -104,7 +105,10 @@ class GoogleTokenView(APIView):
                         user, request=request, login_method=ControlToken.LoginMethod.GOOGLE,
                     ))
                 return Response(
-                    challenge_payload(user, login_method=ControlToken.LoginMethod.GOOGLE),
+                    challenge_payload(
+                        user, login_method=ControlToken.LoginMethod.GOOGLE,
+                        google_identity=identity,
+                    ),
                     status=status.HTTP_202_ACCEPTED,
                 )
             token, raw = _issue_control_token(

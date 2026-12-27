@@ -11,9 +11,10 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APIRequestFactory
 
-from apps.controlplane.models import AccountMembership, ControlToken
+from apps.controlplane.models import AccountMembership, ControlToken, OAuthIdentity
 from apps.security.control_api_views import LoginView
 from apps.security.mfa import _totp
+from apps.security.passwordless import digest
 from apps.webhooks.models import Account, Project
 
 AUTH = "/control/v2/auth/"
@@ -253,3 +254,66 @@ class RegularAuthIssuerTests(TestCase):
         self.assertEqual(fresh.login_method, ControlToken.LoginMethod.GOOGLE)
         self.assertIsNotNone(fresh.mfa_verified_at)
         self.assertTrue(fresh.matches(completed.data["token"]))
+
+    @patch("apps.security.google_api.verify_id_token")
+    def test_google_primary_mfa_rejects_rebound_or_deleted_provider_identity(self, verify):
+        verify.return_value = {
+            "sub": "issuer-google-binding",
+            "email": self.user.email,
+            "name": "Fixture",
+        }
+        for change in ("rebound", "deleted"):
+            OAuthIdentity.objects.create(
+                provider="google", subject="issuer-google-binding", user=self.user,
+            )
+            response = self.client.post(
+                AUTH + "google/verify/",
+                {"id_token": "x" * 150, "nonce": "a" * 44},
+                format="json", secure=True,
+            )
+            self.assertEqual(response.status_code, 202, response.data)
+            challenge = response.data["challenge"]
+            enrolled = self.client.post(
+                AUTH + "mfa/enroll/", {"challenge": challenge},
+                format="json", secure=True,
+            )
+            self.assertEqual(enrolled.status_code, 200, enrolled.data)
+            binding = OAuthIdentity.objects.get(provider="google", subject="issuer-google-binding")
+            if change == "rebound":
+                binding.subject = "other-subject"
+                binding.save(update_fields=["subject"])
+            else:
+                binding.delete()
+            denied = self.client.post(
+                AUTH + "mfa/complete/",
+                {"challenge": challenge,
+                 "code": _totp(enrolled.data["secret"], int(time.time()) // 30)},
+                format="json", secure=True,
+            )
+            self.assertEqual(denied.status_code, 400, denied.data)
+            self.assertFalse(ControlToken.objects.filter(user=self.user).exists())
+            OAuthIdentity.objects.filter(user=self.user).delete()
+
+    @override_settings(DASHBOARD_OPTIONAL_MFA=True)
+    def test_mfa_disable_invalidates_pre_enrollment_and_confirmed_primary_proofs(self):
+        stale_unenrolled = self.email_challenge()
+        cache.delete(f"auth:email:{digest(self.user.email)}")
+        result = self.enroll_and_complete(self.email_challenge())
+        self.assertEqual(result.status_code, 200, result.data)
+        cache.delete(f"auth:email:{digest(self.user.email)}")
+        stale_confirmed = self.email_challenge()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {result.data['token']}")
+        disabled = self.client.post(
+            "/control/v2/security/authenticator/disable/",
+            {"code": result.data["recovery_codes"][0]}, format="json", secure=True,
+        )
+        self.assertEqual(disabled.status_code, 200, disabled.data)
+        self.client.credentials()
+        for stale in (stale_unenrolled, stale_confirmed):
+            denied = self.client.post(
+                AUTH + "mfa/enroll/", {"challenge": stale}, format="json", secure=True,
+            )
+            self.assertEqual(denied.status_code, 400, denied.data)
+        # A genuine fresh sign-in can still complete the existing deferred
+        # customer flow; the security change does not revoke the replacement session.
+        self.assertTrue(ControlToken.objects.filter(user=self.user, is_active=True).exists())

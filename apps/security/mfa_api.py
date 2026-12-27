@@ -26,7 +26,7 @@ from apps.controlplane.base import (
     _auth_payload,
     _issue_control_token,
 )
-from apps.controlplane.models import ControlToken, UserMFA
+from apps.controlplane.models import ControlToken, OAuthIdentity, UserMFA
 from apps.security.mfa import check_code, has_mfa, start_enrollment
 from apps.security.mfa_policy import authenticator_optional
 from apps.security.models import RecoveryPasskey, RecoveryPasskeyChallenge
@@ -37,6 +37,35 @@ CHALLENGE_SECONDS = 600
 MAX_MFA_ATTEMPTS = 5
 SETTINGS_CHALLENGE_PREFIX = "mfa-settings."
 SETTINGS_CACHE_PREFIX = "control:mfa-settings-api:"
+GOOGLE_CHALLENGE_PREFIX = "mfa-google."
+GOOGLE_CACHE_PREFIX = "control:mfa-google-api:"
+
+
+def _mfa_generation_key(user):
+    return "control:mfa-generation:" + str(user.pk)
+
+
+def _confirmed_generation(user):
+    confirmed = UserMFA.objects.filter(user=user).values_list("confirmed_at", flat=True).first()
+    return confirmed.isoformat() if confirmed else "unenrolled"
+
+
+def _bind_mfa_generation(key, user):
+    generation_key = _mfa_generation_key(user)
+    cache.add(generation_key, secrets.token_urlsafe(32), timeout=CHALLENGE_SECONDS * 2)
+    current = cache.get(generation_key)
+    if not isinstance(current, str) or not current:
+        raise ValidationError("MFA challenge could not be started. Sign in again.")
+    cache.touch(generation_key, timeout=CHALLENGE_SECONDS * 2)
+    cache.set(key + ":mfa_generation", [current, _confirmed_generation(user)],
+              timeout=CHALLENGE_SECONDS)
+
+
+def _mfa_generation_current(key, user):
+    current = cache.get(_mfa_generation_key(user))
+    return bool(isinstance(current, str) and current and
+                cache.get(key + ":mfa_generation") == [current, _confirmed_generation(user)])
+
 
 
 class MFAStartSerializer(serializers.Serializer):
@@ -48,12 +77,16 @@ class MFACompleteSerializer(MFAStartSerializer):
 
 
 def _cache_key(challenge):
-    prefix = (SETTINGS_CACHE_PREFIX if challenge.startswith(SETTINGS_CHALLENGE_PREFIX)
-              else "control:mfa-api:")
+    if challenge.startswith(SETTINGS_CHALLENGE_PREFIX):
+        prefix = SETTINGS_CACHE_PREFIX
+    elif challenge.startswith(GOOGLE_CHALLENGE_PREFIX):
+        prefix = GOOGLE_CACHE_PREFIX
+    else:
+        prefix = "control:mfa-api:"
     return prefix + digest("control-mfa:" + challenge)
 
 
-def issue_api_challenge(user, *, login_method=None, settings_session=None):
+def issue_api_challenge(user, *, login_method=None, settings_session=None, google_identity=None):
     """Return bearer proof usable only for the MFA endpoints, never as an API token."""
     challenge = secrets.token_urlsafe(32)
     principal = str(user.pk)
@@ -64,9 +97,17 @@ def issue_api_challenge(user, *, login_method=None, settings_session=None):
         # silently drop the original-session restriction.
         challenge = SETTINGS_CHALLENGE_PREFIX + challenge
         principal = {"user": str(user.pk), "session": str(settings_session.pk)}
+    elif login_method == ControlToken.LoginMethod.GOOGLE:
+        if (google_identity is None or google_identity.user_id != user.pk
+                or google_identity.provider != "google"):
+            raise ValidationError("Google account authorization changed. Sign in again.")
+        challenge = GOOGLE_CHALLENGE_PREFIX + challenge
+        principal = {"user": str(user.pk), "identity": str(google_identity.pk),
+                     "subject": google_identity.subject}
     key = _cache_key(challenge)
     cache.set(key, principal, timeout=CHALLENGE_SECONDS)
     bind_api_challenge(key, user, timeout=CHALLENGE_SECONDS)
+    _bind_mfa_generation(key, user)
     # Preserve old challenge records during rolling deploys. Metadata cannot
     # grant admission and is only read after the existing challenge checks.
     if login_method in REGULAR_LOGIN_METHODS:
@@ -74,7 +115,7 @@ def issue_api_challenge(user, *, login_method=None, settings_session=None):
     return challenge
 
 
-def challenge_payload(user, *, login_method=None, settings_session=None):
+def challenge_payload(user, *, login_method=None, settings_session=None, google_identity=None):
     enrolling = not has_mfa(user)
     return {
         "requires_mfa": True,
@@ -84,6 +125,7 @@ def challenge_payload(user, *, login_method=None, settings_session=None):
         ),
         "challenge": issue_api_challenge(
             user, login_method=login_method, settings_session=settings_session,
+            google_identity=google_identity,
         ),
         "expires_in": CHALLENGE_SECONDS,
     }
@@ -113,13 +155,34 @@ def _challenge_principal(key):
                 or not isinstance(record["user"], str) or not isinstance(record["session"], str)):
             return None, None
         return record["user"], record["session"]
+    if key.startswith(GOOGLE_CACHE_PREFIX):
+        if (not isinstance(record, dict) or set(record) != {"user", "identity", "subject"}
+                or not all(isinstance(value, str) and value for value in record.values())):
+            return None, None
+        return record["user"], None
     return (record, None) if isinstance(record, str) else (None, None)
 
 
 def _challenge_current(key, user, *, lock=False):
     user_id, session_id = _challenge_principal(key)
-    if not user.is_active or user_id != str(user.pk) or not api_challenge_current(key, user):
+    if (not user.is_active or user_id != str(user.pk) or not api_challenge_current(key, user)
+            or not _mfa_generation_current(key, user)):
         return False
+    if key.startswith(GOOGLE_CACHE_PREFIX):
+        record = cache.get(key)
+        if not isinstance(record, dict):
+            return False
+        try:
+            identity_id = UUID(record["identity"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        identity = OAuthIdentity.objects.filter(
+            pk=identity_id, user=user, provider="google", subject=record.get("subject"),
+        )
+        if lock:
+            identity = identity.select_for_update()
+        # Materialize the exact row rather than an unlocked existence probe.
+        return identity.first() is not None
     if not key.startswith(SETTINGS_CACHE_PREFIX):
         return True
     if session_id is None:
@@ -221,7 +284,7 @@ class MFACompleteView(APIView):
         )
         cache.delete_many([
             key, attempts_key, key + ":enrollments", key + ":login_method",
-            key + ":recovery_epoch", key + ":identity_stamp",
+            key + ":recovery_epoch", key + ":identity_stamp", key + ":mfa_generation",
         ])
         response = _auth_payload(user, token, raw)
         if enrolling:
@@ -254,7 +317,7 @@ class MFAEnrollmentDeferView(APIView):
         )
         cache.delete_many([
             key, attempts_key, key + ":enrollments", key + ":login_method",
-            key + ":recovery_epoch", key + ":identity_stamp",
+            key + ":recovery_epoch", key + ":identity_stamp", key + ":mfa_generation",
         ])
         return Response(response)
 
@@ -309,6 +372,11 @@ class MFASettingsDisableView(ControlPlaneAuthenticatedView):
             raise ValidationError("Sign in with your authenticator before turning it off.")
         check_code(user, data.validated_data["code"])
         _store_preference(user)
+        # Rotate the cache generation while the same exact user is locked;
+        # any pre-disable proof (including an earlier unenrolled generation)
+        # is invalid and a missing global cache value always fails closed.
+        cache.set(_mfa_generation_key(user), secrets.token_urlsafe(32),
+                  timeout=CHALLENGE_SECONDS * 2)
         now = timezone.now()
         # Deliberate MFA disable also revokes backup factors and pending proofs.
         RecoveryPasskey.objects.filter(identity__user=user, revoked_at__isnull=True).update(
