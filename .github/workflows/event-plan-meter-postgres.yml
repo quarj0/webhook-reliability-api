@@ -9,10 +9,13 @@ on:
       - review/dev-event-plan-restricted-replay-20261227
       - review/dev-event-plan-versioned-holds-20261227
       - review/dev-versioned-hold-worker-priority-20261227
+      - review/dev-event-plan-versioned-polling-20261227
+      - review/dev-versioned-mixed-polling-hold-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
       - 'dataplane/event_plan_holds.sql'
+      - 'dataplane/event_plan_polling.sql'
       - 'dataplane/event_plan_hold_worker*'
       - 'dataplane/event_plan_outbound_acceptance*'
       - 'dataplane/versioned_outbound_acceptance_witness.sql'
@@ -162,6 +165,8 @@ jobs:
               "test_restricted_actual_https_manual_replay_scope_and_exact_debit",
               "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
               "test_versioned_outbound_hold_tls_release_and_expiry",
+              "test_versioned_polling_funded_https_and_actual_lease_ack",
+              "test_versioned_mixed_http_polling_hold_releases_no_position_before_funding",
               "test_restricted_outbound_actual_https_grandfathered_event_credit",
               "test_versioned_witness_rejects_committed_event_and_unconsumed_marker",
               "test_actual_atomic_event_plan_activation_settles_old_flex",

@@ -5,7 +5,7 @@ BEGIN
     IF to_regclass('hookstride_data.versioned_outbound_acceptance_witness') IS NOT NULL
        AND (SELECT count(*) FROM pg_attribute
             WHERE attrelid=to_regclass('hookstride_data.versioned_outbound_acceptance_witness')
-              AND attname IN('acceptance_kind','replayed_from') AND NOT attisdropped)<>2
+              AND attname IN('acceptance_kind','replayed_from','queue_kind') AND NOT attisdropped)<>3
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='prior outbound witness schema is installed';
     END IF;
 END;
@@ -16,6 +16,7 @@ $prior_witness$;
 ALTER TABLE hookstride_data.events ADD COLUMN IF NOT EXISTS versioned_acceptance_xid xid8;
 ALTER TABLE hookstride_data.delivery_outbox ADD COLUMN IF NOT EXISTS versioned_acceptance_xid xid8;
 ALTER TABLE hookstride_data.acceptance_receipts ADD COLUMN IF NOT EXISTS versioned_acceptance_xid xid8;
+ALTER TABLE hookstride_data.polling_items ADD COLUMN IF NOT EXISTS versioned_acceptance_xid xid8;
 
 CREATE OR REPLACE FUNCTION hookstride_data.stamp_versioned_acceptance_xid()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $witness$
@@ -39,12 +40,17 @@ CREATE OR REPLACE TRIGGER versioned_receipt_creation_xact
     BEFORE INSERT OR UPDATE ON hookstride_data.acceptance_receipts FOR EACH ROW
     EXECUTE FUNCTION hookstride_data.stamp_versioned_acceptance_xid();
 
+CREATE OR REPLACE TRIGGER versioned_polling_creation_xact
+    BEFORE INSERT OR UPDATE ON hookstride_data.polling_items FOR EACH ROW
+    EXECUTE FUNCTION hookstride_data.stamp_versioned_acceptance_xid();
+
 CREATE TABLE IF NOT EXISTS hookstride_data.versioned_outbound_acceptance_witness (
     event_id uuid PRIMARY KEY,
     workspace_id uuid NOT NULL,
     project_id uuid NOT NULL,
     destination_id uuid NOT NULL,
     target_id uuid NOT NULL,
+    queue_kind text NOT NULL DEFAULT 'http' CHECK(queue_kind IN('http','polling')),
     acceptance_kind text NOT NULL DEFAULT 'outbound' CHECK(acceptance_kind IN('outbound','manual_replay')),
     replayed_from uuid,
     receipt_scope text NOT NULL,
@@ -56,9 +62,36 @@ CREATE TABLE IF NOT EXISTS hookstride_data.versioned_outbound_acceptance_witness
            AND (receipt_scope IN('fanout','versioned-outbound') OR receipt_scope=destination_id::text))
        OR (acceptance_kind='manual_replay' AND replayed_from IS NOT NULL
            AND receipt_scope IN('versioned-replay','replay:'||replayed_from::text))),
+    CHECK(queue_kind='http' OR acceptance_kind='outbound'),
     CHECK(receipt_scope NOT IN('versioned-outbound','versioned-replay') OR receipt_key=event_id::text)
 );
 REVOKE ALL ON TABLE hookstride_data.versioned_outbound_acceptance_witness FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_acceptance_queue_matches(
+    event_id uuid, project_id uuid, destination_id uuid, queue_kind text, xact xid8
+) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $queue$
+BEGIN
+    IF queue_kind='http' THEN
+        PERFORM 1 FROM hookstride_data.delivery_outbox o
+        WHERE o.event_id=versioned_acceptance_queue_matches.event_id
+          AND o.scope_project=project_id AND o.scope_destination=destination_id
+          AND o.versioned_acceptance_xid=xact FOR SHARE NOWAIT;
+        RETURN FOUND AND NOT EXISTS(SELECT FROM hookstride_data.polling_items i
+            WHERE i.event_id=versioned_acceptance_queue_matches.event_id);
+    ELSIF queue_kind='polling' THEN
+        PERFORM 1 FROM hookstride_data.polling_items i
+        WHERE i.event_id=versioned_acceptance_queue_matches.event_id
+          AND i.project_id=versioned_acceptance_queue_matches.project_id
+          AND i.destination_id=versioned_acceptance_queue_matches.destination_id
+          AND i.versioned_acceptance_xid=xact AND i.position>0 FOR SHARE NOWAIT;
+        RETURN FOUND AND NOT EXISTS(SELECT FROM hookstride_data.delivery_outbox o
+            WHERE o.event_id=versioned_acceptance_queue_matches.event_id);
+    END IF;
+    RETURN false;
+END;
+$queue$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_acceptance_queue_matches(uuid,uuid,uuid,text,xid8)
+    FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION hookstride_data.guard_versioned_outbound_witness()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $witness$
@@ -88,7 +121,7 @@ BEGIN
                 encode(sha256(OLD.receipt_fingerprint||convert_to(OLD.destination_id::text,'UTF8')),'hex'),
                 OLD.acceptance_kind;
         END IF;
-        IF NOT proved AND OLD.acceptance_kind='outbound' AND EXISTS(SELECT FROM pg_attribute
+        IF NOT proved AND OLD.acceptance_kind='outbound' AND OLD.queue_kind='http' AND EXISTS(SELECT FROM pg_attribute
                   WHERE attrelid=to_regclass('hookstride_data.custom_funded_events')
                     AND attname='versioned_acceptance_xid' AND NOT attisdropped) THEN
             EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_funded_events e
@@ -113,18 +146,17 @@ BEGIN
     IF NEW.transaction_id IS DISTINCT FROM pg_current_xact_id()
        OR NEW.target_id IS DISTINCT FROM (
            SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+       OR NOT hookstride_data.versioned_acceptance_queue_matches(
+           NEW.event_id,NEW.project_id,NEW.destination_id,NEW.queue_kind,NEW.transaction_id)
        OR NOT EXISTS(
            SELECT FROM hookstride_data.events e
-           JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
            JOIN hookstride_data.acceptance_receipts r ON r.project_id=e.project_id
            JOIN hookstride_data.workspace_intake_projects b ON b.project_id=e.project_id
            WHERE e.id=NEW.event_id AND e.project_id=NEW.project_id
              AND e.destination_id=NEW.destination_id AND e.status='pending'
              AND e.replayed_from IS NOT DISTINCT FROM NEW.replayed_from
              AND b.workspace_id=NEW.workspace_id
-             AND o.scope_project=e.project_id AND o.scope_destination=e.destination_id
              AND e.versioned_acceptance_xid=NEW.transaction_id
-             AND o.versioned_acceptance_xid=NEW.transaction_id
              AND r.versioned_acceptance_xid=NEW.transaction_id
              AND r.scope=NEW.receipt_scope AND r.idempotency_key=NEW.receipt_key
              AND r.fingerprint=NEW.receipt_fingerprint
@@ -136,7 +168,7 @@ BEGIN
              AND (SELECT count(*) FROM jsonb_array_elements(r.result) item
                   WHERE item->>'id'=e.id::text AND item->>'endpoint'=e.destination_id::text
                     AND item->>'event_type'=e.event_type AND item->>'status'='pending')=1
-           FOR SHARE OF e,o,r,b NOWAIT
+           FOR SHARE OF e,r,b NOWAIT
        )
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='acceptance is not from this transaction';
     END IF;

@@ -43,6 +43,7 @@ CREATE TABLE hookstride_data.event_plan_hold_items(
  hold_id uuid NOT NULL REFERENCES hookstride_data.event_plan_holds(id) ON DELETE RESTRICT,
  event_id uuid PRIMARY KEY,
  destination_id uuid NOT NULL,
+ queue_kind text NOT NULL DEFAULT 'http' CHECK(queue_kind IN('http','polling')),
  raw_bytes integer NOT NULL CHECK(raw_bytes BETWEEN 1 AND 262144),
  body_digest bytea NOT NULL CHECK(octet_length(body_digest)=32),
  UNIQUE(hold_id,destination_id)
@@ -144,6 +145,7 @@ BEGIN
       SELECT FROM hookstride_data.event_plan_hold_items i
       LEFT JOIN hookstride_data.events e ON e.id=i.event_id
       LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
+      LEFT JOIN hookstride_data.polling_items pull ON pull.event_id=e.id
       LEFT JOIN hookstride_data.event_plan_meter_receipts m ON m.workspace_id=h.workspace_id
         AND m.project_id=h.project_id AND m.receipt_id=i.event_id
       WHERE i.hold_id=h.id AND (
@@ -155,13 +157,19 @@ BEGIN
            WHERE (r.project_id,r.scope,r.idempotency_key)=(h.project_id,h.receipt_scope,h.receipt_key)
              AND item->>'id'=i.event_id::text AND item->>'endpoint'=i.destination_id::text
              AND item->>'event_type'=e.event_type AND item->>'status'=expected_status)<>1
-       OR (h.state='held' AND (o.event_id IS NOT NULL OR m.receipt_id IS NOT NULL
+       OR (h.state='held' AND (o.event_id IS NOT NULL OR pull.event_id IS NOT NULL OR m.receipt_id IS NOT NULL
            OR sha256(convert_to(e.payload::text,'UTF8'))<>i.body_digest))
-       OR (h.state='expired' AND (o.event_id IS NOT NULL OR m.receipt_id IS NOT NULL OR e.payload<>'null'::jsonb))
-       OR (h.state='released' AND (o.event_id IS NULL OR m.receipt_id IS NULL
-         OR o.versioned_acceptance_xid IS DISTINCT FROM h.transition_xid
+       OR (h.state='expired' AND (o.event_id IS NOT NULL OR pull.event_id IS NOT NULL OR m.receipt_id IS NOT NULL OR e.payload<>'null'::jsonb))
+       OR (h.state='released' AND (m.receipt_id IS NULL
          OR m.versioned_acceptance_xid IS DISTINCT FROM h.transition_xid
-         OR o.scope_project IS DISTINCT FROM h.project_id OR o.scope_destination IS DISTINCT FROM i.destination_id
+         OR (i.queue_kind='http' AND (o.event_id IS NULL OR pull.event_id IS NOT NULL
+              OR o.versioned_acceptance_xid IS DISTINCT FROM h.transition_xid
+              OR o.scope_project IS DISTINCT FROM h.project_id
+              OR o.scope_destination IS DISTINCT FROM i.destination_id))
+         OR (i.queue_kind='polling' AND (pull.event_id IS NULL OR o.event_id IS NOT NULL
+              OR pull.versioned_acceptance_xid IS DISTINCT FROM h.transition_xid
+              OR pull.project_id IS DISTINCT FROM h.project_id
+              OR pull.destination_id IS DISTINCT FROM i.destination_id))
          OR m.target_id IS DISTINCT FROM h.target_id OR m.kind<>'outbound' OR m.payload_bytes<>i.raw_bytes
          OR m.fingerprint_sha256<>encode(sha256(h.fingerprint||convert_to(i.destination_id::text,'UTF8')),'hex')
          OR sha256(convert_to(e.payload::text,'UTF8'))<>i.body_digest))
@@ -283,7 +291,17 @@ RETURNS boolean LANGUAGE sql VOLATILE SET search_path=pg_catalog AS $hold$
        LEFT JOIN hookstride_data.destinations d ON d.id=i.destination_id AND d.project_id=h.project_id
        LEFT JOIN public.webhooks_endpoint e ON e.id=i.destination_id AND e.project_id=h.project_id
        WHERE i.hold_id=h.id AND (d.id IS NULL OR e.id IS NULL OR NOT d.active OR NOT e.is_active
-         OR d.transport<>'http' OR e.transport<>'http'))
+         OR d.transport<>i.queue_kind OR e.transport<>i.queue_kind
+         OR (i.queue_kind='polling' AND NOT EXISTS(
+           SELECT FROM hookstride_data.event_plan_polling_projection q
+           JOIN hookstride_data.polling_runtime_receipts r ON r.target_id=q.target_id AND r.login_oid=q.runtime_login_oid
+           WHERE q.project_id=h.project_id AND q.workspace_id=h.workspace_id AND q.target_id=h.target_id
+             AND q.runtime_manifest_digest=h.runtime_manifest_digest AND q.expires_at>clock_timestamp()
+             AND q.source_fence_epoch=s.django_admission_epoch AND q.admission_epoch=p.polling_admission_epoch
+             AND q.lease_epoch=p.polling_lease_epoch AND q.config_generation=p.config_generation
+             AND r.protocol='lease_v1' AND r.expires_at>clock_timestamp()
+             AND p.polling_versioned_target_id=q.target_id
+             AND hookstride_data.event_plan_polling_login_exact(q.runtime_login_oid)))))
  )
 $hold$;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_older_hold_waiting(uuid,uuid,text) FROM PUBLIC;
@@ -297,7 +315,7 @@ CREATE FUNCTION hookstride_data.event_plan_hold_outbound(
 ) RETURNS TABLE(result jsonb,accepted_at timestamptz)
 LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
 DECLARE
- input jsonb; item jsonb; raw text; destination uuid; fingerprint bytea;
+ input jsonb; item jsonb; raw text; destination uuid; fingerprint bytea; queue_kind text;
  hold_id uuid; now_at timestamptz; deadline timestamptz;
  receipt_key text; event_id uuid; output jsonb:='[]'::jsonb;
  n integer; storage_bytes bigint:=0; totals record; capacity hookstride_data.credit_hold_runtime%ROWTYPE;
@@ -330,11 +348,15 @@ BEGIN
    IF octet_length(raw) NOT BETWEEN 1 AND 262144 OR raw::jsonb IS DISTINCT FROM item->'payload'
    THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid measured held payload'; END IF;
    destination:=(item->>'endpoint')::uuid;
-   PERFORM 1 FROM hookstride_data.destinations d JOIN public.webhooks_endpoint e
+   SELECT d.transport INTO queue_kind FROM hookstride_data.destinations d JOIN public.webhooks_endpoint e
      ON e.id=d.id AND e.project_id=d.project_id
      WHERE d.project_id=tenant AND d.id=destination AND d.active AND e.is_active
-       AND d.transport='http' AND e.transport='http' FOR SHARE OF d,e NOWAIT;
-   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held destination unavailable'; END IF;
+       AND d.transport=e.transport FOR SHARE OF d,e NOWAIT;
+   IF NOT FOUND OR queue_kind NOT IN('http','polling')
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held destination unavailable'; END IF;
+   IF queue_kind='polling' THEN
+     PERFORM hookstride_data.assert_event_plan_polling(tenant,destination,target,manifest,true);
+   END IF;
    storage_bytes:=storage_bytes+greatest(octet_length(raw),octet_length(item::text))
      +pg_column_size(item)+512;
  END LOOP;
@@ -383,8 +405,9 @@ BEGIN
      created_at,idempotency_key,credit_hold_expires_at,versioned_hold_id)
    VALUES(event_id,tenant,destination,item->>'event_type',item->'payload','held_for_credits',
      now_at,nullif(request_key,''),deadline,hold_id);
-   INSERT INTO hookstride_data.event_plan_hold_items(hold_id,event_id,destination_id,raw_bytes,body_digest)
-   VALUES(hold_id,event_id,destination,octet_length(raw_payloads->>destination::text),
+   SELECT d.transport INTO queue_kind FROM hookstride_data.destinations d WHERE d.project_id=tenant AND d.id=destination;
+   INSERT INTO hookstride_data.event_plan_hold_items(hold_id,event_id,destination_id,queue_kind,raw_bytes,body_digest)
+   VALUES(hold_id,event_id,destination,queue_kind,octet_length(raw_payloads->>destination::text),
      sha256(convert_to((item->'payload')::text,'UTF8')));
    output:=output||jsonb_build_array(jsonb_build_object('id',event_id,'endpoint',destination,
      'event_type',item->>'event_type','status','held_for_credits','credit_hold_expires_at',deadline));
@@ -428,11 +451,18 @@ BEGIN
      JOIN hookstride_data.destinations d ON d.id=e.destination_id AND d.project_id=e.project_id
      JOIN public.webhooks_endpoint p ON p.id=d.id AND p.project_id=d.project_id
      WHERE i.hold_id=h.id AND e.status='held_for_credits' AND d.active AND p.is_active
-       AND d.transport='http' AND p.transport='http'
+       AND d.transport=i.queue_kind AND p.transport=i.queue_kind
      ORDER BY i.destination_id FOR SHARE OF d,p NOWAIT FOR UPDATE OF e NOWAIT
    LOOP
      IF sha256(convert_to(item.payload::text,'UTF8'))<>item.body_digest
        THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held payload differs'; END IF;
+     IF item.queue_kind='polling' THEN
+       PERFORM hookstride_data.assert_event_plan_polling(
+           h.project_id,item.destination_id,h.target_id,h.runtime_manifest_digest,true);
+       PERFORM 1 FROM hookstride_data.polling_streams stream
+       WHERE stream.project_id=h.project_id AND stream.destination_id=item.destination_id FOR UPDATE NOWAIT;
+       IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held polling stream unavailable'; END IF;
+     END IF;
      PERFORM hookstride_data.event_plan_meter_debit(h.workspace_id,h.target_id,h.project_id,item.event_id,
        'outbound',item.raw_bytes,
        encode(sha256(h.fingerprint||convert_to(item.destination_id::text,'UTF8')),'hex'));
@@ -452,7 +482,17 @@ BEGIN
  WHERE e.project_id=h.project_id AND e.versioned_hold_id=h.id AND e.status='held_for_credits';
  IF final_state='released' THEN
    INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination)
-   SELECT i.event_id,h.project_id,i.destination_id FROM hookstride_data.event_plan_hold_items i WHERE i.hold_id=h.id;
+   SELECT i.event_id,h.project_id,i.destination_id FROM hookstride_data.event_plan_hold_items i
+   WHERE i.hold_id=h.id AND i.queue_kind='http';
+   FOR item IN SELECT i.* FROM hookstride_data.event_plan_hold_items i WHERE i.hold_id=h.id
+     AND i.queue_kind='polling' ORDER BY i.destination_id
+   LOOP
+     IF hookstride_data.publish_polling_item(h.project_id,item.destination_id,item.event_id)<=0 THEN
+       RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held polling position unavailable';
+     END IF;
+     PERFORM hookstride_data.assert_event_plan_polling(
+       h.project_id,item.destination_id,h.target_id,h.runtime_manifest_digest,true);
+   END LOOP;
  END IF;
  UPDATE hookstride_data.acceptance_receipts r SET result=(
    SELECT jsonb_agg(entries.item||jsonb_build_object('status',CASE final_state WHEN 'released' THEN 'pending'
@@ -470,6 +510,11 @@ BEGIN
    END IF;
    PERFORM hookstride_data.event_plan_hold_authority(h.workspace_id,h.project_id,h.target_id,h.runtime_manifest_digest);
    PERFORM hookstride_data.event_plan_hold_worker_pin(h.target_id,h.runtime_manifest_digest);
+   FOR item IN SELECT i.destination_id FROM hookstride_data.event_plan_hold_items i
+      WHERE i.hold_id=h.id AND i.queue_kind='polling' LOOP
+     PERFORM hookstride_data.assert_event_plan_polling(
+       h.project_id,item.destination_id,h.target_id,h.runtime_manifest_digest,true);
+   END LOOP;
  END IF;
  RETURN final_state;
 END;
