@@ -68,6 +68,80 @@ class GoForwardManifestTests(TestCase):
         ))
         self.assertTrue(host.supported_runtime_paths({"dataplane/worker.go"}))
 
+    def test_exact_reviewed_nonbilling_release_accepts_offline_archive_comparator(self):
+        # Reproduce the reviewed bbb -> 69795 source inventory. The comparator
+        # is an offline recovery/CI tool, not a production execution path.
+        manifest, _ = fixture()
+        paths = {
+            ".github/workflows/ci.yml",
+            ".github/workflows/ingress-source-forward-history.yml",
+            ".github/workflows/production-go-private-compose.yml",
+            ".github/workflows/reviewed-nonbilling-schema-composition.yml",
+            ".github/workflows/webhooks-authority-forward-history.yml",
+            "apps/controlplane/management/commands/production_expand_go_schema.py",
+            "apps/controlplane/management/commands/production_expand_schema.py",
+            "apps/ingress/migrations/0011_dormant_testing_commissioning.py",
+            "apps/ingress/migrations/0012_dev_native_source_preview_choices.py",
+            "apps/ingress/migrations/0012_legacy_overlap_defaults.py",
+            "apps/ingress/migrations/0013_standard_webhooks_source.py",
+            "apps/ingress/migrations/0014_testing_simulation_receipt.py",
+            "apps/ingress/migrations/0015_workspace_testing_projects_and_simulations.py",
+            "apps/ingress/migrations/0016_testing_workspace_resources.py",
+            "apps/ingress/migrations/0017_testing_metadata_recovery.py",
+            "apps/ingress/migrations/0018_join_testing_and_production_histories.py",
+            "apps/ingress/migrations/0018_source_default_forwarding.py",
+            "apps/ingress/migrations/0019_join_legacy_defaults_and_testing_histories.py",
+            "apps/ingress/migrations/0019_testing_source_default_forwarding.py",
+            "apps/ingress/migrations/0020_join_source_defaults_and_legacy_histories.py",
+            "apps/ingress/models.py",
+            "apps/webhooks/migrations/0021_legacy_overlap_defaults.py",
+            "apps/webhooks/migrations/0021_scoped_event_key_issuance.py",
+            "apps/webhooks/migrations/0022_endpoint_auto_replay_policy_foundation.py",
+            "apps/webhooks/migrations/0023_endpoint_signing_protocol.py",
+            "apps/webhooks/migrations/0024_polling_destination_transport.py",
+            "apps/webhooks/migrations/0025_scoped_project_key_issuance.py",
+            "apps/webhooks/migrations/0026_scoped_project_resource_keys.py",
+            "apps/webhooks/migrations/0027_join_legacy_defaults_and_scoped_keys.py",
+            "apps/webhooks/models.py",
+            "dataplane/production_delivery_security_posture_draft.sql",
+            "dataplane/production_timing_history_v2.go",
+            "dataplane/production_timing_history_v2_draft.sql",
+            "dataplane/production_timing_history_v2_pg_test.go",
+            "dataplane/production_timing_history_v2_test.go",
+            "docs/INGRESS_SOURCE_SCHEMA_FORWARD_REVIEW.md",
+            "docs/PRODUCTION_DELIVERY_SECURITY_OBSERVATION_DRAFT.md",
+            "docs/RELEASE2_RESTRICTED_TIMING_HISTORY_V2.md",
+            "docs/WEBHOOK_AUTHORITY_SCHEMA_FORWARD_REVIEW.md",
+            "scripts/ci/production-isolation-runtime.py",
+            "scripts/ci/rehearse-production-security-posture-assert.sql",
+            "scripts/ci/rehearse-production-security-posture-pre.sql",
+            "scripts/ci/rehearse-production-security-posture-seed.sql",
+            "scripts/ci/rehearse-production-timing-v2-adapter.sql",
+            "scripts/ci/rehearse-production-timing-v2-assert.sql",
+            "scripts/ci/rehearse-production-timing-v2-setup.sql",
+            "scripts/ci/rehearse_ingress_source_history.py",
+            "scripts/ci/rehearse_nonbilling_schema_composition.py",
+            "scripts/ci/rehearse_production_security_lock_wait.py",
+            "scripts/ci/rehearse_reviewed_go_forward.py",
+            "scripts/ci/rehearse_webhook_authority_histories.py",
+            "scripts/ci/rootless-docker.sh",
+            "scripts/ops/database_migration_check.py",
+            "tests/test_database_migration_constraint_equivalence.py",
+        }
+        self.assertTrue(host.supported_runtime_paths(paths, go_manifest=manifest))
+        self.assertFalse(host.supported_runtime_paths(paths))
+        for unrelated in (
+            "scripts/ops/unknown_tool.py",
+            "scripts/ops/database_migration_check_extra.py",
+            "scripts/ops/database_archive.py",
+            "config/settings.py",
+            "dataplane/arbitrary.sql",
+        ):
+            with self.subTest(path=unrelated):
+                self.assertFalse(host.supported_runtime_paths(
+                    {*paths, unrelated}, go_manifest=manifest,
+                ))
+
     def test_host_root_receipt_and_exact_new_git_tree(self):
         manifest, proof = fixture()
         paths = {entry["path"] for entry in manifest["files"]}

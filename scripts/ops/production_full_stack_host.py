@@ -177,6 +177,11 @@ def retained_django_gateway_compatible(gateway, application, *, legacy_peer=None
     )
 
 
+# Offline archive comparison is used only by separately invoked recovery
+# tooling and disposable CI. The runtime controller never executes it.
+OFFLINE_REVIEW_FILES = frozenset({"scripts/ops/database_migration_check.py"})
+
+
 MIGRATION_PATH = re.compile(r"apps/([A-Za-z0-9_]+)/migrations/([0-9][A-Za-z0-9_]*)\.py")
 
 
@@ -185,7 +190,8 @@ def supported_paths(paths, *, allow_expansion=False):
     for path in paths:
         if allow_expansion and MIGRATION_PATH.fullmatch(path):
             continue
-        if path in HOST_CONTROL or path in HOST_FILES or path in NON_RUNTIME:
+        if (path in HOST_CONTROL or path in HOST_FILES or path in NON_RUNTIME
+                or path in OFFLINE_REVIEW_FILES):
             continue
         if path.startswith(("frontend/", ".github/", "scripts/ci/", "tests/", "docs/")):
             continue
