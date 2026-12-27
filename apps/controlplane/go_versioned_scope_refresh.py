@@ -97,6 +97,7 @@ def scope_publishers(target_id):
         "custom_scope": "HOOKSTRIDE_CUSTOM_SCOPE_PUBLISHER_DSN",
         "polling_publisher": "HOOKSTRIDE_VERSIONED_POLLING_PUBLISHER_DSN",
         "replay_publisher": "HOOKSTRIDE_VERSIONED_REPLAY_PUBLISHER_DSN",
+        "inbound_scope": "HOOKSTRIDE_VERSIONED_INBOUND_SCOPE_DSN",
     }
     dsns = {kind: os.environ.get(name, "") for kind, name in dsn_names.items()}
     parsed = {kind: _strict_url(dsn) for kind, dsn in dsns.items()}
@@ -258,6 +259,7 @@ def refresh_workspace_scope(workspace_id, target_id, scope):
 
 def refresh_versioned_workspace(target, workspace_id, target_id, delivery_key, scope):
     """After actual config commit, refresh financial scope then optional transports."""
+    from apps.controlplane.go_versioned_inbound_refresh import publish_versioned_workspace_inbound
     from apps.controlplane.go_versioned_polling_refresh import publish_versioned_workspace_polling
     from apps.controlplane.go_versioned_replay_refresh import publish_versioned_workspace_replay
 
@@ -265,7 +267,7 @@ def refresh_versioned_workspace(target, workspace_id, target_id, delivery_key, s
     ready = refresh_workspace_scope(workspace_id, target_id, scope)
     # Historical funded polling and recovery must remain separately
     # maintainable after commercial expiry. They never mint new credits.
-    for kind in ("polling_publisher", "replay_publisher"):
+    for kind in ("polling_publisher", "replay_publisher", "inbound_scope"):
         _assert_connection(publishers[kind], identity)
     publish_versioned_workspace_polling(
         target, publishers["polling_publisher"], workspace_id, expected_target_id=target_id,
@@ -274,7 +276,10 @@ def refresh_versioned_workspace(target, workspace_id, target_id, delivery_key, s
         target, publishers["replay_publisher"], workspace_id, delivery_key,
         expected_target_id=target_id,
     )
-    if not ready:
+    inbound_ready = publish_versioned_workspace_inbound(
+        publishers["inbound_scope"],workspace_id,target_id,manifest,
+    )
+    if not ready or not inbound_ready:
         return False
     # Exact current committed source generation and all currently active
     # polling routes must be usable before claiming a completed scope cycle.
@@ -289,6 +294,23 @@ def refresh_versioned_workspace(target, workspace_id, target_id, delivery_key, s
                         OR p.versioned_delivery_target_id IS DISTINCT FROM %s
                         OR NOT hookstride_data.versioned_delivery_configuration_fresh(s.id,false)))
                """,(workspace_id,target_id,target_id),
+        )
+        if cursor.fetchone() != (True,):
+            return False
+        cursor.execute(
+            """SELECT NOT EXISTS(
+                 SELECT FROM public.ingress_incomingsource r
+                 JOIN public.webhooks_project p ON p.id=r.project_id
+                 LEFT JOIN hookstride_data.event_plan_inbound_source_projection x
+                   ON x.source_id=r.id AND x.project_id=p.id AND x.workspace_id=p.account_id
+                 LEFT JOIN hookstride_data.inbound_source_configs c
+                   ON c.id=r.id AND c.project_id=p.id
+                 WHERE p.account_id=%s AND p.is_active AND p.environment='production'
+                   AND r.is_active AND (x.source_id IS NULL OR x.target_id IS DISTINCT FROM %s
+                     OR x.expires_at<=clock_timestamp()
+                     OR x.source_revision IS DISTINCT FROM r.updated_at
+                     OR x.snapshot_sha256 IS DISTINCT FROM sha256(c.config)))""",
+            (workspace_id,target_id),
         )
         if cursor.fetchone() != (True,):
             return False

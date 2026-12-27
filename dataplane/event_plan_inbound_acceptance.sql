@@ -277,7 +277,7 @@ BEGIN
           AND lp.project_id=projection.project_id AND lp.workspace_id=projection.workspace_id
         WHERE l.lot_id=projection.lot_id AND l.workspace_id=projection.workspace_id
           AND l.target_id=projection.target_id
-          AND l.policy='payload-64kib-v1' AND l.published_at=l.activated_at
+          AND l.policy IN('event-v1','payload-64kib-v1') AND l.published_at=l.activated_at
           AND l.runtime_manifest_digest=expected_manifest AND l.activated_at<=clock_timestamp()
         FOR SHARE OF l,lp NOWAIT;
         IF NOT FOUND THEN RETURN NULL; END IF;
@@ -341,7 +341,7 @@ BEGIN
           AND lp.project_id=projection.project_id AND lp.workspace_id=projection.workspace_id
         WHERE l.lot_id=projection.lot_id AND l.workspace_id=projection.workspace_id
           AND l.target_id=projection.target_id
-          AND l.policy='payload-64kib-v1' AND l.published_at=l.activated_at
+          AND l.policy IN('event-v1','payload-64kib-v1') AND l.published_at=l.activated_at
           AND l.sealed_at IS NULL AND l.authority_until>clock_timestamp()
           AND l.activated_at<=clock_timestamp()
           AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())

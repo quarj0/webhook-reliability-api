@@ -156,6 +156,24 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		}
 		return receipt
 	}
+	if mode == "publisher-one" {
+		prefix := `{"id":"published-one","type":"fixture.fanout","n":`
+		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
+		send(source, body, false, 401)
+		send(foreign, body, true, 404)
+		first := parse(send(source, body, true, 200), 1, false)
+		if parse(send(source, body, true, 200), 1, true).ID != first.ID {
+			t.Fatal("published source duplicate changed")
+		}
+		// Exhaust the remaining three grandfathered event-v1 units, then
+		// verify a newly metered raw-body notification under the new pack.
+		for index := 0; index < 4; index++ {
+			prefix := `{"id":"published-` + strconv.Itoa(index) + `","type":"fixture.fanout","n":`
+			body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
+			parse(send(source, body, true, 200), 1, false)
+		}
+		return
+	}
 	if strings.HasPrefix(mode, "provider-") {
 		prefix := `{"id":"fanout-one","type":"fixture.fanout","n":`
 		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"

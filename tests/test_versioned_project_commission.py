@@ -1,18 +1,23 @@
 """Actual disposable source and target project commissioning, no live writes."""
 
+import base64
 import os
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import quote, urlencode
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
+from django.test import override_settings
 from psycopg import Error, connect
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.event_plan_runtime import activate_paid_event_plan
 from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.go_fleet_commission import commission_workspace
+from apps.controlplane.go_versioned_inbound_refresh import publish_versioned_workspace_inbound
+from apps.ingress.models import EventRoute, IncomingSource
 from apps.webhooks.models import APIKey, Endpoint, Project
 from tests.test_event_plan_meter_foundation import ROOT, EventPlanMeterFoundationTests
 
@@ -30,6 +35,9 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             publisher,
             "event_plan_router_fixture",
             "event_plan_outbound_fixture",
+            "versioned_inbound_scope_fixture",
+            "versioned_inbound_base_fixture",
+            "event_plan_inbound_fixture",
         )
         with connection.cursor() as cursor:
             for filename in (
@@ -331,3 +339,135 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             new.django_admission_epoch,
         )
         self.assertEqual(WorkspaceGoAllocation.objects.count(), before)
+        self._exercise_inbound_source_publication(new,endpoint,args,dsn,binary)
+
+
+    def _exercise_inbound_source_publication(self, project, endpoint, args, dsn, binary):
+        # Reuse the actual same-DB source and target configuration prepared
+        # above, not a synthetic hand-inserted source projection.
+        cfg=connection.settings_dict
+        key=b"b"*32
+        with override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(key).decode()):
+            source=IncomingSource.objects.create(
+                project=project,name="Actual publisher source",provider="custom",
+                go_managed=True,signing_secret="synthetic-versioned-custom-source-secret",
+            )
+            EventRoute.objects.create(source=source,endpoint=endpoint,event_pattern="fixture.fanout")
+            with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
+                self.assertIn(commission_workspace(target,**{**args,"inbound_key":key}),
+                              {"refreshed","draining"})
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT lot_id FROM hookstride_data.event_plan_meter_lots "
+                    "WHERE workspace_id=%s AND sealed_at IS NULL ORDER BY lot_id",
+                    (project.account_id,),
+                )
+                lots=[row[0] for row in cursor.fetchall()]
+            with self._scope_publisher() as scope:
+                for lot in lots:
+                    self.assertIsNotNone(self._publish_scope(scope,lot))
+            with connection.cursor() as cursor:
+                cursor.execute((ROOT/"dataplane/versioned_billing_connection_identity.sql").read_text())
+                cursor.execute((ROOT/"dataplane/versioned_inbound_scope_publisher.sql").read_text())
+                cursor.execute(
+                    """INSERT INTO hookstride_data.versioned_billing_connection_pin
+                       (singleton,base_login_oid,target_id,runtime_manifest_digest,database_oid,
+                        system_identifier_sha256,server_address,server_port,commissioning_until)
+                       SELECT true,'versioned_inbound_base_fixture'::regrole::oid,%s,%s,d.oid,
+                          encode(sha256(convert_to(c.system_identifier::text,'UTF8')),'hex'),
+                          inet_server_addr(),inet_server_port(),clock_timestamp()+interval '1 hour'
+                       FROM pg_database d CROSS JOIN pg_control_system() c
+                       WHERE d.datname=current_database()""",(self.target,"b"*64),
+                )
+                for role,signatures in (
+                    ("versioned_inbound_scope_fixture",(
+                        "publish_versioned_inbound_source(uuid,text,uuid,uuid)",
+                        "versioned_billing_connection_identity()",
+                    )),
+                    ("event_plan_inbound_fixture",(
+                        "event_plan_inbound_snapshot(uuid,uuid)",
+                        "event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[])",
+                        "versioned_billing_role_heartbeat(text,uuid,text)",
+                        "versioned_billing_connection_identity()",
+                    )),
+                ):
+                    for signature in signatures:
+                        cursor.execute(f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} "
+                                       f"TO {role}")
+                cursor.execute(
+                    """INSERT INTO hookstride_data.versioned_billing_role_commission
+                       (kind,login_oid,target_id,runtime_manifest_digest,commissioning_until)
+                       VALUES('inbound_scope','versioned_inbound_scope_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()+interval '1 hour'),
+                             ('inbound','event_plan_inbound_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()+interval '1 hour')""",
+                    (self.target,"b"*64,self.target,"b"*64),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_inbound_runtime
+                       VALUES(true,'event_plan_inbound_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()-interval '1 second')""",(self.target,"b"*64),
+                )
+                cursor.execute("SELECT count(*) FROM "
+                               "hookstride_data.event_plan_inbound_source_projection")
+                self.assertEqual(cursor.fetchone(),(0,))
+            ca=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
+            self.assertTrue(Path(ca).is_file())
+            def tls(login):
+                query=urlencode({"sslmode":"verify-full","sslrootcert":ca})
+                return (f"postgresql://{login}:synthetic-new-project@{cfg['HOST']}:{cfg['PORT']}/"
+                        f"{quote(cfg['NAME'],safe='')}?{query}")
+            with connect(tls("versioned_inbound_scope_fixture"),autocommit=True) as publisher:
+                self.assertTrue(publish_versioned_workspace_inbound(
+                    publisher,project.account_id,self.target,"b"*64,
+                ))
+                self.assertEqual(publisher.execute(
+                    "SELECT hookstride_data.publish_versioned_inbound_source(%s,%s,%s,%s)",
+                    (self.target,"b"*64,uuid4(),source.pk),
+                ).fetchone(),(False,))
+                with self.assertRaises(Error):
+                    publisher.execute("SELECT * FROM hookstride_data.inbound_source_configs")
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT x.project_id,x.workspace_id,x.target_id,x.source_revision,
+                                  x.snapshot_sha256=sha256(c.config),x.expires_at>clock_timestamp()
+                           FROM hookstride_data.event_plan_inbound_source_projection x
+                           JOIN hookstride_data.inbound_source_configs c ON c.id=x.source_id
+                           WHERE x.source_id=%s""",(source.pk,),
+                    )
+                    self.assertEqual(cursor.fetchone(),
+                                     (project.pk,project.account_id,self.target,source.updated_at,True,True))
+                with connect(tls("event_plan_inbound_fixture"),autocommit=True) as inbound:
+                    inbound.execute(
+                        "SELECT hookstride_data.versioned_billing_role_heartbeat('inbound',%s,%s)",
+                        (self.target,"b"*64),
+                    )
+                result=subprocess.run(
+                    [binary,"-test.run","^TestVersionedInboundRestrictedHTTPS$","-test.v"],
+                    timeout=45,check=False,capture_output=True,text=True,
+                    env={
+                        "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                        "HOOKSTRIDE_VERSIONED_INBOUND_TEST_DSN":tls("event_plan_inbound_fixture"),
+                        "HOOKSTRIDE_VERSIONED_INBOUND_MODE":"publisher-one",
+                        "HOOKSTRIDE_VERSIONED_INBOUND_SOURCE":str(source.pk),
+                        "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_SOURCE":str(uuid4()),
+                        "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_DESTINATION":str(uuid4()),
+                    },
+                )
+                self.assertEqual(result.returncode,0,result.stdout[-3000:])
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT policy,count(*),sum(units),min(payload_bytes),max(payload_bytes)
+                           FROM hookstride_data.event_plan_meter_receipts
+                           WHERE project_id=%s AND kind='inbound'
+                           GROUP BY policy ORDER BY policy""",
+                        (project.pk,),
+                    )
+                    self.assertEqual(cursor.fetchall(),[
+                        ("event-v1",4,4,65537,65537),("payload-64kib-v1",1,2,65537,65537),
+                    ])
+                source.name="Current source changed"
+                source.save(update_fields=["name","updated_at"])
+                self.assertFalse(publish_versioned_workspace_inbound(
+                    publisher,project.account_id,self.target,"b"*64,
+                ))
