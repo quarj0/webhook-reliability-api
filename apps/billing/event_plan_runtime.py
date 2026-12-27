@@ -77,28 +77,69 @@ def versioned_workspace_resource_plan(workspace_id):
             return ("unavailable",None)
         with transaction.atomic(),connection.cursor() as cursor:
             cursor.execute(
-                """SELECT l.kind,l.consumed<l.allocated
+                """SELECT EXISTS(
+                   SELECT FROM public.billing_eventplanpurchase p
+                   WHERE p.workspace_id=%(workspace)s AND p.activated_at<=clock_timestamp()
+                     AND p.revoked_at IS NULL AND p.seal_requested_at IS NULL
+                     AND p.activation_review_at IS NULL
+                     AND (p.period_ends_at IS NULL OR p.period_ends_at>clock_timestamp())
+                     AND NOT EXISTS(SELECT FROM public.billing_eventplanlotreconciliation r
+                                    WHERE r.purchase_id=p.id)
+                     AND NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
+                       WHERE l.purchase_id=p.id AND l.workspace_id=p.workspace_id
+                         AND l.sealed_at IS NULL)
+                   UNION ALL
+                   SELECT FROM public.billing_eventplanfreeperiod f
+                   WHERE f.workspace_id=%(workspace)s AND f.sealed_at IS NULL
+                     AND f.period_ends_at>clock_timestamp()
+                     AND NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
+                       WHERE l.free_period_id=f.id AND l.workspace_id=f.workspace_id
+                         AND l.sealed_at IS NULL)
+                   UNION ALL
+                   SELECT FROM public.billing_eventplanlegacyreservation r
+                   WHERE r.workspace_id=%(workspace)s AND r.revoked_at IS NULL
+                     AND r.reconciled_at IS NULL
+                     AND NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
+                       WHERE l.source_reservation_id=r.id AND l.workspace_id=r.workspace_id
+                         AND l.sealed_at IS NULL)
+                   UNION ALL
+                   SELECT FROM hookstride_data.workspace_intake_grants g
+                   WHERE g.workspace_id=%(workspace)s AND g.sealed_at IS NULL)""",
+                {"workspace":workspace_id},
+            )
+            if cursor.fetchone()[0] is True:
+                return ("unavailable",None)
+            cursor.execute(
+                """SELECT l.kind,l.consumed<l.allocated,
+                          a.id IS NOT NULL AND l.published_at=l.activated_at
+                            AND l.consumed BETWEEN 0 AND l.allocated
+                            AND hookstride_data.event_plan_meter_source_matches(l)
                    FROM hookstride_data.event_plan_meter_lots l
-                   JOIN hookstride_data.workspace_escrow_authority a
+                   LEFT JOIN hookstride_data.workspace_escrow_authority a
                      ON a.singleton AND a.id=l.target_id
-                   WHERE l.workspace_id=%s AND l.published_at=l.activated_at
+                   WHERE l.workspace_id=%s
                      AND l.sealed_at IS NULL AND l.activated_at<=clock_timestamp()
                      AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
-                     AND (l.kind IN('free','team') OR l.consumed<l.allocated)
-                     AND hookstride_data.event_plan_meter_source_matches(l)
-                   ORDER BY (l.kind='team') DESC,l.lot_id LIMIT 65""",
+                   ORDER BY (l.kind='team') DESC,(l.consumed<l.allocated) DESC,l.lot_id LIMIT 65""",
                 (workspace_id,),
             )
             rows=cursor.fetchall()
+            if len(rows)>64 or any(valid is not True for _,_,valid in rows):
+                return ("unavailable",None)
+            rows=[(kind,available) for kind,available,_ in rows]
     except DatabaseError:
         return ("unavailable",None)
     if any(kind=="team" for kind,_ in rows):
         return ("team",10)
     if any(kind=="flex" and available for kind,available in rows):
         return ("flex",3)
+    if any(kind=="flex" for kind,_ in rows):
+        # Existing prepaid terms: an exact, still-open depleted Flex pack
+        # keeps paid feature identity but admits no additional project.
+        return ("flex",1)
     if any(kind=="free" for kind,_ in rows):
         return ("free",1)
-    # No legacy/Free reopening from absent, exhausted or partial target
+    # No legacy/Free reopening from absent, sealed or partial target
     # evidence; a separate commissioned Free/financial transition owns it.
     return ("unavailable",None)
 
