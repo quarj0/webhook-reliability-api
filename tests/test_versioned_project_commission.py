@@ -3,8 +3,9 @@
 import base64
 import os
 import subprocess
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, timedelta
 from pathlib import Path
+from time import sleep
 from unittest.mock import patch
 from urllib.parse import quote, urlencode
 from uuid import uuid4
@@ -593,7 +594,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         previous=(current-timedelta(days=1)).replace(day=1)
         old=WorkspaceGoAllocation.objects.create(
             workspace_id=workspace,target_id=self.target,source=WorkspaceGoAllocation.Source.FREE,
-            epoch=1,month=previous,expires_at=datetime.combine(current,time.min,UTC),
+            epoch=1,month=previous,expires_at=timezone.now()+timedelta(seconds=8),
             units=50000,project_ids=[str(project.pk)],
         )
         with connection.cursor() as cursor:
@@ -632,6 +633,29 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 "INSERT INTO hookstride_data.monthly_usage(project_id,month,accepted) "
                 "VALUES(%s,%s,3)",(project.pk,previous),
             )
+        # The actual legacy intake trigger must fund the historical fixture
+        # before the old grant expires. Wait for its real short database lease;
+        # no trigger disable, fake accepted total, or clock substitution.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT %s-clock_timestamp()", (old.expires_at,))
+            seconds=cursor.fetchone()[0].total_seconds()
+        sleep(max(0,seconds)+0.1)
+        subscription=project.subscription
+        old_code,old_status,old_metadata=subscription.plan_code,subscription.status,subscription.metadata
+        subscription.plan_code="flex"
+        subscription.status="active"
+        subscription.metadata={"flex_credits":0}
+        subscription.save(update_fields=["plan_code","status","metadata"])
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT hookstride_data.versioned_legacy_free_calendar_workspace(%s,%s)",
+                (workspace,self.target),
+            )
+            self.assertEqual(cursor.fetchone(),(False,))
+        subscription.plan_code,subscription.status,subscription.metadata=(
+            old_code,old_status,old_metadata,
+        )
+        subscription.save(update_fields=["plan_code","status","metadata"])
         bootstrap={**args,"workspace_id":workspace}
         gate="apps.billing.event_plan_free.free_period_runtime_ready"
         with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
