@@ -13,7 +13,10 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 
 from apps.billing.plan_policy import FEATURE_PLANS
-from apps.billing.workspace_entitlements import workspace_entitlement
+from apps.billing.workspace_entitlements import (
+    verified_versioned_resource_plan,
+    workspace_entitlement,
+)
 from apps.ingress.secrets import decrypt_secret, encrypt_secret
 from apps.webhooks.security import validate_public_webhook_url
 
@@ -35,6 +38,14 @@ def available_channels(project):
         return []
     if len(key) != 32:
         return []
+    versioned = verified_versioned_resource_plan(project.account_id)
+    if versioned is not None:
+        if versioned[0] == "unavailable":
+            return []
+        return [
+            kind for kind in KINDS
+            if versioned[0] in FEATURE_PLANS[PLAN_FEATURES[kind]]
+        ]
     plan = workspace_entitlement(project).plan
     if plan == "free":
         return []

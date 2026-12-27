@@ -15,6 +15,11 @@ from apps.controlplane.go_fleet_commission import _require_guards, commission_wo
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
+from apps.controlplane.go_versioned_project_commission import has_versioned_workspace_history
+from apps.controlplane.go_versioned_scope_refresh import (
+    refresh_versioned_workspace,
+    scope_publishers,
+)
 from apps.destinations.models import StudioVerifier
 from apps.events.django_admission import AdmissionFreezeConflict
 from apps.webhooks.models import Account, Project
@@ -208,6 +213,28 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Fleet database preflight failed (SQLSTATE {exc.sqlstate or 'unknown'})."
                 ) from None
+            # Installed normal versioned authority selects the same-DB
+            # publishers automatically. No per-workspace or plan feature flag.
+            try:
+                with target.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT CASE WHEN to_regclass(
+                          'hookstride_data.versioned_billing_connection_pin') IS NULL
+                          THEN 'legacy' ELSE 'versioned' END""",
+                    )
+                    capability = cursor.fetchone()
+            except psycopg.Error:
+                raise CommandError("Versioned fleet capability unavailable.") from None
+            if capability not in {("legacy",), ("versioned",)}:
+                raise CommandError("Versioned fleet capability unavailable.")
+            versioned_scope = None
+            if capability == ("versioned",):
+                try:
+                    versioned_scope = connections.enter_context(
+                        scope_publishers(options["expected_target_id"]),
+                    )
+                except (GoEscrowConflict, DatabaseError, psycopg.Error):
+                    raise CommandError("Versioned fleet publisher identity unavailable.") from None
             if options["check"]:
                 self.stdout.write("Fleet target identity, roles and database guards verified.")
                 return
@@ -226,7 +253,18 @@ class Command(BaseCommand):
                         polling_publisher=polling_publisher,
                         **roles,
                     )
-                    if publisher is not None and state in {"activated", "refreshed"}:
+                    if versioned_scope is not None and has_versioned_workspace_history(
+                        target, workspace,
+                    ):
+                        # commission_workspace's owner transaction is already
+                        # committed; restricted publication must not hold its locks.
+                        ready = refresh_versioned_workspace(
+                            target, workspace, options["expected_target_id"], delivery,
+                            versioned_scope,
+                        )
+                        state = ("refreshed" if ready and state == "draining"
+                                 else state if ready else "draining")
+                    elif publisher is not None and state in {"activated", "refreshed"}:
                         publish_workspace_replay(target, publisher, workspace, delivery)
                     counts[state] += 1
                 except (GoEscrowConflict, AdmissionFreezeConflict, ProjectSyncConflict) as exc:

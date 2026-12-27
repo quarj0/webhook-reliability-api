@@ -10,7 +10,7 @@ FREE_HOURLY_LIMIT = 1
 
 
 def paid_alert_plan(account_id):
-    return effective_resource_plan(account_id) in {"flex", "team"}
+    return effective_resource_plan(account_id) in {"flex", "team", "custom"}
 
 
 def active_failure_alert(preference, owner):
