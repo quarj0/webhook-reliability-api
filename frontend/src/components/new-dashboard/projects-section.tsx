@@ -5,6 +5,19 @@
 import { Check, Copy, FolderKanban, Plus, Trash2 } from 'lucide-react';
 import { PlanUpgradeNotice } from './plan-upgrade';
 
+import { relativeEventTime } from './delivery-telemetry';
+
+export function ProvisioningStatus({project}) {
+  const stamp = project?.report?.synced_at;
+  if (stamp === null) return <span className="text-zinc-400">Pending</span>;
+  if (typeof stamp !== 'string' || !Number.isFinite(Date.parse(stamp)))
+    return <span className="text-zinc-400">Unavailable</span>;
+  const stale = project.observedAt - Date.parse(stamp) >= 300000;
+  return <span title={stamp} className={stale ? 'text-amber-400' : 'text-emerald-400'}>
+    {stale ? 'Last sync' : 'Synced'} ({relativeEventTime(stamp, project.observedAt)})
+  </span>;
+}
+
 export function ProjectsSection({
   projects, live, currentPlan, canCreateLive, setShowCreateProjectModal,
   projectInventory, activeProjectId, setActiveProjectId, setProjectToDelete,
@@ -14,6 +27,9 @@ export function ProjectsSection({
   const membership = liveInventory.memberships.find(m => accountId && m.account_id === accountId)
     ?? (liveInventory.memberships.length === 1 ? liveInventory.memberships[0] : null);
   const slots = membership?.project_allowance;
+  const showLimit = live && Number.isSafeInteger(slots?.active_project_limit)
+    && slots.active_project_limit > 0 && projects.every(p => p.accountId === membership?.account_id);
+  const metric = value => Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString() : '—';
   const full = live
     ? !canCreateLive && membership?.can_create_project === false && ["owner","admin"].includes(membership?.role)
       && slots?.remaining_project_slots === 0 && Number.isSafeInteger(slots?.active_projects)
@@ -26,7 +42,7 @@ export function ProjectsSection({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-zinc-100">
-                    Workspace Projects ({projects.length}{live ? '' : ' / ' + currentPlan.projectLimit})
+                    Workspace Projects ({projects.length}{live ? (showLimit ? ' / ' + slots.active_project_limit : '') : ' / ' + currentPlan.projectLimit})
                   </h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
                     Manage projects with isolated policies, resources and retention.
@@ -123,10 +139,10 @@ export function ProjectsSection({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                         <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                           <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                            Project Setup
+                            Data Plane Provisioning
                           </span>
                           <span className="font-mono text-emerald-400 mt-0.5 block">
-                            {live ? 'Not reported' : proj.engineProvisioned ? `Synced (${proj.syncedAt})` : 'Pending'}
+                            {live ? <ProvisioningStatus project={proj} /> : proj.engineProvisioned ? `Synced (${proj.syncedAt})` : 'Pending'}
                           </span>
                         </div>
                         <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
@@ -134,7 +150,7 @@ export function ProjectsSection({
                             Period Usage & Resources
                           </span>
                           <span className="font-mono text-zinc-200 mt-0.5 block">
-                            {live ? 'Open project to view live usage' : <>{(proj.eventsThisPeriod || 0).toLocaleString()} ev • {proj.destinationsCount} dest • {proj.sourcesCount} sources • {proj.activeKeysCount} keys</>}
+                            {live ? <>{metric(proj.report?.events)} ev • {metric(proj.report?.destinations)} dest • {metric(proj.report?.sources)} sources • {metric(proj.report?.active_keys)} keys</> : <>{(proj.eventsThisPeriod || 0).toLocaleString()} ev • {proj.destinationsCount} dest • {proj.sourcesCount} sources • {proj.activeKeysCount} keys</>}
                           </span>
                         </div>
                       </div>

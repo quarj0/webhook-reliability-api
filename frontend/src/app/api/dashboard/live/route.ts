@@ -25,10 +25,10 @@ const record = (v: unknown): v is Row => !!v && typeof v === "object" && !Array.
 const reply = (data: unknown, status = 200) => NextResponse.json(data, { status, headers });
 const failure = (status: number) => reply({ detail: status === 401 ? "Session expired. Sign in again." : status === 403 ? "Permission denied." : status === 404 || status === 410 ? "Resource unavailable." : status === 405 ? "This backend operation is not available." : "Backend request failed." }, [400, 401, 403, 404, 405, 409, 410, 429].includes(status) ? status : 503);
 
-async function read(token: string, path: string, signal?: AbortSignal) {
+async function read(token: string, path: string, signal?: AbortSignal, headers?: HeadersInit) {
   try {
     const timeout = AbortSignal.timeout(5000);
-    const response = await djangoFetch(path, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, token);
+    const response = await djangoFetch(path, { headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, token);
     return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
       pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
         ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
@@ -100,9 +100,10 @@ export async function GET(request: NextRequest) {
   // and the fresh project membership inventory have succeeded. No cache.
   const gatePromise = environmentGate(token, request.signal);
   const invalid = async () => (await gatePromise) ?? failure(400);
-  const preflight = () => Promise.all([
+  const preflight = (report = false) => Promise.all([
     gatePromise,
-    read(token, "/control/v2/projects/?environment=production", request.signal),
+    read(token, "/control/v2/projects/?environment=production", request.signal,
+      report ? { "X-Hookstride-Project-Report": "1" } : undefined),
   ]);
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
@@ -170,7 +171,7 @@ export async function GET(request: NextRequest) {
   }
   if (!section && !projectId && query.size === 0) {
     const [[gate, inventory], profile] = await Promise.all([
-      preflight(),
+      preflight(true),
       read(token, "/control/v2/me/", request.signal),
     ]);
     if (gate) return gate;

@@ -617,7 +617,8 @@ for (const [name, viewport, mobile] of [
     const projectId = '11111111-1111-4111-8111-111111111111';
     const workspace = {account_id:workspaceId,account_name:'Fixture Workspace',role:'owner',can_create_project:true};
     const project = {id:projectId,account_id:workspaceId,account_name:workspace.account_name,
-      name:'Production acceptance',slug:'production-acceptance',environment:'production',role:'owner',is_active:true};
+      name:'Production acceptance',slug:'production-acceptance',environment:'production',role:'owner',is_active:true,
+      report:{synced_at:new Date().toISOString(),events:1456,destinations:2,sources:1,active_keys:0}};
     const allowance = {effective_plan:'team',event_quota:250000,events_used:0,events_remaining:250000};
     const reads = new Map<string,unknown>([
       ['/api/support/human?page=1',{tickets:[],next_page:null}],
@@ -700,7 +701,7 @@ for (const [name, viewport, mobile] of [
     await page.route('**/api/control/workspaces/'+workspaceId+'/team', route => {
       expect(route.request().method()).toBe('GET');
       return route.fulfill({json:{id:workspaceId,role:'owner',canInvite:true,
-        members:[{id:'33333333-3333-4333-8333-333333333333',email:'fixture@example.invalid',role:'owner'}],invitations:[]}});
+        members:[{id:'33333333-3333-4333-8333-333333333333',email:'fixture@example.invalid',role:'owner',mfaEnabled:false}],invitations:[]}});
     });
     await page.route('**/api/account/authenticator', route => {
       expect(route.request().method()).toBe('GET');
@@ -714,10 +715,22 @@ for (const [name, viewport, mobile] of [
     await page.getByPlaceholder('e.g. Checkout Core EU').fill('Production acceptance');
     await page.getByRole('button',{name:'Provision Project'}).click();
     await expect(page.getByRole('heading',{name:project.name,exact:true})).toBeVisible();
+    await expect(page.getByText('Synced (just now)',{exact:true})).toBeVisible();
+    await expect(page.getByText('1,456 ev • 2 dest • 1 sources • 0 keys')).toBeVisible();
     expect(provisionRequests).toBe(1);
     for(const [nav,heading] of screens){
       await navigate(page,nav,mobile);
       await expect(page.getByRole('heading',{name:heading,level:1,exact:true})).toBeVisible();
+      if (nav === 'Workspace & Team') {
+        const roster = page.getByRole('region',{name:'Workspace members'});
+        await expect(roster).toContainText('fixture@example.invalid');
+        await expect(roster).toContainText('All Projects');
+        await expect(roster).toContainText('Not Enrolled');
+        await expect(roster.getByRole('columnheader')).toHaveText(['Member','Role','Project Access','MFA','Status']);
+        await expect(page.getByRole('heading',{name:'Workspace management'})).toHaveCount(1);
+        await expect(page.getByRole('button',{name:'Delete workspace',exact:true})).toHaveCount(1);
+        expect(await roster.evaluate(el => el.previousElementSibling?.textContent)).toContain('Invite Team Collaborator');
+      }
       await assertCardSpacing(page);
       await assertThemeAndViewport(page, colorScheme);
     }

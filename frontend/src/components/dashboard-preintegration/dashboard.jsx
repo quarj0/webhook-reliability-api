@@ -11,6 +11,7 @@ import { ProjectHardening } from '../new-dashboard/security-section';
 import { accountProfileDisplay } from '@/lib/account-profile';
 import { WorkspaceLifecycle, OwnershipActions } from '../new-dashboard/workspace-team-section';
 import { WorkspaceSAMLSettings } from '../new-dashboard/workspace-saml-settings';
+import { ProvisioningStatus } from '../new-dashboard/projects-section';
 import { LiveAccountMfa } from '../new-dashboard/live-account-mfa';
 import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore, useRef } from 'react';
 import {
@@ -1697,6 +1698,18 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
   }, [activeNav, activeEnvironment]);
   // Keep inventory and the last verified project snapshot within this dashboard mount.
   const inventory = useLiveInventory(activeEnvironment === 'Production');
+  const reporting = activeEnvironment === 'Production' && ['projects','workspace'].includes(activeNav);
+  const refreshInventory = inventory.refresh;
+  useEffect(() => {
+    if (!reporting) return;
+    const update = () => { if (!document.hidden) refreshInventory(); };
+    const timer = window.setInterval(update, 60000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [reporting, refreshInventory]);
   const prepareProduction = useCallback(() => {
     void import('../new-dashboard/dashboard').catch(() => {});
   }, []);
@@ -1751,10 +1764,11 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
         ...liveWorkspaceRoster.team.invitations.map((member) => ({ ...member, status: 'Pending Invite' })),
       ].map((member) => ({
         ...member,
-        name: member.email,
+        isSelf: member.status === 'Active' && member.email.toLowerCase() === profile?.email?.toLowerCase(),
+        name: member.name || member.email.split('@')[0],
         role: member.role === 'owner' ? 'Owner' : member.role[0].toUpperCase() + member.role.slice(1),
-        projectAccess: '—',
-        mfaEnabled: null,
+        // Active membership grants workspace-wide project access, subject to role.
+        projectAccess: member.status === 'Active' ? 'All Projects' : 'Pending',
       }))
     : [];
   // User Account Management State
@@ -2791,9 +2805,14 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
         currentPlan={currentPlan}
         effectiveQuotaLimit={effectiveQuotaLimit}
         accountUsage={accountUsage}
-        projects={projectInventory}
-        activeProjectId={activeProjectId}
-        onSelectProject={setActiveProjectId}
+        projects={liveWorkspaceEnabled ? liveWorkspaceInventory.projects : projectInventory}
+        activeProjectId={liveWorkspaceEnabled ? liveWorkspaceProject?.id ?? '' : activeProjectId}
+        onSelectProject={liveWorkspaceEnabled ? id => {
+          setMemberToRemove(null);
+          setInviteEmail('');
+          setInviteRole('Developer');
+          setProductionProject(id);
+        } : setActiveProjectId}
         activeEnvironment={activeEnvironment}
         onSelectEnvironment={(nextEnv) => {
           setSelectedEventId(null);
@@ -2815,7 +2834,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
       <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-y-auto overscroll-contain">
         {/* Top Bar */}
         <DashboardHeader title={pageTitles[activeNav]} activeEnvironment={activeEnvironment}
-          activeProject={activeProject} setMobileNavOpen={setMobileNavOpen}
+          activeProject={liveWorkspaceEnabled ? liveWorkspaceProject : activeProject} setMobileNavOpen={setMobileNavOpen}
           setActiveNav={setActiveNav} email={userAccount.email} />
 
         {/* Toast Notification */}
@@ -4092,16 +4111,16 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Delivery Data Plane</span>
                         <span className="font-mono text-emerald-400">
-                          {liveWorkspaceEnabled ? '—' : workspace.dataPlaneStatus}
+                          {liveWorkspaceEnabled ? <ProvisioningStatus project={liveWorkspaceProject} /> : workspace.dataPlaneStatus}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Tenant Isolation</span>
-                        <span className="font-mono text-zinc-200">{liveWorkspaceEnabled ? '—' : workspace.tenantIsolation}</span>
+                        <span className="font-mono text-zinc-200">{liveWorkspaceEnabled ? 'Workspace & Project Isolation' : workspace.tenantIsolation}</span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Default Protection</span>
-                        <span className="font-mono text-indigo-300">{liveWorkspaceEnabled ? '—' : 'Durable Outbox + Optional Auto-Replay'}</span>
+                        <span className="font-mono text-indigo-300">Durable Outbox + Optional Auto-Replay</span>
                       </div>
                     </div>
                   </div>
@@ -4171,8 +4190,6 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                 </div>
               </div>
 
-               {liveWorkspaceEnabled && <WorkspaceLifecycle key={liveWorkspaceId} inventory={inventory} workspaceId={liveWorkspaceId} busy={liveWorkspaceRoster.saving} onChange={inventory.refresh} />}
-              {liveWorkspaceEnabled && liveWorkspaceRoster.team?.role === 'owner' && <WorkspaceSAMLSettings key={liveWorkspaceId} team={liveWorkspaceRoster.team} />}
               <div role="region" aria-label="Workspace members" tabIndex={0} className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
@@ -4187,15 +4204,15 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                   <tbody className="divide-y divide-zinc-800/70 text-xs">
                     {displayedTeamMembers.length===0 && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">{liveWorkspaceEnabled && liveWorkspaceRoster.loading ? 'Loading workspace team…' : liveWorkspaceEnabled && !liveWorkspaceRoster.team ? 'Workspace team unavailable.' : 'No team members or invitations yet.'}</td></tr>}
                     {displayedTeamMembers.map((m) => (
-                      <tr key={m.id}>
+                      <tr key={m.status + ":" + m.id}>
                         <td className="py-3 px-4">
-                          <div className="font-medium text-zinc-100">{m.name}</div>
+                          <div className="font-medium text-zinc-100">{m.isSelf ? name || m.name : m.name}</div>
                           <div className="text-zinc-500 font-mono text-[11px]">{m.email}</div>
                         </td>
                         <td className="py-3 px-4 font-mono text-indigo-300">{m.role === 'Owner' ? m.role : <select aria-label={'Role for '+m.email} value={m.role} disabled={liveWorkspaceEnabled && (m.status !== 'Active' || !liveWorkspaceRoster.team || liveWorkspaceRoster.saving)} className="rounded-lg border border-zinc-800 bg-[#09090b] p-1.5 text-xs" onChange={async e=>{const role=e.target.value;if(liveWorkspaceEnabled){try{await liveWorkspaceRoster.changeMemberRole(m.id,role);}catch(error){triggerToast('Role update failed',error.message||'The role could not be updated.');}return;}setTeamMembers(prev=>prev.map(member=>member.id===m.id&&member.role!=='Owner'?{...member,role}:member));}}><option>Admin</option><option>Developer</option><option>Viewer</option></select>}</td>
                         <td className="py-3 px-4 text-zinc-400">{m.projectAccess}</td>
                         <td className="py-3 px-4 font-mono">
-                          {liveWorkspaceEnabled ? '—' : m.mfaEnabled ? (
+                          {liveWorkspaceEnabled && typeof m.mfaEnabled !== 'boolean' ? '—' : m.mfaEnabled ? (
                             <span className="text-emerald-400">TOTP Enabled</span>
                           ) : (
                             <span className="text-zinc-500">Not Enrolled</span>
@@ -4209,6 +4226,8 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                   </tbody>
                 </table>
               </div>
+              {liveWorkspaceEnabled && <WorkspaceLifecycle key={'management:'+liveWorkspaceId} inventory={inventory} workspaceId={liveWorkspaceId} busy={liveWorkspaceRoster.saving} onChange={inventory.refresh} />}
+              {liveWorkspaceEnabled && liveWorkspaceRoster.team?.role === 'owner' && <WorkspaceSAMLSettings key={'saml:'+liveWorkspaceId} team={liveWorkspaceRoster.team} />}
             </div>
           )}
 

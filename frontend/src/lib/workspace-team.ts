@@ -1,7 +1,7 @@
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const roles = ['owner', 'admin', 'developer', 'contributor', 'viewer'] as const;
 export type TeamRole = (typeof roles)[number];
-type TeamRow = { id: string; email: string; role: TeamRole };
+type TeamRow = { id: string; email: string; role: TeamRole; name?: string; mfaEnabled?: boolean };
 export type WorkspaceTeam = {
   id: string;
   role: 'owner' | 'admin';
@@ -24,7 +24,10 @@ function readRows(value: unknown, invites: boolean): TeamRow[] | null {
         !roles.includes(row.role as TeamRole) || (invites && row.role === 'owner'))
       return null;
     ids.add(row.id);
-    result.push({ id: row.id, email: row.email, role: row.role as TeamRole });
+    result.push({ id: row.id, email: row.email, role: row.role as TeamRole,
+      ...(!invites && typeof row.name === 'string' ? {name:row.name.trim()} : {}),
+      ...(!invites && typeof row.totp_enabled === 'boolean' ? {mfaEnabled:row.totp_enabled} : {}),
+    });
   }
   return result;
 }
