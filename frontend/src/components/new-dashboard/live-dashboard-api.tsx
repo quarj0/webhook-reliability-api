@@ -66,13 +66,15 @@ export async function liveRequest(path, options = {}) {
 }
 
 export function useLiveInventory(enabled, testing = false) {
-  const [state, setState] = useState({
-    status: "loading",
-    account: blankAccount,
-    projects: empty,
-    memberships: empty,
-    error: "",
-  });
+  // Re-entering an environment requires a new authenticated inventory
+  // receipt. Same-mode navigation can retain its verified scoped snapshot.
+  const mode = enabled ? (testing ? "testing" : "production") : "disabled";
+  const [entry, setEntry] = useState({mode, epoch: 0});
+  const epoch = entry.mode === mode ? entry.epoch : entry.epoch + 1;
+  if (entry.mode !== mode) setEntry({mode, epoch});
+  const blank = {epoch, status: "loading", account: blankAccount, projects: empty,
+    memberships: empty, error: ""};
+  const [state, setState] = useState(blank);
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => {
     setVersion((v) => v + 1);
@@ -91,7 +93,8 @@ export function useLiveInventory(enabled, testing = false) {
         )
           throw new Error("Invalid dashboard response.");
         const user = data.user;
-        setState({
+        setState(previous => previous.epoch > epoch ? previous : ({
+          epoch,
           status: "ready",
           error: "",
           account: {
@@ -119,7 +122,7 @@ export function useLiveInventory(enabled, testing = false) {
             report: p.report,
             observedAt: Date.now(),
           })),
-        });
+        }));
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
@@ -127,13 +130,14 @@ export function useLiveInventory(enabled, testing = false) {
           window.location.replace("/login");
           return;
         }
-        setState(previous => previous.status === "ready" && ![403, 404, 410].includes(error.status)
+        setState(previous => previous.epoch > epoch ? previous :
+          previous.epoch === epoch && previous.status === "ready" && ![403, 404, 410].includes(error.status)
           ? { ...previous, error: error.message || "Workspace refresh unavailable." }
-          : { status: "error", account: blankAccount, projects: empty, memberships: empty,
+          : { epoch, status: "error", account: blankAccount, projects: empty, memberships: empty,
               error: error.message || "Workspace unavailable." });
       });
     return () => controller.abort();
-  }, [enabled, version, testing]);
+  }, [enabled, version, testing, epoch]);
   const applyWorkspaceName = useCallback((id, name) => {
     setState((previous) => ({
       ...previous,
@@ -145,7 +149,7 @@ export function useLiveInventory(enabled, testing = false) {
       ),
     }));
   }, []);
-  return { ...state, refresh, applyWorkspaceName };
+  return { ...(enabled && state.epoch === epoch ? state : blank), refresh, applyWorkspaceName };
 }
 
 function Notice({ children }) {
