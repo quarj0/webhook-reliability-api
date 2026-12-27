@@ -508,9 +508,27 @@ def _testing_backup_default(reviewed):
     return True
 
 
+def _verify_testing_untrusted_memberships(backup_default):
+    if backup_default is None:
+        return
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT EXISTS(SELECT FROM pg_roles r
+                WHERE NOT r.rolsuper AND left(r.rolname,3)<>'pg_'
+                  AND r.oid<>current_user::regrole::oid
+                  AND NOT (%s AND r.rolname='hookstride_backup')
+                  AND (pg_has_role(r.oid,current_user::regrole::oid,'MEMBER')
+                    OR pg_has_role(r.oid,'pg_read_all_data'::regrole::oid,'MEMBER')
+                    OR pg_has_role(r.oid,'pg_write_all_data'::regrole::oid,'MEMBER')))
+        """, [backup_default])
+        if cursor.fetchone() != (False,):
+            raise CommandError("Untrusted role can assume Testing-table owner or broad data role.")
+
+
 def _verify_testing_table_acl(backup_default):
     if backup_default is None:
         return
+    _verify_testing_untrusted_memberships(backup_default)
     with connection.cursor() as cursor:
         cursor.execute("""
             SELECT t.relname,t.relowner=current_user::regrole::oid
@@ -602,6 +620,7 @@ class Command(BaseCommand):
             if reviewed is not None and plan and approval is None:
                 _verify_initial_replacement_catalog(reviewed, applying=False)
             backup_default = _testing_backup_default(reviewed) if reviewed is not None else None
+            _verify_testing_untrusted_memberships(backup_default)
             digest = fingerprint(database, result, reviewed, backup_default)
             if approval is not None:
                 if approval != digest:

@@ -232,6 +232,20 @@ def run():
     with connection.cursor() as cursor:
         cursor.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public "
                        "REVOKE SELECT ON TABLES FROM hookstride_ci_default_negative")
+        cursor.execute("GRANT pg_read_all_data TO hookstride_ci_default_negative "
+                       "WITH INHERIT FALSE, SET TRUE")
+        cursor.execute("SELECT pg_has_role('hookstride_ci_default_negative',"
+                       "'pg_read_all_data','USAGE'),"
+                       "pg_has_role('hookstride_ci_default_negative','pg_read_all_data','MEMBER')")
+        require(cursor.fetchone()==(False,True), "Fixture lacks non-inherited role membership")
+    try:
+        execute()
+    except CommandError:
+        pass
+    else:
+        raise RuntimeError("Untrusted SET ROLE path to broad data authority accepted")
+    with connection.cursor() as cursor:
+        cursor.execute("REVOKE pg_read_all_data FROM hookstride_ci_default_negative")
         cursor.execute("DROP ROLE hookstride_ci_default_negative")
     with connection.cursor() as cursor:
         cursor.execute("GRANT UPDATE ON public.webhooks_project TO hookstride_backup")
