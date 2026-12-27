@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -51,11 +52,15 @@ func readMTLSFile(path string, limit int64, private bool) ([]byte, error) {
 // header. The current DB authorization check independently binds the key to
 // the verified certificate grant's canonical project and scope.
 func inboundMTLSGate(host string, lookup boundMTLSLookup, next http.Handler) http.Handler {
+	return inboundMTLSGateAtPort(host, "443", lookup, next)
+}
+
+func inboundMTLSGateAtPort(host, publicPort string, lookup boundMTLSLookup, next http.Handler) http.Handler {
 	slots := make(chan struct{}, 16)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Hookstride-Data-Plane", "go")
-		if (r.Host != host && r.Host != host+":443") ||
+		if (r.Host != net.JoinHostPort(host, publicPort) && (publicPort != "443" || r.Host != host)) ||
 			r.Method != http.MethodPost ||
 			(r.URL.Path != "/api/v2/events/" && r.URL.Path != "/api/v2/events/fanout/") ||
 			r.URL.EscapedPath() != r.URL.Path || r.URL.RawQuery != "" || r.URL.ForceQuery {
@@ -204,6 +209,14 @@ func mtlsEdgeWitness(instance string, next http.Handler) http.Handler {
 
 func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	host := os.Getenv("HOOKSTRIDE_GO_MTLS_HOSTNAME")
+	publicPort := os.Getenv("HOOKSTRIDE_GO_MTLS_PUBLIC_PORT")
+	// Dedicated DEV rehearsal uses a separate public TCP entrypoint. Production
+	// clean 443 requires separately proven ordinary-origin firewall isolation.
+	if (strings.HasPrefix(host, "mtls-dev.") && publicPort != "8443") ||
+		(strings.HasPrefix(host, "mtls.") && publicPort != "443") ||
+		!mtlsDedicatedHostname.MatchString(host) {
+		log.Fatal(errMTLSInboundConfig)
+	}
 	listen := os.Getenv("HOOKSTRIDE_GO_MTLS_LISTEN_ADDR")
 	if listen == "" {
 		log.Fatal(errMTLSInboundConfig)
@@ -294,8 +307,8 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	// an ordinary API response or stale process.
 	witness := mtlsEdgeWitness(instance, apiHandler)
 	srv := &http.Server{
-		Addr: listen, TLSConfig: tlsConfig, Handler: inboundMTLSGate(
-			host, store.boundMTLSLookup, witness,
+		Addr: listen, TLSConfig: tlsConfig, Handler: inboundMTLSGateAtPort(
+			host, publicPort, store.boundMTLSLookup, witness,
 		),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024,

@@ -1,8 +1,20 @@
 """mTLS readiness checks require exact positive and negative evidence."""
 
+import http.client
+import json
+import socket
 import ssl
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from types import SimpleNamespace
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from scripts.ops import mtls_staging_edge_probe as probe
 
@@ -75,3 +87,140 @@ def test_attestation_requires_real_instance_from_authenticated_parser(monkeypatc
     monkeypatch.setattr(probe, "call", lambda *_, **kw: (400, {"detail": probe.PARSE_ERROR}))
     with pytest.raises(probe.ProbeFailure):
         probe.verify(token, "correct", "trusted-wrong", "untrusted", "missing", attest=True)
+
+
+@pytest.fixture
+def ordinary_tls_fixture(tmp_path):
+    now = datetime.now(UTC)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    leaf_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "disposable origin CA")])
+    leaf_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, probe.ORDINARY_HOST)])
+    ca = (
+        x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name)
+        .public_key(ca_key.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(hours=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(
+            x509.KeyUsage(False, False, False, False, False, True, True, False, False), True,
+        )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    leaf = (
+        x509.CertificateBuilder().subject_name(leaf_name).issuer_name(ca_name)
+        .public_key(leaf_key.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(hours=1))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(probe.ORDINARY_HOST)]), False)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
+        .add_extension(
+            x509.KeyUsage(True, False, False, False, False, False, False, False, False), True,
+        )
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), False,
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    ca_path, cert_path, key_path = (tmp_path / name for name in ("ca.pem", "leaf.pem", "leaf.key"))
+    ca_path.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    cert_path.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(leaf_key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ))
+    key_path.chmod(0o600)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.server.seen.append((
+                self.path, self.headers.get("Host"), self.headers.get("Authorization"),
+            ))
+            status, data, headers = self.server.responses(self.path)
+            body = json.dumps(data).encode()
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    @contextmanager
+    def serve(responses):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.responses, server.seen = responses, []
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert_path, key_path)
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    return serve, lambda: ssl.create_default_context(cafile=ca_path)
+
+
+def test_actual_direct_sni_and_literal_ip_denial(ordinary_tls_fixture):
+    serve, client_context = ordinary_tls_fixture
+    with serve(lambda path: (403, {"detail": "direct origin denied"}, {})) as origin:
+        port = origin.server_address[1]
+        for sni in (probe.ORDINARY_HOST, None):
+            for path in ("/api/v2/health/", "/control/v2/me/"):
+                probe.direct_ordinary_denial(
+                    "127.0.0.1", path, sni=sni, port=port, tls_context=client_context(),
+                )
+        assert len(origin.seen) == 4
+        assert all(host == probe.ORDINARY_HOST and auth is None for _, host, auth in origin.seen)
+    with serve(lambda path: (200, {"status": "ordinary origin exposed"}, {})) as origin:
+        with pytest.raises(probe.ProbeFailure):
+            probe.direct_ordinary_denial(
+                "127.0.0.1", "/api/v2/health/", sni=probe.ORDINARY_HOST,
+                port=origin.server_address[1], tls_context=client_context(),
+            )
+        with pytest.raises(probe.ProbeFailure):
+            probe.direct_ordinary_denial(
+                "127.0.0.1", "/api/v2/health/", sni=probe.ORDINARY_HOST,
+                port=origin.server_address[1],
+            )
+
+
+def test_actual_separate_proxied_health_and_control_boundary(ordinary_tls_fixture, monkeypatch):
+    serve, client_context = ordinary_tls_fixture
+
+    def responses(path):
+        if path == "/api/v2/health/":
+            return 200, {"status": "ok"}, {"X-Hookstride-Data-Plane": "go"}
+        return 401, {"detail": "Authentication credentials were not provided."}, {}
+
+    with serve(responses) as proxied:
+        original = http.client.HTTPSConnection
+
+        class LocalHTTPSConnection(original):
+            def __init__(self, host, port, **kwargs):
+                super().__init__(host, port, context=client_context(), **kwargs)
+
+            def connect(self):
+                raw = socket.create_connection(proxied.server_address, timeout=3)
+                self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+
+        monkeypatch.setattr(
+            probe, "http",
+            SimpleNamespace(client=SimpleNamespace(HTTPSConnection=LocalHTTPSConnection)),
+        )
+        probe.ordinary_health()
+        probe.ordinary_control_boundary()
+        assert [path for path, _, _ in proxied.seen] == ["/api/v2/health/", "/control/v2/me/"]
+        assert all(auth is None for _, _, auth in proxied.seen)
+
+
+@pytest.mark.parametrize("invalid", ["127.0.0.1", "169.254.1.1", "10.0.0.1", "::1", "224.0.0.1"])
+def test_attestation_rejects_nonpublic_origin_before_network(invalid):
+    with pytest.raises(probe.ProbeFailure):
+        probe.verify_ordinary_origin(invalid)

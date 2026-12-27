@@ -27,6 +27,7 @@ def test_mtls_staging_overlay_is_default_off_and_exact_tcp_passthrough():
     }
     environment = service["environment"]
     assert environment["HOOKSTRIDE_GO_MTLS_HOSTNAME"] == "mtls-dev.hookstride.com"
+    assert environment["HOOKSTRIDE_GO_MTLS_PUBLIC_PORT"] == "8443"
     assert (
         environment["HOOKSTRIDE_DATA_PLANE_DATABASE_URL"]
         != environment["HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL"]
@@ -38,6 +39,7 @@ def test_mtls_staging_overlay_is_default_off_and_exact_tcp_passthrough():
         == "HostSNI(`mtls-dev.hookstride.com`)"
     )
     assert labels["traefik.tcp.routers.hookstride-mtls-dev.tls.passthrough"] == "true"
+    assert labels["traefik.tcp.routers.hookstride-mtls-dev.entrypoints"] == "mtls-dev-tcp"
     assert labels["traefik.tcp.services.hookstride-mtls-dev.loadbalancer.server.port"] == "8443"
     assert not any("traefik.http." in key or "8095" in str(labels[key]) for key in labels)
     assert all(

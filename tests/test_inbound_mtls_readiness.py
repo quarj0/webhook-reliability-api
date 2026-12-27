@@ -41,7 +41,7 @@ def test_signed_edge_lease_exact_instance_and_expiry(tmp_path, monkeypatch):
     )
     public = tmp_path / "edge-attestation.json"
     instance = "a" * 64
-    write_attestation(instance, path, public)
+    write_attestation(instance, sha256(b"disposable-origin-fixture").hexdigest(), path, public)
     monkeypatch.setattr(readiness, "EDGE_DIRECTORY", tmp_path)
     assert readiness.verified_edge_lease()["instance"] == instance
     with pytest.raises(ValueError):

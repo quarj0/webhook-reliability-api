@@ -18,6 +18,7 @@ services:
       HOOKSTRIDE_DATA_PLANE_DATABASE_URL: "${HOOKSTRIDE_GO_MTLS_WRITER_DATABASE_URL:-}"
       HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL: "${HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL:-}"
       HOOKSTRIDE_GO_MTLS_HOSTNAME: mtls-dev.hookstride.com
+      HOOKSTRIDE_GO_MTLS_PUBLIC_PORT: "8443"
       HOOKSTRIDE_GO_MTLS_LISTEN_ADDR: 0.0.0.0:8443
       HOOKSTRIDE_GO_MTLS_SERVER_CERT_FILE: /run/mtls/server.crt
       HOOKSTRIDE_GO_MTLS_SERVER_KEY_FILE: /run/mtls/server.key
@@ -58,7 +59,7 @@ services:
       # trusted ingress proxy. TLS is never terminated at the proxy.
       traefik.docker.network: "${HOOKSTRIDE_GO_MTLS_PROXY_NETWORK:-hookstride-go-staging_api-access}"
       traefik.tcp.routers.hookstride-mtls-dev.rule: 'HostSNI(`mtls-dev.hookstride.com`)'
-      traefik.tcp.routers.hookstride-mtls-dev.entrypoints: https
+      traefik.tcp.routers.hookstride-mtls-dev.entrypoints: mtls-dev-tcp
       traefik.tcp.routers.hookstride-mtls-dev.tls.passthrough: "true"
       traefik.tcp.routers.hookstride-mtls-dev.service: hookstride-mtls-dev
       traefik.tcp.services.hookstride-mtls-dev.loadbalancer.server.port: "8443"

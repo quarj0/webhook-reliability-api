@@ -21,6 +21,7 @@ from apps.destinations.mtls_entitlement import authority_filter, mtls_authoritie
 
 EDGE_DIRECTORY = Path("/run/mtls-readiness")
 EDGE_HOST = "mtls-dev.hookstride.com"
+EDGE_PORT = 8443
 EDGE_DOMAIN = b"hookstride:mtls-edge-attestation:v1\x00"
 EDGE_VERSION = "hookstride.mtls-edge.v1"
 PRIVATE_DOMAIN = b"hookstride:mtls-readiness:v1\x00"
@@ -68,10 +69,17 @@ def verified_edge_lease(*, now=None):
     value = json.loads(payload)
     if (
         not isinstance(value, dict)
-        or set(value) != {"checked_at", "expires_at", "host", "instance", "version"}
+        or set(value) != {
+            "checked_at", "expires_at", "host", "port", "instance", "version",
+            "ordinary_origin_sha256", "direct_origin_denied",
+        }
         or payload != _canonical(value)
         or value["version"] != EDGE_VERSION
         or value["host"] != EDGE_HOST
+        or type(value["port"]) is not int or value["port"] != EDGE_PORT
+        or value["direct_origin_denied"] is not True
+        or not isinstance(value["ordinary_origin_sha256"], str)
+        or not HEX.fullmatch(value["ordinary_origin_sha256"])
         or not isinstance(value["instance"], str) or not HEX.fullmatch(value["instance"])
         or type(value["checked_at"]) is not int
         or type(value["expires_at"]) is not int

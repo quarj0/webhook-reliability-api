@@ -7,7 +7,9 @@ customer feature toggle or a new route on the ordinary API. Existing ordinary
 keys are unchanged; this listener accepts only distinct `whmtls_` credentials.
 
 The listener requires a dedicated TLS endpoint named `mtls.<domain>` or
-`mtls-dev.<domain>`. Terminate TLS in Go, or use TCP passthrough to this Go
+`mtls-dev.<domain>`. Development rehearses only `https://mtls-dev.hookstride.com:8443`
+using a separate TCP entrypoint; a clean production 443 endpoint requires a
+separate reviewed origin-protection topology. Terminate TLS in Go, or use TCP passthrough to this Go
 listener. A normal HTTP reverse proxy or forwarded client certificate header
 is not a substitute for the actual TLS connection. Do not redirect clients
 from the ordinary hostname or require certificates on existing provider
@@ -16,7 +18,10 @@ endpoints.
 Configuration (none is required for existing runtime commands):
 
 - `HOOKSTRIDE_GO_MTLS_HOSTNAME`: fixed dedicated public DNS name.
-- `HOOKSTRIDE_GO_MTLS_LISTEN_ADDR`: dedicated TCP listen address.
+- `HOOKSTRIDE_GO_MTLS_LISTEN_ADDR`: dedicated internal TCP listen address.
+- `HOOKSTRIDE_GO_MTLS_PUBLIC_PORT`: actual dedicated external port (8443 for
+  development, 443 for production only after separately reviewed protection).
+  No user-facing feature switch.
 - `HOOKSTRIDE_GO_MTLS_SERVER_CERT_FILE` / `HOOKSTRIDE_GO_MTLS_SERVER_KEY_FILE`:
   server certificate chain and private key; key file must be private. The leaf
   must be valid for the exact dedicated hostname and have server-auth EKU.
@@ -215,8 +220,10 @@ registry Compose and uses the explicit `mtls-staging` profile. It is not part
 of the default deployment. It uses only the existing control database and
 API access bridge, requires a verified Go registry digest, read-only binds
 for the three operator-provided PEM files, and exact dedicated SNI TCP
-passthrough. No HTTP router/certificate header forwarding and no host port
-exposure. The server key must be mode 0600 readable by container uid 65532;
+passthrough on a **separate** `mtls-dev-tcp` proxy entrypoint bound public
+8443. The owner must explicitly commission only that proxy port (not change
+ordinary 443 firewall or routers). No HTTP router/certificate header forwarding
+and no direct service host port exposure. The server key must be mode 0600 readable by container uid 65532;
 never commit, copy into an image or share real CA/private material.
 
 The operator must first configure the existing ingress proxy's API bridge,
@@ -264,7 +271,7 @@ python scripts/ops/mtls_staging_edge_probe.py --confirm-disposable-dev \
   --untrusted-key /private/dev-fixture/untrusted.key
 ```
 
-The host and request path are fixed to the dedicated dev edge. The client
+The host, nonstandard development port 8443 and request path are fixed to the dedicated dev edge. The client
 verifies the server DNS identity using its normal TLS trust roots. It requires
 the exact Go JSON parser denial for an authenticated malformed request, the
 exact API-key authorization denial for a wrong token or a separately trusted
@@ -311,12 +318,19 @@ a two-minute signed edge lease after all its real positive and negative
 network checks. Use a dedicated local Ed25519 attestation signing key file
 (0600, never mounted in Django or the Go ingress); export only its raw public
 verifier, base64url without padding, to `attestor-verifier` in the public
-readiness directory. Pass `--attestation-key-file` and `--attestation-output`
-together to the existing approved disposable probe. The tool atomically
+readiness directory. Pass `--attestation-key-file`, `--attestation-output` and the separately
+verified, operator-owned `--ordinary-origin-ip` together to the existing
+approved disposable probe. The tool then additionally checks the exact ordinary
+origin directly using ordinary SNI and literal IP/no SNI, both Go health and
+Django control paths, expects explicit connection refusal/TLS denial or
+403/421, never treats a timeout/untrusted certificate/ordinary 404 as proof,
+and rechecks the normal proxied Go health and Django unauthenticated boundary.
+The signed lease includes only the hashed origin identity and exact
+host:port, not the underlying IP. The tool atomically
 replaces only the signed public evidence after the probe; it does not accept
 a pasted status or instance ID from the CLI. Refresh under the separately
 approved operator probe service, never as a customer request. The lease is
-bounded to the exact dedicated dev host and live instance, and expires
+bounded to the exact dedicated dev host:8443 and live instance, and expires
 fail-closed. Keep its verifier and output in
 `/run/hookstride-mtls-readiness-staging`, a directory containing public
 attestation material only, mounted read-only in Django.
@@ -370,3 +384,11 @@ shared entrypoint cannot enforce these distinct authorities, use a separately
 approved public IP/entrypoint and keep the ordinary origin firewall restrictive;
 do not simply open ordinary HTTPS to all clients. The signed non-event lease
 does not itself attest the edge firewall or funded delivery.
+
+Development isolation uses this separate port specifically so the existing
+ordinary 443 origin firewall stays unchanged. Production users commonly
+expect a clean 443 endpoint and may block nonstandard ports; prefer a
+separately protected public IP/entrypoint or verified per-router ordinary
+Cloudflare-peer/origin-auth denial on shared 443. No extra IP purchase is
+authorized. Commission actual direct denial and proxied health before any
+DNS-only publication; the source fixture is not evidence of the live proxy.
