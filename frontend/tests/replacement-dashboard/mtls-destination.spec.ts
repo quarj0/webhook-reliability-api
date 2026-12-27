@@ -1,5 +1,9 @@
 import { test, expect } from "@playwright/test";
-import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createHash, randomBytes,X509Certificate } from "node:crypto";
+import {spawnSync} from "node:child_process";
+import {mkdtempSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 
 const workspaceId="22222222-2222-2222-2222-222222222222";
 const projectId="11111111-1111-1111-1111-111111111111";
@@ -137,6 +141,73 @@ test("inbound mTLS preparation stays scoped and reveals token once without activ
   await expect(section).toContainText("QA client · Revoked");
   expect(writes).toEqual([{name:"QA client",certificate_pem:cert,expires_days:90},"revoke"]);
   expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain(token);
+  await page.locator("aside").getByRole("button",{name:"Testing",exact:true}).click();
+  await expect(section).toHaveCount(0);
+});
+
+test("managed inbound CSR is public-only, bounded, scoped, and never promises runtime activation",async({page,context})=>{
+  const temporary=mkdtempSync(join(tmpdir(),"hookstride-csr-browser-"));
+  const key=join(temporary,"key.pem"),csrPath=join(temporary,"csr.pem"),leafPath=join(temporary,"leaf.pem");
+  let csr:string,cert:string;
+  try{
+    expect(spawnSync("openssl",["req","-new","-newkey","rsa:2048","-nodes","-subj","/CN=QA CSR","-keyout",key,"-out",csrPath],{stdio:"ignore"}).status).toBe(0);
+    expect(spawnSync("openssl",["x509","-req","-in",csrPath,"-signkey",key,"-days","30","-out",leafPath],{stdio:"ignore"}).status).toBe(0);
+    csr=readFileSync(csrPath,"utf8");cert=readFileSync(leafPath,"utf8");
+  }finally{rmSync(temporary,{recursive:true,force:true});}
+  await context.addCookies([{name:"hookstride_web_session",value:cookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const inbound=`/api/projects/${projectId}/mtls/inbound`;
+  const token="whmtls_"+"b".repeat(64);
+  const credential={id:destinationId,name:"QA CSR",masked_key:token.slice(0,15)+"…"+token.slice(-4),
+    certificate_fingerprint:new X509Certificate(cert).fingerprint256.replaceAll(":","").toLowerCase(),
+    certificate_expires_at:"2027-01-20T00:00:00Z",expires_at:"2027-01-20T00:00:00Z",created_at:"2026-12-21T00:00:00Z",revoked_at:null};
+  const writes:unknown[]=[];let available=false;
+  await page.route("**/api/dashboard/live**",async route=>{
+    const url=new URL(route.request().url());
+    if(url.searchParams.get("section")==="security")return route.fulfill({json:{keys:[],catalog:null,canManage:true,create:true,edit:false,remove:false,inboundMtls:true}});
+    if(url.searchParams.has("section"))return route.fulfill({json:{usage:{allowance:{effective_plan:"team",events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:"fixture@example.invalid"},capabilities:{},memberships:[{account_id:workspaceId,account_name:"Fixture Workspace",role:"owner"}],projects:[{id:projectId,account_id:workspaceId,account_name:"Fixture Workspace",name:"Backend Project",environment:"production",role:"owner",is_active:true}]}});
+  });
+  await page.route("**"+inbound,async route=>{
+    if(route.request().method()==="POST"){
+      writes.push(route.request().postDataJSON());
+      return available?route.fulfill({status:201,json:{credential,token,certificate_pem:cert,runtime_available:false}}):route.fulfill({status:503,json:{detail:"Unavailable"}});
+    }
+    return route.fulfill({json:{project_id:projectId,environment:"production",entitled:true,runtime_available:false,credentials:[]}});
+  });
+  await page.goto("/dashboard?mode=production&section=overview");
+  await page.locator("nav").getByRole("button",{name:/API Keys/}).click();
+  const section=page.getByRole("region",{name:"Inbound mutual TLS"});
+  await section.getByRole("radio",{name:/Request a Hookstride-signed/}).check();
+  const input=section.getByLabel("Public certificate signing request (PEM)");
+  await expect(section.getByLabel("Expires in days")).toHaveAttribute("max","30");
+  await expect(section.getByLabel("Expires in days")).toHaveValue("30");
+  await section.getByLabel("Credential name").fill("QA CSR");
+  await input.fill(csr+"-----BEGIN PRIVATE KEY-----");
+  await section.getByRole("button",{name:"Prepare inbound credential"}).click();
+  await expect(section.getByRole("alert")).toContainText("Keep your private key on your device");
+  expect(writes).toEqual([]);
+  await input.fill(csr);
+  await section.getByRole("button",{name:"Prepare inbound credential"}).click();
+  await expect(section.getByRole("alert")).toContainText("Credential change could not be confirmed");
+  await expect(section.getByRole("dialog")).toHaveCount(0);
+  expect(writes).toEqual([{name:"QA CSR",csr_pem:csr,expires_days:30}]);
+  available=true;
+  await section.getByRole("button",{name:"Check again"}).click();
+  await section.getByLabel("Credential name").fill("QA CSR");await input.fill(csr);
+  await section.getByRole("button",{name:"Prepare inbound credential"}).click();
+  const dialog=section.getByRole("dialog",{name:"One-time inbound credential"});
+  await expect(dialog).toContainText(token);
+  await expect(dialog).toContainText("not yet usable");
+  await expect(dialog).toContainText("-----BEGIN CERTIFICATE-----");
+  const downloaded=page.waitForEvent("download");
+  await dialog.getByRole("button",{name:"Download public certificate"}).click();
+  expect((await downloaded).suggestedFilename()).toBe("hookstride-client-certificate.pem");
+  await dialog.getByRole("button",{name:"Done"}).click();
+  await expect(section).not.toContainText(token);
+  await expect(section).not.toContainText("-----BEGIN CERTIFICATE-----");
+  const storage=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
+  expect(storage).not.toContain(token);expect(storage).not.toContain("BEGIN CERTIFICATE");
+  expect(writes).toEqual([{name:"QA CSR",csr_pem:csr,expires_days:30},{name:"QA CSR",csr_pem:csr,expires_days:30}]);
   await page.locator("aside").getByRole("button",{name:"Testing",exact:true}).click();
   await expect(section).toHaveCount(0);
 });

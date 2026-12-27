@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
-import { publicLeafOnly, parseInboundCredential, parseInboundIssue, parseInboundMTLS, validMTLSId } from "@/lib/inbound-mtls";
+import { publicLeafOnly, publicCsrOnly, certificateMatchesReceipt, parseInboundCredential, parseInboundIssue, parseInboundMTLS, validMTLSId } from "@/lib/inbound-mtls";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -9,7 +9,7 @@ const denied = (status: number) => result({detail:
   status===401 ? "Sign in again." :
   status===403 ? "An authorized workspace administrator with a recent authenticator session is required." :
   status===404 ? "Inbound certificate settings are unavailable." :
-  status===400 ? "Provide a valid client certificate, name and expiry." :
+  status===400 ? "Provide a valid public client certificate or CSR, name and expiry." :
   "Credential confirmation is unavailable. Reload its status before retrying."
 },[400,401,403,404,409,429].includes(status)?status:503);
 
@@ -26,9 +26,14 @@ async function input(request: Request) {
     if(!data||typeof data!=="object"||Array.isArray(data)) return null;
     const v=data as Record<string,unknown>;
     if(Object.keys(v).length!==3||typeof v.name!=="string"||!v.name.trim()||v.name.length>100||
-       typeof v.certificate_pem!=="string"||!publicLeafOnly(v.certificate_pem)||v.certificate_pem.length>65536||
-       typeof v.expires_days!=="number"||!Number.isInteger(v.expires_days)||v.expires_days<1||v.expires_days>365)return null;
-    return {name:v.name.trim(),certificate_pem:v.certificate_pem,expires_days:v.expires_days};
+       typeof v.expires_days!=="number"||!Number.isInteger(v.expires_days)||v.expires_days<1)return null;
+    const name=v.name.trim(),expires_days=v.expires_days;
+    if(Object.hasOwn(v,"certificate_pem")&&!Object.hasOwn(v,"csr_pem")&&typeof v.certificate_pem==="string"&&
+       publicLeafOnly(v.certificate_pem)&&v.certificate_pem.length<=65536&&expires_days<=365)
+       return {name,certificate_pem:v.certificate_pem,expires_days};
+    if(Object.hasOwn(v,"csr_pem")&&!Object.hasOwn(v,"certificate_pem")&&typeof v.csr_pem==="string"&&
+       publicCsrOnly(v.csr_pem)&&expires_days<=30)return {name,csr_pem:v.csr_pem,expires_days};
+    return null;
   }catch{return null;}
 }
 
@@ -52,7 +57,13 @@ export async function relayInbound(request:Request,projectId:string,method:"GET"
     },token);
     if(response.status!==(method==="POST"?201:200))return denied(response.status);
     const raw=await response.json();
-    if(method==="POST"){const parsed=parseInboundIssue(raw);return parsed?result(parsed,201):denied(503);}
+    if(method==="POST"){
+      const managed=!!data&&"csr_pem" in data;
+      const parsed=parseInboundIssue(raw,managed);
+      return parsed&&data&&parsed.credential.name===data.name&&
+        (!managed||Date.parse(parsed.credential.expires_at)-Date.parse(parsed.credential.created_at)<=data.expires_days*86400000)&&
+        await certificateMatchesReceipt(parsed)?result(parsed,201):denied(503);
+    }
     if(method==="DELETE"){const parsed=parseInboundCredential(raw);return parsed&&parsed.id===credentialId&&parsed.revoked_at?result(parsed):denied(503);}
     const parsed=parseInboundMTLS(raw,projectId);return parsed?result(parsed):denied(503);
   }catch{return denied(503);}
