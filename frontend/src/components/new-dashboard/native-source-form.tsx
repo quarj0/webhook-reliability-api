@@ -7,14 +7,12 @@ import { MANAGED_SOURCE_OPTIONS } from '@/lib/native-source-setup';
 import { liveRequest } from './live-dashboard-api';
 
 import { CompactSelect } from './compact-select';
-import { NATIVE_SOURCE_GROUPS, type SourceGroups } from './native-source-catalog';
 
 const input = 'w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
 const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50';
 
-export function NativeSourceForm({ groups, shopify, projectId, advertised, customSetupAvailable, referenceSetupAvailable = false, destinations, refresh }: {
+export function NativeSourceForm({ shopify, projectId, advertised, customSetupAvailable, referenceSetupAvailable = false, destinations, refresh }: {
   projectId: string;
-  groups: SourceGroups;
   shopify: boolean;
   advertised: string[];
   customSetupAvailable: boolean;
@@ -40,17 +38,10 @@ export function NativeSourceForm({ groups, shopify, projectId, advertised, custo
   ];
   const active = destinations.filter(destination => destination.status === 'Active');
   const trusted = provider === 'custom' && referenceSetupAvailable && referenceMode;
-  const catalog = new Map<string, {label:string;method:string}>();
-  for (const group of [...NATIVE_SOURCE_GROUPS, ...groups]) {
-    for (const [slug,label,method] of group.providers) catalog.set(slug,{label,method});
-  }
+  // The public directory does not grant project setup authority. Only the
+  // backend-confirmed options belong in this actual provisioning picker.
   const available = options.some(([slug]) => slug === provider);
-  const choices = [
-    {label:'Available for setup', options:options.map(([value,label])=>({value,label}))},
-    {label:'Other providers', options:Array.from(catalog, ([value,{label}])=>({value,label}))
-      .filter(item=>!options.some(([slug])=>slug===item.value))
-      .sort((a,b)=>a.label.localeCompare(b.label))},
-  ].filter(group=>group.options.length);
+  const choices = [{label:'Available for setup', options:options.map(([value,label])=>({value,label}))}];
   const canSubmit = available && (trusted || active.length > 0);
   function close() {
     if (pending.current) return;
@@ -100,7 +91,7 @@ export function NativeSourceForm({ groups, shopify, projectId, advertised, custo
   }
 
   return <>
-    <button ref={button} type="button" className={primary} onClick={() => {
+    <button ref={button} type="button" className={primary} disabled={!options.length} onClick={() => {
       setConfirmed(false); setError(''); setReferenceMode(false); setProvider(choices[0]?.options[0]?.value ?? ''); setOpen(true);
     }}><Plus className="size-3.5" aria-hidden="true" />New Source</button>
     {confirmed && <p role="status" className="text-xs text-zinc-300">Source saved. Check the source inventory for its callback URL.</p>}
@@ -121,7 +112,7 @@ export function NativeSourceForm({ groups, shopify, projectId, advertised, custo
         <label className="grid gap-1 text-xs">Source Display Name
           <input className={input} name="name" maxLength={120} required disabled={saving} autoFocus />
         </label>
-        {!available ? <p className="text-xs text-zinc-400">{catalog.get(provider)?.method} · Setup is currently unavailable.</p> : provider !== "custom" ? <label className="grid gap-1 text-xs">Provider Signing Secret
+        {!available ? <p role="status" className="text-xs text-zinc-400">Source setup is currently unavailable for this project.</p> : provider !== "custom" ? <label className="grid gap-1 text-xs">Provider Signing Secret
           <input className={input} name="signing_secret" placeholder={provider === "standard_webhooks" ? "whsec_…" : undefined} key={provider} type="password" autoComplete="new-password" maxLength={255} required disabled={saving} />
         </label> : <p className="text-xs text-zinc-400">Hookstride generates a one-time HMAC signing secret.</p>}
         {provider === "custom" && referenceSetupAvailable && <label className="grid gap-1 text-xs">Routing method

@@ -1,5 +1,6 @@
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { MANAGED_SOURCE_OPTIONS } from "../../src/lib/native-source-setup";
 
 const site = "http://127.0.0.1:3213";
 const project = "11111111-1111-1111-1111-111111111111";
@@ -212,10 +213,12 @@ test("real TLS BFF uses only canonical session endpoints, checks exact receipt a
   } finally { await context.close(); }
 });
 
-test("Production source picker scrolls and complete inventory filters stay local", async ({page,context})=>{
+test("Production source picker lists only confirmed setup providers and complete inventory filters stay local", async ({page,context})=>{
   await session(context);
   await mockStudio(page,"developer");
-  let reads=0;
+  let reads=0, catalogReads=0;
+  let advertised=["github","medusa_cloud"];
+  await page.route("**/api/public-source-catalog",route=>{catalogReads++;return route.abort();});
   await page.route("**/api/dashboard/live**",route=>{
     const query=new URL(route.request().url()).searchParams;
     if(query.get("section")!=="sources"||!query.has("sourcePage"))return route.fallback();
@@ -223,7 +226,7 @@ test("Production source picker scrolls and complete inventory filters stay local
     return route.fulfill({json:{
       sources:[{id:primary,name:"Existing receiver",provider:"custom",routing:"rules",is_active:true}],
       sourcePagination:{page:1,count:1,limit:12,providerCounts:{custom:1}},
-      capabilities:{createSource:true},customSetupAvailable:true,nativeSetupProviders:["github","medusa_cloud"],
+      capabilities:{createSource:true},customSetupAvailable:true,nativeSetupProviders:advertised,
     }});
   });
   await page.goto("/dashboard?mode=production&section=sources");
@@ -237,8 +240,23 @@ test("Production source picker scrolls and complete inventory filters stay local
   await page.getByRole("button",{name:"New Source"}).click();
   await page.getByRole("button",{name:"Provider",exact:true}).click();
   const list=page.getByRole("listbox",{name:"Provider"});
-  await expect(list.getByRole("option")).toHaveCount(102);
-  expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  await expect(list.getByRole("option")).toHaveCount(3);
+  await expect(list.getByRole("option",{name:"GitHub",exact:true})).toBeVisible();
+  await expect(list.getByRole("option",{name:"Braintree",exact:true})).toHaveCount(0);
+  await expect(list.getByText("Other providers",{exact:true})).toHaveCount(0);
   await list.getByRole("option",{name:"Medusa Cloud"}).click();
   await expect(page.getByLabel("Provider Signing Secret")).toBeVisible();
+  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  // Full commissioned scope: 99 registered verified managed slugs plus
+  // Custom HMAC. No unauthenticated public-directory fallback.
+  advertised=MANAGED_SOURCE_OPTIONS.map(([slug])=>slug);
+  expect(advertised).toHaveLength(99);
+  await page.reload();
+  await page.getByRole("button",{name:"New Source"}).click();
+  await page.getByRole("button",{name:"Provider",exact:true}).click();
+  await expect(list.getByRole("option")).toHaveCount(100);
+  expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  await expect(list.getByRole("option",{name:"Braintree",exact:true})).toHaveCount(0);
+  await expect(list.getByRole("option",{name:"Medusa Cloud",exact:true})).toHaveCount(1);
+  expect(catalogReads).toBe(0);
 });

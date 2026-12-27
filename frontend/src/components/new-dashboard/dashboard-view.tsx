@@ -41,7 +41,6 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
   const destinationTestRequestIds = useRef(new Map<string, string>());
   const {
     testing,
-    sourceCatalog,
     previewProviders,
     envScopedEvents,
     selectedEvent,
@@ -735,7 +734,6 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     key={scope}
                     activeProjectId={activeProjectId}
                     liveResources={liveResources}
-                    sourceCatalog={sourceCatalog}
                     previewProviders={previewProviders}
                     handlePopulateScaleSources={handlePopulateScaleSources}
                     isSandboxEnv={isSandboxEnv}

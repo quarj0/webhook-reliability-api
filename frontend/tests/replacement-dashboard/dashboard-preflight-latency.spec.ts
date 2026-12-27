@@ -69,3 +69,45 @@ for(const width of [1366,390])test("cold navigation loads and warm same-scope re
   await expect(page.getByText("No outbound destinations yet",{exact:true}).first()).toBeVisible();
   expect(destinationRequests).toHaveLength(1);
 });
+
+
+test("mode re-entry waits for a fresh actor receipt before restoring Production resources",async({page,context})=>{
+  await session(context,"navigation");
+  const a="70ab5928-40d4-4d30-8f20-9f75851fc912",b="71ab5928-40d4-4d30-8f20-9f75851fc912";
+  const account="22222222-2222-4222-8222-222222222222";
+  const destination="33333333-3333-4333-8333-333333333333";
+  let actor=a, waiting=false;let release!:()=>void;
+  const barrier=new Promise<void>(resolve=>release=resolve);
+  const early:string[]=[];
+  await page.route('**/api/dashboard/live**',async r=>{
+    const url=new URL(r.request().url()),section=url.searchParams.get('section');
+    expect(r.request().method()).toBe('GET');
+    if(!section){
+      if(actor===b){waiting=true;await barrier;waiting=false;}
+      return r.fulfill({json:{user:{id:actor,public_id:actor,email:actor===a?'actor-a@example.invalid':'actor-b@example.invalid'},memberships:[{account_id:account,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:project,account_id:account,account_name:'Fixture Workspace',name:'Shared Project',slug:'shared-project',environment:'production',role:'owner',is_active:true}]}});
+    }
+    if(waiting)early.push(section);
+    expect(url.searchParams.get('project')).toBe(project);
+    if(section==='destinations')return r.fulfill({json:{results:[{id:destination,name:actor===a?'Actor A receiver':'Actor B receiver',is_active:true,url:'https://receiver.example.invalid',transport:'http'}],count:1,hasNext:false,hasPrevious:false,capabilities:{}}});
+    return r.fulfill({json:{results:[]}});
+  });
+  try{
+    await page.goto('/dashboard?mode=production&section=destinations');
+    await expect(page.getByRole('heading',{name:'Actor A receiver',exact:true})).toBeVisible();
+    await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Actor A receiver',exact:true})).toHaveCount(0);
+    actor=b;
+    await session(context,"navigation");
+    await page.locator('aside').getByRole('button',{name:'Production',exact:true}).click();
+    await expect.poll(()=>waiting).toBe(true);
+    const loading=page.locator('[role="status"][aria-label="Loading workspace and projects"]');
+    await expect(loading).toHaveCount(1);
+    await expect(loading.locator('[aria-hidden="true"]').first()).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Actor A receiver',exact:true})).toHaveCount(0);
+    expect(early).toEqual([]);
+    release();
+    await expect(page.getByRole('heading',{name:'Actor B receiver',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Actor A receiver',exact:true})).toHaveCount(0);
+    expect(early).toEqual([]);
+  }finally{release();}
+});

@@ -179,8 +179,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
   const requests: string[] = [];
   await page.route('**/api/**', async route => { requests.push(route.request().url()); await route.abort(); });
   await mockEmptyProductionInventory(page);
-  // The current live Sources screen can read the public provider catalog,
-  // even with no project. This is metadata-only and carries no session key.
+  // The configured viewer never reads the public provider directory.
   let catalogReads=0;
   await page.route('**/api/public-source-catalog', route=>{
     expect(route.request().method()).toBe('GET');
@@ -206,7 +205,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
   await navigate(page,'Test Webhook Studio');
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
-  expect(catalogReads).toBe(1);
+  expect(catalogReads).toBe(0);
   expect(requests).toEqual([]);
 });
 

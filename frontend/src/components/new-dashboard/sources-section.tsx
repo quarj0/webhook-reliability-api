@@ -12,7 +12,7 @@ import { NativeSourceForm } from './native-source-form';
 import { HighlightText, StatusPill } from './ui-primitives';
 
 export function SourcesSection({
-  sourceCatalog, previewProviders, activeProjectId, liveResources,
+  previewProviders, activeProjectId, liveResources,
   handlePopulateScaleSources, isSandboxEnv, sources, live, setShowAddSourceModal,
   sourceProviderCounts, setSourceProviderFilter, setSourcePage, sourceProviderFilter,
   sourceQuery, setSourceQuery, sourceStatusFilter, setSourceStatusFilter,
@@ -137,7 +137,7 @@ export function SourcesSection({
                     {sources.some(src => src.generatedPreview === true) ? 'Remove Sample Sources' : 'Add 104 Sample Sources'}
                   </button>}
                   {live ? <NativeSourceForm key={scope} projectId={activeProjectId}
-                    groups={sourceCatalog.groups} shopify={liveResources.shopifyAvailable} advertised={availableManaged} customSetupAvailable={customSetupAvailable}
+                    shopify={liveResources.shopifyAvailable} advertised={availableManaged} customSetupAvailable={customSetupAvailable}
                     referenceSetupAvailable={liveResources?.referenceSetupAvailable === true} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
                     type="button"
                     disabled={!isSandboxEnv}
