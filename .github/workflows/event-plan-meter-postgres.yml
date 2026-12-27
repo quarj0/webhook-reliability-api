@@ -22,6 +22,7 @@ on:
       - review/dev-event-plan-inbound-polling-20261227
       - review/dev-event-plan-inbound-holds-20261227
       - review/dev-versioned-free-custom-source-20261227
+      - review/dev-versioned-hold-expiry-notice-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -55,6 +56,7 @@ on:
       - 'dataplane/event_plan_financial_reconciliation.sql'
       - 'dataplane/event_plan_inbound_acceptance*'
       - 'dataplane/event_plan_inbound_holds.sql'
+      - 'dataplane/versioned_hold_expiry_notice.sql'
       - 'dataplane/inbound_managed.go'
 permissions:
   contents: read
@@ -184,6 +186,7 @@ jobs:
               "test_restricted_actual_https_manual_replay_scope_and_exact_debit",
               "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
               "test_versioned_outbound_hold_tls_release_and_expiry",
+              "test_versioned_hold_expiry_notices_typed_once_no_payment_or_payload",
               "test_versioned_polling_funded_https_and_actual_lease_ack",
               "test_versioned_mixed_http_polling_hold_releases_no_position_before_funding",
               "test_versioned_team_retention_survives_project_downgrade_and_real_prune",
