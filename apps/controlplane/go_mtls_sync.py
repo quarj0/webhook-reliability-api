@@ -66,7 +66,7 @@ def mtls_snapshot(
     versioned = versioned_plan is not None
     commissioned = (
         fleet and project.django_admission_epoch is not None
-        and (versioned_plan == "custom" if versioned else staging_mtls_enabled())
+        and (versioned_plan in {"flex", "team", "custom"} if versioned else staging_mtls_enabled())
     )
     # A runtime-inbound setting remains persisted during expiry/revocation so
     # the publisher can revoke prior bindings, rather than forgetting them.
