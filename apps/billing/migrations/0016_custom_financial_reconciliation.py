@@ -11,11 +11,8 @@ def install(apps, editor):
         DECLARE source_period record;
         BEGIN
             IF TG_OP='DELETE' THEN
-                IF OLD.reconciled_at IS NULL THEN
-                    RAISE EXCEPTION USING ERRCODE='23514',
-                        MESSAGE='Unreconciled Custom source escrow cannot be erased';
-                END IF;
-                RETURN OLD;
+                RAISE EXCEPTION USING ERRCODE='23514',
+                    MESSAGE='Custom financial history requires reviewed erasure authority';
             ELSIF TG_OP='INSERT' THEN
                 SELECT * INTO source_period FROM public.billing_customworkspaceperiod
                 WHERE id=NEW.period_id AND workspace_id=NEW.workspace_id;

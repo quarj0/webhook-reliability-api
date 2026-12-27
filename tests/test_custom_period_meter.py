@@ -591,3 +591,9 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                            "FROM hookstride_data.custom_period_grants WHERE period_id=%s",
                            (period.pk,))
             self.assertEqual(cursor.fetchone(),(allocation.sealed_at,None,24))
+
+        with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute("DELETE FROM public.billing_customgoperiodallocation WHERE period_id=%s",
+                           (period.pk,))
+        allocation.refresh_from_db()
+        self.assertEqual(allocation.consumed,24)
