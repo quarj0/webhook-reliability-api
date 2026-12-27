@@ -207,7 +207,7 @@ export function AccountSection({
                           {sess.current && <StatusPill status="Active" />}
                         </div>
                         <p className="break-all font-mono text-[11px] text-zinc-500 mt-0.5">
-                          IP: {sess.ip} • {sess.lastActiveAt ? <DashboardDate value={sess.lastActiveAt} fallback="Unknown"/> : sess.lastActive}
+                          {sess.ip && <>{sess.currentIpOnly ? "Current IP" : "IP"}: {sess.ip} • </>} {sess.lastActiveAt ? <DashboardDate value={sess.lastActiveAt} fallback="Unknown"/> : sess.lastActive}
                         </p>
                       </div>
                       {!sess.current && (

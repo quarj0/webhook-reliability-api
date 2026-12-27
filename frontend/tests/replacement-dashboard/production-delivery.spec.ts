@@ -273,7 +273,38 @@ test("Production links connect routing, notifications, support and account token
   await expect(page.getByText("Delivery Transformations",{exact:true})).toBeVisible();
   await expect(page.getByText("Reference Routing",{exact:true})).toBeVisible();
   const nav=page.locator("aside nav");
+  await page.route("**/api/dashboard/live?section=sources&**",route=>{
+    const params=new URL(route.request().url()).searchParams;
+    const name=[params.get("sourceStatus"),params.get("sourceSort"),params.get("sourceQuery")].join("-");
+    return route.fulfill({json:{sources:[{id:projectId,name,provider:"github",is_active:true}],
+      sourcePagination:{count:1,page:1,limit:10,providerCounts:{github:1}},routes:[],capabilities:{}}});
+  });
+  await nav.getByRole("button",{name:/Inbound Sources/}).click();
+  await expect(page.getByText("-volume-",{exact:true})).toBeVisible();
+  const search=page.getByPlaceholder(/Filter sources by name/);
+  const provider=page.getByRole("button",{name:/^GitHub.*1/});
+  await provider.click();
+  await provider.click();
+  await page.getByRole("button",{name:"All (1)",exact:true}).click();
+  await page.locator("select").filter({hasText:"Status: All"}).selectOption("Active");
+  await expect(page.getByText("active-volume-",{exact:true})).toBeVisible();
+  await page.locator("select").filter({hasText:"Sort: Name"}).selectOption("name");
+  await expect(page.getByText("active-name-",{exact:true})).toBeVisible();
+  await search.fill("needle");
+  await expect(page.locator("tr").filter({hasText:"active-name-needle"})).toBeVisible();
+  await expect(search).toBeFocused();
+  await page.route(url=>url.pathname.includes("/alerts"),route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith("/test"))return route.fulfill({status:429,json:{detail:"Test email limit reached (1 per hour). Try again next UTC hour."}});
+    const json=path.endsWith("/recent")?{rows:[]}:path.endsWith("/mutes")?{results:[]}:
+      path.endsWith("/channels")?{channels:[{kind:"email",configured:true,enabled:true,eligible:true}]}:{enabled:true};
+    return route.fulfill({json});
+  });
+  await page.route("**/api/projects/*/recovery-alerts",route=>route.fulfill({status:404,json:{}}));
   await nav.getByRole("button",{name:/Alerts & Issues/}).click();
+  await page.getByRole("button",{name:"Send test notification"}).click();
+  await expect(page.getByText(/Test email limit reached/)).toBeVisible();
+  await expect(page.getByText(/Some alert settings/)).toHaveCount(0);
   await expect(page.getByText("Notification activity and limits")).toBeVisible();
   await nav.getByRole("button",{name:/Support & Docs/}).click();
   await expect(page.getByRole("heading",{name:"Recents"})).toBeVisible();
@@ -285,14 +316,14 @@ test("Production links connect routing, notifications, support and account token
     ]}
   }));
   await page.getByText("My delivery question").click();
-  await expect(page.getByText(/Assistant — Open Destinations/)).toBeVisible();
+  await expect(page.getByText("Open Destinations.")).toBeVisible();
   await page.route("**/api/support/ai",route=>{
     expect(route.request().postDataJSON()).toMatchObject({conversation:"fixture",project_id:projectId,guidance_only:true});
     return route.fulfill({contentType:"text/event-stream",body:'event: delta\ndata: {"text":"Check its status."}\n\nevent: done\ndata: {"id":"answer"}\n\n'});
   });
   await page.getByPlaceholder(/Ask about delivery errors/).fill("What next?");
   await page.getByRole("button",{name:"Ask AI"}).click();
-  await expect(page.getByText(/Open Destinations[\s\S]*What next[\s\S]*Check its status/)).toBeVisible();
+  await expect(page.getByText("Check its status.")).toBeVisible();
   await page.getByRole("button",{name:/More options for My delivery/}).click();
   await expect(page.getByRole("button",{name:"Copy link"})).toBeVisible();
   await expect(page.getByRole("button",{name:"Share",exact:true})).toBeVisible();

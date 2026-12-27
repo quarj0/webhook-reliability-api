@@ -65,7 +65,7 @@ export function AlertsSection({
                         ))}
                         {issues.length === 0 && (
                           <div className="py-10 text-center text-xs text-zinc-500">
-                            {live ? live.notice || (live.loading ? <div className="mx-4 h-4 rounded bg-zinc-800 motion-safe:animate-pulse"/> : "No recent failure issues.") : "No active failure issues detected in this environment."}
+                            {live ? live.issueError ? <>Could not refresh delivery issues. <button className="underline" onClick={live.refresh}>Retry</button></> : (live.loading ? <div className="mx-4 h-4 rounded bg-zinc-800 motion-safe:animate-pulse"/> : "No recent failure issues.") : "No active failure issues detected in this environment."}
                           </div>
                         )}
                       </div>

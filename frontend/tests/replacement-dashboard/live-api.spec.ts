@@ -499,7 +499,7 @@ test('authenticated account controls use scoped backend data in both environment
   await expect(page.getByRole('heading',{name:'Active Login Sessions (2+)'})).toBeVisible();
   await expect(page.getByText(publicIdentity,{exact:true})).toBeVisible();
   await expect(page.getByText('IP: 1.1.1.1',{exact:false})).toBeVisible();
-  await expect(page.getByText('IP: Not recorded',{exact:false}).first()).toBeVisible();
+  await expect(page.getByText('IP: Not recorded',{exact:false})).toHaveCount(0);
   await expect(page.getByText('Google OAuth',{exact:true})).toBeVisible();
   await expect(page.getByText('14 Aug 2026',{exact:true})).toBeVisible();
   await expect(page.getByText('Current browser')).toBeVisible();

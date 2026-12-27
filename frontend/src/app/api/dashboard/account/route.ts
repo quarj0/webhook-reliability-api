@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { accountProfile } from "@/lib/account-profile";
 import { djangoFetch } from "@/lib/backend";
-import { publicSessionIp } from "@/lib/login-metadata-values";
+import { cloudflareVisitorIp, publicSessionIp } from "@/lib/login-metadata-values";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -29,7 +29,7 @@ async function read(token: string, path: string, init: RequestInit = {}) {
   } catch { return { status: 503, data: null, allow: "" }; }
 }
 
-function sessionPage(value: unknown, page: number) {
+function sessionPage(value: unknown, page: number, currentIp: string | null) {
   if (!record(value) || !Array.isArray(value.sessions) ||
     typeof value.has_more !== "boolean" ||
     (value.has_more ? value.next_page !== page + 1 : value.next_page !== null)) return null;
@@ -43,6 +43,8 @@ function sessionPage(value: unknown, page: number) {
     sessions.push({
       id: item.id, current: item.current, device: item.device,
       ip: publicSessionIp(item.ip, item.metadata_source),
+      // This request proves the current network only, never a past login address.
+      ...(item.current && currentIp ? {current_ip: currentIp} : {}),
       metadata_source: item.metadata_source, last_active: item.last_active,
       created_at: item.created_at, expires_at: item.expires_at,
     });
@@ -76,7 +78,9 @@ export async function GET(request: NextRequest) {
   const user = record(me.data) ? accountProfile(me.data.user) : null;
   if (!user) return failure(502);
   if (sessions.status === 401) return failure(401);
-  const pageData = sessions.status === 200 ? sessionPage(sessions.data, Number(page)) : null;
+  const pageData = sessions.status === 200 ? sessionPage(sessions.data, Number(page),
+    cloudflareVisitorIp(request, process.env.HOOKSTRIDE_LOGIN_METADATA_EDGE,
+      process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN)) : null;
   return reply({ user, session_page: pageData, capabilities: { profile: canEdit, deletion: canDelete, emailChange: canChangeEmail && canConfirmEmail } });
 }
 

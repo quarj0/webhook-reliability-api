@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { publicAccountId, type AccountProfile } from "@/lib/account-profile";
 import { liveRequest } from "./live-dashboard-api";
 
-type Session = { id: string; device: string | null; ip: string | null; last_active: string | null; current: boolean };
+type Session = { id: string; device: string | null; ip: string | null; current_ip?: string; last_active: string | null; current: boolean };
 type Profile = AccountProfile;
 type Page = { sessions: Session[]; has_more: boolean; next_page: number | null };
 type Result = {
@@ -101,7 +101,8 @@ export function sessionDisplay(session: Session) {
   return {
     id: session.id,
     device: session.device || "Unknown device",
-    ip: session.ip || "Not recorded",
+    ip: session.ip || (session.current && session.current_ip) || null,
+    currentIpOnly: !session.ip && session.current && !!session.current_ip,
     lastActive: "Unknown",
     lastActiveAt: instant && Number.isFinite(instant.valueOf()) ? session.last_active : null,
     current: session.current,

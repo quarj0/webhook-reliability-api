@@ -526,7 +526,10 @@ function accountFixture() {
 }
 
 test('workspace stays separate while the signed-in profile and email follow the account', async ({page}) => {
-  const data = accountFixture();
+  const data = {...accountFixture(),session_page:{sessions:[
+    {id:"a",device:"Current browser",current:true,ip:null,current_ip:"1.1.1.1",last_active:null},
+    {id:"b",device:"Previous browser",current:false,ip:null,current_ip:"8.8.8.8",last_active:null},
+  ],next_page:null,has_more:false}};
   data.capabilities.emailChange = true;
   await mockEmptyProductionInventory(page,()=>data.user,'Production organization');
   await page.route('**/api/dashboard/account**', route => {
@@ -557,6 +560,8 @@ test('workspace stays separate while the signed-in profile and email follow the 
   await page.getByRole('button',{name:'Save',exact:true}).click();
   await navigate(page,'Account Settings');
   await expect(page.getByText('Google OAuth',{exact:true})).toBeVisible();
+  await expect(page.getByText(/Current IP: 1\.1\.1\.1/)).toBeVisible();
+  await expect(page.getByText(/8\.8\.8\.8|IP: Not recorded/)).toHaveCount(0);
   await page.getByLabel('Full Name',{exact:true}).fill('Testing profile');
   await page.getByRole('button',{name:'Save',exact:true}).click();
   await expect(page.locator('aside')).toContainText('Testing profile');

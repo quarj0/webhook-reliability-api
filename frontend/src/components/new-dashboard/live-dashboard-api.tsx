@@ -959,7 +959,12 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
   const entries = useMemo(()=>{
     if(snapshot?.scope!==scope)return null;
     if(snapshot.entries.sources&&snapshot.entries.sources.sourceSelectionKey!==sourceSelectionKey){
-      return {...snapshot.entries, sources:sourcePage(snapshot.pages, snapshot.entries.sources, sourceSelectionKey)};
+      const {sources, ...other} = snapshot.entries;
+      // An uncached selection is pending, not a resource record. Keep sibling
+      // resources mounted while the source request catches up.
+      if (sources.data && !sources.data.sourcePagination) return snapshot.entries;
+      const hit = sourcePage(snapshot.pages, sources, sourceSelectionKey);
+      return hit ? {...other, sources:hit} : other;
     }
     return snapshot.entries;
   },[snapshot,scope,sourceSelectionKey]);

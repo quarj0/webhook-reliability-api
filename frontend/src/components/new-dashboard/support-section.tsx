@@ -6,6 +6,7 @@ import {useState, useRef, useEffect} from 'react';
 import {accountSupportHeader, accountSupportValue} from '@/lib/dashboard-support-scope';
 import { liveRequest } from "./live-dashboard-api";
 
+import { SupportMarkdown } from "../support-markdown";
 import { Sparkles } from 'lucide-react';
 import { SupportTickets } from './support-tickets';
 
@@ -22,7 +23,7 @@ export function SupportSection({
   const [news,setNews]=useState([]);
   const scope=activeProjectId ? {project_id:activeProjectId} : {};
   const headers=activeProjectId ? {} : {[accountSupportHeader]:accountSupportValue};
-  const transcript=useRef("");
+  const transcript=useRef([]);
   const bottom=useRef(null);
   useEffect(()=>{if(live&&bottom.current)bottom.current.scrollTop=bottom.current.scrollHeight;},[answer,live]);
   const generation=useRef(0);
@@ -100,7 +101,7 @@ export function SupportSection({
     }).catch(()=>{});
     return ()=>controller.abort();
   },[live]);
-  function startConversation(){conversation.current=undefined;threadId.current=undefined;transcript.current="";setMenu("");setQuestion("");setAnswer("Ask a new question.");setNotice("");setMessageId("");}
+  function startConversation(){conversation.current=undefined;threadId.current=undefined;transcript.current=[];setMenu("");setQuestion("");setAnswer("Ask a new question.");setNotice("");setMessageId("");}
   async function readHistory(id){
     if(busy)return;
     setBusy(true);
@@ -108,7 +109,7 @@ export function SupportSection({
     try{
       const result=await load(id);
       conversation.current=id;threadId.current=result.id;
-      transcript.current=format(result.messages);
+      transcript.current=result.messages;
       setAnswer(transcript.current);
       setQuestion("");setMenu("");
       const last=result.messages.at(-1);
@@ -136,8 +137,9 @@ export function SupportSection({
     const controller = new AbortController();
     request.current = controller;
     setNotice("");setMessageId("");
-    const prefix=(transcript.current?transcript.current+"\n\n":"")+"You — "+question.trim()+"\n\nAssistant — ";
-    setAnswer(prefix+"…");
+    const turns=[...transcript.current,{role:"user",content:question.trim()}];
+    const withReply=(content)=>[...turns,{role:"assistant",content}];
+    setAnswer(withReply("…"));
     setBusy(true);
     try {
       const response = await fetch("/api/support/ai", {
@@ -163,13 +165,13 @@ export function SupportSection({
           if (event === "start" && typeof data.conversation === "string") {conversation.current=data.conversation;threadId.current=data.id;}
           if (event === "delta" && typeof data.text === "string") {
             reply += data.text;
-            setAnswer(prefix+reply);
+            setAnswer(withReply(reply));
           }
         }
         if (part.done) break;
       }
       if (!reply) throw Error();
-      transcript.current=prefix+reply;
+      transcript.current=withReply(reply);
       void recents();
       setQuestion("");
     } catch {
@@ -181,7 +183,7 @@ export function SupportSection({
   }
   return (
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                    <div className="lg:col-span-2 p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
+                    <div className="min-w-0 lg:col-span-2 p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-indigo-400" />
                         <h2 className="text-sm font-semibold text-zinc-100">
@@ -189,7 +191,12 @@ export function SupportSection({
                         </h2>
                       </div>
                       <div ref={bottom} aria-live="polite" className="max-h-[55vh] overflow-y-auto p-3.5 rounded-lg bg-[#09090b] border border-zinc-800 text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap break-words">
-                        {supportReply}
+                        {Array.isArray(supportReply) ? supportReply.map((turn,index)=>(
+                          <article key={index} className="py-3 first:pt-0 last:pb-0 border-b last:border-0 border-zinc-800">
+                            <h3 className="font-semibold mb-1.5 text-zinc-100">{turn.role==="user"?"You":"Assistant"}</h3>
+                            {turn.role==="user"?turn.content:<SupportMarkdown content={turn.content}/>}
+                          </article>
+                        )) : supportReply}
 
                       </div>
                       <form
@@ -211,7 +218,7 @@ export function SupportSection({
                           disabled={busy} maxLength={1200} value={supportPrompt}
                           onChange={(e) => setSupportPrompt(e.target.value)}
                           placeholder="Ask about delivery errors, auto-replay policies, HMAC verification..."
-                          className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-indigo-500/60"
+                          className="min-w-0 flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-indigo-500/60"
                         />
                         <button
                           type="submit" disabled={busy}
@@ -222,7 +229,6 @@ export function SupportSection({
                       </form>
                       {live && <div className="space-y-3 text-xs">
                         <div className="flex flex-wrap gap-3 text-indigo-300">
-                          <button disabled={busy} onClick={startConversation}>New conversation</button>
                           {messageId&&<>{[true,false].map(value=><button key={String(value)} disabled={busy} onClick={()=>void rate(value)}>{value?"Helpful":"Not helpful"}</button>)}</>}
                         </div>
                         {notice&&<p role="status">{notice}</p>}
@@ -232,7 +238,10 @@ export function SupportSection({
                     </div>
 
                     {live?<section aria-label="Conversation history" className="min-w-0 rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-3 text-xs">
-                      <h2 className="font-semibold text-sm">Recents</h2>
+                      <div className="flex justify-between items-center gap-2">
+                        <h2 className="font-semibold text-sm">Recents</h2>
+                        <button disabled={busy} onClick={startConversation} className="text-indigo-300 hover:underline">+ New chat</button>
+                      </div>
                       {history===null?<div className="h-12 rounded bg-zinc-800 motion-safe:animate-pulse"/>:
                         history===false?<button onClick={recents}>Retry loading conversations</button>:
                         !history.length?<p className="text-zinc-400">No saved conversations.</p>:
