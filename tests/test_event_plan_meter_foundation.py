@@ -471,7 +471,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
     def test_versioned_free_prior_source_only_zero_is_not_a_second_grant(self):
         month=self._past_calendar_month()
         old=WorkspaceGoAllocation.objects.create(
-            workspace_id=self.project.account_id,subscription=self.project.subscription,
+            workspace_id=self.project.account_id,
             epoch=1,month=month,source=WorkspaceGoAllocation.Source.FREE,
             expires_at=timezone.now()-timedelta(days=1),units=50000,
             project_ids=[str(self.project.pk)],

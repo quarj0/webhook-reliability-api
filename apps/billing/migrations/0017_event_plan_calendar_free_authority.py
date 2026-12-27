@@ -79,11 +79,11 @@ def install(apps, editor):
       -- Preserve every old current-calendar source/target record. Previously
       -- admitted old funded deliveries may remain queued; no drain or reset.
       IF EXISTS(SELECT FROM public.billing_workspacegoallocation legacy_source
-           WHERE legacy_source.workspace_id=NEW.workspace_id AND (legacy_source.month=NEW.calendar_month OR
-          legacy_source.consumed IS NULL))
+           WHERE legacy_source.workspace_id=NEW.workspace_id
+             AND (legacy_source.month=NEW.calendar_month OR legacy_source.consumed IS NULL))
          OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants legacy_target
-           WHERE legacy_target.workspace_id=NEW.workspace_id AND (legacy_target.month=NEW.calendar_month OR
-          legacy_target.sealed_at IS NULL))
+           WHERE legacy_target.workspace_id=NEW.workspace_id
+             AND (legacy_target.month=NEW.calendar_month OR legacy_target.sealed_at IS NULL))
          OR EXISTS(SELECT FROM public.webhooks_usagemonthly u
            JOIN public.webhooks_project p ON p.id=u.project_id
            WHERE p.account_id=NEW.workspace_id AND p.environment='production'
