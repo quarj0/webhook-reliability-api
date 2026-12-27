@@ -37,9 +37,12 @@ def require_direct_billing_scope(workspace_id):
 
 def require_legacy_intake_authority(workspace_id):
     from .custom_runtime import legacy_intake_allowed
+    from .event_plan_runtime import legacy_intake_allowed as event_plan_legacy_intake_allowed
 
     if not legacy_intake_allowed(workspace_id):
         raise GoEscrowConflict("Custom paid-period authority requires exact reconciliation.")
+    if not event_plan_legacy_intake_allowed(workspace_id):
+        raise GoEscrowConflict("Event plan authority requires exact reconciliation.")
 
 
 def _next_month(now):

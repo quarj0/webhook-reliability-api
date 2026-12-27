@@ -4,6 +4,7 @@ on:
     branches:
       - review/dev-event-plan-meter-foundation-20261227
       - review/dev-billing-runtime-composition-20261227
+      - review/dev-event-plan-source-activation-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -62,6 +63,13 @@ jobs:
           enable-cache: false
       - run: uv python install 3.14.6
       - run: uv sync --frozen --all-groups
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Build exact Go schema fixture binary
+        working-directory: dataplane
+        run: go build -o "$RUNNER_TEMP/event-plan-go-fixture" .
       - name: Install SAML verification dependency
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
@@ -126,6 +134,7 @@ jobs:
           HOOKSTRIDE_TEST_EVENT_PLAN_METER: '1'
         run: |
           set -euo pipefail
+          export HOOKSTRIDE_EVENT_PLAN_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
           uv run pytest -q -rs -s tests/test_event_plan_meter_foundation.py --junitxml="$RUNNER_TEMP/meter.xml"
           python3 - "$RUNNER_TEMP/meter.xml" <<'PY'
           import sys
@@ -133,6 +142,11 @@ jobs:
           rows = ElementTree.parse(sys.argv[1]).findall(".//testcase")
           required = {
               "test_actual_custom_preparation_blocks_with_versioned_lot",
+              "test_unexpired_cancelled_legacy_team_funding_remains_protected",
+              "test_initial_target_cannot_debit_before_paid_commit",
+              "test_initial_target_must_include_exact_full_production_roster",
+              "test_actual_atomic_event_plan_activation_settles_old_flex",
+              "test_unreconciled_sealed_legacy_grant_rolls_back_paid_clock",
               "test_new_team_clock_without_same_db_target_is_rolled_back",
               "test_source_debit_rolls_back_without_exact_both_target_lots",
               "test_mixed_legacy_and_payload_exact_once_across_concurrent_receipts",
