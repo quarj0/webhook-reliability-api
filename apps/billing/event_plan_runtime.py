@@ -18,7 +18,12 @@ from apps.webhooks.models import Project
 
 from .event_plan_authority import event_plan_eligible, verified_event_plan_purchase
 from .go_escrow import GoEscrowConflict, _settle_locked, _target_usage, _usage_matches_grant
-from .models import EventPlanLegacyReservation, EventPlanPurchase, WorkspaceGoAllocation
+from .models import (
+    EventPlanFreePeriod,
+    EventPlanLegacyReservation,
+    EventPlanPurchase,
+    WorkspaceGoAllocation,
+)
 from .workspace_entitlements import active_paid_subscriptions, lock_workspace
 
 
@@ -34,7 +39,10 @@ def activation_runtime_ready(purchase, target_id):
 
 def legacy_purchase_allowed(workspace_id):
     # Historical versioned authority is protected until actual reconciliation.
-    return not EventPlanPurchase.objects.filter(workspace_id=workspace_id).exists()
+    return not (
+        EventPlanPurchase.objects.filter(workspace_id=workspace_id).exists()
+        or EventPlanFreePeriod.objects.filter(workspace_id=workspace_id).exists()
+    )
 
 
 def erasure_allowed(workspace_id):
@@ -48,6 +56,7 @@ def legacy_intake_allowed(workspace_id):
             workspace_id=workspace_id, activated_at__isnull=False,
         ).exists()
         or EventPlanLegacyReservation.objects.filter(workspace_id=workspace_id).exists()
+        or EventPlanFreePeriod.objects.filter(workspace_id=workspace_id).exists()
     )
 
 
@@ -60,9 +69,9 @@ def versioned_workspace_resource_plan(workspace_id):
     reader authority before customer-facing billing activation.
     """
     try:
-        if not EventPlanPurchase.objects.filter(
+        if not (EventPlanPurchase.objects.filter(
             workspace_id=workspace_id,activated_at__isnull=False,
-        ).exists():
+        ).exists() or EventPlanFreePeriod.objects.filter(workspace_id=workspace_id).exists()):
             return None
         if connection.vendor!="postgresql":
             return ("unavailable",None)
@@ -75,7 +84,7 @@ def versioned_workspace_resource_plan(workspace_id):
                    WHERE l.workspace_id=%s AND l.published_at=l.activated_at
                      AND l.sealed_at IS NULL AND l.activated_at<=clock_timestamp()
                      AND (l.period_ends_at IS NULL OR l.period_ends_at>clock_timestamp())
-                     AND (l.kind='team' OR l.consumed<l.allocated)
+                     AND (l.kind IN('free','team') OR l.consumed<l.allocated)
                      AND hookstride_data.event_plan_meter_source_matches(l)
                    ORDER BY (l.kind='team') DESC,l.lot_id LIMIT 65""",
                 (workspace_id,),
@@ -87,6 +96,8 @@ def versioned_workspace_resource_plan(workspace_id):
         return ("team",10)
     if any(kind=="flex" and available for kind,available in rows):
         return ("flex",3)
+    if any(kind=="free" for kind,_ in rows):
+        return ("free",1)
     # No legacy/Free reopening from absent, exhausted or partial target
     # evidence; a separate commissioned Free/financial transition owns it.
     return ("unavailable",None)
@@ -311,6 +322,9 @@ def activate_paid_event_plan(*, workspace_id, purchase_id, target_id):
             raise GoEscrowConflict("Exact project roster outside purchased capacity.")
         receipts=_settle_previous_grants(cursor,workspace_id,target_id)
         legacy=_reserve_old_flex(purchase,target_id)
+        from .event_plan_free import seal_free_for_paid
+
+        seal_free_for_paid(cursor,workspace_id,target_id,purchase.pk)
         # The same transaction fences older Django admission permanently before
         # any paid target lot may be published. Existing handoff epochs persist.
         for project_id in project_ids:

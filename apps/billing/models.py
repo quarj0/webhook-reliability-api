@@ -649,3 +649,61 @@ class CustomGoPeriodAllocation(models.Model):
                 name="custom_escrow_reconciliation",
             ),
         ]
+
+
+class EventPlanFreePeriod(models.Model):
+    """Versioned Free calendar authority; unique per workspace and UTC month."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.PROTECT)
+    calendar_month = models.DateField()
+    period_starts_at = models.DateTimeField()
+    period_ends_at = models.DateTimeField()
+    activated_at = models.DateTimeField()
+    activation_project_id = models.UUIDField()
+    target_id = models.UUIDField()
+    runtime_manifest_digest = models.CharField(max_length=64)
+    terms_sha256 = models.CharField(max_length=64)
+    source_digest = models.CharField(max_length=64)
+    units = models.PositiveBigIntegerField(default=50000)
+    retention_days = models.PositiveSmallIntegerField(default=7)
+    project_limit = models.PositiveSmallIntegerField(default=1)
+    payload_policy = models.CharField(max_length=32, default="payload-64kib-v1")
+    sealed_at = models.DateTimeField(null=True)
+    consumed = models.PositiveBigIntegerField(null=True)
+    seal_reason = models.CharField(max_length=16, blank=True)
+    transition_purchase = models.OneToOneField(
+        EventPlanPurchase, null=True, on_delete=models.PROTECT,
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace","calendar_month"],name="one_event_plan_free_month",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(units=50000,retention_days=7,project_limit=1,
+                             payload_policy="payload-64kib-v1")
+                    & models.Q(period_starts_at__lte=models.F("activated_at"),
+                               activated_at__lt=models.F("period_ends_at"))
+                    & models.Q(runtime_manifest_digest__regex=r"^[a-f0-9]{64}$",
+                               terms_sha256__regex=r"^[a-f0-9]{64}$",
+                               source_digest__regex=r"^[a-f0-9]{64}$")
+                    & (
+                        models.Q(sealed_at__isnull=True, consumed__isnull=True, seal_reason="",
+                                 transition_purchase__isnull=True)
+                        | (
+                            models.Q(sealed_at__isnull=False, consumed__isnull=False,
+                                     consumed__lte=50000, sealed_at__gte=models.F("activated_at"))
+                            & (
+                                models.Q(seal_reason="expired", transition_purchase__isnull=True)
+                                | models.Q(seal_reason="paid_transition",
+                                           transition_purchase__isnull=False)
+                            )
+                        )
+                    )
+                ),
+                name="event_plan_free_calendar_bounds",
+            ),
+        ]
