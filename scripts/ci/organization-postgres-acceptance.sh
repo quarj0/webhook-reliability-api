@@ -50,6 +50,19 @@ binding="$(docker -H "$DOCKER_HOST" port "$go_load_db" 5432/tcp)"
 export DATABASE_URL="postgresql://ci:synthetic-resource-only@$binding/hookstride_ci"
 uv run python manage.py makemigrations --check --dry-run
 uv run pytest -q -rs tests/test_api_key_capacity.py tests/test_destination_management_api.py tests/test_tasks.py tests/test_hookstride_billing.py tests/test_workspace_creation.py tests/test_bulk_replay.py tests/test_go_project_sync.py tests/test_postgres_reliability.py tests/test_workspace_admission_guard.py tests/test_django_admission_freeze.py tests/test_django_event_admission_fence.py tests/test_workspace_entitlements.py tests/test_paystack_refunds.py
+# Explicitly require the new scoped forwarding lock-wait cases on real PostgreSQL.
+uv run pytest -q -rs --junitxml="$base/forwarding-locks.xml" \
+  tests/test_local_forwarding_live.py::PostgreSQLLocalConcurrencyTests::test_create_rechecks_revoked_bearer_after_project_lock \
+  tests/test_local_forwarding_live.py::PostgreSQLLocalConcurrencyTests::test_poll_rechecks_expired_bearer_after_session_lock \
+  tests/test_local_forwarding_live.py::PostgreSQLLocalConcurrencyTests::test_ack_rechecks_membership_after_session_lock
+python3 - "$base/forwarding-locks.xml" <<'PY'
+import sys
+from xml.etree import ElementTree
+cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
+assert len(cases) == 3 and all(not list(case) for case in cases), (
+    "Mandatory forwarding PostgreSQL lock-wait cases did not pass"
+)
+PY
 stop_fixture
 unset DATABASE_URL DJANGO_DEBUG
 
