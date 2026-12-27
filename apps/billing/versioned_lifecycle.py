@@ -4,13 +4,16 @@ Existing owner-only SQL and paid anchors decide exact settlement/activation.
 No renewal, new charge, provider I/O or per-workspace switch.
 """
 import logging
+from uuid import UUID
 
+from django.core.cache import cache
 from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
+from redis.exceptions import RedisError
 
 from .custom_runtime import activate_paid_custom_period, request_custom_seal
-from .event_plan_free import _close_free_lot
+from .event_plan_free import _close_free_lot, activate_free_period
 from .event_plan_runtime import activate_paid_event_plan
 from .go_escrow import GoEscrowConflict
 from .models import (
@@ -199,21 +202,106 @@ def activate_verified_pending(target_id,manifest,limit=BATCH):
     return completed,blocked
 
 
+def eligible_free_calendar_workspaces(target_id, after=None, limit=BATCH):
+    """Bounded current target candidates; actual activation revalidates under locks.
+
+    Existing source and target histories remain immutable. Skip active paid
+    or current-calendar Free authorities rather than creating a replacement.
+    """
+    if type(limit) is not int or not 1 <= limit <= BATCH:
+        raise ValueError("Invalid bounded Free calendar batch.")
+    after=UUID(str(after)) if after is not None else None
+    target_id=UUID(str(target_id))
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT a.id FROM public.webhooks_account a
+            WHERE a.is_active AND (%s::uuid IS NULL OR a.id>%s::uuid)
+              AND (EXISTS(SELECT FROM public.billing_eventplanfreeperiod f
+                    WHERE f.workspace_id=a.id AND f.target_id=%s)
+                OR EXISTS(SELECT FROM public.billing_eventplanpurchase p
+                    WHERE p.workspace_id=a.id AND p.activated_at IS NOT NULL)
+                OR EXISTS(SELECT FROM public.billing_customworkspaceperiod p
+                    WHERE p.workspace_id=a.id AND p.starts_at IS NOT NULL))
+              AND NOT EXISTS(SELECT FROM public.billing_eventplanfreeperiod f
+                    WHERE f.workspace_id=a.id
+                      AND f.calendar_month=date_trunc('month',
+                          clock_timestamp() AT TIME ZONE 'UTC')::date)
+              AND NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
+                    WHERE l.workspace_id=a.id AND l.sealed_at IS NULL)
+              AND NOT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+                    WHERE g.workspace_id=a.id AND g.sealed_at IS NULL)
+              AND NOT EXISTS(SELECT FROM public.billing_workspaceenterprisecontract c
+                    WHERE c.workspace_id=a.id AND c.status='approved'
+                      AND c.valid_until>clock_timestamp())
+              AND (SELECT count(*) FROM public.webhooks_project p
+                    WHERE p.account_id=a.id AND p.environment='production' AND p.is_active)=1
+              AND EXISTS(SELECT FROM public.webhooks_project s
+                    JOIN hookstride_data.projects p ON p.id=s.id
+                    JOIN hookstride_data.workspace_intake_projects b
+                      ON b.project_id=p.id AND b.workspace_id=a.id
+                    WHERE s.account_id=a.id AND s.environment='production' AND s.is_active
+                      AND p.active AND p.environment='production'
+                      AND p.config_expires_at>clock_timestamp()
+                      AND p.versioned_billing_target_id=%s AND p.versioned_delivery_target_id=%s
+                      AND s.django_admission_epoch=p.delivery_authority_handoff_epoch
+                      AND hookstride_data.versioned_delivery_configuration_fresh(p.id,false))
+            ORDER BY a.id LIMIT %s
+        """,(after,after,target_id,target_id,target_id,limit))
+        return [row[0] for row in cursor.fetchall()]
+
+
+def renew_eligible_free_calendars(target_id, manifest, *, after=None, limit=BATCH):
+    """No implicit extra allowance or paid renewal; each grant has exact source guard."""
+    workspaces=eligible_free_calendar_workspaces(target_id,after,limit)
+    completed=blocked=0
+    for workspace_id in workspaces:
+        try:
+            activate_free_period(workspace_id=workspace_id,target_id=target_id,
+                                 runtime_manifest_digest=manifest)
+            completed+=1
+        except (DatabaseError,GoEscrowConflict):
+            blocked+=1
+    return completed,blocked,workspaces[-1] if workspaces else None
+
+
+def _advance_free_calendar_page(target_id,manifest):
+    # The cursor is only a liveness hint, not a financial or authorization
+    # witness. The target/source transactions recheck every candidate. A lost
+    # cache entry safely restarts the bounded keyset scan.
+    key=f"hookstride:billing:free-calendar-scan:{target_id}"
+    try:
+        stored=cache.get(key)
+        after=UUID(stored) if isinstance(stored,str) else None
+    except (ValueError, TypeError, RedisError, ConnectionError, TimeoutError):
+        after=None
+    completed,blocked,after=renew_eligible_free_calendars(
+        target_id,manifest,after=after,
+    )
+    try:
+        cache.set(key,str(after) if after is not None else None,timeout=3600)
+    except (RedisError, ConnectionError, TimeoutError):
+        logger.warning("Free calendar scan cursor unavailable; retry next page")
+    return completed,blocked
+
+
 def run_versioned_billing_lifecycle():
     """Normal no-op on legacy-only schema; actual same-DB pin is mandatory."""
     try:
         runtime=_runtime_target()
         if runtime is None:
-            return {"reconciled":0,"activated":0,"blocked":0}
+            return {"reconciled":0,"activated":0,"free_renewed":0,"blocked":0}
         target,manifest,commissioned=runtime
         reconciled,blocked=reconcile_terminal(target)
-        activated=0
+        activated=free_renewed=0
         if commissioned:
             # The individual source activation transaction independently
             # requires its complete actual readiness before any new grant.
             activated,activation_blocked=activate_verified_pending(target,manifest)
             blocked+=activation_blocked
-        return {"reconciled":reconciled,"activated":activated,"blocked":blocked}
+            free_renewed,calendar_blocked=_advance_free_calendar_page(target,manifest)
+            blocked+=calendar_blocked
+        return {"reconciled":reconciled,"activated":activated,"free_renewed":free_renewed,
+                "blocked":blocked}
     except (DatabaseError,GoEscrowConflict):
         logger.warning("Versioned billing lifecycle authority unavailable; retry later")
-        return {"reconciled":0,"activated":0,"blocked":1}
+        return {"reconciled":0,"activated":0,"free_renewed":0,"blocked":1}

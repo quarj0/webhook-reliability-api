@@ -1,7 +1,7 @@
 name: Dormant versioned Custom mTLS publication and real Go TLS worker
 on:
   push:
-    branches: ['review/dev-versioned-paid-mtls-binding-20261227', 'review/dev-versioned-billing-current-dev-compose-20261227']
+    branches: ['review/dev-versioned-paid-mtls-binding-20261227', 'review/dev-versioned-billing-current-dev-compose-20261227', 'review/dev-versioned-free-calendar-lifecycle-20261227']
   pull_request:
     branches: ['review/dev-versioned-paid-mtls-source-20261227']
     paths:

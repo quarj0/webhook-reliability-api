@@ -119,9 +119,10 @@ class VersionedPaidMTLSBindingTests(fixture.EventPlanMeterFoundationTests):
         with connection.cursor() as cursor:
             cursor.execute(
                 "UPDATE hookstride_data.event_plan_meter_lots SET authority_until="
-                "clock_timestamp()-interval '1 second' WHERE purchase_id=%s",
+                "clock_timestamp()+interval '2 seconds' WHERE purchase_id=%s",
                 (purchase.pk,),
             )
+            cursor.execute("SELECT pg_sleep(2.1)")
         self.assertEqual(mtls_authorities(project), ())
         self.assertIsNone(mtls_contract(project, credential=cred))
 

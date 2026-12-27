@@ -385,6 +385,24 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 (self.project.account_id,period.calendar_month,uuid4()),
             )
 
+    def test_versioned_free_refuses_current_written_commercial_agreement(self):
+        from apps.billing.models import WorkspaceEnterpriseContract
+
+        WorkspaceEnterpriseContract.objects.create(
+            workspace_id=self.project.account_id, reference="free-manual-scope-fixture",
+            valid_from=timezone.now()-timedelta(minutes=1),
+            valid_until=timezone.now()+timedelta(days=30),
+        )
+        with self.assertRaisesMessage(
+            DatabaseError, "Prior versioned authority requires reconciliation",
+        ):
+            self._activate_free()
+        self.project.refresh_from_db()
+        self.assertIsNone(self.project.django_admission_epoch)
+        self.assertFalse(EventPlanFreePeriod.objects.filter(
+            workspace_id=self.project.account_id,
+        ).exists())
+
     def test_versioned_free_refuses_current_legacy_usage_without_fence_or_reset(self):
         month=timezone.now().date().replace(day=1)
         usage=UsageMonthly.objects.create(project=self.project,period_start=month,events_ingested=3)

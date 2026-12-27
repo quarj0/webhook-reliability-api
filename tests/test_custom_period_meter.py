@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
@@ -1296,6 +1297,26 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         self.assertEqual(allocation.consumed,expected_funded)
         self.assertEqual(allocation.project_usage,compact_usage)
         self.assertIsNotNone(allocation.reconciled_at)
+        # A source stop alone cannot make a still-paid period Free. The
+        # exact historical witness can recognize this same settled source
+        # only after the purchased term's expiry; production always passes
+        # the database's actual clock, never a caller-supplied timestamp.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT public.hookstride_free_custom_history_closed(%s,%s,clock_timestamp())",
+                (workspace,target),
+            )
+            self.assertEqual(cursor.fetchone(),(False,))
+            cursor.execute(
+                "SELECT public.hookstride_free_custom_history_closed(%s,%s,%s)",
+                (workspace,target,period.ends_at+timedelta(seconds=1)),
+            )
+            self.assertEqual(cursor.fetchone(),(True,))
+            cursor.execute(
+                "SELECT public.hookstride_free_custom_history_closed(%s,%s,%s)",
+                (workspace,uuid4(),period.ends_at+timedelta(seconds=1)),
+            )
+            self.assertEqual(cursor.fetchone(),(False,))
         with connection.cursor() as cursor:
             cursor.execute("SELECT sealed_at,authority_until,consumed "
                            "FROM hookstride_data.custom_period_grants WHERE period_id=%s",

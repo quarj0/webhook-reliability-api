@@ -2,6 +2,7 @@ name: Event plan mixed-lot PostgreSQL foundation
 on:
   push:
     branches:
+      - review/dev-versioned-free-calendar-lifecycle-20261227
       - review/dev-versioned-billing-current-dev-compose-20261227
       - review/dev-event-plan-meter-foundation-20261227
       - review/dev-billing-runtime-composition-20261227
