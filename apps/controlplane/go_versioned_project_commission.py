@@ -144,6 +144,7 @@ def prepare_versioned_workspace_configuration(
 def _prepare_versioned_workspace_configuration_locked(
     target, *, workspace_id, expected_target_id, worker_login, legacy_login,
     publisher_login, delivery_key, inbound_key, pristine_free=False,
+    legacy_calendar_free=False,
 ):
     if not connection.in_atomic_block:
         raise GoEscrowConflict("Versioned configuration requires a source transaction.")
@@ -176,13 +177,15 @@ def _prepare_versioned_workspace_configuration_locked(
         lock_workspace(workspace_id, require_active=True)
         _require_guards(cursor, worker_login)
         plan,creation_capacity = _current_commercial_plan(cursor, workspace_id, expected_target_id)
-        if pristine_free:
+        if pristine_free or legacy_calendar_free:
             cursor.execute(
+                "SELECT hookstride_data.versioned_legacy_free_calendar_workspace(%s,%s)"
+                if legacy_calendar_free else
                 "SELECT hookstride_data.versioned_pristine_free_workspace(%s,%s)",
                 (workspace_id,expected_target_id),
             )
             if plan is not None or cursor.fetchone()!=(True,):
-                raise GoEscrowConflict("Exact pristine Free source unavailable.")
+                raise GoEscrowConflict("Exact new Free source unavailable.")
             plan,creation_capacity="free",1
         cursor.execute(
             "SELECT to_regprocedure('hookstride_data.stage_versioned_mtls_delivery("
@@ -280,6 +283,9 @@ def _prepare_versioned_workspace_configuration_locked(
                 "SELECT hookstride_data.prepare_pristine_versioned_free_project"
                 "(%s,%s,%s,%s,%s::name,%s::name,%s::name)"
                 if pristine_free else
+                "SELECT hookstride_data.prepare_legacy_calendar_free_project"
+                "(%s,%s,%s,%s,%s::name,%s::name,%s::name)"
+                if legacy_calendar_free else
                 "SELECT hookstride_data.prepare_versioned_delivery_project"
                 "(%s,%s,%s,%s,%s::name,%s::name,%s::name)"
             )
@@ -446,6 +452,87 @@ def bootstrap_pristine_versioned_free(
         target,workspace_id=workspace_id,expected_target_id=expected_target_id,
         worker_login=worker_login,legacy_login=legacy_login,publisher_login=publisher_login,
         delivery_key=delivery_key,inbound_key=inbound_key,pristine_free=True,
+    )
+    _activate_free_period_locked(
+        workspace_id=workspace_id,target_id=expected_target_id,
+        runtime_manifest_digest=runtime_manifest_digest,
+    )
+    return "activated"
+
+
+def legacy_free_calendar_selection(target, workspace_id, expected_target_id):
+    """Preserve active old terms; only prior expired/reconciled calendar eligibility."""
+    with target.cursor() as cursor:
+        cursor.execute(
+            "SELECT to_regprocedure("
+            "'hookstride_data.versioned_legacy_free_calendar_workspace(uuid,uuid)')",
+        )
+        if cursor.fetchone()[0] is None:
+            return None
+        cursor.execute(
+            "SELECT hookstride_data.versioned_legacy_free_calendar_workspace(%s,%s)",
+            (workspace_id,expected_target_id),
+        )
+        if cursor.fetchone()!=(True,):
+            return None
+        cursor.execute("SELECT to_regclass('hookstride_data.versioned_billing_connection_pin')")
+        if cursor.fetchone()[0] is None:
+            return (None,)
+        cursor.execute(
+            """SELECT runtime_manifest_digest FROM hookstride_data.versioned_billing_connection_pin
+               WHERE singleton AND target_id=%s AND commissioning_until>clock_timestamp()""",
+            (expected_target_id,),
+        )
+        return cursor.fetchone() or (None,)
+
+
+def bootstrap_legacy_free_calendar(
+    target, *, workspace_id, expected_target_id, runtime_manifest_digest,
+    worker_login, legacy_login, publisher_login, delivery_key, inbound_key,
+):
+    """Settle expired old grants first; never stop a valid old Free calendar."""
+    from apps.billing.event_plan_free import free_period_runtime_ready
+    from apps.billing.go_escrow import seal_and_reconcile
+    from apps.billing.models import WorkspaceGoAllocation
+
+    if not runtime_manifest_digest or not free_period_runtime_ready(
+        workspace_id,expected_target_id,runtime_manifest_digest,
+    ):
+        return "draining"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "WITH now AS MATERIALIZED (SELECT clock_timestamp() instant) "
+            "SELECT instant,date_trunc('month',instant AT TIME ZONE 'UTC')::date FROM now",
+        )
+        observed,month=cursor.fetchone()
+    old=WorkspaceGoAllocation.objects.filter(
+        workspace_id=workspace_id,month__lt=month,consumed__isnull=True,
+    ).order_by("epoch")
+    for allocation in list(old[:100]):
+        if allocation.expires_at>observed or allocation.target_id!=expected_target_id:
+            raise GoEscrowConflict("A prior legacy reservation is not settled or expired.")
+        seal_and_reconcile(target,workspace_id=workspace_id,allocation_id=allocation.pk)
+    if old.exists():
+        return "draining"
+    return _bootstrap_legacy_free_calendar_locked(
+        target,workspace_id=workspace_id,expected_target_id=expected_target_id,
+        runtime_manifest_digest=runtime_manifest_digest,worker_login=worker_login,
+        legacy_login=legacy_login,publisher_login=publisher_login,
+        delivery_key=delivery_key,inbound_key=inbound_key,
+    )
+
+
+@transaction.atomic(durable=True)
+def _bootstrap_legacy_free_calendar_locked(
+    target, *, workspace_id, expected_target_id, runtime_manifest_digest,
+    worker_login, legacy_login, publisher_login, delivery_key, inbound_key,
+):
+    from apps.billing.event_plan_free import _activate_free_period_locked
+
+    _prepare_versioned_workspace_configuration_locked(
+        target,workspace_id=workspace_id,expected_target_id=expected_target_id,
+        worker_login=worker_login,legacy_login=legacy_login,publisher_login=publisher_login,
+        delivery_key=delivery_key,inbound_key=inbound_key,legacy_calendar_free=True,
     )
     _activate_free_period_locked(
         workspace_id=workspace_id,target_id=expected_target_id,

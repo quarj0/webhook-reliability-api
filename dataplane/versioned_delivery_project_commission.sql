@@ -158,9 +158,62 @@ RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $pristine$
 $pristine$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_pristine_free_workspace(uuid,uuid) FROM PUBLIC;
 
+CREATE FUNCTION hookstride_data.versioned_legacy_free_calendar_workspace(workspace uuid,target uuid)
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $legacy$
+DECLARE month_at date; observed timestamptz;
+BEGIN
+ observed:=clock_timestamp();
+ month_at:=date_trunc('month',observed AT TIME ZONE 'UTC')::date;
+ RETURN target IS NOT DISTINCT FROM (SELECT a.id FROM hookstride_data.workspace_escrow_authority a
+                        WHERE a.singleton)
+   AND NOT hookstride_data.versioned_billing_history(workspace)
+   AND (SELECT count(*) FROM public.webhooks_project p WHERE p.account_id=workspace
+           AND p.environment='production' AND p.is_active)=1
+   AND EXISTS(SELECT FROM public.webhooks_account a WHERE a.id=workspace AND a.is_active)
+   AND EXISTS(SELECT FROM public.webhooks_project s
+        JOIN hookstride_data.projects p ON p.id=s.id
+        JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+          AND b.workspace_id=s.account_id
+        WHERE s.account_id=workspace AND s.environment='production' AND s.is_active
+          AND p.environment='production' AND p.active AND s.django_admission_epoch IS NOT NULL
+          AND p.delivery_authority_handoff_epoch=s.django_admission_epoch
+          AND p.versioned_billing_target_id IS NULL AND p.versioned_delivery_target_id IS NULL)
+   AND EXISTS(SELECT FROM (
+        SELECT a.* FROM public.billing_workspacegoallocation a
+        WHERE a.workspace_id=workspace ORDER BY a.month DESC,a.epoch DESC LIMIT 1
+       ) old
+       JOIN hookstride_data.workspace_intake_grants g ON g.allocation_id=old.id
+        AND g.workspace_id=old.workspace_id AND g.month=old.month
+        AND g.allocation_epoch=old.epoch AND g.allocated=old.units AND g.expires_at=old.expires_at
+       WHERE old.target_id=target AND old.source IN('free','flex','team') AND old.month<month_at
+         AND old.expires_at<=observed)
+   AND NOT EXISTS(SELECT FROM public.billing_workspacegoallocation a
+          WHERE a.workspace_id=workspace AND (a.month>=month_at OR
+              (a.consumed IS NULL AND (a.target_id IS DISTINCT FROM target OR
+                                       a.expires_at>observed))))
+   AND NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_grants g
+          WHERE g.workspace_id=workspace AND (g.month>=month_at OR
+               (g.sealed_at IS NULL AND g.expires_at>observed)))
+   AND NOT EXISTS(SELECT FROM public.controlplane_projectsubscription sub
+        JOIN public.webhooks_project p ON p.id=sub.project_id
+        WHERE p.account_id=workspace AND p.environment='production' AND (
+          (sub.plan_code='team' AND (sub.current_period_end>observed OR
+                  (sub.status='active' AND sub.current_period_end IS NULL)))
+          OR (sub.plan_code='flex' AND (sub.status='active' OR coalesce(sub.metadata->>'flex_credits','0') !~ '^0$'
+              OR (sub.metadata ? 'flex_credits' AND
+                  jsonb_typeof(sub.metadata->'flex_credits') IS DISTINCT FROM 'number')))
+          OR (sub.provider NOT IN('direct','manual') AND sub.status<>'inactive')))
+   AND NOT EXISTS(SELECT FROM public.billing_workspaceenterprisecontract c
+       WHERE c.workspace_id=workspace AND c.status='approved' AND c.valid_until>observed)
+   AND NOT EXISTS(SELECT FROM hookstride_data.credit_holds h WHERE h.workspace_id=workspace
+                     AND h.state='held');
+END;
+$legacy$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_legacy_free_calendar_workspace(uuid,uuid) FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.prepare_versioned_delivery_project_internal(
  workspace uuid,project uuid,target uuid,handoff uuid,worker name,older_worker name,publisher name,
- pristine_free boolean
+ pristine_free boolean, legacy_calendar_free boolean
 ) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $prepare$
 DECLARE p hookstride_data.projects%ROWTYPE; cap integer; scope_count integer;
 BEGIN
@@ -192,7 +245,9 @@ BEGIN
  PERFORM 1 FROM public.webhooks_project WHERE id=project AND account_id=workspace AND is_active
    AND environment='production' AND django_admission_epoch=handoff FOR UPDATE NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='project handoff unavailable'; END IF;
- IF (pristine_free IS DISTINCT FROM true AND NOT hookstride_data.versioned_billing_history(workspace))
+ IF (pristine_free AND legacy_calendar_free)
+   OR (legacy_calendar_free AND NOT hookstride_data.versioned_legacy_free_calendar_workspace(workspace,target))
+   OR (NOT pristine_free AND NOT legacy_calendar_free AND NOT hookstride_data.versioned_billing_history(workspace))
    OR (pristine_free IS TRUE AND NOT hookstride_data.versioned_pristine_free_workspace(workspace,target))
    OR EXISTS(SELECT FROM hookstride_data.workspace_intake_grants WHERE workspace_id=workspace AND sealed_at IS NULL)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned delivery workspace unavailable'; END IF;
@@ -206,7 +261,7 @@ BEGIN
        OR p.delivery_publisher_login IS DISTINCT FROM to_regrole(publisher)::oid
        OR p.delivery_authority_handoff_epoch IS DISTINCT FROM handoff
        OR (p.versioned_delivery_target_id IS DISTINCT FROM target AND
-           p.versioned_billing_target_id IS DISTINCT FROM target)
+           p.versioned_billing_target_id IS DISTINCT FROM target AND NOT legacy_calendar_free)
        OR NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_projects b
          WHERE b.project_id=project AND b.workspace_id=workspace)
        OR p.paid_pending_allocation_id IS NOT NULL OR p.paid_pending_allocation_epoch IS NOT NULL
@@ -216,6 +271,8 @@ BEGIN
    END IF;
    RETURN false;
  END IF;
+ IF legacy_calendar_free THEN
+   RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='historical Free project scope unavailable'; END IF;
  -- Pristine shell only, no historical target rows or old reservations.
  cap:=CASE WHEN pristine_free IS TRUE THEN 1
            ELSE hookstride_data.versioned_delivery_project_capacity(workspace,target) END;
@@ -266,22 +323,29 @@ BEGIN
  RETURN true;
 END;
 $prepare$;
-REVOKE ALL ON FUNCTION hookstride_data.prepare_versioned_delivery_project_internal(uuid,uuid,uuid,uuid,name,name,name,boolean)
+REVOKE ALL ON FUNCTION hookstride_data.prepare_versioned_delivery_project_internal(uuid,uuid,uuid,uuid,name,name,name,boolean,boolean)
  FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.prepare_versioned_delivery_project(
  workspace uuid,project uuid,target uuid,handoff uuid,worker name,older_worker name,publisher name
 ) RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $prepare$
- SELECT hookstride_data.prepare_versioned_delivery_project_internal($1,$2,$3,$4,$5,$6,$7,false);
+ SELECT hookstride_data.prepare_versioned_delivery_project_internal($1,$2,$3,$4,$5,$6,$7,false,false);
 $prepare$;
 REVOKE ALL ON FUNCTION hookstride_data.prepare_versioned_delivery_project(uuid,uuid,uuid,uuid,name,name,name) FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.prepare_pristine_versioned_free_project(
  workspace uuid,project uuid,target uuid,handoff uuid,worker name,older_worker name,publisher name
 ) RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $prepare$
- SELECT hookstride_data.prepare_versioned_delivery_project_internal($1,$2,$3,$4,$5,$6,$7,true);
+ SELECT hookstride_data.prepare_versioned_delivery_project_internal($1,$2,$3,$4,$5,$6,$7,true,false);
 $prepare$;
 REVOKE ALL ON FUNCTION hookstride_data.prepare_pristine_versioned_free_project(uuid,uuid,uuid,uuid,name,name,name) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.prepare_legacy_calendar_free_project(
+ workspace uuid,project uuid,target uuid,handoff uuid,worker name,older_worker name,publisher name
+) RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $prepare$
+ SELECT hookstride_data.prepare_versioned_delivery_project_internal($1,$2,$3,$4,$5,$6,$7,false,true);
+$prepare$;
+REVOKE ALL ON FUNCTION hookstride_data.prepare_legacy_calendar_free_project(uuid,uuid,uuid,uuid,name,name,name) FROM PUBLIC;
 -- The owner-sealed ciphertext must be present in the exact current config
 -- transaction. Source resource identities/revisions are checked independently;
 -- no plaintext, receiver secret or key digest is exposed by the receipt.

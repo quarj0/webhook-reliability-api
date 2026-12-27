@@ -199,8 +199,10 @@ def commission_workspace(
     ) or len(delivery_key) != 32 or len(inbound_key) != 32:
         raise GoEscrowConflict("Distinct roles and both configuration keys are required.")
     from apps.controlplane.go_versioned_project_commission import (
+        bootstrap_legacy_free_calendar,
         bootstrap_pristine_versioned_free,
         has_versioned_workspace_history,
+        legacy_free_calendar_selection,
         prepare_versioned_workspace_configuration,
         pristine_free_selection,
     )
@@ -217,6 +219,14 @@ def commission_workspace(
         return bootstrap_pristine_versioned_free(
             target,workspace_id=workspace_id,expected_target_id=expected,
             runtime_manifest_digest=pristine[0],worker_login=worker_login,
+            legacy_login=legacy_login,publisher_login=publisher_login,
+            delivery_key=delivery_key,inbound_key=inbound_key,
+        )
+    legacy_free = legacy_free_calendar_selection(target,workspace_id,expected)
+    if legacy_free is not None:
+        return bootstrap_legacy_free_calendar(
+            target,workspace_id=workspace_id,expected_target_id=expected,
+            runtime_manifest_digest=legacy_free[0],worker_login=worker_login,
             legacy_login=legacy_login,publisher_login=publisher_login,
             delivery_key=delivery_key,inbound_key=inbound_key,
         )
