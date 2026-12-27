@@ -405,8 +405,8 @@ BEGIN
    SELECT i.event_id,h.project_id,i.destination_id FROM hookstride_data.event_plan_hold_items i WHERE i.hold_id=h.id;
  END IF;
  UPDATE hookstride_data.acceptance_receipts r SET result=(
-   SELECT jsonb_agg(item||jsonb_build_object('status',CASE final_state WHEN 'released' THEN 'pending'
-     ELSE 'expired_for_credits' END) ORDER BY ordinal)
+   SELECT jsonb_agg(entries.item||jsonb_build_object('status',CASE final_state WHEN 'released' THEN 'pending'
+     ELSE 'expired_for_credits' END) ORDER BY entries.ordinal)
    FROM jsonb_array_elements(r.result) WITH ORDINALITY entries(item,ordinal)
  ) WHERE (r.project_id,r.scope,r.idempotency_key,r.fingerprint)=(h.project_id,h.receipt_scope,h.receipt_key,h.fingerprint);
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='held receipt unavailable'; END IF;
