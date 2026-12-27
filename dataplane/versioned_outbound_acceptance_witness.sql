@@ -133,7 +133,9 @@ BEGIN
                      WHERE e.workspace_id=$1 AND e.project_id=$2 AND e.event_id=$3
                        AND g.target_id=$4 AND e.raw_bytes=$5 AND e.versioned_acceptance_xid=$6
                        AND e.destination_id=$7 AND e.acceptance_scope=$8
-                       AND e.key_digest=$9 AND e.acceptance_fingerprint=$10\n                       AND e.acceptance_kind=$11 AND e.queue_kind=$12\n                       AND e.replayed_from IS NOT DISTINCT FROM $13)'
+                       AND e.key_digest=$9 AND e.acceptance_fingerprint=$10
+                       AND e.acceptance_kind=$11 AND e.queue_kind=$12
+                       AND e.replayed_from IS NOT DISTINCT FROM $13)'
             INTO custom_proved USING OLD.workspace_id,OLD.project_id,OLD.event_id,OLD.target_id,
                 OLD.raw_payload_bytes,OLD.transaction_id,OLD.destination_id,OLD.receipt_scope,
                 sha256(convert_to(OLD.receipt_key,'UTF8')),OLD.receipt_fingerprint,
