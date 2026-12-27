@@ -648,7 +648,7 @@ BEGIN
             IF role_pin.authority_until<=clock_timestamp()
                OR (NOT mtls_mode AND NOT EXISTS(SELECT FROM hookstride_data.api_keys k
                    WHERE k.digest=key_digest AND k.project_id=tenant AND k.revoked_at IS NULL
-                     AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp()))))
+                     AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp())))
                OR NOT EXISTS(SELECT FROM hookstride_data.projects p
                    WHERE p.id=tenant AND p.active AND p.config_expires_at>clock_timestamp())
             THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned authority expired';
@@ -827,7 +827,7 @@ BEGIN
     IF role_pin.authority_until<=clock_timestamp()
        OR (NOT mtls_mode AND NOT EXISTS(SELECT FROM hookstride_data.api_keys k
                      WHERE k.digest=key_digest AND k.project_id=tenant AND k.revoked_at IS NULL
-                       AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp()))))
+                       AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp())))
        OR NOT EXISTS(SELECT FROM hookstride_data.projects p
                      WHERE p.id=tenant AND p.active AND p.config_expires_at>clock_timestamp())
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned authority expired';
