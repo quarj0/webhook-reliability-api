@@ -6,7 +6,11 @@ from django.conf import settings
 from django.db import connection, transaction
 from rest_framework.exceptions import PermissionDenied
 
-from apps.billing.workspace_entitlements import lock_workspace, workspace_project_allowance
+from apps.billing.workspace_entitlements import (
+    WorkspacePlanUnavailable,
+    lock_workspace,
+    workspace_project_allowance,
+)
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import Account, Project
 
@@ -30,6 +34,8 @@ def create_project(*, account_id, name, slug, environment=Project.Environment.PR
     if not Account.objects.filter(pk=account_id, is_active=True).exists():
         raise PermissionDenied("This workspace is no longer active.")
     allowance = workspace_project_allowance(account_id)
+    if not allowance.available:
+        raise WorkspacePlanUnavailable()
     paid = allowance.plan != "free"
     if not allowance.can_create:
         if not paid:
@@ -49,6 +55,8 @@ def create_project(*, account_id, name, slug, environment=Project.Environment.PR
     from apps.billing.event_plan_runtime import versioned_workspace_resource_plan
 
     versioned=versioned_workspace_resource_plan(account_id)
+    if versioned is not None and versioned[0]=="unavailable":
+        raise WorkspacePlanUnavailable()
     project = Project.objects.create(
         account_id=account_id,
         name=name,

@@ -59,13 +59,13 @@ def versioned_workspace_resource_plan(workspace_id):
     capacity. This owner-side rehearsal still requires commissioned control
     reader authority before customer-facing billing activation.
     """
-    if not EventPlanPurchase.objects.filter(
-        workspace_id=workspace_id,activated_at__isnull=False,
-    ).exists():
-        return None
-    if connection.vendor!="postgresql":
-        return ("free",0)
     try:
+        if not EventPlanPurchase.objects.filter(
+            workspace_id=workspace_id,activated_at__isnull=False,
+        ).exists():
+            return None
+        if connection.vendor!="postgresql":
+            return ("unavailable",None)
         with transaction.atomic(),connection.cursor() as cursor:
             cursor.execute(
                 """SELECT l.kind,l.consumed<l.allocated
@@ -82,14 +82,14 @@ def versioned_workspace_resource_plan(workspace_id):
             )
             rows=cursor.fetchall()
     except DatabaseError:
-        return ("free",0)
+        return ("unavailable",None)
     if any(kind=="team" for kind,_ in rows):
         return ("team",10)
     if any(kind=="flex" and available for kind,available in rows):
         return ("flex",3)
     # No legacy/Free reopening from absent, exhausted or partial target
     # evidence; a separate commissioned Free/financial transition owns it.
-    return ("free",0)
+    return ("unavailable",None)
 
 
 def paid_purchase_activation_confirmed(purchase):

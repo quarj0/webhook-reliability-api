@@ -31,8 +31,14 @@ from apps.billing.go_escrow import GoEscrowConflict, _settle, require_legacy_int
 from apps.billing.models import EventPlanLegacyReservation, EventPlanPurchase, WorkspaceGoAllocation
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
-from apps.billing.workspace_entitlements import workspace_project_allowance
+from apps.billing.workspace_entitlements import (
+    WorkspacePlanUnavailable,
+    effective_resource_plan,
+    workspace_plan_features,
+    workspace_project_allowance,
+)
 from apps.controlplane.models import BillingRecord
+from apps.projects.creation import create_project
 from apps.webhooks.models import Account, Project
 from tests.test_billing_payment_intents import CONFIG, initialize
 from tests.test_event_plan_checkout_authority import (
@@ -345,6 +351,67 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         "REVOKE SELECT ON hookstride_data.event_plan_meter_current_projects "
                         "FROM event_plan_scope_publisher_fixture",
                     )
+            with connection.cursor() as cursor:
+                cursor.execute("CREATE SCHEMA versioned_publisher_other_fixture")
+                cursor.execute("CREATE TABLE versioned_publisher_other_fixture.data(value integer)")
+                cursor.execute("CREATE SEQUENCE versioned_publisher_other_fixture.seq")
+                cursor.execute(
+                    "CREATE FUNCTION versioned_publisher_other_fixture.fn() RETURNS integer "
+                    "LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS 'SELECT 1'",
+                )
+                cursor.execute(
+                    "REVOKE EXECUTE ON FUNCTION versioned_publisher_other_fixture.fn() FROM PUBLIC",
+                )
+            try:
+                for grant,revoke in (
+                    (
+                        "GRANT SELECT (value) ON versioned_publisher_other_fixture.data "
+                        "TO event_plan_scope_publisher_fixture",
+                        "REVOKE SELECT (value) ON versioned_publisher_other_fixture.data "
+                        "FROM event_plan_scope_publisher_fixture",
+                    ),
+                    (
+                        "GRANT USAGE ON SEQUENCE versioned_publisher_other_fixture.seq "
+                        "TO event_plan_scope_publisher_fixture",
+                        "REVOKE USAGE ON SEQUENCE versioned_publisher_other_fixture.seq "
+                        "FROM event_plan_scope_publisher_fixture",
+                    ),
+                    (
+                        "GRANT EXECUTE ON FUNCTION versioned_publisher_other_fixture.fn() "
+                        "TO event_plan_scope_publisher_fixture",
+                        "REVOKE EXECUTE ON FUNCTION versioned_publisher_other_fixture.fn() "
+                        "FROM event_plan_scope_publisher_fixture",
+                    ),
+                    (
+                        "GRANT CREATE ON SCHEMA versioned_publisher_other_fixture "
+                        "TO event_plan_scope_publisher_fixture",
+                        "REVOKE CREATE ON SCHEMA versioned_publisher_other_fixture "
+                        "FROM event_plan_scope_publisher_fixture",
+                    ),
+                ):
+                    with connection.cursor() as cursor:
+                        cursor.execute(grant)
+                    with self.assertRaises(Error) as drift:
+                        self._publish_scope(publisher,lot)
+                    self.assertEqual(drift.exception.sqlstate,"HSB02")
+                    with connection.cursor() as cursor:
+                        cursor.execute(revoke)
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute("DROP SCHEMA versioned_publisher_other_fixture CASCADE")
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "REVOKE EXECUTE ON FUNCTION hookstride_data.refresh_event_plan_lot_scope"
+                    "(uuid,uuid,uuid) FROM event_plan_scope_publisher_fixture",
+                )
+            with self.assertRaises(Error) as revoked:
+                self._publish_scope(publisher,lot)
+            self.assertEqual(revoked.exception.sqlstate,"42501")
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "GRANT EXECUTE ON FUNCTION hookstride_data.refresh_event_plan_lot_scope"
+                    "(uuid,uuid,uuid) TO event_plan_scope_publisher_fixture",
+                )
             self.assertGreater(self._publish_scope(publisher,lot),timezone.now())
         self.assertEqual(workspace_project_allowance(self.project.account_id).plan,"flex")
         with self.assertRaises(DatabaseError):
@@ -414,6 +481,19 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                              ("payload-64kib-v1",2,False))
             self.assertEqual(self.consumed(flex_lot),2)
             self.assertEqual(self.consumed(team_lot),2)
+            with transaction.atomic():
+                revoke_event_plan_purchase(flex.record)
+            unavailable=workspace_project_allowance(self.project.account_id)
+            self.assertFalse(unavailable.available)
+            self.assertFalse(unavailable.can_create)
+            self.assertIsNone(unavailable.as_dict()["plan"])
+            self.assertIsNone(unavailable.as_dict()["active_project_limit"])
+            self.assertEqual(unavailable.as_dict()["code"],"WORKSPACE_PLAN_UNAVAILABLE")
+            with self.assertRaises(WorkspacePlanUnavailable):
+                effective_resource_plan(self.project.account_id)
+            self.assertFalse(workspace_plan_features(self.project.account_id)["available"])
+            with self.assertRaises(WorkspacePlanUnavailable):
+                self._new_scope_project(10)
 
     def test_actual_custom_preparation_blocks_with_versioned_lot(self):
         purchase = self.make_purchase()
@@ -565,13 +645,23 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
         purchase=self.make_purchase()
         with (
-            self.assertRaisesMessage(DatabaseError,"Event plan initial roster differs"),
+            self.assertRaisesMessage(DatabaseError,"event plan publication scope unavailable"),
             transaction.atomic(),
         ):
             self.stamp_fixture_activation(purchase)
             self.publish_fixture_lot(purchase)
         purchase.refresh_from_db()
         self.assertIsNone(purchase.activated_at)
+        self.project.refresh_from_db()
+        sibling.refresh_from_db()
+        self.assertIsNone(self.project.django_admission_epoch)
+        self.assertIsNone(sibling.django_admission_epoch)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.event_plan_meter_lots WHERE purchase_id=%s",
+                (purchase.pk,),
+            )
+            self.assertEqual(cursor.fetchone()[0],0)
 
     def test_new_team_clock_without_same_db_target_is_rolled_back(self):
         purchase = self.make_purchase("team",250_000)

@@ -34,18 +34,22 @@ BEGIN
     OR pg_has_role(caller,'pg_write_all_data'::regrole::oid,'MEMBER')
     OR EXISTS(SELECT FROM pg_auth_members WHERE member=caller OR roleid=caller)
     OR has_database_privilege(caller,current_database(),'CREATE,CONNECT WITH GRANT OPTION,TEMP WITH GRANT OPTION')
-    OR has_schema_privilege(caller,'hookstride_data','CREATE,USAGE WITH GRANT OPTION')
-    OR has_schema_privilege(caller,'public','CREATE,USAGE WITH GRANT OPTION')
+    OR EXISTS(SELECT FROM pg_namespace n WHERE n.nspname NOT IN('pg_catalog','information_schema')
+         AND n.nspname !~ '^pg_(toast|temp)(_|$)'
+         AND has_schema_privilege(caller,n.oid,'CREATE,USAGE WITH GRANT OPTION'))
     OR has_function_privilege(caller,own_function,'EXECUTE WITH GRANT OPTION')
     OR EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-       WHERE CASE WHEN n.nspname IN('hookstride_data','public') AND c.relkind IN('r','p','v','m','f')
+       WHERE CASE WHEN n.nspname NOT IN('pg_catalog','information_schema')
+         AND n.nspname !~ '^pg_(toast|temp)(_|$)' AND c.relkind IN('r','p','v','m','f')
          THEN has_table_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
               OR has_any_column_privilege(caller,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') ELSE false END)
     OR EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-       WHERE CASE WHEN n.nspname IN('hookstride_data','public') AND c.relkind='S'
+       WHERE CASE WHEN n.nspname NOT IN('pg_catalog','information_schema')
+         AND n.nspname !~ '^pg_(toast|temp)(_|$)' AND c.relkind='S'
          THEN has_sequence_privilege(caller,c.oid,'SELECT,USAGE,UPDATE') ELSE false END)
     OR EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-       WHERE n.nspname IN('hookstride_data','public') AND p.oid<>own_function
+       WHERE n.nspname NOT IN('pg_catalog','information_schema')
+         AND n.nspname !~ '^pg_(toast|temp)(_|$)' AND p.oid<>own_function
          AND ((p.prosecdef AND has_function_privilege(caller,p.oid,'EXECUTE'))
               OR EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=caller)))
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned publisher unavailable'; END IF;
