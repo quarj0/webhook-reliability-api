@@ -158,6 +158,8 @@ def session_for(request, project_id, session_id, *, lock=False, allow_stopped=Fa
         control_token=request.auth,
         source__is_active=True,
     )
+    if session.source.uses_go and not allow_stopped:
+        raise Http404
     now = timezone.now()
     if not allow_stopped and (
         session.revoked_at
@@ -194,15 +196,16 @@ class LocalSessionListView(ForwardingView):
         project = project_for(request, project_id)
         data = SessionInput(data=request.data)
         data.is_valid(raise_exception=True)
-        source = get_object_or_404(
-            IncomingSource, pk=data.validated_data["source_id"], project=project, is_active=True
-        )
-        if source.uses_go:
-            raise Http404
         now = timezone.now()
         with transaction.atomic():
             # Serialize session creation across every source in this project.
             Project.objects.select_for_update().get(pk=project.pk)
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(),
+                pk=data.validated_data["source_id"], project=project, is_active=True,
+            )
+            if source.uses_go:
+                raise Http404
             if active_sessions(now).filter(source__project=project).count() >= MAX_SESSIONS:
                 raise SessionLimit()
             session = LocalForwardingSession.objects.create(
@@ -230,8 +233,9 @@ class LocalSessionListView(ForwardingView):
     def get(self, request, project_id):
         project = project_for(request, project_id)
         sessions = active_sessions(timezone.now()).filter(
-            source__project=project, control_token=request.auth
-        )
+            source__project=project, control_token=request.auth,
+            source__is_active=True, source__go_managed=False,
+        ).exclude(source__provider=IncomingSource.Provider.SHOPIFY)
         return Response(
             {
                 "sessions": [

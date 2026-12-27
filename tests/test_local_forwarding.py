@@ -100,6 +100,22 @@ class LocalForwardingTests(APITestCase):
         self.assertEqual(self.ingest(0).status_code, 200)  # old replay never reaches preview
         self.assertEqual(LocalForwardingDelivery.objects.count(), 1)
 
+    def test_existing_session_cannot_read_after_source_moves_to_go(self):
+        session = self.start()
+        self.assertEqual(self.ingest().status_code, 200)
+        delivery = LocalForwardingDelivery.objects.get(session_id=session)
+        IncomingSource.objects.filter(pk=self.source.pk).update(go_managed=True)
+        self.assertEqual(self.poll(session).status_code, 404)
+        self.assertEqual(
+            self.post(session, f"events/{delivery.message_id}/ack").status_code, 404,
+        )
+        self.assertEqual(self.client.get(self.base).data["sessions"], [])
+        self.assertEqual(self.create().status_code, 404)
+        # Authorized creator can still terminate the now-unavailable session.
+        self.assertEqual(self.post(session, "revoke").status_code, 200)
+        delivery.refresh_from_db()
+        self.assertIsNone(delivery.acknowledged_at)
+
     def test_invalid_signature_never_enters_queue(self):
         session = self.start()
         self.assertEqual(self.ingest(valid=False).status_code, 401)

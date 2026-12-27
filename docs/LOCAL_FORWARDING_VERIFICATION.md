@@ -1,8 +1,10 @@
 # Issue #163: local forwarding development verification
 
-Status: implemented on `feat/163-local-forwarding`, **unreleased and disabled by
-default**. No deployment, branch promotion, CLI publication, pricing/billing,
-Cloudflare configuration, dashboard or authentication-flow changes are included.
+Historical verification of `feat/163-local-forwarding`. Current runtime exposes
+bounded authenticated preview sessions automatically when encrypted ingress is
+available. Go-managed and Shopify sources are not supported by this Django
+preview path; no fallback or deployment flag can grant them access. The historical
+tests below are synthetic, not evidence of availability on every live receiver.
 
 ## Architecture and security review notes
 
@@ -56,12 +58,13 @@ expiry. Session operations are throttled at 120/minute/user. Overload stops a
 preview explicitly instead of silently evicting events; normal incoming event
 accounting/destination scheduling remain unchanged. Preview writes share the
 existing acceptance transaction and database, so this is not a separately
-isolated infrastructure service. Deploy/load-test with the feature disabled
-initially; enable only for the reviewed development environment.
+isolated infrastructure service. The runtime must retain encrypted ingress and egress requirements, exact source,
+project, token and membership scope. A source that moves to Go stops preview
+reads; the creator may revoke its existing preview session.
 
 `prune_local_sessions` removes at most 500 expired/revoked/idle sessions per run.
-An operator must arrange regular execution before enabling the feature. The
-feature is not a durable historical replay service. At-least-once semantics apply
+Runtime schedules this bounded cleanup automatically when ingress is ready.
+The feature is not a durable historical replay service. At-least-once semantics apply
 only within the session lifetime and documented resource limits. Receivers must
 atomically deduplicate the stable incoming message UUID before side effects.
 

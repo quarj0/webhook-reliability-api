@@ -31,7 +31,7 @@ class APIOnlyRouteTests(SimpleTestCase):
 
 
 class DockerPostgresIsolationTests(TestCase):
-    def _settings_import(self, **changes):
+    def _settings_import(self, *, check_forwarding=False, **changes):
         env = os.environ.copy()
         env.update(
             {
@@ -58,7 +58,9 @@ class DockerPostgresIsolationTests(TestCase):
                 "assert db['NAME']=='hookstride_dev'; "
                 "assert db['OPTIONS']['sslmode']=='disable'; "
                 "assert settings.SECURE_SSL_REDIRECT; "
-                "print('api-dev isolated')",
+                + ("assert settings.WEBHOOK_LOCAL_FORWARDING_ENABLED; "
+                   "assert not settings.WEBHOOK_INGRESS_ENABLED; " if check_forwarding else "")
+                + "print('api-dev isolated')",
             ],
             env=env,
             check=False,
@@ -92,15 +94,15 @@ class DockerPostgresIsolationTests(TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("at least 16 characters", result.stderr)
 
-    def test_local_forwarding_requires_explicit_opt_in_in_each_deployment(self):
+    def test_local_forwarding_uses_automatic_availability_and_ingress_fence(self):
         root = Path(__file__).resolve().parents[1]
-        staging = (root / "docker-compose.api-dev.yml").read_text()
-        production = (root / "docker-compose.coolify.yml").read_text()
-        self.assertIn(
-            'WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"',
-            staging,
+        for filename in ("docker-compose.api-dev.yml", "docker-compose.coolify.yml"):
+            with self.subTest(filename=filename):
+                self.assertNotIn("WEBHOOK_LOCAL_FORWARDING_ENABLED:", (root / filename).read_text())
+        result = self._settings_import(
+            check_forwarding=True,
+            WEBHOOK_LOCAL_FORWARDING_ENABLED="0",
+            WEBHOOK_INGRESS_ENCRYPTION_KEY="",
         )
-        self.assertIn(
-            'WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"',
-            production,
-        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "api-dev isolated")
