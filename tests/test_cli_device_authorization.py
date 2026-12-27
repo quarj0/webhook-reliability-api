@@ -3,10 +3,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier, Event
+from time import monotonic, sleep
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import close_old_connections, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -543,3 +545,85 @@ class CLIDeviceConcurrentExchangeTests(DeviceFixture, TransactionTestCase):
                         expires_at=timezone.now() + timedelta(hours=1),
                     )
                     self.browser = self.client_for(self.browser_raw)
+
+
+class CLIDeviceLegacyWriterBridgeTests(TransactionTestCase):
+    """The old production model must keep issuing legacy credentials during rollout."""
+
+    def test_postgresql_atomic_schema_group_keeps_concurrent_old_writers_compatible(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires native transactional PostgreSQL DDL")
+        previous = ("controlplane", "0017_projectsubscription_security_entitlement_epoch")
+        latest = ("controlplane", "0021_clidevice_legacy_writer_default")
+        old_model = (
+            MigrationExecutor(connection)
+            .loader.project_state([("controlplane", "0013_account_email_change")])
+            .apps.get_model("controlplane", "ControlToken")
+        )
+        user = get_user_model().objects.create_user(
+            username="legacy-cli-writer-fixture",
+            email="legacy-cli-writer@example.test",
+        )
+        started = Event()
+        worker_pid = []
+
+        def insert_legacy():
+            close_old_connections()
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_backend_pid()")
+                    worker_pid.append(cursor.fetchone()[0])
+                started.set()
+                # Historical model deliberately omits both new purpose and
+                # login_method. This is the old writer's actual INSERT shape.
+                token = old_model.objects.create(
+                    user_id=user.pk,
+                    name="Dashboard session",
+                    prefix="a" * 16,
+                    token_hash="b" * 64,
+                    last_four="bbbb",
+                    expires_at=timezone.now() + timedelta(hours=1),
+                )
+                return token.pk
+            finally:
+                close_old_connections()
+
+        try:
+            MigrationExecutor(connection).migrate([previous])
+            with ThreadPoolExecutor(max_workers=1) as workers:
+                with transaction.atomic():
+                    # The three device migrations must become visible together,
+                    # not one at a time while legacy production is serving.
+                    MigrationExecutor(connection).migrate([latest])
+                    future = workers.submit(insert_legacy)
+                    self.assertTrue(started.wait(timeout=5))
+                    blocked = False
+                    deadline = monotonic() + 5
+                    while monotonic() < deadline:
+                        with connection.cursor() as cursor:
+                            cursor.execute(
+                                "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
+                                [worker_pid[0]],
+                            )
+                            blocked = cursor.fetchone()[0]
+                        if blocked:
+                            break
+                        sleep(0.05)
+                    self.assertTrue(blocked, "Legacy writer must wait for the atomic DDL boundary")
+                # Once the group commits the old INSERT succeeds automatically.
+                token_id = future.result(timeout=10)
+            token = ControlToken.objects.get(pk=token_id)
+            self.assertEqual(token.purpose, "")
+            self.assertIsNone(token.login_method)
+            self.assertFalse(CLIDeviceGrant.objects.filter(token=token).exists())
+            device, _ = ControlToken.issue(
+                user=user,
+                name=CLI_DEVICE_TOKEN_NAME,
+                purpose=CLI_DEVICE_TOKEN_PURPOSE,
+                expires_at=timezone.now() + timedelta(hours=1),
+                mfa_verified=True,
+            )
+            self.assertEqual(device.purpose, CLI_DEVICE_TOKEN_PURPOSE)
+        finally:
+            # Restore the test database migration state even on assertion failure.
+            MigrationExecutor(connection).migrate([latest])
