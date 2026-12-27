@@ -588,7 +588,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
             self.assertEqual(cursor.fetchone(),(51,51))
             cursor.execute(
-                "SELECT count(*) FROM hookstride_data.event_plan_meter_current_projects WHERE lot_id=%s",
+                "SELECT count(*) FROM hookstride_data.event_plan_meter_current_projects "
+                "WHERE lot_id=%s",
                 (lot,),
             )
             self.assertEqual(cursor.fetchone()[0],1)
