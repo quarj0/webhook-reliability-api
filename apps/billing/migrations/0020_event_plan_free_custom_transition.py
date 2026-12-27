@@ -118,14 +118,14 @@ def install(apps, editor):
           g.workspace_id=p.workspace_id
         JOIN hookstride_data.workspace_escrow_authority authority ON authority.singleton AND
           authority.id=g.target_id
-        JOIN hookstride_data.event_plan_meter_lots old ON old.free_period_id=f.id AND
-          old.workspace_id=f.workspace_id
+        JOIN hookstride_data.event_plan_meter_lots old_lot ON old_lot.free_period_id=f.id AND
+          old_lot.workspace_id=f.workspace_id
         WHERE f.id=NEW.free_period_id AND f.seal_reason='custom_transfer'
           AND f.transition_purchase_id IS NULL AND f.sealed_at=NEW.sealed_at AND
             f.consumed=NEW.consumed
-          AND (f.target_id,old.target_id,a.target_id,g.target_id)=
+          AND (f.target_id,old_lot.target_id,a.target_id,g.target_id)=
               (NEW.target_id,NEW.target_id,NEW.target_id,NEW.target_id)
-          AND old.sealed_at=f.sealed_at AND old.consumed=f.consumed AND old.kind='free'
+          AND old_lot.sealed_at=f.sealed_at AND old_lot.consumed=f.consumed AND old_lot.kind='free'
           AND p.starts_at>=f.sealed_at AND p.ends_at=p.starts_at+interval '720 hours'
           AND p.revoked_at IS NULL AND p.activation_review_at IS NULL
           AND contract.status='approved' AND contract.valid_from=p.starts_at AND
@@ -238,3 +238,4 @@ class Migration(migrations.Migration):
         ),
         migrations.RunPython(install,remove),
     ]
+
