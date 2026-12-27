@@ -38,7 +38,8 @@ def install_fences(apps, editor):
                     "FROM controlplane_controltoken", "FROM %I.controlplane_controltoken"
                 )
                 schemas += ", TG_TABLE_SCHEMA"
-            editor.execute(f"""
+            editor.execute(
+                f"""
                 CREATE FUNCTION {function}() RETURNS trigger
                 LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
                 BEGIN
@@ -51,7 +52,9 @@ def install_fences(apps, editor):
                     RETURN NEW;
                 END;
                 $$
-            """)
+            """,
+                params=None,
+            )
             editor.execute(f"""
                 CREATE TRIGGER {trigger} AFTER UPDATE OF {columns} ON {table}
                 FOR EACH ROW WHEN ({condition}) EXECUTE FUNCTION {function}()

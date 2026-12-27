@@ -251,6 +251,38 @@ class CLIDeviceAuthorizationTests(DeviceFixture, TestCase):
             403,
         )
 
+    def test_selected_role_promotion_after_inspection_requires_new_challenge(self):
+        AccountMembership.objects.filter(pk=self.membership.pk).update(role="developer")
+        challenge = self.start()
+        info = self.inspect(challenge)
+        self.assertEqual(
+            next(w["role"] for w in info["workspaces"] if w["id"] == str(self.own.pk)), "developer"
+        )
+        AccountMembership.objects.filter(pk=self.membership.pk).update(role="owner")
+        result = self.browser.post(
+            BASE + "decide/",
+            {
+                "user_code": challenge["user_code"],
+                "decision": "approve",
+                "workspace_id": str(self.own.pk),
+            },
+            format="json",
+        )
+        self.assertEqual(result.status_code, 403)
+        self.assertEqual(
+            self.browser.post(
+                BASE + "inspect/",
+                {
+                    "user_code": challenge["user_code"],
+                },
+                format="json",
+            ).status_code,
+            403,
+        )
+        self.ready_poll(challenge)
+        self.assertEqual(self.poll(challenge).data, {"error": "authorization_pending"})
+        self.assertEqual(ControlToken.objects.filter(purpose=CLI_DEVICE_TOKEN_PURPOSE).count(), 0)
+
     def test_initial_delivery_key_opt_in_denied_before_create(self):
         _, issued = self.authorize()
         cli = self.client_for(issued["token"])

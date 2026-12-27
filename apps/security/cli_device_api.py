@@ -296,9 +296,16 @@ class CLIDeviceInspectView(PrivateResponseMixin, ControlPlaneAuthenticatedView):
         )
         if not members or len(members) > 100:
             raise PermissionDenied("No eligible workspace for this authorization.")
+        roster = {
+            str(member.account_id): {"membership_id": str(member.pk), "role": member.role}
+            for member in members
+        }
         if grant.inspected_session_id is None:
             grant.inspected_session = session
-            grant.save(update_fields=["inspected_session"])
+            grant.inspected_memberships = roster
+            grant.save(update_fields=["inspected_session", "inspected_memberships"])
+        elif grant.inspected_memberships != roster:
+            raise PermissionDenied("Workspace access changed. Start a new sign-in.")
         return Response(
             {
                 "user_code": code,
@@ -350,8 +357,12 @@ class CLIDeviceDecideView(PrivateResponseMixin, ControlPlaneAuthenticatedView):
                 raise PermissionDenied(
                     "Workspace authorization changed. Start a new sign-in."
                 ) from None
-            if membership is None:
-                raise PermissionDenied("This workspace is unavailable for CLI authorization.")
+            expected = grant.inspected_memberships.get(str(data["workspace_id"]))
+            if membership is None or expected != {
+                "membership_id": str(membership.pk),
+                "role": membership.role,
+            }:
+                raise PermissionDenied("Workspace access changed. Start a new sign-in.")
             grant.membership = membership
             grant.workspace_id = membership.account_id
             grant.approved_role = membership.role

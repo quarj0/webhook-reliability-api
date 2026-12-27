@@ -30,6 +30,10 @@ class Migration(migrations.Migration):
                 ("next_poll_at", models.DateTimeField()),
                 ("interval_seconds", models.PositiveSmallIntegerField(default=5)),
                 ("workspace_id", models.UUIDField(blank=True, editable=False, null=True)),
+                (
+                    "inspected_memberships",
+                    models.JSONField(blank=True, default=dict, editable=False),
+                ),
                 ("approved_role", models.CharField(blank=True, max_length=20)),
                 ("approved_at", models.DateTimeField(blank=True, null=True)),
                 ("denied_at", models.DateTimeField(blank=True, null=True)),

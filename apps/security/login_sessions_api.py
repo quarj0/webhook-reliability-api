@@ -1,7 +1,7 @@
 """Account-wide interactive login-session inventory and revocation."""
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -11,7 +11,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView, User
-from apps.controlplane.models import CLI_DEVICE_TOKEN_PURPOSE, ControlToken
+from apps.controlplane.models import CLI_DEVICE_TOKEN_PURPOSE, CLIDeviceGrant, ControlToken
 from apps.security.session_metadata import public_visitor_ip
 
 
@@ -21,17 +21,24 @@ def _require_dashboard_session(request):
 
 
 def _active_sessions(user, now):
-    return ControlToken.objects.filter(
-        user=user,
-        is_active=True,
-        revoked_at__isnull=True,
-        expires_at__gt=now,
-    ).filter(
-        Q(name="Dashboard session")
-        | Q(
-            purpose=CLI_DEVICE_TOKEN_PURPOSE,
-            cli_device_grant__consumed_at__isnull=False,
-            cli_device_grant__denied_at__isnull=True,
+    valid_device = CLIDeviceGrant.objects.filter(
+        token_id=OuterRef("pk"),
+        consumed_at__isnull=False,
+        denied_at__isnull=True,
+    )
+    # This helper is also used by browser account-identity transactions.
+    # EXISTS avoids a nullable outer join which PostgreSQL cannot row lock.
+    return (
+        ControlToken.objects.filter(
+            user=user,
+            is_active=True,
+            revoked_at__isnull=True,
+            expires_at__gt=now,
+        )
+        .alias(valid_cli_device=Exists(valid_device))
+        .filter(
+            Q(name="Dashboard session", purpose="")
+            | Q(purpose=CLI_DEVICE_TOKEN_PURPOSE, valid_cli_device=True)
         )
     )
 

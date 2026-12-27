@@ -197,6 +197,7 @@ class CLIDeviceGrant(models.Model):
         related_name="cli_device_grants",
     )
     workspace_id = models.UUIDField(null=True, blank=True, editable=False)
+    inspected_memberships = models.JSONField(default=dict, blank=True, editable=False)
     approved_role = models.CharField(max_length=20, blank=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     denied_at = models.DateTimeField(null=True, blank=True)
