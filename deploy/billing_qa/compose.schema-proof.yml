@@ -1,0 +1,109 @@
+# Review-only disposable topology proof, not a service deployment.
+# No production/dev credentials, external network, public port, or persistent
+# volume. Never expose the synthetic database owner as a runtime role.
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: hookstride_billing_qa
+      POSTGRES_USER: billing_qa_owner
+      POSTGRES_PASSWORD: synthetic-billing-qa-only
+    tmpfs:
+      - /var/lib/postgresql
+    networks: [billing-qa]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "billing_qa_owner", "-d", "hookstride_billing_qa"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: "no"
+
+  django-schema:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    environment:
+      DJANGO_DEBUG: "1"
+      DJANGO_SECRET_KEY: synthetic-billing-qa-only-not-a-real-secret
+      DJANGO_ALLOWED_HOSTS: localhost
+      DATABASE_URL: postgresql://billing_qa_owner:synthetic-billing-qa-only@postgres:5432/hookstride_billing_qa?sslmode=disable
+      HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED: "1"
+      PAYSTACK_SECRET_KEY: ""
+      PAYSTACK_WEBHOOK_SECRET: ""
+      PAYSTACK_RENEWAL_ENCRYPTION_KEY: ""
+      RESEND_API_KEY: ""
+      GOOGLE_OAUTH_CLIENT_ID: ""
+      GOOGLE_OAUTH_CLIENT_SECRET: ""
+      DJANGO_EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [billing-qa]
+    restart: "no"
+
+  go-schema:
+    build:
+      context: ../../dataplane
+    command: ["init-schema"]
+    environment:
+      HOOKSTRIDE_DATA_PLANE_DATABASE_URL: postgresql://billing_qa_owner:synthetic-billing-qa-only@postgres:5432/hookstride_billing_qa?sslmode=disable
+    depends_on:
+      django-schema:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [billing-qa]
+    restart: "no"
+
+  identity-check:
+    image: postgres:18.7
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: hookstride_billing_qa
+      PGUSER: billing_qa_owner
+      PGPASSWORD: synthetic-billing-qa-only
+    entrypoint: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-c"]
+    command:
+      - |
+        DO $proof$
+        BEGIN
+          IF current_database()<>'hookstride_billing_qa'
+             OR current_user<>'billing_qa_owner'
+             OR current_setting('server_version_num')::integer<>180007
+             OR to_regclass('public.billing_eventplanpurchase') IS NULL
+             OR to_regclass('public.billing_customworkspaceperiod') IS NULL
+             OR to_regclass('public.billing_customgoperiodallocation') IS NULL
+             OR to_regclass('hookstride_data.projects') IS NULL
+             OR to_regclass('hookstride_data.workspace_escrow_authority') IS NULL
+             OR (SELECT count(*) FROM hookstride_data.workspace_escrow_authority WHERE singleton)<>1
+             OR EXISTS(SELECT FROM public.billing_eventplanpurchase)
+             OR EXISTS(SELECT FROM public.billing_customworkspaceperiod)
+             OR EXISTS(SELECT FROM public.billing_customgoperiodallocation)
+             OR to_regclass('hookstride_data.event_plan_meter_lots') IS NOT NULL
+             OR to_regclass('hookstride_data.custom_period_grants') IS NOT NULL
+             OR to_regclass('hookstride_data.event_plan_outbound_runtime') IS NOT NULL
+          THEN RAISE EXCEPTION 'isolated billing topology or dormant authority proof differs';
+          END IF;
+          RAISE NOTICE 'One disposable PostgreSQL database contains both source and target; no billing runtime authority installed.';
+        END;
+        $proof$;
+    depends_on:
+      go-schema:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [billing-qa]
+    restart: "no"
+
+networks:
+  billing-qa:
+    internal: true
