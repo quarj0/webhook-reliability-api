@@ -1,6 +1,7 @@
 """Synthetic same-database paid Custom meter proof, not live checkout readiness."""
 import base64
 import hashlib
+import json
 import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -100,8 +101,6 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         foreign_destination=uuid4()
         activation,foreign_activation=uuid4(),uuid4()
         with connection.cursor() as cursor:
-            cursor.execute(Path("dataplane/event_plan_inbound_acceptance.sql").read_text())
-            cursor.execute(Path("dataplane/custom_inbound_meter.sql").read_text())
             cursor.execute(
                 "INSERT INTO hookstride_data.projects(id,config_expires_at) "
                 "VALUES(%s,clock_timestamp()+interval '2 hours')",(foreign_project.pk,),
@@ -253,6 +252,9 @@ class CustomDebitRuntimeTests(TransactionTestCase):
             cursor.execute(Path("dataplane/versioned_outbound_acceptance_witness.sql").read_text())
             cursor.execute(Path("dataplane/custom_period_meter.sql").read_text())
             cursor.execute(Path("dataplane/event_plan_outbound_acceptance.sql").read_text())
+            cursor.execute(Path("dataplane/event_plan_inbound_acceptance.sql").read_text())
+            cursor.execute(Path("dataplane/custom_inbound_meter.sql").read_text())
+            cursor.execute(Path("dataplane/custom_financial_reconciliation.sql").read_text())
             cursor.execute(
                 "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
             )
@@ -554,3 +556,44 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         invoke("custom-stop")
         self.assertEqual(consumed(),24)
 
+
+        # Actual bounded project counter covers outbound and distinct inbound
+        # without charging routed children. Direct source or target-only seal
+        # cannot commit, and the exact atomic settlement is idempotent.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT hookstride_data.custom_financial_usage(%s,%s)::text",
+                           (period.pk,workspace))
+            self.assertEqual(json.loads(cursor.fetchone()[0]),{str(project):24})
+        with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute("UPDATE hookstride_data.custom_period_project_usage SET consumed=25 "
+                           "WHERE period_id=%s",(period.pk,))
+        with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute("UPDATE public.billing_customgoperiodallocation "
+                           "SET sealed_at=clock_timestamp(),reconciled_at=clock_timestamp(),"
+                           "consumed=24,project_usage=%s::jsonb WHERE period_id=%s",
+                           ('{"'+str(project)+'":24}',period.pk))
+        with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute("UPDATE hookstride_data.custom_period_grants "
+                           "SET sealed_at=clock_timestamp(),authority_until=NULL "
+                           "WHERE period_id=%s",
+                           (period.pk,))
+        with connection.cursor() as cursor:
+            for _ in range(2):
+                cursor.execute("SELECT hookstride_data.custom_reconcile_stopped_period(%s,%s)",
+                               (period.pk,workspace))
+                self.assertEqual(cursor.fetchone()[0],24)
+        allocation.refresh_from_db()
+        self.assertEqual(allocation.consumed,24)
+        self.assertEqual(allocation.project_usage,{str(project):24})
+        self.assertIsNotNone(allocation.reconciled_at)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT sealed_at,authority_until,consumed "
+                           "FROM hookstride_data.custom_period_grants WHERE period_id=%s",
+                           (period.pk,))
+            self.assertEqual(cursor.fetchone(),(allocation.sealed_at,None,24))
+
+        with self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute("DELETE FROM public.billing_customgoperiodallocation WHERE period_id=%s",
+                           (period.pk,))
+        allocation.refresh_from_db()
+        self.assertEqual(allocation.consumed,24)
