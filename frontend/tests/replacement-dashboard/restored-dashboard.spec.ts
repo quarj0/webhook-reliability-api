@@ -53,7 +53,7 @@ const screens = [
   ['Routing & Transforms', 'Conditional Routing & Payload Transforms'],
   ['Customer Portal', 'Customer-Facing Webhook Portal'],
   ['Alerts & Issues', 'Failure Alerts & Notification Channels'],
-  ['Support & Docs', 'AI Troubleshooting & Support Tickets'],
+  ['Support & Docs', 'AI Troubleshooting & Support'],
   ['Projects', 'Project Management & Provisioning'],
   ['Workspace & Team', 'Workspace Settings & Collaborators'],
   ['API Keys & Security', 'Scoped API Keys, MFA & Platform Security'],
@@ -620,7 +620,7 @@ for (const [name, viewport, mobile] of [
       report:{synced_at:new Date().toISOString(),events:1456,destinations:2,sources:1,active_keys:0}};
     const allowance = {effective_plan:'team',event_quota:250000,events_used:0,events_remaining:250000};
     const reads = new Map<string,unknown>([
-      ['/api/support/human?page=1',{tickets:[],next_page:null}],
+      ['/api/support/ai?history=1&project_id='+projectId,{conversations:[]}],
       ['/api/support/announcements',{announcements:[]}],
       ['/api/control/security/management-tokens?page=1',{tokens:[],has_more:false,next_page:null}],
       ['/api/control/workspaces/'+workspaceId+'/saml',{enabled:false}],

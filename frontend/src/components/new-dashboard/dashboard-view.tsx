@@ -490,7 +490,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
 
           {authenticated && activeNav === "support" && liveInventory.status === "ready" &&
-            <SupportSection key={userAccount.id+":"+activeProjectId} live activeProjectId={live ? activeProjectId : undefined} activeEnvironment={activeEnvironment} />}
+            <SupportSection key={userAccount.id+":"+activeProjectId} live activeProjectId={live ? activeProjectId : undefined} activeEnvironment={activeEnvironment}
+              selectProject={live ? setActiveProjectId : undefined} projects={liveInventory.projects} />}
           {testing && activeNav === "alerts" && <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-2">
             <h2 className="text-sm font-semibold text-zinc-100">Alerts in Testing</h2>
             <p className="text-xs text-zinc-400">Testing does not send notifications. No Production recipients or delivery issues are copied here.</p>

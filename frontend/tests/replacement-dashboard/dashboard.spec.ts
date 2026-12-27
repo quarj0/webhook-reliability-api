@@ -19,7 +19,7 @@ const screens = [
   ['Routing & Transforms', 'Conditional Routing & Payload Transforms'],
   ['Customer Portal', 'Customer-Facing Webhook Portal'],
   ['Alerts & Issues', 'Failure Alerts & Notification Channels'],
-  ['Support & Docs', 'AI Troubleshooting & Support Tickets'],
+  ['Support & Docs', 'AI Troubleshooting & Support'],
   ['Projects', 'Project Management & Provisioning'],
   ['Workspace & Team', 'Workspace Settings & Collaborators'],
   ['API Keys & Security', 'Scoped API Keys, MFA & Platform Security'],

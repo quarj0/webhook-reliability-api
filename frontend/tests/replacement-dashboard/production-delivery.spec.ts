@@ -268,7 +268,7 @@ test("Production links connect routing, notifications, support and account token
   });
   await page.route("**/api/dashboard/routing?**",route=>route.fulfill({json:{sources:[],routes:[],destinations:[],capabilities:{preview:true}}}));
   await page.route("**/api/control/security/management-tokens?**",route=>route.fulfill({json:{tokens:[],has_more:false,next_page:null}}));
-  await page.route("**/api/support/ai?history=1",route=>route.fulfill({json:{conversations:[{conversation:"fixture",title:"My delivery question"}]}}));
+  await page.route("**/api/support/ai?history=1&project_id=*",route=>route.fulfill({json:{conversations:[{conversation:"fixture",title:"My delivery question"}]}}));
   await page.goto("/dashboard?mode=production&section=routing");
   await expect(page.getByText("Delivery Transformations",{exact:true})).toBeVisible();
   await expect(page.getByText("Reference Routing",{exact:true})).toBeVisible();
@@ -276,8 +276,27 @@ test("Production links connect routing, notifications, support and account token
   await nav.getByRole("button",{name:/Alerts & Issues/}).click();
   await expect(page.getByText("Notification activity and limits")).toBeVisible();
   await nav.getByRole("button",{name:/Support & Docs/}).click();
-  await page.getByRole("button",{name:"Conversation history"}).click();
+  await expect(page.getByRole("heading",{name:"Recents"})).toBeVisible();
   await expect(page.getByText("My delivery question")).toBeVisible();
+  await expect(page.getByText("Project actions",{exact:true})).toHaveCount(0);
+  await page.route("**/api/support/ai?conversation=fixture&project_id=*",route=>route.fulfill({
+    json:{conversation:"fixture",project_id:projectId,messages:[
+      {role:"user",content:"Where do I check?"},{role:"assistant",content:"Open Destinations."}
+    ]}
+  }));
+  await page.getByText("My delivery question").click();
+  await expect(page.getByText(/Assistant — Open Destinations/)).toBeVisible();
+  await page.route("**/api/support/ai",route=>{
+    expect(route.request().postDataJSON()).toMatchObject({conversation:"fixture",project_id:projectId,guidance_only:true});
+    return route.fulfill({contentType:"text/event-stream",body:'event: delta\ndata: {"text":"Check its status."}\n\nevent: done\ndata: {"id":"answer"}\n\n'});
+  });
+  await page.getByPlaceholder(/Ask about delivery errors/).fill("What next?");
+  await page.getByRole("button",{name:"Ask AI"}).click();
+  await expect(page.getByText(/Open Destinations[\s\S]*What next[\s\S]*Check its status/)).toBeVisible();
+  await page.getByRole("button",{name:/More options for My delivery/}).click();
+  await expect(page.getByRole("button",{name:"Copy link"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Share",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Delete",exact:true})).toBeVisible();
   await nav.getByRole("button",{name:/API Keys & Security/}).click();
   await page.getByText("Account management tokens").click();
   await expect(page.getByText("No management tokens.")).toBeVisible();

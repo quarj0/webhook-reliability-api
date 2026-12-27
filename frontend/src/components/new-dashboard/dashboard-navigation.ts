@@ -13,7 +13,7 @@ export const pageTitles = {
   "routing": "Conditional Routing & Payload Transforms",
   "portal": "Customer-Facing Webhook Portal",
   "alerts": "Failure Alerts & Notification Channels",
-  "support": "AI Troubleshooting & Support Tickets",
+  "support": "AI Troubleshooting & Support",
   "projects": "Project Management & Provisioning",
   "workspace": "Workspace Settings & Collaborators",
   "security": "Scoped API Keys, MFA & Platform Security",
