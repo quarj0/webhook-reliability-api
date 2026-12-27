@@ -97,16 +97,19 @@ def custom_workspace_active_terms(workspace_id):
     try:
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute(
-                """SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+                """SELECT g.consumed,g.allocated-g.consumed
+                    FROM hookstride_data.custom_period_grants g
                     WHERE g.period_id=%s AND g.workspace_id=%s AND g.target_id=%s
+                    AND g.allocated=%s AND g.consumed BETWEEN 0 AND g.allocated
                     AND g.sealed_at IS NULL AND g.published_at=g.starts_at
                     AND g.starts_at<=clock_timestamp() AND g.ends_at>clock_timestamp()
                     AND NOT hookstride_data.custom_conflicting_event_plan_lot(g.workspace_id)
                     AND NOT EXISTS(SELECT FROM hookstride_data.workspace_intake_grants old
-                        WHERE old.workspace_id=g.workspace_id AND old.sealed_at IS NULL))""",
-                (period.pk, workspace_id, allocation.target_id),
+                        WHERE old.workspace_id=g.workspace_id AND old.sealed_at IS NULL)""",
+                (period.pk, workspace_id, allocation.target_id, period.credit_units),
             )
-            if cursor.fetchone()[0] is not True:
+            balance = cursor.fetchone()
+            if balance is None:
                 return None
     except DatabaseError:
         return None
@@ -114,6 +117,8 @@ def custom_workspace_active_terms(workspace_id):
         "period_id": period.pk,
         "project_limit": period.project_limit,
         "credit_units": period.credit_units,
+        "consumed_units": balance[0],
+        "remaining_units": balance[1],
         "retention_days": period.retention_days,
         "delivery_capacity_per_second": period.delivery_capacity_per_second,
         "starts_at": period.starts_at,

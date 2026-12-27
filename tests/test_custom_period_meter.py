@@ -548,7 +548,10 @@ class CustomDebitRuntimeTests(TransactionTestCase):
         self.assertEqual(consumed(),24)
 
         self.assertEqual(custom_workspace_resource_plan(workspace),("custom",period.project_limit))
-        self.assertFalse(custom_workspace_active_terms(workspace)["runtime_available"])
+        terms=custom_workspace_active_terms(workspace)
+        self.assertFalse(terms["runtime_available"])
+        self.assertEqual((terms["consumed_units"],terms["remaining_units"]),
+                         (24,period.credit_units-24))
         # Current scope may change without rewriting the immutable activation
         # roster, original payment/project, or any historical funded debit.
         new_project=Project.objects.create(
