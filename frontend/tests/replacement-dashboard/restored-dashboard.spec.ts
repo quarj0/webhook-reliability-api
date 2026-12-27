@@ -1088,8 +1088,8 @@ test('hardening always identifies the production project and rejects mismatched 
   await expect(page.getByText('Required policy',{exact:true})).toHaveCount(2);
   const panel=page.getByTestId('delivery-security-posture');
   await expect(panel).toContainText('Last checked:');
-  await expect(panel).toContainText('One delivery service passed its network safety checks.');
-  await expect(panel).toContainText('This check covers only the service tested, not the entire delivery network. Other security checks are not covered by this result.');
+  await expect(panel).toContainText('Delivery service passed its network safety checks.');
+  await expect(panel).toContainText('Applies only to the service checked.');
   await expect(panel.locator('time')).toHaveAttribute('datetime',observedAt);
   await expect(panel.locator('time')).toContainText(/\d{1,2} [A-Za-z]{3} \d{4}.*UTC/);
   await expect(panel.getByRole('button')).toHaveCount(0);
