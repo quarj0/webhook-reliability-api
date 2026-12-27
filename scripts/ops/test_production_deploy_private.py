@@ -118,7 +118,6 @@ class PrivateRuntimeTests(unittest.TestCase):
             ))
         docker.assert_not_called()
 
-    @patch("production_deploy_private._docker")
     def test_exact_approved_backup_report_only_accepts_true_extension(self):
         manifest = {"database": "fixture"}
         payload = {"database": "fixture", "migrations": [["ingress", "0011_fixture"]]}
@@ -139,6 +138,7 @@ class PrivateRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
             _expansion_report(good, "fixture", applied=False, reviewed_manifest=manifest)
 
+    @patch("production_deploy_private._docker")
     @patch("production_deploy_private._ready")
     @patch("production_deploy_private._active_revision", side_effect=["old", "new"])
     def test_compatibility_checks_both_schema_versions(self, inspect, ready, docker):
