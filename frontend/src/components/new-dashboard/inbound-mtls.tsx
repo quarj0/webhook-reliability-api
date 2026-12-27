@@ -3,7 +3,7 @@ import { DashboardDate } from "../dashboard-date";
 
 import { useEffect,useRef,useState,type FormEvent } from "react";
 import { Copy, Check, ShieldCheck } from "lucide-react";
-import { parseInboundCredential,parseInboundIssue,parseInboundMTLS,type InboundMTLSStatus,type InboundMTLSMetadata } from "@/lib/inbound-mtls";
+import { publicLeafOnly, parseInboundCredential,parseInboundIssue,parseInboundMTLS,type InboundMTLSStatus,type InboundMTLSMetadata } from "@/lib/inbound-mtls";
 
 const secondary="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-200 disabled:opacity-50";
 const primary="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50";
@@ -20,6 +20,7 @@ export function InboundMTLS({projectId}:{projectId:string}){
   const [status,setStatus]=useState<InboundMTLSStatus|null>(null);
   const [secret,setSecret]=useState("");
   const [copied,setCopied]=useState(false);
+  const [refresh,setRefresh]=useState(0);
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState("");
   const [confirmation,setConfirmation]=useState<string|null>(null);
@@ -35,7 +36,7 @@ export function InboundMTLS({projectId}:{projectId:string}){
       }).catch(()=>{if(!controller.signal.aborted)setError("Inbound client credential settings are unavailable.");})
       .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
     return()=>{alive.current=false;controller.abort();};
-  },[path,projectId]);
+  },[path,projectId,refresh]);
 
   async function mutate(method:"POST"|"DELETE",data?:{name:string;certificate_pem:string;expires_days:number},id?:string){
     if(pending.current||secret)return;pending.current=true;setBusy(true);setError("");
@@ -65,6 +66,9 @@ export function InboundMTLS({projectId}:{projectId:string}){
     const form=event.currentTarget;
     const data=new FormData(form);
     const cert=form.elements.namedItem("certificate_pem") as HTMLTextAreaElement;
+    if(!publicLeafOnly(cert.value)){
+      cert.value="";setError("Paste only one public client certificate. Keep your private key on your device.");return;
+    }
     const payload={name:String(data.get("name")??""),certificate_pem:cert.value,expires_days:Number(data.get("expires_days"))};
     cert.value="";void mutate("POST",payload);
   }
@@ -96,6 +100,6 @@ export function InboundMTLS({projectId}:{projectId:string}){
       <code className="break-all text-xs text-zinc-100">{secret}</code>
       <div className="flex gap-2 justify-end"><button className={secondary} type="button" onClick={()=>void navigator.clipboard.writeText(secret).then(()=>setCopied(true)).catch(()=>setCopied(false))}>{copied?<Check className="w-3 h-3"/>:<Copy className="w-3 h-3"/>} {copied?"Copied":"Copy token"}</button><button className={secondary} type="button" onClick={()=>{setSecret("");setCopied(false);}}>Done</button></div>
     </div>}
-    {busy&&<p className="text-xs text-zinc-400">Checking credentials…</p>}{error&&<p role="alert" className="text-xs text-rose-300">{error}</p>}
+    {busy&&<p className="text-xs text-zinc-400"><span role="status" aria-label="Checking credentials" className="block h-4 w-48 rounded bg-zinc-800 motion-safe:animate-pulse"/></p>}{error&&<p role="alert" className="text-xs text-rose-300">{error} {!status&&!busy&&<button type="button" className="text-indigo-300 underline" onClick={()=>{setBusy(true);setError("");setRefresh(n=>n+1);}}>Check again</button>}</p>}
   </section>;
 }

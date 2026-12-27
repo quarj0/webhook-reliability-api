@@ -33,3 +33,12 @@ export function matchedSessionTestReceipt(
 export function matchedStudioReceipt(value: unknown, project: string, destination: string, requestId: string) {
   return matchedSessionTestReceipt(value, project, destination, requestId, TEST_STUDIO_WORKFLOW);
 }
+
+export function testReadinessMessage(status: number) {
+  if (status === 401) return "Sign in again to check test access.";
+  if (status === 403) return "Your current role or session cannot send tests.";
+  if (status === 404) return "This project or destination is unavailable for live tests.";
+  if (status === 429) return "Too many test checks. Try again shortly.";
+  if (status >= 500) return "The delivery service could not confirm test access. No test was sent.";
+  return "Dashboard session tests are unavailable for this destination.";
+}

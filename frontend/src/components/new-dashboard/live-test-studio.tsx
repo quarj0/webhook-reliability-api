@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Send } from "lucide-react";
-import { matchedStudioReceipt, matchesSessionTestCapability, TEST_STUDIO_WORKFLOW, validStudioDraft } from "@/lib/dashboard-test-studio";
+import { matchedStudioReceipt, matchesSessionTestCapability, testReadinessMessage, TEST_STUDIO_WORKFLOW, validStudioDraft } from "@/lib/dashboard-test-studio";
 
 type Target = { id: string; name: string; status: string; transport: string | null; signingProtocol?: string | null };
 type Attempt = { id: string; draft: string };
@@ -51,9 +51,9 @@ export function LiveTestStudio({
         const body = await response.json().catch(() => null);
         if (!controller.signal.aborted) setCapability({target:scopeKey,
           phase:response.status === 200 && matchesSessionTestCapability(body, project, selected, TEST_STUDIO_WORKFLOW)
-            ? "ready" : "unavailable"});
+            ? "ready" : testReadinessMessage(response.status)});
       } catch {
-        if (!controller.signal.aborted) setCapability({target:scopeKey,phase:"unavailable"});
+        if (!controller.signal.aborted) setCapability({target:scopeKey,phase:testReadinessMessage(503)});
       }
     };
     void check();
@@ -152,7 +152,7 @@ export function LiveTestStudio({
       {canCheck && !eventId && <div className="space-y-1 text-zinc-400">
         {readiness === "checking" ? <p role="status">Checking live test authorization…</p>
           : readiness === "ready" ? <p>Your signed-in project role authorizes this test. A real test uses your project's event allowance under current workspace billing terms.</p>
-          : <p role="status">Dashboard session tests are unavailable for this destination. <button type="button"
+          : <p role="status">{readiness} <button type="button"
               className="text-indigo-300 underline" onClick={() => { setCapability({target:scopeKey,phase:"checking"}); setProbe(value => value+1); }}>
               Check again</button></p>}
       </div>}

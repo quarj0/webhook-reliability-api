@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
-import { QUICK_TEST_WORKFLOW, matchedSessionTestReceipt, matchesSessionTestCapability } from "@/lib/dashboard-test-studio";
+import { QUICK_TEST_WORKFLOW, matchedSessionTestReceipt, matchesSessionTestCapability, testReadinessMessage } from "@/lib/dashboard-test-studio";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const primary = "rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50";
@@ -30,8 +30,8 @@ export function SignedDestinationTest({ projectId, destinationId, destinationNam
         const value = await response.json().catch(() => null);
         if (!controller.signal.aborted) setReadiness(response.status === 200
           && matchesSessionTestCapability(value, projectId, destinationId, QUICK_TEST_WORKFLOW)
-          ? "ready" : "unavailable");
-      } catch { if (!controller.signal.aborted) setReadiness("unavailable"); }
+          ? "ready" : testReadinessMessage(response.status));
+      } catch { if (!controller.signal.aborted) setReadiness(testReadinessMessage(503)); }
     }
     void check();
     return () => controller.abort();
@@ -90,7 +90,7 @@ export function SignedDestinationTest({ projectId, destinationId, destinationNam
         <p className="text-xs text-zinc-400">Send a real signed webhook.test event to this Production destination. This small fixed test uses one credit from your allowance.</p>
         {readiness === "checking" ? <p role="status" className="text-xs text-zinc-400">Checking live test authorization…</p>
           : readiness === "ready" ? <p className="text-xs text-zinc-400">Your signed-in project role authorizes this test.</p>
-          : <p role="status" className="text-xs text-zinc-400">Dashboard session tests are unavailable for this destination. <button type="button"
+          : <p role="status" className="text-xs text-zinc-400">{readiness} <button type="button"
               className="text-indigo-300 underline" onClick={() => { setReadiness("checking"); setProbe(value => value+1); }}>Check again</button></p>}
         {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
       </>}

@@ -135,9 +135,10 @@ test("Production Overview opens live Studio and Sources never display preview cr
 test("Production Studio fails closed if exact destination session capability is missing", async ({page,context}) => {
   await session(context);
   await mockStudio(page,"developer");
-  let posts=0;
+  let posts=0, unavailable=false;
   await page.route(`**/api/projects/${project}/destinations/${secondary}/go-test*`, async route => {
     if (route.request().method() !== "GET") { posts++; return route.fulfill({status:500,json:{}}); }
+    if (unavailable) return route.fulfill({status:503,json:{}});
     return route.fulfill({status:200,json:{project,destination:primary,
       authorization:"dashboard_session",dispatch:"live",workflow:"test_studio_v1"}});
   });
@@ -146,6 +147,10 @@ test("Production Studio fails closed if exact destination session capability is 
   await expect(page.getByText("Dashboard session tests are unavailable for this destination.",{exact:false})).toBeVisible();
   await expect(page.getByRole("button",{name:"Dispatch Signed Test Event"})).toBeDisabled();
   await expect(page.locator('input[name="delivery_key"]')).toHaveCount(0);
+  unavailable=true;
+  await page.getByRole("button",{name:"Check again"}).click();
+  await expect(page.getByText(/could not confirm test access/)).toBeVisible();
+  await expect(page.getByRole("button",{name:"Dispatch Signed Test Event"})).toBeDisabled();
   expect(posts).toBe(0);
 });
 

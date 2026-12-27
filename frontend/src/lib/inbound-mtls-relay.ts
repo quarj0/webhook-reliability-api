@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
-import { parseInboundCredential, parseInboundIssue, parseInboundMTLS, validMTLSId } from "@/lib/inbound-mtls";
+import { publicLeafOnly, parseInboundCredential, parseInboundIssue, parseInboundMTLS, validMTLSId } from "@/lib/inbound-mtls";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -26,7 +26,7 @@ async function input(request: Request) {
     if(!data||typeof data!=="object"||Array.isArray(data)) return null;
     const v=data as Record<string,unknown>;
     if(Object.keys(v).length!==3||typeof v.name!=="string"||!v.name.trim()||v.name.length>100||
-       typeof v.certificate_pem!=="string"||!v.certificate_pem||v.certificate_pem.length>65536||
+       typeof v.certificate_pem!=="string"||!publicLeafOnly(v.certificate_pem)||v.certificate_pem.length>65536||
        typeof v.expires_days!=="number"||!Number.isInteger(v.expires_days)||v.expires_days<1||v.expires_days>365)return null;
     return {name:v.name.trim(),certificate_pem:v.certificate_pem,expires_days:v.expires_days};
   }catch{return null;}

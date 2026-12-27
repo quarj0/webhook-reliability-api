@@ -32,7 +32,7 @@ test("Production destination certificate UI is capability gated, never persists 
     if(url.searchParams.has("section"))return route.fulfill({json:{usage:{allowance:{effective_plan:"team",events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:12,email:"fixture@example.invalid"},capabilities:{},memberships:[{account_id:workspaceId,account_name:"Fixture Workspace",role:"owner"}],projects:[{id:projectId,account_id:workspaceId,account_name:"Fixture Workspace",name:"Backend Project",slug:"backend-project",environment:"production",role:"owner",is_active:true}]}});
   });
-  await page.goto("/dashboard");
+  await page.goto("/dashboard?mode=production&section=overview");
   const nav=page.locator("nav");
   await nav.getByRole("button",{name:/Destinations/}).click();
   const button=page.getByRole("button",{name:"Client certificate Enterprise Receiver"});
@@ -103,13 +103,19 @@ test("inbound mTLS preparation stays scoped and reveals token once without activ
     if(req.method()==="DELETE"){writes.push("revoke");credential.revoked_at="2026-12-21T01:00:00Z";return route.fulfill({json:credential});}
     return route.fulfill({json:{project_id:projectId,environment:"production",entitled:true,runtime_available:false,credentials}});
   });
-  await page.goto("/dashboard");
+  await page.goto("/dashboard?mode=production&section=overview");
   await page.locator("nav").getByRole("button",{name:/API Keys/}).click();
   const section=page.getByRole("region",{name:"Inbound mutual TLS"});
   await expect(section).toHaveCount(0);
   capability=true; await page.reload();await expect(section).toBeVisible();
   await section.getByLabel("Credential name").fill("QA client");
-  await section.getByLabel("Public client-authentication leaf certificate (PEM)").fill(cert);
+  const leaf=section.getByLabel("Public client-authentication leaf certificate (PEM)");
+  await leaf.fill(cert+"\n-----BEGIN PRIVATE KEY-----");
+  await section.getByRole("button",{name:"Prepare inbound credential"}).click();
+  await expect(section.getByRole("alert")).toContainText("only one public client certificate");
+  await expect(leaf).toHaveValue("");
+  expect(writes).toEqual([]);
+  await leaf.fill(cert);
   await section.getByRole("button",{name:"Prepare inbound credential"}).click();
   const dialog=section.getByRole("dialog",{name:"One-time inbound credential"});
   await expect(dialog).toContainText(token);

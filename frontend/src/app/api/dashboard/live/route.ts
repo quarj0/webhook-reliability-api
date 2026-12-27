@@ -2,7 +2,6 @@ import { destinationHealth } from "@/lib/destination-health";
 import { subscriptionSummary } from "@/lib/project-subscription";
 import { parseDeliverySecurityPosture } from "@/lib/delivery-security-posture";
 import { publicAccountSummary } from "@/lib/account-profile";
-import { parseInboundMTLS } from "@/lib/inbound-mtls";
 import { creditHoldStatus, eventStates, pollingProgress, validCreditHold } from "@/lib/activity-read";
 import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalogMetadata } from "@/lib/scoped-event-keys";
 import { sourceMetric } from "@/lib/source-inventory-metrics";
@@ -279,12 +278,11 @@ export async function GET(request: NextRequest) {
   }
   if (section === "security") {
     const admin = projects.some(p => p.id === projectId && ["owner", "admin"].includes(String(p.role)));
-    const [keys, catalog, mtls] = await Promise.all([
+    const [keys, catalog] = await Promise.all([
       read(token, root + "api-keys/"), read(token, root + "api-keys/scopes/"),
-      admin ? read(token, root + "mtls/inbound/") : null,
     ]);
     if (keys.status !== 200) return failure(keys.status);
-    if (catalog.status === 401 || mtls?.status === 401) return failure(401);
+    if (catalog.status === 401) return failure(401);
     // Return metadata only, never a plaintext credential even if an upstream
     // response unexpectedly grows additional fields.
     if (!Array.isArray(keys.data) || !keys.data.every(record)) return failure(502);
@@ -301,7 +299,7 @@ export async function GET(request: NextRequest) {
       canManage && keys.keyEdit === true && !!activeKey && supportsMethod(token, root + "api-keys/" + activeKey.id + "/", "PATCH"),
       canManage && !!anyKey && supportsMethod(token, root + "api-keys/" + anyKey.id + "/delete/", "POST"),
     ]);
-    return reply({ keys: list, catalog: catalog.status === 200 ? scopeCatalogMetadata(catalog.data) : null, canManage, create, edit: !!edit, remove: !!remove, inboundMtls: mtls?.status === 200 && !!parseInboundMTLS(mtls.data, projectId) });
+    return reply({ keys: list, catalog: catalog.status === 200 ? scopeCatalogMetadata(catalog.data) : null, canManage, create, edit: !!edit, remove: !!remove, inboundMtls: admin });
   }
   if (section === "sources" || section === "routing") {
     return ingressInventory(token, root, projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role))), page ?? "1", sourceSelection!);

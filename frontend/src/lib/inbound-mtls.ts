@@ -38,3 +38,11 @@ export function parseInboundIssue(value: unknown): { credential: InboundMTLSMeta
   if (!credential || credential.masked_key !== value.token.slice(0,15)+"…"+value.token.slice(-4) || credential.revoked_at !== null) return null;
   return {credential,token:value.token,runtime_available:false};
 }
+
+// Only the public leaf may leave the browser. Django validates the certificate.
+export function publicLeafOnly(pem: string) {
+  const text = pem.trim();
+  return text.startsWith("-----BEGIN CERTIFICATE-----") && text.endsWith("-----END CERTIFICATE-----")
+    && text.split("-----BEGIN").length === 2 && text.split("-----END").length === 2
+    && !/PRIVATE KEY/i.test(text);
+}
