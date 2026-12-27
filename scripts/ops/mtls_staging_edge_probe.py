@@ -58,9 +58,51 @@ def context(cert=None, key=None):
     return ctx
 
 
-def call(ctx, token, *, witness=False):
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Exact literal peer, but still authenticate the dedicated DNS SNI/cert."""
+
+    def __init__(self, host, port, origin, *, resolve_dns=False, **kwargs):
+        super().__init__(host, port, **kwargs)
+        self.origin = origin
+        self.resolve_dns = resolve_dns
+
+    def connect(self):
+        target = self.host if self.resolve_dns else self.origin
+        connection = socket.create_connection((target, self.port), self.timeout)
+        try:
+            peer = str(ipaddress.ip_address(connection.getpeername()[0]))
+            if peer != self.origin:
+                raise ProbeFailure(ERROR)
+            self.sock = self._context.wrap_socket(connection, server_hostname=self.host)
+            if str(ipaddress.ip_address(self.sock.getpeername()[0])) != self.origin:
+                self.sock.close()
+                raise ProbeFailure(ERROR)
+        except BaseException:
+            connection.close()
+            raise
+
+
+def verify_dns_origin(origin):
+    """DEV rehearsal allows exactly one separately approved DNS-only address."""
+    origin = _verified_origin_address(origin)
+    records = socket.getaddrinfo(
+        HOST, PORT, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM,
+        proto=socket.IPPROTO_TCP,
+    )
+    if not records or len(records) > 8:
+        raise ProbeFailure(ERROR)
+    addresses = {str(ipaddress.ip_address(record[4][0])) for record in records}
+    if addresses != {origin}:
+        raise ProbeFailure(ERROR)
+    return origin
+
+
+def call(ctx, token, *, witness=False, origin=None, resolve_dns=False):
     # Direct HTTPSConnection avoids environment-defined proxies or redirects.
-    conn = http.client.HTTPSConnection(HOST, PORT, context=ctx, timeout=8)
+    conn = (
+        _PinnedHTTPSConnection(HOST, PORT, origin, resolve_dns=resolve_dns, context=ctx, timeout=8)
+        if origin else http.client.HTTPSConnection(HOST, PORT, context=ctx, timeout=8)
+    )
     try:
         conn.request(
             "POST", PATH, body=b"{",
@@ -170,9 +212,12 @@ def verify_ordinary_origin(origin):
     return sha256(normalized.encode("ascii")).hexdigest()
 
 
-def require_tls_denial(ctx, invalid):
+def require_tls_denial(ctx, invalid, *, origin=None):
     try:
-        call(ctx, invalid)
+        if origin:
+            call(ctx, invalid, origin=origin)
+        else:
+            call(ctx, invalid)
     except ssl.SSLError as exc:
         # A name mismatch, unreachable service, or untrusted server is not
         # proof that the intended listener rejected a client certificate.
@@ -182,24 +227,32 @@ def require_tls_denial(ctx, invalid):
     raise ProbeFailure(ERROR)
 
 
-def verify(token, correct, trusted_wrong, untrusted, missing, *, attest=False):
+def verify(token, correct, trusted_wrong, untrusted, missing, *, attest=False, origin=None):
     if not re.fullmatch(r"whmtls_[a-f0-9]{64}", token):
         raise ProbeFailure(ERROR)
     wrong_token = "whmtls_" + secrets.token_hex(32)
-    positive = call(correct, token, witness=True) if attest else call(correct, token)
+    if attest:
+        origin = verify_dns_origin(origin)
+        public = call(correct, token, witness=True, origin=origin, resolve_dns=True)
+        positive = call(correct, token, witness=True, origin=origin)
+        if public != positive:
+            raise ProbeFailure(ERROR)
+    else:
+        positive = call(correct, token)
     if (
         wrong_token == token or positive[:2] != (400, {"detail": PARSE_ERROR})
         or attest and (len(positive) != 3 or not isinstance(positive[2], str)
                        or not re.fullmatch(r"[a-f0-9]{64}", positive[2]))
     ):
         raise ProbeFailure(ERROR)
-    if call(correct, wrong_token) != (401, {"detail": "invalid API key"}):
+    options = {"origin": origin} if attest else {}
+    if call(correct, wrong_token, **options) != (401, {"detail": "invalid API key"}):
         raise ProbeFailure(ERROR)
-    if call(trusted_wrong, token) != (401, {"detail": "invalid API key"}):
+    if call(trusted_wrong, token, **options) != (401, {"detail": "invalid API key"}):
         raise ProbeFailure(ERROR)
     # Use only the invalid token when challenging the TLS gate itself.
-    require_tls_denial(untrusted, wrong_token)
-    require_tls_denial(missing, wrong_token)
+    require_tls_denial(untrusted, wrong_token, **options)
+    require_tls_denial(missing, wrong_token, **options)
     ordinary_health()
     return positive[2] if attest else None
 
@@ -277,10 +330,11 @@ def main(argv=None):
             context(args.trusted_wrong_cert, args.trusted_wrong_key),
             context(args.untrusted_cert, args.untrusted_key),
             context(),
-            attest=bool(args.attestation_key_file),
+            attest=bool(args.attestation_key_file), origin=args.ordinary_origin_ip,
         )
         if args.attestation_key_file:
             origin_digest = verify_ordinary_origin(args.ordinary_origin_ip)
+            verify_dns_origin(args.ordinary_origin_ip)
             write_attestation(instance, origin_digest, args.attestation_key_file,
                               args.attestation_output)
     except (OSError, ValueError, TypeError, ProbeFailure, http.client.HTTPException):

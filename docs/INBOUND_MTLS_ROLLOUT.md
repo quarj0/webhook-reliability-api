@@ -320,13 +320,25 @@ network checks. Use a dedicated local Ed25519 attestation signing key file
 verifier, base64url without padding, to `attestor-verifier` in the public
 readiness directory. Pass `--attestation-key-file`, `--attestation-output` and the separately
 verified, operator-owned `--ordinary-origin-ip` together to the existing
-approved disposable probe. The tool then additionally checks the exact ordinary
+approved disposable probe. For this DEV same-IP topology only, the public
+DNS-only A/AAAA result set must be exactly the single approved literal address
+(duplicates of the same address are harmless; extra IPv4/IPv6 or variation
+fails closed). The positive public DNS-connected TLS witness explicitly checks
+its actual peer equals that approved IP, then a separately pinned direct
+connection with the same fixed SNI and hostname certificate must return the same
+living instance. All negative mTLS checks use the actual pinned peer. After
+ordinary direct-denial and proxied checks, the DNS singleton is re-resolved
+immediately before signing. The tool then additionally checks the exact ordinary
 origin directly using ordinary SNI and literal IP/no SNI, both Go health and
 Django control paths, expects explicit connection refusal/TLS denial or
 403/421, never treats a timeout/untrusted certificate/ordinary 404 as proof,
 and rechecks the normal proxied Go health and Django unauthenticated boundary.
 The signed lease includes only the hashed origin identity and exact
-host:port, not the underlying IP. The tool atomically
+host:port, not the underlying IP. The operator must independently verify the
+ordinary Cloudflare origin record/host inventory corresponds to this same
+public address; representative health/401 and direct-route checks do not
+certify all Cloudflare policies or every HTTP router. Do not authorize a
+separate-IP topology under this same-IP rehearsal contract. The tool atomically
 replaces only the signed public evidence after the probe; it does not accept
 a pasted status or instance ID from the CLI. Refresh under the separately
 approved operator probe service, never as a customer request. The lease is

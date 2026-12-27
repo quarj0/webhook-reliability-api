@@ -398,6 +398,9 @@ jobs:
             tests/test_inbound_mtls_readiness.py \
             tests/test_mtls_staging_edge_probe.py::test_actual_direct_sni_and_literal_ip_denial \
             tests/test_mtls_staging_edge_probe.py::test_actual_separate_proxied_health_and_control_boundary \
+            tests/test_mtls_staging_edge_probe.py::test_attestation_requires_real_instance_from_authenticated_parser \
+            tests/test_mtls_staging_edge_probe.py::test_exact_approved_dns_set_and_variation \
+            tests/test_mtls_staging_edge_probe.py::test_actual_pinned_tls_peer_and_dns_connection \
             tests/test_paid_mtls_entitlement.py \
             tests/test_paid_security_entitlement.py
           uv run python - <<'PY'
@@ -405,7 +408,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "mtls-entitlement.xml").findall(".//testcase")
-          assert len(cases) == 28 and all(len(case) == 0 for case in cases), "canonical paid-plan mTLS, managed CSR and authority epoch fixtures did not pass"
+          assert len(cases) == 31 and all(len(case) == 0 for case in cases), "canonical paid-plan mTLS, managed CSR and authority epoch fixtures did not pass"
           PY
       - name: Rehearse legacy credential and project synchronization
         env:

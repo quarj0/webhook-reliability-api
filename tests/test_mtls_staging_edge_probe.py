@@ -70,23 +70,72 @@ def test_http_rejection_is_not_tls_gate(monkeypatch):
 def test_attestation_requires_real_instance_from_authenticated_parser(monkeypatch):
     token = "whmtls_" + "a" * 64
     instance = "b" * 64
+    approved = "93.184.216.34"
+    positives = []
 
-    def call(ctx, value, *, witness=False):
+    def call(ctx, value, *, witness=False, origin=None, resolve_dns=False):
+        assert origin == approved
         if ctx == "correct" and value == token:
             assert witness
+            positives.append(resolve_dns)
             return 400, {"detail": probe.PARSE_ERROR}, instance
         return 401, {"detail": "invalid API key"}
 
+    monkeypatch.setattr(probe, "verify_dns_origin", lambda origin: approved)
     monkeypatch.setattr(probe, "call", call)
     monkeypatch.setattr(probe, "ordinary_health", lambda: None)
-    monkeypatch.setattr(probe, "require_tls_denial", lambda *_: None)
+    monkeypatch.setattr(probe, "require_tls_denial", lambda *_, **kw: None)
     assert probe.verify(
-        token, "correct", "trusted-wrong", "untrusted", "missing", attest=True
+        token, "correct", "trusted-wrong", "untrusted", "missing",
+        attest=True, origin=approved,
     ) == instance
+    assert positives == [True, False]
 
     monkeypatch.setattr(probe, "call", lambda *_, **kw: (400, {"detail": probe.PARSE_ERROR}))
     with pytest.raises(probe.ProbeFailure):
-        probe.verify(token, "correct", "trusted-wrong", "untrusted", "missing", attest=True)
+        probe.verify(
+            token, "correct", "trusted-wrong", "untrusted", "missing",
+            attest=True, origin=approved,
+        )
+
+    def different_instance(*_, resolve_dns=False, **kw):
+        return 400, {"detail": probe.PARSE_ERROR}, ("b" if resolve_dns else "c") * 64
+
+    monkeypatch.setattr(probe, "call", different_instance)
+    with pytest.raises(probe.ProbeFailure):
+        probe.verify(
+            token, "correct", "trusted-wrong", "untrusted", "missing",
+            attest=True, origin=approved,
+        )
+
+
+def test_exact_approved_dns_set_and_variation(monkeypatch):
+    approved = "93.184.216.34"
+
+    def record(address):
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        sockaddr = (
+            (address, probe.PORT, 0, 0) if family == socket.AF_INET6 else (address, probe.PORT)
+        )
+        return family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", sockaddr
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *_, **kw: [record(approved), record(approved)]
+    )
+    assert probe.verify_dns_origin(approved) == approved
+    # A later resolution with a new A or AAAA fails closed, not an arbitrary
+    # approved literal address plus an untested DNS origin.
+    for values in (
+        [],
+        ["1.1.1.1"],
+        [approved, "1.1.1.1"],
+        [approved, "2606:4700:4700::1111"],
+    ):
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *_, values=values, **kw: [
+            record(value) for value in values
+        ])
+        with pytest.raises(probe.ProbeFailure):
+            probe.verify_dns_origin(approved)
 
 
 @pytest.fixture
@@ -224,3 +273,44 @@ def test_actual_separate_proxied_health_and_control_boundary(ordinary_tls_fixtur
 def test_attestation_rejects_nonpublic_origin_before_network(invalid):
     with pytest.raises(probe.ProbeFailure):
         probe.verify_ordinary_origin(invalid)
+
+
+def test_actual_pinned_tls_peer_and_dns_connection(ordinary_tls_fixture, monkeypatch):
+    serve, client_context = ordinary_tls_fixture
+    with serve(lambda path: (200, {"status": "ok"}, {})) as origin:
+        port = origin.server_address[1]
+        direct = probe._PinnedHTTPSConnection(
+            probe.ORDINARY_HOST, port, "127.0.0.1", context=client_context(), timeout=3,
+        )
+        try:
+            direct.request("GET", "/")
+            assert direct.getresponse().status == 200
+        finally:
+            direct.close()
+        connect = socket.create_connection
+        targets = []
+
+        def synthetic_dns(address, *args, **kwargs):
+            targets.append(address)
+            return connect(origin.server_address, *args, **kwargs)
+
+        monkeypatch.setattr(socket, "create_connection", synthetic_dns)
+        dns = probe._PinnedHTTPSConnection(
+            probe.ORDINARY_HOST, port, "127.0.0.1", resolve_dns=True,
+            context=client_context(), timeout=3,
+        )
+        try:
+            dns.request("GET", "/")
+            assert dns.getresponse().status == 200
+            assert targets[-1] == (probe.ORDINARY_HOST, port)
+        finally:
+            dns.close()
+        wrong = probe._PinnedHTTPSConnection(
+            probe.ORDINARY_HOST, port, "127.0.0.2", resolve_dns=True,
+            context=client_context(), timeout=3,
+        )
+        try:
+            with pytest.raises(probe.ProbeFailure):
+                wrong.request("GET", "/")
+        finally:
+            wrong.close()
