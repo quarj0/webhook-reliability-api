@@ -52,7 +52,10 @@ jobs:
             docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml logs --no-color identity-check
             exit 1
           fi
-          docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml logs --no-color --no-log-prefix identity-check | grep -Fx "One disposable PostgreSQL database contains both source and target; no billing runtime authority installed."
+          ID="$(docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml ps --all --quiet identity-check)"
+          [[ "$ID" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }} {{ index .Config.Labels "com.docker.compose.service" }} {{ .State.ExitCode }}' "$ID")" == "$QA_PROJECT identity-check 0" ]]
+          docker logs "$ID" | grep -Fx "One disposable PostgreSQL database contains both source and target; no billing runtime authority installed."
       - name: Remove only disposable QA stack
         if: always()
         run: |
