@@ -36,6 +36,7 @@ type deliveryWorker struct {
 	commissioned            bool
 	networkIsolationChecked bool
 	commissionedReplay      bool
+	customRate              bool
 	extendedRecovery        bool
 	terminalNotices         bool
 	observe                 func(deliveryObservation)
@@ -118,7 +119,13 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 		}
 		cancelGate()
 	}
-	if err == nil && allowed && w.circuit {
+	rateAllowed := true
+	if err == nil && allowed && w.customRate {
+		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
+		rateAllowed, err = w.store.authorizeCustomDispatch(gateCtx, w.target.scope.project, *job)
+		cancelGate()
+	}
+	if err == nil && allowed && rateAllowed && w.circuit {
 		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
 		permit, err = w.store.acquireCircuit(gateCtx, w.target.scope.project, *job)
 		cancelGate()
@@ -126,6 +133,8 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	if err == nil {
 		if !allowed {
 			result = deliveryResult{outcome: "deferred", failureType: "destination_concurrency", retryDelay: deliveryPollInterval}
+		} else if !rateAllowed {
+			result = deliveryResult{outcome: "deferred", failureType: "workspace_delivery_rate", retryDelay: deliveryPollInterval}
 		} else if w.circuit && permit == nil {
 			result = deliveryResult{outcome: "deferred", failureType: "circuit_open", retryDelay: circuitCooldown}
 		} else {
@@ -321,3 +330,4 @@ func (s postgresStore) verifyMTLSDeliveryClaim(ctx context.Context, job delivery
 	).Scan(&valid)
 	return err == nil && valid
 }
+

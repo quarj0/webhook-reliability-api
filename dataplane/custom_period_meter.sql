@@ -58,7 +58,7 @@ BEGIN
         'hookstride-go-escrow:'||workspace::text,0)) THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom workspace meter busy; retry';
     END IF;
-    PERFORM 1 FROM public.webhooks_account WHERE id=workspace AND is_active FOR UPDATE NOWAIT;
+    PERFORM 1 FROM public.webhooks_account WHERE id=workspace AND is_active FOR SHARE NOWAIT;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE='HSB02', MESSAGE='Custom workspace unavailable';
     END IF;
