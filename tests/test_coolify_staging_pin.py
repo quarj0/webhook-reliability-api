@@ -224,3 +224,16 @@ def test_hosted_django_deploy_preserves_staging_gates():
         " && env.STAGING_GO_AUTO_DEPLOY == 'true'"
     )
     assert not steps[go_deploy].get("continue-on-error")
+
+
+@pytest.mark.parametrize("suffix", ["", ".registry"])
+def test_go_api_provisions_private_studio_listener(suffix):
+    manifest = SCRIPT.parents[2] / f"docker-compose.go-staging{suffix}.yml"
+    api = yaml.safe_load(manifest.read_text())["services"]["go-api"]
+    env = api["environment"]
+    assert env["HOOKSTRIDE_GO_PROJECT_ADMISSION"] == "1"
+    assert env["HOOKSTRIDE_GO_STUDIO_LISTEN_ADDR"] == "0.0.0.0:8092"
+    for key in ("HOOKSTRIDE_GO_FLEET_TARGET_ID", "HOOKSTRIDE_GO_STUDIO_VERIFICATION_KEYS"):
+        assert key in env[key]
+    assert "hookstride-go-dashboard" in api["networks"]["dashboard"]["aliases"]
+    assert "8092" not in str(api.get("ports", [])) + str(api.get("labels", {}))
