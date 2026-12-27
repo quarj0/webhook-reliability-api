@@ -15,8 +15,10 @@ from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.test import APIRequestFactory
 
+from apps.billing.paid_security import paid_security_subscription
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.models import ControlToken
+from apps.security.saml_entitlement import saml_contract
 
 CP = "controlplane"
 SEC = "security"
@@ -24,11 +26,15 @@ BILL = "billing"
 MAIN = (CP, "0013_account_email_change")
 DEV = (CP, "0016_user_public_identity")
 LEGACY_DEFAULTS = (CP, "0014_legacy_overlap_defaults")
-FINAL = (CP, "0017_join_legacy_defaults_and_login_histories")
+AUTH_JOIN = (CP, "0017_join_legacy_defaults_and_login_histories")
+PAID = (CP, "0017_projectsubscription_security_entitlement_epoch")
+FINAL = (CP, "0020_join_dormant_auth_paid_security")
 BILL_MAIN = (BILL, "0005_free_go_allocation")
 BILL_DEV = (BILL, "0006_workspaceenterprisecontract")
 SEC_DEV = (SEC, "0006_workspacesamlconfiguration_enterprise_contract")
-SEC_FINAL = (SEC, "0007_saml_membership_revocation_search_path")
+SEC_HARDENED = (SEC, "0007_saml_membership_revocation_search_path")
+SEC_PAID = (SEC, "0007_workspacesamlconfiguration_paid_team_authority")
+SEC_FINAL = (SEC, "0008_join_paid_saml_and_revocation_histories")
 
 
 def fixture_token(model, user, *, family="whrctl", method=None):
@@ -176,7 +182,7 @@ def run():
     assert [leaf for leaf in leafs if leaf[0] == BILL] == [BILL_DEV]
     others = [leaf for leaf in leafs if leaf[0] not in {CP, SEC, BILL}]
     initial = others + (
-        [MAIN, BILL_MAIN] if history == "main" else [DEV, BILL_DEV, SEC_DEV]
+        [MAIN, BILL_MAIN] if history == "main" else [PAID, BILL_DEV, SEC_PAID]
     )
     executor.migrate(initial)
     old = executor.loader.project_state(initial).apps
@@ -187,6 +193,18 @@ def run():
     user = User.objects.create(username=f"fixture-{history}")
     account = OldAccount.objects.create(name="Fixture", slug=f"fixture-{history}")
     member = OldMember.objects.create(account_id=account.pk, user_id=user.pk, role="developer")
+    Project = old.get_model("webhooks", "Project")
+    OldSubscription = old.get_model(CP, "ProjectSubscription")
+    project = Project.objects.create(account_id=account.pk, name="Fixture", slug="fixture")
+    subscription = OldSubscription.objects.create(
+        project_id=project.pk, provider="direct", plan_code="team", status="active",
+        current_period_end=timezone.now() + timedelta(days=1),
+    )
+    original_epoch = None
+    if history == "dev":
+        original_epoch = old.get_model(CP, "ProjectSubscriptionSecurityEpoch").objects.get(
+            subscription_id=subscription.pk,
+        ).epoch
     legacy, legacy_raw = fixture_token(OldToken, user)
     prior_identity = None
     prior_saml = None
@@ -194,7 +212,9 @@ def run():
         prior_identity = old.get_model(CP, "UserPublicIdentity").objects.create(user_id=user.pk)
         prior_saml = create_synthetic_saml(old, user, account, member)
     applied = MigrationRecorder(connection).applied_migrations()
-    assert FINAL not in applied and LEGACY_DEFAULTS not in applied
+    assert FINAL not in applied and LEGACY_DEFAULTS not in applied and AUTH_JOIN not in applied
+    assert (PAID in applied) == (history == "dev")
+    assert (SEC_PAID in applied) == (history == "dev")
     assert (DEV in applied) == (history == "dev")
     assert (SEC_DEV in applied) == (history == "dev")
 
@@ -202,7 +222,14 @@ def run():
     executor.migrate(leafs)
     new = executor.loader.project_state(leafs).apps
     applied = MigrationRecorder(connection).applied_migrations()
-    assert {MAIN, DEV, LEGACY_DEFAULTS, FINAL, BILL_DEV, SEC_DEV, SEC_FINAL} <= set(applied)
+    assert {MAIN, DEV, LEGACY_DEFAULTS, AUTH_JOIN, PAID, FINAL, BILL_DEV,
+            SEC_DEV, SEC_HARDENED, SEC_PAID, SEC_FINAL} <= set(applied)
+    Epoch = new.get_model(CP, "ProjectSubscriptionSecurityEpoch")
+    epoch = Epoch.objects.get(subscription_id=subscription.pk).epoch
+    if original_epoch:
+        assert epoch == original_epoch
+    assert paid_security_subscription(account.pk, {"team"}).security_entitlement_epoch == epoch
+    assert paid_security_subscription(uuid.uuid4(), {"team"}) is None
     Identity = new.get_model(CP, "UserPublicIdentity")
     identity = Identity.objects.get(user_id=user.pk)
     if prior_identity:
@@ -250,6 +277,37 @@ def run():
     else:
         config, binding, saml, raw = create_synthetic_saml(new, user, account, member)
     assert config.enterprise_contract_id is None
+    assert config.team_subscription_id is None and config.team_subscription_epoch is None
+    assert saml_contract(config) is None
+    Config = new.get_model(SEC, "WorkspaceSAMLConfiguration")
+    try:
+        with transaction.atomic():
+            Config.objects.filter(pk=config.pk).update(team_subscription_id=subscription.pk)
+    except IntegrityError:
+        pass
+    else:
+        raise AssertionError("Partial security authority binding accepted")
+    Config.objects.filter(pk=config.pk).update(
+        team_subscription_id=subscription.pk, team_subscription_epoch=epoch,
+    )
+    bound = Config.objects.get(pk=config.pk)
+    assert saml_contract(bound).team_subscription_id == subscription.pk
+    # Ordinary old-writer status edits trigger epoch rotation; reactivation
+    # cannot resurrect a previously bound IdP or token.
+    OldSubscription.objects.filter(pk=subscription.pk).update(status="cancelled")
+    assert Epoch.objects.get(subscription_id=subscription.pk).epoch != epoch
+    assert saml_contract(bound) is None
+    OldSubscription.objects.filter(pk=subscription.pk).update(status="active")
+    assert paid_security_subscription(account.pk, {"team"}) is not None
+    assert saml_contract(bound) is None
+    # Old ORM insertion after migration also creates exact new authority.
+    other = Project.objects.create(account_id=account.pk, name="Other", slug="other")
+    later = OldSubscription.objects.create(
+        project_id=other.pk, provider="direct", plan_code="flex", status="active",
+    )
+    assert Epoch.objects.filter(subscription_id=later.pk).exists()
+    assert paid_security_subscription(account.pk, {"flex"}).pk == later.pk
+    assert saml_contract(bound) is None
     assert_denied(raw)
     # Even a whrctl token with a correct digest must deny a SAML-labelled row.
     _, malformed = fixture_token(new.get_model(CP, "ControlToken"), user, method="saml")
@@ -270,7 +328,10 @@ def run():
         pass
     else:
         raise AssertionError("Unsafe historic revocation behavior restored")
-    assert SEC_FINAL in MigrationRecorder(connection).applied_migrations()
+    assert SEC_HARDENED in MigrationRecorder(connection).applied_migrations()
+    # A sibling empty join or paid field may have unapplied before the
+    # irreversible hardening refusal; restore reviewed leafs for later checks.
+    MigrationExecutor(connection).migrate(leafs)
 
     try:
         with transaction.atomic():

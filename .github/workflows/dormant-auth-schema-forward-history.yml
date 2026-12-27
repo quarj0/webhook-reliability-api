@@ -1,12 +1,14 @@
 name: Dormant auth schema forward histories
 on:
   push:
-    branches: [review/main-auth-schema-prerequisite-20261227]
+    branches:
+      - review/main-auth-schema-prerequisite-20261227
+      - review/main-paid-security-auth-prerequisite-20261227
 permissions:
   contents: read
 jobs:
   postgres-histories:
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/main-auth-schema-prerequisite-20261227'
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/review/main-auth-schema-prerequisite-20261227' || github.ref == 'refs/heads/review/main-paid-security-auth-prerequisite-20261227')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     services:
@@ -46,7 +48,7 @@ jobs:
           [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_auth_main -c 'CREATE DATABASE hookstride_auth_dev'
           uv run python manage.py makemigrations --check --dry-run
-      - name: Rehearse exact main and DEV auth schema prefixes without enabling SAML
+      - name: Rehearse exact main and DEV paid-security auth prefixes without enabling SAML
         run: |
           set -euo pipefail
           AUTH_SCHEMA_CI_HISTORY=main uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_auth_schema_histories.py").read())' | tee "$RUNNER_TEMP/auth-main.log"
