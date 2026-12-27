@@ -12,25 +12,25 @@ services:
       traefik.enable: "false"
     volumes:
       - type: bind
-        source: /run/hookstride-mtls-issuer-staging/issuer.crt
+        source: /var/lib/hookstride/mtls-dev/issuer/issuer.crt
         target: /run/mtls-issuer/issuer.crt
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: /run/hookstride-mtls-issuer-staging/issuer.key
+        source: /var/lib/hookstride/mtls-dev/issuer/issuer.key
         target: /run/mtls-issuer/issuer.key
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: /run/hookstride-mtls-issuer-staging/control-verifier
+        source: /var/lib/hookstride/mtls-dev/issuer/control-verifier
         target: /run/mtls-issuer/control-verifier
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: /run/hookstride-mtls-issuer-staging/replay
+        source: /var/lib/hookstride/mtls-dev/issuer/replay
         target: /run/mtls-issuer/replay
         bind:
           create_host_path: false

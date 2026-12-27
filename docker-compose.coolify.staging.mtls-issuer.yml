@@ -7,13 +7,13 @@ services:
       mtls-readiness-private: {}
     volumes:
       - type: bind
-        source: /run/hookstride-mtls-issuer-staging/issuer.crt
+        source: /var/lib/hookstride/mtls-dev/issuer/issuer.crt
         target: /run/mtls-issuer/issuer.crt
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: /run/hookstride-mtls-readiness-staging
+        source: /var/lib/hookstride/mtls-dev/readiness-public
         target: /run/mtls-readiness
         read_only: true
         bind:

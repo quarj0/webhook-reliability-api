@@ -25,25 +25,25 @@ services:
       HOOKSTRIDE_GO_MTLS_CLIENT_CA_FILE: /run/mtls/client-ca.crt
     volumes:
       - type: bind
-        source: ${HOOKSTRIDE_GO_MTLS_SERVER_CERT_HOST_FILE:-/run/hookstride-mtls-staging/server.crt}
+        source: /var/lib/hookstride/mtls-dev/listener/server.crt
         target: /run/mtls/server.crt
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${HOOKSTRIDE_GO_MTLS_SERVER_KEY_HOST_FILE:-/run/hookstride-mtls-staging/server.key}
+        source: /var/lib/hookstride/mtls-dev/listener/server.key
         target: /run/mtls/server.key
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${HOOKSTRIDE_GO_MTLS_CLIENT_CA_HOST_FILE:-/run/hookstride-mtls-staging/client-ca.crt}
+        source: /var/lib/hookstride/mtls-dev/listener/client-ca.crt
         target: /run/mtls/client-ca.crt
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: /run/hookstride-mtls-issuer-staging/control-verifier
+        source: /var/lib/hookstride/mtls-dev/issuer/control-verifier
         target: /run/mtls-issuer/control-verifier
         read_only: true
         bind:

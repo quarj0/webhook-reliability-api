@@ -202,6 +202,7 @@ def ordinary_tls_fixture(tmp_path):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.responses, server.seen = responses, []
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(cert_path, key_path)
         server.socket = tls.wrap_socket(server.socket, server_side=True)
         thread = Thread(target=server.serve_forever, daemon=True)

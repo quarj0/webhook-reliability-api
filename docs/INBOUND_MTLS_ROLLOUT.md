@@ -154,7 +154,7 @@ The optional development overlays
 internal Docker bridge named `hookstride-mtls-issuer-staging` (verify
 `Internal:true`, no unrelated service). Only the Django API and the issuer
 join this network. The issuer has no host ports and no Traefik router. A dedicated persistent replay
-volume at `/run/hookstride-mtls-issuer-staging/replay` must be mode 0700, owned
+volume at `/var/lib/hookstride/mtls-dev/issuer/replay` must be mode 0700, owned
 by UID 65532. Only this issuer receives a writable mount. Never scale or run
 an overlapping issuer on another volume; the service takes an exclusive lock
 and refuses to start if another process uses its replay volume. The bounded
@@ -182,7 +182,7 @@ python manage.py shell -c 'from apps.destinations.inbound_mtls_issuer import iss
 
 Save that public line into the operator-local `control-verifier` bind file;
 do not print or extract the Django secret, CA key or customer key. Deploy the
-three reviewed file binds from `/run/hookstride-mtls-issuer-staging` only after
+three reviewed file binds from `/var/lib/hookstride/mtls-dev/issuer` only after
 explicit approval; there is no user-facing feature toggle. The fixed issuer
 endpoint verifies an independently scoped, short-lived (15 seconds) canonical
 Ed25519 signed command, checks the CSR signature and allowable public key, denies
@@ -344,7 +344,7 @@ a pasted status or instance ID from the CLI. Refresh under the separately
 approved operator probe service, never as a customer request. The lease is
 bounded to the exact dedicated dev host:8443 and live instance, and expires
 fail-closed. Keep its verifier and output in
-`/run/hookstride-mtls-readiness-staging`, a directory containing public
+`/var/lib/hookstride/mtls-dev/readiness-public`, a directory containing public
 attestation material only, mounted read-only in Django.
 
 The same Go ingress process may serve a second private signed read endpoint
@@ -404,3 +404,20 @@ separately protected public IP/entrypoint or verified per-router ordinary
 Cloudflare-peer/origin-auth denial on shared 443. No extra IP purchase is
 authorized. Commission actual direct denial and proxied health before any
 DNS-only publication; the source fixture is not evidence of the live proxy.
+
+Host-side secret and replay mounts are fixed under persistent
+`/var/lib/hookstride/mtls-dev` (never an ephemeral /run host filesystem).
+Container paths remain unchanged. Replay retention survives both container
+restart and host reboot; never replace/delete the private nonce volume
+during issuer deployment. The ordinary API never receives the CA private
+key, server private key, attestor private key or customer private key. The
+public attestation directory is mounted read-only in Django and atomically
+refreshed by the protected operator probe. Certificate and verifier rotation
+must use the ordinary approved dedicated service redeploy/renewal hook,
+preserving the existing replay volume, rather than requiring customers to
+change a configuration flag.
+
+For a consolidated exact read-only preflight, owner-local protected material
+preparation, one-time commissioning/refresh and rollback plan, see
+[MTLS_DEV_COMMISSIONING.md](MTLS_DEV_COMMISSIONING.md). No live action is
+performed by the source helper.

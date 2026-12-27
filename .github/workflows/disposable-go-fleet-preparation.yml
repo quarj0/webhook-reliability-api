@@ -74,6 +74,8 @@ on:
       - tests/test_destination_mtls_*.py
       - tests/test_inbound_mtls_credential_api.py
       - tests/test_inbound_mtls_readiness.py
+      - tests/test_prepare_mtls_dev_commissioning.py
+      - scripts/ops/prepare_mtls_dev_commissioning.py
       - tests/test_mtls_fleet_projection.py
       - tests/test_paid_security_entitlement.py
       - tests/test_paid_mtls_entitlement.py
@@ -401,6 +403,7 @@ jobs:
             tests/test_mtls_staging_edge_probe.py::test_attestation_requires_real_instance_from_authenticated_parser \
             tests/test_mtls_staging_edge_probe.py::test_exact_approved_dns_set_and_variation \
             tests/test_mtls_staging_edge_probe.py::test_actual_pinned_tls_peer_and_dns_connection \
+            tests/test_prepare_mtls_dev_commissioning.py \
             tests/test_paid_mtls_entitlement.py \
             tests/test_paid_security_entitlement.py
           uv run python - <<'PY'
@@ -408,7 +411,7 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "mtls-entitlement.xml").findall(".//testcase")
-          assert len(cases) == 31 and all(len(case) == 0 for case in cases), "canonical paid-plan mTLS, managed CSR and authority epoch fixtures did not pass"
+          assert len(cases) == 36 and all(len(case) == 0 for case in cases), "canonical paid-plan mTLS, managed CSR and authority epoch fixtures did not pass"
           PY
       - name: Rehearse legacy credential and project synchronization
         env:
