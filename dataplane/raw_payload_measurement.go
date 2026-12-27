@@ -1,6 +1,10 @@
 package main
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/quarj0/webhook-reliability-api/dataplane/sources"
+)
 
 // Measured numeric metadata only. This is not spend authority or a change to
 // legacy acceptance, the canonical fingerprint, signatures or stored JSON.
@@ -13,6 +17,8 @@ const (
 	rawGeneratedReplay
 	rawInboundJSON
 	rawInboundBatchRecord
+	rawPartialInboundJSON
+	rawPartialInboundBatchRecord
 	rawInboundFormWire
 	rawExtractedCallbackJSON
 	rawObservedWire
@@ -33,6 +39,38 @@ func measureOutboundPayloads(items []delivery, origin rawPayloadOrigin) map[stri
 		sizes[strings.ToLower(item.Endpoint)] = measureRawPayload(item.Payload, origin)
 	}
 	return sizes
+}
+
+// Raw-byte binding depends on the actual registered verifier scheme, not the
+// content type. Unknown, shared-secret/header-only, partial-body, canonical
+// form, and PayPal CRC32 schemes remain non-payable metadata until a reviewed
+// provider-specific contract. This does not alter any verifier or admission.
+func inboundRawPayloadOrigin(provider, media string, batch bool) rawPayloadOrigin {
+	if media == "application/x-www-form-urlencoded" {
+		return rawInboundFormWire
+	}
+	spec, ok := defaultSourceReg.Get(provider)
+	if ok {
+		switch spec.Scheme {
+		case sources.SchemeHMACBody, sources.SchemeHMACPrefixedTS,
+			sources.SchemeKVTimestampHMAC, sources.SchemeStandardWebhooks,
+			sources.SchemeEd25519Timestamp, sources.SchemeVersionedListHMAC,
+			sources.SchemeHMACConcatTS, sources.SchemeHMACURLBody,
+			sources.SchemeHMACBodySuffixTS, sources.SchemeSendGridECDSA,
+			sources.SchemeHubSpotV3, sources.SchemeAdyenHeader, sources.SchemeNetlifyJWS,
+			sources.SchemeHMACBodyURL, sources.SchemeRecurlySignature,
+			sources.SchemeTelnyxEd25519, sources.SchemePersonaSignature,
+			sources.SchemeSumsubDigest, sources.SchemeCloudinarySignature:
+			if batch {
+				return rawInboundBatchRecord
+			}
+			return rawInboundJSON
+		}
+	}
+	if batch {
+		return rawPartialInboundBatchRecord
+	}
+	return rawPartialInboundJSON
 }
 
 // proposedPayloadUnits is the approved arithmetic, not actual billing. A

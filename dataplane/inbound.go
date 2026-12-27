@@ -205,10 +205,7 @@ func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
 }
 
 func parseInboundContent(src inboundSource, body []byte, media string) (inboundMessage, error) {
-	origin := rawInboundJSON
-	if media == "application/x-www-form-urlencoded" {
-		origin = rawInboundFormWire
-	}
+	origin := inboundRawPayloadOrigin(src.Provider, media, false)
 	msg := inboundMessage{Fingerprint: sha256.Sum256(body), Body: body,
 		rawPayloadSize: measureRawPayload(body, origin)}
 	var data map[string]json.RawMessage

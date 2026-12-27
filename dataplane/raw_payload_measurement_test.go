@@ -42,7 +42,7 @@ func TestRawPayloadUnitBoundaries(t *testing.T) {
 			t.Fatalf("size %d: got %d,%t want %d,%t", c.size, got, ok, c.want, c.ok)
 		}
 	}
-	for _, origin := range []rawPayloadOrigin{0, rawObservedWire, rawInboundFormWire, rawExtractedCallbackJSON} {
+	for _, origin := range []rawPayloadOrigin{0, rawObservedWire, rawInboundFormWire, rawExtractedCallbackJSON, rawPartialInboundJSON, rawPartialInboundBatchRecord} {
 		if _, ok := measureRawPayload([]byte("abc"), origin).proposedPayloadUnits(); ok {
 			t.Fatalf("unverified origin %d became a payable count", origin)
 		}
@@ -132,6 +132,27 @@ func TestRawPayloadDistinctInboundBatchRecords(t *testing.T) {
 		if messages[i].rawPayloadSize != measureRawPayload([]byte(want), rawInboundBatchRecord) ||
 			messages[i].wirePayloadSize.bytes != 0 || len(messages[i].Destinations) != 0 {
 			t.Fatal("a distinct notification was measured as the whole envelope or routing fanout")
+		}
+	}
+}
+
+func TestRawPayloadVerifierProvenance(t *testing.T) {
+	for _, provider := range []string{"custom", "stripe", "github", "paystack", "gocardless", "hubspot", "standard_webhooks"} {
+		for _, batch := range []bool{false, true} {
+			m := measureRawPayload([]byte(`{"id":"fixture"}`), inboundRawPayloadOrigin(provider, "application/json", batch))
+			if _, ok := m.proposedPayloadUnits(); !ok {
+				t.Fatalf("audited full-body scheme %s was not classified", provider)
+			}
+		}
+	}
+	// These verifiers authenticate something other than a strong binding to
+	// the entire raw body. Their existing source acceptance stays untouched.
+	for _, provider := range []string{"dropbox_sign", "mercadopago", "mailgun", "figma", "monday", "paypal", "twilio", "braintree", "okta", "postmark", "unknown"} {
+		for _, batch := range []bool{false, true} {
+			m := measureRawPayload([]byte(`{"id":"fixture"}`), inboundRawPayloadOrigin(provider, "application/json", batch))
+			if _, ok := m.proposedPayloadUnits(); ok {
+				t.Fatalf("partial/unknown verifier %s got a payable count", provider)
+			}
 		}
 	}
 }

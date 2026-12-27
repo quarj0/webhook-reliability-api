@@ -17,8 +17,11 @@ schema or billing activation is introduced.
   Dropbox multipart callback JSON are separately typed; outer unsigned wrapper
   length is measured only as observational metadata and never a payable count.
   A future provider-specific authority policy must validate the exact authenticated
-  content and prevent billing malleable representations. Form and extracted
-  callback measurements intentionally do not provide proposed units here.
+  content and prevent billing malleable representations. A verifier-scheme allowlist
+  classifies known strong raw-body cryptographic bindings. Unknown, header-only,
+  partial-field, canonical form and CRC32 schemes (including PayPal) do not
+  provide proposed units here. Direct Dropbox JSON uses the same nonpayable
+  event-hash provenance as extracted multipart callback JSON.
 * 64KiB arithmetic max 4 at 256KiB, unknown/unsupported origin or over-limit
   original raw returns no proposed units. The raw-size helper does not reject
   grandfathered legacy acceptance where the existing canonical-size bound still

@@ -38,7 +38,7 @@ jobs:
           python3 - "$RUNNER_TEMP/raw-payload-metadata.json" <<'PY'
           import json,sys
           events=[json.loads(line) for line in open(sys.argv[1])]
-          required={"TestRawPayloadUnitBoundaries","TestRawPayloadOutboundCaptureBeforeCanonicalization","TestRawPayloadInboundSignatureAndFormCapture","TestRawPayloadDistinctInboundBatchRecords","TestInboundMTLSRealTLSAndScopedWrite","TestDropboxSignSignedMultipartCallback"}
+          required={"TestRawPayloadUnitBoundaries","TestRawPayloadOutboundCaptureBeforeCanonicalization","TestRawPayloadInboundSignatureAndFormCapture","TestRawPayloadDistinctInboundBatchRecords","TestRawPayloadVerifierProvenance","TestInboundMTLSRealTLSAndScopedWrite","TestDropboxSignSignedMultipartCallback"}
           assert required <= {event.get("Test") for event in events if event["Action"] == "pass"}
-          print("All six required actual metadata/HTTP/TLS tests passed.")
+          print("All seven required actual metadata/HTTP/TLS tests passed.")
           PY

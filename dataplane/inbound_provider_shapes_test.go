@@ -121,4 +121,21 @@ func TestDropboxSignSignedMultipartCallback(t *testing.T) {
 	if _, ok := intake.msg.rawPayloadSize.proposedPayloadUnits(); ok {
 		t.Fatal("extracted callback acquired payable authority without a provider policy")
 	}
+	// The very same event-hash signature accepts direct JSON too. Arbitrary
+	// additional raw bytes are not authenticated by that hash in either shape.
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(stamp + event))
+	direct := fmt.Sprintf(`{"event":{"event_time":"%s","event_type":"%s","event_hash":"%s"},"unsigned":"fixture"}`,
+		stamp, event, hex.EncodeToString(mac.Sum(nil)))
+	req := httptest.NewRequest(http.MethodPost, "/ingest/v1/"+id+"/", bytes.NewBufferString(direct))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != 200 || intake.calls != 2 ||
+		intake.msg.rawPayloadSize != measureRawPayload([]byte(direct), rawPartialInboundJSON) {
+		t.Fatalf("valid direct callback provenance mismatch: %d", w.Code)
+	}
+	if _, ok := intake.msg.rawPayloadSize.proposedPayloadUnits(); ok {
+		t.Fatal("direct partial-field callback acquired payable authority")
+	}
 }
