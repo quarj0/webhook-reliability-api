@@ -9,7 +9,6 @@ import { ConnectionsSection } from './connections-section';
 import { LocalPreviewGuide } from "../local-preview-guide";
 import { LiveRoutingPanel } from './live-routing-panel';
 import { NativeSourceForm } from './native-source-form';
-import { SourceCatalogDialog } from './source-catalog-dialog';
 import { HighlightText, StatusPill } from './ui-primitives';
 
 export function SourcesSection({
@@ -115,8 +114,8 @@ export function SourcesSection({
     </div>
   ) : awaitingSources ? "Sources unavailable."
     : filtered ? "No sources match your filters." : "No inbound sources registered in this environment yet.";
-  const availableManaged = live && !liveResources?.loading ? liveResources?.nativeSetupProviders ?? [] : [];
-  const customSetupAvailable = live && !liveResources?.loading && liveResources?.customSetupAvailable === true;
+  const availableManaged = live && liveResources?.sourcesConfirmed ? liveResources?.nativeSetupProviders ?? [] : [];
+  const customSetupAvailable = live && liveResources?.sourcesConfirmed && liveResources?.customSetupAvailable === true;
   return (
           <div className="space-y-4">
             <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
@@ -130,7 +129,6 @@ export function SourcesSection({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {!isSandboxEnv && <SourceCatalogDialog groups={sourceCatalog.groups} usingFallback={sourceCatalog.usingFallback} availableManaged={customSetupAvailable ? [...availableManaged, "custom"] : availableManaged} />}
                   {isSandboxEnv && !live && <button
                     type="button"
                     onClick={handlePopulateScaleSources}
@@ -139,7 +137,7 @@ export function SourcesSection({
                     {sources.some(src => src.generatedPreview === true) ? 'Remove Sample Sources' : 'Add 104 Sample Sources'}
                   </button>}
                   {live ? <NativeSourceForm key={scope} projectId={activeProjectId}
-                    advertised={availableManaged} customSetupAvailable={customSetupAvailable}
+                    groups={sourceCatalog.groups} shopify={liveResources.shopifyAvailable} advertised={availableManaged} customSetupAvailable={customSetupAvailable}
                     referenceSetupAvailable={liveResources?.referenceSetupAvailable === true} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
                     type="button"
                     disabled={!isSandboxEnv}
@@ -159,6 +157,7 @@ export function SourcesSection({
                     key={prov}
                     type="button"
                     onClick={() => {
+                      if (sourceProviderFilter === prov) return;
                       setSourceProviderFilter(prov);
                       setSourcePage(1);
                     }}
@@ -419,7 +418,7 @@ export function SourcesSection({
             </div></div>}
             {previewEnabled && previewProject===activeProjectId && <LocalPreviewGuide key={scope} projectId={activeProjectId}
               sources={sources.map(src=>({...src,provider:src.providerId}))}/>}
-            {live ? <LiveRoutingPanel key={scope} projectId={activeProjectId} onChanged={liveResources.refresh} resourceRevision={sources.map(s=>s.id+":"+s.status).join(",")} /> : <ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />}
+            {live ? <LiveRoutingPanel key={scope} projectId={activeProjectId} onChanged={liveResources.refresh} resourceRevision={String(liveResources.revision)} /> : <ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />}
           </div>
   );
 }

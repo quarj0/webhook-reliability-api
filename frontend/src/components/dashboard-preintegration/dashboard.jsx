@@ -1,4 +1,6 @@
 'use client';
+import { CompactSelect } from '../new-dashboard/compact-select';
+import { NATIVE_SOURCE_GROUPS } from '../new-dashboard/native-source-catalog';
 import { DashboardDate } from "../dashboard-date";
 
 import dynamic from 'next/dynamic';
@@ -2620,7 +2622,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
       name: newSourceName.trim(),
       provider: newSourceProvider,
       ingestUrl: `https://in.hookstride.example/src/${id}`,
-      verification: verifications[newSourceProvider] || 'HMAC-SHA256',
+      verification: verifications[newSourceProvider] || NATIVE_SOURCE_GROUPS.flatMap(group=>group.providers).find(([,name])=>name===newSourceProvider)?.[2] || '—',
       deduplication: true,
       accepted24h: 0,
       connectedDestinations: 0,
@@ -4518,18 +4520,10 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-400 block mb-1">Provider / Verification Scheme</label>
-                <select aria-label="Provider / Verification Scheme"
-                  value={newSourceProvider}
-                  onChange={(e) => setNewSourceProvider(e.target.value)}
-                  className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                >
-                  <option value="Stripe">Stripe (Stripe-Signature HMAC-SHA256)</option>
-                  <option value="Paystack">Paystack (x-paystack-signature HMAC-SHA512)</option>
-                  <option value="GitHub">GitHub (X-Hub-Signature-256)</option>
-                  <option value="Shopify">Shopify (X-Shopify-Hmac-Sha256)</option>
-                  <option value="Resend">Resend (svix-signature HMAC-SHA256)</option>
-                  <option value="Custom HMAC">Custom HMAC (X-HookStride-Signature)</option>
-                </select>
+                <CompactSelect label="Provider / Verification Scheme" value={newSourceProvider}
+                  onChange={setNewSourceProvider} groups={NATIVE_SOURCE_GROUPS.map(group=>({
+                    label:group.label, options:group.providers.map(([,value,method])=>({value,label:value+' ('+method+')'}))
+                  }))} />
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">Source Display Name</label>

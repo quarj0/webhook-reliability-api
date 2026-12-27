@@ -6,11 +6,16 @@ import { OneTimeSecretModal } from '@/components/one-time-secret-modal';
 import { MANAGED_SOURCE_OPTIONS } from '@/lib/native-source-setup';
 import { liveRequest } from './live-dashboard-api';
 
+import { CompactSelect } from './compact-select';
+import { NATIVE_SOURCE_GROUPS, type SourceGroups } from './native-source-catalog';
+
 const input = 'w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
 const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50';
 
-export function NativeSourceForm({ projectId, advertised, customSetupAvailable, referenceSetupAvailable = false, destinations, refresh }: {
+export function NativeSourceForm({ groups, shopify, projectId, advertised, customSetupAvailable, referenceSetupAvailable = false, destinations, refresh }: {
   projectId: string;
+  groups: SourceGroups;
+  shopify: boolean;
   advertised: string[];
   customSetupAvailable: boolean;
   referenceSetupAvailable?: boolean;
@@ -30,11 +35,23 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
   const button = useRef<HTMLButtonElement>(null);
   const options: readonly (readonly [string,string])[] = [
     ...(customSetupAvailable ? [['custom','Custom HMAC'] as const] : []),
+    ...(shopify ? [['shopify','Shopify'] as const] : []),
     ...MANAGED_SOURCE_OPTIONS.filter(([slug]) => advertised.includes(slug)),
   ];
   const active = destinations.filter(destination => destination.status === 'Active');
   const trusted = provider === 'custom' && referenceSetupAvailable && referenceMode;
-  const canSubmit = options.some(([slug]) => slug === provider) && (trusted || active.length > 0);
+  const catalog = new Map<string, {label:string;method:string}>();
+  for (const group of [...NATIVE_SOURCE_GROUPS, ...groups]) {
+    for (const [slug,label,method] of group.providers) catalog.set(slug,{label,method});
+  }
+  const available = options.some(([slug]) => slug === provider);
+  const choices = [
+    {label:'Available for setup', options:options.map(([value,label])=>({value,label}))},
+    {label:'Other providers', options:Array.from(catalog, ([value,{label}])=>({value,label}))
+      .filter(item=>!options.some(([slug])=>slug===item.value))
+      .sort((a,b)=>a.label.localeCompare(b.label))},
+  ].filter(group=>group.options.length);
+  const canSubmit = available && (trusted || active.length > 0);
   function close() {
     if (pending.current) return;
     setOpen(false);
@@ -83,8 +100,8 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
   }
 
   return <>
-    <button ref={button} type="button" className={primary} disabled={!options.length} onClick={() => {
-      setConfirmed(false); setError(''); setReferenceMode(false); setProvider(options[0]?.[0] ?? ''); setOpen(true);
+    <button ref={button} type="button" className={primary} onClick={() => {
+      setConfirmed(false); setError(''); setReferenceMode(false); setProvider(choices[0]?.options[0]?.value ?? ''); setOpen(true);
     }}><Plus className="size-3.5" aria-hidden="true" />New Source</button>
     {confirmed && <p role="status" className="text-xs text-zinc-300">Source saved. Check the source inventory for its callback URL.</p>}
     {customReceipt && <OneTimeSecretModal secret={customReceipt.secret} title="Custom HMAC signing secret" description="Copy this one-time secret for signing requests to your inbound URL. It will not be shown again." copyLabel="Copy signing secret" extraAction={{label:"Copy ingestion URL",copyValue:customReceipt.url,onClick:()=>{}}} onDone={()=>setCustomReceipt(null)} />}
@@ -96,16 +113,15 @@ export function NativeSourceForm({ projectId, advertised, customSetupAvailable, 
           <h3 id={title} className="text-sm font-semibold">Create Inbound Webhook Source</h3>
           <button type="button" aria-label="Close source setup" disabled={saving} onClick={close}><X className="size-4" /></button>
         </div>
-        <label className="grid gap-1 text-xs">Provider
-          <select className={input} disabled={saving} required value={options.some(([slug]) => slug === provider) ? provider : ''} onChange={event => { setProvider(event.target.value); setReferenceMode(false); }}>
-            <option value="" disabled>Select provider</option>
-            {options.map(([slug, name]) => <option key={slug} value={slug}>{name}</option>)}
-          </select>
-        </label>
+        <fieldset disabled={saving} className="grid gap-1 text-xs">
+          <legend>Provider</legend>
+          <CompactSelect label="Provider" value={provider} groups={choices}
+            onChange={value=>{setProvider(value);setReferenceMode(false);}} />
+        </fieldset>
         <label className="grid gap-1 text-xs">Source Display Name
           <input className={input} name="name" maxLength={120} required disabled={saving} autoFocus />
         </label>
-        {provider !== "custom" ? <label className="grid gap-1 text-xs">Provider Signing Secret
+        {!available ? <p className="text-xs text-zinc-400">{catalog.get(provider)?.method} · Setup is currently unavailable.</p> : provider !== "custom" ? <label className="grid gap-1 text-xs">Provider Signing Secret
           <input className={input} name="signing_secret" placeholder={provider === "standard_webhooks" ? "whsec_…" : undefined} key={provider} type="password" autoComplete="new-password" maxLength={255} required disabled={saving} />
         </label> : <p className="text-xs text-zinc-400">Hookstride generates a one-time HMAC signing secret.</p>}
         {provider === "custom" && referenceSetupAvailable && <label className="grid gap-1 text-xs">Routing method

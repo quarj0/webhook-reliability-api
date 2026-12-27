@@ -137,7 +137,7 @@ export function DashboardOverlays({
                     options: providers.map(provider => ({ value: provider, label: sourceProviderDisplayName(provider) })),
                   }))}
                 />
-                <p className="mt-1.5 text-zinc-400">Simulated in Testing. See the Source Catalog for verification details.</p>
+                <p className="mt-1.5 text-zinc-400">Simulated in Testing.</p>
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">

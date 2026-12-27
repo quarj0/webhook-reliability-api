@@ -122,10 +122,6 @@ export const NATIVE_SOURCE_GROUPS = [
   ] },
 ] as const;
 
-export const LIVE_SETUP_SOURCE_SLUGS: ReadonlySet<string> = new Set([
-  'custom', 'github', 'paystack', 'shopify', 'stripe',
-]);
-
 export type SourceGroups = readonly {
   label: string;
   providers: readonly (readonly [slug: string, name: string, method: string])[];

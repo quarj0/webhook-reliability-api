@@ -211,3 +211,34 @@ test("real TLS BFF uses only canonical session endpoints, checks exact receipt a
     expect(crossed.status()).toBe(503);
   } finally { await context.close(); }
 });
+
+test("Production source picker scrolls and complete inventory filters stay local", async ({page,context})=>{
+  await session(context);
+  await mockStudio(page,"developer");
+  let reads=0;
+  await page.route("**/api/dashboard/live**",route=>{
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get("section")!=="sources"||!query.has("sourcePage"))return route.fallback();
+    reads++;
+    return route.fulfill({json:{
+      sources:[{id:primary,name:"Existing receiver",provider:"custom",routing:"rules",is_active:true}],
+      sourcePagination:{page:1,count:1,limit:12,providerCounts:{custom:1}},
+      capabilities:{createSource:true},customSetupAvailable:true,nativeSetupProviders:["github","medusa_cloud"],
+    }});
+  });
+  await page.goto("/dashboard?mode=production&section=sources");
+  await expect(page.getByText("Existing receiver")).toBeVisible();
+  for(const name of ["All (1)","Custom HMAC (1)","Custom HMAC (1)","All (1)"]){
+    await page.getByRole("button",{name,exact:true}).click();
+    await expect(page.getByText("Existing receiver")).toBeVisible();
+  }
+  expect(reads).toBe(1);
+  await expect(page.getByRole("button",{name:"Source Catalog"})).toHaveCount(0);
+  await page.getByRole("button",{name:"New Source"}).click();
+  await page.getByRole("button",{name:"Provider",exact:true}).click();
+  const list=page.getByRole("listbox",{name:"Provider"});
+  await expect(list.getByRole("option")).toHaveCount(102);
+  expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  await list.getByRole("option",{name:"Medusa Cloud"}).click();
+  await expect(page.getByLabel("Provider Signing Secret")).toBeVisible();
+});
