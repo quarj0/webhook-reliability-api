@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 BINDING_SQL = """CREATE FUNCTION public.guard_versioned_paid_mtls_binding()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $binding$
-DECLARE project_id uuid;
+DECLARE local_project_scope uuid;
 BEGIN
  IF TG_OP='UPDATE' THEN
    IF OLD.versioned_activation_digest IS NOT NULL THEN
@@ -51,9 +51,9 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='paid mTLS purchase identity missing';
  END IF;
  IF TG_TABLE_NAME='destinations_endpointmtlscredential' THEN
-    SELECT e.project_id INTO project_id FROM public.webhooks_endpoint e WHERE e.id=NEW.endpoint_id;
+    SELECT e.project_id INTO local_project_scope FROM public.webhooks_endpoint e WHERE e.id=NEW.endpoint_id;
  ELSE
-    project_id:=NEW.project_id;
+    local_project_scope:=NEW.project_id;
     IF NEW.environment<>'production' OR NOT EXISTS(
        SELECT FROM public.webhooks_project p
        WHERE p.id=NEW.project_id AND p.account_id=NEW.account_id
@@ -69,7 +69,7 @@ BEGIN
    AND (purchase.period_ends_at IS NULL OR purchase.period_ends_at>clock_timestamp())
    AND purchase.revoked_at IS NULL AND purchase.seal_requested_at IS NULL
    AND purchase.activation_review_at IS NULL AND charge.status='succeeded'
-   AND p.id=guard_versioned_paid_mtls_binding.project_id AND p.is_active
+   AND p.id=local_project_scope AND p.is_active
    AND p.environment='production'
  FOR SHARE OF purchase,p,a,charge NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',
